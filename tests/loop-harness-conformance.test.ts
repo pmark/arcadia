@@ -455,6 +455,11 @@ describe("guard hook", () => {
     expect(bash("arcadia agent-ask vision --json")).toBe("allow");
     expect(bash("arcadia loop status --json")).toBe("allow");
     expect(bash("arcadia plans")).toBe("allow");
+    expect(bash("arcadia loop board")).toBe("allow");
+    expect(bash("arcadia loop board show")).toBe("allow");
+    expect(bash("arcadia loop board done S1")).toBe("ask");
+    expect(bash("arcadia loop board import board.json")).toBe("ask");
+    expect(bash("arcadia loop board refresh")).toBe("ask");
     expect(bash("arcadia loop add arcadia 'Do a thing -- done'")).toBe("ask");
     expect(bash("arcadia loop answer card_1 allow")).toBe("ask");
     expect(bash("arcadia loop plan arcadia plan_1 approved")).toBe("ask");

@@ -35,13 +35,16 @@ export const DEFAULT_WORKER_ALLOW = [
   "Bash(rg:*)",
   "Bash(find:*)",
   "Bash(mkdir:*)",
-  // Arcadia's own read-only views. Each raised a needs-you card that stopped a
-  // night run (2026-12-18); none writes a record, a queue or a file. Write
-  // verbs (loop add, plan, answer, agent-ask preview/settle, ...) still ask.
+  // Arcadia's own read-only views. Each raised, or would raise, a needs-you
+  // card that stopped a night run (2026-12-18). None changes a record or a
+  // queue; showing the board may file steps whose park time has come, the same
+  // catch-up any reader triggers. Write verbs (loop add, plan, answer, board
+  // done/import/refresh, agent-ask preview/settle, ...) still ask.
   "Bash(arcadia project list:*)",
   "Bash(arcadia plans:*)",
   "Bash(arcadia loop status:*)",
-  "Bash(arcadia loop board:*)",
+  "Bash(arcadia loop board)",
+  "Bash(arcadia loop board show:*)",
   "Bash(arcadia loop cards:*)",
   "Bash(arcadia loop vision show:*)",
   "Bash(arcadia loop vision trace:*)",
