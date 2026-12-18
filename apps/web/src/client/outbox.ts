@@ -241,6 +241,9 @@ export function OutboxRunner() {
     window.addEventListener("online", online);
     return () => {
       stopped = true;
+      // A drain still running stops early: hand over to the next effect's drain when it ends,
+      // so a message queued meanwhile isn't left for the retry interval.
+      if (running.current) again.current = true;
       clearInterval(timer);
       window.removeEventListener("online", online);
     };

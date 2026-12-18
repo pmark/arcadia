@@ -33,14 +33,17 @@ export interface ZenComposerProps {
   reply: string | null;
   /** A send or reply is in flight. */
   busy: boolean;
+  /** Why the last send didn't go (the host refused it, nothing to route to): shown here, not behind the layer. */
+  notice?: string | null;
 }
 
 type Ear = "off" | "listening" | "hearing";
 
 const SPEAK_KEY = "arcadia:zen-speak";
 
-export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy }: ZenComposerProps) {
+export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy, notice = null }: ZenComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const [ear, setEar] = useState<Ear>("off");
   const [heard, setHeard] = useState("");
   const [line, setLine] = useState("");
@@ -56,6 +59,15 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   const current = useRef<Listening | null>(null);
   const textNow = useRef(text);
   textNow.current = text;
+  /** Changes the page now, not at the next render: a "send it" right after a phrase sends that phrase too. */
+  const edit = useCallback(
+    (change: (page: string) => string) => {
+      const next = change(textNow.current);
+      textNow.current = next;
+      setText(next);
+    },
+    [setText],
+  );
   const waitingReply = useRef(false);
   const lastSpoken = useRef<string | null>(null);
   const replyNow = useRef(reply);
@@ -120,20 +132,20 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         if (!final) return;
         const said = zenSpoken(t);
         if (said.kind === "words")
-          setText((page) => {
+          edit((page) => {
             const after = appendWords(page, said.text);
             lastPhrase.current = { before: page, after };
             return after;
           });
-        else if (said.kind === "newline") setText((page) => `${page.replace(/ +$/, "")}\n`);
-        else if (said.kind === "paragraph") setText((page) => `${page.replace(/\s+$/, "")}\n\n`);
+        else if (said.kind === "newline") edit((page) => `${page.replace(/ +$/, "")}\n`);
+        else if (said.kind === "paragraph") edit((page) => `${page.replace(/\s+$/, "")}\n\n`);
         else if (said.kind === "scratch")
-          setText((page) => {
+          edit((page) => {
             const last = lastPhrase.current;
             lastPhrase.current = null;
             return last && last.after === page ? last.before : scratchLast(page);
           });
-        else if (said.kind === "clear") setText("");
+        else if (said.kind === "clear") edit(() => "");
         else if (said.kind === "read") {
           // The ear is off while it reads, so it never hears itself.
           pause();
@@ -174,7 +186,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
       return;
     }
     current.current = l;
-  }, [local, onClose, send, setText, stop, pause, goOn]);
+  }, [local, onClose, send, edit, stop, pause, goOn]);
   listenRef.current = listen;
 
   const talk = () => {
@@ -196,6 +208,38 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     pause();
     void speak(reply).then(goOn);
   }, [reply, busy, open, speakReplies, pause, goOn]);
+
+  // A send that didn't go: say why here, and don't read a later, unrelated reply as its answer.
+  useEffect(() => {
+    if (!open || !notice) return;
+    waitingReply.current = false;
+    setLine(notice);
+  }, [notice, open]);
+
+  // A real modal: the page behind is inert (no tabbing or clicking into it, and screen
+  // readers skip it), and Esc is caught before any other key handler on the page sees it.
+  const closeNow = useRef(() => {});
+  closeNow.current = () => {
+    stop();
+    onClose();
+  };
+  useEffect(() => {
+    const el = layer.current;
+    if (!open || !el) return;
+    const behind = [...document.body.children].filter((c) => c !== el && !c.hasAttribute("inert"));
+    for (const c of behind) c.setAttribute("inert", "");
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeNow.current();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      for (const c of behind) c.removeAttribute("inert");
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
 
   // Leaving stops the ear and the voice.
   useEffect(() => {
@@ -222,12 +266,8 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   // A portal, so no clipped or transformed parent (the companion, a thread
   // pane) can trap the full-screen layer inside its own box.
   return createPortal(
-    <div className="zen-composer" role="dialog" aria-modal="true" aria-labelledby="zen-composer-to" onKeyDown={(e) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        stop();
-        onClose();
-      } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    <div ref={layer} className="zen-composer" role="dialog" aria-modal="true" aria-labelledby="zen-composer-to" onKeyDown={(e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         void send();
       }
@@ -250,7 +290,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
           className="zen-composer-page"
           value={text}
           placeholder={canTalk ? "Type, or press Talk and say it." : "Type your message."}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => edit(() => e.target.value)}
         />
         <p className="zen-composer-heard t-small" aria-live="polite" style={{ margin: 0 }}>
           {ear === "off" ? "" : heard || "Listening…"}

@@ -138,12 +138,18 @@ export function speechAvailable(): boolean {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
+/** Counts speak() and stopSpeaking() calls, so words still waiting for the voice list can tell they were stopped. */
+let spoken = 0;
+
 /** Speaks, replacing anything already being said. Resolves when done, cancelled or unsupported. */
 export function speak(text: string, onState?: (speaking: boolean) => void): Promise<void> {
   if (!speechAvailable() || !text) return Promise.resolve();
   const synth = window.speechSynthesis;
   synth.cancel();
+  const mine = ++spoken;
   return voicesReady().then(() => new Promise<void>((resolve) => {
+    // Stopped, or replaced by newer words, while the voice list loaded: say nothing.
+    if (mine !== spoken) return resolve();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = navigator.language || "en-US";
     // A voice on the device first: it works offline and answers at once.
@@ -188,6 +194,7 @@ export function localVoice(lang: string): SpeechSynthesisVoice | null {
 }
 
 export function stopSpeaking(): void {
+  spoken += 1;
   if (speechAvailable()) window.speechSynthesis.cancel();
 }
 

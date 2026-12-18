@@ -285,8 +285,11 @@ export function createLabIdeas(opts: {
 
     async add(req) {
       // A board only for an experiment that exists, so a typo or a deleted one can't leave an
-      // orphan board whose looks keep failing.
-      await opts.lab.context(req.name);
+      // orphan board whose looks keep failing. Only "no such experiment" refuses: a Lab that can't
+      // be read just now (a busy git, a slow disk) must not lose the idea; the look reports it.
+      await opts.lab.context(req.name).catch((error: unknown) => {
+        if (error instanceof OperatorError && error.code === "not_found") throw error;
+      });
       const held = (req.pictures ?? []).map((pid) => {
         if (!opts.pictures) throw new OperatorError("unavailable", "Pictures need the live coordinator on this host.");
         const p = opts.pictures.held(pid);
