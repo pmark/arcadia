@@ -55,3 +55,31 @@ describe("existing Plan approval card", () => {
   await mount(); expect(container.querySelector("section")).not.toBeNull();
  });
 });
+describe("existing Plan approval card, review fixes", () => {
+ afterEach(() => window.localStorage.clear());
+ const press = async (label: string) => {
+  const button = [...container.querySelectorAll("button")].find((b) => b.textContent === label);
+  await act(async () => { button?.click(); });
+ };
+ it("restores every set-aside card with one Show", async () => {
+  vi.stubGlobal("fetch", live({ items: [card(), card({ id: "plan-b", digest: "b".repeat(64), title: "Second" })], canApprove: true, unavailable: null }));
+  await mount();
+  await press("Not now"); await press("Not now");
+  expect(container.textContent).toContain("2 Plan approvals set aside.");
+  await press("Show");
+  expect(container.querySelectorAll("article")).toHaveLength(2);
+  expect(JSON.parse(window.localStorage.getItem("arcadia.activations.aside") ?? "[]")).toEqual([]);
+ });
+ it("drops an approved card even when the list can't be read again", async () => {
+  const succeeded = card({ receipt: { status: "succeeded", reason: "done", message: "ok", next: "" } });
+  const fetcher = vi.fn()
+   .mockResolvedValueOnce({ status: 200, ok: true, json: async () => ({ items: [card()], canApprove: true, unavailable: null }) })
+   .mockResolvedValueOnce({ status: 200, ok: true, json: async () => succeeded })
+   .mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", fetcher);
+  await mount();
+  await press("Approve existing Plan for local review");
+  expect(container.querySelector("article")).toBeNull();
+  expect(container.textContent).toContain("Approval recorded, but the list couldn't be read again.");
+ });
+});

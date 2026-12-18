@@ -17,28 +17,39 @@ export function GovernedActivations() {
  const [error, setError] = useState("");
  const [busy, setBusy] = useState(false);
  const [aside, setAside] = useState<string[]>(readAside);
- async function read() {
+ /** Reads the list. `loud` reports a failed read: only after an approval, when a silent failure would leave a stale card. */
+ async function read(loud = false) {
   try {
    const response = await fetch(route);
    if (response.status === 404 || response.status === 503) { setView(null); return; }
    if (!response.ok) throw new Error("Governed approvals could not be read");
    setView(await response.json() as ActivationsView);
-  } catch { /* Optional facility: an older or offline host leaves Focus usable. */ }
+  } catch {
+   /* Optional facility: an older or offline host leaves Focus usable. */
+   if (loud) setError("Approval recorded, but the list couldn't be read again. Reload Focus to see its receipt.");
+  }
  }
  useEffect(() => { if (!fixtures) void read(); }, [fixtures]);
  async function approve(id: string, digest: string) {
   setBusy(true); setError("");
+  let approved = false;
   try {
    const response = await fetch(route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, digest }) });
-   const result = await response.json() as { message?: string };
+   const result = await response.json() as ActivationCard & { message?: string };
    if (!response.ok) throw new Error(result.message || "Approval refused");
+   approved = true;
+   // The host answers with the card as it now stands; use it at once so a failed re-read can't leave the old card enabled.
+   setView((v) => v && { ...v, items: v.items.map((item) => item.id === id ? { ...item, receipt: result.receipt ?? item.receipt } : item) });
   } catch (e) { setError(String(e)); }
-  finally { await read(); setBusy(false); }
+  finally { await read(approved); setBusy(false); }
  }
- function setItemAside(digest: string, on: boolean) {
-  const next = on ? [...new Set([...aside, digest])] : aside.filter((d) => d !== digest);
+ /** Every change re-reads storage, so another tab's set-asides and several restores in one press all survive. */
+ function changeAside(change: (current: string[]) => string[]) {
+  const next = change(readAside());
   setAside(next); writeAside(next);
  }
+ const setItemAside = (digest: string, on: boolean) => changeAside((current) => on ? [...new Set([...current, digest])] : current.filter((d) => d !== digest));
+ const showAll = (digests: string[]) => changeAside((current) => current.filter((d) => !digests.includes(d)));
  if (fixtures) return null;
  const open = (view?.items ?? []).filter((item) => !settled(item));
  const shown = open.filter((item) => !aside.includes(item.digest));
@@ -47,7 +58,7 @@ export function GovernedActivations() {
  if (!shown.length && !error) {
   return <p className="t-small" aria-label="Plan approvals set aside">
    {hidden.length === 1 ? "1 Plan approval set aside." : `${hidden.length} Plan approvals set aside.`}{" "}
-   <button className="btn btn-quiet" onClick={() => hidden.forEach((item) => setItemAside(item.digest, false))}>Show</button>
+   <button className="btn btn-quiet" onClick={() => showAll(hidden.map((item) => item.digest))}>Show</button>
   </p>;
  }
  return <section className="panel stack" aria-label="Existing Plan approvals">
@@ -72,6 +83,6 @@ export function GovernedActivations() {
     </div>
    </article>;
   })}
-  {hidden.length > 0 && <p className="t-small">{hidden.length} more set aside. <button className="btn btn-quiet" onClick={() => hidden.forEach((item) => setItemAside(item.digest, false))}>Show</button></p>}
+  {hidden.length > 0 && <p className="t-small">{hidden.length} more set aside. <button className="btn btn-quiet" onClick={() => showAll(hidden.map((item) => item.digest))}>Show</button></p>}
  </section>;
 }
