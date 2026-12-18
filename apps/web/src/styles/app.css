@@ -6704,6 +6704,7 @@ details.activity-item[open] > .activity-item-line .step-line {
   max-width: var(--space-measure);
   margin: 0 auto;
   padding: var(--space-inset-card);
+  padding-block-end: calc(var(--space-inset-card) + var(--corner-row));
 }
 .voice-menu-header {
   display: grid;
@@ -6779,7 +6780,7 @@ details.activity-item[open] > .activity-item-line .step-line {
 
 .deployment-menu-card {
   display: grid;
-  gap: var(--space-gap-group);
+  gap: var(--space-inset-card);
   min-width: 0;
   background: var(--color-surface-raised);
   color: var(--color-ink-primary);
@@ -6799,7 +6800,7 @@ details.activity-item[open] > .activity-item-line .step-line {
 }
 .deployment-state .status-pair {
   justify-self: start;
-  min-height: var(--size-target-min);
+  margin-block: var(--space-gap-tight);
 }
 .deployment-verdict {
   display: grid;
@@ -6844,7 +6845,7 @@ details.activity-item[open] > .activity-item-line .step-line {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
   align-items: start;
-  gap: var(--space-gap-group);
+  gap: var(--space-gap-related);
 }
 .deployment-rows,
 .deployment-choices {
@@ -6862,7 +6863,6 @@ details.activity-item[open] > .activity-item-line .step-line {
   justify-content: space-between;
   align-items: baseline;
   gap: var(--space-gap-tight) var(--space-gap-related);
-  min-block-size: var(--size-target-min);
   padding-block: var(--space-gap-tight);
   border-bottom: 1px solid var(--color-line-subtle);
 }

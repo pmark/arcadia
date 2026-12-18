@@ -60,7 +60,7 @@ export function DeploymentMenuCard({ card, projectTitle, disabled }: { card: Dec
   return (
     <article className="panel deployment-menu-card" id={id} tabIndex={-1} aria-labelledby={`${id}-title`}>
       <header className="deployment-heading">
-        <p className="t-small">{projectTitle}</p>
+        {!card.plain?.deployment && <p className="t-small">{projectTitle}</p>}
         <h3 className="t-title" id={`${id}-title`}>{card.plain?.deployment ? `Deploy ${projectTitle}?` : card.title}</h3>
         <div className="deployment-state" role="status" ref={status} tabIndex={-1}>
           <StatusPair status={signal} size="sm" word={resultTitle} />
