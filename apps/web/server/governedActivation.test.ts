@@ -23,3 +23,11 @@ describe("governed activation setup words", () => {
   expect(activationSetup("operator@example.test")).toBeNull();
  });
 });
+describe("governed activation run liveness", () => {
+ it("treats a missing pid as alive and a gone one as stale", async () => {
+  const { alive } = await import("./governedActivation.ts");
+  expect(alive(undefined)).toBe(true);
+  expect(alive(process.pid)).toBe(true);
+  expect(alive(2 ** 22 + 12345)).toBe(false);
+ });
+});

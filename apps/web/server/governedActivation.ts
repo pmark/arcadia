@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { validateOperatorScriptContract } from "../../../src/operatorActions/libraryContract.js";
 import { OPERATOR_LIBRARY_RELATIVE } from "../../../src/operatorActions/projectLibraries.js";
 import { OperatorError } from "../src/contract/operator.ts";
-import type { ActivationCard } from "../src/contract/governedActivation.ts";
+import type { ActivationCard, ActivationProblem } from "../src/contract/governedActivation.ts";
 
 /** Tailscale Serve strips incoming identity headers and supplies its authenticated user's login.
  * Trust only a loopback proxy and an explicit host-configured principal. Local host processes
@@ -30,6 +30,11 @@ export function activationSetup(principal: string | undefined): string | null {
 }
 export function activationLibrary(env: NodeJS.ProcessEnv = process.env): string {
  return path.join(env.ARCADIA_OPERATOR_SCRIPT_LIBRARY?.trim() || path.join(os.homedir(), "Dev/MR/Arcadia/arcadia", OPERATOR_LIBRARY_RELATIVE), "operator-app");
+}
+/** Whether the process that wrote a "running" receipt still exists. Unknown pids count as alive, so a live run is never offered again. */
+export function alive(pid: unknown): boolean {
+ if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return true;
+ try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
 }
 export function loadActivation(library: string, id: string) {
  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new OperatorError("invalid", "Invalid activation identifier");
@@ -54,6 +59,7 @@ export function loadActivation(library: string, id: string) {
   if (saved.descriptorSha256 !== digest) throw new OperatorError("conflict", "Existing receipt belongs to different descriptor bytes; preserve and reconcile it");
   if (saved.schema !== "arcadia-plan-amendment-receipt-v1" || saved.id !== id || ![saved.status, saved.reason, saved.message, saved.next].every((v) => typeof v === "string")) throw new OperatorError("conflict", "Preserve and reconcile the unreadable activation receipt");
   receipt = { status: String(saved.status), reason: String(saved.reason), message: String(saved.message), next: String(saved.next) };
+  if (receipt.status === "running" && !alive(saved.pid)) receipt.stale = true;
  } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
  const view: ActivationCard = { id, digest, title: d.title, project: pin.envelope.project, plan: pin.envelope.plan, revision: pin.checkout.reviewedBase, action: pin.envelope.action, model: pin.settlement.model, effort: pin.settlement.effort, actions: pin.envelope.queueSegment, effect: d.desired_effect, does: d.authority.does, never: d.authority.never_does, receipt };
  return { file, view };
@@ -61,10 +67,21 @@ export function loadActivation(library: string, id: string) {
 export function createGovernedActivations(library = activationLibrary()) {
  const running = new Set<string>();
  return {
-  list(): ActivationCard[] {
-   try { return readdirSync(library).filter((n) => n.endsWith(".json")).flatMap((n) => {
-    try { return [loadActivation(library, n.slice(0, -5)).view]; } catch { return []; }
-   }); } catch { throw new OperatorError("unavailable", "The primary operator library is unavailable"); }
+  list(): { items: ActivationCard[]; problems: ActivationProblem[] } {
+   let names: string[];
+   try { names = readdirSync(library).filter((n) => n.endsWith(".json")); }
+   catch { throw new OperatorError("unavailable", "The primary operator library is unavailable"); }
+   const items: ActivationCard[] = [], problems: ActivationProblem[] = [];
+   for (const name of names) {
+    const id = name.slice(0, -5);
+    try {
+     const { view } = loadActivation(library, id);
+     // Only this process can know its own run is still going; its receipt may not say so yet.
+     if (view.receipt?.stale && running.has(id)) delete view.receipt.stale;
+     items.push(view);
+    } catch (error) { problems.push({ id, message: error instanceof Error ? error.message : String(error) }); }
+   }
+   return { items, problems };
   },
   async approve(input: unknown): Promise<ActivationCard> {
    const b = input as Record<string, unknown> | null;

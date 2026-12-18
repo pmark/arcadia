@@ -193,7 +193,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (path === ACTIVATIONS_PATH) {
         if (!opts.governedActivations) return send(res, 200, { items: [], canApprove: false, unavailable: "Governed activations are unavailable" });
         const authenticated = opts.authenticateActivation?.(req) === true;
-        if (req.method === "GET") return send(res, 200, { items: opts.governedActivations.list(), canApprove: authenticated, unavailable: authenticated ? null : opts.activationSetup || ACTIVATION_IDENTITY_HINT });
+        if (req.method === "GET") return send(res, 200, { ...opts.governedActivations.list(), canApprove: authenticated, unavailable: authenticated ? null : opts.activationSetup || ACTIVATION_IDENTITY_HINT });
         if (req.method === "POST") {
           if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "An explicit same-origin browser press is required" });
           if (!authenticated) return send(res, 403, { error: "forbidden", message: "Verified operator authentication and same-origin HTTPS press required" });

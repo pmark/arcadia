@@ -5,6 +5,9 @@ export interface ActivationCard {
  id: string; digest: string; title: string; project: string; plan: string; revision: string;
  action: string; model: string; effort: string; actions: string[]; effect: string;
  does: string[]; never: string[];
- receipt: { status: string; reason: string; message: string; next: string } | null;
+ /** stale: the receipt says running, but the run that wrote it is gone (killed or timed out); approving again is allowed. */
+ receipt: { status: string; reason: string; message: string; next: string; stale?: boolean } | null;
 }
-export interface ActivationsView { items: ActivationCard[]; canApprove: boolean; unavailable: string | null }
+/** A card file that couldn't be shown, so it never vanishes without a word. */
+export interface ActivationProblem { id: string; message: string }
+export interface ActivationsView { items: ActivationCard[]; canApprove: boolean; unavailable: string | null; problems?: ActivationProblem[] }

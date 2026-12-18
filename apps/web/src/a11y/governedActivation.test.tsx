@@ -39,9 +39,30 @@ describe("existing Plan approval card", () => {
   expect(container.querySelector("details")?.open).toBe(false);
   expect(container.querySelector<HTMLButtonElement>("button.btn:not(.btn-quiet)")?.disabled).toBe(true);
  });
- it("leaves Focus once the approval has succeeded", async () => {
-  vi.stubGlobal("fetch", live({ items: [card({ receipt: { status: "succeeded", reason: "done", message: "ok", next: "" } })], canApprove: true, unavailable: null }));
-  await mount(); expect(container.textContent).toBe("");
+ it("shrinks a succeeded approval to one line that Got it clears", async () => {
+  vi.stubGlobal("fetch", live({ items: [card({ receipt: { status: "succeeded", reason: "done", message: "ok", next: "Open a Project PR." } })], canApprove: true, unavailable: null }));
+  await mount();
+  expect(container.querySelector("article")).toBeNull();
+  expect(container.textContent).toContain("Approved: Approve activation of the sample Plan. Open a Project PR.");
+  const gotIt = [...container.querySelectorAll("button")].find((b) => b.textContent === "Got it");
+  await act(async () => { gotIt?.click(); });
+  expect(container.textContent).toBe("");
+ });
+ it("lets a run that stopped mid-way be approved again", async () => {
+  vi.stubGlobal("fetch", live({ items: [card({ receipt: { status: "running", reason: "STARTED", message: "m", next: "Wait for the durable result.", stale: true } })], canApprove: true, unavailable: null }));
+  await mount();
+  expect(container.textContent).toContain("The last approval run stopped before it finished.");
+  expect(container.querySelector<HTMLButtonElement>("button.btn:not(.btn-quiet)")?.disabled).toBe(false);
+ });
+ it("keeps a live run's Approve off", async () => {
+  vi.stubGlobal("fetch", live({ items: [card({ receipt: { status: "running", reason: "STARTED", message: "m", next: "Wait." } })], canApprove: true, unavailable: null }));
+  await mount();
+  expect(container.querySelector<HTMLButtonElement>("button.btn:not(.btn-quiet)")?.disabled).toBe(true);
+ });
+ it("names a card file that can't be shown instead of dropping it", async () => {
+  vi.stubGlobal("fetch", live({ items: [], problems: [{ id: "plan-x", message: "Existing receipt belongs to different descriptor bytes" }], canApprove: true, unavailable: null }));
+  await mount();
+  expect(container.textContent).toContain("A Plan approval (plan-x) can't be shown: Existing receipt belongs to different descriptor bytes");
  });
  it("can be set aside, and comes back when its descriptor changes", async () => {
   vi.stubGlobal("fetch", live({ items: [card()], canApprove: true, unavailable: null }));
@@ -81,5 +102,6 @@ describe("existing Plan approval card, review fixes", () => {
   await press("Approve existing Plan for local review");
   expect(container.querySelector("article")).toBeNull();
   expect(container.textContent).toContain("Approval recorded, but the list couldn't be read again.");
+  expect(container.textContent).toContain("Approved: Approve activation of the sample Plan.");
  });
 });
