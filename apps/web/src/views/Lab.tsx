@@ -71,6 +71,10 @@ function Head({ view }: { view: LabView | null }) {
         <h1 className="t-title grow">
           <span aria-hidden="true">🧪 </span>Lab
         </h1>
+        {/* An experiment built into the app, since Lab pages run sandboxed and can't read your cards. */}
+        <a className="btn btn-quiet" href={href({ name: "voice-menu" })}>
+          Voice menu
+        </a>
         {lab && (
           <a className="btn btn-quiet" href={href({ name: "project", slug: lab.slug, tab: "map", sheet: null })}>
             Room

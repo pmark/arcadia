@@ -48,8 +48,9 @@ import { createDraftStreams, draftWhy, type DraftStreams } from "./draftStream.t
 
 import { ACTIVATIONS_PATH } from "../src/contract/governedActivation.ts";
 import type { GovernedActivations } from "./governedActivation.ts";
-import { MAX_SPEECH_CHARS, SPEECH_PATH } from "../src/contract/speech.ts";
+import { HEAR_PATH, MAX_HEAR_BYTES, MAX_SPEECH_CHARS, SPEECH_PATH } from "../src/contract/speech.ts";
 import type { LocalSpeech } from "./speech.ts";
+import type { HostEars } from "./hear.ts";
 
 const MAX_BODY = 64 * 1024;
 
@@ -94,6 +95,8 @@ export interface OperatorHandlerOptions {
   selfSlug?: string;
   /** Arcadia's own voice (speech.ts). Absent, POST /speech answers that it is off and the app uses the device's voice. */
   speech?: LocalSpeech;
+  /** The host's ears for the voice menu (hear.ts). Absent, POST /hear answers that it is off and the app listens only where the browser can. */
+  ears?: HostEars;
 }
 
 /** One picture, base64 in JSON: about 4/3 of its bytes. */
@@ -199,6 +202,15 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (path === APP_UPDATE_PATH && (req.method === "GET" || req.method === "POST")) {
         if (!opts.appUpdate) return send(res, 200, APP_UPDATE_OFF);
         return send(res, 200, req.method === "POST" ? await opts.appUpdate.update() : await opts.appUpdate.view());
+      }
+      if (path === HEAR_PATH) {
+        if (req.method !== "POST") return send(res, 405, { error: "invalid", message: "Use POST" });
+        if (!opts.ears) return send(res, 503, { error: "unavailable", message: "Listening is off on this host: set ARCADIA_TRANSCRIBE_CMD" });
+        // Base64 in JSON is about four thirds of the audio's size.
+        const body = (await readJson(req, Math.ceil((MAX_HEAR_BYTES * 4) / 3) + 1024)) as Record<string, unknown> | null;
+        const type = typeof body?.type === "string" ? body.type : "";
+        const audio = Buffer.from(typeof body?.audio === "string" ? body.audio : "", "base64");
+        return send(res, 200, { words: await opts.ears.hear(audio, type) });
       }
       if (path === SPEECH_PATH) {
         if (req.method !== "POST") return send(res, 405, { error: "invalid", message: "Use POST" });

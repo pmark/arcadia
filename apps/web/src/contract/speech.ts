@@ -27,3 +27,28 @@ export function speakable(text: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+
+/**
+ * POST raw audio (the browser's own recording: audio/mp4 on iPhone, audio/webm
+ * in Chrome) → { words }. The host transcribes it with ARCADIA_TRANSCRIBE_CMD
+ * (whisper.cpp), the same transcriber as the Telegram front door; audio never
+ * leaves the Mac. 503 when no transcriber is set.
+ */
+export const HEAR_PATH = "/hear" as const;
+
+/** The most audio one request may carry: a few seconds of speech is about 50 KB. */
+export const MAX_HEAR_BYTES = 2 * 1024 * 1024;
+
+/**
+ * POST body: the recording as base64, in JSON, so it passes the same
+ * cross-site guard as every other write (writes must be application/json).
+ */
+export interface HearRequest {
+  /** The recording's content type, e.g. audio/mp4 or audio/webm. */
+  type: string;
+  audio: string;
+}
+
+export interface Heard {
+  words: string;
+}

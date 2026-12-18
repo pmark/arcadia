@@ -34,6 +34,7 @@ import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { CatchUpFab } from "./components/CatchUpFab.tsx";
+import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
 import { OutboxRunner } from "./client/outbox.ts";
@@ -128,6 +129,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
               place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
+            ) : place.name === "voice-menu" ? (
+              <VoiceMenu />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
             ) : place.name === "activity" ? (
