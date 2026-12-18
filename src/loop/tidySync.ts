@@ -81,7 +81,7 @@ function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void
       writeFileSync(lock, String(process.pid), { flag: "wx" });
       break;
     } catch {
-      reclaimStaleLock(lock);
+      if (reclaimStaleLock(lock)) continue;
       if (Date.now() >= deadline) {
         if (waitMs === 0) return false;
         throw new Error("The tidy ledger stayed locked by another writer.");
@@ -101,21 +101,30 @@ function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void
 
 /**
  * A writer killed mid-update leaves its lock; a ledger write takes milliseconds, so a minute-old one is
- * stale. It is renamed aside before it is judged, so a lock another writer just took is never deleted.
+ * stale. Only one process at a time may judge and remove it, under a second lock taken the same way, and
+ * it removes the lock only if it is still the same stale file it looked at. While the stale lock exists
+ * nobody else can take the ledger lock, so the one it removes can never be a fresh one.
  */
-function reclaimStaleLock(lock: string): void {
-  const claimed = `${lock}.${process.pid}.stale`;
+function reclaimStaleLock(lock: string): boolean {
+  const reclaim = `${lock}.reclaim`;
   try {
-    if (Date.now() - statSync(lock).mtimeMs <= 60_000) return;
-    renameSync(lock, claimed);
+    writeFileSync(reclaim, String(process.pid), { flag: "wx" });
   } catch {
-    return;
+    // Another process is reclaiming; a reclaim lock left by a crash is itself stale after a minute.
+    try {
+      if (Date.now() - statSync(reclaim).mtimeMs > 60_000) rmSync(reclaim, { force: true });
+    } catch { /* gone already */ }
+    return false;
   }
   try {
-    // Someone took a fresh lock between the look and the rename: give it back.
-    if (Date.now() - statSync(claimed).mtimeMs <= 60_000) renameSync(claimed, lock);
-    else rmSync(claimed, { force: true });
-  } catch { /* nothing to give back */ }
+    if (Date.now() - statSync(lock).mtimeMs <= 60_000) return false;
+    rmSync(lock, { force: true });
+    return true;
+  } catch {
+    return true; // released meanwhile: try again
+  } finally {
+    rmSync(reclaim, { force: true });
+  }
 }
 
 /**

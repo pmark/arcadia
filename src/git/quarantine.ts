@@ -769,12 +769,11 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
   const commonDir = gitCommonDir(repoRoot);
   const result: TidyPurgeResult = { worktreesPurged: [], failed: [], olderThanDays };
   // Files being deleted wait in a folder of their own, outside every run folder, so no quarantined
-  // worktree's name can ever be mistaken for a leftover. Whatever is there is already recorded as purged.
+  // worktree's name can ever be mistaken for a leftover.
   const purging = path.join(commonDir, "arcadia-tidy", "purging");
-  for (const name of existsSync(purging) ? readdirSync(purging) : []) {
-    try { rmSync(path.join(purging, name), { recursive: true, force: true }); } catch { /* tried again next time */ }
-  }
-  for (const manifest of listTidyRuns(repoRoot)) {
+  const runs = listTidyRuns(repoRoot);
+  reconcilePurging(purging, runs);
+  for (const manifest of runs) {
     const created = Date.parse(manifest.createdAt);
     if (!Number.isFinite(created) || created > cutoff) continue;
     const runRoot = quarantineRunRoot(commonDir, manifest.run);
@@ -815,6 +814,30 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
     }
   }
   return result;
+}
+
+/**
+ * Settles what an earlier purge left in the purging folder. A folder whose entry is recorded as purged is
+ * deleted. One moved aside by a purge that stopped before recording it is put back where undo looks for
+ * it, so nothing is deleted without its purge on record. Anything else is left alone.
+ */
+function reconcilePurging(purging: string, runs: TidyQuarantineManifest[]): void {
+  if (!existsSync(purging)) return;
+  const owners = new Map<string, { manifest: TidyQuarantineManifest; entry: QuarantinedWorktree }>();
+  for (const manifest of runs) {
+    for (const entry of manifest.worktrees) {
+      owners.set(`${manifest.run}-${path.basename(entry.quarantineDir)}`, { manifest, entry });
+    }
+  }
+  for (const name of readdirSync(purging)) {
+    const owner = owners.get(name);
+    if (!owner) continue;
+    const aside = path.join(purging, name);
+    try {
+      if (owner.entry.purgedAt) rmSync(aside, { recursive: true, force: true });
+      else if (!existsSync(owner.entry.quarantineDir)) renameSync(aside, owner.entry.quarantineDir);
+    } catch { /* tried again next time */ }
+  }
 }
 
 /**

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -78,6 +78,24 @@ describe("tidyDue", () => {
     expect(tidyDue(entry, new Date("2026-12-18T01:30:00Z"))).toBe(false);
     expect(tidyDue(entry, new Date("2026-12-18T02:00:00Z"))).toBe(true);
     expect(tidyDue({ ...entry, requestedAt: "2026-12-17T23:00:00.000Z" }, new Date("2026-12-18T02:00:00Z"))).toBe(false);
+  });
+});
+
+describe("the tidy ledger lock", () => {
+  it("takes over a lock a crashed writer left, but never one another writer holds now", () => {
+    const stateDir = temp("state");
+    const a = repo();
+    const lock = path.join(stateDir, "tidy-sync.json.lock");
+    writeFileSync(lock, "99999999");
+    expect(requestTidy(stateDir, a)).toBe(false);
+    expect(readFileSync(lock, "utf8")).toBe("99999999");
+
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(lock, old, old);
+    expect(requestTidy(stateDir, a)).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(`${lock}.reclaim`)).toBe(false);
+    expect(Object.values(readTidySync(stateDir).projects)[0]?.requestedAt).toBeTruthy();
   });
 });
 
@@ -190,6 +208,26 @@ describe("tidy purge", () => {
     const undone = runTidyUndoCommand({ repo: a, run: run.run }).data;
     expect(undone.worktreesRestored).toEqual([tree]);
     expect(git(tree, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("puts back files a purge moved aside but stopped before recording, so undo still has them", () => {
+    const a = repo();
+    const tree = landedWorktree(a, "interrupted");
+    workspaceWith(a);
+    tidyNoNetwork({ repo: a, apply: true });
+    const [run] = listTidyRuns(a);
+    const quarantined = run.worktrees[0].quarantineDir;
+    // The purge's first step, with the process gone before its manifest write.
+    const purging = path.join(git(a, "rev-parse", "--path-format=absolute", "--git-common-dir"), "arcadia-tidy", "purging");
+    mkdirSync(purging, { recursive: true });
+    renameSync(quarantined, path.join(purging, `${run.run}-${path.basename(quarantined)}`));
+
+    expect(purgeTidyQuarantine(a, { olderThanDays: 14 }).worktreesPurged).toEqual([]);
+    expect(existsSync(quarantined)).toBe(true);
+    expect(listTidyRuns(a)[0].worktrees[0].purgedAt).toBeUndefined();
+
+    runTidyUndoCommand({ repo: a, run: run.run });
+    expect(readFileSync(path.join(tree, ".env.local"), "utf8")).toBe("ignored\n");
   });
 
   it("never mistakes a quarantined worktree named like a leftover for one, and does not record a missing folder as purged", () => {
