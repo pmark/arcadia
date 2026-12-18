@@ -631,19 +631,19 @@ export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: 
 }
 
 /** When nothing can start, count each waiting agent task once per root cause, even across a fork and join. */
-export function waitReason(project: LoopProject, env = process.env): string {
+export function heldReason(project: LoopProject, env = process.env): string | null {
   const holds = new Map<string, { label: string; count: number }>();
-  const due = operatorStepsDue(project);
   for (const plan of project.plans) {
     if (plan.status !== "approved" || plan.parked) continue;
-    const tasks = project.tasks.filter((t) => t.planId === plan.id && !t.withdrawn).sort((a, b) => a.order - b.order);
+    const tasks = project.tasks
+      .filter((t) => t.planId === plan.id && !t.withdrawn && !isSettled(t) && t.status !== "skipped")
+      .sort((a, b) => a.order - b.order);
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const conflict = planInTheWay(project, plan);
     const waits = new Map<LoopTask, LoopTask[]>();
     let operator: LoopTask | undefined;
     for (const task of tasks) {
-      if (isSettled(task) || task.status === "skipped") continue;
-      const deps = task.dependsOn.map((id) => byId.get(id)).filter((t): t is LoopTask => !!t && !isSettled(t) && t.status !== "skipped");
+      const deps = task.dependsOn.map((id) => byId.get(id)).filter((t) => t !== undefined);
       // A later step waits for the first open operator step, which itself waits for every earlier step.
       if (operator) deps.push(operator);
       else if (isOperatorTask(task)) {
@@ -668,6 +668,7 @@ export function waitReason(project: LoopProject, env = process.env): string {
         let key = task.id;
         let label = `"${task.title}" (${task.status === "done" ? "awaiting merge" : task.status})`;
         if (isOperatorTask(task)) label = `your step "${task.title}" (on the Focus Board)`;
+        else if (task.status === "ready" && isHostDeployTask(project, task, env)) label = `"${task.title}" (launch on the Focus Board)`;
         else if (task.status === "ready" && conflict) {
           key = plan.id;
           if (seen.has(key)) continue;
@@ -680,9 +681,15 @@ export function waitReason(project: LoopProject, env = process.env): string {
       }
     }
   }
-  if (!holds.size) return due.length ? `waiting for your step "${due[0].task.title}" (on the Focus Board)` : "no ready task in an approved plan";
+  if (!holds.size) return null;
   return [...holds.values()].sort((a, b) => b.count - a.count)
     .map(({ label, count }) => `${label} holds ${count} task${count === 1 ? "" : "s"}`).join(", ");
+}
+
+/** A final operator step can still be due when no agent work is waiting. */
+export function operatorWaitReason(project: LoopProject): string | null {
+  const [first] = operatorStepsDue(project);
+  return first ? `waiting for your step "${first.task.title}" (on the Focus Board)` : null;
 }
 
 /** Marks a plan done once every task in it is done or skipped. */
