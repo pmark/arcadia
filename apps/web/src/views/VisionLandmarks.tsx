@@ -33,7 +33,10 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
   const intention = trace.find((i) => i.id === place.intention && i.milestone === selected);
   const ids = [...new Set([...(landmark?.intentionIds ?? []), ...trace.filter((i) => i.milestone === selected).map((i) => i.id)])].filter((id) => INTENTIONS.includes(id));
   const recoveredMark = evidence?.intentions.find((i) => i.id === place.intention && i.milestone === selected);
-  const achieved = complete && ids.length > 0 && ids.every((id) => trace.some((i) => i.id === id && i.milestone === selected && achievement(i)));
+  const m0 = evidence?.trace.m0;
+  const waiting = m0?.waiting.includes(selected);
+  const achieved = complete && (selected === "M0" ? !!m0?.provedAt
+    : !waiting && ids.length > 0 && ids.every((id) => trace.some((i) => i.id === id && i.milestone === selected && achievement(i))));
   const observed = trace.filter((i) => i.milestone === selected && !i.regression)
     .flatMap((i) => i.stages["verified-in-use"] ?? []).sort((a, b) => b.at.localeCompare(a.at))[0];
   const target = (id: string, intention?: string) => href({ name: "vision", project: place.project, landmark: id, intention });
@@ -52,7 +55,9 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
         </nav>
         <div>
           <h3>{selected}{landmark?.title ? ` · ${landmark.title}` : ""}</h3>
-          <p><strong>{achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
+          <p><strong>{waiting ? `${selected} waiting on M0` : achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
+          {m0?.unmet && <p>{m0.unmet}</p>}
+          {selected === "M0" && m0?.provedAt && <p>M0.6 proof passed · {m0.provedAt}</p>}
           {landmark?.flowPromise && <p>{landmark.flowPromise}</p>}
           <dl className="vision-facts">
             <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>

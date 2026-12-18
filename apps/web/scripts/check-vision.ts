@@ -39,6 +39,20 @@ const record = (input: LedgerInput) => api.recordVision(input, { by: operator, r
 const link = (project: string, aspiration: string, milestone: string, evidence: string) => record({
   kind: "link", project, aspiration, milestone, evidence, stance: "advances"
 });
+const proofCriterion = "Compare the board with the incoming agent brief.";
+/** Adds or removes the Vision Board's settled M0.6 proof step, which lifts the M0 gate on M1–M5. */
+const proveM0 = (on: boolean) => {
+  const project = api.getProject("arcadia");
+  project.plans = project.plans.filter((p) => p.id !== "board-plan");
+  project.tasks = project.tasks.filter((t) => t.id !== "m0-proof");
+  if (on) {
+    project.plans.push({ id: "board-plan", moduleId: null, title: "Arcadia Vision Board · Nothing is lost", outcome: "Nothing is lost", status: "approved", proposalId: null, priority: 0, approvedAt: at, createdAt: at, updatedAt: at });
+    project.tasks.push({ id: "m0-proof", planId: "board-plan", title: "M0.6 · Prove recovery", acceptance: [proofCriterion], status: "done", persona: "quinn", dependsOn: [], order: 0, openCardId: null, createdAt: at, updatedAt: at,
+      attempts: [{ id: "m0-proof-attempt", workerId: null, persona: "quinn", startedAt: at, endedAt: at, outcome: "done", links: [], summary: null,
+        report: { checks: [{ criterion: proofCriterion, met: "yes", evidence: "Compared all 14 intentions." }] } }] });
+  }
+  api.store.writeProject(project);
+};
 let unavailable = false;
 let incomplete = false;
 // The e2e spec builds into its own folder and names it here; by hand, build arcadia-web first.
@@ -111,7 +125,18 @@ try {
       else await stop.press("Enter");
       await expect(stop).toHaveAttribute("aria-current", "location");
       await expect(main.getByRole("heading", { name: `${landmark.id} · ${landmark.title}` })).toBeVisible();
-      if (landmark.id === "M2") await expect(main.getByText("Achieved", { exact: true })).toBeVisible();
+      if (landmark.id === "M2") {
+        // M1–M5 wait on the M0.6 proof; with it, M2's verified intentions count as achieved.
+        await expect(main.getByText("M2 waiting on M0", { exact: true })).toBeVisible();
+        await expect(main.getByText("Achieved", { exact: true })).toHaveCount(0);
+        proveM0(true);
+        await page.reload();
+        await expect(main.getByText("Achieved", { exact: true })).toBeVisible();
+        await expect(main.getByText("M2 waiting on M0", { exact: true })).toHaveCount(0);
+        proveM0(false);
+        await page.reload();
+        await expect(main.getByText("M2 waiting on M0", { exact: true })).toBeVisible();
+      }
       for (const id of landmark.intentionIds) {
         const mark = main.getByRole("link", { name: new RegExp(`^${id} Intention`) });
         if (isPhone) await mark.tap();

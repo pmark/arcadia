@@ -133,7 +133,11 @@ function lastReport(task: LoopTask): { report: WorkReport | undefined; links: st
 
 const WORST = { no: 0, partly: 1, yes: 2 } as const;
 
-function checksFor(criteria: string[], reported: CriterionCheck[]): CloseoutStep["checks"] {
+export function reportedChecks(report?: WorkReport): CriterionCheck[] {
+  return (report?.checks ?? []).map((check) => ({ ...check, criterion: check.criterion.replace(/^\d+[.)]\s+/, "") }));
+}
+
+export function checksFor(criteria: string[], reported: CriterionCheck[]): CloseoutStep["checks"] {
   return criteria.map((criterion) => {
     // Several steps may check the same line: the worst result stands, so a later "no" is never hidden by an earlier "yes".
     const found = reported.filter((check) => norm(check.criterion) === norm(criterion)).sort((a, b) => WORST[a.met] - WORST[b.met])[0];
@@ -151,7 +155,7 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   const allChecks: CriterionCheck[] = [];
   const steps: CloseoutStep[] = tasks.map((task) => {
     const { report, links } = task.status === "skipped" ? { report: undefined, links: [] } : lastReport(task);
-    const reported = (report?.checks ?? []).map((check) => ({ ...check, criterion: check.criterion.replace(/^\d+[.)]\s+/, "") }));
+    const reported = reportedChecks(report);
     allChecks.push(...reported);
     return {
       taskId: task.id,
