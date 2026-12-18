@@ -28,7 +28,7 @@ function kind(request) {
   if (request.mode === "navigate") return url.pathname.startsWith("/api/") || url.pathname.startsWith("/assets/") ? null : "page";
   if (url.pathname.startsWith("/assets/")) return "asset";
   if (url.pathname.startsWith("/api/v1/")) {
-    // Streams, the update poll and pictures are never saved.
+    // Streams, the update poll and pictures (held or committed, /assets/) are never saved.
     if (/\/(stream|events|pictures)(\/|$)/.test(url.pathname) || url.pathname.endsWith("/app/update")) return null;
     return "read";
   }
