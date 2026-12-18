@@ -10,7 +10,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { mergeBoard, readBoard, writeBoard, BOARD_SCHEMA, type BoardFile, type BoardStep } from "../src/loop/board.js";
-import { addDeployStep, deployNote, deployStepCode, foldDeploySteps } from "../src/loop/deployStep.js";
+import { addDeployStep, appOnlyShip, deployNote, deployStepCode, foldDeploySteps } from "../src/loop/deployStep.js";
 import { oneOffSpendUnknown, spendCheckWith } from "../src/loop/rails.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 import type { LaunchSpendResult } from "../src/spend/spendGuard.js";
@@ -96,14 +96,14 @@ class OneShot implements WorkerLauncher {
   }
 }
 
-function loop() {
+function loop(slug = "ppn", env: NodeJS.ProcessEnv = {}) {
   const state = tempDir();
-  const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => new Date("2026-12-12T18:00:00Z"));
-  api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+  const api = new LoopApi(state, { ARCADIA_LOOP: "1", ...env }, () => new Date("2026-12-12T18:00:00Z"));
+  api.registerProject({ slug, title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
   api.setEnabled(true);
-  const plan = api.addPlan("ppn", { title: "Pushover", outcome: "The dashboard banner clears" });
-  const task = api.addTask("ppn", { planId: plan.id, title: "Sync the Pushover worker's observability settings", acceptance: ["wrangler config matches the dashboard"] });
-  api.setPlanStatus("ppn", plan.id, "approved");
+  const plan = api.addPlan(slug, { title: "Pushover", outcome: "The dashboard banner clears" });
+  const task = api.addTask(slug, { planId: plan.id, title: "Sync the Pushover worker's observability settings", acceptance: ["wrangler config matches the dashboard"] });
+  api.setPlanStatus(slug, plan.id, "approved");
   const launcher = new OneShot();
   const tick = () => api.tick({ launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) });
   return { api, state, launcher, tick, taskId: task.id };
@@ -136,6 +136,24 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
     expect(step?.prs).toBeUndefined();
   });
 
+  const appNote = "Merging doesn't deploy this; to ship it: pnpm --filter arcadia-web build, then ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve on the connected Mac";
+  it.each([
+    { slug: "arcadia", self: "1", flow: "1", pull: undefined, ships: true },
+    { slug: "arcadia", self: undefined, flow: "1", pull: undefined, ships: false },
+    { slug: "arcadia", self: "1", flow: undefined, pull: undefined, ships: false },
+    { slug: "arcadia", self: "1", flow: "1", pull: "0", ships: false },
+    { slug: "ppn", self: "1", flow: "1", pull: undefined, ships: false }
+  ])("the loop's own app ships itself with no deploy step ($slug, self-restart=$self, flow=$flow, pull=$pull)", async ({ slug, self, flow, pull, ships }) => {
+    const { api, state, launcher, tick } = loop(slug, { ARCADIA_APP_SELF_RESTART: self, ARCADIA_PR_FLOW: flow, ARCADIA_PR_FLOW_PULL: pull, ARCADIA_OPERATOR_APP: "1" });
+    await tick();
+    launcher.outcome = { kind: "done", summary: `Added the view. ${appNote}`, links: ["https://github.com/pmark/arcadia/pull/9"] };
+    await tick();
+    const card = api.listCards().find((item) => item.kind === "done")!;
+    expect(card.title).toBe(`Ready to merge${ships ? "" : " (then deploy)"}: Sync the Pushover worker's observability settings`);
+    expect(card.body.split("\n")[0]).toContain(ships ? "This ships itself" : "Merging doesn't deploy this.");
+    expect(readBoard(state)?.steps.length ?? 0).toBe(ships ? 0 : 1);
+  });
+
   it("a task with no deploy note gets the plain card and no board step", async () => {
     const { api, state, launcher, tick } = loop();
     await tick();
@@ -145,6 +163,56 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
     expect(card.title).toBe("Ready to merge: Sync the Pushover worker's observability settings");
     expect(readBoard(state)).toBeNull();
   });
+});
+
+describe("operator app notes the app's own update covers", () => {
+  const running = { ARCADIA_OPERATOR_APP: "1", ARCADIA_APP_SELF_RESTART: "1" };
+  it.each([
+    "pnpm --filter ./apps/web build on the host, then restart arcadia loop serve",
+    "rebuild the host's Operator app from main, either with the app's Update button or pnpm --filter arcadia-web build and a restart of the host's loop serve",
+    "use the operator app's Update button (pull, build, restart under the supervisor) on the host after merge",
+    "POST /api/v1/app/update on the supervised Arcadia host",
+    "pnpm --filter arcadia-web build, then ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve on the connected Mac",
+    "restart the updated operator app on its host with ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve",
+    "rebuild the operator app (the app's Update arrow with ARCADIA_APP_SELF_RESTART=1, or pnpm --filter arcadia-web build)"
+  ])("covered: %s", (ship) => expect(appOnlyShip(ship, running)).toBe(true));
+
+  it.each([
+    "restart the Operator app service on this build (restart-arcadia-services) for Rowan, and run pnpm arcadia go-broker install on the host",
+    "run bash scripts/pilot/promote-beta.sh <merged-main-sha> from the release checkout, then arcadia-app restart on the beta pilot Mac",
+    "rebuild the operator app and seed the database",
+    "pnpm --filter arcadia-web build && pnpm migrate",
+    "restart the operator app with $(cat cmd)",
+    "scripts/services.sh restart",
+    "wrangler deploy --env production",
+    // Anything the app's own update (same environment, this host) wouldn't do keeps its step.
+    "set ARCADIA_TASK_SESSIONS=1 in the operator app's environment and restart it",
+    "restart the operator app with ARCADIA_NEW_FLAG=1",
+    "add ARCADIA_FOO to the operator app's launchd plist, then restart it",
+    "cp .env.example apps/web/.env.local and restart the operator app",
+    "rebuild the operator app and restart the Arcadia service",
+    "rebuild the operator app and restart the host",
+    "deploy the web app to Cloudflare Pages",
+    "restart the operator app after running the backfill script",
+    "rebuild the operator app after you rotate the token",
+    "update the operator app on the pilot Mac",
+    "restart loop serve on every connected Mac",
+    // The root build (dist, worker hooks, the bot) is not the app's own build.
+    "pnpm build, then restart the operator app",
+    "Pnpm build and restart the operator app",
+    "Restart the operator app then PNPM BUILD",
+    "npm run build and restart the web app",
+    "pnpm install && pnpm build && run arcadia loop serve",
+    // A flag the app doesn't already run with won't turn on by a same-environment restart.
+    "restart the operator app with ARCADIA_TASK_SESSIONS=1",
+    "ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve",
+    "restart the operator app supervisor",
+    "rebuild and restart the web app",
+    "rebuild the operator web app on the Arcadia host from main (pnpm --dir apps/web build) and restart the host's web app",
+    `restart the operator app ${"then rebuild it ".repeat(40)}`,
+    // Unusual wording is kept as a step rather than guessed.
+    "run pnpm --filter arcadia-web build, then restart the configured ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve process with its existing host flags"
+  ])("not covered: %s", (ship) => expect(appOnlyShip(ship, running)).toBe(false));
 });
 
 describe("one waiting deploy per project, not one per task", () => {

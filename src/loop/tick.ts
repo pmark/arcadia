@@ -14,10 +14,10 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
-import { addDeployStep, deployCardLine, deployNote } from "./deployStep.js";
+import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { heldReason, isHostDeployTask, isOperatorTask, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
+import { heldReason, isHostDeployTask, isOperatorTask, isSelfProject, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
@@ -152,7 +152,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (attempt?.hostDeploy) {
       outcome = await pollRelease(deps.store, project, task, attempt, deps.deployHost ?? deployHost, deps.deployApp, now(), deps.env);
       report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
-      if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now());
+      if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now(), deps.env);
       continue;
     }
     if (attempt && attempt.workerId === null) {
@@ -233,7 +233,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       // Only origins, and only hosts the repo's tracked files name (or loopback): a worker can't send data out through the check.
       outcome = { ...outcome, services: (await checkDetected(outcome.services, { check: deps.checkAddress, hostKnown: repoHostKnown(project.repoPath) })) as unknown[] };
     }
-    applyOutcome(deps.store, slug, task.id, outcome, now());
+    applyOutcome(deps.store, slug, task.id, outcome, now(), deps.env);
   }
 }
 
@@ -557,7 +557,7 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
 }
 
 /** Records a worker's result on its task and raises the matching card. Exported for the API and tests. */
-export function applyOutcome(store: LoopStore, slug: string, taskId: string, outcome: WorkerOutcome, at: Date): void {
+export function applyOutcome(store: LoopStore, slug: string, taskId: string, outcome: WorkerOutcome, at: Date, env: NodeJS.ProcessEnv = process.env): void {
   // Raise the card first, so the task can point at it.
   const project = store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -615,8 +615,11 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   if (outcome.kind === "done") {
     nextStatus = "done";
     // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
-    const ship = deployNote(outcome.summary);
-    let deployLine = "";
+    const noted = deployNote(outcome.summary);
+    // The loop's own operator app pulls merged main and restarts itself: no step to launch, nothing to Allow.
+    const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted, env);
+    const ship = selfShips ? null : noted;
+    let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : "";
     if (ship) {
       try {
         addDeployStep(store.stateDir, project, task, ship, prs, at);
