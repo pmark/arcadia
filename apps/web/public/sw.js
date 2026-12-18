@@ -29,7 +29,7 @@ function kind(request) {
   if (url.pathname.startsWith("/assets/")) return "asset";
   if (url.pathname.startsWith("/api/v1/")) {
     // Streams, the update poll and pictures (held or committed, /assets/) are never saved.
-    if (/\/(stream|events|pictures)(\/|$)/.test(url.pathname) || url.pathname.endsWith("/app/update")) return null;
+    if (/\/(stream|events|pictures)(\/|$)/.test(url.pathname) || url.pathname.startsWith("/api/v1/assets/") || url.pathname.endsWith("/app/update")) return null;
     return "read";
   }
   if (/^\/[^/]+\.(svg|png|ico|webmanifest|woff2)$/.test(url.pathname)) return "asset";
