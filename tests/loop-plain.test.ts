@@ -742,6 +742,11 @@ describe("plain-language asks", () => {
       "arcadia agent-ask vision --json",
       "arcadia loop draft show --project arcadia --json",
       "arcadia loop draft",
+      "arcadia loop vision trace",
+      "arcadia loop vision trace --project arcadia --json",
+      "arcadia loop vision",
+      "arcadia loop vision show --portfolio",
+      "arcadia loop vision synthesis --json",
       "arcadia design check docs/design/vision-board/record.yaml --matrix",
       "env XDG_CACHE_HOME=/private/tmp gh run view 50257838069 --repo pmark/arcadia --job 155008769349 --log"
     ]) expect(sh(command).tier, command).toBe("routine");
@@ -752,6 +757,11 @@ describe("plain-language asks", () => {
       "arcadia agent-ask vision --workspace /elsewhere",
       "arcadia loop draft show --project ppn",
       "arcadia loop draft submit --ops '[]'",
+      "arcadia loop vision trace --workspace /elsewhere",
+      "arcadia loop vision trace --project ppn",
+      "arcadia loop vision record --request-id x --entry '{}'",
+      "arcadia loop vision declare --text hi",
+      "arcadia loop vision synthesis --project arcadia",
       "arcadia design check x.yaml --workspace /elsewhere",
       "arcadia design check /etc/hosts",
       "printenv DATABASE_URL",
