@@ -644,6 +644,7 @@ export class LoopApi {
         attempt.outcome = "failed";
         attempt.summary = "Cancelled by the operator.";
       }
+      if (attempt?.outcome === "failed") attempt.resetByOperator = true;
       task.status = to;
       task.openCardId = null;
       task.updatedAt = at.toISOString();
@@ -1363,7 +1364,7 @@ export class LoopApi {
   /**
    * Starts Ellis on one pull request that can't merge: a task in the project's
    * paused "PR flow" plan, launched now. `by` is "operator" for a press and
-   * "loop" for the sweep's own start (whose failures retry quietly). Every hand-launch rail holds (OFF
+   * "loop" for the sweep's own start. Every hand-launch rail holds (OFF
    * switch, pause, caps, spend guard); a refusal throws with its reason.
    */
   async launchPrFix(slug: string, pr: FlowPr, deps: Omit<TickDeps, "store" | "env" | "now">, by: "loop" | "operator" = "operator"): Promise<LaunchResult> {

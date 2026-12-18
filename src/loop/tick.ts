@@ -149,6 +149,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
 
 async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date, watchingSince: Date): Promise<void> {
   const project = deps.store.requireProject(slug);
+  recoverFailureCards(deps.store, project, now());
   for (const task of project.tasks.filter((item) => item.status === "running")) {
     let attempt = task.attempts.at(-1);
     let outcome: WorkerOutcome | null;
@@ -624,13 +625,11 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   const links = outcome.links ?? [];
   // Running out of usage says nothing about the task: it waits for an agent, and no attempt is used up.
   const usageLimited = outcome.kind === "failed" && outcome.usageLimited !== undefined;
-  const failedSince = failuresSinceLastRetry(store, slug, task) + (outcome.kind === "failed" && !usageLimited ? 1 : 0);
   const totalCap = project.settings.maxAttempts * 3;
 
   let nextStatus: LoopTask["status"];
   let cardId: string | null = null;
   const capReached = task.attempts.filter((attempt) => !attempt.usageLimited).length - (usageLimited ? 1 : 0) >= totalCap;
-  // A hand launch is watched: its first failure goes straight to the operator.
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
   // Pictures the worker saved go on the card it raises, and only on a new one.
   const showArtifacts = (cardId: string): void => {
@@ -649,26 +648,6 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       if (imported.problems.length > 0) card.body = `${card.body}\n(Not shown: ${imported.problems.join("; ")}.)`;
     });
   };
-  const blocked = outcome.kind === "failed" && outcome.cause === "blocked";
-  const resumeConsequence = byOperator
-    ? "It's ready to launch again; press Launch when you want a fresh worker on it."
-    : "The task goes back in the queue for a fresh worker.";
-  const failedWords = causeWords(outcome.kind === "failed" ? outcome.cause : undefined, task.title);
-  const raiseFailed = (summary: string, recommended: "retry" | "skip" | null) => store.updateCards((file) => raiseCard(file, {
-    project: slug, taskId, kind: "failed", questionKey: `task:${taskId}:failed:${task.attempts.at(-1)?.id ?? "none"}`,
-    title: failedWords.title, body: failedWords.line ? `${failedWords.line}\n${summary}` : summary, links,
-    options: blocked ? blockedOptions(resumeConsequence) : [
-      { id: "retry", label: "Try again", consequence: resumeConsequence },
-      { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
-    ],
-    recommended: blocked ? "escalate" : recommended
-  }, at)).card.id;
-  const raiseFailedShowing = (summary: string, recommended: "retry" | "skip" | null): string => {
-    const id = raiseFailed(summary, recommended);
-    showArtifacts(id);
-    return id;
-  };
-
   const prs = outcome.kind === "done" ? pullRequestLinks(links) : [];
   if (outcome.kind === "done") {
     nextStatus = "done";
@@ -708,7 +687,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       // Answered before: hand the stored answer to the next worker instead of asking again.
       if (capReached) {
         nextStatus = "needs-you";
-        cardId = raiseFailed(`${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, "skip");
+        cardId = failureCard(store, slug, task, {
+          summary: `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
+        }, at).id;
       } else {
         nextStatus = "ready";
       }
@@ -717,17 +698,12 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       cardId = raised.card.id;
       if (raised.kind === "raised") showArtifacts(cardId);
     }
+  } else if (task.withdrawn || (usageLimited && !byOperator && !capReached)) {
+    nextStatus = "ready";
   } else {
-    // A wrong step, a wrong goal or an outside block isn't fixed by another attempt: only code failures retry quietly.
-    const notCode = outcome.cause !== undefined && outcome.cause !== "code";
-    const giveUp = outcome.retryable === false || notCode || byOperator || (!usageLimited && failedSince >= project.settings.maxAttempts) || capReached;
-    if (giveUp) {
-      nextStatus = "needs-you";
-      const pick = outcome.cause === "spec" ? null : outcome.retryable === false || outcome.cause === "intent" ? "skip" : "retry";
-      cardId = raiseFailedShowing(outcome.summary, pick);
-    } else {
-      nextStatus = "ready";
-    }
+    nextStatus = "needs-you";
+    cardId = failureCard(store, slug, task, outcome, at).id;
+    showArtifacts(cardId);
   }
 
   store.updateProject(slug, (fresh) => {
@@ -832,14 +808,62 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   if (outcome.usage) attempt.usage = outcome.usage;
 }
 
-/** Failed attempts since the operator last retried or cleared a blocker. */
-function failuresSinceLastRetry(store: LoopStore, slug: string, task: LoopTask): number {
-  const retries = store.readCards().cards
-    .filter((card) => card.project === slug && card.taskId === task.id && card.kind === "failed"
-      && (card.answer?.optionId === "retry" || card.answer?.optionId === "unblocked"))
-    .map((card) => card.answer?.answeredAt ?? "");
-  const since = retries.sort().at(-1) ?? "";
-  return task.attempts.filter((attempt) => attempt.outcome === "failed" && !attempt.usageLimited && attempt.startedAt > since).length;
+function failureKey(task: LoopTask): string {
+  return `task:${task.id}:failed:${task.attempts.at(-1)?.id ?? "none"}`;
+}
+
+function failureCard(store: LoopStore, slug: string, task: LoopTask, failure: {
+  summary: string; links?: string[]; cause?: TaskAttempt["cause"]; retryable?: boolean;
+}, at: Date): DecisionCard {
+  const questionKey = failureKey(task);
+  const blocked = failure.cause === "blocked";
+  const resume = task.attempts.at(-1)?.launchedBy === "operator"
+    ? "It's ready to launch again; press Launch when you want a fresh worker on it."
+    : "The task goes back in the queue for a fresh worker.";
+  const words = causeWords(failure.cause, task.title);
+  const pick = failure.cause === "spec" ? null : failure.retryable === false || failure.cause === "intent" ? "skip" : "retry";
+  return store.updateCards((file) => {
+    // A restart can replay the outcome between the card write and the task write.
+    const existing = file.cards.find((card) => card.project === slug && card.kind === "failed" && card.questionKey === questionKey);
+    if (existing) return existing;
+    return raiseCard(file, {
+      project: slug, taskId: task.id, kind: "failed", questionKey,
+      title: words.title, body: words.line ? `${words.line}\n${failure.summary}` : failure.summary, links: failure.links,
+      options: blocked ? blockedOptions(resume) : [
+        { id: "retry", label: "Try again", consequence: resume },
+        { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
+      ],
+      recommended: blocked ? "escalate" : pick
+    }, at).card;
+  });
+}
+
+/** Older loops could leave a failed attempt ready for a silent retry. Repair it before scheduling. */
+function recoverFailureCards(store: LoopStore, project: LoopProject, at: Date): void {
+  let failures: Map<string, DecisionCard> | undefined;
+  for (const task of project.tasks) {
+    if (task.withdrawn || !["ready", "failed", "needs-you"].includes(task.status)) continue;
+    const attempt = task.attempts.at(-1);
+    if (attempt?.outcome !== "failed" || attempt.usageLimited || attempt.resetByOperator) continue;
+    // Earlier resets only recorded a cancellation in the summary.
+    if (task.status === "ready" && attempt.summary === "Cancelled by the operator.") continue;
+    failures ??= new Map(store.readCards().cards
+      .filter((card) => card.project === project.slug && card.kind === "failed")
+      .map((card) => [card.questionKey, card]));
+    const existing = failures.get(failureKey(task));
+    // An answered card includes explicit retries and escalations that deliberately leave the task failed.
+    if (existing?.answer || (existing && task.status === "needs-you" && task.openCardId === existing.id)) continue;
+    const card = existing ?? failureCard(store, project.slug, task, {
+      summary: attempt.summary ?? "The worker failed.", links: attempt.links, cause: attempt.cause
+    }, at);
+    store.updateProject(project.slug, (fresh) => {
+      const target = fresh.tasks.find((item) => item.id === task.id);
+      if (!target || target.status !== task.status || target.attempts.at(-1)?.id !== attempt.id) return;
+      target.status = "needs-you";
+      target.openCardId = card.id;
+      target.updatedAt = at.toISOString();
+    }, at);
+  }
 }
 
 async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickReport, spendCheck: SpendCheck, now: () => Date): Promise<void> {
