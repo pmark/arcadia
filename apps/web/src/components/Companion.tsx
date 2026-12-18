@@ -585,6 +585,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
         placeholder={placeholder}
         field={field}
         id="companion-say"
+        draftKey={`companion:${auto ? "auto" : slug}`}
       />
       {actions && <p className="t-small companion-hint">{name} starts the work you ask for. Merges, and anything that can't be undone, wait for your word.</p>}
       {error?.slug === slug && <Failed error={error.error} />}

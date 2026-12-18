@@ -7,7 +7,7 @@ question: How should the Operator app keep every thought the operator types or s
 
 # Offline capture: nothing is ever lost
 
-Status: proposal, captured from the operator on 2026-12-17. It authorizes nothing. Only the first slice below is small enough to consider before the beta (Friday 2026-12-18).
+Status: proposal, captured from the operator on 2026-12-17. It authorizes nothing. Slice 1 is built; the operator asked on 2026-12-18 to build the rest in order.
 
 ## The operator's words
 
@@ -29,12 +29,13 @@ Rules that keep it safe: queued items are messages and ideas only. Answers to as
 ## What exists today (checked 2026-12-17)
 
 - The shared Draft panel (`apps/web/src/client/drafts.ts`) is live from the host and reconnects, but it has no on-device copy.
-- Composers (`components/Companion.tsx`, `components/AskBox.tsx`) keep typed text only in memory. A reload or a failed send can lose it.
+- Before slice 1, only the room's composer kept its text, in `sessionStorage` (this tab only), and it dropped the text the moment a send started. The companion, thread replies, Lab, Zen and task notes kept nothing.
+- **Slice 1 built (2026-12-18):** `apps/web/src/client/keptWords.ts` keeps every composer's words in `localStorage` per key (room, companion, thread, Lab new experiment, Lab experiment, Zen "Start something", task notes). A send keeps its words apart until the host has them; if the page closes mid-send they come back in the field with a note that they may not have been sent. A failed send puts the words back with "Not sent". Pictures are not kept yet (slice 2).
 - No service worker, no outbox.
 
 ## Next actions
 
-1. **Before the beta, if the operator wants it:** slice 1 alone. It is the cheapest guard for "nothing is ever lost" and touches only the composers.
-2. After the beta: slices 2 and 3 together, then 4 with the Zen composer.
+1. Slice 1: built.
+2. Slices 2 and 3 together, then 4 with the Zen composer.
 
 Revival trigger: the beta ships, or a tester reports lost text.
