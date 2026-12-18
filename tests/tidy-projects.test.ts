@@ -348,16 +348,16 @@ describe("what the archive is worth", () => {
     expect(run.branches.map((b) => b.branch).sort()).toEqual(["claude/landed", "rowan/idea"]);
 
     // Within the retention nothing is let go: undo must still be whole.
-    const early = reviewTidyArchive(a, { baseRef: "main", baseFetched: true, olderThanDays: 14, now: new Date() });
+    const early = reviewTidyArchive(a, { baseRef: "main", mayDrop: true, olderThanDays: 14, now: new Date() });
     expect(early.dropped).toEqual([]);
     expect(early.holdingWork.map((w) => [w.branch, w.subject])).toEqual([["rowan/idea", "An idea nobody merged"]]);
 
     // A base that couldn't be fetched may be stale: it lists, it never lets go.
-    const unfetched = reviewTidyArchive(a, { baseRef: "main", baseFetched: false, olderThanDays: 14, now: later });
+    const unfetched = reviewTidyArchive(a, { baseRef: "main", mayDrop: false, olderThanDays: 14, now: later });
     expect(unfetched.dropped).toEqual([]);
     expect(unfetched.holdingWork.map((w) => w.branch)).toEqual(["rowan/idea"]);
 
-    const review = reviewTidyArchive(a, { baseRef: "main", baseFetched: true, olderThanDays: 14, now: later });
+    const review = reviewTidyArchive(a, { baseRef: "main", mayDrop: true, olderThanDays: 14, now: later });
     expect(review.dropped.map((d) => d.name)).toEqual(["claude/landed"]);
     expect(review.holdingWork.map((w) => w.branch)).toEqual(["rowan/idea"]);
     expect(git(a, "for-each-ref", "--format=%(refname)", "refs/arcadia/tidy")).not.toMatch(/claude\/landed/);
@@ -385,7 +385,7 @@ describe("what the archive is worth", () => {
     tidyNoNetwork({ repo: a, apply: true, now: later });
     expect(listTidyRuns(a)[0].branches.map((b) => b.branch)).toEqual(["codex/redone"]);
 
-    const review = reviewTidyArchive(a, { baseRef: "main", baseFetched: true, olderThanDays: 14, now: later });
+    const review = reviewTidyArchive(a, { baseRef: "main", mayDrop: true, olderThanDays: 14, now: later });
     expect(review.dropped.map((d) => d.name)).toEqual(["codex/redone"]);
     // Nothing left to restore: the run itself is gone.
     expect(listTidyRuns(a)).toEqual([]);

@@ -434,6 +434,11 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
         worktreesAfterRetirement.map((record) => shortBranch(record.branch)).filter((b): b is string => b !== null)
       );
       for (const entry of branches) {
+        if ((entry.verdict === "stale" || entry.verdict === "merged") && options.shouldStop?.()) {
+          entry.retired = false;
+          entry.reason = `${entry.reason} Left for the next run: this one was stopped.`;
+          continue;
+        }
         if (entry.verdict === "stale") {
           archiveStaleBranch(entry, checkedOutBranches, runId);
           continue;

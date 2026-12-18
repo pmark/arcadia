@@ -99,10 +99,13 @@ pinned under `refs/arcadia/tidy/` so `tidy undo` re-creates the worktree at it.
 `tidy purge` and the applied `tidy projects` (not a direct `tidy --apply`)
 also delete rebuildable folders (`node_modules`, framework caches) from a
 quarantined worktree at once, unless the commit tracks files there. After the
-14 days, an archived ref whose content the freshly fetched base branch already
-has is dropped (logged in `.git/arcadia-tidy/dropped.jsonl`); with an unfetched
-base nothing is dropped. Archived branches still holding work are listed each
-run, never dropped.
+retention (14 days by default; `--quarantine-days` changes it), an archived ref
+whose content the freshly fetched base branch already has is dropped, and
+`tidy undo` no longer restores it; its tip is logged first in
+`arcadia-tidy/dropped.jsonl` under the common Git directory
+(`git rev-parse --git-common-dir`), so `git branch <name> <tip>` brings it back
+while git still has the objects. With an unfetched base nothing is dropped.
+Archived branches still holding work are listed each run, never dropped.
 The Operator app runs `tidy projects --if-due --apply` daily for every project
 and sooner after new merges reach a checkout (`ARCADIA_TIDY_DAILY=0` turns it
 off). Before comparing

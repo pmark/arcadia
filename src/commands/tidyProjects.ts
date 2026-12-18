@@ -136,8 +136,9 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
       // Each phase looks again before it starts, so an unwatched run stops between them too.
       const purge = options.apply && stopReason() === null ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now }) : null;
       const slim = options.apply && stopReason() === null ? slimTidyQuarantine(top, { now }) : null;
-      const archive = options.apply && stopReason() === null
-        ? reviewTidyArchive(top, { baseRef: report.comparisonRef, baseFetched: report.fetched, olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null })
+      // A preview lists the archived work too; only an applied run lets anything go.
+      const archive = stopReason() === null
+        ? reviewTidyArchive(top, { baseRef: report.comparisonRef, mayDrop: options.apply === true && report.fetched, olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null })
         : null;
       purgeFailed = (purge?.failed.length ?? 0) + (slim?.failed.length ?? 0) + (archive?.failed.length ?? 0) > 0;
       const kept = report.worktrees.filter((entry) => !entry.retired && entry.verdict !== "protected" && entry.verdict !== "merged" && entry.verdict !== "missing" && entry.verdict !== "detached").length;

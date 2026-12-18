@@ -962,7 +962,11 @@ export function slimTidyQuarantine(repoRoot: string, input: { now?: Date } = {})
         const tree = path.join(entry.quarantineDir, "worktree");
         if (!existsSync(tree)) continue;
         try {
-          removeRebuildable(tree, "", (relative) => trackedAt(repoRoot, entry.head, relative));
+          if (!removeRebuildable(tree, "", (relative) => trackedAt(repoRoot, entry.head, relative))) {
+            // Not marked slimmed, so it is never skipped as done; its files go with the purge at the latest.
+            result.failed.push({ path: entry.worktreePath, error: `Folders nested deeper than ${SLIM_MAX_DEPTH} levels were not looked at.` });
+            continue;
+          }
           entry.slimmedAt = (input.now ?? new Date()).toISOString();
           changed = true;
           result.worktreesSlimmed.push(entry.worktreePath);
@@ -984,21 +988,27 @@ function trackedAt(repoRoot: string, head: string, relative: string): boolean {
   return listed === null || listed.trim() !== "";
 }
 
-function removeRebuildable(dir: string, relative: string, tracked: (relative: string) => boolean, depth = 0): void {
-  if (depth > 5) return;
+const SLIM_MAX_DEPTH = 16;
+
+/** Deletes the rebuildable folders under `dir`; false when the depth limit left some of it unlooked at. */
+function removeRebuildable(dir: string, relative: string, tracked: (relative: string) => boolean, depth = 0): boolean {
+  if (depth > SLIM_MAX_DEPTH) return false;
+  let complete = true;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === ".git") continue;
     const full = path.join(dir, entry.name);
     const rel = relative ? `${relative}/${entry.name}` : entry.name;
-    if (REBUILDABLE_DIRS.has(entry.name)) {
+    // Only a folder (or a link) can be a cache; a file that happens to share the name is left alone.
+    if (REBUILDABLE_DIRS.has(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())) {
       // A folder the project commits under this name is code, not a cache: it stays, and so does anything in it.
       if (tracked(rel)) continue;
       // A link named like one goes as a link; its target is never followed.
       rmSync(full, { recursive: !entry.isSymbolicLink(), force: true });
     } else if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      removeRebuildable(full, rel, tracked, depth + 1);
+      complete = removeRebuildable(full, rel, tracked, depth + 1) && complete;
     }
   }
+  return complete;
 }
 
 export interface TidyArchiveReview {
@@ -1018,15 +1028,15 @@ export interface TidyArchiveReview {
  */
 export function reviewTidyArchive(
   repoRoot: string,
-  input: { baseRef: string; olderThanDays: number; now?: Date; baseFetched: boolean; shouldStop?: () => boolean }
+  input: { baseRef: string; olderThanDays: number; now?: Date; mayDrop: boolean; shouldStop?: () => boolean }
 ): TidyArchiveReview {
   const commonDir = gitCommonDir(repoRoot);
   const review: TidyArchiveReview = { dropped: [], holdingWork: [], failed: [] };
   // One resolved commit is the whole proof: the ref can move while this runs, the judgement can't.
   const baseCommit = tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `${input.baseRef}^{commit}`])?.trim();
   const baseTree = baseCommit ? tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `${baseCommit}^{tree}`])?.trim() : undefined;
-  // Only a base just fetched from origin may let anything go; a stale local copy can still list, never drop.
-  const mayDrop = input.baseFetched;
+  // Only an applied run against a base just fetched from origin may let anything go; otherwise it only lists.
+  const mayDrop = input.mayDrop;
   if (!baseCommit || !baseTree) {
     review.failed.push({ name: input.baseRef, error: "The base branch could not be read; nothing was reviewed." });
     return review;
@@ -1049,15 +1059,24 @@ export function reviewTidyArchive(
       return present;
     };
     const drop = (manifest: TidyQuarantineManifest, name: string, ref: string, tip: string): boolean => {
-      if (tryGit(repoRoot, ["update-ref", "-d", ref, tip]) === null) {
+      // The receipt is written first: a ref is never gone without its tip on record to bring it back.
+      try {
+        const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, base: baseCommit, reason: "content already on " + input.baseRef });
+        writeFileSync(path.join(commonDir, "arcadia-tidy", "dropped.jsonl"), `${line}\n`, { flag: "a" });
+      } catch (error) {
+        review.failed.push({ name, error: `Could not record dropping ${ref}, so it was kept: ${error instanceof Error ? error.message : String(error)}` });
+        return false;
+      }
+      // Already gone (an earlier review stopped after deleting it) finishes as dropped; the manifest catches up.
+      const present = tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", ref]) !== null;
+      if (present && tryGit(repoRoot, ["update-ref", "-d", ref, tip]) === null) {
         review.failed.push({ name, error: `Could not drop ${ref}.` });
         return false;
       }
-      const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, base: baseCommit, reason: "content already on " + input.baseRef });
-      writeFileSync(path.join(commonDir, "arcadia-tidy", "dropped.jsonl"), `${line}\n`, { flag: "a" });
       review.dropped.push({ run: manifest.run, name, tip });
       return true;
     };
+    const purging = path.join(commonDir, "arcadia-tidy", "purging");
     for (const manifest of listTidyRuns(repoRoot)) {
       if (input.shouldStop?.()) break;
       const created = Date.parse(manifest.createdAt);
@@ -1071,8 +1090,11 @@ export function reviewTidyArchive(
         return true;
       });
       // A purged worktree is only its pinned commit now: the same test applies. One still holding files stays.
+      // Its entry stays until the purge has really removed the files, so the next purge can still finish it.
       const worktrees = manifest.worktrees.filter((entry) =>
-        !(old && entry.purgedAt && contentOnBase(entry.head) && drop(manifest, entry.worktreePath, entry.pinRef, entry.head)));
+        !(old && entry.purgedAt
+          && !existsSync(entry.quarantineDir) && !existsSync(path.join(purging, `${manifest.run}-${path.basename(entry.quarantineDir)}`))
+          && contentOnBase(entry.head) && drop(manifest, entry.worktreePath, entry.pinRef, entry.head)));
       if (branches.length === manifest.branches.length && worktrees.length === manifest.worktrees.length) continue;
       if (branches.length === 0 && worktrees.length === 0) {
         rmSync(quarantineRunRoot(commonDir, manifest.run), { recursive: true, force: true });
