@@ -58,6 +58,12 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   textNow.current = text;
   const waitingReply = useRef(false);
   const lastSpoken = useRef<string | null>(null);
+  const replyNow = useRef(reply);
+  replyNow.current = reply;
+  /** Talk is on: listening comes back after each pause (reading aloud, sending). */
+  const talking = useRef(false);
+  /** The page before and after the last phrase heard, so "scratch that" takes off just that phrase. */
+  const lastPhrase = useRef<{ before: string; after: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -67,47 +73,76 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
 
   const stop = useCallback(() => {
     want.current = false;
+    talking.current = false;
     current.current?.stop();
     current.current = null;
     setEar("off");
     setHeard("");
   }, []);
 
+  /** Stops the ear for a moment (its own voice reading, a send) without ending the conversation. */
+  const pause = useCallback(() => {
+    want.current = false;
+    current.current?.abort();
+    current.current = null;
+    setHeard("");
+  }, []);
+
+  const listenRef = useRef<() => void>(() => {});
+  /** After a pause, listens again if Talk is still on. */
+  const goOn = useCallback(() => {
+    if (!talking.current) return;
+    want.current = true;
+    listenRef.current();
+  }, []);
+
   const send = useCallback(async () => {
     const words = textNow.current.trim();
     if (!words || busy) return;
     setLine("Sending…");
+    // The reply on screen now answers the last send: only a new one is read aloud.
+    lastSpoken.current = replyNow.current;
     waitingReply.current = true;
-    lastSpoken.current = null;
+    lastPhrase.current = null;
     await onSend(words);
     setLine("");
   }, [busy, onSend]);
 
   const listen = useCallback(() => {
-    if (!want.current) return;
+    // One recognizer at a time: a second start would hear the same words twice.
+    if (!want.current || current.current) return;
     setEar("listening");
-    const l = listenOnce({
+    const l: Listening | null = listenOnce({
       local: local === "available",
       onText: (t, final) => {
         setEar("hearing");
         setHeard(final ? "" : t);
         if (!final) return;
         const said = zenSpoken(t);
-        if (said.kind === "words") setText((page) => appendWords(page, said.text));
+        if (said.kind === "words")
+          setText((page) => {
+            const after = appendWords(page, said.text);
+            lastPhrase.current = { before: page, after };
+            return after;
+          });
         else if (said.kind === "newline") setText((page) => `${page.replace(/ +$/, "")}\n`);
         else if (said.kind === "paragraph") setText((page) => `${page.replace(/\s+$/, "")}\n\n`);
-        else if (said.kind === "scratch") setText(scratchLast);
+        else if (said.kind === "scratch")
+          setText((page) => {
+            const last = lastPhrase.current;
+            lastPhrase.current = null;
+            return last && last.after === page ? last.before : scratchLast(page);
+          });
         else if (said.kind === "clear") setText("");
         else if (said.kind === "read") {
-          want.current = false;
-          void speak(textNow.current || "There's nothing on the page yet.").then(() => {
-            want.current = true;
-            listen();
-          });
+          // The ear is off while it reads, so it never hears itself.
+          pause();
+          void speak(textNow.current || "There's nothing on the page yet.").then(goOn);
         } else if (said.kind === "send") {
-          // Listening pauses for the answer and comes back after it is read.
-          want.current = false;
-          void send();
+          // Listening pauses while it sends and comes back once the host has it, so
+          // the conversation goes on whether or not a reply is read aloud.
+          pause();
+          void send().then(goOn);
         } else if (said.kind === "stop") stop();
         else if (said.kind === "close") {
           stop();
@@ -115,6 +150,8 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         }
       },
       onEnd: () => {
+        // A recognizer paused or replaced since then is no longer the current one.
+        if (current.current !== l) return;
         current.current = null;
         setHeard("");
         if (want.current) listen();
@@ -124,22 +161,27 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         // Silence just means listen again; anything else stops and says why.
         if (code === "no-speech") return;
         want.current = false;
+        talking.current = false;
+        setEar("off");
         setLine(code === "network" ? `${message} Use offline voice, if offered, to listen without one.` : message);
       }
     });
     if (!l) {
       want.current = false;
+      talking.current = false;
       setEar("off");
       setLine("This browser can't listen. Type instead.");
       return;
     }
     current.current = l;
-  }, [local, onClose, send, setText, stop]);
+  }, [local, onClose, send, setText, stop, pause, goOn]);
+  listenRef.current = listen;
 
   const talk = () => {
     if (ear !== "off") return stop();
     stopSpeaking();
     setLine("");
+    talking.current = true;
     want.current = true;
     listen();
   };
@@ -150,17 +192,16 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     lastSpoken.current = reply;
     waitingReply.current = false;
     if (!speakReplies || !speechAvailable()) return;
-    void speak(reply).then(() => {
-      if (!open) return;
-      want.current = true;
-      listen();
-    });
-  }, [reply, busy, open, speakReplies, listen]);
+    // The ear is off while the reply is read, so it never takes the reply for the operator's words.
+    pause();
+    void speak(reply).then(goOn);
+  }, [reply, busy, open, speakReplies, pause, goOn]);
 
   // Leaving stops the ear and the voice.
   useEffect(() => {
     if (open) return;
     want.current = false;
+    talking.current = false;
     current.current?.abort();
     current.current = null;
     stopSpeaking();
@@ -226,7 +267,10 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
             </button>
           )}
           {speechAvailable() && (
-            <button type="button" className="btn btn-large btn-quiet" onClick={() => void speak(text || "There's nothing on the page yet.")} disabled={!text.trim()}>
+            <button type="button" className="btn btn-large btn-quiet" onClick={() => {
+                pause();
+                void speak(text || "There's nothing on the page yet.").then(goOn);
+              }} disabled={!text.trim()}>
               Read it back
             </button>
           )}

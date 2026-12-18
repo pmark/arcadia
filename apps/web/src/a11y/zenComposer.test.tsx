@@ -99,10 +99,78 @@ describe("the Zen composer", () => {
     act(() => made.at(-1)!.say("and blue"));
     expect(page).toBe("Make the moon bigger. And blue");
     act(() => made.at(-1)!.say("scratch that"));
-    expect(page).toBe("Make the moon bigger. ");
+    expect(page).toBe("Make the moon bigger.");
+    // "send it" ends that recognizer's turn and starts the next one; the send pauses it.
     act(() => made.at(-1)!.say("send it"));
+    const paused = made.length;
     await settle();
     expect(sent).toEqual(["Make the moon bigger."]);
+    // With no reply read aloud, it listens again by itself after the send.
+    expect(made.length).toBe(paused + 1);
+    act(() => made.at(-1)!.say("now the stars"));
+    expect(page).toBe("Now the stars");
+  });
+
+  it("scratches only the last phrase it heard", async () => {
+    act(() => root!.render(<Harness />));
+    await settle();
+    act(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "Talk")!.click());
+    act(() => made.at(-1)!.say("make it red"));
+    act(() => made.at(-1)!.say("with a glow"));
+    act(() => made.at(-1)!.say("scratch that"));
+    expect(page).toBe("Make it red");
+  });
+
+  it("reads only a new reply aloud, with the ear off while it reads", async () => {
+    const spoken: string[] = [];
+    let finish = () => {};
+    (window as unknown as Record<string, unknown>).speechSynthesis = {
+      cancel: () => {},
+      getVoices: () => [{ lang: "en-US", localService: true }],
+      speak: (u: { text: string; onend?: () => void }) => {
+        spoken.push(u.text);
+        finish = () => u.onend?.();
+      }
+    };
+    (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = class {
+      text: string;
+      lang = "";
+      voice: unknown = null;
+      onstart: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(t: string) {
+        this.text = t;
+      }
+    };
+    let setReply: (r: string | null) => void = () => {};
+    function Replying() {
+      const [text, setText] = useState("");
+      const [reply, set] = useState<string | null>("An old answer.");
+      setReply = set;
+      page = text;
+      return <ZenComposer open onClose={() => {}} text={text} setText={setText} onSend={async (w) => void sent.push(w)} to="Rowan" reply={reply} busy={false} />;
+    }
+    try {
+      act(() => root!.render(<Replying />));
+      await settle();
+      act(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "Talk")!.click());
+      act(() => made.at(-1)!.say("is it live"));
+      act(() => made.at(-1)!.say("send"));
+      await settle();
+      expect(spoken).toEqual([]);
+      const ears = made.length;
+      act(() => setReply("Yes, it's live."));
+      await settle();
+      expect(spoken).toEqual(["Yes, it's live."]);
+      expect(made.length).toBe(ears);
+      act(() => finish());
+      await settle();
+      expect(made.length).toBe(ears + 1);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).speechSynthesis;
+      delete (globalThis as Record<string, unknown>).SpeechSynthesisUtterance;
+    }
   });
 
   it("closes on Esc", async () => {

@@ -196,7 +196,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setText("");
     setAsking(null);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
-    if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}) })) {
+    if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {
       // No connection: it waits on this device and goes by itself when the host is back (client/outbox.ts).
       kept.done();
       setAnnounce("No connection. Saved on this device; it sends by itself when the host is back.");

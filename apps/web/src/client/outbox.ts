@@ -25,6 +25,8 @@ export interface Queued {
   slug: string;
   words: string;
   about?: About;
+  /** The composer it was written in (its Project's slug, "*" for one with none), when that isn't `slug`. */
+  from?: string;
   /** When it was queued (ms). */
   at: number;
   /** Failed sends while the host answered (a 5xx, a timeout): retried until MAX_TRIES. */
@@ -87,8 +89,15 @@ function writeAll(items: Queued[]): boolean {
 }
 
 /** Puts a message in the outbox; false when this device can't keep it (storage refused). */
-export function queueMessage(item: { slug: string; words: string; about?: About }, now = Date.now()): Queued | null {
-  const q: Queued = { id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, slug: item.slug, words: item.words, ...(item.about ? { about: item.about } : {}), at: now };
+export function queueMessage(item: { slug: string; words: string; about?: About; from?: string }, now = Date.now()): Queued | null {
+  const q: Queued = {
+    id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    slug: item.slug,
+    words: item.words,
+    ...(item.about ? { about: item.about } : {}),
+    ...(item.from && item.from !== item.slug ? { from: item.from } : {}),
+    at: now
+  };
   return writeAll([...readAll(), q]) ? q : null;
 }
 

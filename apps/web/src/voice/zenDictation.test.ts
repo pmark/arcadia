@@ -21,6 +21,8 @@ describe("Zen dictation", () => {
   it("scratches the last sentence or line", () => {
     expect(scratchLast("Hello there. How are you")).toBe("Hello there. ");
     expect(scratchLast("One\nTwo")).toBe("One\n");
-    expect(scratchLast("Only one")).toBe("");
+    expect(scratchLast("Buy milk, then call Mira")).toBe("Buy milk");
+    expect(scratchLast("Only one")).toBe("Only");
+    expect(scratchLast("One")).toBe("");
   });
 });

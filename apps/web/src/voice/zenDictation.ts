@@ -45,7 +45,11 @@ export function appendWords(page: string, words: string): string {
   return `${page}${/\s$/.test(page) ? "" : " "}${sentenceEnded ? capital(words) : words}`;
 }
 
-/** "Scratch that": takes off the last sentence or line. */
+/**
+ * "Scratch that" when the composer can't undo the last phrase it added: takes off the last
+ * sentence or line, or in one unfinished sentence the last clause (after a comma), or the
+ * last word. Never the whole page in one go.
+ */
 export function scratchLast(page: string): string {
   const t = page.replace(/\s+$/, "");
   let cut = -1;
@@ -55,8 +59,11 @@ export function scratchLast(page: string): string {
       break;
     }
   }
-  if (cut <= 0) return "";
-  return t[cut - 1] === "\n" ? t.slice(0, cut) : `${t.slice(0, cut)} `;
+  if (cut > 0) return t[cut - 1] === "\n" ? t.slice(0, cut) : `${t.slice(0, cut)} `;
+  const comma = t.lastIndexOf(", ");
+  if (comma > 0) return t.slice(0, comma);
+  const space = t.lastIndexOf(" ");
+  return space > 0 ? t.slice(0, space) : "";
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

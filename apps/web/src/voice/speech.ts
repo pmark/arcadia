@@ -143,7 +143,7 @@ export function speak(text: string, onState?: (speaking: boolean) => void): Prom
   if (!speechAvailable() || !text) return Promise.resolve();
   const synth = window.speechSynthesis;
   synth.cancel();
-  return new Promise((resolve) => {
+  return voicesReady().then(() => new Promise<void>((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = navigator.language || "en-US";
     // A voice on the device first: it works offline and answers at once.
@@ -157,6 +157,25 @@ export function speak(text: string, onState?: (speaking: boolean) => void): Prom
     u.onend = done;
     u.onerror = done;
     synth.speak(u);
+  }));
+}
+
+/**
+ * The browser's voice list, loaded: Chrome fills it only after a moment and says so with
+ * "voiceschanged". Waits for that (half a second at most) so the first reply can still
+ * pick a voice on the device.
+ */
+function voicesReady(): Promise<void> {
+  const synth = window.speechSynthesis;
+  if (typeof synth.getVoices !== "function" || (synth.getVoices() ?? []).length > 0 || typeof synth.addEventListener !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      synth.removeEventListener("voiceschanged", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 500);
+    synth.addEventListener("voiceschanged", done);
   });
 }
 
