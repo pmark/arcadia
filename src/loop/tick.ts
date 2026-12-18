@@ -19,6 +19,7 @@ import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKno
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { allVisionProofChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
+import { flagStrandedPlans } from "./strandedPlan.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
@@ -117,6 +118,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         await pollRunning(deps, slug, report, now, watchingSince);
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
+        flagStrandedPlans(deps.store, slug, now());
         // A parked plan whose time came is back before anything starts, so it can start this tick.
         wakeProjectPlans(deps.store, slug, now());
         if (gate.state === "killed") {
@@ -1104,6 +1106,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         await pollRunning(deps, slug, report, now, watchingSince);
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
+        flagStrandedPlans(deps.store, slug, now());
         // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
         wakeProjectPlans(deps.store, slug, now());
       } catch (error) {

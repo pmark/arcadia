@@ -67,6 +67,9 @@ describe("the plan queue", () => {
 
   it("leaves done and hand-launched plans out", () => {
     const { api, b } = setup();
+    api.store.updateProject("arc", (project) => {
+      for (const task of project.tasks.filter((item) => item.planId === b.id)) task.status = "done";
+    });
     api.setPlanStatus("arc", b.id, "done");
     expect(titles(api.planQueue("arc"))).toEqual(["A", "C"]);
     expect(() => api.movePlan("arc", b.id, "up")).toThrow(/done/);
