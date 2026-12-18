@@ -566,9 +566,14 @@ export function heldReason(project: LoopProject): string | null {
   return null;
 }
 
+/** The Project whose checkout this loop and its operator app run from. */
+export function isSelfProject(project: Pick<LoopProject, "slug">, env = process.env): boolean {
+  return project.slug === (env.ARCADIA_SELF_PROJECT?.trim() || "arcadia");
+}
+
 /** Only the loop host's own deploy steps require a hand launch. */
 export function isHostDeployTask(project: LoopProject, task: LoopTask, env = process.env): boolean {
-  return project.slug === (env.ARCADIA_SELF_PROJECT?.trim() || "arcadia") && task.boardCode?.startsWith("DEPLOY-") === true;
+  return isSelfProject(project, env) && task.boardCode?.startsWith("DEPLOY-") === true;
 }
 
 /**

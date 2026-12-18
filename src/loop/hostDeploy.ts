@@ -10,7 +10,7 @@ import { assertRehearsalFreezeAllows } from "../production/freezeWindow.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
 import { readBoard, type BoardDeploy } from "./board.js";
 import { raiseCard } from "./cards.js";
-import { DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
+import { appOnlyShip, DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
 import { isHostDeployTask } from "./model.js";
 import type { LoopStore } from "./store.js";
 import type { SyncResult } from "./syncMain.js";
@@ -84,18 +84,22 @@ export function sharedRelease(store: LoopStore, project: LoopProject, task: Loop
   if (!changes.length || changes.some(({ ship }) => !ship.trim())) throw new Error("Deployment instructions are missing.");
   // Recognize whole instructions only. A deploy note is untrusted prose,
   // never a command line to execute or a reason to ignore an extra step.
-  const parts = changes.flatMap(({ ship }) => ship.split(/\s*(?:&&|;|,? then | and )\s*/i).map((s) => s.trim()));
-  const targets = new Set(parts.map((part) => {
+  const target = (part: string) => {
     const op = part.replace(/\s+(?:on|in) (?:the )?(?:local |shared )?(?:Arcadia host|host|main checkout)$/i, "");
     if (/^(?:pnpm )?arcadia go-broker (?:install|ensure)$|^(?:[\w./-]+\/)?reinstall-go-broker\.sh$/i.test(op)) return "broker";
     if (/^(?:ARCADIA_WORKSPACE=\S+ )?(?:\.\/)?scripts\/services\.sh restart$/i.test(op)) return "services";
     if (/^(?:[\w./-]+\/)?recover-arcadia-host-services\.sh$/i.test(op)) return "both";
     if (/^(?:pnpm --filter arcadia-web build|restart (?:the )?(?:operator|Arcadia) app|(?:POST )?\/api\/v1\/app\/update|(?:ARCADIA_\w+=1 )*(?:pnpm )?arcadia loop serve)$/i.test(op)) return "app";
     return "unknown";
-  }));
+  };
+  // A note that only rebuilds or restarts the operator app, in any wording, is the app's own update.
+  const shipTargets = (ship: string) => appOnlyShip(ship) ? ["app"] : ship.split(/\s*(?:&&|;|,? then | and )\s*/i).map((part) => target(part.trim()));
+  const byChange = changes.map((change) => ({ change, targets: shipTargets(change.ship) }));
+  const targets = new Set(byChange.flatMap((entry) => entry.targets));
   if (targets.has("unknown")) {
     if (targets.size === 1 && !changes.some(({ ship }) => /go-broker|services\.sh|arcadia-web|operator app|loop serve|\/app\/update/i.test(ship))) return null;
-    throw new Error("This batch includes unsupported instructions. Separate them from the Arcadia host release before launching.");
+    const unsupported = byChange.filter((entry) => entry.targets.includes("unknown")).map(({ change }) => `“${change.title}” (${change.ship})`);
+    throw new Error(`The host release can run only the operator app update, the broker install and the services restart. Not those for: ${unsupported.join("; ")}.`.slice(0, 1500));
   }
   return { changes, broker: targets.has("broker") || targets.has("both"), services: targets.has("services") || targets.has("both"), app: targets.has("app") };
 }
