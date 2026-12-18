@@ -89,7 +89,7 @@ describe("arcadia tidy projects", () => {
     workspaceWith(a, b);
 
     const data = runTidyProjectsCommand({ tidy: tidyNoNetwork }).data;
-    expect(data.projects.map((p) => p.status)).toEqual(["previewed", "previewed"]);
+    expect(data.projects.map((p) => p.status).sort()).toEqual(["previewed", "previewed"]);
     expect(data.projects.find((p) => p.repoPath === a)?.detail).toMatch(/^1 could be retired/);
     expect(existsSync(tree)).toBe(true);
   });
@@ -123,7 +123,8 @@ describe("arcadia tidy projects", () => {
       ifDue: true,
       now: new Date("2026-12-18T10:00:00Z")
     }).data;
-    expect(data.projects.map((p) => p.status)).toEqual(["error", "tidied"]);
+    expect(data.projects.find((p) => p.repoPath === a)?.status).toBe("error");
+    expect(data.projects.find((p) => p.repoPath === b)?.status).toBe("tidied");
     expect(readTidySync(path.join(workspace, "loop")).projects[a]).toMatchObject({ status: "error", detail: "boom" });
   });
 
