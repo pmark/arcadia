@@ -15,7 +15,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerLoopCommands } from "../src/commands/loop.js";
 import type { VisionRecovery, RecoveredIntention } from "../src/ask/visionRecovery.js";
 import { LoopApi } from "../src/loop/api.js";
+import { nextReadyTaskIn } from "../src/loop/model.js";
 import { LoopStore } from "../src/loop/store.js";
+import { applyOutcome } from "../src/loop/tick.js";
 import type { LoopTask } from "../src/loop/types.js";
 import { MILESTONE_MAP, TraceRefusal, type LedgerInput } from "../src/loop/visionTrace.js";
 import { createVisionSource } from "../apps/web/server/vision.ts";
@@ -85,6 +87,70 @@ const rec = (api: LoopApi, requestId: string, input: LedgerInput, by: { surface:
 const checkpointTime = () => new Date("2026-12-19T10:00:00Z");
 
 describe("vision checkpoints", () => {
+  it("briefs only the Vision Plan and shows a dated M0 win only after every proof check passes and lands", async () => {
+    const { store, stateDir } = setUp(["arcadia", "restricted"]);
+    const recovered = recovery();
+    recovered.vision = { lessonId: "vision-lesson", scope: "project:arcadia", text: "Restore focus.",
+      version: 1, freshness: "current", lastKnown: false, versions: [] };
+    recovered.landmarks = ["M0", ...Object.keys(MILESTONE_MAP)].map((id) => ({
+      id, title: `Promise ${id}`, demonstration: "Show proof.", intentionIds: [...(MILESTONE_MAP[id] ?? [])],
+      flowPromise: null, boardCriterionIndex: 0
+    }));
+    const api = new LoopApi(stateDir, {}, checkpointTime, () => recovered);
+    const acceptance = ["Show the fresh session", "Show the restart replay"];
+    const endedAt = "2026-12-18T16:00:00.000Z";
+    const proof = task("t_proof", "M0.6 · Verify recovery", { acceptance, status: "done",
+      dependsOn: ["t_previous"], pendingMerges: ["https://example.test/pr/1"],
+      attempts: [{ id: "a_proof", persona: "quinn", workerId: null, startedAt: endedAt, endedAt,
+        outcome: "done", summary: "Verified.", links: [], report: { checks: [
+          { criterion: acceptance[0], met: "yes", evidence: "Fresh session." },
+          { criterion: acceptance[1], met: "partly", evidence: "Restart not yet checked." }
+        ] } }] });
+    plan(store, [task("t_previous", "M0.5 · Revisit promises", { status: "done" }), proof,
+      task("t_m1", "M1 · Deliver F01", { dependsOn: [proof.id], acceptance: ["Deliver focus"] })]);
+    const checkpoints = api.visionCheckpoints;
+    const lines = (project: string, id: string) => checkpoints.run("handoff", { kind: "worker", project, task: id }).lines.join("\n");
+    const brief = lines("arcadia", proof.id);
+    expect(brief).toContain('Recovered Vision: "Restore focus."');
+    expect(brief).toContain("M0 Promise M0");
+    expect(brief.match(/^F\d{2} /gm)).toHaveLength(14);
+    expect(brief).not.toContain(FLOW.proposalId);
+    expect(lines("restricted", proof.id)).not.toContain("Restore focus.");
+    expect(lines("arcadia", "unrelated")).not.toContain("Restore focus.");
+    expect(checkpoints.view().intentions?.milestoneZero).toMatchObject({ provedAt: null, m1WaitsForProof: true });
+    expect(checkpoints.milestoneZeroLine()).toBeNull();
+    const skipped = store.requireProject("arcadia");
+    skipped.tasks.find((item) => item.id === proof.id)!.status = "skipped";
+    expect(nextReadyTaskIn(skipped, "plan_vb")).toBeNull();
+    const start = vi.fn(async () => ({ id: "worker" }));
+    await expect(api.launchTask("arcadia", "t_m1", {
+      launcher: { name: "fixture", start, poll: async () => null, stop: async () => true },
+      provider: "claude", spendCheck: () => ({ ok: true as const })
+    })).rejects.toThrow("waits for verified M0.6");
+    expect(start).not.toHaveBeenCalled();
+
+    store.updateProject("arcadia", (project) => {
+      project.tasks.find((item) => item.id === proof.id)!.pendingMerges = [];
+    }, checkpointTime());
+    expect(checkpoints.milestoneZeroLine()).toBeNull();
+
+    store.updateProject("arcadia", (project) => {
+      project.tasks.find((item) => item.id === proof.id)!.attempts[0].report!.checks![1].met = "yes";
+    }, checkpointTime());
+    expect(checkpoints.view().intentions?.milestoneZero).toMatchObject({ provedAt: endedAt, m1WaitsForProof: false });
+    expect(checkpoints.milestoneZeroLine()).toContain("Milestone Zero proved on 2026-12-18");
+    expect(nextReadyTaskIn(store.requireProject("arcadia"), "plan_vb")?.id).toBe("t_m1");
+
+    store.updateProject("arcadia", (project) => {
+      const rerun = project.tasks.find((item) => item.id === proof.id)!;
+      rerun.status = "running";
+      rerun.attempts.push({ ...rerun.attempts[0], id: "a_rerun", endedAt: null, outcome: null, report: undefined });
+    }, checkpointTime());
+    expect(applyOutcome(store, "arcadia", proof.id, { kind: "done", summary: "No structured evidence." }, checkpointTime())).toBe("failed");
+    expect(store.requireProject("arcadia").tasks.find((item) => item.id === proof.id)?.status).not.toBe("done");
+    expect(checkpoints.milestoneZeroLine()).toBeNull();
+  });
+
   it("runs the same check on plan approval, worker handoff, milestone review and release review without a board read", async () => {
     const { store, stateDir } = setUp();
     let available = true;

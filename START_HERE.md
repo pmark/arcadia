@@ -98,7 +98,7 @@ Focus shows the first pending request even without board steps. **Today's brief 
 
 The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch** button that starts one loop worker now; your own steps open as numbered instructions you tick off (Copy buttons, links, read-aloud).
 
-Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**.
+Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**. M1 shows when it is waiting on M0.6. Once the fresh-session check has passing evidence for every approved criterion, M0 shows the proof date and the ordinary briefing includes the dated win.
 
 Use **Declare vision** or **Edit vision** for your portfolio statement. Open **Vision** in a Project to keep a separate statement. Project saves use the Project’s operator capture consent. Select **Share with portfolio** to include that vision in portfolio synthesis. Open a suggestion to see its citations or record your choice. Each aspiration counts distinct linked Project milestones in its own denominator.
 

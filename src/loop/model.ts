@@ -20,7 +20,8 @@ import {
   type PersonaId,
   type StepInstruction,
   type TaskOwner,
-  type TaskSize
+  type TaskSize,
+  type WorkReport
 } from "./types.js";
 import { parseStepInstructions } from "./instructions.js";
 
@@ -597,6 +598,7 @@ export function nextReadyTask(project: LoopProject, env = process.env): { plan: 
  * every step after an operator step still to do waits for it.
  */
 export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?: (task: LoopTask) => boolean): LoopTask | null {
+  const plan = project.plans.find((item) => item.id === planId);
   const tasks = project.tasks.filter((task) => task.planId === planId).sort((a, b) => a.order - b.order);
   for (const task of tasks) {
     if (isOperatorTask(task)) {
@@ -605,6 +607,7 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
     }
     if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
     if (eligible && !eligible(task)) continue;
+    if (waitsForVisionProof(project, task, plan?.title)) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
     const blocked = task.dependsOn.some((dep) => {
       const other = tasks.find((item) => item.id === dep);
@@ -662,6 +665,30 @@ export function settlePlanIfComplete(project: LoopProject, planId: string, now: 
 /** Done and, if the worker opened pull requests, all of them merged. */
 export function isSettled(task: LoopTask | undefined): boolean {
   return task !== undefined && task.status === "done" && (task.pendingMerges ?? []).length === 0;
+}
+
+export function isVisionBoardProof(slug: string, planTitle: string | undefined, task: LoopTask): boolean {
+  return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s/.test(task.title);
+}
+
+export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport): boolean {
+  return task.acceptance.length > 0 && task.acceptance.every((criterion) => {
+    const checks = report?.checks?.filter((check) => check.criterion === criterion) ?? [];
+    return checks.length === 1 && checks[0].met === "yes" && checks[0].evidence.trim().length > 0;
+  });
+}
+
+export function verifiedVisionProofAt(task: LoopTask): string | null {
+  const attempt = task.attempts.at(-1);
+  return !task.withdrawn && isSettled(task) && attempt?.outcome === "done" && allVisionProofChecksPassed(task, attempt.report)
+    ? attempt.endedAt : null;
+}
+
+export function waitsForVisionProof(project: LoopProject, task: LoopTask, planTitle?: string): boolean {
+  if (project.slug !== "arcadia" || task.dependsOn.length === 0) return false;
+  const title = planTitle ?? project.plans.find((plan) => plan.id === task.planId)?.title;
+  return project.tasks.some((dependency) => dependency.planId === task.planId && task.dependsOn.includes(dependency.id)
+    && isVisionBoardProof(project.slug, title, dependency) && !verifiedVisionProofAt(dependency));
 }
 
 export function requirePlan(project: LoopProject, planId: string): LoopPlan {

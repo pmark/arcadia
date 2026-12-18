@@ -33,6 +33,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { VisionRecovery } from "../ask/visionRecovery.js";
 import { redactSecrets } from "../sessions/validationEvidence.js";
+import { isVisionBoardProof, verifiedVisionProofAt } from "./model.js";
 import { assertSlug, withFileLock, writeJsonAtomic } from "./store.js";
 import type { LoopProject, LoopTask } from "./types.js";
 import type { PortfolioView, VisionAuthor } from "./visions.js";
@@ -168,11 +169,19 @@ export interface IntentionTrace {
   stale: StageEvidence[];
 }
 
+export interface MilestoneZeroProof {
+  plan: string;
+  task: string;
+  provedAt: string | null;
+  m1WaitsForProof: boolean;
+}
+
 export interface IntentionTraceView {
   kind: "vision-trace";
   project: string;
   intentions: IntentionTrace[];
   problems: TraceProblem[];
+  milestoneZero?: MilestoneZeroProof;
   authority: { createsWork: false; changesPriorities: false };
 }
 
@@ -356,6 +365,22 @@ function citingSteps(project: LoopProject | null): Map<string, IntentionStep[]> 
   return steps;
 }
 
+/** Project the approved Vision Board's proof and actual M1 dependency without changing either task. */
+function milestoneZeroProof(project: LoopProject | null): MilestoneZeroProof | undefined {
+  if (project?.slug !== "arcadia") return undefined;
+  const plans = project.plans.filter((plan) => plan.title === "Arcadia Vision Board · Nothing is lost"
+    && (plan.status === "approved" || plan.status === "paused" || plan.status === "done"));
+  if (plans.length !== 1) return undefined;
+  const plan = plans[0];
+  const tasks = project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn);
+  const proofs = tasks.filter((task) => isVisionBoardProof(project.slug, plan.title, task));
+  if (proofs.length !== 1) return undefined;
+  const proof = proofs[0];
+  const provedAt = verifiedVisionProofAt(proof);
+  return { plan: plan.id, task: proof.id, provedAt,
+    m1WaitsForProof: provedAt === null && tasks.some((task) => /^M1\s/.test(task.title) && task.dependsOn.includes(proof.id)) };
+}
+
 /**
  * Each intention's trace for one Project: derived, read-only and the same for
  * the same inputs. Problems name an owner; gaps go to Rowan.
@@ -487,7 +512,9 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       proof, stale: stale.map(ev)
     };
   });
-  return { kind: "vision-trace", project: recovery.project, intentions, problems, authority: { createsWork: false, changesPriorities: false } };
+  const milestoneZero = project?.slug === recovery.project ? milestoneZeroProof(project) : undefined;
+  return { kind: "vision-trace", project: recovery.project, intentions, problems,
+    ...(milestoneZero ? { milestoneZero } : {}), authority: { createsWork: false, changesPriorities: false } };
 }
 
 // ---- Portfolio aspirations, links and the suggested synthesis ----
