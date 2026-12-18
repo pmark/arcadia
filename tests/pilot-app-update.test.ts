@@ -74,4 +74,42 @@ describe("arcadia-app serve", () => {
     expect(await exited).toBe(0);
     expect(existsSync(path.join(dir, "stopped"))).toBe(true);
   }, 60_000);
+
+  it("runs a dev checkout on the app's own self-restart, with no channel and no fetch", () => {
+    mise("exit 0");
+    const result = spawnSync("/bin/bash", [script(), "serve"], { encoding: "utf8", env: env({ ARCADIA_APP_MODE: "dev" }), timeout: 60_000 });
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(serves()).toEqual(["serve version=1 channel=none self"]);
+    expect(result.stdout).not.toContain("Up to date");
+  }, 60_000);
+
+  it("waits quietly while another app runs for the workspace, then takes over", () => {
+    mise(`n=$(cat "${dir}/tries" 2>/dev/null || echo 0); echo $((n + 1)) >"${dir}/tries"; echo "quiet=\${ARCADIA_SERVE_QUIET_BUSY:-0}" >>"${dir}/quiet.log"; [ "$n" -ge 2 ] || exit 73; exit 0`);
+    const result = spawnSync("/bin/bash", [script(), "serve"], { encoding: "utf8", env: env({ ARCADIA_AUTO_UPDATE: "0", ARCADIA_APP_BUSY_WAIT: "0.1" }), timeout: 60_000 });
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(serves()).toHaveLength(3);
+    expect(result.stdout.match(/Another Arcadia app already runs/g)).toHaveLength(1);
+    expect(result.stdout.match(/Starting: arcadia/g)).toHaveLength(1);
+    expect(readFileSync(path.join(dir, "quiet.log"), "utf8").trim().split("\n")).toEqual(["quiet=0", "quiet=1", "quiet=1"]);
+  }, 60_000);
+});
+
+describe("arcadia-app install-dev", () => {
+  it("writes the dev checkout's settings from this shell's Arcadia switches, leaving out supervisor markers", () => {
+    writeFileSync(path.join(repo, "install.sh"), readFileSync(path.resolve(import.meta.dirname, "..", "install.sh"), "utf8"));
+    const appEnv = path.join(dir, "app.env");
+    const result = spawnSync("/bin/bash", [script(), "install-dev"], {
+      encoding: "utf8",
+      env: env({ ARCADIA_APP_ENV: appEnv, ARCADIA_PR_FLOW: "1", ARCADIA_PORT: "3031", ARCADIA_SERVE_SUPERVISED: "1", ARCADIA_ODD: "it's & more", ARCADIA_NO_SERVICE: "1" }),
+      timeout: 60_000
+    });
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    const written = readFileSync(appEnv, "utf8");
+    expect(written).toContain("ARCADIA_PR_FLOW='1'");
+    expect(written).toContain("ARCADIA_APP_MODE=dev");
+    expect(written).not.toContain("SERVE_SUPERVISED");
+    const sourced = spawnSync("bash", ["-c", `set -a; . "${appEnv}"; printf '%s' "$ARCADIA_ODD"`], { encoding: "utf8" });
+    expect(sourced.stdout).toBe("it's & more");
+    expect(readFileSync(path.join(dir, ".local", "bin", "arcadia-app"), "utf8")).toContain(`${repo}/scripts/pilot/arcadia-app.sh`);
+  }, 60_000);
 });
