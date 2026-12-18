@@ -63,6 +63,12 @@ export interface QuarantinedWorktree {
   treeMoved: boolean;
   /** Where both halves were relocated to, under the repository's common `.git` directory. */
   quarantineDir: string;
+  /**
+   * When `tidy purge` deleted this worktree's quarantined files to free the
+   * disk. The commit stays pinned at `pinRef`, so undo re-creates the
+   * worktree from it; only gitignored and build files are gone.
+   */
+  purgedAt?: string;
 }
 
 export interface TidyQuarantineManifest {
@@ -99,7 +105,72 @@ function readManifest(commonDir: string, run: string): TidyQuarantineManifest {
 
 function writeManifest(commonDir: string, run: string, manifest: TidyQuarantineManifest): void {
   mkdirSync(quarantineRunRoot(commonDir, run), { recursive: true });
-  writeFileSync(manifestPath(commonDir, run), `${JSON.stringify(manifest, null, 2)}\n`);
+  // Write aside, then rename: a crash mid-write never leaves a torn manifest.
+  const file = manifestPath(commonDir, run);
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(manifest, null, 2)}\n`);
+  renameSync(temp, file);
+}
+
+/**
+ * A lock file holding its owner's PID, taken with an exclusive create. It is abandoned only when the
+ * process named in it is gone (or, as a fallback for a reused PID, it is older than `maxAgeMs`), so a lock
+ * whose owner still runs is never removed. Judging and removing an abandoned lock happens under a second
+ * `.reclaim` lock with the same rule. Returns whether the lock is now held by this process.
+ */
+export function takePidLock(file: string, maxAgeMs = Number.POSITIVE_INFINITY): boolean {
+  mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: "wx" });
+      return true;
+    } catch {
+      if (!reclaimPidLock(file, maxAgeMs)) return false;
+    }
+  }
+  return false;
+}
+
+/** Releases a lock this process holds; a lock now held by another process is left alone. */
+export function releasePidLock(file: string): void {
+  try {
+    if (readFileSync(file, "utf8").trim() === String(process.pid)) rmSync(file, { force: true });
+  } catch { /* already gone */ }
+}
+
+function reclaimPidLock(file: string, maxAgeMs: number): boolean {
+  const reclaim = `${file}.reclaim`;
+  try {
+    writeFileSync(reclaim, String(process.pid), { flag: "wx" });
+  } catch {
+    if (pidLockAbandoned(reclaim, Number.POSITIVE_INFINITY)) rmSync(reclaim, { force: true });
+    return false;
+  }
+  try {
+    if (!pidLockAbandoned(file, maxAgeMs)) return false;
+    rmSync(file, { force: true });
+    return true;
+  } finally {
+    rmSync(reclaim, { force: true });
+  }
+}
+
+function pidLockAbandoned(file: string, maxAgeMs: number): boolean {
+  try {
+    const age = Date.now() - statSync(file).mtimeMs;
+    if (age <= 1_000) return false; // just created; its PID may not be written yet
+    const pid = Number.parseInt(readFileSync(file, "utf8"), 10);
+    if (!Number.isInteger(pid) || pid <= 0) return age > 60_000;
+    if (age > maxAgeMs) return true;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  } catch {
+    return false;
+  }
 }
 
 /** Every manifest of a run that still exists, newest first. */
@@ -682,6 +753,7 @@ export function quarantineWorktree(
 
 /** Reverse of {@link quarantineWorktree}: renames both halves back to their original locations and drops the pin. */
 function restoreWorktree(repoRoot: string, entry: QuarantinedWorktree): boolean {
+  if (entry.purgedAt) return restorePurgedWorktree(repoRoot, entry);
   const treeSrc = path.join(entry.quarantineDir, "worktree");
   const adminSrc = path.join(entry.quarantineDir, "admin");
   if (!existsSync(adminSrc)) return false;
@@ -718,12 +790,160 @@ export interface TidyUndoResult {
   worktreesFailed: string[];
 }
 
+/** A purged worktree's files are gone: check its pinned commit out again where it was. */
+function restorePurgedWorktree(repoRoot: string, entry: QuarantinedWorktree): boolean {
+  if (existsSync(entry.worktreePath)) return false;
+  const branch = entry.branch?.replace(/^refs\/heads\//, "") ?? null;
+  // Its branch, when undo just restored that branch to this same commit; detached at the pin otherwise.
+  const onBranch = branch && tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]) === entry.head;
+  // A branch checked out in another worktree can't be checked out again: fall back to the pinned commit, detached.
+  const added = (onBranch ? tryGit(repoRoot, ["worktree", "add", entry.worktreePath, branch]) : null)
+    ?? tryGit(repoRoot, ["worktree", "add", "--detach", entry.worktreePath, entry.pinRef]);
+  if (added === null) return false;
+  tryGit(repoRoot, ["update-ref", "-d", entry.pinRef]);
+  try { rmSync(entry.quarantineDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  return true;
+}
+
+export interface TidyPurgeResult {
+  /** Quarantined worktrees whose files were deleted on this call, by original path. */
+  worktreesPurged: string[];
+  /** Ones that could not be deleted, with why. */
+  failed: Array<{ path: string; error: string }>;
+  olderThanDays: number;
+}
+
+/**
+ * Free the disk a quarantined worktree still holds once it has sat in
+ * quarantine for `olderThanDays`. Quarantine moves a retired worktree into
+ * `.git` whole, node_modules and build output included, so without this a
+ * tidied repository never gets any space back.
+ *
+ * Only the files go. Every commit stays pinned under `refs/arcadia/tidy/`, and
+ * branches are untouched, so `tidy undo <run>` still restores the worktree at
+ * the same commit; what cannot come back is its gitignored files. Everything
+ * here was already proven landed and clean before it was quarantined.
+ */
+export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
+  const lock = quarantineLockPath(gitCommonDir(repoRoot));
+  if (!takePidLock(lock)) {
+    return { worktreesPurged: [], failed: [{ path: repoRoot, error: "Another purge or undo is running in this repository; nothing was purged." }], olderThanDays: Math.max(0, input.olderThanDays) };
+  }
+  try {
+    return purgeTidyQuarantineLocked(repoRoot, input);
+  } finally {
+    releasePidLock(lock);
+  }
+}
+
+/** Purge and undo both move quarantine folders, so they never run at once in one repository. */
+function quarantineLockPath(commonDir: string): string {
+  return path.join(commonDir, "arcadia-tidy", "quarantine.lock");
+}
+
+function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
+  const olderThanDays = Math.max(0, input.olderThanDays);
+  const cutoff = (input.now ?? new Date()).getTime() - olderThanDays * 24 * 60 * 60_000;
+  const commonDir = gitCommonDir(repoRoot);
+  const result: TidyPurgeResult = { worktreesPurged: [], failed: [], olderThanDays };
+  // Files being deleted wait in a folder of their own, outside every run folder, so no quarantined
+  // worktree's name can ever be mistaken for a leftover.
+  const purging = path.join(commonDir, "arcadia-tidy", "purging");
+  const runs = listTidyRuns(repoRoot);
+  reconcilePurging(purging, runs);
+  for (const manifest of runs) {
+    const created = Date.parse(manifest.createdAt);
+    if (!Number.isFinite(created) || created > cutoff) continue;
+    const runRoot = quarantineRunRoot(commonDir, manifest.run);
+    for (const entry of manifest.worktrees) {
+      if (entry.purgedAt) continue;
+      // Never anything outside this run's own quarantine folder.
+      if (path.dirname(path.resolve(entry.quarantineDir)) !== path.resolve(runRoot)) {
+        result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is not inside its run's folder; left alone." });
+        continue;
+      }
+      // Moved aside in one rename and recorded as purged before anything is deleted, so a delete that
+      // stops halfway never leaves a half-emptied tree that undo would rename back as if it were whole.
+      const aside = path.join(purging, `${manifest.run}-${path.basename(entry.quarantineDir)}`);
+      if (!existsSync(entry.quarantineDir)) {
+        // Moved aside by a purge that stopped before recording it: finish recording. Otherwise it is gone
+        // for a reason nobody recorded, which is said rather than written down as a purge.
+        if (!existsSync(aside)) {
+          result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is missing; nothing was purged." });
+          continue;
+        }
+      } else {
+        try {
+          mkdirSync(purging, { recursive: true });
+          renameSync(entry.quarantineDir, aside);
+        } catch (error) {
+          result.failed.push({ path: entry.worktreePath, error: error instanceof Error ? error.message : String(error) });
+          continue;
+        }
+      }
+      entry.purgedAt = (input.now ?? new Date()).toISOString();
+      try {
+        writeManifest(commonDir, manifest.run, manifest);
+      } catch (error) {
+        // Not on record, so not deleted: the files go back where undo looks for them.
+        delete entry.purgedAt;
+        try { renameSync(aside, entry.quarantineDir); } catch { /* reconciled on the next purge */ }
+        result.failed.push({ path: entry.worktreePath, error: `Its purge could not be recorded; nothing was deleted: ${error instanceof Error ? error.message : String(error)}` });
+        continue;
+      }
+      result.worktreesPurged.push(entry.worktreePath);
+      try {
+        rmSync(aside, { recursive: true, force: true });
+      } catch (error) {
+        result.failed.push({ path: entry.worktreePath, error: `Recorded as purged, but some files are still on disk (removed on the next purge): ${error instanceof Error ? error.message : String(error)}` });
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Settles what an earlier purge left in the purging folder. A folder whose entry is recorded as purged is
+ * deleted. One moved aside by a purge that stopped before recording it is put back where undo looks for
+ * it, so nothing is deleted without its purge on record. Anything else is left alone.
+ */
+function reconcilePurging(purging: string, runs: TidyQuarantineManifest[]): void {
+  if (!existsSync(purging)) return;
+  const owners = new Map<string, { manifest: TidyQuarantineManifest; entry: QuarantinedWorktree }>();
+  for (const manifest of runs) {
+    for (const entry of manifest.worktrees) {
+      owners.set(`${manifest.run}-${path.basename(entry.quarantineDir)}`, { manifest, entry });
+    }
+  }
+  for (const name of readdirSync(purging)) {
+    const owner = owners.get(name);
+    if (!owner) continue;
+    const aside = path.join(purging, name);
+    try {
+      if (owner.entry.purgedAt) rmSync(aside, { recursive: true, force: true });
+      else if (!existsSync(owner.entry.quarantineDir)) renameSync(aside, owner.entry.quarantineDir);
+    } catch { /* tried again next time */ }
+  }
+}
+
 /**
  * Restore every branch and worktree a `tidy --apply` run quarantined, exactly
  * to where they were: the manifest it wrote is the only input this needs, so
  * undo never has to re-derive or guess anything about the prior state.
  */
 export function undoTidyRun(repoRoot: string, run: string): TidyUndoResult {
+  const lock = quarantineLockPath(gitCommonDir(repoRoot));
+  if (!takePidLock(lock)) {
+    throw validationError("A tidy purge or another undo is running in this repository; try again in a moment.", { run });
+  }
+  try {
+    return undoTidyRunLocked(repoRoot, run);
+  } finally {
+    releasePidLock(lock);
+  }
+}
+
+function undoTidyRunLocked(repoRoot: string, run: string): TidyUndoResult {
   const commonDir = gitCommonDir(repoRoot);
   const manifest = readTidyRun(repoRoot, run);
   if (!manifest) {

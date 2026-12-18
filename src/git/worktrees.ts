@@ -1,5 +1,5 @@
 import { preservationProcessLimits, preservationTimeout } from "../sessions/preservationStages.js";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -178,7 +178,15 @@ function patchEquivalenceProven(cwd: string, base: string, branch: string): bool
   const output = tryGit(cwd, PATCH_PROOF.cherry(base, branch));
   if (output === null) return false;
   if (!PATCH_PROOF.cherryAllApplied(output)) return false;
+  return netDiffStillPresent(cwd, base, branch);
+}
 
+/**
+ * Whether the branch's cumulative change since it left `base` is still present
+ * on `base` now. Never proof by itself: it only confirms that content some
+ * other proof (patch-id) says landed was not reverted since.
+ */
+function netDiffStillPresent(cwd: string, base: string, branch: string): boolean {
   // Patch-id alone remembers that an equivalent diff occurred somewhere in
   // base history. It does not prove that the diff is still present: apply,
   // then revert is the canonical false positive. Reversing the branch's
@@ -211,6 +219,97 @@ function patchEquivalenceProven(cwd: string, base: string, branch: string): bool
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * The patch-ids of the base branch's own recent commits, read once per tidy
+ * run so every branch can be checked against them without its own walk.
+ *
+ * A GitHub squash merge folds a branch's commits into one new commit, so
+ * neither ancestry nor `git cherry` (which compares commit by commit) can see
+ * it. The squash commit's patch-id is the patch-id of the branch's whole diff
+ * since it left the base, so one set lookup per branch finds it, offline.
+ * Bounded by age and count; an older squash still needs the pull-request proof.
+ * Null when git can't answer, which every caller reads as "no proof".
+ */
+export function baseSquashIndex(cwd: string, base: string, options: { sinceDays?: number; maxCommits?: number } = {}): Set<string> | null {
+  const sinceDays = options.sinceDays ?? 120;
+  const maxCommits = options.maxCommits ?? 4000;
+  if (tryGit(cwd, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]) === null) return null;
+  // Through a file, not a pipe: a pipeline's status is only its last command's, which would turn a failed log into "no squashes".
+  const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-squash-index-"));
+  let result: SpawnSyncReturns<string>;
+  try {
+    const script = 'git log --no-merges --no-color --no-ext-diff -p -n "$2" --since="$3" "$1" -- > "$4" || exit 3; git patch-id --stable < "$4"';
+    result = spawnSync("sh", ["-c", script, "sh", base, String(maxCommits), `${sinceDays} days ago`, path.join(scratch, "log")], {
+      cwd,
+      encoding: "utf8",
+      timeout: 10 * 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  if (result.status !== 0 || result.error) return null;
+  const ids = new Set<string>();
+  for (const line of result.stdout.split("\n")) {
+    const id = line.trim().split(/\s+/)[0];
+    if (id && /^[0-9a-f]{40,64}$/.test(id)) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * Whether `revision`'s whole change since it left `base` landed on `base` as
+ * one squashed commit, and is still there. Both halves are required: the
+ * patch-id match says the squash happened, the reverse-apply check says no
+ * later commit took it back out.
+ */
+export function isSquashEquivalent(cwd: string, base: string, revision: string, index: Set<string> | null): boolean {
+  if (!index || index.size === 0) return false;
+  try {
+    const mergeBase = tryGit(cwd, ["merge-base", base, revision]);
+    if (!mergeBase) return false;
+    const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-squash-diff-"));
+    let result: SpawnSyncReturns<string>;
+    try {
+      const script = 'git diff --no-color --no-ext-diff "$1" "$2" -- > "$3" || exit 3; git patch-id --stable < "$3"';
+      result = spawnSync("sh", ["-c", script, "sh", mergeBase.trim(), revision, path.join(scratch, "diff")], {
+        cwd,
+        encoding: "utf8",
+        timeout: 120_000,
+        maxBuffer: 8 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    if (result.status !== 0 || result.error) return false;
+    const id = result.stdout.trim().split(/\s+/)[0];
+    if (!id || !index.has(id)) return false;
+    return netDiffStillPresent(cwd, base, revision) && modesStillPresent(cwd, base, mergeBase.trim(), revision);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether every file the branch left behind has the same mode on `base`. The
+ * reverse-apply check only warns about a mode it can't match, so a later
+ * commit that took back just an executable bit would otherwise go unseen.
+ */
+function modesStillPresent(cwd: string, base: string, mergeBase: string, revision: string): boolean {
+  const raw = tryGit(cwd, ["diff", "--raw", "--no-renames", "-z", mergeBase, revision]);
+  if (raw === null) return false;
+  const fields = raw.split("\0").filter(Boolean);
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, newMode, , , status] = fields[i].replace(/^:/, "").split(/\s+/);
+    if (status === "D") continue;
+    const entry = tryGit(cwd, ["ls-tree", base, "--", fields[i + 1]]);
+    if (!entry || entry.split(/\s+/)[0] !== newMode) return false;
+  }
+  return true;
 }
 
 /** Whether a ref exists at all, so a missing branch is never mistaken for an unmerged one. */
