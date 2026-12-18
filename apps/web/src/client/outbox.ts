@@ -16,6 +16,7 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { About } from "../contract/operator.ts";
+import { useOverHttp } from "./data.tsx";
 import { hostReachable, useHostReachable } from "./network.ts";
 import { useTalk } from "./talk.tsx";
 
@@ -165,8 +166,12 @@ function releaseOutbox(): void {
  * when the device comes back online, when any request gets an answer again,
  * and every RETRY_MS while something waits. Draws nothing.
  */
+const inFlight = (p: { reply: unknown } | undefined) => !!p && !p.reply;
+
 export function OutboxRunner() {
   const { send, pending } = useTalk();
+  // Only a real host drains the outbox: fixtures (?source=fixtures) would "send" and drop it.
+  const overHttp = useOverHttp();
   // The operator's own turn in flight for a Project: the outbox waits, so neither cancels the other.
   const busyRef = useRef(pending);
   useEffect(() => {
@@ -178,7 +183,7 @@ export function OutboxRunner() {
   const waiting = items.filter((q) => !q.refused).length;
 
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || !overHttp) return;
     let stopped = false;
     const drain = async () => {
       if (running.current || stopped || !claimOutbox()) return;
@@ -190,7 +195,8 @@ export function OutboxRunner() {
         await new Promise((r) => setTimeout(r, SETTLE_MS));
         for (;;) {
           // Skip a Project whose own turn is in flight; the others still go.
-          const next = readAll().find((q) => !q.refused && !busyRef.current?.[q.slug]);
+          // A pending entry with its reply is a finished turn kept for display, not one in flight.
+          const next = readAll().find((q) => !q.refused && !inFlight(busyRef.current?.[q.slug]));
           if (!next || stopped || !ownsClaim() || !claimOutbox()) break;
           const sent = await send(next.slug, next.words, next.about ? { about: next.about } : {}).catch(() => false as const);
           if (sent) {
@@ -217,7 +223,7 @@ export function OutboxRunner() {
       clearInterval(timer);
       window.removeEventListener("online", online);
     };
-  }, [waiting, reachable, send]);
+  }, [waiting, reachable, send, overHttp]);
   return null;
 }
 

@@ -106,6 +106,8 @@ export function createLabIdeas(opts: {
     });
   const timers = new Map<string, { cancel(): void }>();
   const thinking = new Set<string>();
+  /** Requests this process is starting right now: start-up recovery leaves them alone. */
+  const starting = new Set<string>();
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
     const next = chain.then(work);
@@ -123,7 +125,10 @@ export function createLabIdeas(opts: {
       return { ideas: v.ideas ?? [], requests: v.requests ?? [], notes: v.notes ?? null, problem: v.problem ?? null, lookedAt: v.lookedAt ?? 0 };
     } catch (error) {
       if (error instanceof OperatorError) throw error;
-      return { ideas: [], requests: [], notes: null, problem: null, lookedAt: 0 };
+      // Only a board that isn't there yet starts empty. One that can't be read or parsed is
+      // refused, so the next write can't replace what the operator saved with nothing.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ideas: [], requests: [], notes: null, problem: null, lookedAt: 0 };
+      throw new OperatorError("unavailable", `The idea board for ${name} can't be read right now; nothing was changed.`);
     }
   }
   function write(name: string, board: Stored): void {
@@ -265,7 +270,11 @@ export function createLabIdeas(opts: {
     } finally {
       thinking.delete(name);
       // Ideas that arrived while she was thinking get their own look after the quiet time.
-      arm(name, read(name));
+      try {
+        arm(name, read(name));
+      } catch {
+        // The board can't be read now; the next add or restart arms it.
+      }
     }
   }
 
@@ -306,13 +315,15 @@ export function createLabIdeas(opts: {
           if (!r) throw new OperatorError("not_found", "That change request isn't on the board.");
           if (r.state !== "open") throw new OperatorError("conflict", r.state === "building" ? "That one is already being built." : "That one was dropped.");
           write(req.name, { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, state: "building" as const } : x)) });
-          const files = [...new Set(b.ideas.filter((i) => r.from.includes(i.id)).flatMap((i) => i.pictures))].slice(0, 4).map(picture).filter((p): p is Picture => !!p);
+          starting.add(r.id);
+          const files = [...new Set(b.ideas.filter((i) => r.from.includes(i.id)).flatMap((i) => i.pictures))].map(picture).filter((p): p is Picture => !!p);
           return { r, files };
         });
         let report: Awaited<ReturnType<Lab["askWithFiles"]>>;
         try {
           report = await opts.lab.askWithFiles({ name: req.name, words: requestWords(r) }, files);
         } catch (error) {
+          starting.delete(r.id);
           // Nothing started: put it back so the operator can press again.
           await serial(async () => {
             const b = read(req.name);
@@ -321,8 +332,9 @@ export function createLabIdeas(opts: {
           throw error;
         }
         return serial(async () => {
+          starting.delete(r.id);
           const b = read(req.name);
-          const next = { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, ...(report.task ? { task: report.task.id } : {}) } : x)) };
+          const next = { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, state: "building" as const, ...(report.task ? { task: report.task.id } : {}) } : x)) };
           write(req.name, next);
           return { ...boardOf(req.name, next), did: report.did };
         });
@@ -353,7 +365,14 @@ export function createLabIdeas(opts: {
     settings(next) {
       const s = settings(next);
       // A new level or quiet time changes when (and whether) each board's next look is due.
-      if (next) for (const name of boardNames()) arm(name, read(name));
+      if (next)
+        for (const name of boardNames()) {
+          try {
+            arm(name, read(name));
+          } catch {
+            // Left for the next add or restart.
+          }
+        }
       return s;
     },
 
@@ -363,11 +382,17 @@ export function createLabIdeas(opts: {
       for (const name of boardNames()) {
         // A host that stopped between claiming a request and starting its task left it "building"
         // with no task: open it again so it can be built, dropped or edited.
-        await serial(async () => {
-          const b = read(name);
-          if (!b.requests.some((r) => r.state === "building" && !r.task)) return;
-          write(name, { ...b, requests: b.requests.map((r) => (r.state === "building" && !r.task ? { ...r, state: "open" as const } : r)) });
-        });
+        const orphan = (r: ChangeRequest) => r.state === "building" && !r.task && !starting.has(r.id);
+        try {
+          await serial(async () => {
+            const b = read(name);
+            if (!b.requests.some(orphan)) return;
+            write(name, { ...b, requests: b.requests.map((r) => (orphan(r) ? { ...r, state: "open" as const } : r)) });
+          });
+        } catch {
+          // An unreadable board is left as it is; the others are still swept.
+          continue;
+        }
         const b = read(name);
         const at = nextLook(name, b);
         if (at && Date.parse(at) <= now()) await look(name, false).catch(() => undefined);

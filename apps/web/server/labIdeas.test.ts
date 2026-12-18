@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkAddIdea, checkIdeaAct, checkIdeaSettings, boardFold, ideaPreview, requestWords } from "../src/contract/labIdeas.ts";
@@ -192,6 +192,14 @@ describe("the idea board", () => {
     expect(board.nextLook).toBeNull();
     expect(t.timers).toHaveLength(0);
     expect(t.seen).toHaveLength(0);
+  });
+
+  it("refuses to touch a board it can't read, instead of starting it over", async () => {
+    const t = setup();
+    await t.ideas.add({ name: "sky", words: "keep me" });
+    writeFileSync(join(t.stateDir, "lab-ideas", "sky.json"), "{ not json");
+    await expect(t.ideas.add({ name: "sky", words: "new" })).rejects.toThrow(/can't be read/);
+    expect(readFileSync(join(t.stateDir, "lab-ideas", "sky.json"), "utf8")).toBe("{ not json");
   });
 
   it("re-plans looks when the operator changes Iris's settings", async () => {

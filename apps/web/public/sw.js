@@ -24,7 +24,8 @@ function kind(request) {
   if ((request.headers.get("accept") || "").includes("text/event-stream")) return null;
   // Lab pages, and the Lab's API (boards and settings change under the operator), are never saved.
   if (url.pathname.startsWith("/lab/") || /^\/api\/v1\/lab(\/|$)/.test(url.pathname)) return null;
-  if (request.mode === "navigate") return "page";
+  // Only the app's own page is "the page": opening a picture or any API address in a tab isn't.
+  if (request.mode === "navigate") return url.pathname.startsWith("/api/") || url.pathname.startsWith("/assets/") ? null : "page";
   if (url.pathname.startsWith("/assets/")) return "asset";
   if (url.pathname.startsWith("/api/v1/")) {
     // Streams, the update poll and pictures are never saved.
@@ -53,13 +54,15 @@ self.addEventListener("fetch", (event) => {
   const key = k === "page" ? new Request("/") : event.request;
   event.respondWith(
     (async () => {
-      const cache = await caches.open(CACHE);
+      // Storage is a bonus: if the cache can't open (quota, private mode), the live request still goes.
+      const cache = await caches.open(CACHE).catch(() => null);
       try {
         const response = await fetch(event.request);
-        if (response.ok && response.type === "basic") event.waitUntil(save(cache, key, response.clone()));
+        const html = (response.headers.get("content-type") || "").includes("text/html");
+        if (cache && response.ok && response.type === "basic" && (k !== "page" || html)) event.waitUntil(save(cache, key, response.clone()).catch(() => undefined));
         return response;
       } catch (error) {
-        const hit = await cache.match(key);
+        const hit = cache ? await cache.match(key) : undefined;
         if (hit) return marked(hit);
         throw error;
       }

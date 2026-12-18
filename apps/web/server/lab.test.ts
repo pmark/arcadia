@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
 import { askTitle, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
-import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
+import { LAB_PAGE_CSP, createLab, readInside, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 import type { Picture } from "./pictures.ts";
 
@@ -743,5 +743,17 @@ describe("pictures on the Lab's input", () => {
     await bare.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
     await expect(bare.lab.ask({ name: "tide", words: "x", pictures: [A] })).rejects.toThrow(/live coordinator/);
     expect(bare.tasks).toHaveLength(0);
+  });
+});
+
+describe("readInside", () => {
+  it("reads an experiment's own file and refuses a symlink out of it", () => {
+    const root = mkdtempSync(join(tmpdir(), "inside-"));
+    mkdirSync(join(root, "sky"));
+    writeFileSync(join(root, "sky", "index.html"), "<p>Sky</p>");
+    writeFileSync(join(root, "secret.txt"), "host secret");
+    symlinkSync(join(root, "secret.txt"), join(root, "sky", "leak.html"));
+    expect(readInside(join(root, "sky"), "index.html")).toBe("<p>Sky</p>");
+    expect(() => readInside(join(root, "sky"), "leak.html")).toThrow(/outside/);
   });
 });

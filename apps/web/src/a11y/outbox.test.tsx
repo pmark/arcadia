@@ -24,6 +24,7 @@ vi.mock("../client/network.ts", async () => {
   };
 });
 const talk = vi.hoisted(() => ({ pending: {} }));
+vi.mock("../client/data.tsx", () => ({ useOverHttp: () => true }));
 vi.mock("../client/talk.tsx", () => {
   const send = async (_slug: string, words: string) => {
     if (net.fail || !net.reachable) return false;
@@ -127,6 +128,15 @@ describe("the outbox", () => {
     act(() => root!.render(<OutboxRunner />));
     await settle();
     expect(net.sent).toEqual([]);
+    talk.pending = {};
+  });
+
+  it("doesn't count a finished turn kept on screen as one in flight", async () => {
+    talk.pending = { arcadia: { reply: {} } };
+    queueMessage({ slug: "arcadia", words: "goes" }, 1);
+    act(() => root!.render(<OutboxRunner />));
+    await settle();
+    expect(net.sent).toEqual(["goes"]);
     talk.pending = {};
   });
 
