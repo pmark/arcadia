@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { LoopTask, Persona, ProjectSummary } from "../contract/operator.ts";
 import { activeTasks, recentTasks, RECENT_PER_PROJECT } from "../design/activeTasks.ts";
-import { activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords } from "../design/activity.ts";
+import { activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords, glanceSpan } from "../design/activity.ts";
 import { href, parse } from "../client/router.ts";
 import { placeName } from "../client/back.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { FIXTURE_NOW } from "../fixtures/data.ts";
-import { ActivityBody } from "./Activity.tsx";
+import { ActivityBody, dayWords } from "./Activity.tsx";
 
 // The real clock: workState reads it to tell working from stuck.
 const NOW = Date.now();
@@ -60,6 +60,16 @@ describe("honest words", () => {
     expect(freshnessWords({ state: "working", activeAt: ago(3) }, NOW)).toBe("Active 3 min ago");
     expect(freshnessWords({ state: "stuck", activeAt: ago(36 * 60) }, NOW)).toBe("Stuck: quiet for 36 h");
     expect(spanWords("not a date", NOW)).toBeNull();
+    // A row's glance keeps whole units only, so it never crowds the title.
+    expect(glanceSpan(ago(38 * 60 + 1), NOW)).toBe("38 h");
+    expect(glanceSpan(ago(25), NOW)).toBe("25 min");
+    expect(glanceSpan(new Date(NOW).toISOString(), NOW)).toBe("now");
+    expect(glanceSpan(null, NOW)).toBeNull();
+    // History's day dividers use calendar dates, so a 23-hour daylight-saving day still has a Yesterday.
+    const local = (y: number, m: number, d: number, h: number) => new Date(y, m, d, h, 30).getTime();
+    expect(dayWords(new Date(local(2026, 2, 8, 12)).toISOString(), local(2026, 2, 9, 0))).toBe("Yesterday");
+    expect(dayWords(new Date(local(2026, 2, 7, 23)).toISOString(), local(2026, 2, 9, 0))).not.toBe("Yesterday");
+    expect(dayWords(new Date(local(2026, 2, 9, 0)).toISOString(), local(2026, 2, 9, 0))).toBe("Today");
   });
 
   it("counts the portfolio in full phrases, and says no worker runs rather than nothing", () => {
@@ -106,10 +116,9 @@ describe("Activity view", () => {
     expect(html).toContain('href="#/p/ppn/thread/task%3Atalk-email"');
     expect(html).toContain('href="#/p/ppn/task/talk-email/session"');
     expect(html).toContain('href="https://github.com/pmark/example/pull/3399"');
-    // Recent work from the last day, and Focus and Velocity named as their own places.
+    // Recent work from the last day, and what needs the operator leads to Focus, its own place.
     expect(html).toContain("Last 24 hours");
     expect(html).toContain('href="#/"');
-    expect(html).toContain('href="#/velocity"');
   });
 
   it("says recent work is unknown on a host that doesn't report it", async () => {

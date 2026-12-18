@@ -150,7 +150,9 @@ function activationSettled(repo: string, input: PlanActivationInput): void {
 }
 
 /** All settlement decisions live here. Generated scripts only identify their descriptor. */
-export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
+export function runPlanAmendment(descriptorPath: string, expectedDescriptorSha256?: string): PlanAmendmentResult {
+  // Refuse changed browser-reviewed bytes before creating or replacing any journal.
+  if (expectedDescriptorSha256 !== undefined) equal(hash(readFileSync(descriptorPath)), expectedDescriptorSha256, "CHANGED_ENVELOPE", "Operator-reviewed descriptor");
   const library = path.dirname(path.resolve(descriptorPath));
   const id = path.basename(descriptorPath, ".json");
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error("Invalid operator action id.");
@@ -160,7 +162,8 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
   const lock = path.join(library, "runs", "receipts", `${id}.lock`);
   const result: PlanAmendmentResult = { schema: "arcadia-plan-amendment-receipt-v1", id, pid: process.pid, status: "running", reason: "STARTED", message: "Validating the pinned amendment.", next: "Wait for the durable result.", runDirectory, descriptorSha256: "" };
   let locked = false;
-  const save = () => { atomic(path.join(runDirectory, "receipt.json"), result); if (locked) atomic(latest, result); };
+  let reviewedDescriptor = expectedDescriptorSha256 === undefined;
+  const save = () => { atomic(path.join(runDirectory, "receipt.json"), result); if (locked && reviewedDescriptor) atomic(latest, result); };
   let repo = "";
   const git = (args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).trimEnd();
   try {
@@ -168,6 +171,8 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
     locked = true;
     const descriptorBytes = readFileSync(descriptorPath);
     result.descriptorSha256 = hash(descriptorBytes);
+    if (expectedDescriptorSha256 !== undefined) equal(result.descriptorSha256, expectedDescriptorSha256, "CHANGED_ENVELOPE", "Operator-reviewed descriptor");
+    reviewedDescriptor = true;
     const descriptor = JSON.parse(descriptorBytes.toString()) as { schema: string; id: string; script: string; planAmendment?: PlanAmendmentInput; planActivation?: PlanActivationInput };
     equal([descriptor.schema, descriptor.id, descriptor.script], ["arcadia-operator-script-v1", id, `${id}.sh`], "INVALID_CONTRACT", "Descriptor identity");
     if ((descriptor.planAmendment === undefined) === (descriptor.planActivation === undefined)) refuse("INVALID_CONTRACT", "The descriptor must pin exactly one of planAmendment or planActivation.");

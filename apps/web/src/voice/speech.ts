@@ -25,8 +25,14 @@ interface RecognitionLike {
   onresult: ((e: { resultIndex: number; results: ArrayLike<RecognitionResultLike> }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  /** On-device recognition, where the browser has it (Chrome's on-device Web Speech). */
+  processLocally?: boolean;
 }
-type RecognitionCtor = new () => RecognitionLike;
+type LocalState = "available" | "downloadable" | "downloading" | "unavailable";
+type RecognitionCtor = (new () => RecognitionLike) & {
+  available?: (o: { langs: string[]; processLocally: boolean }) => Promise<LocalState>;
+  install?: (o: { langs: string[]; processLocally: boolean }) => Promise<boolean>;
+};
 
 function recognitionCtor(): RecognitionCtor | null {
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
@@ -35,6 +41,32 @@ function recognitionCtor(): RecognitionCtor | null {
 
 export function recognitionAvailable(): boolean {
   return typeof window !== "undefined" && recognitionCtor() !== null;
+}
+
+/**
+ * Whether this browser can recognise speech on the device, with no network:
+ * "available", "downloadable" (install first), "downloading", "unavailable",
+ * or "unknown" where the browser can't say (Safari decides by itself).
+ */
+export async function localRecognition(lang = typeof navigator !== "undefined" ? navigator.language || "en-US" : "en-US"): Promise<LocalState | "unknown"> {
+  const Ctor = typeof window === "undefined" ? null : recognitionCtor();
+  if (!Ctor?.available) return "unknown";
+  try {
+    return await Ctor.available({ langs: [lang], processLocally: true });
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Downloads the on-device recognition model for the language, where the browser offers it. */
+export async function installLocalRecognition(lang = navigator.language || "en-US"): Promise<boolean> {
+  const Ctor = recognitionCtor();
+  if (!Ctor?.install) return false;
+  try {
+    return await Ctor.install({ langs: [lang], processLocally: true });
+  } catch {
+    return false;
+  }
 }
 
 export interface Listening {
@@ -56,10 +88,13 @@ export function listenOnce(handlers: {
   /** `code` is the browser's error name ("no-speech", "not-allowed", …), when it gave one. */
   onError: (message: string, code?: string) => void;
   held?: boolean;
+  /** Ask for on-device recognition (only where localRecognition said "available"). */
+  local?: boolean;
 }): Listening | null {
   const Ctor = recognitionCtor();
   if (!Ctor) return null;
   const rec = new Ctor();
+  if (handlers.local && "processLocally" in rec) rec.processLocally = true;
   rec.lang = navigator.language || "en-US";
   rec.continuous = !!handlers.held;
   rec.interimResults = true;
@@ -103,14 +138,23 @@ export function speechAvailable(): boolean {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
+/** Counts speak() and stopSpeaking() calls, so words still waiting for the voice list can tell they were stopped. */
+let spoken = 0;
+
 /** Speaks, replacing anything already being said. Resolves when done, cancelled or unsupported. */
 export function speak(text: string, onState?: (speaking: boolean) => void): Promise<void> {
   if (!speechAvailable() || !text) return Promise.resolve();
   const synth = window.speechSynthesis;
   synth.cancel();
-  return new Promise((resolve) => {
+  const mine = ++spoken;
+  return voicesReady().then(() => new Promise<void>((resolve) => {
+    // Stopped, or replaced by newer words, while the voice list loaded: say nothing.
+    if (mine !== spoken) return resolve();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = navigator.language || "en-US";
+    // A voice on the device first: it works offline and answers at once.
+    const voice = localVoice(u.lang);
+    if (voice) u.voice = voice;
     const done = () => {
       onState?.(false);
       resolve();
@@ -119,10 +163,38 @@ export function speak(text: string, onState?: (speaking: boolean) => void): Prom
     u.onend = done;
     u.onerror = done;
     synth.speak(u);
+  }));
+}
+
+/**
+ * The browser's voice list, loaded: Chrome fills it only after a moment and says so with
+ * "voiceschanged". Waits for that (half a second at most) so the first reply can still
+ * pick a voice on the device.
+ */
+function voicesReady(): Promise<void> {
+  const synth = window.speechSynthesis;
+  if (typeof synth.getVoices !== "function" || (synth.getVoices() ?? []).length > 0 || typeof synth.addEventListener !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      synth.removeEventListener("voiceschanged", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 500);
+    synth.addEventListener("voiceschanged", done);
   });
 }
 
+/** The best on-device voice for a language: same language and region, then same language. */
+export function localVoice(lang: string): SpeechSynthesisVoice | null {
+  if (!speechAvailable() || typeof window.speechSynthesis.getVoices !== "function") return null;
+  const local = (window.speechSynthesis.getVoices() ?? []).filter((v) => v.localService);
+  const base = lang.split("-")[0].toLowerCase();
+  return local.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ?? local.find((v) => v.lang.toLowerCase().split(/[-_]/)[0] === base) ?? null;
+}
+
 export function stopSpeaking(): void {
+  spoken += 1;
   if (speechAvailable()) window.speechSynthesis.cancel();
 }
 

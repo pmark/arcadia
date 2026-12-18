@@ -67,6 +67,14 @@ export function spanWords(fromIso: string | null | undefined, now: number): stri
   return `${Math.floor(h / 24)} days`;
 }
 
+/** A span for a row's glance, whole units only: "25 min", "38 h", "9 days"; null when unknown. */
+export function glanceSpan(fromIso: string | null | undefined, now: number): string | null {
+  const span = spanWords(fromIso, now);
+  if (!span) return null;
+  if (span === "under a minute") return "now";
+  return span.replace(/^(\d+ h) \d+ min$/, "$1");
+}
+
 /** Elapsed time on a row: "Running 42 min", or honest unknown. */
 export function elapsedWords(task: Pick<ActiveTask, "state" | "startedAt">, now: number): string {
   if (task.state === "review") return "Finished; waiting to merge";

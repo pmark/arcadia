@@ -24,6 +24,7 @@ import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { hostReachable } from "../client/network.ts";
 import { queueMessage } from "../client/outbox.ts";
 import { OutboxList } from "./Outbox.tsx";
+import { ZenComposer } from "./ZenComposer.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { useHoldToTalk } from "../voice/holdToTalk.ts";
@@ -82,7 +83,11 @@ export interface AskBoxProps {
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
 export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey }: AskBoxProps) {
-  const { send, busy } = useTalk();
+  const { send, busy, pending } = useTalk();
+  /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
+  const [zen, setZen] = useState(false);
+  const turn = slug ? pending[slug] : undefined;
+  const replyText = turn?.reply ? turn.reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n") : turn?.text || null;
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
   const kept = useKeptText(draftKey);
@@ -125,8 +130,11 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     return () => all.forEach((u) => URL.revokeObjectURL(u));
   }, []);
   useEffect(() => {
-    if (asking) firstChoice.current?.focus();
-  }, [asking]);
+    if (!asking) return;
+    // The question "which Project?" is on the composer, not in Zen: step out so it can be answered.
+    if (zen) setZen(false);
+    else firstChoice.current?.focus();
+  }, [asking, zen]);
   // "Sent to …" belongs to a worked-out message; it goes once the box is scoped again.
   useEffect(() => {
     if (slug || about) setWent(null);
@@ -191,7 +199,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setText("");
     setAsking(null);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
-    if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}) })) {
+    if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {
       // No connection: it waits on this device and goes by itself when the host is back (client/outbox.ts).
       kept.done();
       setAnnounce("No connection. Saved on this device; it sends by itself when the host is back.");
@@ -420,6 +428,11 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         <label className="sr-only" htmlFor={id ?? `${uid}-say`}>
           {label ?? (about && aboutLabel ? `Ask ${name} about ${aboutLabel}` : slug ? `Message ${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `Message ${name}; it works out the Project`)}
         </label>
+        <button type="button" className="btn btn-quiet ask-zen" onClick={() => setZen(true)} aria-label="Write full screen" title="Write full screen (Zen)">
+          <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
         {canPicture && (
           <>
             <input
@@ -548,6 +561,20 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         </p>
       )}
       <OutboxList slug={slug} />
+      <ZenComposer
+        open={zen}
+        onClose={() => {
+          setZen(false);
+          area.current?.focus();
+        }}
+        text={text}
+        setText={setText}
+        onSend={(words) => submit(words)}
+        to={slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
+        reply={replyText}
+        busy={busy || routing}
+        notice={problem}
+      />
       {kept.recovered && !problem && (
         <p className="t-small ask-recovered" role="status" style={{ margin: 0 }}>
           {RECOVERED_WORDS}

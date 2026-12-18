@@ -86,6 +86,7 @@ Six sizes, named by job: `type.display` (fluid, 30 to 48 px), `type.title` (flui
 
 - Space is a 4-pixel scale exposed by relationship: `space.gap.tight`, `space.gap.related`, `space.gap.group`, `space.gap.section`, plus `space.inset.*` for padding. Closeness means relatedness, so the name says which.
 - `size.target.min` is 44, and nothing tappable is smaller.
+- `size.column.list` (980) is the widest a list screen's column grows (Focus, Activity). `space.measure` (34rem) stays the measure for prose.
 - `size.preview.*` are real-world sizes, not layout: `tab` (16, a favicon in a browser tab), `toolbar` (32), `tile` (60, a phone home-screen icon) and `picture` (320, the tallest a picture sits on a Card before it opens full size).
 - Radius: `radius.control` (10), `radius.card` (20, the site's panel), `radius.sheet` (24) and `radius.round` for pills. Message bubbles use `radius.card` with one `radius.bubble-tail` corner.
 - Wide gaps between panels are windows onto the sky. Don't fill them.
@@ -165,6 +166,23 @@ Each kind of fact has a default visual form. Use it before writing a sentence.
 | Health overall | The sky's weather | The status line, with reasons |
 
 A screen's own words are capped at one plain sentence of summary. Records written for agents (Plans, Actions, logs) stay behind "Read the full record". A label that repeats what a glyph already says is removed, unless the glyph stands alone where no hover or long-press exists, in which case the word is shown at `type.label`.
+
+## 5a. Screen patterns
+
+How the common pieces of a screen look, so every screen reads as one app. The Activity view (`#/activity`) is the reference for each.
+
+- **Words on the sky.** Text never sits directly on the sky: the sky is dark at night and bright by day, so no ink passes over every phase. A section's heading lives inside its panel. Muted ink is used only on a panel.
+- **Sections.** A section is one panel: its heading (`type.heading`) and, at the right, a quiet count badge or one quiet fact (such as "Checked 5:00 AM"), then its content. Panels stack with `space.gap.group` between them.
+- **List rows.** A list is one panel of one-line rows on `surface.sunken`, each at least `size.target.min` tall: status glyph, the Project's mark, the title in `type.heading`'s family, then the Project or one quiet fact in `ink.muted`, a short glance at the right ("2/4", "8 days", "To merge") and a chevron. Detail opens in place, one row at a time, and the closed row keeps its detail in the page, so find-in-page still reaches it; a screen reader opens the row like anyone else, and the summary alone must say what the row is. A row that goes elsewhere is a whole-row link with a chevron pointing on; a row that opens in place turns its chevron down. On a phone the title may take two lines and the quiet fact gives way to it. The glance uses whole units only ("38 h", never "38 h 1 min").
+- **Folds.** What matters less (earlier items, coverage notes) folds into one sunken row with a glyph, a count or sentence and a chevron, inside the same panel. Folded content stays in the page.
+- **Feeds.** History is newest first, grouped by day under `type.label` dividers ("Today", "Yesterday", "Wed 10 Dec"). Each entry is one row with a still glyph for the state it left behind. Past events never animate and never use `attention`: Focus owns what needs the operator now. Show about twenty, then a quiet "Show N more".
+- **Counts.** A count is a small glyph, the number in bold and a short word beside it ("4 working"), laid out as a wrapping line. Zero is not drawn. The full phrase ("4 tasks working") is what a screen reader hears. Say a summary once: a sentence or counts, never both on screen.
+- **Links and actions.** Accent-coloured, underlined text is for links inside prose only. Navigation in a list is a row. Actions are buttons; a row's secondary actions (Work, Thread, Session, a pull request) are quiet buttons in one wrapping line. Never rust text as an action.
+- **Form controls.** Selects and inputs use the shared `.select` look: `surface.sunken`, a `line.subtle` edge (`line.strong` on hover), `radius.control`, `ink.primary` in `type.small`, at least `size.target.min` tall, a drawn chevron and the `line.focus` ring. Never the browser default. Each has a visible caption in `type.label` above it; a group's legend sits inside its panel or is for screen readers only.
+- **Filters.** One compact row of controls inside the panel at the top of the screen it filters, applied in place as they change. A list with no matches says so inside its own panel.
+- **Timestamps.** Relative under a day ("8 min ago"); beyond that a clock time under a day divider. A row shows a short time in `type.label`; the full date and time go in `title` and `datetime`. Never a full locale string in a row.
+- **Unknown.** Said in two words in `ink.muted`, upright ("Progress unknown"); the reason goes in `title` and to assistive technology. Italic is not a state.
+- **Empty.** The section's panel and heading stay, with one plain line inside in `ink.muted`. A section this host can never fill is left out.
 
 ## 6. Interaction principles
 

@@ -1,12 +1,12 @@
 ---
 title: Zen composer, full screen and voice first
-status: operator idea, captured 2026-12-17; not planned, not built
+status: first version built 2026-12-18
 description: Read before changing how the operator writes or speaks a message to Arcadia, or before adding speech-to-text or text-to-speech.
 ---
 
 # Zen composer: full screen, voice first
 
-**Status:** captured from the operator on 2026-12-17 so it isn't lost. It is not a plan and authorizes nothing. The current focus is the Operator app beta (Friday 2026-12-18). It extends [Zen Mode as a complete layer](README.md) and [UX-VISION.md](../UX-VISION.md) §5 (Voice).
+**Status:** captured from the operator on 2026-12-17; on 2026-12-18 the operator said to start building, and a first version is built (see "What is built" below). It extends [Zen Mode as a complete layer](README.md) and [UX-VISION.md](../UX-VISION.md) §5 (Voice).
 
 ## The operator's words
 
@@ -21,20 +21,21 @@ description: Read before changing how the operator writes or speaks a message to
 - **Conversational voice, both ways.** Speak to compose and to command; hear replies read back, with barge-in ("stop", "skip", "more") per UX-VISION §5. This is also what the hands-free mode the operator asked for on 2026-12-13 (work while cleaning the house) needs.
 - **Local first, and it works offline.** Speech-to-text and text-to-speech run on the device or the operator's own host. With no internet, the operator can still dictate and hear what is saved (see [offline capture](../../proposals/offline-capture.md)).
 
-## What exists today (checked 2026-12-17)
+## What is built (2026-12-18)
 
 | Piece | Where | State |
 |---|---|---|
-| Zen calm home, one ask at a time, "Start something" | `apps/web/src/views/Zen.tsx`, README §9 | built (slices 1 to 4) |
-| Voice commands and dictation | `apps/web/src/voice/speech.ts`, `VoiceProvider.tsx` | built on the browser's Web Speech API. Recognition in Chrome and Safari usually goes to a cloud service and fails offline |
-| Read-aloud | `speech.ts` (`speechSynthesis`) | built. Local voices exist on Apple devices; quality varies |
-| Local transcription on the host | `apps/web/server/messaging.ts` (`ARCADIA_TRANSCRIBE_CMD`, for example whisper.cpp) | built for Telegram voice memos only |
-| Full-screen composer | — | missing |
+| Full-screen composer | `apps/web/src/components/ZenComposer.tsx` | built. "Write full screen" on every AskBox composer (room, companion, thread replies) opens it; it writes into the same kept draft, so nothing typed is lost |
+| Voice dictation loop | `ZenComposer.tsx`, `voice/zenDictation.ts` | built. Talk keeps listening until "stop". Whole-phrase commands: "send", "read it back", "scratch that", "clear", "new line", "new paragraph", "stop", "close"; anything else is words |
+| On-device recognition | `voice/speech.ts` (`localRecognition`, `installLocalRecognition`, `listenOnce({ local })`) | built where the browser offers it (Chrome's `processLocally`). The composer says "Listening on this device; works offline." when it is on, and offers "Use offline voice" to download the language pack. Elsewhere it falls back to the browser's normal (usually cloud) recognition |
+| Spoken replies | `speech.ts` `speak()` prefers a local voice (`voice.localService`) | built. "Speak replies" (kept per browser) reads the reply aloud, then listening resumes |
+| Zen calm home, one ask at a time, "Start something" | `apps/web/src/views/Zen.tsx`, README §9 | built earlier (slices 1 to 4) |
+| Local transcription on the host | `apps/web/server/messaging.ts` (`ARCADIA_TRANSCRIBE_CMD`) | Telegram voice memos only |
+
+Keys: Esc closes, Cmd or Ctrl+Enter sends.
 
 ## Next actions
 
-1. **After the beta:** Iris designs the full-screen composer as Zen's "Type or talk" screen, with one way in from every composer, and a voice loop (listen, read back, act).
-2. **Then a spike** (Mira or Ellis) on local speech: on-device options per platform (Apple's speech framework through Capacitor, whisper.cpp or similar on the Mac host, Web Speech where it is truly on-device) and local TTS voices. Measure latency and quality on the operator's iPhone and Mac with no network.
-3. **Nothing before the beta.** It is a new screen and a new speech stack, too large for one day.
-
-Revival trigger: the beta ships, or the operator says to start.
+1. **Try it on the operator's devices** (Mac Chrome, iPhone Safari) with the network off. Safari has no on-device Web Speech switch, so the iPhone will need the native speech framework through Capacitor.
+2. **Host speech as the fallback:** route dictation to the host's `ARCADIA_TRANSCRIBE_CMD` (whisper.cpp) when the browser can't listen on the device.
+3. **Barge-in while speaking** ("stop", "skip", "more") per UX-VISION §5, and a Zen "Start something" entry into the same screen.

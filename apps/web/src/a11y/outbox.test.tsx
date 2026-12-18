@@ -90,6 +90,29 @@ describe("the outbox", () => {
     expect(document.querySelector(".outbox")).toBeNull();
   });
 
+  it("shows each message under one composer: the one it was written in, else its own Project's", () => {
+    queueMessage({ slug: "arcadia", words: "for here" }, 1);
+    queueMessage({ slug: "lab", words: "routed to the lab", from: "arcadia" }, 2);
+    queueMessage({ slug: "nt", words: "from elsewhere", from: "lab" }, 3);
+    act(() =>
+      root!.render(
+        <>
+          <div id="a"><OutboxList slug="arcadia" /></div>
+          <div id="b"><OutboxList slug="lab" /></div>
+        </>
+      )
+    );
+    const a = document.getElementById("a")!.textContent;
+    const b = document.getElementById("b")!.textContent;
+    expect(a).toContain("for here");
+    expect(a).toContain("routed to the lab");
+    expect(a).toContain("to lab");
+    expect(a).not.toContain("from elsewhere");
+    expect(b).not.toContain("routed to the lab");
+    expect(b).toContain("from elsewhere");
+    expect(b).not.toContain("for here");
+  });
+
   it("retries a failed send while the host answers, counting tries", async () => {
     net.fail = true;
     queueMessage({ slug: "arcadia", words: "flaky" }, 1);
