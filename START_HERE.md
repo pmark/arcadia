@@ -3408,8 +3408,13 @@ Pass `--exclude-own-branches` to keep the merged branches you named yourself,
 since deleting your own ref is your call. Agent-owned branches (`codex/`,
 `claude/`, `agent/`, `worktree-` prefixes) are always retired.
 
-Anything genuinely unmerged is never touched, and anything with no remote copy
-is called out explicitly as the only copy of that work.
+Unmerged work in a worktree is never touched, and anything with no remote copy
+is called out explicitly as the only copy of that work. An unmerged branch with
+no worktree is archived once it looks abandoned: untouched 30 days, or 7 days
+after its remote branch was deleted or a pull request from it merged. Archive
+moves the ref under `refs/arcadia/tidy/`, so it leaves `git branch` but keeps
+every commit, and `tidy undo` restores it. Pass `--keep-stale-branches` to keep
+them listed instead.
 
 ### What stays recoverable
 

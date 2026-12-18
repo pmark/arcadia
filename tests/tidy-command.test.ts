@@ -179,6 +179,67 @@ describe("arcadia tidy — safety invariants", () => {
     expect(run(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])).toContain("claude/unmerged");
   });
 
+  it("archives an unmerged branch untouched for weeks, keeps every commit, and undo brings it back", () => {
+    const root = repo();
+    commitOn(root, "rowan/abandoned", "a.txt");
+    const tip = run(root, ["rev-parse", "rowan/abandoned"]).trim();
+    const later = new Date(Date.now() + 31 * 24 * 60 * 60_000);
+
+    const preview = data(runTidyCommand({ repo: root, now: later, noFetch: true, noGithub: true }));
+    expect(preview.branches.find((b) => b.branch === "rowan/abandoned")?.verdict).toBe("stale");
+    expect(data(runTidyCommand({ repo: root, now: later, noFetch: true, noGithub: true, keepStaleBranches: true })).branches.find((b) => b.branch === "rowan/abandoned")?.verdict).toBe("unmerged");
+
+    const applied = data(runTidyCommand({ repo: root, apply: true, now: later, noFetch: true, noGithub: true }));
+    const entry = applied.branches.find((b) => b.branch === "rowan/abandoned");
+    expect(entry?.retired).toBe(true);
+    expect(run(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])).not.toContain("rowan/abandoned");
+    expect(run(root, ["rev-parse", entry!.quarantineRef!]).trim()).toBe(tip);
+
+    runTidyUndoCommand({ repo: root, run: applied.run! });
+    expect(run(root, ["rev-parse", "rowan/abandoned"]).trim()).toBe(tip);
+  });
+
+  it("archives a finished unmerged branch after a week, but never one touched recently", () => {
+    const root = repo();
+    commitOn(root, "claude/gone", "g.txt");
+    commitOn(root, "claude/recent", "r.txt");
+    // A remote branch that was deleted after its pull request closed: upstream configured, remote ref gone.
+    run(root, ["config", "branch.claude/gone.remote", "origin"]);
+    run(root, ["config", "branch.claude/gone.merge", "refs/heads/claude/gone"]);
+    run(root, ["remote", "add", "origin", root]);
+    const eightDays = new Date(Date.now() + 8 * 24 * 60 * 60_000);
+
+    const result = data(runTidyCommand({ repo: root, now: eightDays, noFetch: true, noGithub: true }));
+    expect(result.branches.find((b) => b.branch === "claude/gone")?.verdict).toBe("stale");
+    expect(result.branches.find((b) => b.branch === "claude/gone")?.reason).toMatch(/remote branch was deleted/);
+    expect(result.branches.find((b) => b.branch === "claude/recent")?.verdict).toBe("unmerged");
+  });
+
+  it("leaves a stale-looking branch alone when it moved after the assessment", () => {
+    const root = repo();
+    commitOn(root, "rowan/moving", "m.txt");
+    const later = new Date(Date.now() + 31 * 24 * 60 * 60_000);
+    const applied = data(runTidyCommand({
+      repo: root,
+      apply: true,
+      now: later,
+      noFetch: true,
+      noGithub: true,
+      testHooks: {
+        afterAssessment: () => {
+          run(root, ["checkout", "-q", "rowan/moving"]);
+          writeFileSync(path.join(root, "m2.txt"), "more\n", "utf8");
+          run(root, ["add", "m2.txt"]);
+          run(root, ["commit", "-q", "-m", "more"]);
+          run(root, ["checkout", "-q", "main"]);
+        }
+      }
+    }));
+    const entry = applied.branches.find((b) => b.branch === "rowan/moving");
+    expect(entry?.retired).toBe(false);
+    expect(run(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])).toContain("rowan/moving");
+  });
+
   it("retires an agent branch once every commit is on the base branch", () => {
     const root = repo();
     commitOn(root, "claude/done", "a.txt");
