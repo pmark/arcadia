@@ -348,6 +348,39 @@ a {
   background: transparent;
   border-color: transparent;
 }
+/* Form controls (DESIGN.md §5a): never the browser default. Sunken, a subtle edge, control radius, a drawn chevron. */
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-target-min);
+  padding-block: 0;
+  padding-inline: var(--space-inset-control) calc(var(--space-inset-control) * 2 + 0.5em);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background-color: var(--color-surface-sunken);
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-ink-secondary) 50%), linear-gradient(135deg, var(--color-ink-secondary) 50%, transparent 50%);
+  background-position: calc(100% - var(--space-inset-control) - 0.3em) 50%, calc(100% - var(--space-inset-control)) 50%;
+  background-size: 0.3em 0.3em;
+  background-repeat: no-repeat;
+  color: var(--color-ink-primary);
+  font-family: var(--type-small-family);
+  font-size: var(--type-small-size);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select:hover {
+  border-color: var(--color-line-strong);
+}
+.select:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.select:disabled {
+  opacity: var(--state-disabled);
+  cursor: default;
+}
 .seg {
   display: inline-flex;
   border: 1px solid var(--color-line-subtle);
@@ -396,6 +429,11 @@ a {
 .glyph[data-status="working"] .glyph-arc {
   transform-origin: 50% 50%;
   animation: glyph-spin var(--motion-duration-ambient) linear infinite;
+}
+/* A past event or a key: the state it left, drawn still (DESIGN.md §5a). */
+.glyph[data-still] .glyph-arc,
+.glyph[data-still][data-status="attention"] {
+  animation: none;
 }
 .glyph[data-status="attention"] {
   animation: glyph-arrive var(--motion-duration-arrival) var(--motion-ease-standard) 1;
@@ -1428,7 +1466,7 @@ div.companion-bubble {
 
 /* ---------- Focus Board ---------- */
 .focus {
-  max-width: 980px;
+  max-width: var(--size-column-list);
   margin: 0 auto;
   width: 100%;
 }
@@ -6211,90 +6249,180 @@ html {
 }
 
 /* ---------- Activity (#/activity, views/Activity.tsx): who works on what, and what moved ---------- */
+/* DESIGN.md §5a: a list screen's column, every word on a panel, one-line rows that open in place. */
 .activity-page {
-  max-width: var(--space-measure);
+  max-width: var(--size-column-list);
+  width: 100%;
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
-.activity-page h2,
-.activity-page h3 {
+.activity-page :is(h2, h3, p) {
   margin: 0;
 }
-.activity-page p {
-  margin: 0;
-}
-.activity-filters {
-  flex-wrap: wrap;
-  min-inline-size: 0;
-}
-.activity-filters label {
-  display: grid;
-  gap: var(--space-gap-tight);
-}
-.activity-filters select {
-  min-block-size: 44px;
-  max-inline-size: 100%;
-}
-.activity-counts {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+.activity-head,
+.activity-section {
   gap: var(--space-gap-related);
 }
-.activity-counts li {
+.activity-section-head {
+  min-height: var(--size-target-min);
+}
+.activity-section-head > .t-small {
+  white-space: nowrap;
+}
+/* Counts: glyph and number, the word beside it; zeros are never drawn. */
+.activity-counts {
+  gap: var(--space-gap-tight) var(--space-gap-group);
+}
+.activity-counts strong {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  color: var(--color-ink-primary);
+}
+.activity-count-glyph {
+  display: inline-flex;
+}
+.activity-count-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  min-height: var(--size-target-min);
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-control);
+}
+.activity-count-link:hover strong {
+  text-decoration: underline;
+}
+/* Filters: one compact control row inside the panel it filters. */
+.activity-filters {
   display: grid;
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-card);
-  padding: var(--space-gap-tight) var(--space-gap-related);
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
 }
-/* Zero is quiet, never hidden: the count is still true. */
-.activity-counts li[data-zero] {
-  opacity: 0.72;
+.activity-filter {
+  display: grid;
+  gap: var(--space-gap-tight);
+  min-width: 0;
 }
+/* Lists: one panel of rows; each row a sunken line that opens in place. */
 .activity-rows {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--space-gap-related);
-}
-.activity-row {
-  display: grid;
   gap: var(--space-gap-tight);
 }
-.activity-row-head {
+.activity-item {
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+}
+.activity-item-line {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
   gap: var(--space-gap-related);
-  align-items: start;
+  min-height: var(--size-target-min);
+  padding: calc(var(--space-gap-tight) / 2) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  list-style: none;
+  cursor: pointer;
 }
-.activity-project,
-.activity-title {
-  display: block;
+.activity-item-line::-webkit-details-marker {
+  display: none;
 }
-/* The worker's own words: two lines on a phone, so a row reads at a glance. */
-.activity-output q {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.activity-item-line:hover .step-title {
+  text-decoration: underline;
 }
-.activity-row [data-unknown] {
-  font-style: italic;
+.activity-item-line .step-title {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.activity-item > details[open] > .activity-item-line .chevron,
+details.activity-item[open] > .activity-item-line .chevron,
+.activity-earlier[open] > .activity-fold .chevron {
+  transform: rotate(45deg);
+}
+.activity-fold {
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-secondary);
+  list-style: none;
+  cursor: pointer;
+}
+.activity-fold::-webkit-details-marker {
+  display: none;
+}
+.activity-earlier[open] > .activity-fold {
+  margin-bottom: var(--space-gap-tight);
+}
+.activity-glance {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.activity-detail {
+  gap: var(--space-gap-tight);
+  padding: 0 var(--space-inset-control) var(--space-gap-related);
+  /* Line up under the title, past the glyph. */
+  padding-inline-start: calc(var(--space-inset-control) + var(--size-glyph-mark) + var(--space-gap-related) - var(--space-gap-tight));
+  color: var(--color-ink-secondary);
+}
+.activity-output {
+  display: grid;
+  gap: 2px;
+  color: var(--color-ink-primary);
 }
 .activity-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--space-gap-related);
+  align-items: center;
+  gap: 0 var(--space-gap-tight);
+  /* Quiet buttons line their words up with the text above. */
+  margin-inline-start: calc(-1 * var(--space-inset-control));
 }
-.activity-links a,
-.activity-links span {
+.activity-links > .muted {
+  padding-inline: var(--space-inset-control);
+}
+.activity-link-form > summary {
+  list-style: none;
   display: inline-flex;
   align-items: center;
-  min-height: var(--size-target-min);
-  min-width: var(--size-target-min);
+}
+.activity-link-form > summary::-webkit-details-marker {
+  display: none;
+}
+.activity-link-form[open] {
+  flex-basis: 100%;
+  padding-inline-start: var(--space-inset-control);
+}
+.activity-link-form form {
+  align-items: end;
+}
+.activity-link-submit {
+  align-self: end;
+}
+/* History: a feed grouped by day, one still line per event. */
+.activity-day {
+  gap: var(--space-gap-tight);
+}
+.activity-day + .activity-day {
+  margin-top: var(--space-gap-related);
+}
+.activity-time {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.activity-more {
+  justify-self: start;
+  align-self: flex-start;
+}
+.activity-gaps {
+  margin: 0;
+  padding-inline-start: 1.1em;
 }
 /* Watching each coding agent's sessions: the operator's consent, one button each, wrapping on a phone. */
 .activity-watch {
@@ -6304,13 +6432,24 @@ html {
   flex-wrap: wrap;
   gap: var(--space-gap-tight);
 }
-.activity-row details form select,
-.activity-row details summary {
-  min-height: var(--size-target-min);
-}
 @media (max-width: 700px) {
-  .activity-output q {
+  /* On a phone the Project name gives way to the title; the open row still says it. */
+  .activity-item-line .step-latest {
+    display: none;
+  }
+  /* Titles show in full over two lines, as Focus's rows do on a phone. */
+  .activity-item-line .step-line {
+    white-space: normal;
+  }
+  .activity-item-line .step-title {
+    display: -webkit-box;
     -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: var(--type-small-line-height);
+  }
+  .activity-detail {
+    padding-inline-start: var(--space-inset-control);
   }
 }
 

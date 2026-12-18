@@ -61,6 +61,8 @@ describe("Activity in the main navigation", () => {
       expect(main.querySelector('a[href="#/p/ppn/thread/task%3Atalk-email"]')).not.toBeNull();
       // Focus's own board isn't drawn here, and Velocity's chart isn't either: each stays its own place.
       expect(main.querySelector(".velocity")).toBeNull();
+      // Velocity is its own place, one row away.
+      expect(main.querySelector('a[href="#/velocity"]')).not.toBeNull();
       expect(main.querySelector(".focus")).toBeNull();
     });
   }
