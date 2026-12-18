@@ -454,7 +454,7 @@ describe("the loop and a worker's questions", () => {
     const first = cards.find((card) => card.questionKey === "permit:w1:a2");
     expect(first?.options.map((option) => option.id)).toEqual(["allow", "standing", "always", "deny"]);
     expect(first?.options[1].consequence).toContain("tail -n <files or words in its copy>");
-    expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny"]);
+    expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny", "defer"]);
 
     api.answerCard(first!.id, { optionId: "standing" });
     await api.pollWorkers(deps);
