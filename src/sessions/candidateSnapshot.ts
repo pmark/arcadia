@@ -303,7 +303,7 @@ export function snapshotCandidateCommit(repository: string, candidate: string, b
  * pointing at its own tracked target directory) materializes as usual, while
  * one whose target would escape the restricted snapshot is refused before any
  * symlink is created, rather than left for a later cross-file write through it. */
-export function materializeCandidateTree(repository: string, tree: string, destination: string, baseRevision?: string): void {
+export function materializeCandidateTree(repository: string, tree: string, destination: string, baseRevision?: string, options?: { remainingMs?: () => number; scratchParent?: string; transfer?: (hash: string, output: string, mode: number) => void; retainScratch?: () => boolean }): void {
   const entries = bounded("git", ["ls-tree", "-rlz", tree], { cwd: repository, maxBuffer: MAX_BLOB_BYTES }).toString().split("\0").filter(Boolean).map(entry => {
     const match = /^(100644|100755|120000) blob ([a-f0-9]+) +([0-9]+)\t([\s\S]+)$/.exec(entry);
     if (!match) throw validationError("Validated snapshot contains an unsupported Git entry.");
@@ -321,16 +321,26 @@ export function materializeCandidateTree(repository: string, tree: string, desti
     if (entry.mode === "120000" || baseline[entry.name]?.hash !== entry.hash || baseline[entry.name]?.size !== entry.size)
       throw validationError("Snapshot blob exceeds the 64 MiB preservation limit.");
   }
-  const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-blobs-"));
+  const scratch = mkdtempSync(path.join(options?.scratchParent ?? tmpdir(), "arcadia-blobs-"));
   try {
     for (const [index, entry] of large.entries()) {
       mkdirSync(path.dirname(entry.target), { recursive: true });
       const output = path.join(scratch, `blob-${index}`);
-      const fd = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, entry.mode === "100755" ? 0o555 : 0o444);
-      try {
-        bounded("git", ["cat-file", "blob", entry.hash], { cwd: repository, stdio: ["ignore", fd, "pipe"] });
-        if (fstatSync(fd).size !== entry.size) throw validationError("Snapshot Git blob returned an invalid length.");
-      } finally { closeSync(fd); }
+      const mode = entry.mode === "100755" ? 0o555 : 0o444;
+      if (options?.transfer) {
+        options.transfer(entry.hash, output, mode);
+        if (statSync(output).size !== entry.size) throw validationError("Snapshot Git blob returned an invalid length.");
+      } else {
+        const fd = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+        try {
+          const args = ["cat-file", "blob", entry.hash];
+          const remaining = options?.remainingMs?.();
+          if (remaining !== undefined && remaining <= 0) throw preservationGitTimeout("Completion validation deadline expired before materialization.", { command: "git", cwd: repository });
+          const timeout = remaining === undefined ? undefined : Math.min(preservationProcessLimits("git", args).timeout, Math.max(1, Math.floor(remaining)));
+          bounded("git", args, { cwd: repository, stdio: ["ignore", fd, "pipe"], ...(timeout === undefined ? {} : { timeout }) });
+          if (fstatSync(fd).size !== entry.size) throw validationError("Snapshot Git blob returned an invalid length.");
+        } finally { closeSync(fd); }
+      }
       renameSync(output, entry.target);
     }
     const small = entries.filter(entry => entry.size <= MAX_BLOB_BYTES);
@@ -369,7 +379,7 @@ export function materializeCandidateTree(repository: string, tree: string, desti
       if (offset !== response.length) throw validationError("Snapshot Git blob batch returned unexpected trailing content.");
       start = end;
     }
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { if (!options?.retainScratch?.()) rmSync(scratch, { recursive: true, force: true }); }
 }
 
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;

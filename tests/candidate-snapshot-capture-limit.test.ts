@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -48,7 +48,22 @@ describe("candidate capture limit", () => {
     writeFileSync(path.join(f.repo, "small.swift"), "let value = 1\n");
     const tree = snapshotCandidate(f.repo, base, { captureLimitBytes: LIMIT });
     const output = mkdtempSync(path.join(tmpdir(), "capture-output-")); roots.push(output);
+    expect(() => materializeCandidateTree(f.repo, tree, output, base, { remainingMs: () => 0 })).toThrow(/deadline expired/);
     materializeCandidateTree(f.repo, tree, output, base);
+    const ownerRoot = mkdtempSync(path.join(tmpdir(), "capture-owner-")); roots.push(ownerRoot);
+    const ownerOutput = path.join(ownerRoot, "source"); mkdirSync(ownerOutput);
+    const ownerScratch = path.join(ownerRoot, "scratch"); mkdirSync(ownerScratch);
+    expect(() => materializeCandidateTree(f.repo, tree, ownerOutput, base, {
+      scratchParent: ownerScratch, retainScratch: () => true,
+      transfer: (_hash, target) => { writeFileSync(target, "partial"); throw new Error("drain unknown"); }
+    })).toThrow(/drain unknown/);
+    expect(readdirSync(ownerScratch)).toHaveLength(1);
+    const ownedOutput = mkdtempSync(path.join(tmpdir(), "capture-owned-")); roots.push(ownedOutput);
+    materializeCandidateTree(f.repo, tree, ownedOutput, base, {
+      scratchParent: ownerScratch,
+      transfer: (_hash, target, mode) => { copyFileSync(large, target); chmodSync(target, mode); }
+    });
+    expect(statSync(path.join(ownedOutput, "large")).size).toBe(size);
     expect(statSync(path.join(output, "large")).size).toBe(size);
     expect(f.git(["hash-object", path.join(output, "large")])).toBe(f.git(["rev-parse", `${base}:large`]));
     const unbound = mkdtempSync(path.join(tmpdir(), "capture-output-")); roots.push(unbound);

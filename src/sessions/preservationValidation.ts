@@ -1,11 +1,11 @@
-import { preservationStage, preservationStageFailure } from "./preservationStages.js";
+import { preservationProcessLimits, preservationStage, preservationStageFailure } from "./preservationStages.js";
 import { createHash } from "node:crypto";
 import { runOwnedValidation } from "./preservationProcessLifecycle.js";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import type Database from "better-sqlite3";
-import { validationError } from "../cli/errors.js";
+import { preservationGitTimeout, validationError } from "../cli/errors.js";
 import { getProjectMetadata } from "../db/repositories.js";
 import { resolveActionReadiness } from "../docs/dispatch.js";
 import { readProductionPolicy } from "../production/policy.js";
@@ -115,7 +115,25 @@ export function validateBoundCandidate<T>(workspace: string, candidate: { id: st
   try {
     onStage?.("seatbelt-validation");
     preservationStage("validation.materialize", { evidenceRef, executionRoot: root });
-    materializeCandidateTree(candidate.worktree, tree, source, candidate.base);
+    materializeCandidateTree(candidate.worktree, tree, source, candidate.base, {
+      scratchParent: scratch,
+      retainScratch: () => !terminalProven,
+      transfer: (hash, output, mode) => {
+        // The existing attempt owner admits this real transfer before its first
+        // byte, so a cancelled attempt owns both the child and execution root.
+        terminalProven = false;
+        const script = `const fs = require("node:fs"), cp = require("node:child_process");
+const fd = fs.openSync(process.argv[2], fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, Number(process.argv[3]));
+try { cp.execFileSync("git", ["cat-file", "blob", process.argv[1]], { stdio: ["ignore", fd, "pipe"] }); } finally { fs.closeSync(fd); }`;
+        const run = runOwnedValidation({ argv: [process.execPath, "-e", script, hash, output, String(mode)], cwd: candidate.worktree,
+          env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` },
+          timeoutMs: preservationProcessLimits("git", ["cat-file", "blob", hash]).timeout, executionRoot: root, workspace });
+        terminalProven = run.terminalProven;
+        if (!terminalProven) throw validationError("Preservation descendants have no terminal proof; execution root retained.", { evidenceRef, executionRoot: root });
+        if (run.timedOut) throw preservationGitTimeout("The baseline blob transfer timed out.", { command: "git", cwd: candidate.worktree });
+        if (run.status !== 0 || run.error) throw validationError("Baseline blob transfer failed.", { cause: run.error ?? run.stderr });
+      }
+    });
     const quote = (s: string) => JSON.stringify(s);
     // Default read visibility matches the coding sandbox; write/process/network
     // capabilities are restricted separately. Secrets are not passed in env.
