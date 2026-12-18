@@ -141,9 +141,10 @@ function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperimen
   const { text: words, setText: setWords } = useKeptText(`lab:${x.name}`);
   const pictures = usePictures();
   const action = useAction(async () => {
-    const report = await client.ask({ name: x.name, words, ...(pictures.ready.length ? { pictures: pictures.ready } : {}) });
+    const sent = pictures.ready;
+    const report = await client.ask({ name: x.name, words, ...(sent.length ? { pictures: sent } : {}) });
     setWords("");
-    pictures.clear();
+    pictures.clear(sent);
     return report;
   }, onDone);
   return (

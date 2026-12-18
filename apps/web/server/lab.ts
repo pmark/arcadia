@@ -794,12 +794,19 @@ export function createLab(opts: LabOptions): Lab {
     const pictured = files.length ? await serial(() => commitPictures(lab, req.name, files, did)) : [];
     const title = askTitle(req.words);
     // The folder named in its words is what puts the task, and its replies, on the experiment's page.
-    const task = await opts.source.startTask(lab.slug, {
-      title,
-      ask: `${picturesNote(pictured)}${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
-      acceptance: [`experiments/${req.name}/ does what was asked`, `experiments/${req.name}/index.html still works on a phone`, "node scripts/check.mjs passes"],
-      persona: null
-    });
+    const task = await opts.source
+      .startTask(lab.slug, {
+        title,
+        ask: `${picturesNote(pictured)}${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
+        acceptance: [`experiments/${req.name}/ does what was asked`, `experiments/${req.name}/index.html still works on a phone`, "node scripts/check.mjs passes"],
+        persona: null
+      })
+      .catch((error: unknown) => {
+        // The pictures stay committed in notes/ (named by content, so sending again adds no copies); say so with the reason.
+        if (!pictured.length) throw error;
+        const why = error instanceof Error ? error.message : String(error);
+        throw new OperatorError(error instanceof OperatorError ? error.code : "unavailable", `${why} Your pictures are saved in experiments/${req.name}/${LAB_NOTES_DIR}/; sending again won't copy them twice.`);
+      });
     const status: LabTask["status"] = task.status === "running" || task.status === "needs-you" || task.status === "failed" || task.status === "done" ? task.status : "ready";
     did.push(`Rowan's crew started on it (task ${task.id}). Its replies show here.`);
     return { did, href: null, task: { id: task.id, title: task.title || title, status } };

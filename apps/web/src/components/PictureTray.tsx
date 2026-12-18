@@ -31,8 +31,8 @@ export interface Pictures {
   dragging: boolean;
   add: (files: File[]) => void;
   remove: (key: string) => void;
-  /** After a send: empties the tray. */
-  clear: () => void;
+  /** After a send: takes the sent pictures (by id) out of the tray, or all of them. Pictures added meanwhile stay. */
+  clear: (sent?: string[]) => void;
   onPaste: (e: ClipboardEvent) => void;
   onDragOver: (e: DragEvent) => void;
   onDragLeave: () => void;
@@ -88,20 +88,21 @@ export function usePictures(): Pictures {
     URL.revokeObjectURL(p.url);
     urls.current.delete(p.url);
   };
-  const remove = (key: string) =>
-    setTray((t) => {
-      const gone = t.find((p) => p.key === key);
-      if (gone) {
-        forget(gone);
-        setAnnounce(`${gone.name} removed.`);
-      }
-      return t.filter((p) => p.key !== key);
-    });
-  const clear = () =>
-    setTray((t) => {
-      t.forEach(forget);
-      return [];
-    });
+  // Side effects stay outside the state updaters, which React may run twice.
+  const remove = (key: string) => {
+    const gone = now.current.find((p) => p.key === key);
+    if (!gone) return;
+    forget(gone);
+    setAnnounce(`${gone.name} removed.`);
+    now.current = now.current.filter((p) => p.key !== key);
+    setTray((t) => t.filter((p) => p.key !== key));
+  };
+  const clear = (sent?: string[]) => {
+    const goes = (p: Pic) => !sent || (!!p.id && sent.includes(p.id));
+    now.current.filter(goes).forEach(forget);
+    now.current = now.current.filter((p) => !goes(p));
+    setTray((t) => t.filter((p) => !goes(p)));
+  };
 
   return {
     can,

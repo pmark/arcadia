@@ -204,10 +204,11 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
   const taken = !!title.trim() && names.includes(name);
   const pictures = usePictures();
   const action = useAction(async () => {
-    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter, ...(pictures.ready.length ? { pictures: pictures.ready } : {}) });
+    const sent = pictures.ready;
+    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter, ...(sent.length ? { pictures: sent } : {}) });
     setIdea("");
     setTitle("");
-    pictures.clear();
+    pictures.clear(sent);
     return report;
   }, onDone);
   return (
