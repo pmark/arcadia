@@ -24,6 +24,10 @@ export function authenticatedActivation(req: IncomingMessage, principal: string 
   return origin.protocol === "https:" && origin.host === req.headers.host && origin.hostname.endsWith(".ts.net");
  } catch { return false; }
 }
+/** Why approval is off on this host before any request arrives, or null when it is configured. */
+export function activationSetup(principal: string | undefined): string | null {
+ return principal?.trim() ? null : "Approve is off on this Mac: the Operator app doesn't know your Tailscale login, so it can't tell that the press is yours. Restart the app with ARCADIA_OPERATOR_LOGIN set to your Tailscale login (the Mac's Tailscale menu shows it), then reload this page.";
+}
 export function activationLibrary(env: NodeJS.ProcessEnv = process.env): string {
  return path.join(env.ARCADIA_OPERATOR_SCRIPT_LIBRARY?.trim() || path.join(os.homedir(), "Dev/MR/Arcadia/arcadia", OPERATOR_LIBRARY_RELATIVE), "operator-app");
 }

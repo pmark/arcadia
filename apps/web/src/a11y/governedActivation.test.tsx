@@ -28,3 +28,30 @@ describe("optional governed approvals on Focus", () => {
   await mount(); expect(container.textContent).toBe("");
  });
 });
+const card = (over: Record<string, unknown> = {}) => ({ id: "plan-a", digest: "a".repeat(64), title: "Approve activation of the sample Plan", project: "sample", plan: "plan-a", revision: "abc", action: "A1", model: "m", effort: "high", actions: ["A1"], effect: "Activates the sample Plan.", does: ["one"], never: ["two"], receipt: null, ...over });
+const live = (view: unknown) => vi.fn().mockResolvedValue({ status: 200, ok: true, json: async () => view });
+describe("existing Plan approval card", () => {
+ afterEach(() => window.localStorage.clear());
+ it("says in plain words why Approve is off and keeps the record folded", async () => {
+  vi.stubGlobal("fetch", live({ items: [card()], canApprove: false, unavailable: "Approve is off on this Mac." }));
+  await mount();
+  expect(container.textContent).toContain("Approve is off on this Mac.");
+  expect(container.querySelector("details")?.open).toBe(false);
+  expect(container.querySelector<HTMLButtonElement>("button.btn:not(.btn-quiet)")?.disabled).toBe(true);
+ });
+ it("leaves Focus once the approval has succeeded", async () => {
+  vi.stubGlobal("fetch", live({ items: [card({ receipt: { status: "succeeded", reason: "done", message: "ok", next: "" } })], canApprove: true, unavailable: null }));
+  await mount(); expect(container.textContent).toBe("");
+ });
+ it("can be set aside, and comes back when its descriptor changes", async () => {
+  vi.stubGlobal("fetch", live({ items: [card()], canApprove: true, unavailable: null }));
+  await mount();
+  const notNow = [...container.querySelectorAll("button")].find((b) => b.textContent === "Not now");
+  await act(async () => { notNow?.click(); });
+  expect(container.querySelector("section")).toBeNull();
+  expect(container.textContent).toContain("1 Plan approval set aside.");
+  await act(async () => { root?.unmount(); }); root = undefined; container.remove();
+  vi.stubGlobal("fetch", live({ items: [card({ digest: "b".repeat(64) })], canApprove: true, unavailable: null }));
+  await mount(); expect(container.querySelector("section")).not.toBeNull();
+ });
+});

@@ -15,3 +15,11 @@ describe("governed activation principal", () => {
   expect(authenticatedActivation(request({ ...headers, origin: "" }, "127.0.0.1", "GET"), "operator@example.test")).toBe(true);
  });
 });
+describe("governed activation setup words", () => {
+ it("names the missing operator login and is quiet once it is set", async () => {
+  const { activationSetup } = await import("./governedActivation.ts");
+  expect(activationSetup(undefined)).toContain("ARCADIA_OPERATOR_LOGIN");
+  expect(activationSetup("  ")).toContain("ARCADIA_OPERATOR_LOGIN");
+  expect(activationSetup("operator@example.test")).toBeNull();
+ });
+});

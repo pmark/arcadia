@@ -45,3 +45,10 @@ fence. Shipping the app alone cannot claim this path is ready: the matching
 shared source, bounded host configuration approval and an authorized service
 release are prerequisites. After that release, verify the served revision,
 authenticated identity and exact card before offering its live approval.
+
+Focus keeps the card small: title, effect, a plain reason when Approve is
+off (for example, no `ARCADIA_OPERATOR_LOGIN` on this host), and the full
+pin folded behind "Read the full approval". An approval whose receipt says
+`succeeded` leaves Focus. "Not now" sets a card aside in this browser by its
+descriptor digest; a changed descriptor shows again, and a one-line
+"set aside" note brings it back.
