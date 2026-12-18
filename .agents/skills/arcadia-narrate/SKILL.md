@@ -18,7 +18,9 @@ played on their iPhone at 1 AM, with the Mac silent.
 ordinary Arcadia Intelligence `audio.speech.generate` job (one durable job per
 chunk in the live workspace), and joins the clips into one WAV.
 The chain is: Arcadia, then LiteLLM on `127.0.0.1:4000` (alias from
-`ARCADIA_SPEECH_LOCAL_ROUTE`, normally `arcadia-tts`), then the oMLX app on port
+`ARCADIA_SPEECH_LOCAL_ROUTE`, normally `arcadia-tts`; when that variable is
+unset the command falls back to `arcadia-speech`, so pass `--route arcadia-tts`
+if it fails on the alias), then the oMLX app on port
 8000 serving Kokoro. See `docs/intelligence/LITELLM_CONFIGURATION.md` and
 `docs/intelligence/SPEECH_SMOKE.md`.
 
@@ -29,7 +31,9 @@ The chain is: Arcadia, then LiteLLM on `127.0.0.1:4000` (alias from
    abbreviations ("a11y" to "accessibility", "%" to "percent", "Dec 13" to
    "December 13"), say "PR 42" not "#42", drop emoji, arrows, tables, links
    and code formatting, and end each heading with a full stop so it is read
-   as a heading. Markdown is stripped anyway; this step is about how it sounds.
+   as a heading. `--file` and `--text` reach the voice as written (only
+   `--issue` and `--pull-request` have Markdown stripped), so this cleanup
+   is yours.
 2. **Narrate.**
 
    ```bash

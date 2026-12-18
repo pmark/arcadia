@@ -52,7 +52,8 @@ changing global configuration.
 - [`arcadia-narrate`](../.agents/skills/arcadia-narrate/SKILL.md): turns any
   text into an audio file in Arcadia's own local voice
   (`arcadia intelligence narrate`, LiteLLM, oMLX) and hands the file to the
-  operator to play on their phone. Plays nothing on the Mac. Read-only.
+  operator to play on their phone. Plays nothing on the Mac; changes no
+  governed record.
 - [`arcadia-guardrail`](../.agents/skills/arcadia-guardrail/SKILL.md):
   a narrow quality supplement for focused implementation, economical
   delegation, and evidence-based validation. It references the governing
