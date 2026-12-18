@@ -38,7 +38,7 @@ const { OutboxList } = await import("../components/Outbox.tsx");
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+const settle = (ms = 250) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
 const setReachable = (v: boolean) =>
   act(() => {
     net.reachable = v;
@@ -89,9 +89,19 @@ describe("the outbox", () => {
     expect(document.querySelector(".outbox")).toBeNull();
   });
 
-  it("keeps a message the host refused, without retrying it, until the operator sends it again", async () => {
+  it("retries a failed send while the host answers, counting tries", async () => {
+    net.fail = true;
+    queueMessage({ slug: "arcadia", words: "flaky" }, 1);
+    act(() => root!.render(<OutboxRunner />));
+    await settle(200);
+    expect(queued()[0].tries).toBe(1);
+    expect(queued()[0].refused).toBeUndefined();
+  });
+
+  it("keeps a message the host keeps refusing, without retrying it, until the operator sends it again", async () => {
     net.fail = true;
     queueMessage({ slug: "arcadia", words: "refused" }, 1);
+    localStorage.setItem("arcadia:outbox", JSON.stringify(queued().map((q) => ({ ...q, tries: 2 }))));
     act(() =>
       root!.render(
         <>

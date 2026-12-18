@@ -22,7 +22,8 @@ function kind(request) {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return null;
   if ((request.headers.get("accept") || "").includes("text/event-stream")) return null;
-  if (url.pathname.startsWith("/lab/")) return null;
+  // Lab pages, and the Lab's API (boards and settings change under the operator), are never saved.
+  if (url.pathname.startsWith("/lab/") || /^\/api\/v1\/lab(\/|$)/.test(url.pathname)) return null;
   if (request.mode === "navigate") return "page";
   if (url.pathname.startsWith("/assets/")) return "asset";
   if (url.pathname.startsWith("/api/v1/")) {

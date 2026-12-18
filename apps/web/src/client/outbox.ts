@@ -26,6 +26,8 @@ export interface Queued {
   about?: About;
   /** When it was queued (ms). */
   at: number;
+  /** Failed sends while the host answered (a 5xx, a timeout): retried until MAX_TRIES. */
+  tries?: number;
   /** Why the host refused it, once it did: it then stays for the operator, and isn't retried. */
   refused?: string;
 }
@@ -37,6 +39,12 @@ const PAGE = Math.random().toString(36).slice(2, 10);
 const CLAIM_MS = 15_000;
 /** How often a waiting outbox tries again while the host seems away. */
 export const RETRY_MS = 30_000;
+/** Failed sends, with the host answering, before a message waits for the operator instead. */
+export const MAX_TRIES = 3;
+/** How often a sending tab renews its claim, well inside CLAIM_MS. */
+const BEAT_MS = 5_000;
+/** How long a tab waits after claiming before trusting the claim (localStorage has no compare-and-set). */
+const SETTLE_MS = 150;
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
@@ -87,8 +95,15 @@ export function dropQueued(id: string): void {
   writeAll(readAll().filter((q) => q.id !== id));
 }
 
-function markRefused(id: string, why: string): void {
-  writeAll(readAll().map((q) => (q.id === id ? { ...q, refused: why } : q)));
+/** One more failed send while the host answered; past MAX_TRIES it waits for the operator. */
+function markFailed(id: string, why: string): void {
+  writeAll(
+    readAll().map((q) => {
+      if (q.id !== id) return q;
+      const tries = (q.tries ?? 0) + 1;
+      return tries >= MAX_TRIES ? { ...q, tries, refused: why } : { ...q, tries };
+    })
+  );
 }
 
 export function queued(): Queued[] {
@@ -126,6 +141,16 @@ export function claimOutbox(now = Date.now()): boolean {
   }
 }
 
+/** This tab still holds the claim: no other tab wrote over it. */
+function ownsClaim(): boolean {
+  try {
+    const raw = localStorage.getItem(CLAIM);
+    return !raw || (JSON.parse(raw) as { page?: string }).page === PAGE;
+  } catch {
+    return true;
+  }
+}
+
 function releaseOutbox(): void {
   try {
     const raw = localStorage.getItem(CLAIM);
@@ -153,20 +178,26 @@ export function OutboxRunner() {
     const drain = async () => {
       if (running.current || stopped || !claimOutbox()) return;
       running.current = true;
+      // Keep the claim fresh through a slow send, so no other tab takes over mid-send.
+      const beat = setInterval(() => claimOutbox(), BEAT_MS);
       try {
+        // Two tabs can claim in the same instant; the later write wins. Wait, then check it's still ours.
+        await new Promise((r) => setTimeout(r, SETTLE_MS));
         for (;;) {
           const next = readAll().find((q) => !q.refused);
-          if (!next || stopped || !claimOutbox()) break;
+          if (!next || stopped || !ownsClaim() || !claimOutbox()) break;
           const sent = await send(next.slug, next.words, next.about ? { about: next.about } : {}).catch(() => false as const);
           if (sent) {
             dropQueued(next.id);
             continue;
           }
-          // Still away: try again later. The host answered and refused: keep it for the operator, don't retry.
-          if (hostReachable()) markRefused(next.id, "The host didn't take it.");
+          // Still away: try again later. The host answered but didn't take it (maybe a passing 5xx or
+          // timeout): count it and retry, and after MAX_TRIES keep it for the operator.
+          if (hostReachable()) markFailed(next.id, "The host didn't take it.");
           break;
         }
       } finally {
+        clearInterval(beat);
         running.current = false;
         releaseOutbox();
       }

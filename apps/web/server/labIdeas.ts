@@ -136,7 +136,9 @@ export function createLabIdeas(opts: {
     const at = join(dir, "_settings.json");
     if (next) {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(at, JSON.stringify(next, null, 2), "utf8");
+      const tmp = `${at}.${randomBytes(4).toString("hex")}.tmp`;
+      writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+      renameSync(tmp, at);
       return next;
     }
     try {
@@ -192,6 +194,14 @@ export function createLabIdeas(opts: {
     }
   }
 
+  function boardNames(): string[] {
+    try {
+      return readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("_")).map((f) => f.slice(0, -5)).filter((n) => NAME.test(n));
+    } catch {
+      return [];
+    }
+  }
+
   /** Iris reads the board. `asked`: the operator pressed for it, so it runs even with nothing new. */
   async function look(name: string, asked: boolean): Promise<string[]> {
     const s = settings();
@@ -204,6 +214,9 @@ export function createLabIdeas(opts: {
     if (!ideas.length && level !== "yes-and") return ["Nothing new on the board for Iris."];
     if (thinking.has(name)) return ["Iris is already looking."];
     thinking.add(name);
+    // What Iris saw is what was on the board when she started. Ideas added while she
+    // thinks are newer than this, so they stay fresh and get their own look.
+    const startedAt = now();
     try {
       const [experiment, portfolio] = await Promise.all([opts.lab.context(name), opts.source.portfolio().then((p) => p.projects.map((x) => x.title)).catch(() => [] as string[])]);
       const input: IrisInput = {
@@ -222,7 +235,8 @@ export function createLabIdeas(opts: {
         const why = error instanceof Error ? error.message : String(error);
         await serial(async () => {
           const b = read(name);
-          write(name, { ...b, problem: `Iris couldn't look: ${why}`, lookedAt: now() });
+          const next = { ...b, problem: `Iris couldn't look: ${why}`, lookedAt: startedAt };
+          write(name, next);
         });
         return [`Iris couldn't look: ${why}`];
       }
@@ -233,18 +247,21 @@ export function createLabIdeas(opts: {
         const used = new Map<string, string>();
         for (const r of made) for (const f of r.from) if (!used.has(f)) used.set(f, r.id);
         const advice = new Map(out.advice.map((a) => [a.id, a.text]));
-        write(name, {
+        const next: Stored = {
           ...b,
           ideas: b.ideas.map((i) => ({ ...i, ...(used.has(i.id) ? { usedBy: used.get(i.id) } : {}), ...(advice.has(i.id) ? { advice: advice.get(i.id) } : {}) })),
           requests: [...b.requests, ...made],
           notes: out.notes || null,
           problem: null,
-          lookedAt: now()
-        });
+          lookedAt: startedAt
+        };
+        write(name, next);
         return [made.length ? `Iris wrote ${made.length === 1 ? "a change request" : `${made.length} change requests`}.` : advice.size ? "Iris left advice on your ideas." : "Iris looked; nothing to add yet."];
       });
     } finally {
       thinking.delete(name);
+      // Ideas that arrived while she was thinking get their own look after the quiet time.
+      arm(name, read(name));
     }
   }
 
@@ -278,15 +295,30 @@ export function createLabIdeas(opts: {
         return { ...boardOf(req.name, b), did };
       }
       if (req.op === "build") {
-        const r = read(req.name).requests.find((x) => x.id === req.id);
-        if (!r) throw new OperatorError("not_found", "That change request isn't on the board.");
-        if (r.state !== "open") throw new OperatorError("conflict", r.state === "building" ? "That one is already being built." : "That one was dropped.");
-        const b0 = read(req.name);
-        const files = [...new Set(b0.ideas.filter((i) => r.from.includes(i.id)).flatMap((i) => i.pictures))].slice(0, 4).map(picture).filter((p): p is Picture => !!p);
-        const report = await opts.lab.askWithFiles({ name: req.name, words: requestWords(r) }, files);
+        // Claim it inside the lock before anything starts, so two presses start one task.
+        const { r, files } = await serial(async () => {
+          const b = read(req.name);
+          const r = b.requests.find((x) => x.id === req.id);
+          if (!r) throw new OperatorError("not_found", "That change request isn't on the board.");
+          if (r.state !== "open") throw new OperatorError("conflict", r.state === "building" ? "That one is already being built." : "That one was dropped.");
+          write(req.name, { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, state: "building" as const } : x)) });
+          const files = [...new Set(b.ideas.filter((i) => r.from.includes(i.id)).flatMap((i) => i.pictures))].slice(0, 4).map(picture).filter((p): p is Picture => !!p);
+          return { r, files };
+        });
+        let report: Awaited<ReturnType<Lab["askWithFiles"]>>;
+        try {
+          report = await opts.lab.askWithFiles({ name: req.name, words: requestWords(r) }, files);
+        } catch (error) {
+          // Nothing started: put it back so the operator can press again.
+          await serial(async () => {
+            const b = read(req.name);
+            write(req.name, { ...b, requests: b.requests.map((x) => (x.id === r.id && x.state === "building" ? { ...x, state: "open" as const } : x)) });
+          });
+          throw error;
+        }
         return serial(async () => {
           const b = read(req.name);
-          const next = { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, state: "building" as const, ...(report.task ? { task: report.task.id } : {}) } : x)) };
+          const next = { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, ...(report.task ? { task: report.task.id } : {}) } : x)) };
           write(req.name, next);
           return { ...boardOf(req.name, next), did: report.did };
         });
@@ -315,19 +347,15 @@ export function createLabIdeas(opts: {
 
     settings(next) {
       const s = settings(next);
+      // A new level or quiet time changes when (and whether) each board's next look is due.
+      if (next) for (const name of boardNames()) arm(name, read(name));
       return s;
     },
 
     picture,
 
     async sweep() {
-      let names: string[];
-      try {
-        names = readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("_")).map((f) => f.slice(0, -5)).filter((n) => NAME.test(n));
-      } catch {
-        return;
-      }
-      for (const name of names) {
+      for (const name of boardNames()) {
         const b = read(name);
         const at = nextLook(name, b);
         if (at && Date.parse(at) <= now()) await look(name, false).catch(() => undefined);

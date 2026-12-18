@@ -282,7 +282,13 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           return input;
         };
         if (req.method === "GET" && path.startsWith(LAB_IDEAS_PIC_PREFIX)) {
-          const pic = ideas.picture(decodeURIComponent(path.slice(LAB_IDEAS_PIC_PREFIX.length)));
+          let picName: string;
+          try {
+            picName = decodeURIComponent(path.slice(LAB_IDEAS_PIC_PREFIX.length));
+          } catch {
+            picName = "";
+          }
+          const pic = picName ? ideas.picture(picName) : null;
           if (!pic) return send(res, 404, { error: "not_found", message: "No such picture on a board" });
           res.statusCode = 200;
           res.setHeader("content-type", pic.type);

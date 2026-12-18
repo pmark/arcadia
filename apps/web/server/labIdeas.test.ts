@@ -9,7 +9,7 @@ import type { Picture } from "./pictures.ts";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const A = "a".repeat(32);
 
-function setup(opts: { iris?: IrisRefiner | null } = {}) {
+function setup(opts: { iris?: IrisRefiner | null; ask?: () => Promise<void> } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "ideas-"));
   let clock = Date.parse("2026-12-18T10:00:00Z");
   const timers: { fn: () => void; at: number }[] = [];
@@ -35,6 +35,7 @@ function setup(opts: { iris?: IrisRefiner | null } = {}) {
       context: async () => ({ title: "Sky", about: "A night sky.", recent: ["Start the Sky experiment"], page: "Sky", others: [{ title: "Tide", about: "Tides" }] }),
       askWithFiles: async (req, files) => {
         asked.push({ words: req.words, files });
+        await opts.ask?.();
         return { did: ["Rowan's crew started on it (task T5)."], href: null, task: { id: "T5", title: "x", status: "running" } };
       }
     },
@@ -126,6 +127,70 @@ describe("the idea board", () => {
     expect(t.asked[0].files[0].bytes).toEqual(PNG);
     expect(built.requests[0]).toMatchObject({ state: "building", task: "T5" });
     await expect(t.ideas.act({ name: "sky", op: "build", id: r.id })).rejects.toThrow(/already being built/);
+  });
+
+  it("starts one task when Build it is pressed twice at once, and reopens a request whose start failed", async () => {
+    let release = () => {};
+    const t = setup({
+      ask: () =>
+        new Promise<void>((resolve) => {
+          release = () => resolve();
+        })
+    });
+    t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    await t.ideas.add({ name: "sky", words: "twinkle" });
+    const r = (await t.ideas.act({ name: "sky", op: "look" })).requests[0];
+    const first = t.ideas.act({ name: "sky", op: "build", id: r.id });
+    const second = t.ideas.act({ name: "sky", op: "build", id: r.id });
+    await expect(second).rejects.toThrow(/already being built/);
+    await new Promise((x) => setTimeout(x, 10));
+    release();
+    await expect(first).resolves.toMatchObject({ requests: [{ state: "building", task: "T5" }] });
+    expect(t.asked).toHaveLength(1);
+
+    const t2 = setup({ ask: () => Promise.reject(new Error("The Lab's crew couldn't start.")) });
+    t2.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    await t2.ideas.add({ name: "sky", words: "twinkle" });
+    const r2 = (await t2.ideas.act({ name: "sky", op: "look" })).requests[0];
+    await expect(t2.ideas.act({ name: "sky", op: "build", id: r2.id })).rejects.toThrow(/couldn't start/);
+    expect((await t2.ideas.view("sky")).requests[0].state).toBe("open");
+  });
+
+  it("gives ideas added while Iris was thinking their own look", async () => {
+    let release = () => {};
+    const seen: string[][] = [];
+    const t = setup({
+      iris: (input) => {
+        seen.push(input.ideas.map((i) => i.words));
+        return new Promise((resolve) => {
+          release = () => resolve({ notes: "", advice: [], requests: [{ title: "T", what: "W", why: "Y", done: ["d"], from: input.ideas.map((i) => i.id), kind: "polished" }] });
+        });
+      }
+    });
+    t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    await t.ideas.add({ name: "sky", words: "first" });
+    const looking = t.ideas.act({ name: "sky", op: "look" });
+    await new Promise((x) => setTimeout(x, 10));
+    await t.advance(1000);
+    await t.ideas.add({ name: "sky", words: "while she thinks" });
+    release();
+    await looking;
+    const board = await t.ideas.view("sky");
+    expect(board.ideas.find((i) => i.words === "while she thinks")?.usedBy).toBeUndefined();
+    expect(board.nextLook).not.toBeNull();
+    await t.advance(3 * 60_000 + 100);
+    expect(seen).toEqual([["first"], ["while she thinks"]]);
+  });
+
+  it("re-plans looks when the operator changes Iris's settings", async () => {
+    const t = setup();
+    t.ideas.settings({ involvement: "off", low: 2, high: 7, quietMinutes: 3 });
+    await t.ideas.add({ name: "sky", words: "twinkle" });
+    expect(t.timers).toHaveLength(0);
+    t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    expect(t.timers).toHaveLength(1);
+    await t.advance(3 * 60_000 + 100);
+    expect(t.seen).toHaveLength(1);
   });
 
   it("puts a dropped request's ideas back on the board", async () => {
