@@ -187,7 +187,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     "{\"kind\":\"needs-you\",\"summary\":\"…\",\"question\":\"…\",\"questionKey\":\"short-stable-key\",\"options\":[{\"id\":\"a\",\"label\":\"…\",\"consequence\":\"…\"}],\"recommended\":\"a\"}",
     "or, when you could not finish:",
     "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true,\"cause\":\"code\"}",
-    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Only code is retried by another worker; the others go to the operator.",
+    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Every failed task goes to the operator.",
     `Attempt id: ${input.attemptId}`
   );
   return lines.join("\n");

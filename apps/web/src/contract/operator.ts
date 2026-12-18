@@ -225,7 +225,7 @@ export interface LoopPlan {
 export type { PlanParked, PlanWake } from "../../../../src/loop/planBurner.ts";
 import type { PlanParked } from "../../../../src/loop/planBurner.ts";
 
-/** Where a failure lives (copies src/loop/types.ts): only "code" is retried quietly. */
+/** Where a failure lives (copies src/loop/types.ts). */
 export type FailureCause = "code" | "spec" | "intent" | "blocked";
 
 /** One "Done when" line and what the worker found when it checked it (copies src/loop/types.ts). */

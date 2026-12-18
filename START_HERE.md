@@ -86,6 +86,8 @@ For testing Arcadia as different kinds of people, read [behavioral testing with 
 
 ## The Focus Board: launch work from one screen
 
+When a task fails, look in **Needs you**. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to keep the task on hold and save a proposal.
+
 For Arcadia’s shared host, open **Deploys waiting** after all the listed pull requests merge. Press **Launch**, check the revision, workspace and commands, then **Allow once**. The loop updates clean main and runs the approved broker install, service restart or supervised app update. The result lists the changes and command receipts. Declining leaves the host alone. A retry needs a fresh Allow.
 
 Expand **Active work** at the top of Focus to see running tasks and tasks with pending pull requests grouped by project, including work started in conversation. Select a title to open the task or a pull request to see its checks. On each project page the same list starts open, with worker progress when available; while a request waits for you there it starts folded instead (its counts stay, and "Folded: N requests wait for you below" says why), and it stays as you leave it once you open or close it yourself.

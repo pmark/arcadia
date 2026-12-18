@@ -104,7 +104,7 @@ export function skillLines(report: WorkReport | undefined): string[] {
 export function blockedOptions(resumeConsequence: string): CardOption[] {
   return [
     { id: "escalate", label: "Escalate the blocker", consequence: "Save a proposal to fix the blocker. This task and its dependents wait until you restart it." },
-    { id: "unblocked", label: "The blocker is fixed", consequence: resumeConsequence },
+    { id: "unblocked", label: "Try again", consequence: `You confirm the blocker is fixed. ${resumeConsequence}` },
     { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
   ];
 }

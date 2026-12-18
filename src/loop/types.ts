@@ -116,8 +116,7 @@ export interface TaskAttempt {
   links: string[];
   /**
    * Who started it. "operator": a hand launch (the Focus Board's Launch
-   * button or `arcadia loop launch`), whose first failure is put in front of
-   * the operator at once instead of being retried quietly. Absent: the loop.
+   * button or `arcadia loop launch`). Absent: the loop.
    */
   launchedBy?: "loop" | "operator";
   /**
@@ -132,6 +131,8 @@ export interface TaskAttempt {
   stalled?: boolean;
   /** Set on an attempt that ended because its coding agent ran out of usage; it never counts as a failure of the task. */
   usageLimited?: boolean;
+  /** An explicit reset has already decided what to do about this failure. */
+  resetByOperator?: boolean;
   /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
   afterStall?: boolean;
   /** The worker's own account of planned against actual (WorkReport); absent when it gave none. */
@@ -159,7 +160,7 @@ export interface AttemptUsage {
  * - "spec": the step's "Done when" is wrong or missing something; it must change before a retry helps.
  * - "intent": the step asks for the wrong thing; the plan needs rethinking.
  * - "blocked": something outside the work stops it (access, a missing tool, a broken service).
- * Only "code" is retried quietly; the rest go to the operator at once.
+ * The cause guides the recommendation on the failure card.
  */
 export const FAILURE_CAUSES = ["code", "spec", "intent", "blocked"] as const;
 export type FailureCause = typeof FAILURE_CAUSES[number];
@@ -314,7 +315,7 @@ export interface LoopProjectSettings {
   maxConcurrent: number;
   /** Max worker starts per UTC day. */
   maxStartsPerDay: number;
-  /** Attempts before a task is marked failed. */
+  /** Base for the repeated-question cap (three times this many attempts). */
   maxAttempts: number;
   /**
    * A worker with no output (no transcript or log write) for this many
