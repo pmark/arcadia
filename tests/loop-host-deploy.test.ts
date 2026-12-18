@@ -44,7 +44,10 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
         return command === restart ? "Arcadia services are ready for the host." : "Fast-forward";
       }
       reads.push(command);
-      if (cmd === "gh") return JSON.stringify({ state: settings.merged ? "MERGED" : "OPEN", baseRefName: "main", mergeCommit: { oid: "b".repeat(40) } });
+      if (cmd === "gh") return JSON.stringify({ state: settings.merged ? "MERGED" : "OPEN", baseRefName: "main", mergeCommit: { oid: "b".repeat(40) }, headRefOid: "c".repeat(40),
+        statusCheckRollup: [{ name: "Release dry run", status: "COMPLETED", conclusion: "SUCCESS" },
+          { name: "Internal review", status: "COMPLETED", conclusion: "SUCCESS" },
+          { name: "Hosted review", status: "QUEUED" }] });
       if (args[0] === "remote") return "git@github.com:example/arcadia.git";
       if (args[0] === "status" && settings.dirty) return "M package.json";
       if (args[0] === "symbolic-ref") return "main";
@@ -120,9 +123,21 @@ describe("Focus Board shared-host deploys", () => {
     expect(h.reads.filter((line) => line.includes("b".repeat(40)))).toHaveLength(5);
     expect(h.writes).toEqual([]);
     for (const line of [revision, install, restart, "pnpm --filter arcadia-web build", "Change 5"]) expect(h.card().body).toContain(line);
-    expect(h.card().options.map((o) => o.id)).toEqual(["allow", "deny"]);
+    const cardId = h.card().id;
+    expect(h.card().options.map((o) => o.label)).toEqual(["Approve", "Reject", "Defer"]);
+    expect(h.card().deployment).toMatchObject({
+      changes: [{ title: "Change 1" }, { title: "Change 2" }, { title: "Change 3" }, { title: "Change 4" }, { title: "Change 5" }],
+      result: { state: "waiting", live: "unknown" }
+    });
+    expect(h.card().deployment?.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: "PR #1 · Release dry run", status: "passed" }),
+      expect.objectContaining({ title: "PR #1 · Hosted review", status: "pending" })
+    ]));
+    const releaseCard = () => h.api.listCards().find((card) => card.id === cardId)!;
     h.answer();
+    expect(releaseCard().deployment?.result).toMatchObject({ state: "approved", live: "unknown", verification: "unknown" });
     await h.poll();
+    expect(releaseCard().deployment?.result).toMatchObject({ state: "verifying", live: "unknown" });
     expect(h.writes).toEqual([`git merge --ff-only ${revision}`, install, restart]);
     expect(h.task().status).toBe("running");
     expect(h.deployApp.restart).toHaveBeenCalledWith(revision, h.task().attempts[0].id);
@@ -138,11 +153,33 @@ describe("Focus Board shared-host deploys", () => {
     await h.poll();
     expect(h.writes).toHaveLength(3);
     expect(h.task().status).toBe("done");
+    expect(releaseCard().deployment?.result).toMatchObject({ state: "finished", live: "yes", verification: "passed", source: "host" });
     const summary = h.task().attempts.at(-1)?.summary;
     for (const line of [revision, "Installed protected broker", "Arcadia services are ready", "Operator app running", ...Array.from({ length: 5 }, (_, i) => `Live: Change ${i + 1}`)]) {
       expect(summary).toContain(line);
     }
     expect(answersForTask(h.api.store.readCards(), "arcadia", h.task().id)).toEqual([]);
+  });
+
+  it("defers even a card prepared before Menu approval, and needs a fresh grant after relaunch", async () => {
+    const h = setup([install]);
+    await h.launch();
+    const id = h.card().id;
+    h.api.store.updateCards((file) => {
+      const card = file.cards.find((item) => item.id === id)!;
+      delete card.deployment;
+      card.options = card.options.filter((option) => option.id !== "defer");
+    });
+    expect(h.card().options.map((option) => option.id)).toEqual(["allow", "deny", "defer"]);
+    h.answer("defer");
+    await h.poll();
+    expect(h.writes).toEqual([]);
+    expect(h.task().openCardId).toBeNull();
+    expect(h.api.listCards().find((card) => card.id === id)?.deployment?.result).toMatchObject({ state: "deferred", live: "no" });
+    await h.launch();
+    expect(h.card().id).not.toBe(id);
+    await h.poll();
+    expect(h.writes).toEqual([]);
   });
 
   it("refuses an unmerged source before offering Allow", async () => {

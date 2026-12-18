@@ -14,6 +14,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
+import { releaseDetails, releaseOptions } from "./deploymentApproval.js";
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
@@ -148,13 +149,30 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
   const project = deps.store.requireProject(slug);
   for (const task of project.tasks.filter((item) => item.status === "running")) {
     let attempt = task.attempts.at(-1);
-    let outcome: WorkerOutcome | null;
     if (attempt?.hostDeploy) {
-      outcome = await pollRelease(deps.store, project, task, attempt, deps.deployHost ?? deployHost, deps.deployApp, now(), deps.env);
+      const { id: attemptId, hostDeploy } = attempt;
+      const outcome = await pollRelease(deps.store, project, task, attempt, deps.deployHost ?? deployHost, deps.deployApp, now(), deps.env);
       report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
-      if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now(), deps.env);
+      if (outcome) {
+        const at = now();
+        const answer = deps.store.readCards().cards.find((card) => card.id === hostDeploy.cardId)?.answer;
+        if (answer?.by === "operator" && answer.optionId === "defer") {
+          // Finish the release attempt without asking a second question. Its
+          // Focus Board step can be launched again with a new approval.
+          deps.store.updateProject(slug, (fresh) => {
+            const releaseTask = fresh.tasks.find((item) => item.id === task.id);
+            const releaseAttempt = releaseTask?.attempts.at(-1);
+            if (!releaseTask || !releaseAttempt || releaseAttempt.id !== attemptId) return;
+            closeAttempt(releaseAttempt, outcome, at);
+            releaseTask.status = "failed";
+            releaseTask.openCardId = null;
+            releaseTask.updatedAt = at.toISOString();
+          }, at);
+        } else applyOutcome(deps.store, slug, task.id, outcome, at, deps.env);
+      }
       continue;
     }
+    let outcome: WorkerOutcome | null;
     if (attempt && attempt.workerId === null) {
       // The host stopped between starting a worker and saving its handle: adopt it rather than start another.
       const found = deps.launcher.findByAttempt?.(attempt.id) ?? null;
@@ -316,6 +334,19 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
         // Words that failed to come out are no excuse for less care: without them, the run-wide yes goes too.
         const offered = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
+        const allow = offered.find((option) => option.id === "allow");
+        const project = plain?.deployment && allow ? deps.store.readProject(slug) : null;
+        const attempt = task.attempts.at(-1);
+        if (project && attempt && deps.store.readCards().cards.some((card) =>
+          card.taskId === task.id && card.project === slug && card.deployment?.attemptId === attempt.id
+          && card.answer?.by === "operator" && card.answer.optionId === "defer"
+        )) {
+          writeAskAnswer(dir, ask.id, answerForOption("defer", null));
+          continue;
+        }
+        const deployment = project && attempt?.workerId === workerId
+          ? releaseDetails(deps.store, project, task, attempt.id)
+          : undefined;
         const raised = deps.store.updateCards((file) => raiseCard(file, {
           project: slug,
           taskId: task.id,
@@ -323,9 +354,10 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           questionKey: `permit:${workerId}:${ask.id}`,
           title: `${who} wants to ${action}`.slice(0, 200),
           body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n"),
-          options: offered,
-          recommended: null,
-          plain
+          options: deployment && allow ? releaseOptions(allow) : offered,
+          recommended: deployment ? "defer" : null,
+          plain: deployment && plain ? { ...plain, safe: { label: "Defer", optionId: "defer" } } : plain,
+          deployment
         }, at));
         recordAskCard(dir, ask.id, raised.card.id);
         ask.cardId = raised.card.id;
@@ -341,11 +373,14 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
             : answerForOption(card.answer.optionId, card.answer.note);
           const delivered = writeAskAnswer(dir, ask.id, answer);
           // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
+          if (delivered && answer.behavior === "allow" && card.deployment) markReleaseDelivered(deps.store, card.id);
           if (!delivered && answer.behavior === "allow") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
         } else if (ended) {
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
           closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
         }
+      } else if (card.deployment && ask.answer.behavior === "allow" && ask.answer.by === "operator" && !card.deployment.delivered) {
+        markReleaseDelivered(deps.store, card.id);
       } else if (!card.answer) {
         const why = ask.answer.by === "timeout"
           ? "Nobody answered in time, so the worker was told no."
@@ -429,6 +464,13 @@ function closeOrphanAsks(deps: TickDeps, slug: string, at: Date): void {
       // Its folder is gone: nothing is waiting.
     }
   }
+}
+
+function markReleaseDelivered(store: LoopStore, cardId: string): void {
+  store.updateCards((file) => {
+    const card = file.cards.find((item) => item.id === cardId);
+    if (card?.deployment && card.answer?.by === "operator" && card.answer.optionId === "allow") card.deployment.delivered = true;
+  });
 }
 
 function noteOnCard(store: LoopStore, cardId: string, note: string): void {

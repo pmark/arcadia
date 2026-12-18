@@ -10,6 +10,7 @@ import { ARTIFACTS_BRIEF } from "./artifacts.js";
 import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { placesBrief } from "./places.js";
 import { detectBrief, isDetectTask } from "./detectServices.js";
+import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "./types.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
 
 export interface Persona {
@@ -143,6 +144,9 @@ export function buildPersonaBrief(input: BriefInput): string {
     "- hand off.",
     "Everything else in those files still binds you: coding, testing, safety and secrecy rules.",
     "If your change only takes effect once it is deployed (a Worker's or server's config, a site, an app build) and deploying isn't in your criteria, say so in your outcome's summary: \"Merging doesn't deploy this; to ship it: <the exact deploy command and environment>\".",
+    ...(persona.mutates ? [
+      'If you run an approved deployment, report the release ID and separate evidence for the live revision and a post-deploy probe in report.checks. Use these exact criterion strings: "' + RELEASE_LIVE_CHECK + '" and "' + RELEASE_VERIFY_CHECK + '". Record no or partly when evidence is missing or the check fails. A dry run or a command that was allowed is not evidence that it went live.'
+    ] : []),
     "Your commit identity is already set: GIT_AUTHOR_* and GIT_COMMITTER_* in your environment name the agent you are. Commit with them as they are; don't change Git config or set other names.",
     "Use your file-editing tools (Edit and Write in Claude Code) for changes that need more than a simple text substitution. Auto mode can approve a single sed substitution in regular files in your copy. General shell scripts need permission. Run one thing per command where you can.",
     "",

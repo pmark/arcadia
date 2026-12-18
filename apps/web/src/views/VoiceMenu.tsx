@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
+import { DeploymentMenuCard } from "../components/DeploymentMenuCard.tsx";
+import { Stale } from "../components/Reading.tsx";
 import { useRead, useWrite } from "../client/data.tsx";
 import { hostVoice, unlockedPlayer } from "../client/catchUp.ts";
 import { cardMenu, cardVoice, changes, stepVoice, confirms, hear, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
@@ -32,7 +34,7 @@ const HELP = "Say a number to choose. Say back, more, repeat, or stop.";
 const LISTEN_DELAY_MS = 400;
 
 export function VoiceMenu() {
-  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const cards = useRead("menu:cards", (s) => s.cards());
   const board = useRead("board", (s) => s.board());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const { run } = useWrite();
@@ -46,7 +48,11 @@ export function VoiceMenu() {
   const [ears, setEars] = useState<EarsKind | null>(null);
 
   const live = useRef({ cards: [] as DecisionCard[], steps: [] as BoardStep[] });
-  live.current = { cards: cards.data ?? [], steps: board.data?.steps ?? [] };
+  live.current = { cards: cards.data?.filter((card) => !card.answer) ?? [], steps: board.data?.steps ?? [] };
+  const deployments = cards.data?.filter((card) => card.deployment) ?? [];
+  const pendingDeployments = deployments.filter((card) => !card.answer || card.deployment?.result?.state === "approved"
+    || card.deployment?.result?.state === "deploying" || card.deployment?.result?.state === "verifying");
+  const recentDeployments = deployments.filter((card) => !pendingDeployments.includes(card)).slice(0, 5);
   // Before a session, the screen shows the live top menu.
   useEffect(() => {
     if (phase === "off") setMenu(topMenu(waiting(live.current.cards, live.current.steps)));
@@ -71,7 +77,7 @@ export function VoiceMenu() {
     lastSaid.current = words;
     setCaption(words);
     setPhase("speaking");
-    let blob: Blob | null = null;
+    let blob: Blob | null;
     try {
       blob = await hostVoice(words, s.abort.signal);
     } catch {
@@ -237,7 +243,7 @@ export function VoiceMenu() {
         const item: MenuItem = h.item;
         const action = item.action;
         if (action.kind === "screen") {
-          lead = `${action.why} It stays on your screen. `;
+          lead = `${action.why} `;
           continue;
         }
         if (action.kind === "read-steps") {
@@ -315,7 +321,11 @@ export function VoiceMenu() {
   const tap = useCallback(
     async (item: MenuItem) => {
       if (session.current) return;
-      if (item.action.kind === "screen") return setCaption(`${item.action.why} Open it from the Focus Board or the Project.`);
+      if (item.action.kind === "screen") {
+        if (item.action.deploymentId) document.getElementById(`deployment-${item.action.deploymentId}`)?.focus();
+        setCaption(item.action.deploymentId ? item.action.why : `${item.action.why} Open it from the Focus Board or the Project.`);
+        return;
+      }
       if (changes(item.action)) {
         const card = item.action.kind === "answer" ? live.current.cards.find((c) => item.action.kind === "answer" && c.id === item.action.cardId) : undefined;
         const step = item.action.kind === "step-done" ? live.current.steps.find((st) => item.action.kind === "step-done" && st.code === item.action.code) : undefined;
@@ -351,6 +361,15 @@ export function VoiceMenu() {
       <p className="voice-menu-caption" aria-live={busy ? "off" : "polite"}>
         {caption}
       </p>
+      <Stale read={cards} />
+      {pendingDeployments.length + recentDeployments.length > 0 && (
+        <section className="stack" aria-labelledby="menu-deployments">
+          <h2 className="t-label" id="menu-deployments">Deployments</h2>
+          {[...pendingDeployments, ...recentDeployments].map((card) => (
+            <DeploymentMenuCard key={card.id} card={card} projectTitle={title(card.project)} disabled={busy || cards.state !== "ready"} />
+          ))}
+        </section>
+      )}
       <h2 className="t-label">{menu.title}</h2>
       <p>{menu.intro}</p>
       <ol className="voice-menu-items" aria-live="off">

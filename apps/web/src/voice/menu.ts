@@ -22,7 +22,7 @@ export type MenuAction =
   | { kind: "back" }
   | { kind: "read-steps"; code: string }
   /** Listed so the operator knows it waits, but answered only on the screen (§4.6). */
-  | { kind: "screen"; why: string };
+  | { kind: "screen"; why: string; deploymentId?: string };
 
 export interface MenuItem {
   /** The words spoken after its number, and drawn on its button. */
@@ -71,6 +71,7 @@ export function waitingItems({ cards, steps }: Waiting): { cards: DecisionCard[]
  * (credentials, settings, links): on the screen only.
  */
 export function cardVoice(card: DecisionCard): "yes" | "label" | "screen" {
+  if (card.deployment || card.plain?.deployment || card.questionKey.startsWith("host-deploy:")) return "screen";
   if (card.kind === "fix-it" || card.fixIt || card.options.length === 0) return "screen";
   const tier = card.plain?.tier;
   if (tier === "always-ask" || tier === "never-routine") return "screen";
@@ -90,6 +91,9 @@ export function topMenu(w: Waiting, page = 0): Menu {
   const items: MenuItem[] = [
     ...cards.map((c): MenuItem => {
       const words = `${w.title(c.project)}: ${end(c.plain?.request ? c.plain.sentence : c.title)}`;
+      if (c.deployment) {
+        return { words: `${words}, deployment approval in this Menu`, keys: [], action: { kind: "screen", why: "Review and answer the deployment card in this Menu.", deploymentId: c.id } };
+      }
       return cardVoice(c) === "screen"
         ? { words: `${words}, on your screen`, keys: [], action: { kind: "screen", why: c.kind === "fix-it" || c.fixIt ? "It needs a setting or a sign-in on the screen." : "Arcadia always asks this one on the screen." } }
         : { words, keys: [c.title, c.plain?.sentence ?? "", w.title(c.project)], action: { kind: "open-card", cardId: c.id } };

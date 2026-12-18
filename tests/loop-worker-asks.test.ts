@@ -8,6 +8,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { pathToFileURL } from "node:url";
 import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
 import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY } from "../src/loop/workers.js";
+import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "../src/loop/types.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -238,10 +239,9 @@ describe("the loop and a worker's questions", () => {
     expect(card.title).toBe("Ellis wants to run wrangler");
     expect(card.body).toContain("```\nwrangler deploy\n```");
     // Going live is always asked: the card offers no run-wide yes.
-    expect(card.options.map((option) => option.id)).toEqual(["allow", "deny"]);
-    // The card carries the ask in everyday words; they change no option and preselect nothing.
-    expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Not yet", optionId: "deny" } });
-    expect(card.recommended).toBeNull();
+    expect(card.options.map((option) => option.label)).toEqual(["Approve", "Reject", "Defer"]);
+    expect(card.plain).toMatchObject({ sentence: "The builder wants to put Private Practice Now's latest changes live.", tier: "always-ask", safe: { label: "Defer", optionId: "defer" } });
+    expect(card.recommended).toBe("defer");
     expect(readAsks(asks)[0].cardId).toBe(card.id);
 
     // A second poll doesn't raise it again.
@@ -264,8 +264,45 @@ describe("the loop and a worker's questions", () => {
     const closed = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_b");
     expect(closed?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(api.listCards().find((item) => item.id === card.id)?.deployment?.result).toMatchObject({
+      state: "finished", live: "unknown", verification: "unknown"
+    });
     // Permission answers never reach a later brief as standing permission.
     expect(card.questionKey.startsWith("permit:")).toBe(true);
+  });
+
+  it.each(["allow", "deny", "defer"])("resolves a Number Trek release request by %s with exact worker evidence", async (optionId) => {
+    const api = new LoopApi(tempDir());
+    const asks = tempDir();
+    api.registerProject({ slug: "number-trek", title: "Number Trek", repoPath: tempDir() });
+    const { task } = api.addQuickTask("number-trek", "Ship the Number Trek map cues");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("number-trek", task.id, deps);
+    ask(asks, "deploy", "wrangler deploy --env production");
+    await api.pollWorkers(deps);
+    const cardId = api.listCards().find((card) => card.deployment)!.id;
+    const release = () => api.listCards().find((card) => card.id === cardId)?.deployment?.result;
+    api.answerCard(cardId, { optionId });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks)[0].answer?.behavior).toBe(optionId === "allow" ? "allow" : "deny");
+    if (optionId === "defer") {
+      ask(asks, "another", "wrangler deploy --env production");
+      await api.pollWorkers(deps);
+      expect(readAsks(asks).find((row) => row.id === "another")?.answer?.behavior).toBe("deny");
+      expect(api.listCards().filter((card) => card.deployment)).toHaveLength(1);
+    }
+    launcher.result = {
+      kind: "done", summary: "Release finished",
+      report: { checks: [
+        { criterion: RELEASE_LIVE_CHECK, met: "yes", evidence: "Provider reports production version v12." },
+        { criterion: RELEASE_VERIFY_CHECK, met: "no", evidence: "Smoke check returned HTTP 503." }
+      ] }
+    };
+    await api.pollWorkers(deps);
+    const expected = optionId === "allow" ? { state: "finished", live: "yes", verification: "failed", source: "worker" }
+      : optionId === "deny" ? { state: "rejected", live: "no" } : { state: "deferred", live: "no" };
+    expect(release()).toMatchObject(expected);
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {

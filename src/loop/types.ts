@@ -606,6 +606,23 @@ export interface CardIcon {
   alt: string;
 }
 
+export const RELEASE_LIVE_CHECK = "The release is live, with the version or deployment ID recorded.";
+export const RELEASE_VERIFY_CHECK = "A post-deploy check of the live target passed for that exact release.";
+
+export interface DeploymentApproval {
+  attemptId: string;
+  changes: { title: string; prs: string[] }[];
+  checks: { title: string; status: "passed" | "failed" | "pending" | "unknown"; evidence?: string }[];
+  delivered?: boolean;
+  result?: {
+    state: "waiting" | "approved" | "deploying" | "verifying" | "finished" | "rejected" | "deferred" | "closed";
+    live: "yes" | "no" | "unknown";
+    verification: "passed" | "failed" | "unknown";
+    source?: "host" | "worker";
+    detail?: string;
+  };
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -624,6 +641,8 @@ export interface DecisionCard {
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
+  /** The release this approval covers, with current status projected from the exact attempt. */
+  deployment?: DeploymentApproval;
   /**
    * The ask in everyday words (plain.ts): one sentence, four facts, a tier and
    * a safe pick. Words only: it changes no option and allows nothing. Absent on

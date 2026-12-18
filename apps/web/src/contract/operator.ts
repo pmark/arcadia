@@ -560,6 +560,20 @@ export interface CardIcon {
   alt: string;
 }
 
+export interface DeploymentApproval {
+  attemptId: string;
+  changes: { title: string; prs: string[] }[];
+  checks: { title: string; status: "passed" | "failed" | "pending" | "unknown"; evidence?: string }[];
+  delivered?: boolean;
+  result?: {
+    state: "waiting" | "approved" | "deploying" | "verifying" | "finished" | "rejected" | "deferred" | "closed";
+    live: "yes" | "no" | "unknown";
+    verification: "passed" | "failed" | "unknown";
+    source?: "host" | "worker";
+    detail?: string;
+  };
+}
+
 export interface DecisionCard {
   id: string;
   project: string;
@@ -575,6 +589,8 @@ export interface DecisionCard {
   /** Empty for informational done/failed cards. */
   options: CardOption[];
   recommended: string | null;
+  /** The release this approval covers, with current status projected from the exact attempt. */
+  deployment?: DeploymentApproval;
   /** The ask in everyday words (mirror src/loop/plain.ts). Absent on older cards: show the card's own words. */
   plain?: PlainAsk;
   /** Only on a fix-it card. */
@@ -599,6 +615,8 @@ export interface PlainAsk {
   safe: { label: string; optionId: string | null };
   /** The worker's exact request, carried apart from the card's prose and shown whole above the options. */
   request?: string;
+  /** The classified command puts a release live. */
+  deployment?: boolean;
   /** How much could go wrong, in a word and a reason ("Low: …"). On worker asks. */
   risk?: string;
   /** Why this reached the operator instead of auto mode. On worker asks. */

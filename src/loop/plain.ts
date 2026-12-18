@@ -36,6 +36,8 @@ export interface PlainAsk {
   safe: { label: string; optionId: string | null };
   /** The worker's exact request (a command, an address, a file and its change), carried apart from the card's prose. */
   request?: string;
+  /** The classified command puts a release live. Words only. */
+  deployment?: boolean;
   /** How much could go wrong, in a word and a reason ("Low: …"). Set on every worker ask (plainForPermit). */
   risk?: string;
   /** Why this reached the operator instead of being approved by auto mode. Set on every worker ask. */
@@ -535,7 +537,8 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
   if (live.length > 0) {
     const row = goLiveRow(live.reduce((worst, piece) => (GRAVITY.indexOf(piece.kind) > GRAVITY.indexOf(worst.kind) ? piece : worst)).kind, context);
     const extra = [...new Set(classified.flatMap((piece) => (ALSO[piece.kind] ? [ALSO[piece.kind]!] : [])))];
-    return extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
+    const explained = extra.length > 0 ? { ...row, happens: `${row.happens}, and ${joinWords(extra)}` } : row;
+    return live.some((piece) => piece.kind === "live") ? { ...explained, deployment: true } : explained;
   }
   // Only a piece that matches a routine template exactly may be allowed for the whole job.
   const templated = pieces.every((words, index) => classified[index].routine || routineTemplate(words));

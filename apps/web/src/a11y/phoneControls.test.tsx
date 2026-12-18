@@ -105,6 +105,7 @@ describe("the phone's More menu", () => {
     const inLab = [...lab.querySelectorAll("a, button")].map(words);
     expect(inLab).toEqual(["🧪Experiments", "Go to…", "Type a command", expect.stringMatching(/^Read answers aloud/), "Use as remote"]);
     expect(lab.querySelector("a")?.getAttribute("href")).toBe("#/lab");
+    expect(menuItem(/^Voice menu$/)?.getAttribute("href")).toBe("#/voice-menu");
     // Outside the group: what was never an experiment.
     const outside = [...menu().querySelectorAll("a, button")].filter((el) => !lab.contains(el)).map(words);
     expect(outside).toEqual(expect.arrayContaining([expect.stringMatching(/^Settings/), "Learned", "Auto", "Light", "Dark", expect.stringMatching(/Pair with a big screen/)]));

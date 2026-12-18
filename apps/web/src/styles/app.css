@@ -6773,3 +6773,37 @@ details.activity-item[open] > .activity-item-line .step-line {
   color: var(--color-ink-primary);
   cursor: pointer;
 }
+
+.deployment-menu-card li,
+.deployment-menu-card dd,
+.deployment-menu-card pre,
+.deployment-evidence {
+  overflow-wrap: anywhere;
+}
+.deployment-menu-card pre,
+.deployment-evidence {
+  white-space: pre-wrap;
+}
+.deployment-menu-card dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.75rem;
+}
+.deployment-menu-card dd {
+  margin: 0;
+}
+.deployment-choices {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.deployment-choices li {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  gap: 0.75rem;
+  align-items: center;
+}
+.deployment-menu-card button {
+  min-block-size: 44px;
+}

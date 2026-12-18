@@ -9,12 +9,13 @@ import { promisify } from "node:util";
 import { assertRehearsalFreezeAllows } from "../production/freezeWindow.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
 import { readBoard, type BoardDeploy } from "./board.js";
+import { releaseDetails, releaseOptions } from "./deploymentApproval.js";
 import { raiseCard } from "./cards.js";
 import { appOnlyShip, DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
 import { isHostDeployTask } from "./model.js";
 import type { LoopStore } from "./store.js";
 import type { SyncResult } from "./syncMain.js";
-import type { LoopProject, LoopTask, TaskAttempt, WorkerOutcome } from "./types.js";
+import type { DeploymentApproval, LoopProject, LoopTask, TaskAttempt, WorkerOutcome } from "./types.js";
 
 type Release = NonNullable<TaskAttempt["hostDeploy"]>;
 export interface DeployHost {
@@ -140,30 +141,51 @@ async function mergedRevision(run: Run, changes: BoardDeploy[]) {
   const revision = await run("git", "rev-parse", "refs/remotes/origin/main");
   if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Cannot pin merged main.");
   await checkout(run, revision, false);
+  const checks: DeploymentApproval["checks"] = [];
   for (const url of new Set(changes.flatMap((change) => change.prs))) {
     const pr = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(url);
     if (!pr || pr[1].toLowerCase() !== repo.toLowerCase()) throw new Error("A pull request does not belong to the host repository.");
-    const result = JSON.parse(await run("gh", "pr", "view", url, "--json", "state,baseRefName,mergeCommit"));
+    const baseFields = "state,baseRefName,mergeCommit";
+    const result = JSON.parse(await run("gh", "pr", "view", url, "--json", `${baseFields},headRefOid,statusCheckRollup`)
+      .catch(() => run("gh", "pr", "view", url, "--json", baseFields)));
     if (result.state !== "MERGED" || result.baseRefName !== "main" || !/^[0-9a-f]{40}$/.test(result.mergeCommit?.oid)) {
       throw new Error(`${url} has not merged into main.`);
     }
     await run("git", "merge-base", "--is-ancestor", result.mergeCommit.oid, revision);
+    checks.push({
+      title: `PR #${pr[2]} is included in the pinned release`,
+      status: "passed",
+      evidence: result.mergeCommit.oid
+    });
+    const head = typeof result.headRefOid === "string" && /^[0-9a-f]{40}$/.test(result.headRefOid) ? result.headRefOid : null;
+    if (head && Array.isArray(result.statusCheckRollup)) {
+      for (const check of result.statusCheckRollup.slice(0, 80)) {
+        const name = check?.name ?? check?.context;
+        if (typeof name !== "string" || !name.trim()) continue;
+        const verdict = check.conclusion || check.state;
+        const status = verdict === "SUCCESS" ? "passed" : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(verdict)
+          ? "failed" : ["QUEUED", "IN_PROGRESS", "PENDING", "EXPECTED"].includes(check.status ?? verdict) ? "pending" : "unknown";
+        checks.push({ title: `PR #${pr[2]} · ${name}`, status, evidence: `GitHub check on PR head ${head}` });
+      }
+    }
   }
-  return revision;
+  return { revision, checks };
 }
 
 export async function prepareRelease(store: LoopStore, project: LoopProject, task: LoopTask, attempt: string, batch: Batch, host: DeployHost, at: Date): Promise<Release> {
   if (project.tasks.some((item) => item.status === "running" && item.attempts.at(-1)?.hostDeploy)) throw new Error("A host release is already running.");
   const workspace = host.workspace();
-  const revision = await mergedRevision((cmd, ...args) => host.run(project.repoPath, workspace, cmd, args), batch.changes);
+  const { revision, checks } = await mergedRevision((cmd, ...args) => host.run(project.repoPath, workspace, cmd, args), batch.changes);
+  const deployment = releaseDetails(store, project, task, attempt, batch.changes);
+  deployment.checks.unshift(...checks);
   const { card } = store.updateCards((file) => raiseCard(file, {
     project: project.slug, taskId: task.id, kind: "needs-you", questionKey: `host-deploy:${attempt}`,
     title: `Deploy ${batch.changes.length} merged ${batch.changes.length === 1 ? "change" : "changes"} on the Arcadia host?`,
     body: body(batch, revision, project.repoPath, workspace),
-    options: [
-      { id: "allow", label: "Allow once", consequence: "The loop runs the listed commands once on the shared host." },
-      { id: "deny", label: "Don’t allow", consequence: "Leave the host unchanged." }
-    ]
+    links: [...new Set(batch.changes.flatMap((change) => change.prs))],
+    options: releaseOptions({ id: "allow", label: "Allow once", consequence: "Run the listed commands once on the shared host." }),
+    recommended: "defer",
+    deployment
   }, at));
   return { cardId: card.id, revision, workspace, phase: "waiting", output: [] };
 }
@@ -191,6 +213,9 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
       throw new Error("Deployment timed out. Check the receipts before launching again.");
     }
     if (!card.answer) return null;
+    if (card.answer.by === "operator" && card.answer.optionId === "defer") {
+      throw new Error("Deployment deferred by the operator. A new launch needs a fresh approval.");
+    }
     if (card.answer.by !== "operator" || card.answer.optionId !== "allow") throw new Error("Deployment was not allowed.");
     const batch = sharedRelease(store, project, task, env);
     if (!batch || host.workspace() !== workspace || body(batch, revision, project.repoPath, workspace) !== card.body) throw new Error("Deployment changed. Launch again for a fresh Allow.");

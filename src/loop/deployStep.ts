@@ -7,6 +7,7 @@
  * operator launches it (and Allows the exact command on its card) instead of
  * finding out later that nothing shipped.
  */
+import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "./types.js";
 import { BOARD_SCHEMA, readBoard, writeBoard, type BoardDeploy, type BoardFile, type BoardStep } from "./board.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
@@ -113,7 +114,8 @@ export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "
       detail: `“${only.title}” only takes effect once it is deployed, and merging doesn't deploy it. Launch this ${after}. The worker asks you on a card showing the exact command (${only.ship}) and runs it only when you press Allow.`,
       acceptance: [
         `Ran ${only.ship} from the merged main branch, after the operator's Allow on the card showing that exact command.`,
-        "The command's output shows the deploy succeeded; the outcome quotes its version or deployment id."
+        RELEASE_LIVE_CHECK,
+        RELEASE_VERIFY_CHECK
       ]
     };
   }
@@ -126,7 +128,8 @@ export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "
     detail: `${deploys.length} changes only take effect once deployed, and merging doesn't deploy them: ${changes}. ${after} One deploy ships them all: the worker runs the fewest of these commands that cover every change, each only after you press Allow on a card showing it: ${ships.join("; ")}.`.slice(0, 2000),
     acceptance: [
       `From the merged main branch, after the operator's Allow on a card showing each exact command, ran the fewest of these that ship every change: ${ships.join("; ")}.`.slice(0, 2000),
-      "The output shows the deploy succeeded; the outcome quotes its version or deployment id.",
+      RELEASE_LIVE_CHECK,
+      RELEASE_VERIFY_CHECK,
       `Every change listed is live: ${changes}.`.slice(0, 2000)
     ]
   };

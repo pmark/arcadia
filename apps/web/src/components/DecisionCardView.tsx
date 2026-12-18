@@ -31,7 +31,7 @@ const SHORT_BODY = 160;
 export function isDeliberate(card: Pick<DecisionCard, "questionKey" | "plain">): boolean {
   const plain = card.plain?.request ? card.plain : undefined;
   if (plain) return plain.tier === "always-ask" || plain.tier === "never-routine";
-  return card.questionKey.startsWith("permit:");
+  return card.questionKey.startsWith("permit:") || card.questionKey.startsWith("host-deploy:");
 }
 
 export function DecisionCardView({
