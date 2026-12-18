@@ -23,7 +23,7 @@ describe("Plan approval lines for Rowan and the TLDR", () => {
    card({ id: "run", title: "Running one", receipt: { status: "running", reason: "STARTED", message: "m", next: "n" } })
   ]), room);
   expect(lines.done[0]).toContain("went through (First Plan activated locally.) Next step from its receipt: Open a Project PR.");
-  expect(lines.stuck).toEqual(["Plan approval \"Refused one\" didn't go through: DIRTY: Checkout has changes. Commit them."]);
+  expect(lines.stuck).toEqual(["Plan approval \"Refused one\" didn't go through: DIRTY: Checkout has changes. Commit them. It can be approved again from Focus once that is fixed."]);
   expect(lines.needs).toEqual([]);
  });
  it("offers a stale run again and lists unreadable card files only in Arcadia's own room", () => {

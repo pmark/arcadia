@@ -283,7 +283,12 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const drafts = new ProjectDrafts(store);
   // Plan approval cards on Focus; Rowan and the TLDR read the same list the card shows.
   const governedActivations = createGovernedActivations();
-  const approvals = () => ({ ...governedActivations.list(), setup: activationSetup(env.ARCADIA_OPERATOR_LOGIN) });
+  // Each read checks every card file with git, so chat turns share one read for half a minute.
+  let approvalsCache: { at: number; read: ReturnType<typeof governedActivations.list> } | null = null;
+  const approvals = () => {
+    if (!approvalsCache || Date.now() - approvalsCache.at > 30_000) approvalsCache = { at: Date.now(), read: governedActivations.list() };
+    return { ...approvalsCache.read, setup: activationSetup(env.ARCADIA_OPERATOR_LOGIN) };
+  };
   const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts, approvals });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).

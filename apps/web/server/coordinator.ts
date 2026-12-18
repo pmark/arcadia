@@ -281,7 +281,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences, learned });
     // Plan approval cards on Focus: Rowan can say why one is there and whether it can be pressed.
     const approvals = readApprovals(project);
-    for (const line of [...approvals.needs, ...approvals.stuck, ...approvals.done]) context.push(line);
+    for (const line of [...approvals.needs, ...approvals.stuck]) context.push(line);
     return { thread, cards, resume, context, memory };
   };
 

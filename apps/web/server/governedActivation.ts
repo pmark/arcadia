@@ -64,6 +64,11 @@ export function loadActivation(library: string, id: string) {
  const view: ActivationCard = { id, digest, title: d.title, project: pin.envelope.project, plan: pin.envelope.plan, revision: pin.checkout.reviewedBase, action: pin.envelope.action, model: pin.settlement.model, effort: pin.settlement.effort, actions: pin.envelope.queueSegment, effect: d.desired_effect, does: d.authority.does, never: d.authority.never_does, receipt };
  return { file, view };
 }
+/** True for a descriptor that asks for a Plan activation, or one too broken to tell; false for other descriptor kinds. */
+function isActivationFile(file: string): boolean {
+ try { const d = JSON.parse(readFileSync(file, "utf8")) as unknown; return !!d && typeof d === "object" && "planActivation" in d; }
+ catch { return true; }
+}
 export function createGovernedActivations(library = activationLibrary()) {
  const running = new Set<string>();
  return {
@@ -74,12 +79,17 @@ export function createGovernedActivations(library = activationLibrary()) {
    const items: ActivationCard[] = [], problems: ActivationProblem[] = [];
    for (const name of names) {
     const id = name.slice(0, -5);
+    // Only Plan activation cards belong here; any other descriptor kind is not this card's business.
+    if (!isActivationFile(path.join(library, name))) continue;
     try {
      const { view } = loadActivation(library, id);
      // Only this process can know its own run is still going; its receipt may not say so yet.
      if (view.receipt?.stale && running.has(id)) delete view.receipt.stale;
      items.push(view);
-    } catch (error) { problems.push({ id, message: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) {
+     // The list is readable without approval identity: say only the fixed refusal words, never a path from a system error.
+     problems.push({ id, message: error instanceof OperatorError ? error.message : "The card file couldn't be read" });
+    }
    }
    return { items, problems };
   },

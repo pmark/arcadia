@@ -31,3 +31,20 @@ describe("governed activation run liveness", () => {
   expect(alive(2 ** 22 + 12345)).toBe(false);
  });
 });
+describe("governed activation list", () => {
+ it("skips other descriptor kinds and names broken cards without system paths", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path"); const join = (...parts: string[]) => path.join(...parts);
+  const { createGovernedActivations } = await import("./governedActivation.ts");
+  const library = join(mkdtempSync(join(tmpdir(), "activations-")), "operator-app");
+  mkdirSync(library);
+  writeFileSync(join(library, "other-kind.json"), JSON.stringify({ kind: "grant" }));
+  writeFileSync(join(library, "plan-a.json"), JSON.stringify({ planActivation: {} }));
+  writeFileSync(join(library, "garbled.json"), "{not json");
+  const { items, problems } = createGovernedActivations(library).list();
+  expect(items).toEqual([]);
+  expect(problems.map((p) => p.id).sort()).toEqual(["garbled", "plan-a"]);
+  for (const p of problems) expect(p.message).not.toContain(library);
+ });
+});

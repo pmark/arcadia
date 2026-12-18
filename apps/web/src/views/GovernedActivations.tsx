@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
 import { ACTIVATIONS_PATH, type ActivationCard, type ActivationsView } from "../contract/governedActivation.ts";
 const route = OPERATOR_API_PREFIX + ACTIVATIONS_PATH;
@@ -21,14 +21,21 @@ export function GovernedActivations() {
  const [error, setError] = useState("");
  const [busy, setBusy] = useState(false);
  const [aside, setAside] = useState<string[]>(readAside);
+ /** Each read takes a number; only the newest read may set the view, so a slow poll can't undo an approval's receipt. */
+ const latest = useRef(0);
+ const approving = useRef(false);
  /** Reads the list. `loud` reports a failed read: only after an approval, when a silent failure would leave a stale card. */
  async function read(loud = false) {
+  const mine = ++latest.current;
   try {
    const response = await fetch(route);
+   if (mine !== latest.current) return;
    if (response.status === 404 || response.status === 503) { setView(null); return; }
    if (!response.ok) throw new Error("Governed approvals could not be read");
-   setView(await response.json() as ActivationsView);
+   const next = await response.json() as ActivationsView;
+   if (mine === latest.current) setView(next);
   } catch {
+   if (mine !== latest.current) return;
    /* Optional facility: an older or offline host leaves Focus usable. */
    if (loud) setError("Approval recorded, but the list couldn't be read again. Reload Focus to see its receipt.");
   }
@@ -36,11 +43,13 @@ export function GovernedActivations() {
  useEffect(() => {
   if (fixtures) return;
   void read();
-  const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") void read(); }, REREAD_MS);
+  const timer = window.setInterval(() => { if (document.visibilityState !== "hidden" && !approving.current) void read(); }, REREAD_MS);
   return () => window.clearInterval(timer);
  }, [fixtures]);
  async function approve(id: string, digest: string) {
-  setBusy(true); setError("");
+  setBusy(true); setError(""); approving.current = true;
+  // A poll already in flight must not land after the approval's answer.
+  latest.current += 1;
   let approved = false;
   try {
    const response = await fetch(route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, digest }) });
@@ -50,7 +59,7 @@ export function GovernedActivations() {
    // The host answers with the card as it now stands; use it at once so a failed re-read can't leave the old card enabled.
    setView((v) => v && { ...v, items: v.items.map((item) => item.id === id ? { ...item, receipt: result.receipt ?? item.receipt } : item) });
   } catch (e) { setError(String(e)); }
-  finally { await read(approved); setBusy(false); }
+  finally { await read(approved); approving.current = false; setBusy(false); }
  }
  /** Every change re-reads storage, so another tab's set-asides and several restores in one press all survive. */
  function changeAside(change: (current: string[]) => string[]) {
