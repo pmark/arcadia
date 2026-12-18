@@ -26,6 +26,7 @@ import { receiptsOf, useReceiptVoice } from "../components/Receipt.tsx";
 import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
 import type { FullProject } from "./Project.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
+import { usePromptFloor, useStayPut } from "../client/stayPut.ts";
 
 /**
  * The room (room/design.md): the head, then a condensed list of threads that
@@ -279,6 +280,22 @@ export function RoomView({
     : null;
   const replyMark = routed.reply && (routed.reply.thread?.key ?? routedKey) !== routedKey ? markOf(routed.reply, slug, byKey, true) : null;
 
+  // The field stays where the operator has it while they type, send and read the reply (client/stayPut.ts):
+  // in use while focus is in the composer or the pair just sent is on the page.
+  const composerZone = useRef<HTMLDivElement>(null);
+  const pairShown = !!routed.said && folded !== routed.said.id;
+  // Still in use for a moment after the pair folds, so its going is paid back too.
+  const pair = useRef({ shown: pairShown, goneAt: -Infinity });
+  if (pair.current.shown && !pairShown) pair.current.goneAt = performance.now();
+  pair.current.shown = pairShown;
+  useStayPut(
+    composerZone,
+    () => composerZone.current?.querySelector<HTMLElement>(".ask-composer") ?? null,
+    () => pair.current.shown || performance.now() - pair.current.goneAt < 1_000 || !!composerZone.current?.contains(document.activeElement)
+  );
+  const prompt = askAbout ? `Ask ${coordinatorName} about this ${returnWord(askAbout.about)}` : `Ask ${coordinatorName} about this project`;
+  usePromptFloor(composer, prompt);
+
   return (
     <div className="room">
       <section className="room-threads panel" aria-labelledby={`threads-${slug}`}>
@@ -364,7 +381,7 @@ export function RoomView({
         )}
       </section>
 
-      {routed.said && folded !== routed.said.id && (
+      {pairShown && routed.said && (
         <RoutedPair
           key={routed.said.id}
           said={routed.said}
@@ -388,7 +405,7 @@ export function RoomView({
       </p>
 
       <DraftPanel project={slug} place="conversation" />
-      <div className="room-composer" data-composer="room" data-slug={slug}>
+      <div ref={composerZone} className="room-composer" data-composer="room" data-slug={slug}>
         <AskBox
           slug={slug}
           about={askAbout?.about ?? null}
@@ -400,7 +417,7 @@ export function RoomView({
           to={`${coordinatorName} · ${project.title}`}
           field={composer}
           label={askAbout ? `Ask ${coordinatorName} about ${askAbout.label}` : `Talk to ${coordinatorName}`}
-          placeholder={askAbout ? `Ask ${coordinatorName} about this ${returnWord(askAbout.about)}` : `Ask ${coordinatorName} about this project`}
+          placeholder={prompt}
           draftKey={`room:${slug}`}
           back={
             here
