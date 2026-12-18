@@ -14,7 +14,7 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { validationError } from "../cli/errors.js";
 import type { CommandSuccess } from "../cli/response.js";
 import { createSuccess } from "../cli/response.js";
-import { purgeTidyQuarantine } from "../git/quarantine.js";
+import { purgeTidyQuarantine, reviewTidyArchive, slimTidyQuarantine } from "../git/quarantine.js";
 import { tryGit } from "../git/worktrees.js";
 import { allWayProjects, loopStateDirFor } from "../loop/way.js";
 import { readTidySync, recordTidyCheck, recordTidyRun, tidyDue, withTidySyncLock, type TidyProjectRun } from "../loop/tidySync.js";
@@ -34,6 +34,13 @@ export interface TidyProjectsOptions {
   /** Days a quarantined worktree keeps its files before `--apply` deletes them. */
   quarantineDays?: number;
   now?: Date;
+  /**
+   * Stop starting new work once this process's parent is no longer this PID (the Operator app that
+   * launched it restarted or quit), so a tidy never runs on unwatched.
+   */
+  parentPid?: number;
+  /** Stop starting new work after this many minutes; what was already quarantined stays recoverable. */
+  maxMinutes?: number;
   /** Test seam: the per-repository tidy. */
   tidy?: (options: TidyCommandOptions) => CommandSuccess<TidyCommandData>;
 }
@@ -46,6 +53,12 @@ export interface TidyProjectResult {
   worktreesRetired: number;
   branchesRetired: number;
   worktreesPurged: number;
+  /** Quarantined worktrees whose node_modules and framework caches were deleted on this run. */
+  worktreesSlimmed: number;
+  /** Archived branches and pinned commits let go because main already has their content. */
+  archiveDropped: number;
+  /** Archived branches still holding work main does not have, with what they are. */
+  archiveHoldingWork: Array<{ branch: string; subject: string }>;
   /** Worktrees tidy reports but will not touch: unmerged, dirty, protected or unreachable. */
   worktreesKept: number;
   attention: number;
@@ -82,9 +95,20 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
   const quarantineDays = options.quarantineDays ?? DEFAULT_QUARANTINE_DAYS;
   const seen = new Set<string>();
   const projects: TidyProjectResult[] = [];
+  const startedAt = Date.now();
+  const stopReason = (): string | null => {
+    if (options.parentPid !== undefined && process.ppid !== options.parentPid) return "the Operator app that started it is gone";
+    if (options.maxMinutes !== undefined && Date.now() - startedAt > options.maxMinutes * 60_000) return `it ran past ${options.maxMinutes} minutes`;
+    return null;
+  };
   for (const ref of refs) {
     if (wanted && ![ref.projectId, ref.projectName, ref.slug ?? "", ...(ref.aliases ?? [])].some((name) => name.toLowerCase() === wanted)) continue;
-    const empty = { projectName: ref.projectName, repoPath: ref.repoPath, worktreesRetired: 0, branchesRetired: 0, worktreesPurged: 0, worktreesKept: 0, attention: 0, githubVerified: false, seconds: 0 };
+    const empty = { projectName: ref.projectName, repoPath: ref.repoPath, worktreesRetired: 0, branchesRetired: 0, worktreesPurged: 0, worktreesSlimmed: 0, archiveDropped: 0, archiveHoldingWork: [], worktreesKept: 0, attention: 0, githubVerified: false, seconds: 0 };
+    const stopped = stopReason();
+    if (stopped) {
+      projects.push({ ...empty, status: "skipped", detail: `Not started: the run stopped because ${stopped}.` });
+      continue;
+    }
     let top: string | null;
     try {
       top = ref.repoPath && existsSync(ref.repoPath) ? repositoryTop(ref.repoPath) : null;
@@ -108,9 +132,15 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     let result: TidyProjectResult;
     let purgeFailed = false;
     try {
-      const report = tidy({ repo: top, workspace: options.workspace, apply: options.apply, now }).data;
-      const purge = options.apply ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now }) : null;
-      purgeFailed = (purge?.failed.length ?? 0) > 0;
+      const report = tidy({ repo: top, workspace: options.workspace, apply: options.apply, now, shouldStop: () => stopReason() !== null }).data;
+      // Each phase looks again before it starts, so an unwatched run stops between them too.
+      const purge = options.apply && stopReason() === null ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null }) : null;
+      const slim = options.apply && stopReason() === null ? slimTidyQuarantine(top, { now, shouldStop: () => stopReason() !== null }) : null;
+      // A preview lists the archived work too; only an applied run lets anything go.
+      const archive = stopReason() === null
+        ? reviewTidyArchive(top, { baseRef: report.comparisonRef, mayDrop: options.apply === true && report.fetched, olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null })
+        : null;
+      purgeFailed = (purge?.failed.length ?? 0) + (slim?.failed.length ?? 0) + (archive?.failed.length ?? 0) > 0;
       const kept = report.worktrees.filter((entry) => !entry.retired && entry.verdict !== "protected" && entry.verdict !== "merged" && entry.verdict !== "missing" && entry.verdict !== "detached").length;
       const worktreesRetired = report.worktrees.filter((entry) => entry.retired).length;
       const branchesRetired = report.branches.filter((entry) => entry.retired).length;
@@ -120,6 +150,12 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
         options.apply ? `Retired ${worktreesRetired} worktree${worktreesRetired === 1 ? "" : "s"} and ${branchesRetired} branch${branchesRetired === 1 ? "" : "es"}` : `${retirable} could be retired`,
         purge && purge.worktreesPurged.length ? `freed the files of ${purge.worktreesPurged.length} quarantined more than ${quarantineDays} days ago` : null,
         purge && purge.failed.length ? `${purge.failed.length} quarantined worktree${purge.failed.length === 1 ? "" : "s"} couldn't be freed` : null,
+        slim && slim.worktreesSlimmed.length ? `deleted the dependencies of ${slim.worktreesSlimmed.length} newly quarantined` : null,
+        slim && slim.failed.length ? `${slim.failed.length} quarantined worktree${slim.failed.length === 1 ? "" : "s"} couldn't be slimmed (${slim.failed[0].error})` : null,
+        archive && archive.failed.length ? `the archive review hit ${archive.failed.length} problem${archive.failed.length === 1 ? "" : "s"} (${archive.failed[0].error})` : null,
+        options.apply && !report.fetched ? "main couldn't be fetched, so nothing archived was let go this time" : null,
+        archive && archive.dropped.length ? `let go of ${archive.dropped.length} archived item${archive.dropped.length === 1 ? "" : "s"} main already has` : null,
+        archive && archive.holdingWork.length ? `${archive.holdingWork.length} archived branch${archive.holdingWork.length === 1 ? " holds" : "es hold"} work main doesn't have` : null,
         report.githubVerificationAvailable ? null : "GitHub couldn't be asked which pull requests merged, so squash merges older than the offline check stay",
         report.fetchNote ? `fetch failed: ${report.fetchNote}` : null
       ].filter(Boolean);
@@ -131,6 +167,9 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
         worktreesRetired,
         branchesRetired,
         worktreesPurged: purge?.worktreesPurged.length ?? 0,
+        worktreesSlimmed: slim?.worktreesSlimmed.length ?? 0,
+        archiveDropped: archive?.dropped.length ?? 0,
+        archiveHoldingWork: archive?.holdingWork.map((entry) => ({ branch: entry.branch, subject: entry.subject })) ?? [],
         worktreesKept: kept,
         attention: report.needsAttention.length,
         githubVerified: report.githubVerificationAvailable,
@@ -143,8 +182,8 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     if (options.apply && (result.status === "tidied" || result.status === "error")) {
       const run: TidyProjectRun = {
         at: now.toISOString(),
-        // A purge that couldn't finish is tried again in an hour, like any failed run.
-        status: result.status === "error" || purgeFailed ? "error" : "ok",
+        // A purge that couldn't finish, or a run stopped partway, is tried again in an hour, like any failed run.
+        status: result.status === "error" || purgeFailed || stopReason() !== null ? "error" : "ok",
         detail: result.detail,
         worktreesRetired: result.worktreesRetired,
         branchesRetired: result.branchesRetired,
@@ -181,6 +220,11 @@ export function renderTidyProjectsSuccess(response: CommandSuccess<TidyProjectsD
   for (const project of projects) {
     lines.push(`${project.projectName}: ${project.status}${project.seconds ? ` in ${project.seconds}s` : ""}. ${project.detail}`);
     if (project.worktreesKept) lines.push(`    ${project.worktreesKept} worktree${project.worktreesKept === 1 ? "" : "s"} kept (unmerged or uncommitted work); see \`arcadia tidy --repo ${project.repoPath}\`.`);
+    if (project.archiveHoldingWork.length) {
+      lines.push(`    Archived work main doesn't have (${project.archiveHoldingWork.length}); keep what matters, \`arcadia tidy undo <run>\` brings a branch back:`);
+      for (const entry of project.archiveHoldingWork.slice(0, 20)) lines.push(`      · ${entry.branch} — ${entry.subject}`);
+      if (project.archiveHoldingWork.length > 20) lines.push(`      … and ${project.archiveHoldingWork.length - 20} more`);
+    }
   }
   for (const problem of problems) lines.push(`Problem: ${problem}`);
   return lines;

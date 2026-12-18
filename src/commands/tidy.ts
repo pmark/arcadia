@@ -231,6 +231,8 @@ export interface TidyCommandOptions {
    * to {@link DEFAULT_WORKTREE_LIVENESS_GRACE_MS}.
    */
   livenessGraceMs?: number;
+  /** Asked between worktrees: true stops the run early, leaving the rest for the next one. */
+  shouldStop?: () => boolean;
   /** Deterministic fault injection for race regression tests. Not exposed by the CLI. */
   testHooks?: {
     afterAssessment?: () => void;
@@ -309,6 +311,10 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
         : withReadOnlyDatabase(workspacePath, (db) => worktreeProtections(db, controlWorktree, worktrees, now)))
     : new Map<string, WorktreeProtection>();
   const assessed: TidyWorktree[] = worktrees.map((record) => {
+    if (options.shouldStop?.()) {
+      // Not looked at, so treated like anything tidy can't vouch for: left exactly as it is.
+      return { path: record.path, branch: shortBranch(record.branch), verdict: "protected", reason: "Not assessed: this run was stopped; the next one looks again.", ahead: 0, pushed: false, uncommitted: [], mergeProof: null, retired: false };
+    }
     try {
       return assessWorktree({
         record, repoRoot, comparisonBase, controlWorktree, here, prMergeCommits, protections, liveCwds, now, livenessGraceMs, squash
@@ -368,6 +374,11 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
           squash
         });
         Object.assign(entry, current);
+        if ((entry.verdict === "merged" || entry.verdict === "missing" || entry.verdict === "detached") && options.shouldStop?.()) {
+          entry.retired = false;
+          entry.reason = `${entry.reason} Left for the next run: this one was stopped.`;
+          continue;
+        }
         if (entry.verdict === "merged" || entry.verdict === "missing" || entry.verdict === "detached") {
           // One entry's failure (an EXDEV refusal, an unreachable path, an
           // unexpected filesystem error mid-rename) must never abort the rest
@@ -423,6 +434,11 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
         worktreesAfterRetirement.map((record) => shortBranch(record.branch)).filter((b): b is string => b !== null)
       );
       for (const entry of branches) {
+        if ((entry.verdict === "stale" || entry.verdict === "merged") && options.shouldStop?.()) {
+          entry.retired = false;
+          entry.reason = `${entry.reason} Left for the next run: this one was stopped.`;
+          continue;
+        }
         if (entry.verdict === "stale") {
           archiveStaleBranch(entry, checkedOutBranches, runId);
           continue;
