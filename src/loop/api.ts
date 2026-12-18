@@ -78,6 +78,9 @@ import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js"
 import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { DeclaredVisions } from "./visions.js";
+import { portfolioTrace, suggestSynthesis, traceIntentions, VisionLedger, type IntentionTraceView, type LedgerInput, type LedgerReceipt, type PortfolioTraceView, type SynthesisView } from "./visionTrace.js";
+import type { VisionRecovery } from "../ask/visionRecovery.js";
+import type { VisionAuthor } from "./visions.js";
 import { DirectSessions, defaultFindPaths } from "./directSessions.js";
 import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
@@ -175,6 +178,7 @@ export class LoopApi {
     this.store = new LoopStore(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
+    this.visionLedger = new VisionLedger(this.store.stateDir, () => this.visions.portfolio(), (slug) => this.store.readProject(slug) !== null, clock);
     this.directSessions = new DirectSessions(this.store, () => this.store.listProjectSlugs().flatMap((slug) => this.store.readProject(slug) ?? []), clock, defaultFindPaths(env));
   }
 
@@ -186,6 +190,29 @@ export class LoopApi {
 
   /** The operator's declared portfolio vision and one per Project (visions.ts). Operator-written; grants nothing. */
   readonly visions: DeclaredVisions;
+
+  /** Evidence, deferrals, aspirations, links and operator choices for the vision trace (visionTrace.ts). Append-only; grants nothing. */
+  readonly visionLedger: VisionLedger;
+
+  /** Each intention F01–F14 traced through its Project's Plan steps and the ledger. Derived on every read. */
+  visionTrace(recovery: VisionRecovery): IntentionTraceView {
+    return traceIntentions(recovery, this.store.readProject(recovery.project), this.visionLedger.entries(), this.clock());
+  }
+
+  /** Projects linked to the portfolio's aspirations; only authorized contributions appear. */
+  portfolioTrace(): PortfolioTraceView {
+    return portfolioTrace(this.visions.portfolio(), this.store.listProjectSlugs().filter((slug) => this.store.readProject(slug) !== null), this.visionLedger.entries());
+  }
+
+  /** The suggested portfolio synthesis beside the operator's declarations and the observed links. */
+  visionSynthesis(): SynthesisView {
+    return suggestSynthesis(this.visions.portfolio(), this.portfolioTrace(), this.visionLedger.entries());
+  }
+
+  /** Records one ledger entry; operator-only kinds refuse other authors. */
+  recordVision(input: LedgerInput, meta: { requestId: string; by: VisionAuthor }): LedgerReceipt {
+    return this.visionLedger.record(input, meta, () => this.visionSynthesis());
+  }
 
   // ---- Arcadia Local: the LiteLLM proxy (Issue #2376). The Operator app calls these; nobody edits its YAML. ----
 

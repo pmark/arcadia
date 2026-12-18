@@ -14,6 +14,10 @@ import { isPersona, taskSize } from "../loop/model.js";
 import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
 import { SESSION_AGENTS, type DirectSessionsView } from "../loop/directSessions.js";
 import type { VisionScope, VisionView } from "../loop/visions.js";
+import { ledgerSurface, type LedgerInput } from "../loop/visionTrace.js";
+import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../ask/visionRecovery.js";
+import { resolveReadyWorkspace } from "../cli/workspace.js";
+import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
@@ -1018,6 +1022,60 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
     ...(options.shareable === undefined ? {} : { shareable: options.shareable === "yes" ? true : options.shareable === "no" ? false : (() => { throw new Error("--shareable is yes or no."); })() }),
     ...(options.cites === undefined ? {} : { cites: options.cites.split(",").map((s) => s.trim()).filter(Boolean) })
   });
+
+  // ---- The vision trace (src/loop/visionTrace.ts): derived views and the append-only ledger. ----
+  type TraceOptions = Opts & { workspace?: string; project?: string };
+  const recovered = (options: TraceOptions): VisionRecovery => {
+    const { workspacePath } = resolveReadyWorkspace(options.workspace);
+    const d = ARCADIA_VISION_SOURCES;
+    // The recorded Arcadia sources; another Project's are read with `agent-ask vision --project …` first.
+    return withReadOnlyDatabase(workspacePath, (db) => recoverVision(db, { project: options.project ?? d.project, flow: d.flow, board: d.board, lessonId: d.lessonId }));
+  };
+  const traceCommand = (name: string, description: string) => common(vision.command(name).description(description))
+    .option("--workspace <path>", "Workspace whose recorded Asks are read (read-only)")
+    .option("--project <slug>", "Project whose intentions are traced", ARCADIA_VISION_SOURCES.project);
+
+  traceCommand("trace", "Each intention F01–F14: milestone, rationale, owner, Plan steps, next step or deferral, stages, wins and proof; read-only")
+    .action((options: TraceOptions) => run(() => {
+      const view = api(options).visionTrace(recovered(options));
+      print(options, view, () => [
+        ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
+        ...view.problems.map((p) => `! ${p.code} ${p.ref} → ${p.owner}: ${p.message}`),
+        `${view.intentions.length} intentions, ${view.problems.length} problem(s); read-only, creates no work.`
+      ]);
+    })());
+
+  common(vision.command("synthesis").description("Portfolio aspirations, the Projects linked to them, and the suggested synthesis with citations; read-only"))
+    .action((options: Opts) => run(() => {
+      const loopApi = api(options);
+      const trace = loopApi.portfolioTrace();
+      const synthesis = loopApi.visionSynthesis();
+      print(options, { trace, synthesis }, () => [
+        ...trace.aspirations.map((a) => `${a.id}: ${a.text}${a.noContribution ? " (no contribution yet)" : ` ← ${a.contributions.map((c) => `${c.project} ${c.milestone} ${c.stance} [${c.sourceRevision}]`).join("; ")}`}`),
+        ...trace.projects.filter((p) => p.standalone).map((p) => `${p.project} stands alone: ${p.standalone!.reason}`),
+        ...synthesis.suggested.map((s) => `${s.id} ${s.kind} [${s.status}] ${s.text}${s.choice?.text ? ` → operator: ${s.choice.text}` : ""}`),
+        ...(trace.suppressed || synthesis.suppressed ? [`${synthesis.suppressed} revoked contribution(s) suppressed.`] : []),
+        "Suggestions change nothing until the operator adopts, edits or dismisses one."
+      ]);
+    })());
+
+  traceCommand("record", "Record one ledger entry (evidence, deferral, review; operator-only: aspiration, link, choice and the rest)")
+    .requiredOption("--request-id <id>", "Retry-safe id: the same id and content replays")
+    .requiredOption("--entry <json>", "The entry as JSON, e.g. '{\"kind\":\"evidence\",\"intention\":\"F01\",\"stage\":\"reachable\",\"ref\":\"https://…\"}'")
+    .option("--agent <surface>", "Record as this coding agent (claude, codex or opencode) instead of the operator")
+    .option("--name <label>", "A short label for who recorded it")
+    .action((options: TraceOptions & { requestId: string; entry: string; agent?: string; name?: string }) => run(() => {
+      const input = JSON.parse(options.entry) as LedgerInput & { sourceRevision?: string };
+      // --agent names only a coding agent; the operator surface comes from the terminal check alone.
+      const surface = ledgerSurface(options.agent);
+      if (surface === "operator") operatorOnly();
+      if ((input.kind === "evidence" || input.kind === "recognized") && !input.sourceRevision) {
+        // Evidence is checked against the source as it reads now.
+        input.sourceRevision = recovered(options).sources.flow.readFrom?.fingerprint ?? "";
+      }
+      const receipt = api(options).recordVision(input, { requestId: options.requestId, by: { surface, ...(options.name ? { name: options.name } : {}) } });
+      print(options, receipt, () => [`${receipt.entry} recorded${receipt.replayed ? " (replayed)" : ""}; no vision, Plan, task, priority or permission changed.`]);
+    })());
 
   writer("declare", "Declare a vision for the first time")
     .action((options: WriteOptions) => run(() => {

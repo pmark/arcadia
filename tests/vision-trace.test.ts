@@ -1,0 +1,421 @@
+/**
+ * The vision trace (src/loop/visionTrace.ts, `arcadia loop vision trace |
+ * synthesis | record`): F01–F14 traced to milestones, owners, Plan steps,
+ * deferrals and evidence; Projects linked to portfolio aspirations; and the
+ * suggested synthesis the operator alone adopts, edits or dismisses.
+ * Fixtures only: a synthetic recovery and throwaway Projects in a temp folder.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Command } from "commander";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { registerLoopCommands } from "../src/commands/loop.js";
+import type { VisionRecovery, RecoveredIntention } from "../src/ask/visionRecovery.js";
+import { LoopApi } from "../src/loop/api.js";
+import { LoopStore } from "../src/loop/store.js";
+import type { LoopTask } from "../src/loop/types.js";
+import { MILESTONE_MAP, TraceRefusal, type LedgerInput } from "../src/loop/visionTrace.js";
+
+const temporary: string[] = [];
+afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+const operator = { surface: "operator" as const };
+const rowanAgent = { surface: "claude" as const, name: "Rowan" };
+const FLOW = { requestId: "operator-flow-vision-20261217", proposalId: "agentask_8a9c8641d2cd4dd0ff", fingerprint: "rev-a".padEnd(64, "0"), createdAt: "2026-12-17T10:00:00.000Z" };
+
+/** A complete recovery shaped like the real one: F01–F14 on the Plan's milestones. */
+function recovery(overrides: { milestoneOf?: Record<string, string>; fingerprint?: string } = {}): VisionRecovery {
+  const readFrom = { ...FLOW, fingerprint: overrides.fingerprint ?? FLOW.fingerprint };
+  const intentions: RecoveredIntention[] = Object.entries(MILESTONE_MAP).flatMap(([m, ids]) => ids.map((id) => ({
+    id, name: `Name of ${id}.`, milestone: overrides.milestoneOf?.[id] ?? m, motivation: `Promise of ${m}.`,
+    recommendation: `Name of ${id}. Recommend ${id}.`, test: `Demo ${m}.`, original: `${m} • ${id} — Name of ${id}.`,
+    criterionIndex: Number(id.slice(1)) + 2, source: { requestId: FLOW.requestId, proposalId: FLOW.proposalId, lessonId: "lesson_79e1652676ed3a54684b" }, boardLandmark: m
+  }))).sort((a, b) => a.id.localeCompare(b.id));
+  return {
+    kind: "vision-recovery", project: "arcadia", status: "complete", vision: null,
+    sources: {
+      flow: { role: "flow", requested: FLOW, status: "found", readFrom, criteriaCount: 18, settlement: null, supersededBy: [] },
+      board: { role: "board", requested: FLOW, status: "found", readFrom, criteriaCount: 6, settlement: null, supersededBy: [] }
+    },
+    framing: [], intentions, landmarks: [], boardGuidance: [], problems: [], readOnly: true
+  };
+}
+
+let tick = 0;
+function setUp(slugs: string[] = ["arcadia"]) {
+  const root = mkdtempSync(path.join(tmpdir(), "arcadia-vision-trace-"));
+  temporary.push(root);
+  const stateDir = path.join(root, "state");
+  tick = 0;
+  const clock = () => new Date(Date.UTC(2026, 11, 18, 12, 0, tick++));
+  const api = new LoopApi(stateDir, {}, clock);
+  for (const slug of slugs) {
+    mkdirSync(path.join(root, slug, ".git"), { recursive: true });
+    api.registerProject({ slug, title: slug, repoPath: path.join(root, slug) });
+  }
+  const store = new LoopStore(stateDir);
+  const ledgerFile = path.join(stateDir, "visions", "trace.json");
+  const bytes = (file: string) => existsSync(file) ? readFileSync(file, "utf8") : null;
+  return { root, stateDir, api, store, ledgerFile, bytes };
+}
+
+function task(id: string, title: string, over: Partial<LoopTask> = {}): LoopTask {
+  return { id, planId: "plan_vb", title, acceptance: [], persona: "ellis", status: "ready", dependsOn: [], order: 0, attempts: [], openCardId: null, createdAt: "2026-12-17T12:00:00.000Z", updatedAt: "2026-12-17T12:00:00.000Z", ...over };
+}
+
+/** The Vision Board Plan on the Arcadia Project: steps that cite F IDs as Plan steps do. */
+function plan(store: LoopStore, tasks: LoopTask[], status: "approved" | "draft" = "approved") {
+  const project = store.readProject("arcadia")!;
+  project.plans.push({ id: "plan_vb", moduleId: null, title: "Arcadia Vision Board · Nothing is lost", outcome: "Protect flow.", status, proposalId: null, priority: 1, approvedAt: null, createdAt: "2026-12-17T12:00:00.000Z", updatedAt: "2026-12-17T12:00:00.000Z" });
+  project.tasks.push(...tasks);
+  store.writeProject(project);
+}
+
+function refusal(fn: () => unknown): TraceRefusal {
+  try { fn(); } catch (error) { if (error instanceof TraceRefusal) return error; throw error; }
+  throw new Error("expected a refusal");
+}
+
+const rec = (api: LoopApi, requestId: string, input: LedgerInput, by: { surface: "operator" | "claude" | "codex" | "opencode"; name?: string } = operator) => api.recordVision(input, { requestId, by });
+
+describe("vision trace: F01–F14", () => {
+  it("resolves every F ID to milestone, rationale, owner, next step or deferral, source revision, last review and proof from one source, and reading writes nothing", () => {
+    const { api, store, ledgerFile, bytes, stateDir } = setUp();
+    plan(store, [
+      task("t_m1", "M1 focus guard (F01, F02, F05)", { status: "done", mergedAt: "2026-12-17T15:00:00.000Z", attempts: [{ id: "a1", persona: "ellis", workerId: null, startedAt: "x", endedAt: "y", outcome: "done", summary: null, links: ["https://github.com/pmark/arcadia/pull/9001"], report: { decisions: ["Use the Focus Board timer."] } }] }),
+      task("t_m2", "M2 · I can walk away · F07 F08 F12", { acceptance: ["F07 and F08 return to the thread"], persona: "nadia" }),
+      // A mapping step names every ID in its criteria: a reference, never the owner or the next step.
+      task("t_map", "M0.2 · Link intentions", { acceptance: ["Map M2 F07/F08/F12 and M5 F10/F11"], persona: "rowan" }),
+      ...["F06", "F09", "F13", "F03", "F04", "F14", "F10"].map((id) => task(`t_${id}`, `Step for ${id}`))
+    ]);
+    rec(api, "defer-f11-1", { kind: "deferral", intention: "F11", reason: "Needs M4 first.", wake: { kind: "after-intention", intention: "F03" } }, rowanAgent);
+    rec(api, "review-m1-1", { kind: "review", intentions: ["F01", "F02"] }, rowanAgent);
+    rec(api, "reach-f01-1", { kind: "evidence", intention: "F01", stage: "reachable", ref: "http://127.0.0.1:5173/focus", sourceRevision: FLOW.fingerprint }, rowanAgent);
+
+    const ledgerBefore = bytes(ledgerFile);
+    const projectBefore = bytes(path.join(stateDir, "projects", "arcadia.json"));
+    const view = api.visionTrace(recovery());
+    expect(api.visionTrace(recovery())).toEqual(view);
+    expect(bytes(ledgerFile)).toBe(ledgerBefore);
+    expect(bytes(path.join(stateDir, "projects", "arcadia.json"))).toBe(projectBefore);
+    expect(view.authority).toEqual({ createsWork: false, changesPriorities: false });
+
+    expect(view.intentions.map((it) => it.id)).toEqual(Object.values(MILESTONE_MAP).flat().sort());
+    for (const it of view.intentions) {
+      expect(it.milestone).toBe(it.expectedMilestone);
+      expect(it.rationale.recommendation).toContain(it.id);
+      expect(it.source.revision).toBe(FLOW.fingerprint);
+      expect(it.owner).toBeTruthy();
+      expect(["step", "deferred", "none"]).toContain(it.next.kind);
+    }
+    const f01 = view.intentions.find((it) => it.id === "F01")!;
+    expect(f01).toMatchObject({ milestone: "M1", rationale: { promise: "Promise of M1." }, stage: "reachable", lastReview: { by: "claude" }, next: { kind: "none" } });
+    expect(f01.steps[0]).toMatchObject({ task: "t_m1", decisions: ["Use the Focus Board timer."] });
+    expect(f01.proof).toEqual(["https://github.com/pmark/arcadia/pull/9001", "http://127.0.0.1:5173/focus"]);
+    expect(view.intentions.find((it) => it.id === "F08")).toMatchObject({ owner: "nadia", next: { kind: "step", task: "t_m2", persona: "nadia" } });
+    expect(view.intentions.find((it) => it.id === "F07")!.steps.map((x) => [x.task, x.role])).toEqual([["t_m2", "delivers"], ["t_map", "references"]]);
+    expect(view.intentions.find((it) => it.id === "F11")).toMatchObject({ owner: "rowan", next: { kind: "deferred", reason: "Needs M4 first.", wake: { kind: "after-intention", intention: "F03" }, due: false } });
+    expect(view.problems).toEqual([]);
+  });
+
+  it("exposes missing links, milestone drift, stale evidence and invalid or due triggers, with Rowan owning gaps, and invents no delivery", () => {
+    const { api, store, ledgerFile, bytes } = setUp();
+    const merged = { status: "done" as const, mergedAt: "2026-12-17T15:00:00.000Z" };
+    plan(store, [
+      task("t_f01", "F01 guard"), task("t_f99", "Cites F99, which is not an intention"),
+      // Done and merged, but neither delivers F02 or F14: a range and a criterion mention are not delivery.
+      task("t_m01", "M0.1 · Recover all 14 intentions", { ...merged, acceptance: ["F01–F14 recovered", "F02 is quoted verbatim"] })
+    ]);
+    // Built evidence without a done step is not delivery.
+    rec(api, "built-f02-1", { kind: "evidence", intention: "F02", stage: "built", ref: "https://github.com/pmark/arcadia/pull/1", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    rec(api, "reach-f05-1", { kind: "evidence", intention: "F05", stage: "reachable", ref: "http://127.0.0.1/old", sourceRevision: "rev-old" }, rowanAgent);
+    rec(api, "defer-f07-1", { kind: "deferral", intention: "F07", reason: "Waits on a step that was removed.", wake: { kind: "after-step", task: "t_gone" } }, rowanAgent);
+    rec(api, "defer-f08-1", { kind: "deferral", intention: "F08", reason: "After the holidays.", wake: { kind: "date", on: "2026-12-01" } }, rowanAgent);
+
+    const before = bytes(ledgerFile);
+    expect(refusal(() => rec(api, "defer-f09-1", { kind: "deferral", intention: "F09", reason: "Someday.", wake: { kind: "when-ready" } as never }, rowanAgent)).code).toBe("invalid");
+    expect(refusal(() => rec(api, "defer-f09-2", { kind: "deferral", intention: "F09", reason: "Bad day.", wake: { kind: "date", on: "next tuesday" } }, rowanAgent)).code).toBe("invalid");
+    expect(bytes(ledgerFile)).toBe(before);
+
+    const view = api.visionTrace(recovery({ milestoneOf: { F06: "M2" } }));
+    const codes = (code: string) => view.problems.filter((p) => p.code === code).map((p) => [p.ref, p.owner]);
+    expect(codes("missing-link")).toEqual(expect.arrayContaining([["F02", "rowan"], ["F14", "rowan"]]));
+    expect(view.intentions.find((it) => it.id === "F14")!.steps).toEqual([]);
+    expect(codes("missing-link").map(([ref]) => ref)).not.toContain("F07");
+    expect(codes("milestone-mismatch")).toEqual([["F06", "rowan"]]);
+    expect(codes("unknown-intention")).toEqual([["F99", "rowan"]]);
+    expect(codes("stale-evidence")).toEqual([["F05", "rowan"]]);
+    expect(codes("invalid-trigger")).toEqual([["F07", "rowan"]]);
+    expect(codes("deferral-due")).toEqual([["F08", "rowan"]]);
+    const f02 = view.intentions.find((it) => it.id === "F02")!;
+    expect(f02.stages.built).toBeNull();
+    expect(f02.stage).toBe("captured");
+    expect(f02.steps.map((x) => [x.task, x.role])).toEqual([["t_m01", "references"]]);
+    expect(f02.next).toEqual({ kind: "gap", owner: "rowan" });
+    const f05 = view.intentions.find((it) => it.id === "F05")!;
+    expect(f05.stages.reachable).toBeNull();
+    expect(f05.stale).toHaveLength(1);
+  });
+
+  it("preserves links when an intention is merged, replaced, rejected or retired", () => {
+    const { api, store } = setUp();
+    plan(store, [task("t_f03", "F03 attention"), task("t_f04", "F04 attention"), task("t_f13", "F13 time"), task("t_f14", "F14 choose")]);
+    expect(refusal(() => rec(api, "merge-f04-0", { kind: "disposition", intention: "F04", disposition: "merged", into: "F03", reason: "Same promise." }, rowanAgent)).code).toBe("not-operator");
+    rec(api, "merge-f04-1", { kind: "disposition", intention: "F04", disposition: "merged", into: "F03", reason: "Same promise." });
+    rec(api, "replace-f13-1", { kind: "disposition", intention: "F13", disposition: "replaced", into: "F06", reason: "Superseded." });
+    rec(api, "reject-f14-1", { kind: "disposition", intention: "F14", disposition: "rejected", reason: "Not wanted." });
+    rec(api, "retire-f10-1", { kind: "disposition", intention: "F10", disposition: "retired", reason: "Done elsewhere." });
+    const view = api.visionTrace(recovery());
+    const byId = (id: string) => view.intentions.find((it) => it.id === id)!;
+    expect(byId("F04")).toMatchObject({ next: { kind: "disposed", disposition: "merged", into: "F03" }, steps: [{ task: "t_f04" }] });
+    expect(byId("F03").absorbed).toEqual(["F04"]);
+    expect(byId("F06").absorbed).toEqual(["F13"]);
+    expect(byId("F13").steps.map((s) => s.task)).toEqual(["t_f13"]);
+    expect(byId("F14")).toMatchObject({ disposition: { disposition: "rejected", reason: "Not wanted." }, steps: [{ task: "t_f14" }] });
+    expect(byId("F10").disposition?.disposition).toBe("retired");
+    expect(view.problems.filter((p) => ["F04", "F13", "F14", "F10"].includes(p.ref))).toEqual([]);
+  });
+});
+
+describe("vision trace: stages from captured to recognized", () => {
+  it("needs a confirmed observation and the operator's own recognition, keeps the dated win after a regression, and reopens with an owner", () => {
+    const { api, store, ledgerFile, bytes } = setUp();
+    plan(store, [task("t_f12", "F12 return", { status: "done", mergedAt: "2026-12-17T16:00:00.000Z", attempts: [{ id: "a", persona: "ellis", workerId: null, startedAt: "x", endedAt: "y", outcome: "done", summary: null, links: ["https://github.com/pmark/arcadia/pull/77"] }] })]);
+    const stage = () => api.visionTrace(recovery()).intentions.find((it) => it.id === "F12")!;
+    expect(stage()).toMatchObject({ stage: "built", stages: { captured: { ref: `${FLOW.requestId}#15` }, planned: { ref: "t_f12" }, built: { ref: "https://github.com/pmark/arcadia/pull/77" } } });
+
+    rec(api, "reach-f12-1", { kind: "evidence", intention: "F12", stage: "reachable", ref: "http://127.0.0.1:5173/return", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(stage().stage).toBe("reachable");
+
+    // A code change can't show use; an agent's observation alone isn't verified; an agent can't confirm or recognize.
+    const before = bytes(ledgerFile);
+    expect(refusal(() => rec(api, "use-f12-0", { kind: "evidence", intention: "F12", stage: "in-use", ref: "https://github.com/pmark/arcadia/pull/77", sourceRevision: FLOW.fingerprint }, rowanAgent)).code).toBe("code-is-not-use");
+    expect(bytes(ledgerFile)).toBe(before);
+    rec(api, "use-f12-1", { kind: "evidence", intention: "F12", stage: "in-use", ref: "observation:return-after-lunch", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(stage().stage).toBe("reachable");
+    expect(stage().stages["verified-in-use"]).toBeNull();
+    expect(refusal(() => rec(api, "confirm-f12-0", { kind: "confirm", intention: "F12", observation: "use-f12-1" }, rowanAgent)).code).toBe("not-operator");
+    expect(refusal(() => rec(api, "recog-f12-0", { kind: "recognized", intention: "F12", ref: "msg:m_1", sourceRevision: FLOW.fingerprint }, rowanAgent)).code).toBe("not-operator");
+    expect(refusal(() => rec(api, "recog-f12-x", { kind: "recognized", intention: "F12", ref: "0123456789abcdef0123456789abcdef01234567", sourceRevision: FLOW.fingerprint })).code).toBe("code-is-not-use");
+
+    rec(api, "confirm-f12-1", { kind: "confirm", intention: "F12", observation: "use-f12-1" });
+    expect(stage().stage).toBe("verified-in-use");
+    rec(api, "recog-f12-1", { kind: "recognized", intention: "F12", ref: "msg:m_42", sourceRevision: FLOW.fingerprint });
+    const won = stage();
+    expect(won.stage).toBe("recognized");
+    expect(won.wins.map((w) => [w.stage, w.ref])).toEqual([["verified-in-use", "observation:return-after-lunch"], ["recognized", "msg:m_42"]]);
+    const winAt = won.wins[0].at;
+
+    rec(api, "regress-f12-1", { kind: "evidence", intention: "F12", stage: "regression", ref: "check:return-replay-failed", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    const regressed = api.visionTrace(recovery());
+    const f12 = regressed.intentions.find((it) => it.id === "F12")!;
+    expect(f12.stage).toBe("reachable");
+    expect(f12.stages["verified-in-use"]).toBeNull();
+    expect(f12.stages.recognized).toBeNull();
+    expect(f12.wins.map((w) => [w.stage, w.ref, w.at])).toEqual([["verified-in-use", "observation:return-after-lunch", winAt], ["recognized", "msg:m_42", won.wins[1].at]]);
+    expect(f12.regression).toMatchObject({ ref: "check:return-replay-failed", owner: "rowan" });
+    expect(f12.next).toEqual({ kind: "gap", owner: "rowan" });
+    expect(regressed.problems.filter((p) => p.code === "regression-open")).toEqual([expect.objectContaining({ ref: "F12", owner: "rowan" })]);
+
+    // A newer confirmed observation closes the regression; the history stays.
+    rec(api, "use-f12-2", { kind: "evidence", intention: "F12", stage: "in-use", ref: "observation:return-next-day", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    rec(api, "confirm-f12-2", { kind: "confirm", intention: "F12", observation: "use-f12-2" });
+    const recovered = stage();
+    expect(recovered.regression).toBeNull();
+    expect(recovered.stage).toBe("verified-in-use");
+    expect(recovered.wins).toHaveLength(3);
+
+    // A regression checked against an older source revision still reopens the intention (and is flagged stale).
+    rec(api, "regress-f12-2", { kind: "evidence", intention: "F12", stage: "regression", ref: "check:old-replay-failed", sourceRevision: "rev-old" }, rowanAgent);
+    const reopened = api.visionTrace(recovery());
+    expect(reopened.intentions.find((it) => it.id === "F12")!.regression).toMatchObject({ ref: "check:old-replay-failed", owner: "rowan" });
+    expect(reopened.problems.map((p) => p.code)).toEqual(expect.arrayContaining(["regression-open", "stale-evidence"]));
+    expect(reopened.intentions.find((it) => it.id === "F12")!.wins).toHaveLength(3);
+  });
+});
+
+describe("portfolio aspirations and the suggested synthesis", () => {
+  function portfolioSetUp() {
+    const env = setUp(["arcadia", "number-trek", "clinic", "garden"]);
+    const { api } = env;
+    for (const slug of ["arcadia", "number-trek", "clinic", "garden"]) api.drafts.setConsent(slug, "operator", "on", "cli");
+    api.visions.declare({ kind: "project", slug: "arcadia" }, { requestId: "arcadia-vision-1", text: "Calm builders keep momentum without interruptions.", by: operator, shareable: true });
+    api.visions.declare({ kind: "project", slug: "number-trek" }, { requestId: "trek-vision-1", text: "Children keep momentum in maths adventures.", by: operator, shareable: true });
+    api.visions.declare({ kind: "project", slug: "clinic" }, { requestId: "clinic-vision-1", text: "Therapists see clients, paperwork never interrupts.", by: operator, shareable: true });
+    api.visions.declare({ kind: "project", slug: "garden" }, { requestId: "garden-vision-1", text: "A quiet garden journal with momentum.", by: operator, shareable: true });
+    api.visions.declare({ kind: "portfolio" }, { requestId: "portfolio-vision-1", text: "Sustainable, calm work across everything I build.", by: operator, cites: ["arcadia", "number-trek"] });
+    rec(api, "asp-flow-1", { kind: "aspiration", aspiration: "protect-flow", text: "Protect deep focus" });
+    rec(api, "asp-revenue-1", { kind: "aspiration", aspiration: "earn-a-living", text: "Earn a sustainable living" });
+    rec(api, "asp-health-1", { kind: "aspiration", aspiration: "stay-healthy", text: "Keep a healthy pace" });
+    rec(api, "link-arcadia-flow", { kind: "link", project: "arcadia", aspiration: "protect-flow", milestone: "M1", evidence: "F01 verified in use", stance: "advances" });
+    rec(api, "link-trek-flow", { kind: "link", project: "number-trek", aspiration: "protect-flow", milestone: "Level 3", evidence: "session-length chart", stance: "advances" });
+    rec(api, "link-clinic-flow", { kind: "link", project: "clinic", aspiration: "protect-flow", milestone: "Intake v2", evidence: "after-hours pings", stance: "strains" });
+    rec(api, "link-clinic-earn", { kind: "link", project: "clinic", aspiration: "earn-a-living", milestone: "Billing", evidence: "first invoice", stance: "advances" });
+    rec(api, "solo-garden", { kind: "standalone", project: "garden", standalone: true, reason: "A personal hobby; keep it apart." });
+    return env;
+  }
+
+  it("links many Projects to many aspirations, traces each to milestone, evidence and source revision, and shows gaps and stand-alone Projects without touching their own goals", () => {
+    const { api, stateDir, bytes } = portfolioSetUp();
+    const visionFiles = ["arcadia", "number-trek", "clinic", "garden"].map((s) => path.join(stateDir, "visions", "projects", `${s}.json`));
+    const before = visionFiles.map(bytes);
+    const trace = api.portfolioTrace();
+    const flow = trace.aspirations.find((a) => a.id === "protect-flow")!;
+    expect(flow.contributions.map((c) => [c.project, c.milestone, c.evidence, c.stance, c.sourceRevision, c.stale])).toEqual([
+      ["arcadia", "M1", "F01 verified in use", "advances", "arcadia@1", false],
+      ["number-trek", "Level 3", "session-length chart", "advances", "number-trek@1", false],
+      ["clinic", "Intake v2", "after-hours pings", "strains", "clinic@1", false]
+    ]);
+    expect(trace.aspirations.find((a) => a.id === "stay-healthy")).toMatchObject({ noContribution: true, contributions: [] });
+    expect(trace.projects.find((p) => p.project === "clinic")?.aspirations).toEqual(["protect-flow", "earn-a-living"]);
+    expect(trace.projects.find((p) => p.project === "garden")).toMatchObject({ standalone: { reason: "A personal hobby; keep it apart." }, aspirations: [], ownVision: { text: "A quiet garden journal with momentum." } });
+    expect(visionFiles.map(bytes)).toEqual(before);
+
+    // A link needs a shareable vision: one never shared is refused.
+    api.visions.revise({ kind: "project", slug: "garden" }, { requestId: "garden-vision-2", baseRevision: 1, by: operator, shareable: false });
+    expect(refusal(() => rec(api, "link-garden-flow", { kind: "link", project: "garden", aspiration: "protect-flow", milestone: "x", evidence: "y", stance: "advances" })).code).toBe("not-shareable");
+    expect(refusal(() => rec(api, "link-trek-health", { kind: "link", project: "number-trek", aspiration: "stay-healthy", milestone: "x", evidence: "y", stance: "advances" }, rowanAgent)).code).toBe("not-operator");
+    // A Project vision revised after linking marks the link stale.
+    api.visions.revise({ kind: "project", slug: "number-trek" }, { requestId: "trek-vision-2", baseRevision: 1, text: "Children love maths.", by: operator });
+    expect(api.portfolioTrace().aspirations[0].contributions.find((c) => c.project === "number-trek")).toMatchObject({ sourceRevision: "number-trek@1", currentRevision: "number-trek@2", stale: true });
+  });
+
+  it("derives cited themes, tensions, conflicts, opportunities and uncertainty, kept apart from declarations and observations", () => {
+    const { api } = portfolioSetUp();
+    rec(api, "link-trek-flow-2", { kind: "link", project: "number-trek", aspiration: "protect-flow", milestone: "Level 4", evidence: "kids rushed by timers", stance: "strains" });
+    const s = api.visionSynthesis();
+    expect(api.visionSynthesis()).toEqual(s);
+    const by = (kind: string) => s.suggested.filter((x) => x.kind === kind);
+    expect(by("theme").map((x) => x.text)).toEqual(expect.arrayContaining([
+      'arcadia, number-trek each advance "Protect deep focus".',
+      '"momentum" appears in the visions of arcadia, number-trek; inferred from shared words, not a link.'
+    ]));
+    // Garden stands alone: none of its words are drawn into a shared theme.
+    expect(JSON.stringify(s.suggested)).not.toContain("garden");
+    expect(by("tension").map((x) => x.text)).toEqual(['clinic strain "Protect deep focus" while arcadia advance it.']);
+    expect(by("uncertainty").map((x) => x.text)).toEqual(['Sources conflict on whether number-trek advances or strains "Protect deep focus".']);
+    expect(by("uncertainty")[0].citations.map((c) => c.evidence)).toEqual(["session-length chart", "kids rushed by timers"]);
+    expect(by("opportunity").map((x) => x.text)).toEqual(['No Project contributes to "Keep a healthy pace" yet.']);
+    for (const x of s.suggested) {
+      expect(x).toMatchObject({ inferred: true, status: "suggested", choice: null });
+      expect(x.citations.length).toBeGreaterThan(0);
+    }
+    expect(by("theme")[0].citations[0]).toMatchObject({ project: "arcadia", revision: "arcadia@1", aspiration: "protect-flow", milestone: "M1", evidence: "F01 verified in use" });
+    expect(s.declared).toEqual({ portfolioVision: "Sustainable, calm work across everything I build.", aspirations: [
+      { id: "protect-flow", text: "Protect deep focus" }, { id: "earn-a-living", text: "Earn a sustainable living" }, { id: "stay-healthy", text: "Keep a healthy pace" }
+    ] });
+    expect(s.observed.map((o) => o.requestId)).toContain("link-clinic-flow");
+    expect(s.authority).toEqual({ changesGoals: false, changesPermissions: false, changesPriorities: false });
+  });
+
+  it("changes a suggestion only by the operator's explicit choice: reject, replay, override, and suppress revoked access", () => {
+    const { api, stateDir, ledgerFile, bytes } = portfolioSetUp();
+    const governed = () => [path.join(stateDir, "visions", "portfolio.json"), ...["arcadia", "number-trek", "clinic"].flatMap((s) => [path.join(stateDir, "visions", "projects", `${s}.json`), path.join(stateDir, "projects", `${s}.json`)])].map(bytes);
+    const before = governed();
+    const s0 = api.visionSynthesis();
+    const theme = s0.suggested.find((x) => x.text.startsWith("arcadia, number-trek each advance"))!;
+    const tension = s0.suggested.find((x) => x.kind === "tension")!;
+    const opportunity = s0.suggested.find((x) => x.kind === "opportunity")!;
+
+    // Agents can't choose; an unknown suggestion is refused; nothing is written.
+    const ledgerBefore = bytes(ledgerFile);
+    expect(refusal(() => rec(api, "choose-agent-1", { kind: "choice", suggestion: theme.id, choice: "adopt" }, rowanAgent)).code).toBe("not-operator");
+    expect(refusal(() => rec(api, "choose-ghost-1", { kind: "choice", suggestion: "sug_nope", choice: "adopt" })).code).toBe("invalid");
+    expect(bytes(ledgerFile)).toBe(ledgerBefore);
+    expect(api.visionSynthesis()).toEqual(s0);
+
+    // A rejected suggestion stays rejected; replaying the same choice writes nothing new.
+    const receipt = rec(api, "dismiss-tension-1", { kind: "choice", suggestion: tension.id, choice: "dismiss" });
+    expect(receipt.writes).toEqual({ ledger: true, visions: false, plans: false, tasks: false, priorities: false, permissions: false });
+    const afterDismiss = bytes(ledgerFile);
+    expect(rec(api, "dismiss-tension-1", { kind: "choice", suggestion: tension.id, choice: "dismiss" }).replayed).toBe(true);
+    expect(bytes(ledgerFile)).toBe(afterDismiss);
+    expect(refusal(() => rec(api, "dismiss-tension-1", { kind: "choice", suggestion: tension.id, choice: "adopt" })).code).toBe("request-reused");
+    const s1 = api.visionSynthesis();
+    expect(s1.suggested.find((x) => x.id === tension.id)).toMatchObject({ status: "dismissed", text: tension.text });
+    expect(api.visionSynthesis()).toEqual(s1);
+
+    // Override: the operator edits, then adopts; the derived text stays separate from their words.
+    rec(api, "edit-theme-1", { kind: "choice", suggestion: theme.id, choice: "edit", text: "Focus is the thread through my work." });
+    const edited = api.visionSynthesis().suggested.find((x) => x.id === theme.id)!;
+    expect(edited).toMatchObject({ status: "edited", text: theme.text, inferred: true, choice: { choice: "edit", text: "Focus is the thread through my work." } });
+    rec(api, "adopt-opportunity-1", { kind: "choice", suggestion: opportunity.id, choice: "adopt" });
+    expect(api.visionSynthesis().suggested.find((x) => x.id === opportunity.id)?.status).toBe("adopted");
+    // No silent goal, permission or priority change.
+    expect(governed()).toEqual(before);
+    expect(api.visionSynthesis().declared).toEqual(s0.declared);
+
+    // Revoked access: number-trek's consent is turned off. Its links, themes and the edit citing it disappear from every view.
+    api.drafts.setConsent("number-trek", "operator", "off", "cli");
+    const revoked = api.visionSynthesis();
+    const trace = api.portfolioTrace();
+    expect(JSON.stringify(revoked)).not.toContain("number-trek");
+    expect(JSON.stringify(revoked)).not.toContain("Focus is the thread");
+    expect(JSON.stringify(trace.aspirations)).not.toContain("number-trek");
+    expect(trace.projects.find((p) => p.project === "number-trek")).toMatchObject({ authorized: false, ownVision: null, aspirations: [] });
+    expect(trace.suppressed).toBe(1);
+    expect(revoked.suppressed).toBe(2);
+    // Arcadia's link survives; the opportunity the operator adopted is still theirs.
+    expect(revoked.observed.map((o) => o.project)).toEqual(["arcadia", "clinic", "clinic"]);
+    expect(revoked.suggested.find((x) => x.id === opportunity.id)?.status).toBe("adopted");
+    // A retry of the edit replays even though the suggestion it chose is no longer current.
+    const ledgerAfterRevoke = bytes(ledgerFile);
+    expect(rec(api, "edit-theme-1", { kind: "choice", suggestion: theme.id, choice: "edit", text: "Focus is the thread through my work." }).replayed).toBe(true);
+    expect(bytes(ledgerFile)).toBe(ledgerAfterRevoke);
+  });
+});
+
+describe("CLI: loop vision record and synthesis", () => {
+  async function cli(args: string[], terminal = false): Promise<{ out: string; err: string; code: number }> {
+    let out = "";
+    let err = "";
+    const write = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => ((out += String(chunk)), true));
+    const ewrite = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => ((err += String(chunk)), true));
+    const saved = [Object.getOwnPropertyDescriptor(process.stdin, "isTTY"), Object.getOwnPropertyDescriptor(process.stdout, "isTTY")] as const;
+    if (terminal) for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+    process.exitCode = 0;
+    try {
+      const program = new Command().exitOverride();
+      registerLoopCommands(program);
+      await program.parseAsync(["node", "arcadia", "loop", ...args]);
+      return { out, err, code: Number(process.exitCode ?? 0) };
+    } finally {
+      for (const [stream, d] of [[process.stdin, saved[0]], [process.stdout, saved[1]]] as const) {
+        if (d) Object.defineProperty(stream, "isTTY", d);
+        else delete (stream as { isTTY?: boolean }).isTTY;
+      }
+      write.mockRestore();
+      ewrite.mockRestore();
+      process.exitCode = 0;
+    }
+  }
+
+  it("lets an agent record a review but never an operator-only entry, and shows the synthesis", async () => {
+    const { stateDir, ledgerFile, bytes } = setUp();
+    const aspiration = JSON.stringify({ kind: "aspiration", aspiration: "protect-flow", text: "Protect deep focus" });
+    const noTerminal = await cli(["vision", "record", "--request-id", "cli-asp-1", "--entry", aspiration, "--state", stateDir]);
+    expect(noTerminal).toMatchObject({ code: 1 });
+    expect(noTerminal.err).toContain("operator's own terminal");
+    const asAgent = await cli(["vision", "record", "--agent", "claude", "--request-id", "cli-asp-1", "--entry", aspiration, "--state", stateDir]);
+    expect(asAgent.code).toBe(1);
+    expect(asAgent.err).toContain("Only the operator records aspiration");
+    // --agent names a coding agent only: "operator" or anything else can't forge an operator entry.
+    for (const forged of ["operator", "rowan"]) {
+      const attempt = await cli(["vision", "record", "--agent", forged, "--request-id", "cli-asp-1", "--entry", aspiration, "--state", stateDir]);
+      expect(attempt.code).toBe(1);
+      expect(attempt.err).toContain("--agent is claude, codex, opencode");
+    }
+    expect(bytes(ledgerFile)).toBeNull();
+
+    const review = await cli(["vision", "record", "--agent", "claude", "--name", "Rowan", "--request-id", "cli-review-1", "--entry", JSON.stringify({ kind: "review", intentions: ["F01"] }), "--state", stateDir, "--json"]);
+    expect(JSON.parse(review.out)).toMatchObject({ entry: "review", replayed: false, writes: { ledger: true, priorities: false } });
+    const declared = await cli(["vision", "record", "--request-id", "cli-asp-1", "--entry", aspiration, "--state", stateDir, "--json"], true);
+    expect(JSON.parse(declared.out)).toMatchObject({ entry: "aspiration" });
+
+    const shown = await cli(["vision", "synthesis", "--state", stateDir, "--json"]);
+    const { trace, synthesis } = JSON.parse(shown.out);
+    expect(trace.aspirations).toEqual([expect.objectContaining({ id: "protect-flow", noContribution: true })]);
+    expect(synthesis.suggested).toEqual([expect.objectContaining({ kind: "opportunity", status: "suggested", inferred: true })]);
+  });
+});

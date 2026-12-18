@@ -1,6 +1,6 @@
 # Vision Board: recovering the vision and declaring visions
 
-Commands for Plan "Arcadia Vision Board · Nothing is lost" (M0.1). Read before changing `src/ask/visionRecovery.ts` or `src/loop/visions.ts`.
+Commands for Plan "Arcadia Vision Board · Nothing is lost" (M0.1, M0.2). Read before changing `src/ask/visionRecovery.ts`, `src/loop/visions.ts` or `src/loop/visionTrace.ts`.
 
 ## Recover the vision and its 14 intentions: `arcadia agent-ask vision`
 
@@ -34,3 +34,43 @@ Every revision is kept with its author, source and base revision; a stale
 revise, a reused request id or a citation of a Project vision not marked
 shareable is refused and writes nothing. Nothing is seeded. Code:
 `src/loop/visions.ts`.
+
+## Trace intentions, aspirations and suggestions: `arcadia loop vision trace | synthesis | record` (M0.2)
+
+```bash
+arcadia loop vision trace [--json]      # each F01–F14: milestone, rationale, owner, Plan steps, next step or deferral, stages, wins, proof, problems
+arcadia loop vision synthesis [--json]  # aspirations ← linked Projects, stand-alone Projects, and suggested themes/tensions/opportunities/uncertainty
+arcadia loop vision record --agent claude --request-id rev-f01-1 --entry '{"kind":"review","intentions":["F01"]}'
+arcadia loop vision record --request-id asp-flow-1 --entry '{"kind":"aspiration","aspiration":"protect-flow","text":"…"}'   # operator's terminal
+```
+
+One deterministic view, derived on every read (nothing cached, no backlog):
+the recovered Asks (`agent-ask vision`, read-only), the Project's Plan steps,
+the declared visions and one append-only ledger, `<loop state>/visions/trace.json`.
+Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
+
+- **Plan steps.** A step *delivers* an intention when its title names the ID
+  (the M1–M5 steps do). IDs named only in its criteria are *references*, and a
+  range like "F01–F14" names none. Only delivering steps plan, build or own an
+  intention. The map M1 F01/F02/F05, M2 F07/F08/F12, M3 F06/F09/F13, M4
+  F03/F04/F14, M5 F10/F11 is `MILESTONE_MAP`; drift is a problem.
+- **Stages, separately:** captured (the Ask), planned (a delivering step),
+  built (that step done and merged), reachable (recorded evidence), verified
+  in use (an observation the operator confirmed; a PR or commit is refused as
+  proof of use) and recognized (the operator's own entry). A regression keeps
+  the dated wins and reopens the intention with its owner.
+- **Problems, each with an owner (Rowan for gaps):** missing-link,
+  milestone-mismatch, unknown-intention, stale-evidence (checked against an
+  older source revision; it counts for nothing), invalid-trigger,
+  deferral-due, regression-open.
+- **Who records what.** Agents (`--agent`): evidence, deferrals (wake: date,
+  after-step, after-intention), resume, reviews. The operator's terminal only:
+  confirm, recognized, disposition (merged/replaced/rejected/retired keep their
+  links), aspiration, link (needs a shareable vision; keeps `slug@revision`),
+  unlink, standalone, choice (adopt/edit/dismiss a suggestion). A request id
+  replays; reused with other content it is refused.
+- **Suggestions** are derived text with citations, kept apart from the
+  operator's declarations and the observed links. A choice changes no vision,
+  goal, permission, Plan or priority. A Project whose consent or sharing is
+  withdrawn drops out of every view; its links and choices are counted as
+  suppressed, never quoted.
