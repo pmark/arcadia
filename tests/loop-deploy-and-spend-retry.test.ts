@@ -144,7 +144,7 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
     { slug: "arcadia", self: "1", flow: "1", pull: "0", ships: false },
     { slug: "ppn", self: "1", flow: "1", pull: undefined, ships: false }
   ])("the loop's own app ships itself with no deploy step ($slug, self-restart=$self, flow=$flow, pull=$pull)", async ({ slug, self, flow, pull, ships }) => {
-    const { api, state, launcher, tick } = loop(slug, { ARCADIA_APP_SELF_RESTART: self, ARCADIA_PR_FLOW: flow, ARCADIA_PR_FLOW_PULL: pull });
+    const { api, state, launcher, tick } = loop(slug, { ARCADIA_APP_SELF_RESTART: self, ARCADIA_PR_FLOW: flow, ARCADIA_PR_FLOW_PULL: pull, ARCADIA_OPERATOR_APP: "1" });
     await tick();
     launcher.outcome = { kind: "done", summary: `Added the view. ${appNote}`, links: ["https://github.com/pmark/arcadia/pull/9"] };
     await tick();
@@ -166,16 +166,16 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
 });
 
 describe("operator app notes the app's own update covers", () => {
+  const running = { ARCADIA_OPERATOR_APP: "1", ARCADIA_APP_SELF_RESTART: "1" };
   it.each([
     "pnpm --filter ./apps/web build on the host, then restart arcadia loop serve",
     "rebuild the host's Operator app from main, either with the app's Update button or pnpm --filter arcadia-web build and a restart of the host's loop serve",
     "use the operator app's Update button (pull, build, restart under the supervisor) on the host after merge",
     "POST /api/v1/app/update on the supervised Arcadia host",
-    "rebuild the operator web app on the Arcadia host from main (pnpm --dir apps/web build) and restart the host's web app",
     "pnpm --filter arcadia-web build, then ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve on the connected Mac",
     "restart the updated operator app on its host with ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve",
     "rebuild the operator app (the app's Update arrow with ARCADIA_APP_SELF_RESTART=1, or pnpm --filter arcadia-web build)"
-  ])("covered: %s", (ship) => expect(appOnlyShip(ship)).toBe(true));
+  ])("covered: %s", (ship) => expect(appOnlyShip(ship, running)).toBe(true));
 
   it.each([
     "restart the Operator app service on this build (restart-arcadia-services) for Rowan, and run pnpm arcadia go-broker install on the host",
@@ -197,9 +197,20 @@ describe("operator app notes the app's own update covers", () => {
     "rebuild the operator app after you rotate the token",
     "update the operator app on the pilot Mac",
     "restart loop serve on every connected Mac",
+    // The root build (dist, worker hooks, the bot) is not the app's own build.
+    "pnpm build, then restart the operator app",
+    "npm run build and restart the web app",
+    "pnpm install && pnpm build && run arcadia loop serve",
+    // A flag the app doesn't already run with won't turn on by a same-environment restart.
+    "restart the operator app with ARCADIA_TASK_SESSIONS=1",
+    "ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve",
+    "restart the operator app supervisor",
+    "rebuild and restart the web app",
+    "rebuild the operator web app on the Arcadia host from main (pnpm --dir apps/web build) and restart the host's web app",
+    `restart the operator app ${"then rebuild it ".repeat(40)}`,
     // Unusual wording is kept as a step rather than guessed.
     "run pnpm --filter arcadia-web build, then restart the configured ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve process with its existing host flags"
-  ])("not covered: %s", (ship) => expect(appOnlyShip(ship)).toBe(false));
+  ])("not covered: %s", (ship) => expect(appOnlyShip(ship, running)).toBe(false));
 });
 
 describe("one waiting deploy per project, not one per task", () => {

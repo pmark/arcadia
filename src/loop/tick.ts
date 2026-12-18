@@ -617,7 +617,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
     const noted = deployNote(outcome.summary);
     // The loop's own operator app pulls merged main and restarts itself: no step to launch, nothing to Allow.
-    const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted);
+    const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted, env);
     const ship = selfShips ? null : noted;
     let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : "";
     if (ship) {

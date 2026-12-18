@@ -93,7 +93,7 @@ export function sharedRelease(store: LoopStore, project: LoopProject, task: Loop
     return "unknown";
   };
   // A note that only rebuilds or restarts the operator app, in any wording, is the app's own update.
-  const shipTargets = (ship: string) => appOnlyShip(ship) ? ["app"] : ship.split(/\s*(?:&&|;|,? then | and )\s*/i).map((part) => target(part.trim()));
+  const shipTargets = (ship: string) => appOnlyShip(ship, env) ? ["app"] : ship.split(/\s*(?:&&|;|,? then | and )\s*/i).map((part) => target(part.trim()));
   const byChange = changes.map((change) => ({ change, targets: shipTargets(change.ship) }));
   const targets = new Set(byChange.flatMap((entry) => entry.targets));
   if (targets.has("unknown")) {

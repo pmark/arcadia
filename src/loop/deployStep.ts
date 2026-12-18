@@ -34,15 +34,14 @@ export function deployCardLine(ship: string, merged: boolean): string {
 }
 
 // The operator app's own words: its build, its server, its Update control.
-const APP_TERMS = /operator (?:web )?app|arcadia-web|(?:\.\/)?apps\/web|loop serve|\bupdate (?:button|press|arrow)|\/api\/v1\/app\/update|web app/gi;
+const APP_TERMS = /operator (?:web )?app|arcadia-web|(?:\.\/)?apps\/web|loop serve|\bupdate (?:button|press|arrow)|\/api\/v1\/app\/update/gi;
 // Anything else on the host, another machine, or anywhere else: never covered by the app's own update.
 const OTHER_TARGETS = /go-broker|services\.sh|restart-arcadia-services|recover-arcadia|promote-beta|walk-install|install\.sh|arcadia-app|migrat|publish|deploy|wrangler|vercel|cloudflare|pages|docker|fastlane|beta|pilot|litellm|discord|dashboard|intelligence|every|other|each|remote|production|staging|\$\(/i;
 const COMMAND_WORD = /(?<![\w./-])(?:pnpm|npm|npx|yarn|node|bash|sh|zsh|make|curl|git|gh|cargo|launchctl|kill|pkill|sudo|cp|mv|rm|echo|export|source)\s/g;
-const APP_COMMAND = /^(?:pnpm (?:install(?: --frozen-lockfile)?|build|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)|npm run build)\b/;
-// Flags the running app already has. A note that sets any other variable needs more than the app's own update, which restarts with the same environment.
-const RUNNING_FLAGS = new Set(["ARCADIA_OPERATOR_APP", "ARCADIA_APP_SELF_RESTART", "ARCADIA_BOARD_LAUNCH", "ARCADIA_TASK_SESSIONS"]);
+// The self-restart runs `pnpm install --frozen-lockfile` and the arcadia-web build only, never the root `pnpm build` (dist, worker hooks, the bot).
+const APP_COMMAND = /^pnpm (?:install(?: --frozen-lockfile)?|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)(?![\w-])/;
 // Where it runs: this checkout on this host. Read as filler once matched.
-const PLACE = /\b(?:on|in|from|at) (?:the |its |this )?(?:(?:loop|arcadia|shared|supervised) )*(?:host|(?:connected |operator )?mac|(?:updated |merged )?(?:arcadia )?(?:main )?checkout)\b|\bthe host['’]s\b/gi;
+const PLACE = /\bunder (?:the |its )?supervisor\b|\b(?:on|in|from|at) (?:the |its |this )?(?:(?:loop|arcadia|shared|supervised) )*(?:host|(?:connected |operator )?mac|(?:updated |merged )?(?:arcadia )?(?:main )?checkout)\b|\bthe host['’]s\b/gi;
 
 /**
  * Whether a deploy note asks only for the operator app to run merged main:
@@ -53,22 +52,24 @@ const PLACE = /\b(?:on|in|from|at) (?:the |its |this )?(?:(?:loop|arcadia|shared
  * target or machine, another command, a variable, a file, or any word outside
  * the app's terms and deploy filler keeps the step.
  */
-export function appOnlyShip(ship: string): boolean {
-  if (!new RegExp(APP_TERMS.source, "i").test(ship) || OTHER_TARGETS.test(ship)) return false;
+export function appOnlyShip(ship: string, env: NodeJS.ProcessEnv): boolean {
+  // A note cut at its limit may hide its last step.
+  if (ship.length >= 500 || !new RegExp(APP_TERMS.source, "i").test(ship) || OTHER_TARGETS.test(ship)) return false;
   for (const match of ship.matchAll(COMMAND_WORD)) {
     if (!APP_COMMAND.test(ship.slice(match.index))) return false;
   }
   for (const assignment of ship.matchAll(/([\w.-]+)=([^\s,;)]*)/g)) {
-    if (!RUNNING_FLAGS.has(assignment[1]) || assignment[2] !== "1") return false;
+    // The app restarts with the same environment: only a flag it already runs with is no change.
+    if (!/^ARCADIA_\w+$/.test(assignment[1]) || assignment[2] !== "1" || env[assignment[1]] !== "1") return false;
   }
-  const rest = ship.replace(/(?:pnpm (?:install(?: --frozen-lockfile)?|build|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)|npm run build|\barcadia loop serve)\b/g, " ")
+  const rest = ship.replace(/(?:pnpm (?:install(?: --frozen-lockfile)?|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)|\barcadia loop serve)(?![\w-])/g, " ")
     .replace(/\bPOST (?=\/api\/v1\/app\/update)/g, " ").replace(APP_TERMS, " ").replace(PLACE, " ").replace(/\b[A-Z_]+=1\b/g, " ").replace(/['’]s\b/g, " ");
   return (rest.toLowerCase().match(/[a-z0-9_.'’/-]+/g) ?? []).every((word) => GENERIC_WORDS.has(word.replace(/['’]s$/, "").replace(/[.]$/, "")));
 }
 
 const GENERIC_WORDS = new Set(("a an the it its this that to from of with under after once when by via e.g eg either or and then " +
   "run rebuild build restart start pull update updated install press use merge merged main latest new " +
-  "supervisor supervised app pnpm npm --frozen-lockfile").split(" "));
+  "app pnpm --frozen-lockfile").split(" "));
 
 /** The app pulls merged main and restarts on its own only under the supervisor with the PR flow's pull on (apps/web/server/serve.ts). */
 export function selfUpdatingApp(env: NodeJS.ProcessEnv): boolean {
