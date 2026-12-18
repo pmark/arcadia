@@ -54,8 +54,8 @@ describe("Vision evidence", () => {
             return {
               declaration: { kind: "declared-vision", scope: { kind: "portfolio" }, declared: false, revision: 0, current: null, revisions: [], authority: { approves: false, starts: false, changesPriorities: false } },
               evidence, milestones: [],
-              portfolio: { kind: "portfolio-trace", aspirations: [], projects: [], suppressed: 0 },
-              synthesis: { kind: "portfolio-synthesis", declared: { portfolioVision: null, aspirations: [] }, observed: [], suggested: [], heldChoices: [], suppressed: 0, authority: { changesGoals: false, changesPermissions: false, changesPriorities: false } }
+              portfolio: { kind: "portfolio-trace", aspirations: [], projects: [] },
+              synthesis: { kind: "portfolio-synthesis", declared: { portfolioVision: null, aspirations: [] }, observed: [], suggested: [], heldChoices: [], authority: { changesGoals: false, changesPermissions: false, changesPriorities: false } }
             };
           }
         }}><Page /></SourceProvider>));

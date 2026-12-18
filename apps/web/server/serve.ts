@@ -259,7 +259,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
       visionTrace: opts.api.visionTrace.bind(opts.api), recordVision: opts.api.recordVision.bind(opts.api),
-      listProjects: opts.api.listProjects.bind(opts.api), getProject: opts.api.getProject.bind(opts.api)
+      getProject: opts.api.getProject.bind(opts.api)
     }, recoverOperatorVision));
   }
   const conversationLog = new ConversationStore(conversationsDir);
