@@ -101,6 +101,33 @@ settlement still refuses a running Session or Run and an Active production
 scope covering the current Plan. `tests/plan-activation-runner.test.ts` covers
 it.
 
+### First activation
+
+Publish a standalone activation card in Arcadia’s operator library using
+the same launcher. The dashboard and runner must both support this contract.
+Use the Project’s registered clean primary checkout, its origin, branch and
+exact reviewed commit. Pin the existing draft and its first eligible Action,
+the full dependency-ordered queue segment, model, effort and Mission Log path
+(`MISSION_LOG.md` if absent). Use these first-only fields.
+
+- Set `envelope.previousPlan` to `null`, both predecessor images to `{}`,
+  both Project pointers and the draft’s current Action before activation to
+  `null`. The first Action must lead the segment.
+- Put the original strict Ask text including line endings in `ask.inline`.
+  Pin its UTF-8 SHA-256, request id in `ask.proposal`, and the reserved
+  `.arcadia/asks/agent-ask-<request-id>.yaml` path. No source or archive
+  file may exist there. An existing inline preview must match exactly.
+- Add `mode: local-review` to `publication`. Keep the origin and branch pins.
+  A START card cannot include this variant. A CLI operator flag alone cannot
+  apply it.
+
+Approval updates the local Project, draft, Mission Log and Project queue
+segment. It authorizes no push, merge, grant or Session. Keep the
+`SETTLED_LOCAL` receipt and preserve its exact commit on a review branch for
+a Project PR. A retry at that commit verifies the settlement and returns
+`REPLAY_LOCAL`. If HEAD has moved or recovery is reported, preserve the
+original receipt and reconcile that commit before proceeding.
+
 Validate candidate descriptors before publishing their buttons:
 
 ```sh

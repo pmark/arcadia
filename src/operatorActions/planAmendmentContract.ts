@@ -98,12 +98,12 @@ export function validatePlanAmendmentInput(input: PlanAmendmentInput): void {
 export interface PlanActivationInput {
   schema: "arcadia-plan-activation-v1";
   checkout: { path: string; origin: string; branch: string; reviewedBase: string };
-  ask: { path: string; sha256: string; proposal: string };
+  ask: { path: string; inline?: string; sha256: string; proposal: string };
   settlement: { requestId: string; disposition: "accepted"; operator: true; activate: true; action: string; model: string; effort: string; placement: "top" };
   envelope: {
     project: string;
     plan: string;
-    previousPlan: string;
+    previousPlan: string | null;
     action: string;
     log: string;
     projectBefore: Record<string, unknown>;
@@ -115,7 +115,7 @@ export interface PlanActivationInput {
     actionUnchanged: Record<string, unknown>;
     queueSegment: string[];
   };
-  publication: { remote: "origin"; branch: string };
+  publication: { mode?: "local-review"; remote: "origin"; branch: string };
 }
 /** Pinned images treat `null` as an absent frontmatter field, as settlement writes it. */
 export function pinnedFieldsMatch(fields: Record<string, unknown>, pinned: Record<string, unknown>, label: string, reason = "TARGET_STATE_DRIFT"): void {
@@ -125,12 +125,13 @@ export function validatePlanActivationInput(input: PlanActivationInput): void {
   exactKeys(input, ["schema", "checkout", "ask", "settlement", "envelope", "publication"], "Runner input");
   equal(input.schema, "arcadia-plan-activation-v1", "INVALID_CONTRACT", "Runner version");
   exactKeys(input.checkout, ["path", "origin", "branch", "reviewedBase"], "Checkout");
-  exactKeys(input.ask, ["path", "sha256", "proposal"], "Ask");
+  const first = input.envelope.previousPlan === null;
+  exactKeys(input.ask, first ? ["path", "sha256", "proposal", "inline"] : ["path", "sha256", "proposal"], "Ask");
   exactKeys(input.settlement, ["requestId", "disposition", "operator", "activate", "action", "model", "effort", "placement"], "Settlement flags");
-  exactKeys(input.publication, ["remote", "branch"], "Publication");
+  exactKeys(input.publication, first ? ["mode", "remote", "branch"] : ["remote", "branch"], "Publication");
   const e = input.envelope;
   exactKeys(e, ["project", "plan", "previousPlan", "action", "log", "projectBefore", "projectAfter", "planBefore", "planAfter", "previousPlanBefore", "previousPlanAfter", "actionUnchanged", "queueSegment"], "Envelope");
-  for (const value of [input.ask.proposal, input.settlement.requestId, e.project, e.plan, e.previousPlan, e.action]) {
+  for (const value of [input.ask.proposal, input.settlement.requestId, e.project, e.plan, ...(first ? [] : [e.previousPlan]), e.action]) {
     if (typeof value !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) refuse("INVALID_CONTRACT", "Pinned identifiers must be lowercase slugs.");
   }
   if (e.plan === e.previousPlan) refuse("INVALID_CONTRACT", "Activation requires a different Plan from the active one.");
@@ -145,18 +146,28 @@ export function validatePlanActivationInput(input: PlanActivationInput): void {
   if (typeof e.log !== "string" || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.md$/.test(e.log)) refuse("INVALID_CONTRACT", "Log must be a repository-relative Markdown path.");
   exactKeys(e.projectBefore, ["slug", "active_plan", "current_action", "milestone"], "Project before-image");
   exactKeys(e.planBefore, ["slug", "project", "status", "current_action", "milestone"], "Plan before-image");
-  exactKeys(e.previousPlanBefore, ["slug", "project", "status", "current_action"], "Previous Plan before-image");
   exactKeys(e.actionUnchanged, ["id", "title", "status", "responsibility", "clarification"], "First Action");
   equal([e.projectBefore.slug, e.projectBefore.active_plan], [e.project, e.previousPlan], "INVALID_CONTRACT", "Project before-image");
   equal([e.planBefore.slug, e.planBefore.project, e.planBefore.status], [e.plan, e.project, "draft"], "INVALID_CONTRACT", "Plan before-image");
-  // Canonical settlement keeps a finished Plan `complete` and returns only an unfinished one to draft (Issue #2278).
-  const previousPlanFinished = e.previousPlanBefore.status === "complete";
-  equal([e.previousPlanBefore.slug, e.previousPlanBefore.project, e.previousPlanBefore.status, e.previousPlanBefore.current_action],
-    [e.previousPlan, e.project, previousPlanFinished ? "complete" : "active", e.projectBefore.current_action], "INVALID_CONTRACT", "Previous Plan before-image");
+  if (first) {
+    equal(input.publication.mode, "local-review", "INVALID_CONTRACT", "First activation publication");
+    if (typeof input.ask.inline !== "string" || !input.ask.inline.trim() || hash(input.ask.inline) !== input.ask.sha256) {
+      refuse("INVALID_CONTRACT", "First activation requires the exact inline Ask.");
+    }
+    equal([e.projectBefore.current_action, e.planBefore.current_action, e.previousPlanBefore, e.previousPlanAfter],
+      [null, null, {}, {}], "INVALID_CONTRACT", "Absent first activation pointers and predecessor");
+    equal(e.queueSegment?.[0], e.project + "/" + e.action, "INVALID_CONTRACT", "First queued Action");
+  } else {
+    exactKeys(e.previousPlanBefore, ["slug", "project", "status", "current_action"], "Previous Plan before-image");
+    // Canonical settlement keeps a finished Plan `complete` and returns only an unfinished one to draft (Issue #2278).
+    const previousPlanFinished = e.previousPlanBefore.status === "complete";
+    equal([e.previousPlanBefore.slug, e.previousPlanBefore.project, e.previousPlanBefore.status, e.previousPlanBefore.current_action],
+      [e.previousPlan, e.project, previousPlanFinished ? "complete" : "active", e.projectBefore.current_action], "INVALID_CONTRACT", "Previous Plan before-image");
+    equal(e.previousPlanAfter, { status: previousPlanFinished ? "complete" : "draft", current_action: null }, "INVALID_CONTRACT", "Previous Plan after-image");
+  }
   if (typeof e.planBefore.milestone !== "string" || !e.planBefore.milestone.trim()) refuse("INVALID_CONTRACT", "The activated Plan must carry its Milestone.");
   equal(e.projectAfter, { active_plan: e.plan, current_action: e.action, milestone: e.planBefore.milestone }, "INVALID_CONTRACT", "Project after-image");
   equal(e.planAfter, { status: "active", current_action: e.action, recommended_model: s.model, recommended_reasoning_effort: s.effort }, "INVALID_CONTRACT", "Plan after-image");
-  equal(e.previousPlanAfter, { status: previousPlanFinished ? "complete" : "draft", current_action: null }, "INVALID_CONTRACT", "Previous Plan after-image");
   equal(e.actionUnchanged.id, e.action, "INVALID_CONTRACT", "First Action id");
   if (e.actionUnchanged.status === "done" || !["agent", "autonomous"].includes(String(e.actionUnchanged.responsibility)) || e.actionUnchanged.clarification !== "clarified") {
     refuse("INVALID_CONTRACT", "The first Action must be unfinished, clarified and agent or autonomous-owned.");

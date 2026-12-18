@@ -23,6 +23,11 @@ export function withinPlanAmendmentRunner<T>(descriptorPath: string, run: () => 
   try { return run(); } finally { activeRunnerDescriptor = previous; }
 }
 
+/** First activation is never authorized by an operator flag alone. */
+export function inPlanActivationRunner(): boolean {
+  return activeRunnerDescriptor !== null && activeRunnerDescriptor === process.env.ARCADIA_OPERATOR_SCRIPT_DESCRIPTOR;
+}
+
 let activeSettlementDescriptor: string | null = null;
 /** The same in-process scope for the shared pinned Agent Ask settlement runner. */
 export function withinPinnedAskSettlementRunner<T>(descriptorPath: string, run: () => T): T {

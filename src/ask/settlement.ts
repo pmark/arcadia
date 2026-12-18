@@ -1,7 +1,7 @@
 import { validateAcceptanceCriteria } from "../docs/acceptanceCriteria.js";
 import { assertDirectionReceiverEvidence } from "../nativeMail/store.js";
 import type { DirectionCorrelation } from "./directions.js";
-import { assertOperatorSettlementContract } from "../operatorActions/operatorExecution.js";
+import { assertOperatorSettlementContract, inPlanActivationRunner } from "../operatorActions/operatorExecution.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -452,7 +452,101 @@ export function settleAgentAsk(db: Database.Database, input: {
     };
     const firstDraft = proposal.normalized.intent === "plan" && !proposal.normalized.targetRef &&
       !projectDoc?.activePlan && !projectDoc?.currentAction && !input.activate;
-    if (projectDoc && !plan && firstDraft) {
+    if (projectDoc && input.activate && proposal.normalized.targetRef) {
+      const projectPath = path.join(repoRoot, projectDoc.relativePath);
+      const targetSlug = resolveManagedTargetRef(proposal.normalized.targetRef, "plan", project.slug);
+      const targets = discovered.docs.filter((doc): doc is PlanDoc => doc.type === "plan" && doc.project === project.slug && doc.slug === targetSlug);
+      if (targets.length !== 1) throw validationError("Activation requires one existing draft Plan.");
+      const target = targets[0];
+      if (!plan && (projectDoc.activePlan || projectDoc.currentAction || target.currentAction ||
+          discovered.docs.some(doc => doc.type === "plan" && doc.project === project.slug && doc.status === "active"))) {
+        throw validationError("First activation requires absent Project pointers and no active Plan.");
+      }
+      if (!plan && input.apply && (!input.operator || !inPlanActivationRunner())) throw validationError("First activation requires operator approval.");
+      const targetPath = path.join(repoRoot, target.relativePath);
+      const before = readFileSync(targetPath, "utf8");
+      if (proposal.normalized.actions.length || proposal.normalized.planMetadata || input.responsibility) throw validationError("Activate an existing Plan separately from Action amendments.");
+      if (target.slug === plan?.slug || target.status !== "draft") throw validationError("Activation requires a different draft Plan.");
+      // Scope-drift guard (A6): the previous Plan is the Active production scope's Plan, so
+      // re-pointing the Project would strand the run. Refuse before any file is written.
+      const covering = plan && activeScopeCoveringPlan(db, project.slug, plan.slug);
+      if (plan && covering) {
+        throw validationError(
+          `Plan ${plan.slug} is inside the Active production scope; activating ${target.slug} would strand it. Nothing was changed.`,
+          { activePlan: covering.planKey, requestedPlan: `${project.slug}/${target.slug}`, remedy: SCOPE_DRIFT_REMEDY }
+        );
+      }
+      if (!input.action || !input.model || !input.placement) throw validationError("Activation requires --action, --model and an explicit queue placement.");
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(input.model)) throw validationError("Activation model must be a CLI model identifier.");
+      if (input.effort && !["low", "medium", "high", "xhigh", "max", "ultra"].includes(input.effort)) throw validationError("Activation effort is unsupported.");
+      const activeRun = db.prepare(`SELECT er.id FROM execution_runs er JOIN work_items wi ON wi.id = er.work_item_id
+        WHERE wi.project_id = ? AND er.status IN ('pending_execution', 'running') LIMIT 1`).get(project.id);
+      // A Session that has ended and already holds a durable exit receipt is reconciled:
+      // it can no longer run, so it must not pin activation (reconcile never changes its status).
+      const isDeadReceipted = (sessionId: string): boolean => {
+        const row = db.prepare("SELECT ended_at FROM agent_sessions WHERE id = ?").get(sessionId) as { ended_at: string | null } | undefined;
+        return !!row?.ended_at && !!getSessionExitReceipt(db, sessionId);
+      };
+      const blockingSessionEntry = (entry: { projectId: string | null; id: string }): boolean =>
+        entry.projectId === project.id && !(entry.id.startsWith("session:") && isDeadReceipted(entry.id.slice("session:".length)));
+      const activeSession = (db.prepare(`SELECT id FROM agent_sessions
+        WHERE project_id = ? AND status IN ('prepared', 'running', 'needs_input')`).all(project.id) as Array<{ id: string }>)
+        .some((row) => !isDeadReceipted(row.id));
+      if (activeRun || activeSession || queue.running.some(blockingSessionEntry) ||
+          queue.attention.some((entry) => entry.attentionKind === "session" && blockingSessionEntry(entry))) {
+        throw validationError("Reconcile the Project's existing Session or Run before activating another Plan.");
+      }
+      const selected = target.actions.find((action) => action.id === input.action);
+      const matches = discovered.docs.filter((doc): doc is PlanDoc => doc.type === "plan" && doc.project === project.slug)
+        .flatMap((doc) => doc.actions.filter((action) => action.id === input.action));
+      const readiness = resolveActionReadiness(repoRoot, project.slug, input.action);
+      if (!selected || matches.length !== 1 || selected.status === "done" ||
+          !["agent", "autonomous"].includes(selected.responsibility) || selected.clarification !== "clarified" ||
+          readiness.blockers.length || readiness.operatorQuestion) {
+        throw validationError("Activation requires one unambiguous, eligible first Action.", { action: input.action, blockers: readiness.blockers });
+      }
+      const projectBefore = readFileSync(projectPath, "utf8");
+      const updated = today();
+      const previousPlanFinished = plan?.status === "complete";
+      fileMutations.push(
+        { path: projectPath, before: projectBefore, after: setTopLevelFields(projectBefore, {
+          active_plan: target.slug, current_action: selected.id, milestone: target.milestone ?? proposal.normalized.desiredResult, updated
+        }) },
+        { path: targetPath, before, after: setTopLevelFields(before, {
+          status: "active", current_action: selected.id, recommended_model: input.model,
+          recommended_reasoning_effort: input.effort ?? null, updated
+        }) }
+      );
+      if (plan) {
+        const previousPath = path.join(repoRoot, plan.relativePath);
+        const previousBefore = readFileSync(previousPath, "utf8");
+        fileMutations.push({ path: previousPath, before: previousBefore, after: setTopLevelFields(previousBefore, {
+          status: previousPlanFinished ? "complete" : "draft", current_action: null, updated
+        }) });
+      }
+      queueActionKeys = dependencyOrderedActionIds(target.actions.filter((action) => action.status !== "done")
+        .map((action) => ({ id: action.id, dependencies: action.dependsOn })))
+        .map((id) => `${project.slug}/${id}`);
+      queueActionKey = `${project.slug}/${selected.id}`;
+      // Only active-plan Actions belong to the order; preserve every other Project's order.
+      queueAfter = insertQueueKeys(queueAfter.filter((key) => !key.startsWith(`${project.slug}/`)), queueActionKeys, input.placement, input.anchor);
+      arrangeQueue = true;
+      actionIdsToValidate.push(selected.id);
+      effects.push(`Activated Plan ${target.slug}; selected ${queueActionKey} with ${input.model}${input.effort ? ` / ${input.effort}` : ""}.`);
+      if (plan) effects.push(previousPlanFinished
+        ? `Kept finished Plan ${plan.slug} at status complete without changing any Action completion state.`
+        : `Returned Plan ${plan.slug} to draft without changing any Action completion state.`);
+      effects.push("Replaced this Project's queue segment; preserved every other Project's relative order. Started no process.");
+      const log = discovered.docs.find((doc): doc is LogDoc => doc.type === "log" && doc.project === project.slug);
+      const logPath = path.join(repoRoot, log?.relativePath ?? "MISSION_LOG.md");
+      const logBefore = existsSync(logPath) ? readFileSync(logPath, "utf8") : null;
+      const appendActivation = (current: string | null): string => appendLog(current, project.slug, {
+        ...proposal.normalized,
+        desiredResult: `Activated ${target.slug} at ${selected.id}.`,
+        rationale: !plan ? "Operator-settled first Plan activation. " + (proposal.normalized.rationale ?? "") : `Operator-settled Plan transition. Previous Plan ${plan.slug} ${previousPlanFinished ? "keeps status complete" : "remains draft"} with completion state preserved. ${proposal.normalized.rationale ?? ""}`
+      });
+      fileMutations.push({ path: logPath, before: logBefore, after: appendActivation(logBefore), reappend: appendActivation });
+    } else if (projectDoc && !plan && firstDraft) {
       createDraftPlan();
     } else {
     if (!projectDoc || !plan) throw validationError("Agent Ask Project has no resolvable active managed Plan.");
@@ -666,88 +760,6 @@ export function settleAgentAsk(db: Database.Database, input: {
             break;
           }
           const proposedActions = proposal.normalized.actions;
-          if (input.activate) {
-            if (proposedActions.length || input.responsibility) throw validationError("Activate an existing Plan separately from Action amendments.");
-            if (target.slug === plan.slug || target.status !== "draft") throw validationError("Activation requires a different draft Plan.");
-            // Scope-drift guard (A6): the previous Plan is the Active production scope's Plan, so
-            // re-pointing the Project would strand the run. Refuse before any file is written.
-            const covering = activeScopeCoveringPlan(db, project.slug, plan.slug);
-            if (covering) {
-              throw validationError(
-                `Plan ${plan.slug} is inside the Active production scope; activating ${target.slug} would strand it. Nothing was changed.`,
-                { activePlan: covering.planKey, requestedPlan: `${project.slug}/${target.slug}`, remedy: SCOPE_DRIFT_REMEDY }
-              );
-            }
-            if (!input.action || !input.model || !input.placement) throw validationError("Activation requires --action, --model and an explicit queue placement.");
-            if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(input.model)) throw validationError("Activation model must be a CLI model identifier.");
-            if (input.effort && !["low", "medium", "high", "xhigh", "max", "ultra"].includes(input.effort)) throw validationError("Activation effort is unsupported.");
-            const activeRun = db.prepare(`SELECT er.id FROM execution_runs er JOIN work_items wi ON wi.id = er.work_item_id
-              WHERE wi.project_id = ? AND er.status IN ('pending_execution', 'running') LIMIT 1`).get(project.id);
-            // A Session that has ended and already holds a durable exit receipt is reconciled:
-            // it can no longer run, so it must not pin activation (reconcile never changes its status).
-            const isDeadReceipted = (sessionId: string): boolean => {
-              const row = db.prepare("SELECT ended_at FROM agent_sessions WHERE id = ?").get(sessionId) as { ended_at: string | null } | undefined;
-              return !!row?.ended_at && !!getSessionExitReceipt(db, sessionId);
-            };
-            const blockingSessionEntry = (entry: { projectId: string | null; id: string }): boolean =>
-              entry.projectId === project.id && !(entry.id.startsWith("session:") && isDeadReceipted(entry.id.slice("session:".length)));
-            const activeSession = (db.prepare(`SELECT id FROM agent_sessions
-              WHERE project_id = ? AND status IN ('prepared', 'running', 'needs_input')`).all(project.id) as Array<{ id: string }>)
-              .some((row) => !isDeadReceipted(row.id));
-            if (activeRun || activeSession || queue.running.some(blockingSessionEntry) ||
-                queue.attention.some((entry) => entry.attentionKind === "session" && blockingSessionEntry(entry))) {
-              throw validationError("Reconcile the Project's existing Session or Run before activating another Plan.");
-            }
-            const selected = target.actions.find((action) => action.id === input.action);
-            const matches = discovered.docs.filter((doc): doc is PlanDoc => doc.type === "plan" && doc.project === project.slug)
-              .flatMap((doc) => doc.actions.filter((action) => action.id === input.action));
-            const readiness = resolveActionReadiness(repoRoot, project.slug, input.action);
-            if (!selected || matches.length !== 1 || selected.status === "done" ||
-                !["agent", "autonomous"].includes(selected.responsibility) || selected.clarification !== "clarified" ||
-                readiness.blockers.length || readiness.operatorQuestion) {
-              throw validationError("Activation requires one unambiguous, eligible first Action.", { action: input.action, blockers: readiness.blockers });
-            }
-            const projectBefore = readFileSync(projectPath, "utf8");
-            const previousBefore = readFileSync(activePlanPath, "utf8");
-            const updated = today();
-            const previousPlanFinished = plan.status === "complete";
-            fileMutations.push(
-              { path: projectPath, before: projectBefore, after: setTopLevelFields(projectBefore, {
-                active_plan: target.slug, current_action: selected.id, milestone: target.milestone ?? proposal.normalized.desiredResult, updated
-              }) },
-              // A finished Plan keeps `status: complete` (Issue #2278); only an unfinished one returns to draft.
-              { path: activePlanPath, before: previousBefore, after: setTopLevelFields(previousBefore, {
-                status: previousPlanFinished ? "complete" : "draft", current_action: null, updated
-              }) },
-              { path: targetPath, before, after: setTopLevelFields(before, {
-                status: "active", current_action: selected.id, recommended_model: input.model,
-                recommended_reasoning_effort: input.effort ?? null, updated
-              }) }
-            );
-            queueActionKeys = dependencyOrderedActionIds(target.actions.filter((action) => action.status !== "done")
-              .map((action) => ({ id: action.id, dependencies: action.dependsOn })))
-              .map((id) => `${project.slug}/${id}`);
-            queueActionKey = `${project.slug}/${selected.id}`;
-            // Only active-plan Actions belong to the order; preserve every other Project's order.
-            queueAfter = insertQueueKeys(queueAfter.filter((key) => !key.startsWith(`${project.slug}/`)), queueActionKeys, input.placement, input.anchor);
-            arrangeQueue = true;
-            actionIdsToValidate.push(selected.id);
-            effects.push(`Activated Plan ${target.slug}; selected ${queueActionKey} with ${input.model}${input.effort ? ` / ${input.effort}` : ""}.`);
-            effects.push(previousPlanFinished
-              ? `Kept finished Plan ${plan.slug} at status complete without changing any Action completion state.`
-              : `Returned Plan ${plan.slug} to draft without changing any Action completion state.`);
-            effects.push("Replaced this Project's queue segment; preserved every other Project's relative order. Started no process.");
-            const log = discovered.docs.find((doc): doc is LogDoc => doc.type === "log" && doc.project === project.slug);
-            const logPath = path.join(repoRoot, log?.relativePath ?? "MISSION_LOG.md");
-            const logBefore = existsSync(logPath) ? readFileSync(logPath, "utf8") : null;
-            const appendActivation = (current: string | null): string => appendLog(current, project.slug, {
-              ...proposal.normalized,
-              desiredResult: `Activated ${target.slug} at ${selected.id}.`,
-              rationale: `Operator-settled Plan transition. Previous Plan ${plan.slug} ${previousPlanFinished ? "keeps status complete" : "remains draft"} with completion state preserved. ${proposal.normalized.rationale ?? ""}`
-            });
-            fileMutations.push({ path: logPath, before: logBefore, after: appendActivation(logBefore), reappend: appendActivation });
-            break;
-          }
           if (proposedActions.length === 0) {
             if (input.placement) {
               if (input.responsibility) throw validationError("Plan reprioritization preserves existing Action Responsibilities.");

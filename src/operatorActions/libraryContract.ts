@@ -148,6 +148,7 @@ function validateStartRun(d: OperatorScriptDescriptor, id: string, script: strin
     try { validatePlanActivationInput(d.planActivation); }
     catch (error) { return fail("INVALID_START_RUN", error instanceof Error ? error.message : String(error)); }
     const e = d.planActivation.envelope;
+    if (e.previousPlan === null) fail("INVALID_START_RUN", "First activation requires a standalone activation card.");
     if (e.project !== pins.project || e.plan !== pins.plan || e.action !== pins.actions[0]) {
       fail("INVALID_START_RUN", "The embedded planActivation must activate startRun.plan in startRun.project at the first pinned Action.");
     }

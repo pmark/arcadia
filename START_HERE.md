@@ -1526,6 +1526,12 @@ dependency-safe queue segment in the same settlement. Adding an Action to the
 active Plan requires both its approved Responsibility and a placement. A draft
 Plan can be amended but cannot be queued before activation.
 
+For a Project with no active Plan, review the standalone first activation
+card in Runs. Check the Project, existing draft, first Action, model, effort
+and queue order before approving. The card activates locally and records an
+exact commit for a Project pull request. It starts no work. Keep the receipt
+and [follow the publication handoff](docs/operator-plan-amendments.md#first-activation).
+
 A metadata-only named-Plan amendment may instead carry the strict paired
 `plan_metadata` fields `token_impact` and `token_budget`. Preview shows the
 exact before/after metadata and settlement remains subject to the same

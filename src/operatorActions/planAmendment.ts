@@ -97,8 +97,8 @@ function validateActivationDocuments(input: PlanActivationInput, documents: Docu
   const managed: [string, Record<string, unknown>, Record<string, unknown>, string][] = [
     ["PROJECT.md", e.projectBefore, e.projectAfter, "Project"],
     [`docs/plans/${e.plan}.md`, e.planBefore, e.planAfter, "Plan"],
-    [`docs/plans/${e.previousPlan}.md`, e.previousPlanBefore, e.previousPlanAfter, "Previous Plan"]
   ];
+  if (e.previousPlan !== null) managed.push(["docs/plans/" + e.previousPlan + ".md", e.previousPlanBefore, e.previousPlanAfter, "Previous Plan"]);
   for (const [file, pinnedBefore, pinnedAfter, label] of managed) {
     const changes = documents.filter((change) => change.path === file);
     if (changes.length !== 1 || !changes[0].before || !changes[0].after) refuse("UNEXPECTED_EFFECTS", `Preview must change ${label} ${file} exactly once.`);
@@ -146,7 +146,7 @@ function activationSettled(repo: string, input: PlanActivationInput): void {
   const read = (file: string) => documentState(readFileSync(path.join(repo, file), "utf8")).fields;
   pinnedFieldsMatch(read("PROJECT.md"), { slug: e.project, ...e.projectAfter }, "Settled Project");
   pinnedFieldsMatch(read(`docs/plans/${e.plan}.md`), { slug: e.plan, ...e.planAfter }, "Settled Plan");
-  pinnedFieldsMatch(read(`docs/plans/${e.previousPlan}.md`), { slug: e.previousPlan, ...e.previousPlanAfter }, "Settled previous Plan");
+  if (e.previousPlan !== null) pinnedFieldsMatch(read(`docs/plans/${e.previousPlan}.md`), { slug: e.previousPlan, ...e.previousPlanAfter }, "Settled previous Plan");
 }
 
 /** All settlement decisions live here. Generated scripts only identify their descriptor. */
@@ -178,7 +178,12 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
     if (activation) validatePlanActivationInput(activation); else validatePlanAmendmentInput(amendment!);
     save();
     repo = realpathSync(input.checkout.path);
-    equal(repo, realpathSync(path.resolve(library, "../../..")), "WRONG_CHECKOUT", "Library checkout");
+    const first = activation?.envelope.previousPlan === null;
+    if (first && ("startRun" in descriptor || process.env.ARCADIA_OPERATOR_SCRIPT_ID !== id ||
+        process.env.ARCADIA_OPERATOR_SCRIPT_DESCRIPTOR !== path.resolve(descriptorPath))) {
+      refuse("INVALID_CONTRACT", "First activation requires its standalone operator action.");
+    }
+    if (!first) equal(repo, realpathSync(path.resolve(library, "../../..")), "WRONG_CHECKOUT", "Library checkout");
     equal(git(["rev-parse", "--show-toplevel"]), repo, "WRONG_CHECKOUT", "Git root");
     equal(realpathSync(path.resolve(repo, git(["rev-parse", "--git-common-dir"]))), path.join(repo, ".git"), "WRONG_CHECKOUT", "Primary checkout");
     equal(git(["remote", "get-url", "origin"]), input.checkout.origin, "WRONG_CHECKOUT", "Repository origin");
@@ -189,8 +194,9 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
     equal(input.ask.path, pinnedAskPath, "INVALID_CONTRACT", "Ask source path");
     const archived = path.join(repo, ".arcadia/asks/archive", path.basename(input.ask.path));
     const source = path.join(repo, input.ask.path);
-    if (!existsSync(source) && !existsSync(archived)) refuse("CHANGED_ASK", "Pinned Ask source and archive are missing.");
-    const ask = readFileSync(existsSync(source) ? source : archived, "utf8");
+    if (first && (existsSync(source) || existsSync(archived))) refuse("CHANGED_ASK", "Inline activation must not shadow an Ask file.");
+    if (!first && !existsSync(source) && !existsSync(archived)) refuse("CHANGED_ASK", "Pinned Ask source and archive are missing.");
+    const ask = activation?.ask.inline ?? readFileSync(existsSync(source) ? source : archived, "utf8");
     equal(hash(ask), input.ask.sha256, "CHANGED_ASK", "Ask bytes");
     const normalized = normalizeAgentAsk({ request: ask });
     equal([normalized.requestId, normalized.project, normalized.intent, normalized.targetRef],
@@ -203,12 +209,12 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
       // Before settlement every image must match its before-image; a replay finds the after-images instead.
       // Preview decides which, and both paths then validate the exact document effects.
       const e = activation.envelope;
-      const previousPlan = documentState(readFileSync(path.join(repo, `docs/plans/${e.previousPlan}.md`), "utf8"));
+      const previousPlan = e.previousPlan === null ? null : documentState(readFileSync(path.join(repo, `docs/plans/${e.previousPlan}.md`), "utf8"));
       let settled = false;
       try {
         pinnedFieldsMatch(project.fields, e.projectBefore, "Project");
         pinnedFieldsMatch(currentPlan.fields, e.planBefore, "Plan");
-        pinnedFieldsMatch(previousPlan.fields, e.previousPlanBefore, "Previous Plan");
+        if (previousPlan) pinnedFieldsMatch(previousPlan.fields, e.previousPlanBefore, "Previous Plan");
       } catch (error) {
         try { activationSettled(repo, activation); settled = true; } catch { throw error; }
       }
@@ -219,6 +225,7 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
       // A settled activation is a replay: its Plan's Actions have moved on (a done Action shrinks the live queue), so the
       // pinned segment is not compared with the live queue again.
       if (!settled) {
+        if (first) equal(git(["rev-parse", "HEAD"]), input.checkout.reviewedBase, "BASE_NOT_SYNCHRONIZED", "Reviewed first activation base");
         const expectedSegment = liveActivationSegment(repo, e.project, e.plan);
         if (JSON.stringify(e.queueSegment) !== JSON.stringify(expectedSegment)) {
           refuse("startRun" in descriptor ? "INVALID_START_RUN" : "INVALID_CONTRACT",
@@ -254,7 +261,7 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
         if (settled) equal((JSON.parse(settled.receipt_json) as AgentAskSettlementReceipt).settlementRequestId,
           input.settlement.requestId, "ANOTHER_PROPOSAL", "Existing settlement request");
       }
-      previewAgentAskRequest(db, { request: ask, sourcePath: source, repoRoot: repo });
+      previewAgentAskRequest(db, { request: ask, sourcePath: first ? null : source, repoRoot: repo });
     });
     const activationFlags = activation
       ? { activate: true, action: activation.settlement.action, model: activation.settlement.model, effort: activation.settlement.effort, top: true }
@@ -297,12 +304,17 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
         refuse("PUBLICATION_UNAVAILABLE", "Origin cannot be reached before settlement.", "Restore origin connectivity and retry; no governance was changed.");
       }
       if (git(["status", "--porcelain"])) refuse("DIRTY_CHECKOUT", "Checkout changed after preview.");
-      equal(hash(readFileSync(source)), input.ask.sha256, "CHANGED_ASK", "Ask bytes after preview");
+      if (!first) equal(hash(readFileSync(source)), input.ask.sha256, "CHANGED_ASK", "Ask bytes after preview");
       equal(hash(readFileSync(descriptorPath)), result.descriptorSha256, "CHANGED_ENVELOPE", "Reviewed descriptor after preview");
       const beforeGovernanceWrite = (db: Database.Database) => {
         // The same interlock used by every canonical settlement holds this fence.
         if (git(["status", "--porcelain"])) refuse("DIRTY_CHECKOUT", "Checkout changed before governance write.");
         equal(hash(readFileSync(descriptorPath)), result.descriptorSha256, "CHANGED_ENVELOPE", "Descriptor at write fence");
+        if (first) {
+          equal(git(["rev-parse", "HEAD"]), input.checkout.reviewedBase, "BASE_NOT_SYNCHRONIZED", "Reviewed base at write fence");
+          equal(git(["branch", "--show-current"]), input.checkout.branch, "WRONG_CHECKOUT", "Branch at write fence");
+          equal(git(["remote", "get-url", "origin"]), input.checkout.origin, "WRONG_CHECKOUT", "Origin at write fence");
+        }
         equal(readFileSync(path.join(repo, "PROJECT.md"), "utf8"), readProjectBefore, "TARGET_STATE_DRIFT", "Project at write fence");
         for (const change of preview.review!.documents) {
           const file = path.join(repo, change.path);
@@ -320,6 +332,16 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
     save(); // Durable before push, including crashes and retries.
     if (!result.settlement.applied || !result.settlement.documentsCommit || result.settlement.recovery) refuse("SETTLEMENT_RECOVERY", "Settlement did not finish every durable step.", result.settlement.recovery?.remedy ?? "Preserve the settlement receipt and recover its exact commit.");
     if (git(["status", "--porcelain"])) refuse("SETTLEMENT_RECOVERY", "Settlement left uncommitted files.", "Preserve the canonical receipt and commit; do not replay governance against unrelated work.");
+    if (first) {
+      const commit = result.settlement.documentsCommit;
+      equal(git(["rev-parse", "HEAD"]), commit, "SETTLEMENT_RECOVERY", "Local activation commit");
+      equal(git(["rev-parse", commit + "^"]), input.checkout.reviewedBase, "SETTLEMENT_RECOVERY", "Local activation parent");
+      result.status = "succeeded";
+      result.reason = preview.applied ? "REPLAY_LOCAL" : "SETTLED_LOCAL";
+      result.message = "First Plan activated locally. No push or Session start.";
+      result.next = "Preserve commit " + commit + " on a review branch and open a Project PR. Do not push to the base branch.";
+      return result;
+    }
     // Never publish unrelated local commits. A harmless remote advance is allowed only before settlement.
     try {
       git(["fetch", "origin", input.checkout.branch]);
