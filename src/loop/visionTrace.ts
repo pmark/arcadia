@@ -33,7 +33,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { VisionRecovery } from "../ask/visionRecovery.js";
 import { redactSecrets } from "../sessions/validationEvidence.js";
-import { isVisionBoardProof, verifiedVisionProofAt } from "./model.js";
+import { checksFor, reportedChecks } from "./closeout.js";
+import { isSettled } from "./model.js";
 import { assertSlug, withFileLock, writeJsonAtomic } from "./store.js";
 import type { LoopProject, LoopTask } from "./types.js";
 import type { PortfolioView, VisionAuthor } from "./visions.js";
@@ -169,20 +170,33 @@ export interface IntentionTrace {
   stale: StageEvidence[];
 }
 
-export interface MilestoneZeroProof {
-  plan: string;
-  task: string;
-  provedAt: string | null;
-  m1WaitsForProof: boolean;
-}
-
 export interface IntentionTraceView {
   kind: "vision-trace";
   project: string;
+  m0: { provedAt: string | null; unmet: string | null; waiting: string[] };
   intentions: IntentionTrace[];
   problems: TraceProblem[];
-  milestoneZero?: MilestoneZeroProof;
   authority: { createsWork: false; changesPriorities: false };
+}
+
+/** Only the Vision Board's proof step can clear this gate. In particular,
+ * "M0.6 fix" is implementation work, even when its PR has landed. */
+function m0Proof(project: LoopProject | null, recovery: VisionRecovery): IntentionTraceView["m0"] {
+  const pending = (unmet: string) => ({ provedAt: null, unmet, waiting: Object.keys(MILESTONE_MAP) });
+  const plans = project?.plans.filter((p) => p.title === "Arcadia Vision Board · Nothing is lost" && p.status !== "draft");
+  const proofs = project?.tasks.filter((t) => !t.withdrawn && /^M0\.6\s*·/.test(t.title)
+    && plans?.some((p) => p.id === t.planId)) ?? [];
+  const proof = proofs.length === 1 ? proofs[0] : undefined;
+  if (recovery.status !== "complete") return pending("M0.6 · Recover the vision, both sources and all 14 intentions");
+  if (!proof?.acceptance.length) return pending("M0.6 · Prove a fresh agent can recover both levels without reminders");
+  const attempt = proof.attempts.at(-1);
+  const checks = checksFor(proof.acceptance, reportedChecks(attempt?.report));
+  const unmet = checks.find((check) => check.met !== "yes" || !check.evidence.trim());
+  if (unmet) return pending("M0.6 · " + unmet.criterion);
+  if (!isSettled(proof) || attempt?.outcome !== "done" || !attempt.endedAt || !Number.isFinite(Date.parse(attempt.endedAt))) {
+    return pending(proof.title);
+  }
+  return { provedAt: attempt.endedAt, unmet: null, waiting: [] };
 }
 
 function hash(value: unknown): string {
@@ -365,22 +379,6 @@ function citingSteps(project: LoopProject | null): Map<string, IntentionStep[]> 
   return steps;
 }
 
-/** Project the approved Vision Board's proof and actual M1 dependency without changing either task. */
-function milestoneZeroProof(project: LoopProject | null): MilestoneZeroProof | undefined {
-  if (project?.slug !== "arcadia") return undefined;
-  const plans = project.plans.filter((plan) => plan.title === "Arcadia Vision Board · Nothing is lost"
-    && (plan.status === "approved" || plan.status === "paused" || plan.status === "done"));
-  if (plans.length !== 1) return undefined;
-  const plan = plans[0];
-  const tasks = project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn);
-  const proofs = tasks.filter((task) => isVisionBoardProof(project.slug, plan.title, task));
-  if (proofs.length !== 1) return undefined;
-  const proof = proofs[0];
-  const provedAt = verifiedVisionProofAt(proof);
-  return { plan: plan.id, task: proof.id, provedAt,
-    m1WaitsForProof: provedAt === null && tasks.some((task) => /^M1\s/.test(task.title) && task.dependsOn.includes(proof.id)) };
-}
-
 /**
  * Each intention's trace for one Project: derived, read-only and the same for
  * the same inputs. Problems name an owner; gaps go to Rowan.
@@ -512,9 +510,7 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       proof, stale: stale.map(ev)
     };
   });
-  const milestoneZero = project?.slug === recovery.project ? milestoneZeroProof(project) : undefined;
-  return { kind: "vision-trace", project: recovery.project, intentions, problems,
-    ...(milestoneZero ? { milestoneZero } : {}), authority: { createsWork: false, changesPriorities: false } };
+  return { kind: "vision-trace", project: recovery.project, m0: m0Proof(project, recovery), intentions, problems, authority: { createsWork: false, changesPriorities: false } };
 }
 
 // ---- Portfolio aspirations, links and the suggested synthesis ----

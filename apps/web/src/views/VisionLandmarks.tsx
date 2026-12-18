@@ -30,13 +30,13 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
   const count = INTENTIONS.filter((id) => recovered.has(id)).length;
   const complete = evidence?.status === "complete" && count === INTENTIONS.length;
   const trace = evidence?.trace.intentions ?? [];
-  const milestoneZero = evidence?.trace.milestoneZero;
   const intention = trace.find((i) => i.id === place.intention && i.milestone === selected);
   const ids = [...new Set([...(landmark?.intentionIds ?? []), ...trace.filter((i) => i.milestone === selected).map((i) => i.id)])].filter((id) => INTENTIONS.includes(id));
   const recoveredMark = evidence?.intentions.find((i) => i.id === place.intention && i.milestone === selected);
-  const achieved = complete && (selected === "M0" ? Boolean(milestoneZero?.provedAt)
-    : !(selected === "M1" && milestoneZero?.m1WaitsForProof)
-      && ids.length > 0 && ids.every((id) => trace.some((i) => i.id === id && i.milestone === selected && achievement(i))));
+  const m0 = evidence?.trace.m0;
+  const waiting = m0?.waiting.includes(selected);
+  const achieved = complete && (selected === "M0" ? !!m0?.provedAt
+    : !waiting && ids.length > 0 && ids.every((id) => trace.some((i) => i.id === id && i.milestone === selected && achievement(i))));
   const observed = trace.filter((i) => i.milestone === selected && !i.regression)
     .flatMap((i) => i.stages["verified-in-use"] ?? []).sort((a, b) => b.at.localeCompare(a.at))[0];
   const target = (id: string, intention?: string) => href({ name: "vision", project: place.project, landmark: id, intention });
@@ -55,12 +55,9 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
         </nav>
         <div>
           <h3>{selected}{landmark?.title ? ` · ${landmark.title}` : ""}</h3>
-          <p><strong>{achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
-          {milestoneZero && ((selected === "M1" && milestoneZero.m1WaitsForProof) || selected === "M0") && <p>
-            {selected === "M1" ? "M1 is waiting for verified M0.6 fresh-session proof. "
-              : complete && milestoneZero.provedAt ? `Fresh-session proof passed on ${milestoneZero.provedAt.slice(0, 10)}. ` : "Fresh-session proof is pending. "}
-            <a href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: milestoneZero.task } })}>Open M0.6 proof task</a>
-          </p>}
+          <p><strong>{waiting ? `${selected} waiting on M0` : achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
+          {m0?.unmet && <p>{m0.unmet}</p>}
+          {selected === "M0" && m0?.provedAt && <p>M0.6 proof passed · {m0.provedAt}</p>}
           {landmark?.flowPromise && <p>{landmark.flowPromise}</p>}
           <dl className="vision-facts">
             <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>

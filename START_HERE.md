@@ -98,7 +98,9 @@ Focus shows the first pending request even without board steps. **Today's brief 
 
 The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch** button that starts one loop worker now; your own steps open as numbered instructions you tick off (Copy buttons, links, read-aloud).
 
-Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**. M1 shows when it is waiting on M0.6. Once the fresh-session check has passing evidence for every approved criterion, M0 shows the proof date and the ordinary briefing includes the dated win.
+Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**.
+
+While M0 is pending, select M1 through M5 to see which M0.6 check still needs proof. Once the proof passes, the morning brief gives its date. Arcadia’s agents receive the recovered vision, source records and all 14 intention names in their briefs.
 
 Use **Declare vision** or **Edit vision** for your portfolio statement. Open **Vision** in a Project to keep a separate statement. Project saves use the Project’s operator capture consent. Select **Share with portfolio** to include that vision in portfolio synthesis. Open a suggestion to see its citations or record your choice. Each aspiration counts distinct linked Project milestones in its own denominator.
 
@@ -3408,8 +3410,13 @@ Pass `--exclude-own-branches` to keep the merged branches you named yourself,
 since deleting your own ref is your call. Agent-owned branches (`codex/`,
 `claude/`, `agent/`, `worktree-` prefixes) are always retired.
 
-Anything genuinely unmerged is never touched, and anything with no remote copy
-is called out explicitly as the only copy of that work.
+Unmerged work in a worktree is never touched, and anything with no remote copy
+is called out explicitly as the only copy of that work. An unmerged branch with
+no worktree is archived once it looks abandoned: untouched 30 days, or 7 days
+after its remote branch was deleted or a pull request from it merged. Archive
+moves the ref under `refs/arcadia/tidy/`, so it leaves `git branch` but keeps
+every commit, and `tidy undo` restores it. Pass `--keep-stale-branches` to keep
+them listed instead.
 
 ### What stays recoverable
 

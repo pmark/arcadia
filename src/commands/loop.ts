@@ -1083,6 +1083,7 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
     .action((options: TraceOptions) => run(() => {
       const view = api(options).visionTrace(recovered(options));
       print(options, view, () => [
+        ...view.m0.waiting.map((id) => `${id} waiting on M0 · ${view.m0.unmet}`),
         ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
         ...view.problems.map((p) => `! ${p.code} ${p.ref} → ${p.owner}: ${p.message}`),
         `${view.intentions.length} intentions, ${view.problems.length} problem(s); read-only, creates no work.`

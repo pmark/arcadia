@@ -3,7 +3,7 @@
  * anything; the store and the tick call these.
  */
 import { randomBytes } from "node:crypto";
-import { closePlan } from "./closeout.js";
+import { checksFor, closePlan, reportedChecks } from "./closeout.js";
 import { inferPersona } from "./personas.js";
 import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
 import {
@@ -668,20 +668,19 @@ export function isSettled(task: LoopTask | undefined): boolean {
 }
 
 export function isVisionBoardProof(slug: string, planTitle: string | undefined, task: LoopTask): boolean {
-  return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s/.test(task.title);
+  return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s*·/.test(task.title);
 }
 
 export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport): boolean {
-  return task.acceptance.length > 0 && task.acceptance.every((criterion) => {
-    const checks = report?.checks?.filter((check) => check.criterion === criterion) ?? [];
-    return checks.length === 1 && checks[0].met === "yes" && checks[0].evidence.trim().length > 0;
-  });
+  return task.acceptance.length > 0 && checksFor(task.acceptance, reportedChecks(report))
+    .every((check) => check.met === "yes" && check.evidence.trim().length > 0);
 }
 
 export function verifiedVisionProofAt(task: LoopTask): string | null {
   const attempt = task.attempts.at(-1);
-  return !task.withdrawn && isSettled(task) && attempt?.outcome === "done" && allVisionProofChecksPassed(task, attempt.report)
-    ? attempt.endedAt : null;
+  const verified = !task.withdrawn && isSettled(task) && attempt?.outcome === "done"
+    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allVisionProofChecksPassed(task, attempt.report);
+  return verified ? attempt.endedAt : null;
 }
 
 export function waitsForVisionProof(project: LoopProject, task: LoopTask, planTitle?: string): boolean {

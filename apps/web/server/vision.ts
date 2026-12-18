@@ -93,7 +93,8 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
             ? { kind: "task" as const, id: tasks[0].id } : { kind: "plan" as const, id: plans[0].id };
           const blocked = (status: string) => status === "failed" || status === "needs-you" || status === "paused";
           const arcadia = intentTrace?.project === slug ? intentTrace.intentions.filter((i) => i.milestone === milestone) : [];
-          const isBlocked = arcadia.some((i) => i.regression || i.next.kind === "deferred"
+          const isBlocked = (intentTrace?.project === slug && intentTrace.m0.waiting.includes(milestone))
+            || arcadia.some((i) => i.regression || i.next.kind === "deferred"
             || i.steps.some((s) => s.role === "delivers" && (blocked(s.status) || blocked(s.planStatus))))
             || (target !== null && [...tasks, ...plans].some((item) => blocked(item.status)));
           milestones.push({ project: slug, milestone, target, status: isBlocked ? "blocked" : target || arcadia.length ? "pending" : "unknown" });

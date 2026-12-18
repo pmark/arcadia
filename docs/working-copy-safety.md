@@ -84,7 +84,11 @@ what the others miss:
    non-merge commit on the base from the last 120 days (read once per run),
    and the same reverse-apply check as 2 confirms it is still present.
 
-A branch is only reported unmerged once all four decline it. A detached
+A branch is only reported unmerged once all four decline it. An unmerged
+branch with no worktree is then archived, never deleted, once untouched 30 days
+(7 once its remote branch is gone or a pull request from it merged): its ref
+moves under `refs/arcadia/tidy/` with every commit, and `tidy undo` restores it.
+A detached
 worktree is retired on ancestry, on an exact merged pull-request head, or on
 the squash match.
 
