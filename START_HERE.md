@@ -16,6 +16,13 @@ up when you need it.
   app, signs you in, registers your projects and sets up phone notifications
   (ntfy, no Discord needed): see
   [`docs/pilot/GETTING_STARTED.md`](docs/pilot/GETTING_STARTED.md).
+- **Saving a plan from a Claude Project.** In the chat where you made the
+  plan, say “Save and queue this plan in Number Trek” or “Put this plan
+  first in the Number Trek queue.” Use your Project's name. “Save this plan”
+  alone keeps it as a draft. Check the returned Operator link, placement and
+  steps. The chat needs access to your configured Arcadia CLI and workspace.
+  If it can't write, it should tell you why. An Agent Ask receipt doesn't
+  mean the plan was saved.
 - **Following coding sessions.** In Activity, open **In coding agents** and
   choose Watch for each agent you want to follow. A session that reports its
   end stays ended while the agent saves its final reply. A new report can
