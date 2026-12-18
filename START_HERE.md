@@ -67,7 +67,10 @@ up when you need it.
   Focus tab is the same total. Each project's tile says its state and its own
   card count in words, and under its bar lists every segment's count and name
   (for example "2 working, 3 waiting, 5 done"). **What the bars mean** above the
-  tiles explains each segment; Escape or Close puts it away.
+  tiles explains each segment. Escape or Close puts it away. When agent tasks
+  are stuck, the tile, `arcadia loop status` and the tick log list what holds
+  them up, starting with the blocker that holds the most tasks. A task waiting
+  for two things counts once toward each.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
   command or on the Production page. It halts new work and does not kill a

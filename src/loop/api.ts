@@ -1523,7 +1523,7 @@ export class LoopApi {
       openProposals: project.proposals.filter((proposal) => proposal.status === "exploring").length,
       openCards: cards.filter((card) => card.project === project.slug && isOpen(card)).length,
       next: next ? { planId: next.plan.id, taskId: next.task.id, title: next.task.title, persona: next.task.persona } : null,
-      blockedBy: cap.ok ? (next ? null : heldReason(project) ?? operatorWaitReason(project) ?? "no ready task in an approved plan") : cap.reason
+      blockedBy: cap.ok ? (next ? null : heldReason(project, this.env) ?? operatorWaitReason(project) ?? "no ready task in an approved plan") : cap.reason
     };
   }
 }

@@ -998,6 +998,8 @@ export interface ProjectSummary {
   brand: Brand | null;
   /** The one-sentence summary DESIGN.md §5 allows a screen. */
   summary: string;
+  /** A wait must stay readable in full, including on compact tiles. */
+  summaryIsWait?: boolean;
   health: Status;
   openCards: number;
   counts: Record<TaskStatus, number>;

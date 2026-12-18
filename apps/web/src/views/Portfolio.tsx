@@ -118,7 +118,7 @@ export function ProjectTile({ project }: { project: ProjectSummary }) {
           </div>
         </div>
         <TaskBar parts={parts} />
-        {project.summary && <p className="t-small tile-summary">{project.summary}</p>}
+        {project.summary && <p className={project.summaryIsWait ? "t-small tile-wait" : "t-small tile-summary"}>{project.summary}</p>}
       </a>
     </Scope>
   );

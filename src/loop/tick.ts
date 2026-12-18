@@ -880,7 +880,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   }
   const next = nextReadyTask(project, deps.env);
   if (!next) {
-    report.skipped = heldReason(project) ?? operatorWaitReason(project) ?? "no ready task in an approved plan";
+    report.skipped = heldReason(project, deps.env) ?? operatorWaitReason(project) ?? "no ready task in an approved plan";
     if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
     return;
   }
