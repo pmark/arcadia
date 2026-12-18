@@ -1270,7 +1270,11 @@ export class LoopApi {
     const taskOf = (step: BoardStep) => (step.taskId ? this.store.readProject(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined);
     const first = readBoard(this.store.stateDir);
     if (!first) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
-    const read = await readPrs(first.steps.flatMap((step) => trackedPrs(step, taskOf(step))), reader);
+    const releaseSources = new Set(first.steps.filter((step) => !step.doneAt).flatMap((step) =>
+      step.deploys?.flatMap((change) => change.prs) ?? []
+    ));
+    const urls = first.steps.flatMap((step) => trackedPrs(step, taskOf(step))).concat([...releaseSources]);
+    const read = await readPrs(urls, (url) => releaseSources.has(url) ? reader(url, { includeMergedChecks: true }) : reader(url));
     // Read the board again after the slow part, so a press made meanwhile (a tick, a launch, an import) isn't lost.
     const board = readBoard(this.store.stateDir);
     if (!board) throw new Error("The Focus Board was removed while it was being refreshed.");

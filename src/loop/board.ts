@@ -78,6 +78,8 @@ export interface BoardStep {
   revisions?: BoardStepRevision[];
   /** Deploy steps: the merged changes this one deploy ships (src/loop/deployStep.ts), oldest first. */
   deploys?: BoardDeploy[];
+  /** Evidence on the source PRs. Landing them does not settle the deployment step. */
+  deployChecks?: BoardPrState[];
   /** On the back burner, and how it comes back (src/loop/backBurner.ts). */
   parked?: BoardParked | null;
   /** How many times it has been parked. */
@@ -551,7 +553,7 @@ export function prepareStepTask(project: LoopProject, step: BoardStep, goal: str
 // ---- keeping the board's status fresh ----
 
 /** Reads one pull request's state from GitHub (src/loop/github.ts githubPrReader). Never throws: trouble comes back as state "unknown". */
-export type PrReader = (url: string) => Promise<BoardPrState>;
+export type PrReader = (url: string, options?: { includeMergedChecks?: boolean }) => Promise<BoardPrState>;
 
 /** The pull requests a refresh reads for a step: its own, then any its task's workers opened. */
 export function trackedPrs(step: BoardStep, task: LoopTask | undefined): string[] {
@@ -597,6 +599,15 @@ export function applyRefresh(
   for (const step of board.steps) {
     const task = taskOf(step);
     const urls = trackedPrs(step, task);
+    const releaseSources = new Set(step.deploys?.flatMap((change) => change.prs));
+    if (releaseSources.size && !step.doneAt) {
+      const previous = new Map(step.deployChecks?.map((pr) => [pr.url, pr]));
+      step.deployChecks = [...releaseSources].flatMap((url) => {
+        const fresh = read.get(url);
+        const evidence = fresh?.checks !== "unknown" ? fresh ?? previous.get(url) : previous.get(url) ?? fresh;
+        return evidence ? [evidence] : [];
+      });
+    }
     if (urls.length === 0) {
       delete step.live;
       continue;

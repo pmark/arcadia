@@ -31,7 +31,7 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
   const code = readBoard(dir)!.steps[0].code;
   const writes: string[] = [];
   const reads: string[] = [];
-  const settings = { merged: true, frozen: false, dirty: false, installed: true };
+  const settings = { merged: true, frozen: false, dirty: false, installed: true, probe: true };
   const deployHost: DeployHost = {
     workspace: () => dir,
     check: () => { if (settings.frozen) throw new Error("production_active_freeze"); },
@@ -40,8 +40,13 @@ function setup(ships = [install, restart, install, restart, "pnpm --filter arcad
       const command = [cmd, ...args].join(" ");
       if (command === install || command === restart || command.startsWith("git merge ")) {
         writes.push(command);
-        if (command === install) return settings.installed ? `Installed protected broker revision ${revision}.` : "skipped";
-        return command === restart ? "Arcadia services are ready for the host." : "Fast-forward";
+        if (command === install) return settings.installed ? [
+          `Installed protected broker revision ${revision}.`, ...(settings.probe ? ["Disposable host probe: worker-runtime"] : [])
+        ].join("\n") : "skipped";
+        if (command === restart) return [
+          ...(settings.probe ? ["Arcadia services passed health checks for the host."] : []), "Arcadia services are ready for the host."
+        ].join("\n");
+        return "Fast-forward";
       }
       reads.push(command);
       if (cmd === "gh") return JSON.stringify({ state: settings.merged ? "MERGED" : "OPEN", baseRefName: "main", mergeCommit: { oid: "b".repeat(40) }, headRefOid: "c".repeat(40),
@@ -159,6 +164,19 @@ describe("Focus Board shared-host deploys", () => {
       expect(summary).toContain(line);
     }
     expect(answersForTask(h.api.store.readCards(), "arcadia", h.task().id)).toEqual([]);
+  });
+
+  it("keeps verification unconfirmed when only deployment receipts are available", async () => {
+    const h = setup([install, restart]);
+    h.settings.probe = false;
+    await h.launch();
+    const id = h.card().id;
+    h.answer();
+    await h.poll();
+    expect(h.task().status).toBe("done");
+    expect(h.api.listCards().find((card) => card.id === id)?.deployment?.result).toMatchObject({
+      state: "finished", live: "yes", verification: "unknown"
+    });
   });
 
   it("defers even a card prepared before Menu approval, and needs a fresh grant after relaunch", async () => {

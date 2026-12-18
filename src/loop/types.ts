@@ -103,6 +103,7 @@ export interface TaskAttempt {
     phase: "waiting" | "executing" | "checking-app";
     checkingSince?: string;
     output: string[];
+    verification?: { required: ("broker" | "services" | "app")[]; passed: ("broker" | "services" | "app")[] };
   };
   id: string;
   persona: PersonaId;

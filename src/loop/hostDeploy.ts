@@ -106,6 +106,7 @@ export function sharedRelease(store: LoopStore, project: LoopProject, task: Loop
 }
 
 type Batch = NonNullable<ReturnType<typeof sharedRelease>>;
+const releaseTargets = ["broker", "services", "app"] as const;
 
 const broker = ["pnpm", "arcadia", "go-broker", "install"];
 const services = ["scripts/services.sh", "restart"];
@@ -187,7 +188,10 @@ export async function prepareRelease(store: LoopStore, project: LoopProject, tas
     recommended: "defer",
     deployment
   }, at));
-  return { cardId: card.id, revision, workspace, phase: "waiting", output: [] };
+  return {
+    cardId: card.id, revision, workspace, phase: "waiting", output: [],
+    verification: { required: releaseTargets.filter((target) => batch[target]), passed: [] }
+  };
 }
 
 /** Called under the tick lock. Consume the grant durably before touching main.
@@ -195,10 +199,11 @@ export async function prepareRelease(store: LoopStore, project: LoopProject, tas
 export async function pollRelease(store: LoopStore, project: LoopProject, task: LoopTask, attempt: TaskAttempt, host: DeployHost, app: DeployApp | null | undefined, at: Date, env?: NodeJS.ProcessEnv): Promise<WorkerOutcome | null> {
   const release = attempt.hostDeploy!;
   const { revision, workspace, output } = release;
+  let verification = release.verification;
   const save = (phase: Release["phase"]) => store.updateProject(project.slug, (fresh) => {
     const current = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
     if (current?.id !== attempt.id || current.endedAt) throw new Error("The deployment was cancelled.");
-    current.hostDeploy = { ...release, phase, ...(phase === "checking-app" ? { checkingSince: new Date().toISOString() } : {}) };
+    current.hostDeploy = { ...release, phase, verification, ...(phase === "checking-app" ? { checkingSince: new Date().toISOString() } : {}) };
   }, at);
   try {
     const card = store.readCards().cards.find((item) => item.id === release.cardId);
@@ -219,6 +224,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
     if (card.answer.by !== "operator" || card.answer.optionId !== "allow") throw new Error("Deployment was not allowed.");
     const batch = sharedRelease(store, project, task, env);
     if (!batch || host.workspace() !== workspace || body(batch, revision, project.repoPath, workspace) !== card.body) throw new Error("Deployment changed. Launch again for a fresh Allow.");
+    verification ??= { required: releaseTargets.filter((target) => batch[target]), passed: [] };
     if (store.isKilled()) throw new Error("The loop's OFF switch is set.");
     if (release.phase === "executing") throw new Error("Interrupted during deployment. Check the host before retrying.");
     // The approval deadline no longer applies once the host has changed.
@@ -250,6 +256,15 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
         const receipt = line ? result.split("\n").find((text) => text.startsWith(line)) : result.split("\n").at(-1);
         if (line && !receipt) throw new Error(`No success receipt for ${command.join(" ")}.`);
         output.push(`${command.join(" ")} — ${receipt || "OK"}`);
+        // The installer emits its disposable probe after post-install checks.
+        // The restart wrapper emits the health line after its ready probes.
+        // An install or restart receipt alone only proves the command ran.
+        const probe = command === broker ? result.split("\n").find((text) => /^Disposable host probe: \S/.test(text))
+          : command === services ? result.split("\n").find((text) => text.startsWith("Arcadia services passed health checks for ")) : undefined;
+        if (probe) {
+          verification.passed.push(command === broker ? "broker" : "services");
+          output.push(probe);
+        }
         save("executing");
         await checkout(run, revision, true);
       }
@@ -263,7 +278,9 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
         if (problem) throw new Error(problem);
         return null;
       }
+      verification.passed.push("app");
       output.push(`Operator app running ${revision}.`);
+      save("checking-app");
     }
     return { kind: "done", summary: [`Deployed merged main ${revision}.`, ...output, ...batch.changes.map((change) => `Live: ${change.title}`)].join("\n"), links: [] };
   } catch (error) {

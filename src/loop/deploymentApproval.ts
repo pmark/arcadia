@@ -22,12 +22,12 @@ export function releaseDetails(
   const ships = changes ?? (step ? stepDeploys(step) : [{ taskId: task.id, title: task.title, prs: [] }]);
   const checks: DeploymentApproval["checks"] = [];
   for (const url of new Set(ships.flatMap((item) => item.prs))) {
-    const seen = step?.live?.prs.find((pr) => pr.url === url);
+    const seen = step?.deployChecks?.find((pr) => pr.url === url) ?? step?.live?.prs.find((pr) => pr.url === url);
     const state = seen?.checks;
     checks.push({
       title: seen ? `PR #${seen.number} checks` : `Pull request checks (${url})`,
       status: state === "passing" ? "passed" : state === "failing" ? "failed" : state === "pending" ? "pending" : "unknown",
-      evidence: seen && step?.live ? `GitHub snapshot read ${step.live.readAt}` : undefined
+      evidence: seen ? "Last recorded GitHub checks" : undefined
     });
   }
   for (const ship of ships) {
@@ -58,13 +58,14 @@ function resultFor(card: DecisionCard, attempt: TaskAttempt | undefined, deliver
     return { state, ...empty, detail: card.answer.note ?? undefined };
   }
   if (attempt.hostDeploy) {
-    // Only pollRelease can complete this attempt successfully. It checks
-    // the exact revision and the required host receipts.
     const successful = attempt.outcome === "done";
+    const verification = attempt.hostDeploy.verification;
+    const verified = successful && verification && verification.required.length > 0
+      && verification.required.every((target) => verification.passed.includes(target));
     return {
       state: "finished", ...empty, source: "host", detail: attempt.summary ?? undefined,
       live: successful ? "yes" : "unknown",
-      verification: successful ? "passed" : "unknown"
+      verification: verified ? "passed" : "unknown"
     };
   }
   const checks = delivered ? attempt.report?.checks : undefined;

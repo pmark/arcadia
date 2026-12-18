@@ -70,6 +70,24 @@ describe("spend check: a one-off probe failure retries on its own", () => {
   });
 });
 
+it("refreshes release source checks without marking a deployment done just because its PR merged", async () => {
+  const state = tempDir();
+  const api = new LoopApi(state);
+  api.registerProject({ slug: "number-trek", title: "Number Trek", repoPath: tempDir() });
+  const { task } = api.addQuickTask("number-trek", "Map cues");
+  const url = "https://github.com/pmark/math-game/pull/70";
+  addDeployStep(state, api.getProject("number-trek"), task, "wrangler deploy", [url], new Date());
+  await api.refreshBoard(async (pr, options) => {
+    expect(pr).toBe(url);
+    expect(options?.includeMergedChecks).toBe(true);
+    return { url, repo: "pmark/math-game", number: 70, title: "Map cues", state: "merged", checks: "passing", mergeable: "unknown", mergedAt: "2026-12-18T08:00:00Z" };
+  });
+  const deployment = readBoard(state)?.steps[0];
+  expect(deployment?.deployChecks?.[0]).toMatchObject({ url, checks: "passing" });
+  expect(deployment?.doneAt).toBeFalsy();
+  expect(deployment?.live).toBeUndefined();
+});
+
 describe("deploy note", () => {
   it("reads the command and environment from the worker's summary line", () => {
     expect(deployNote("Fixed the config.\nMerging doesn't deploy this; to ship it: `wrangler deploy --env production` in apps/marketing/pushover-worker.")).toBe(
