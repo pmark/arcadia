@@ -1,3 +1,9 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { createOperatorHandler } from "../apps/web/server/handler.ts";
+import { authenticatedActivation, createGovernedActivations, loadActivation } from "../apps/web/server/governedActivation.ts";
+import type { OperatorSource } from "../apps/web/src/contract/operator.ts";
+import { OPERATOR_API_PREFIX } from "../apps/web/src/contract/operator.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,13 +16,14 @@ import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js"
 import { arrangeActionOrder, loadActionOrder } from "../src/dispatch/order.js";
 import { planAmendmentLauncher, startRunLauncher, validateOperatorScriptContract } from "../src/operatorActions/libraryContract.js";
 import { documentState, runPlanAmendment, type PlanActivationInput, type PlanAmendmentResult } from "../src/operatorActions/planAmendment.js";
+import * as runnerLocks from "../src/operatorActions/runnerLock.js";
 import * as commands from "../src/commands/agentAsk.js";
 import { buildAgentQueue } from "../src/dispatch/queue.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
 const roots: string[] = [];
 const sourceRoot = path.resolve(import.meta.dirname, "..");
-afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const action = (id: string, status: string, depends_on: string[] = []) => ({ id, title: `Do ${id}`, status, responsibility: "agent", effort: "session", next_action: `Do ${id}`, expected_artifact: `${id} evidence`, clarification: "clarified", confidence: "high", acceptance_criteria: [`The ${id} receipt records a real newline.`], depends_on, decisions: [], references: [] });
 
 function fixture(options: { first?: boolean; inProcess?: boolean; previousFinished?: boolean; startRunCard?: boolean } = {}) {
@@ -149,6 +156,80 @@ function fixture(options: { first?: boolean; inProcess?: boolean; previousFinish
 }
 
 describe("Plan-activation operator action through the shared runner", () => {
+  it("preserves the canonical receipt when descriptor bytes change after entry but under the lock", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const settled = f.run();
+    expect(settled.reason).toBe("SETTLED_LOCAL");
+    const latest = path.join(path.dirname(f.descriptor), "runs/receipts/activate-new-plan.json");
+    const original = readFileSync(latest, "utf8");
+    const digest = createHash("sha256").update(readFileSync(f.descriptor)).digest("hex");
+    const claim = runnerLocks.claimRunnerLock;
+    vi.spyOn(runnerLocks, "claimRunnerLock").mockImplementation((...args) => {
+      const result = claim(...args);
+      writeFileSync(f.descriptor, readFileSync(f.descriptor, "utf8") + " ");
+      return result;
+    });
+    const head = f.git("rev-parse", "HEAD");
+    const result = runPlanAmendment(f.descriptor, digest);
+    expect(result.reason).toBe("CHANGED_ENVELOPE");
+    expect(readFileSync(latest, "utf8")).toBe(original);
+    expect(JSON.parse(readFileSync(path.join(result.runDirectory, "receipt.json"), "utf8")).reason).toBe("CHANGED_ENVELOPE");
+    expect(f.git("rev-parse", "HEAD")).toBe(head);
+    expect(f.count()).toBe(1);
+  });
+
+  it("HTTP approves the exact existing first Plan once and preserves local-only replay", async () => {
+    const f = fixture({ first: true });
+    const library = path.dirname(f.descriptor);
+    const host = path.resolve(library, "../../..");
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: host });
+    vi.stubEnv("ARCADIA_WORKSPACE", f.workspace);
+    vi.stubEnv("ARCADIA_CONFIG_PATH", path.join(f.root, "no-host-config.json"));
+    const before = f.git("rev-parse", "HEAD");
+    const api = createOperatorHandler({} as OperatorSource, {
+      allowedHosts: ["arcadia.example.ts.net"], governedActivations: createGovernedActivations(library),
+      authenticateActivation: req => authenticatedActivation(req, "operator@example.test")
+    });
+    const headers = { host: "arcadia.example.ts.net:3031", origin: "https://arcadia.example.ts.net:3031", "content-type": "application/json", "tailscale-user-login": "operator@example.test" };
+    const post = async (body: unknown, extra = {}) => {
+      const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: "POST", url: `${OPERATOR_API_PREFIX}/governed-activations`, headers: { ...headers, ...extra }, socket: { remoteAddress: "127.0.0.1" } }) as unknown as IncomingMessage;
+      let output = "";
+      const res = { statusCode: 200, headersSent: false, setHeader: () => undefined, end: (value: string) => { output = value; } };
+      await api(req, res as unknown as ServerResponse);
+      return { status: res.statusCode, json: () => JSON.parse(output), clone: () => ({ text: () => output }) };
+    };
+    try {
+      const card = loadActivation(library, "activate-new-plan").view;
+      expect(card.actions).toEqual(f.input.envelope.queueSegment);
+      const pin = { id: card.id, digest: card.digest };
+      expect((await post(pin, { "tailscale-user-login": "other@example.test" })).status).toBe(403);
+      expect((await post(pin, { origin: "https://other.ts.net" })).status).toBe(403);
+      expect((await post(pin, { origin: "" })).status).toBe(403);
+      expect((await post({ ...pin, digest: "a".repeat(64) })).status).toBe(409);
+      expect((await post({ ...pin, command: "anything" })).status).toBe(400);
+      expect(f.git("rev-parse", "HEAD")).toBe(before);
+      const approved = await post(pin);
+      expect(approved.status, approved.clone().text()).toBe(200);
+      expect((await approved.json()).receipt.reason).toBe("SETTLED_LOCAL");
+      const head = f.git("rev-parse", "HEAD");
+      expect((await (await post(pin)).json()).receipt.reason).toBe("REPLAY_LOCAL");
+      expect(f.git("rev-parse", "HEAD")).toBe(head);
+      expect(f.count()).toBe(1);
+      expect(f.git("ls-remote", "origin", "refs/heads/main").split("	")[0]).toBe(before);
+      expect(existsSync(path.join(host, ".arcadia-loop"))).toBe(false);
+      const receipt = readFileSync(path.join(library, "runs/receipts", `${card.id}.json`), "utf8");
+      const d = JSON.parse(readFileSync(f.descriptor, "utf8"));
+      d.title += " changed";
+      writeFileSync(f.descriptor, JSON.stringify(d));
+      expect((await post(pin)).status).toBe(409);
+      expect(readFileSync(path.join(library, "runs/receipts", `${card.id}.json`), "utf8")).toBe(receipt);
+      d.planActivation.publication.mode = "push";
+      writeFileSync(f.descriptor, JSON.stringify(d));
+      expect((await post(pin)).status).toBe(500);
+      expect(f.count()).toBe(1);
+    } finally { /* Fixture cleanup runs in afterEach. */ }
+  }, 120_000);
+
   it("activates the first draft from a separate operator library, leaves origin untouched and replays locally", () => {
     const f = fixture({ first: true });
     const descriptor = JSON.parse(execFileSync(f.script, ["--describe"], { encoding: "utf8" }));

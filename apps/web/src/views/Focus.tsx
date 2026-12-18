@@ -23,6 +23,7 @@ import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
+import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
@@ -59,6 +60,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
     return (
       <div className="stack-group focus">
         {exit}
+      <GovernedActivations />
         <section className="panel stack">
           <h1 className="t-heading">Focus Board couldn't load</h1>
           <Failed error={board.error} />
@@ -98,6 +100,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   return (
     <div className="stack-group focus">
       {exit}
+      <GovernedActivations />
       {[board, cards, portfolio].some((r) => r.state === "error") && <button className="btn" onClick={refresh}>Refresh Focus</button>}
       <Stale read={board} />
       <Stale read={cards} />

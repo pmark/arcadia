@@ -14,6 +14,7 @@
  * With `prFlow` (ARCADIA_PR_FLOW=1) it sweeps every open pull request on a
  * timer and serves the app's merge button (prFlow.ts).
  */
+import { authenticatedActivation, createGovernedActivations } from "./governedActivation.ts";
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -383,7 +384,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
   void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
-  const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts }));
+  const server = createServer(operatorAppHandler({ governedActivations: createGovernedActivations(), authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
