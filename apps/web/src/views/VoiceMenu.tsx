@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { hostVoice, unlockedPlayer } from "../client/catchUp.ts";
-import { cardMenu, cardVoice, changes, confirms, hear, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
+import { cardMenu, cardVoice, changes, stepVoice, confirms, hear, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
 import { listenForAnswer, openMic, pickEars, type EarsKind } from "../voice/ears.ts";
 import { earcon, speak as deviceSpeak, stopSpeaking } from "../voice/speech.ts";
 
@@ -137,14 +137,15 @@ export function VoiceMenu() {
 
   /** Acts on a change after yes, re-reading its object first. Returns the result sentence. */
   const act = useCallback(
-    async (action: MenuAction, byVoice = true): Promise<{ ok: boolean; words: string; now: { cards: DecisionCard[]; steps: BoardStep[] } }> => {
+    async (action: MenuAction, said: string | null = null): Promise<{ ok: boolean; words: string; now: { cards: DecisionCard[]; steps: BoardStep[] } }> => {
       const now = await fresh();
       const out = (ok: boolean, words: string, after = now) => ({ ok, words, now: after });
       if (action.kind === "answer") {
         const card = now.cards.find((c) => c.id === action.cardId);
         if (!card || card.answer) return out(false, "That card was already answered elsewhere. Nothing changed.");
         // The card may have changed since its menu was spoken: voice still may not answer it, or its option is gone.
-        if (byVoice && cardVoice(card) === "screen") return out(false, "That card now needs your screen. Nothing changed.");
+        // `said` is the spoken confirmation, re-judged against the card as it is now (null: a tap, confirmed on screen).
+        if (said !== null && (cardVoice(card) === "screen" || !confirms(said, action, card))) return out(false, "That card changed since I read it. Nothing changed.");
         if (action.optionId && !card.options.some((o) => o.id === action.optionId)) return out(false, "That option is gone. Nothing changed.");
         const done = await run((src) => src.answerCard(card.id, { optionId: action.optionId, note: "Answered by voice (voice menu)" }));
         const label = action.optionId ? card.options.find((o) => o.id === action.optionId)?.label : "Seen";
@@ -154,6 +155,7 @@ export function VoiceMenu() {
       if (action.kind === "step-done") {
         const step = now.steps.find((st) => st.code === action.code);
         if (!step || step.doneAt) return out(false, "That step is already done. Nothing changed.");
+        if (said !== null && !stepVoice(step)) return out(false, "That step now needs your screen. Nothing changed.");
         const done = await run((src) => src.markStep(step.code, { done: true }));
         const after = { cards: now.cards, steps: now.steps.filter((st) => st.code !== step.code) };
         return done ? out(true, `Done: ${step.title.replace(/[.?!]*$/, "")}.`, after) : out(false, "That didn't go through. Nothing changed.");
@@ -272,7 +274,7 @@ export function VoiceMenu() {
         if (said === null || !alive()) return;
         const ok = confirms(said, action, card);
         if (ok && Date.now() - askedAt < YES_WINDOW_MS) {
-          const result = await act(action);
+          const result = await act(action, said);
           if (!alive()) return;
           earcon(result.ok ? "done" : "refused", true);
           stack.length = 0;
@@ -318,7 +320,7 @@ export function VoiceMenu() {
         const card = item.action.kind === "answer" ? live.current.cards.find((c) => item.action.kind === "answer" && c.id === item.action.cardId) : undefined;
         const step = item.action.kind === "step-done" ? live.current.steps.find((st) => item.action.kind === "step-done" && st.code === item.action.code) : undefined;
         if (!window.confirm(readBack(item.action, { card, step }).replace(/ Say yes, or cancel\.$/, ""))) return;
-        const result = await act(item.action, false);
+        const result = await act(item.action, null);
         setCaption(result.words);
         setMenu(topMenu(waiting(result.now.cards, result.now.steps)));
         return;
