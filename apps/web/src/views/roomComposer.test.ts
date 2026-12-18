@@ -87,7 +87,7 @@ describe("2. the composer is a backed card whose words pass 4.5:1 on noon and ni
 
 describe("4. the phone keyboard, scroll and floating buttons leave the field clear", () => {
   it("steps the corner's buttons aside while the field is in use, scrolls the field clear of them, and resizes for the keyboard", () => {
-    expect(css).toMatch(/@media \(max-width: 700px\) \{\s*\/\*[^*]*\*\/\s*\.shell:has\(\.room-composer textarea:focus\) :is\(\.companion-fab, \.companion-peek, \.merge-fab, \.jump-end-page\) \{\s*display: none;/s);
+    expect(css).toMatch(/@media \(max-width: 700px\) \{\s*\/\*[^*]*\*\/\s*\.shell:has\(\.room-composer textarea:focus\) :is\(\.companion-fab, \.companion-peek, \.merge-fab, \.jump-end-page, \.catchup\) \{\s*display: none;/s);
     expect(css).toMatch(/\.room-composer \.ask-composer textarea \{[^}]*scroll-margin-block-end: var\(--corner-row\);/s);
     expect(html).toMatch(/<meta name="viewport" content="[^"]*interactive-widget=resizes-content[^"]*"/);
   });

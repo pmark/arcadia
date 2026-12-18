@@ -3,9 +3,10 @@
  * the operator's one press to hear what happened. It asks the coordinator of
  * the Project on screen (else the last one visited) for Clara's recap, shows
  * the recap in that Project's conversation, and plays it in Arcadia's own
- * voice here, where the operator pressed it (client/catchUp.ts). A second
- * press while it writes or speaks stops it; after it ends, "Play again" stays
- * on the button for ten minutes, then it goes back to "Catch me up".
+ * voice here, where the operator pressed it (client/catchUp.ts). While it
+ * speaks, or gets the voice ready, a press stops it; the writing itself runs
+ * to the end (the recap lands in the conversation either way). After it ends,
+ * "Play again" stays on the button for ten minutes.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CATCH_UP_WORDS } from "../contract/speech.ts";
@@ -31,7 +32,7 @@ const WORDS: Record<Phase, string> = {
 export function CatchUpFab() {
   const place = usePlace();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
-  const { send, pending } = useTalk();
+  const { send } = useTalk();
   const onScreen = place.name === "project" ? place.slug : null;
   useEffect(() => {
     if (onScreen) rememberProject(onScreen);
@@ -46,8 +47,6 @@ export function CatchUpFab() {
   const audioUrl = useRef<string | null>(null);
   const spoken = useRef<string>("");
   const abort = useRef<AbortController | null>(null);
-  const latest = useRef(pending);
-  latest.current = pending;
 
   const release = useCallback(() => {
     if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
@@ -101,7 +100,9 @@ export function CatchUpFab() {
   }, []);
 
   const press = useCallback(async () => {
-    if (phase === "writing" || phase === "voicing" || phase === "playing") return stop();
+    // The coordinator's turn can't be called back once sent: while it writes, a press does nothing.
+    if (phase === "writing") return;
+    if (phase === "voicing" || phase === "playing") return stop();
     setNote(null);
     // Made inside the press, so the phone lets it play when the recap is ready.
     const audio = (player.current ??= unlockedPlayer());
@@ -116,9 +117,10 @@ export function CatchUpFab() {
     abort.current = controller;
     setPhase("writing");
     try {
-      const sent = await send(slug, CATCH_UP_WORDS);
+      // Quiet: this button voices the recap itself, so the reply isn't also announced or read by the device.
+      const sent = await send(slug, CATCH_UP_WORDS, { quiet: true });
       if (controller.signal.aborted) return;
-      const words = replyWords(latest.current[slug]?.reply);
+      const words = replyWords(sent ? sent.reply : null);
       if (!sent || !words) throw new Error(sent && sent.storedOnly ? "The coordinator is off on this host, so no recap was written." : "No recap came back. Try again in a moment.");
       spoken.current = words;
       setPhase("voicing");
@@ -141,16 +143,19 @@ export function CatchUpFab() {
 
   if (place.name === "remote") return null;
   const busy = phase === "writing" || phase === "voicing";
+  // Each name starts with the words on the button, so a voice user can say what they see (WCAG 2.5.3).
   const label =
     phase === "playing"
-      ? "Stop the recap"
-      : busy
+      ? "Stop: the recap is playing"
+      : phase === "voicing"
         ? `${WORDS[phase]} Press to stop.`
-        : phase === "ready"
-          ? `Play the recap of ${title} again`
-          : `Catch me up on ${title}: a recap of what happened, read aloud in Arcadia's voice`;
+        : phase === "writing"
+          ? WORDS[phase]
+          : phase === "ready"
+            ? `Play again: the recap of ${title}`
+            : `Catch me up: a recap of ${title}, read aloud in Arcadia's voice`;
   return (
-    <div className="catchup">
+    <aside className="catchup" aria-label="Catch me up">
       <button type="button" className="catchup-fab" data-phase={phase} onClick={() => void press()} aria-label={label} title={label} aria-busy={busy || undefined}>
         <span className="catchup-mark" aria-hidden="true">
           {phase === "playing" ? "■" : busy ? <span className="catchup-spin" /> : "🎧"}
@@ -159,11 +164,11 @@ export function CatchUpFab() {
           {WORDS[phase]}
         </span>
       </button>
-      {note && (
-        <p className="catchup-note t-small" role="status">
-          {note}
-        </p>
-      )}
-    </div>
+      {/* Always mounted, so a screen reader hears each change of state and each note. */}
+      {note && <p className="catchup-note t-small">{note}</p>}
+      <span className="sr-only" role="status">
+        {note ?? (phase === "writing" || phase === "voicing" ? WORDS[phase] : "")}
+      </span>
+    </aside>
   );
 }

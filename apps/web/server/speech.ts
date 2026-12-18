@@ -36,6 +36,8 @@ export function createLocalSpeech(opts: { narrate?: Narrator; compress?: Compres
   const narrate = opts.narrate ?? arcadiaNarrator(env);
   const compress = opts.compress ?? ffmpegCompressor;
   const kept = new Map<string, SpokenAudio>();
+  /** The same words asked twice at once narrate once. */
+  const making = new Map<string, Promise<SpokenAudio>>();
   let queue: Promise<unknown> = Promise.resolve();
 
   async function make(text: string): Promise<SpokenAudio> {
@@ -64,18 +66,27 @@ export function createLocalSpeech(opts: { narrate?: Narrator; compress?: Compres
       const key = createHash("sha256").update(text).digest("hex");
       const hit = kept.get(key);
       if (hit) return hit;
+      const already = making.get(key);
+      if (already) return already;
       // One narration at a time: the local voice is one model on one machine.
       const run = queue.then(() => make(text));
       queue = run.catch(() => undefined);
-      let audio: SpokenAudio;
+      const done = run.then(
+        (audio) => {
+          kept.set(key, audio);
+          while (kept.size > KEEP) kept.delete(kept.keys().next().value!);
+          return audio;
+        },
+        (error: unknown) => {
+          throw new OperatorError("unavailable", `Arcadia's voice couldn't speak: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      );
+      making.set(key, done);
       try {
-        audio = await run;
-      } catch (error) {
-        throw new OperatorError("unavailable", `Arcadia's voice couldn't speak: ${error instanceof Error ? error.message : String(error)}`);
+        return await done;
+      } finally {
+        making.delete(key);
       }
-      kept.set(key, audio);
-      while (kept.size > KEEP) kept.delete(kept.keys().next().value!);
-      return audio;
     }
   };
 }

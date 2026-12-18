@@ -6243,7 +6243,7 @@ html {
 }
 @media (max-width: 700px) {
   /* While the field is in use on a phone, the corner's floating buttons step aside: nothing covers the field, its mic or send above the keyboard. */
-  .shell:has(.room-composer textarea:focus) :is(.companion-fab, .companion-peek, .merge-fab, .jump-end-page) {
+  .shell:has(.room-composer textarea:focus) :is(.companion-fab, .companion-peek, .merge-fab, .jump-end-page, .catchup) {
     display: none;
   }
 }

@@ -207,7 +207,14 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         const text = typeof body?.text === "string" ? body.text : "";
         if (!text.trim()) throw new OperatorError("invalid", "text is required");
         if (text.length > MAX_SPEECH_CHARS * 2) throw new OperatorError("invalid", "text is too long");
-        const audio = await opts.speech.speak(text);
+        let audio;
+        try {
+          audio = await opts.speech.speak(text);
+        } catch (error) {
+          // 503 means "the voice is off here"; a voice that is on but failed is a 502, so the app can say so.
+          if (error instanceof OperatorError && error.code === "unavailable") return send(res, 502, { error: "failed", message: error.message });
+          throw error;
+        }
         res.statusCode = 200;
         res.setHeader("content-type", audio.type);
         res.setHeader("content-length", String(audio.bytes.byteLength));

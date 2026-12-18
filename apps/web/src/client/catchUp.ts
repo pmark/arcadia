@@ -47,6 +47,7 @@ export async function hostVoice(text: string, signal?: AbortSignal, base = ""): 
     body: JSON.stringify({ text }),
     signal
   });
+  // 503 (or an older host's 404): the voice is off here. Anything else is a voice that failed, and says why.
   if (res.status === 503 || res.status === 404) return null;
   if (!res.ok) {
     const json = (await res.json().catch(() => ({}))) as { message?: string };
@@ -67,5 +68,11 @@ export function unlockedPlayer(): HTMLAudioElement | null {
   // A tiny silent WAV: playing it inside the tap is what unlocks the element.
   audio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
   void audio.play().catch(() => undefined);
+  // The device's own voice is the fallback; iOS lets a page speak later only if it spoke inside a tap.
+  try {
+    if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  } catch {
+    // No speech here: the recap is still in the conversation.
+  }
   return audio;
 }

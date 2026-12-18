@@ -73,3 +73,28 @@ describe("POST /speech", () => {
     }
   });
 });
+
+describe("POST /speech when the voice fails", () => {
+  it("answers 502 with the reason, not 503, so the app can tell broken from off", async () => {
+    const source = createFixtureSource();
+    const speech = createLocalSpeech({ narrate: async () => Promise.reject(new Error("fetch failed")), compress: async () => undefined });
+    const server = createServer(operatorAppHandler({ source, distDir: "/nonexistent-dist", speech }));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/speech`;
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "Hi." }) });
+      expect(res.status).toBe(502);
+      expect(((await res.json()) as { message: string }).message).toMatch(/fetch failed/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("narrates the same words asked twice at once only once", async () => {
+    const said: string[] = [];
+    const speech = createLocalSpeech({ narrate: fakeNarrator(said), compress: async () => Promise.reject(new Error("none")) });
+    const [a, b] = await Promise.all([speech.speak("Same words."), speech.speak("Same words.")]);
+    expect(a).toBe(b);
+    expect(said).toHaveLength(1);
+  });
+});
