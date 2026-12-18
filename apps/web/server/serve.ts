@@ -160,6 +160,11 @@ export interface ServeOptions {
   refresh?: RefreshDeps;
   /** The PR flow. The CLI passes it only when ARCADIA_PR_FLOW=1. */
   prFlow?: PrFlowDeps;
+  /**
+   * Tidies every project's worktrees and branches when due (`arcadia tidy projects --if-due --apply`,
+   * src/loop/tidySync.ts): daily, and sooner once new merges reach a checkout. Off with ARCADIA_TIDY_DAILY=0.
+   */
+  tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void };
   /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
   assetsDir?: string;
 }
@@ -180,6 +185,8 @@ export interface Served {
   built: boolean;
 }
 
+const TIDY_FIRST_LOOK_MS = 5 * 60_000;
+const TIDY_EVERY_MS = 60 * 60_000;
 const WAY_FIRST_LOOK_MS = 60_000;
 const WAY_EVERY_MS = 60 * 60_000;
 
@@ -360,6 +367,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                   if (!repoPath) continue;
                   const result = await pullProject(repoPath, p.slug);
                   if (result) out.push({ slug: p.slug, result });
+                  // New merged work reached this checkout, so its worktrees may have just become retirable.
+                  if (result?.state === "updated") {
+                    try { opts.tidySync?.request(repoPath); } catch { /* the daily look still comes */ }
+                  }
                 }
                 // The app's own checkout is kept current too when it restarts itself, registered or not.
                 if (selfRestart && !(await Promise.all(out.map(async (o) => (await source.project(o.slug).catch(() => null))?.repoPath))).some((p) => p && selfRestart.owns(p))) {
@@ -460,6 +471,28 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     };
     const first = setTimeout(look, WAY_FIRST_LOOK_MS);
     const timer = setInterval(look, WAY_EVERY_MS);
+    first.unref();
+    timer.unref();
+    server.once("close", () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    });
+  }
+  if (opts.tidySync) {
+    // Tidy every project's worktrees and branches: a first look a few minutes after start, then hourly;
+    // src/loop/tidySync.ts decides which projects are due (daily, sooner after new merges). It runs in its own process.
+    let running = false;
+    const look = () => {
+      if (running) return;
+      running = true;
+      void opts.tidySync!.run()
+        .catch((error: unknown) => log(`Tidying projects failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => {
+          running = false;
+        });
+    };
+    const first = setTimeout(look, TIDY_FIRST_LOOK_MS);
+    const timer = setInterval(look, TIDY_EVERY_MS);
     first.unref();
     timer.unref();
     server.once("close", () => {

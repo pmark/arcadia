@@ -63,6 +63,12 @@ export interface QuarantinedWorktree {
   treeMoved: boolean;
   /** Where both halves were relocated to, under the repository's common `.git` directory. */
   quarantineDir: string;
+  /**
+   * When `tidy purge` deleted this worktree's quarantined files to free the
+   * disk. The commit stays pinned at `pinRef`, so undo re-creates the
+   * worktree from it; only gitignored and build files are gone.
+   */
+  purgedAt?: string;
 }
 
 export interface TidyQuarantineManifest {
@@ -682,6 +688,7 @@ export function quarantineWorktree(
 
 /** Reverse of {@link quarantineWorktree}: renames both halves back to their original locations and drops the pin. */
 function restoreWorktree(repoRoot: string, entry: QuarantinedWorktree): boolean {
+  if (entry.purgedAt) return restorePurgedWorktree(repoRoot, entry);
   const treeSrc = path.join(entry.quarantineDir, "worktree");
   const adminSrc = path.join(entry.quarantineDir, "admin");
   if (!existsSync(adminSrc)) return false;
@@ -716,6 +723,71 @@ export interface TidyUndoResult {
   branchesFailed: string[];
   worktreesRestored: string[];
   worktreesFailed: string[];
+}
+
+/** A purged worktree's files are gone: check its pinned commit out again where it was. */
+function restorePurgedWorktree(repoRoot: string, entry: QuarantinedWorktree): boolean {
+  if (existsSync(entry.worktreePath)) return false;
+  const branch = entry.branch?.replace(/^refs\/heads\//, "") ?? null;
+  // Its branch, when undo just restored that branch to this same commit; detached at the pin otherwise.
+  const onBranch = branch && tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]) === entry.head;
+  const added = onBranch
+    ? tryGit(repoRoot, ["worktree", "add", entry.worktreePath, branch])
+    : tryGit(repoRoot, ["worktree", "add", "--detach", entry.worktreePath, entry.pinRef]);
+  if (added === null) return false;
+  tryGit(repoRoot, ["update-ref", "-d", entry.pinRef]);
+  try { rmSync(entry.quarantineDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  return true;
+}
+
+export interface TidyPurgeResult {
+  /** Quarantined worktrees whose files were deleted on this call, by original path. */
+  worktreesPurged: string[];
+  /** Ones that could not be deleted, with why. */
+  failed: Array<{ path: string; error: string }>;
+  olderThanDays: number;
+}
+
+/**
+ * Free the disk a quarantined worktree still holds once it has sat in
+ * quarantine for `olderThanDays`. Quarantine moves a retired worktree into
+ * `.git` whole, node_modules and build output included, so without this a
+ * tidied repository never gets any space back.
+ *
+ * Only the files go. Every commit stays pinned under `refs/arcadia/tidy/`, and
+ * branches are untouched, so `tidy undo <run>` still restores the worktree at
+ * the same commit; what cannot come back is its gitignored files. Everything
+ * here was already proven landed and clean before it was quarantined.
+ */
+export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
+  const olderThanDays = Math.max(0, input.olderThanDays);
+  const cutoff = (input.now ?? new Date()).getTime() - olderThanDays * 24 * 60 * 60_000;
+  const commonDir = gitCommonDir(repoRoot);
+  const result: TidyPurgeResult = { worktreesPurged: [], failed: [], olderThanDays };
+  for (const manifest of listTidyRuns(repoRoot)) {
+    const created = Date.parse(manifest.createdAt);
+    if (!Number.isFinite(created) || created > cutoff) continue;
+    let changed = false;
+    for (const entry of manifest.worktrees) {
+      if (entry.purgedAt) continue;
+      // Never anything outside this run's own quarantine folder.
+      const runRoot = quarantineRunRoot(commonDir, manifest.run);
+      if (path.dirname(path.resolve(entry.quarantineDir)) !== path.resolve(runRoot)) {
+        result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is not inside its run's folder; left alone." });
+        continue;
+      }
+      try {
+        rmSync(entry.quarantineDir, { recursive: true, force: true });
+        entry.purgedAt = (input.now ?? new Date()).toISOString();
+        result.worktreesPurged.push(entry.worktreePath);
+        changed = true;
+      } catch (error) {
+        result.failed.push({ path: entry.worktreePath, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    if (changed) writeManifest(commonDir, manifest.run, manifest);
+  }
+  return result;
 }
 
 /**

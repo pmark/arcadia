@@ -15,7 +15,9 @@ import { quarantineBranch } from "../src/git/quarantine.js";
 import { withDatabase, withReadOnlyDatabase } from "../src/db/connection.js";
 import { reserveAgentWorktree } from "../src/sessions/index.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
-import { isInside, mergedPullRequests, parseGithubSlug, summarizeClutter } from "../src/git/worktrees.js";
+import { baseSquashIndex, isInside, isPatchEquivalent, mergedPullRequests, parseGithubSlug, summarizeClutter } from "../src/git/worktrees.js";
+
+const isPatchEquivalentOffline = (root: string, branch: string): boolean => isPatchEquivalent(root, "main", branch);
 import type { CommandSuccess } from "../src/cli/response.js";
 
 const temporary: string[] = [];
@@ -763,6 +765,111 @@ describe("evaluateMerge — patch equivalence, without GitHub", () => {
 
     expect(result.merged).toBe(true);
     if (result.merged) expect(result.proof).toBe("ancestry");
+  });
+});
+
+describe("evaluateMerge — squash merges, without GitHub", () => {
+  /** Two commits on a branch, then the same net change committed once on main, after an unrelated main commit. */
+  function squashed(root: string, branch: string): void {
+    run(root, ["checkout", "-q", "-b", branch]);
+    writeFileSync(path.join(root, "a.txt"), "a\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "add a"]);
+    writeFileSync(path.join(root, "b.txt"), "b\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "add b"]);
+    commitOnMain(root, "unrelated.txt");
+    writeFileSync(path.join(root, "a.txt"), "a\n", "utf8");
+    writeFileSync(path.join(root, "b.txt"), "b\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "Squashed: add a and b (#9)"]);
+  }
+
+  it("clears a squash-merged branch offline, which cherry cannot see", () => {
+    const root = repo();
+    squashed(root, "loop/task_1-att_1");
+    expect(isPatchEquivalentOffline(root, "loop/task_1-att_1")).toBe(false);
+
+    const result = evaluateMerge({ cwd: root, branch: "loop/task_1-att_1", compareRef: "main", prMergeCommits: new Map(), squash: () => baseSquashIndex(root, "main") });
+    expect(result.merged).toBe(true);
+    if (result.merged) expect(result.proof).toBe("squash");
+  });
+
+  it("does not call a squash merged once a later commit took it back out", () => {
+    const root = repo();
+    squashed(root, "claude/squash-reverted");
+    run(root, ["revert", "--no-edit", "HEAD"]);
+
+    const result = evaluateMerge({ cwd: root, branch: "claude/squash-reverted", compareRef: "main", prMergeCommits: new Map(), squash: () => baseSquashIndex(root, "main") });
+    expect(result.merged).toBe(false);
+  });
+
+  it("does not call a partial squash merged when the branch carries more than landed", () => {
+    const root = repo();
+    squashed(root, "claude/more-than-landed");
+    run(root, ["checkout", "-q", "claude/more-than-landed"]);
+    writeFileSync(path.join(root, "c.txt"), "c\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "add c after the merge"]);
+    run(root, ["checkout", "-q", "main"]);
+
+    const result = evaluateMerge({ cwd: root, branch: "claude/more-than-landed", compareRef: "main", prMergeCommits: new Map(), squash: () => baseSquashIndex(root, "main") });
+    expect(result.merged).toBe(false);
+  });
+
+  it("retires a detached worktree whose commit landed as a squash, the way a pull-request fix worker leaves one", () => {
+    const root = repo();
+    const target = path.join(root, "..", `${path.basename(root)}-detached-squash`);
+    run(root, ["worktree", "add", "-q", "--detach", target, "main"]);
+    temporary.push(target);
+    const tree = realpathSync(target);
+    writeFileSync(path.join(tree, "fix.txt"), "fix\n", "utf8");
+    run(tree, ["add", "-A"]);
+    run(tree, ["commit", "-q", "-m", "fix"]);
+    commitOnMain(root, "unrelated.txt");
+    writeFileSync(path.join(root, "fix.txt"), "fix\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "Squashed fix (#10)"]);
+
+    const preview = data(runTidyCommand({ repo: root, liveProcessCwds: () => new Set(), noGithub: true }));
+    const entry = preview.worktrees.find((w) => w.path === tree);
+    expect(entry?.verdict, `verdict reason: ${entry?.reason}`).toBe("detached");
+    expect(entry?.mergeProof).toBe("squash");
+
+    const applied = data(runTidyCommand({ repo: root, liveProcessCwds: () => new Set(), noGithub: true, apply: true }));
+    expect(applied.worktrees.find((w) => w.path === tree)?.retired).toBe(true);
+    expect(existsSync(tree)).toBe(false);
+  });
+
+  it("retires a detached worktree at the exact head of a merged pull request", () => {
+    const root = repo();
+    const target = path.join(root, "..", `${path.basename(root)}-detached-pr`);
+    run(root, ["worktree", "add", "-q", "--detach", target, "main"]);
+    temporary.push(target);
+    const tree = realpathSync(target);
+    writeFileSync(path.join(tree, "x.txt"), "x\n", "utf8");
+    run(tree, ["add", "-A"]);
+    run(tree, ["commit", "-q", "-m", "x"]);
+    const head = run(tree, ["rev-parse", "HEAD"]).trim();
+    // Main changes the same file differently later, so neither patch-id nor reverse-apply can vouch.
+    writeFileSync(path.join(root, "x.txt"), "x\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "Squashed x (#11)"]);
+    const mergeCommit = run(root, ["rev-parse", "HEAD"]).trim();
+    writeFileSync(path.join(root, "x.txt"), "x changed\n", "utf8");
+    run(root, ["commit", "-q", "-am", "change x"]);
+
+    const ghDir = mkdtempSync(path.join(tmpdir(), "arcadia-tidy-gh-"));
+    temporary.push(ghDir);
+    writeFileSync(path.join(ghDir, "gh"), `#!/bin/sh\necho '[{"number":11,"headRefName":"pr-branch","mergeCommit":{"oid":"${mergeCommit}"},"headRefOid":"${head}","isCrossRepository":false}]'\n`, "utf8");
+    chmodSync(path.join(ghDir, "gh"), 0o755);
+    run(root, ["remote", "add", "origin", "https://github.com/example/repo.git"]);
+    process.env.PATH = `${ghDir}:${originalPath}`;
+
+    const preview = data(runTidyCommand({ repo: root, liveProcessCwds: () => new Set(), noFetch: true }));
+    const entry = preview.worktrees.find((w) => w.path === tree);
+    expect(entry?.verdict, `verdict reason: ${entry?.reason}`).toBe("detached");
+    expect(entry?.mergeProof).toBe("pull-request");
   });
 });
 

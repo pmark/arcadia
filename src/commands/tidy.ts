@@ -17,6 +17,8 @@ import {
   isAncestor,
   isInside,
   isPatchEquivalent,
+  isSquashEquivalent,
+  baseSquashIndex,
   listWorktrees,
   type WorktreeRecord,
   liveProcessCwds,
@@ -90,11 +92,18 @@ export type TidyVerdict =
  * (`mergeCommit`) is on the base branch. Checking that commit's ancestry
  * rather than trusting GitHub's "merged" label is what makes it a proof.
  *
- * All three answer the same question — did this content land? — and each
+ * `squash` means the branch's whole diff since it left the base has the same
+ * patch-id as one recent commit on the base (what a GitHub squash merge
+ * produces), and that diff is still present there. Local, offline.
+ *
+ * All four answer the same question — did this content land? — and each
  * catches cases the others miss, which is why a branch is only reported
- * unmerged once all three decline it.
+ * unmerged once all of them decline it.
  */
-export type MergeProof = "ancestry" | "patch-equivalent" | "pull-request";
+export type MergeProof = "ancestry" | "patch-equivalent" | "squash" | "pull-request";
+
+/** The base branch's recent patch-ids, read at most once per run and only when some branch needs them. */
+export type SquashLookup = () => Set<string> | null;
 
 /** What a verified merged pull request record needs to prove a branch's *current* content, not just its name, actually landed. */
 export interface PrMergeRecord {
@@ -256,6 +265,12 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
     ? { ref: baseBranch, fetched: false, fetchError: null }
     : resolveComparisonBase(repoRoot, baseBranch);
 
+  let squashIndex: Set<string> | null | undefined;
+  const squash: SquashLookup = () => {
+    if (squashIndex === undefined) squashIndex = baseSquashIndex(repoRoot, comparisonBase.ref);
+    return squashIndex;
+  };
+
   const prMerges = options.noGithub ? null : mergedPullRequests(repoRoot);
   // A head branch can carry several merged PRs (re-opened work, a follow-up PR
   // from the same branch). Keep every record: which one covers the branch's
@@ -281,7 +296,7 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
   const assessed: TidyWorktree[] = worktrees.map((record) => {
     try {
       return assessWorktree({
-        record, repoRoot, comparisonBase, controlWorktree, here, prMergeCommits, protections, liveCwds, now, livenessGraceMs
+        record, repoRoot, comparisonBase, controlWorktree, here, prMergeCommits, protections, liveCwds, now, livenessGraceMs, squash
       });
     } catch (error) {
       // Only a detached head can be unreadable here. Reporting it as unmerged
@@ -300,7 +315,8 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
     comparisonBase,
     claimedByWorktree,
     includeOwn: !options.excludeOwnBranches,
-    prMergeCommits
+    prMergeCommits,
+    squash
   });
 
   let run: string | null = null;
@@ -331,7 +347,8 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
           protections: currentProtections,
           liveCwds: currentLiveCwds,
           now,
-          livenessGraceMs
+          livenessGraceMs,
+          squash
         });
         Object.assign(entry, current);
         if (entry.verdict === "merged" || entry.verdict === "missing" || entry.verdict === "detached") {
@@ -410,7 +427,7 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
         // The preview-time verdict is not trusted for the delete itself: a
         // fetch, another process's commit, or a rewritten PR record between
         // preview and this transaction must be caught here, not assumed away.
-        const recheck = evaluateMerge({ cwd: repoRoot, branch: entry.branch, compareRef: comparisonBase.ref, prMergeCommits, revision: expectedTip });
+        const recheck = evaluateMerge({ cwd: repoRoot, branch: entry.branch, compareRef: comparisonBase.ref, prMergeCommits, revision: expectedTip, squash });
         if (!recheck.merged) {
           entry.verdict = "unmerged";
           entry.ahead = recheck.ahead;
@@ -464,8 +481,9 @@ function assessWorktree(input: {
   liveCwds: Set<string> | null;
   now: Date;
   livenessGraceMs: number;
+  squash?: SquashLookup;
 }): TidyWorktree {
-  const { record, comparisonBase, controlWorktree, here, prMergeCommits, protections, liveCwds, now, livenessGraceMs } = input;
+  const { record, comparisonBase, controlWorktree, here, prMergeCommits, protections, liveCwds, now, livenessGraceMs, squash } = input;
   const compareRef = comparisonBase.ref;
   const branch = shortBranch(record.branch);
   const base: Omit<TidyWorktree, "verdict" | "reason"> = {
@@ -507,7 +525,7 @@ function assessWorktree(input: {
     return { ...base, verdict: "protected", reason: `Holds the base branch.` };
   }
   const protection = protections.get(pathKey(record.path));
-  if (protection && !handoffServed(protection, { path: record.path, branch, compareRef, prMergeCommits })) {
+  if (protection && !handoffServed(protection, { path: record.path, branch, compareRef, prMergeCommits, squash })) {
     return { ...base, verdict: "protected", reason: protection.reason };
   }
 
@@ -535,8 +553,12 @@ function assessWorktree(input: {
 
   if (branch === null) {
     const reachable = isAncestor(record.path, record.head, compareRef);
-    return reachable
-      ? { ...base, verdict: "detached", mergeProof: "ancestry", reason: "Detached at a commit the base branch already contains." }
+    if (reachable) return { ...base, verdict: "detached", mergeProof: "ancestry", reason: "Detached at a commit the base branch already contains." };
+    // A pull-request fix worker checks the PR's head out detached and pushes it back to the PR's branch,
+    // so once that PR is squash-merged its commit is on the base only in squashed form.
+    const landed = detachedHeadLanded({ cwd: record.path, head: record.head, compareRef, prMergeCommits, squash });
+    return landed
+      ? { ...base, verdict: "detached", mergeProof: landed.proof, reason: landed.reason }
       : {
           ...base,
           ahead: countCommits(record.path, compareRef, record.head),
@@ -545,7 +567,7 @@ function assessWorktree(input: {
         };
   }
 
-  const merge = evaluateMerge({ cwd: record.path, branch, compareRef, prMergeCommits });
+  const merge = evaluateMerge({ cwd: record.path, branch, compareRef, prMergeCommits, squash });
   const pushed = hasUpstream(record.path, branch);
 
   if (merge.merged) {
@@ -636,6 +658,7 @@ function handoffServed(protection: WorktreeProtection, input: {
   branch: string | null;
   compareRef: string;
   prMergeCommits: Map<string, PrMergeRecord[]>;
+  squash?: SquashLookup;
 }): boolean {
   if (protection.kind !== "handoff-reservation") return false;
   if (input.branch === null) return false;
@@ -645,7 +668,8 @@ function handoffServed(protection: WorktreeProtection, input: {
     cwd: input.path,
     branch: input.branch,
     compareRef: input.compareRef,
-    prMergeCommits: input.prMergeCommits
+    prMergeCommits: input.prMergeCommits,
+    squash: input.squash
   }).merged;
 }
 
@@ -657,6 +681,31 @@ function branchMovedSinceCreation(cwd: string, branch: string): boolean {
   const commits = reflog.split("\n").map((entry) => entry.trim()).filter(Boolean);
   if (!commits.every((commit) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit))) return false;
   return new Set(commits).size > 1;
+}
+
+/**
+ * Whether a detached worktree's commit landed even though the base does not
+ * contain it: squashed onto the base, or the exact head of a merged pull
+ * request whose merge commit is on the base. A detached head has no name to
+ * look a pull request up by, so only an exact head match vouches for it.
+ */
+function detachedHeadLanded(input: {
+  cwd: string;
+  head: string;
+  compareRef: string;
+  prMergeCommits: Map<string, PrMergeRecord[]>;
+  squash?: SquashLookup;
+}): { proof: MergeProof; reason: string } | null {
+  const { cwd, head, compareRef, prMergeCommits, squash } = input;
+  if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
+  const baseName = compareRef.replace(/^origin\//, "");
+  const records = [...prMergeCommits.values()].flat().filter((record) => record.headRefOid === head).sort((a, b) => a.number - b.number);
+  const pr = records.find((record) => isAncestor(cwd, record.sha, compareRef));
+  if (pr) return { proof: "pull-request", reason: `Detached at the head of PR #${pr.number}, which merged: ${pr.sha.slice(0, 8)} is on ${baseName}.` };
+  if (squash && isSquashEquivalent(cwd, compareRef, head, squash())) {
+    return { proof: "squash", reason: `Detached at ${head.slice(0, 8)}, whose changes landed on ${baseName} as one squashed commit and are still there.` };
+  }
+  return null;
 }
 
 /**
@@ -682,6 +731,8 @@ export function evaluateMerge(input: {
    * message, since a pinned tip has no name of its own to report.
    */
   revision?: string;
+  /** The base branch's recent patch-ids, for the squash proof. Omitted: no squash proof. */
+  squash?: SquashLookup;
 }): { merged: true; proof: MergeProof; reason: string } | { merged: false; ahead: number; reason: string } {
   const { cwd, branch, compareRef, prMergeCommits } = input;
   const revision = input.revision ?? branch;
@@ -724,6 +775,15 @@ export function evaluateMerge(input: {
     };
   }
 
+  // Offline, when no pull-request record vouches: one set lookup against the base's recent patch-ids, read once per run.
+  if (input.squash && isSquashEquivalent(cwd, compareRef, revision, input.squash())) {
+    return {
+      merged: true,
+      proof: "squash",
+      reason: `Everything ${branch} changes landed on ${baseName} as one squashed commit, and is still there.`
+    };
+  }
+
   return {
     merged: false,
     ahead,
@@ -737,8 +797,9 @@ function assessBranches(input: {
   claimedByWorktree: Set<string>;
   includeOwn?: boolean;
   prMergeCommits: Map<string, PrMergeRecord[]>;
+  squash?: SquashLookup;
 }): TidyBranch[] {
-  const { repoRoot, comparisonBase, claimedByWorktree, includeOwn, prMergeCommits } = input;
+  const { repoRoot, comparisonBase, claimedByWorktree, includeOwn, prMergeCommits, squash } = input;
   const compareRef = comparisonBase.ref;
   const baseName = compareRef.replace(/^origin\//, "");
 
@@ -753,7 +814,7 @@ function assessBranches(input: {
     .map((branch) => {
       const agentOwned = SAFE_TASK_BRANCH.test(branch);
       const pushed = hasUpstream(repoRoot, branch);
-      const merge = evaluateMerge({ cwd: repoRoot, branch, compareRef, prMergeCommits });
+      const merge = evaluateMerge({ cwd: repoRoot, branch, compareRef, prMergeCommits, squash });
 
       if (!merge.merged) {
         return {
@@ -1073,7 +1134,7 @@ export function renderTidyListSuccess(response: CommandSuccess<TidyListCommandDa
   for (const manifest of runs) {
     lines.push(`${manifest.run} — ${manifest.createdAt} — ${manifest.branches.length} branch(es), ${manifest.worktrees.length} worktree(s)`);
     for (const branch of manifest.branches) lines.push(`    branch   ${branch.branch}`);
-    for (const worktree of manifest.worktrees) lines.push(`    worktree ${worktree.worktreePath}${worktree.branch ? ` [${worktree.branch}]` : ""}`);
+    for (const worktree of manifest.worktrees) lines.push(`    worktree ${worktree.worktreePath}${worktree.branch ? ` [${worktree.branch}]` : ""}${worktree.purgedAt ? ` (files purged ${worktree.purgedAt}; undo re-creates it at its commit)` : ""}`);
   }
   lines.push("");
   lines.push("Restore a run with: arcadia tidy undo <run>");

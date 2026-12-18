@@ -3342,17 +3342,29 @@ ln -sf "$(pwd)/scripts/arcadia" ~/.local/bin/arcadia
 
 Agent sessions leave worktrees and branches behind. `arcadia tidy` quarantines
 the ones whose work is provably already on the base branch, and reports
-everything else without touching it. **Nothing is ever deleted** — retirement
-relocates a branch's history and a worktree's files into a recoverable
-location under this repository's own `.git` directory, and `arcadia tidy undo
-<run>` reverses it byte-for-byte:
+everything else without touching it. Retirement relocates a branch's history
+and a worktree's files into a recoverable location under this repository's own
+`.git` directory, and `arcadia tidy undo <run>` reverses it byte-for-byte.
+After 14 days in quarantine a worktree's files are deleted to give the disk
+back (`tidy purge`); its commit stays pinned, so undo still re-creates the
+worktree at that commit, without its gitignored files:
 
 ```sh
 arcadia tidy              # dry run — nothing is changed
 arcadia tidy --apply      # quarantines what the dry run listed
 arcadia tidy list         # show every quarantined run still recoverable
 arcadia tidy undo <run>   # restore exactly what that run quarantined
+arcadia tidy purge        # free the files of worktrees quarantined over 14 days
+arcadia tidy projects     # preview every project at once; --apply to tidy them
 ```
+
+You rarely need to run it. The Operator app (`arcadia loop serve`) runs
+`arcadia tidy projects --if-due --apply` in the background: every project once
+a day, a project sooner (at most every two hours) when the PR flow pulls newly
+merged work into its checkout, and a failed project again an hour later. Each
+run then frees quarantine older than 14 days. What happened to each project is
+kept in the workspace's `loop/tidy-sync.json`. Turn it off with
+`ARCADIA_TIDY_DAILY=0`.
 
 `--apply` also requires the Arcadia workspace (resolved normally, or supplied
 with `--workspace`). Before quarantining anything, `tidy` checks live
@@ -3366,7 +3378,8 @@ The Git safety rule is: **nothing is quarantined unless its working tree is
 clean and every branch change is proven present on the base branch** — or the
 worktree is registered but its directory is provably gone (`missing`). Proof
 may be literal ancestry, patch equivalence whose net effect is still present,
-or a verified merged pull-request commit. Git rechecks dirty state at
+a squash match whose net effect is still present, or a verified merged
+pull-request commit. Git rechecks dirty state at
 quarantine time, and branch quarantine is one atomic `git update-ref --stdin`
 transaction that verifies the branch's tip before moving it, so a concurrently
 advanced branch survives untouched. A worktree whose path is unreachable right
@@ -3430,12 +3443,17 @@ worktree (its directory is gone, but Git still registers it) has only its
 admin directory quarantined this way, instead of being discarded by `git
 worktree prune`.
 
-`tidy` proves a branch landed three ways before quarantining it, and reports
+`tidy` proves a branch landed four ways before quarantining it, and reports
 which one applied: plain **ancestry**, **patch equivalence** (`git cherry`,
 which sees through cherry-picks, rebases, and amended commits with no
-network), or a verified **merged pull request** (checking the commit GitHub
-actually produced, not just its "merged" label). A branch is only called
-unmerged once all three decline it.
+network), a verified **merged pull request** (checking the commit GitHub
+actually produced, not just its "merged" label), or a **squash** match (the
+branch's whole diff has the same patch-id as one commit on the base from the
+last 120 days, and reversing that diff against the base still applies, so it
+was not reverted since; no network). A branch is only called unmerged once all
+four decline it. A detached worktree, which is what a pull-request fix worker
+leaves, is retired when the base contains its commit, when its commit is the
+exact head of a merged pull request, or on the same squash match.
 
 ### Recovering a tidy run
 

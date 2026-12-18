@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { requestTidy } from "../loop/tidySync.js";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, type Command } from "commander";
@@ -744,7 +745,8 @@ export function registerLoopCommands(program: Command): void {
               files: githubPrFiles,
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
-          : undefined
+          : undefined,
+        tidySync: tidySyncFor(loopApi.store.stateDir)
       });
       process.stdout.write([
         `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"}; board refresh: ${refreshing ? `every ${boardRefreshMinutes()} minutes` : `off, set ${BOARD_REFRESH_ENV}=1 to turn it on`}; PR flow: ${served.prFlow && served.prFlow !== "off" ? served.prFlow : `off, set ${PR_FLOW_ENV}=1 to turn it on`})`,
@@ -785,6 +787,31 @@ export function waySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.en
       (error, _stdout, stderr) => (error ? reject(new Error(stderr.trim().split("\n").at(-1) || error.message)) : resolve())
     );
   });
+}
+
+/**
+ * Arcadia tidying every project daily, as `arcadia tidy projects --if-due
+ * --apply` in a process of its own: a large repository takes minutes of git
+ * work, which would hold up the app. Only for the workspace's own loop state,
+ * like the Way updates above. Off with ARCADIA_TIDY_DAILY=0.
+ */
+export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.env): { run: () => Promise<void>; request: (repoPath: string) => void } | undefined {
+  if (env.ARCADIA_TIDY_DAILY === "0") return undefined;
+  let workspace: string | null = null;
+  try { workspace = resolveWorkspace({ env }).workspacePath ?? null; } catch { /* no workspace: nothing to tidy against */ }
+  if (!workspace || path.resolve(stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
+  const home = workspace;
+  return {
+    request: (repoPath) => requestTidy(stateDir, repoPath),
+    run: () => new Promise((resolve, reject) => {
+      execFile(
+        process.execPath,
+        [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home],
+        { encoding: "utf8", timeout: 90 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
+        (error, _stdout, stderr) => (error ? reject(new Error(stderr.trim().split("\n").at(-1) || error.message)) : resolve())
+      );
+    })
+  };
 }
 
 /** What every tick needs: a fresh worker launcher, the merge check, and the digest notifier when any backend is on. */
@@ -868,6 +895,7 @@ interface OperatorAppModule {
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
+    tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
     assetsDir?: string;
   }): Promise<{
