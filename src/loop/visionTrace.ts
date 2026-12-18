@@ -33,6 +33,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { VisionRecovery } from "../ask/visionRecovery.js";
 import { redactSecrets } from "../sessions/validationEvidence.js";
+import { checksFor, reportedChecks } from "./closeout.js";
+import { isSettled } from "./model.js";
 import { assertSlug, withFileLock, writeJsonAtomic } from "./store.js";
 import type { LoopProject, LoopTask } from "./types.js";
 import type { PortfolioView, VisionAuthor } from "./visions.js";
@@ -171,9 +173,30 @@ export interface IntentionTrace {
 export interface IntentionTraceView {
   kind: "vision-trace";
   project: string;
+  m0: { provedAt: string | null; unmet: string | null; waiting: string[] };
   intentions: IntentionTrace[];
   problems: TraceProblem[];
   authority: { createsWork: false; changesPriorities: false };
+}
+
+/** Only the Vision Board's proof step can clear this gate. In particular,
+ * "M0.6 fix" is implementation work, even when its PR has landed. */
+function m0Proof(project: LoopProject | null, recovery: VisionRecovery): IntentionTraceView["m0"] {
+  const pending = (unmet: string) => ({ provedAt: null, unmet, waiting: Object.keys(MILESTONE_MAP) });
+  const plans = project?.plans.filter((p) => p.title === "Arcadia Vision Board · Nothing is lost" && p.status !== "draft");
+  const proofs = project?.tasks.filter((t) => !t.withdrawn && /^M0\.6\s*·/.test(t.title)
+    && plans?.some((p) => p.id === t.planId)) ?? [];
+  const proof = proofs.length === 1 ? proofs[0] : undefined;
+  if (recovery.status !== "complete") return pending("M0.6 · Recover the vision, both sources and all 14 intentions");
+  if (!proof?.acceptance.length) return pending("M0.6 · Prove a fresh agent can recover both levels without reminders");
+  const attempt = proof.attempts.at(-1);
+  const checks = checksFor(proof.acceptance, reportedChecks(attempt?.report));
+  const unmet = checks.find((check) => check.met !== "yes" || !check.evidence.trim());
+  if (unmet) return pending("M0.6 · " + unmet.criterion);
+  if (!isSettled(proof) || attempt?.outcome !== "done" || !attempt.endedAt || !Number.isFinite(Date.parse(attempt.endedAt))) {
+    return pending(proof.title);
+  }
+  return { provedAt: attempt.endedAt, unmet: null, waiting: [] };
 }
 
 function hash(value: unknown): string {
@@ -487,7 +510,7 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       proof, stale: stale.map(ev)
     };
   });
-  return { kind: "vision-trace", project: recovery.project, intentions, problems, authority: { createsWork: false, changesPriorities: false } };
+  return { kind: "vision-trace", project: recovery.project, m0: m0Proof(project, recovery), intentions, problems, authority: { createsWork: false, changesPriorities: false } };
 }
 
 // ---- Portfolio aspirations, links and the suggested synthesis ----

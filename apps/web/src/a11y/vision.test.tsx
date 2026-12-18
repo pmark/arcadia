@@ -65,6 +65,10 @@ describe("Vision evidence", () => {
           const stop = href({ name: "vision", landmark: landmark.id });
           expect(host.querySelector(`a[href="${stop}"]`)?.textContent).toContain(landmark.title);
           await visit(stop);
+          if (landmark.id !== "M0") {
+            expect(host.textContent).toContain(`${landmark.id} waiting on M0`);
+            expect(host.textContent).toContain("M0.6 · Prove a fresh agent can recover both levels without reminders");
+          }
           expect(host.querySelector('[aria-current="location"]')?.getAttribute("href")).toBe(stop);
           for (const intention of landmark.intentionIds) {
             const mark = href({ name: "vision", landmark: landmark.id, intention });

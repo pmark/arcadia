@@ -13,12 +13,15 @@ import { promisify } from "node:util";
 import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerLoopCommands } from "../src/commands/loop.js";
+import * as visionRecovery from "../src/ask/visionRecovery.js";
+import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import type { VisionRecovery, RecoveredIntention } from "../src/ask/visionRecovery.js";
 import { LoopApi } from "../src/loop/api.js";
 import { LoopStore } from "../src/loop/store.js";
 import type { LoopTask } from "../src/loop/types.js";
 import { MILESTONE_MAP, TraceRefusal, type LedgerInput } from "../src/loop/visionTrace.js";
 import { createVisionSource } from "../apps/web/server/vision.ts";
+import { createLoopSource } from "../apps/web/server/loopSource.ts";
 
 const temporary: string[] = [];
 afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -36,10 +39,11 @@ function recovery(overrides: { milestoneOf?: Record<string, string>; fingerprint
     criterionIndex: Number(id.slice(1)) + 2, source: { requestId: FLOW.requestId, proposalId: FLOW.proposalId, lessonId: "lesson_79e1652676ed3a54684b" }, boardLandmark: m
   }))).sort((a, b) => a.id.localeCompare(b.id));
   return {
-    kind: "vision-recovery", project: "arcadia", status: "complete", vision: null,
+    kind: "vision-recovery", project: "arcadia", status: "complete",
+    vision: { lessonId: "lesson_79e1652676ed3a54684b", text: "Protect flow.\nKeep every promise.", version: 2, scope: "project:arcadia", lastKnown: false, freshness: "current", versions: [] },
     sources: {
       flow: { role: "flow", requested: FLOW, status: "found", readFrom, criteriaCount: 18, settlement: null, supersededBy: [] },
-      board: { role: "board", requested: FLOW, status: "found", readFrom, criteriaCount: 6, settlement: null, supersededBy: [] }
+      board: { role: "board", requested: visionRecovery.ARCADIA_VISION_SOURCES.board, status: "found", readFrom: { ...readFrom, ...visionRecovery.ARCADIA_VISION_SOURCES.board }, criteriaCount: 6, settlement: null, supersededBy: [] }
     },
     framing: [], intentions, landmarks: [], boardGuidance: [], problems: [], readOnly: true
   };
@@ -84,7 +88,60 @@ const rec = (api: LoopApi, requestId: string, input: LedgerInput, by: { surface:
 
 const checkpointTime = () => new Date("2026-12-19T10:00:00Z");
 
+const criterion = "Compare the board with the incoming agent brief.";
+function proofTask(met: "yes" | "partly") {
+  return task("proof", "M0.6 · Prove recovery", {
+    status: "done", acceptance: [criterion], persona: "quinn",
+    attempts: [{ id: "proof-attempt", workerId: null, persona: "quinn", startedAt: FLOW.createdAt,
+      endedAt: "2026-12-18T19:42:00.000Z", outcome: "done", links: [], summary: null,
+      report: { checks: [{ criterion, met, evidence: "Compared all 14 intentions." }] } }]
+  });
+}
+
 describe("vision checkpoints", () => {
+  it("dates M0 in the ordinary written and spoken briefing only after the actual proof passes", async () => {
+    const { root, store, stateDir } = setUp();
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    const source = createLoopSource(api, { conversationsDir: path.join(root, "conversations"), now: checkpointTime });
+    plan(store, [proofTask("partly"), { ...proofTask("yes"), id: "fix", title: "M0.6 fix · Show M0" }]);
+    const before = await source.brief!();
+    expect(before.lines.join(" ")).not.toContain("M0");
+    expect(before.spoken).not.toContain("M0");
+    const project = store.readProject("arcadia")!;
+    project.tasks[0] = proofTask("yes");
+    store.writeProject(project);
+    const after = await source.brief!();
+    const win = "M0 · Nothing is lost. M0.6 proof passed on 2026-12-18 UTC.";
+    expect(after.lines).toContain(win);
+    expect(after.spoken).toContain(win);
+    expect(api.visionTrace(recovery()).m0.waiting).toEqual([]);
+    project.tasks[0].pendingMerges = ["https://github.com/example/test/pull/1"];
+    store.writeProject(project);
+    expect((await source.brief!()).spoken).not.toContain(win);
+  });
+
+  it("routes all four causes once across repeated handoffs and a restart without opening Vision", () => {
+    const { store, stateDir } = setUp();
+    const restart = () => new LoopApi(stateDir, {}, checkpointTime, recovery);
+    const api = restart();
+    plan(store, recovery().intentions.filter((i) => i.id !== "F01").map((i) => task(i.id, "Deliver " + i.id)));
+    rec(api, "defer-f02", { kind: "deferral", intention: "F02", owner: "ellis", reason: "wait", wake: { kind: "date", on: "2026-12-18" } }, rowanAgent);
+    rec(api, "stale-f03", { kind: "evidence", intention: "F03", stage: "reachable", ref: "older build", sourceRevision: "old" }, rowanAgent);
+    rec(api, "broken-f04", { kind: "evidence", intention: "F04", stage: "regression", ref: "check failed", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    const handoff = (loop: LoopApi) => loop.visionCheckpoints.run("handoff", { kind: "coordinator" });
+    const first = handoff(api);
+    expect(first.changed.map((r) => [r.intention, r.cause, r.owner]).sort()).toEqual([
+      ["F01", "missing-link", "rowan"], ["F02", "deferral-due", "ellis"],
+      ["F03", "stale-evidence", "rowan"], ["F04", "regression-open", "ellis"]
+    ]);
+    api.visionCheckpoints.acknowledge(first.occurrences);
+    for (const loop of [api, restart()]) {
+      expect(handoff(loop)).toMatchObject({ open: first.changed, changed: [], occurrences: [] });
+      expect(loop.listCards()).toEqual([]);
+      expect(loop.getProject("arcadia").tasks.every((t) => !t.attempts.length)).toBe(true);
+    }
+  });
+
   it("runs the same check on plan approval, worker handoff, milestone review and release review without a board read", async () => {
     const { store, stateDir } = setUp();
     let available = true;
@@ -100,13 +157,14 @@ describe("vision checkpoints", () => {
     expect(start.mock.calls[0][0].brief).toContain("F01 (deferral-due, ellis)");
     expect(start.mock.calls[0][0].brief).not.toMatch(/Private personal reason|F04 \(missing-owner|F02 \(missing-link/);
     const restricted = api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: "t_other" });
-    expect(restricted.lines).toEqual([]);
+    expect(restricted.lines.join(" ")).not.toContain("Vision follow-up");
 
     rec(api, "regression-at-checkpoint", { kind: "evidence", intention: "F01", stage: "regression", sourceRevision: FLOW.fingerprint, ref: "private observation" }, rowanAgent);
     rec(api, "milestone-checkpoint", { kind: "review", intentions: ["F01"] }, rowanAgent);
     const source = createVisionSource(api);
     source.visionReleaseReview!();
     expect(check.mock.calls.map(([event]) => event)).toEqual(["planning", "handoff", "handoff", "milestone-review", "release-review"]);
+    expect(api.visionCheckpoints.run("handoff", { kind: "worker", project: "other", task: "t_f01" }).lines).toEqual([]);
     const open = (await source.vision!()).followUps!;
     expect(open).toEqual(expect.arrayContaining([
       expect.objectContaining({ intention: "F01", cause: "regression-open", owner: "ellis" }),
@@ -118,6 +176,12 @@ describe("vision checkpoints", () => {
     expect(pending.lines.length).toBeGreaterThan(0);
     expect(pending.lines.join(" ")).not.toMatch(/private|observation/i);
     source.acknowledgeVisionBrief!(pending.occurrences);
+    for (const brief of [start.mock.calls[0][0].brief, source.prepareVisionBrief!("arcadia")!.lines.join("\n")]) {
+      expect(brief).toContain(recovery().vision!.text);
+      const { flow, board, lessonId } = visionRecovery.ARCADIA_VISION_SOURCES;
+      for (const id of [flow.requestId, flow.proposalId, board.requestId, board.proposalId, lessonId]) expect(brief).toContain(id);
+      for (const id of visionRecovery.INTENTION_IDS) expect(brief).toContain(`Name of ${id}.`);
+    }
     expect(source.prepareVisionBrief!("arcadia")!.occurrences).not.toEqual(expect.arrayContaining(pending.occurrences));
 
     available = false;
@@ -521,6 +585,25 @@ describe("CLI: loop vision record and synthesis", () => {
       process.exitCode = 0;
     }
   }
+
+  it("names the same unmet proof criterion on the CLI and Operator for every later landmark", async () => {
+    const { root, store, stateDir } = setUp();
+    plan(store, [proofTask("partly")]);
+    const workspace = path.join(root, "workspace");
+    initWorkspace(workspace);
+    const read = vi.spyOn(visionRecovery, "recoverVision").mockReturnValue(recovery());
+    try {
+      const result = await cli(["vision", "trace", "--workspace", workspace, "--state", stateDir]);
+      expect(result.code, result.err).toBe(0);
+      const source = createVisionSource(new LoopApi(stateDir, {}, checkpointTime, recovery));
+      const board = await source.vision!();
+      expect(board.evidence?.trace.m0.unmet).toContain(criterion);
+      for (const id of ["M1", "M2", "M3", "M4", "M5"]) {
+        expect(result.out).toContain(`${id} waiting on M0 · M0.6 · ${criterion}`);
+        expect(board.evidence?.trace.m0.waiting).toContain(id);
+      }
+    } finally { read.mockRestore(); }
+  });
 
   it("lets an agent record a review but never an operator-only entry, and shows the synthesis", async () => {
     const { stateDir, ledgerFile, bytes } = setUp();

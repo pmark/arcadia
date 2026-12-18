@@ -100,6 +100,8 @@ The operator app (`apps/web`) opens on the Focus Board: every project's next ste
 
 Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**.
 
+While M0 is pending, select M1 through M5 to see which M0.6 check still needs proof. Once the proof passes, the morning brief gives its date. Arcadia’s agents receive the recovered vision, source records and all 14 intention names in their briefs.
+
 Use **Declare vision** or **Edit vision** for your portfolio statement. Open **Vision** in a Project to keep a separate statement. Project saves use the Project’s operator capture consent. Select **Share with portfolio** to include that vision in portfolio synthesis. Open a suggestion to see its citations or record your choice. Each aspiration counts distinct linked Project milestones in its own denominator.
 
 Launching is off by default:

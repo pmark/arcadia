@@ -86,11 +86,19 @@ exceptions. Vision renders the same follow-ups on demand.
 `visions/follow-ups.json` records routing and briefing receipts. Each open
 intention and cause has one assignment to its delivering task or Rowan. A
 matching proof closes the assignment and a recurrence opens a new occurrence.
-Worker briefs show only the next steps assigned to that task. Rowan gets changed
+Arcadia worker and coordinator briefs include the recovered vision, lesson version,
+both Ask references and all 14 intention names on every complete recovery.
+Worker follow-ups show only the next steps assigned to that task. Rowan gets changed
 exceptions in the Arcadia conversation. A successful turn acknowledges the
 briefing and open work remains visible in Vision. Evidence text and private
 Project details stay out of follow-up briefs. The morning brief includes
 unreviewed divergences supported by currently shared links.
+
+The trace and Operator show M1–M5 waiting on the first outstanding M0.6
+criterion. The Vision Board Plan’s original M0.6 proof step must be done,
+with no pending merges, complete recovery and a dated successful latest
+attempt with evidence for every step criterion. Only then does the morning
+brief give the proof date in UTC. A repair step cannot supply that proof.
 
 Portfolio links are rechecked against the Project vision, the declared
 aspiration and any explicit local milestone ID. A stale link stays visible for
