@@ -248,6 +248,43 @@ describe("the idea board", () => {
     expect(after.ideas).toHaveLength(1);
   });
 
+  it("gives ideas added while Iris is thinking their own look when her timer fired mid-look", async () => {
+    let release: () => void = () => undefined;
+    const looks: string[][] = [];
+    let slow = true;
+    const t = setup({
+      iris: async (input) => {
+        looks.push(input.ideas.map((i) => i.words));
+        if (slow) await new Promise<void>((r) => (release = r));
+        return { notes: "", advice: [], requests: [{ title: `From ${input.ideas.map((i) => i.words).join("+")}`, what: "W", why: "Y", done: ["d"], from: input.ideas.map((i) => i.id), kind: "polished" }] };
+      }
+    });
+    t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    await t.ideas.add({ name: "sky", words: "twinkle" });
+    // The quiet spell passes and Iris starts thinking.
+    await t.advance(3 * 60_000 + 100);
+    expect(looks).toEqual([["twinkle"]]);
+    // While she thinks, a new idea arrives; its quiet spell passes too, so its timer fires into "already looking".
+    await t.advance(1000);
+    await t.ideas.add({ name: "sky", words: "comets" });
+    await t.advance(3 * 60_000 + 100);
+    expect(looks).toHaveLength(1);
+    slow = false;
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    const mid = await t.ideas.view("sky");
+    expect(mid.requests.map((r) => r.title)).toEqual(["From twinkle"]);
+    expect(mid.ideas.find((i) => i.words === "comets")?.usedBy).toBeUndefined();
+    // The late idea is still news to Iris, and a timer waits for it.
+    expect(mid.nextLook).not.toBeNull();
+    expect(t.timers).toHaveLength(1);
+    await t.advance(3 * 60_000 + 100);
+    expect(looks).toEqual([["twinkle"], ["comets"]]);
+    const after = await t.ideas.view("sky");
+    expect(after.requests.map((r) => r.title)).toEqual(["From twinkle", "From comets"]);
+    expect(after.nextLook).toBeNull();
+  });
+
   it("looks after a restart at boards whose quiet spell passed", async () => {
     const t = setup();
     t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
