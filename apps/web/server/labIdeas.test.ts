@@ -183,9 +183,13 @@ describe("the idea board", () => {
   });
 
   it("records a look that failed before Iris ran, and doesn't retry it in a loop", async () => {
-    const t = setup({ context: () => Promise.reject(new Error("That experiment isn't in the Lab.")) });
+    // The experiment is there when the idea is added, and gone by the time Iris looks.
+    let gone = false;
+    const t = setup({ context: () => (gone ? Promise.reject(new Error("That experiment isn't in the Lab.")) : Promise.resolve({ title: "Sky", about: "", recent: [], page: "", others: [] } as never)) });
     t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
     await t.ideas.add({ name: "sky", words: "twinkle" });
+    gone = true;
+    await expect(t.ideas.add({ name: "sky", words: "more" })).rejects.toThrow(/isn't in the Lab/);
     await t.advance(3 * 60_000 + 100);
     const board = await t.ideas.view("sky");
     expect(board.problem).toMatch(/isn't in the Lab/);

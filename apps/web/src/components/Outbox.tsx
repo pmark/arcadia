@@ -7,7 +7,9 @@ import { dropQueued, retryQueued, useOutbox } from "../client/outbox.ts";
 import { useHostReachable } from "../client/network.ts";
 
 export function OutboxList({ slug }: { slug: string | null }) {
-  const items = useOutbox(slug);
+  // Every waiting message shows, not only this Project's: one the composer routed to another
+  // Project is still the operator's and must stay in sight. Those say where they're going.
+  const items = useOutbox();
   const reachable = useHostReachable();
   if (items.length === 0) return null;
   const waiting = items.filter((q) => !q.refused).length;
@@ -24,6 +26,7 @@ export function OutboxList({ slug }: { slug: string | null }) {
           return (
             <li key={q.id} className="row outbox-item" data-state={q.refused ? "refused" : "waiting"}>
               <span className="grow t-small outbox-words">{line}</span>
+              {q.slug !== slug && <span className="t-small outbox-to">to {q.slug}</span>}
               {q.refused && (
                 <button type="button" className="btn btn-quiet" onClick={() => retryQueued(q.id)} aria-label={`Send again: ${line}`}>
                   Send again
