@@ -6359,6 +6359,20 @@ details.activity-item[open] > .activity-item-line .chevron,
 .activity-earlier[open] > .activity-fold {
   margin-bottom: var(--space-gap-tight);
 }
+/* An open row shows its whole title. */
+.activity-item details[open] > .activity-item-line .step-line,
+details.activity-item[open] > .activity-item-line .step-line {
+  white-space: normal;
+  flex-wrap: wrap;
+  column-gap: var(--space-gap-tight);
+}
+.activity-item details[open] > .activity-item-line .step-latest {
+  flex: 1 1 auto;
+}
+.activity-item details[open] > .activity-item-line .step-title {
+  overflow: visible;
+  text-overflow: clip;
+}
 .activity-glance {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -6433,15 +6447,23 @@ details.activity-item[open] > .activity-item-line .chevron,
   gap: var(--space-gap-tight);
 }
 @media (max-width: 700px) {
-  /* On a phone the Project name gives way to the title; the open row still says it. */
-  .activity-item-line .step-latest {
+  /* On a phone the Project name gives way to the title while the row is closed; the open row says it. */
+  details:not([open]) > .activity-item-line .step-latest {
     display: none;
   }
   /* Titles show in full over two lines, as Focus's rows do on a phone. */
   .activity-item-line .step-line {
     white-space: normal;
   }
-  .activity-item-line .step-title {
+  /* Open on a phone: the mark and the whole title share the first line; the Project takes the next. */
+  .activity-item details[open] > .activity-item-line .step-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .activity-item details[open] > .activity-item-line .step-latest {
+    flex: 1 0 100%;
+  }
+  details:not([open]) > .activity-item-line .step-title {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;

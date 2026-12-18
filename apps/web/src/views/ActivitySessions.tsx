@@ -137,7 +137,8 @@ function SessionRow({ session: s, projects, now, busy, link }: {
         {s.project && s.taskId ? (
           <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug: s.project, tab: "map", sheet: { kind: "task", id: s.taskId } })} aria-label={`Work: ${task?.title ?? s.taskId}`}>Work</a>
         ) : <span className="muted">Not linked to work</span>}
-        <LinkForm session={s} projects={projects} busy={busy} link={link} />
+        {/* Keyed by the stored link, so a link changed elsewhere resets the form instead of being overwritten. */}
+        <LinkForm key={`${s.project ?? ""}|${s.taskId ?? ""}`} session={s} projects={projects} busy={busy} link={link} />
       </div>
     </ActivityItem>
   );

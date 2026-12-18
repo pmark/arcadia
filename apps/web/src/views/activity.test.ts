@@ -8,7 +8,7 @@ import { href, parse } from "../client/router.ts";
 import { placeName } from "../client/back.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { FIXTURE_NOW } from "../fixtures/data.ts";
-import { ActivityBody } from "./Activity.tsx";
+import { ActivityBody, dayWords } from "./Activity.tsx";
 
 // The real clock: workState reads it to tell working from stuck.
 const NOW = Date.now();
@@ -65,6 +65,11 @@ describe("honest words", () => {
     expect(glanceSpan(ago(25), NOW)).toBe("25 min");
     expect(glanceSpan(new Date(NOW).toISOString(), NOW)).toBe("now");
     expect(glanceSpan(null, NOW)).toBeNull();
+    // History's day dividers use calendar dates, so a 23-hour daylight-saving day still has a Yesterday.
+    const local = (y: number, m: number, d: number, h: number) => new Date(y, m, d, h, 30).getTime();
+    expect(dayWords(new Date(local(2026, 2, 8, 12)).toISOString(), local(2026, 2, 9, 0))).toBe("Yesterday");
+    expect(dayWords(new Date(local(2026, 2, 7, 23)).toISOString(), local(2026, 2, 9, 0))).not.toBe("Yesterday");
+    expect(dayWords(new Date(local(2026, 2, 9, 0)).toISOString(), local(2026, 2, 9, 0))).toBe("Today");
   });
 
   it("counts the portfolio in full phrases, and says no worker runs rather than nothing", () => {

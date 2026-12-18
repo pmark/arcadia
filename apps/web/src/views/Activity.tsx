@@ -323,12 +323,15 @@ function taskLink(slug: string, id: string) {
 }
 
 /** "Today", "Yesterday", else a short weekday and date, by the operator's own clock. */
-function dayWords(iso: string, now: number): string {
+export function dayWords(iso: string, now: number): string {
   const day = (t: number) => new Date(t).toDateString();
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return "Unknown day";
   if (day(at) === day(now)) return "Today";
-  if (day(at) === day(now - 86_400_000)) return "Yesterday";
+  // The previous calendar date, not 24 hours back, so a daylight-saving night still says Yesterday.
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day(at) === yesterday.toDateString()) return "Yesterday";
   return new Date(at).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 }
 
