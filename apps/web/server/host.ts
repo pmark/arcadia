@@ -199,6 +199,7 @@ export function reviewGateFor(opts: { source: OperatorSource; log: ConversationL
   return createReviewGate({
     file: joinPath(opts.stateDir, "reviews.jsonl"),
     runner: opts.reviewRunner ?? cliReviewRunner({ checkoutFor: projectCheckout(opts.source), model: opts.env.ARCADIA_REVIEW_MODEL || undefined, env: opts.env }),
+    onStart: () => opts.source.visionReleaseReview?.(),
     // The setting of the Project that owns the PR's repository; the asking conversation's when none does.
     settingFor: async (request) => {
       const owner = (await projectOfRepo(opts.source)(request.repo)) ?? request.slug;

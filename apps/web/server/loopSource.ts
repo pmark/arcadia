@@ -91,6 +91,7 @@ const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
   visions?: import("../../../src/loop/api.ts").LoopApi["visions"];
+  visionCheckpoints?: import("../../../src/loop/api.ts").LoopApi["visionCheckpoints"];
   visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
   visionTrace?: import("../../../src/loop/api.ts").LoopApi["visionTrace"];
   recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
@@ -924,7 +925,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         const at = now();
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
-        return composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
+        const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
+        const judgments = api.visionCheckpoints?.judgmentLines() ?? [];
+        if (judgments.length === 0) return brief;
+        return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
       }),
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
 

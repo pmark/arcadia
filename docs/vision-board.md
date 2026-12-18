@@ -1,6 +1,6 @@
 # Vision Board: recovering the vision and declaring visions
 
-Commands for Plan "Arcadia Vision Board · Nothing is lost" (M0.1, M0.2). Read before changing `src/ask/visionRecovery.ts`, `src/loop/visions.ts` or `src/loop/visionTrace.ts`.
+Commands and checkpoints for Plan "Arcadia Vision Board · Nothing is lost". Read before changing `src/ask/visionRecovery.ts`, `src/loop/visions.ts`, `src/loop/visionTrace.ts` or `src/loop/visionCheckpoint.ts`.
 
 ## Recover the vision and its 14 intentions: `arcadia agent-ask vision`
 
@@ -44,7 +44,7 @@ arcadia loop vision record --agent claude --request-id rev-f01-1 --entry '{"kind
 arcadia loop vision record --request-id asp-flow-1 --entry '{"kind":"aspiration","aspiration":"protect-flow","text":"…"}'   # operator's terminal
 ```
 
-One deterministic view, derived on every read (nothing cached, no backlog):
+One deterministic view, derived on every read from:
 the recovered Asks (`agent-ask vision`, read-only), the Project's Plan steps,
 the declared visions and one append-only ledger, `<loop state>/visions/trace.json`.
 Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
@@ -74,3 +74,28 @@ Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
   goal, permission, Plan or priority. A Project whose consent or sharing is
   withdrawn drops out of every view; its links and choices are counted as
   suppressed, never quoted.
+
+## Recheck promises at existing checkpoints (M0.5)
+
+Saving or revising a Plan, starting or resuming a worker, recording a milestone
+review, and reviewing a pull request all run the trace against current local
+records. Worker completion and its pull request's resolution also run the
+check. Skipping a checkpoint leaves the next one able to reconstruct the open
+exceptions. Vision renders the same follow-ups on demand.
+
+`visions/follow-ups.json` records routing and briefing receipts. Each open
+intention and cause has one assignment to its delivering task or Rowan. A
+matching proof closes the assignment and a recurrence opens a new occurrence.
+Worker briefs show only the next steps assigned to that task. Rowan gets changed
+exceptions in the Arcadia conversation. A successful turn acknowledges the
+briefing and open work remains visible in Vision. Evidence text and private
+Project details stay out of follow-up briefs. The morning brief includes
+unreviewed divergences supported by currently shared links.
+
+Portfolio links are rechecked against the Project vision, the declared
+aspiration and any explicit local milestone ID. A stale link stays visible for
+review and drops out of current themes. Recording new evidence for the same
+Project, aspiration and milestone supersedes the earlier link in the view.
+The ledger keeps the earlier entry and operator choices. Sharing and consent
+are checked on every read, including before the next checkpoint. These checks
+run locally and add no worker launches, notifications or queue changes.

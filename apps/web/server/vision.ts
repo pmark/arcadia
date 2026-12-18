@@ -8,9 +8,11 @@ import { OperatorError, type LoopProject, type OperatorSource } from "../src/con
 import type { LinkedMilestone } from "../src/contract/vision.ts";
 
 type VisionApi = Pick<LoopApi, "visions" | "visionLedger" | "visionTrace" | "recordVision"> & {
+  visionCheckpoints?: LoopApi["visionCheckpoints"];
   getProject(slug: string): Pick<LoopProject, "tasks" | "plans">;
 };
 const operator = { surface: "operator" } as const;
+const VISION_PROJECT = ARCADIA_VISION_SOURCES.project;
 
 /** The same read-only workspace and recovery used by `arcadia agent-ask vision`. */
 export function recoverOperatorVision(): VisionRecovery | undefined {
@@ -45,11 +47,24 @@ function projectRecords(api: VisionApi, slug: string) {
 }
 
 /** The trusted Operator surface; request bodies cannot supply an author or ledger verb. */
-export function createVisionSource(api: VisionApi, recover?: () => VisionRecovery | undefined): Pick<OperatorSource, "vision" | "saveVision" | "reviewSuggestion"> {
+export function createVisionSource(api: VisionApi, recover?: () => VisionRecovery | undefined): Pick<OperatorSource,
+  "vision" | "saveVision" | "reviewSuggestion" | "prepareVisionBrief" | "acknowledgeVisionBrief" | "visionReleaseReview"> {
   return {
+    prepareVisionBrief(slug) {
+      const check = slug === VISION_PROJECT ? api.visionCheckpoints?.observe("handoff", { kind: "coordinator" }) : null;
+      return check ? { lines: check.lines, occurrences: check.occurrences } : null;
+    },
+    acknowledgeVisionBrief(occurrences) {
+      api.visionCheckpoints?.acknowledge(occurrences);
+    },
+    visionReleaseReview() {
+      api.visionCheckpoints?.observe("release-review");
+    },
     async vision(project) {
       return checked(() => {
-        const portfolio = api.visions.portfolio();
+        const recovered = project === undefined || project === VISION_PROJECT ? recover?.() : undefined;
+        const refreshed = api.visionCheckpoints?.view(recovered, project);
+        const portfolio = refreshed?.portfolio ?? api.visions.portfolio();
         const declaration = project === undefined ? api.visions.view(scopeOf()) : api.visions.view(scopeOf(project));
         const allowed = new Set(portfolio.contributions.map((c) => c.project));
         const visibleDeclaration = project === undefined ? {
@@ -57,12 +72,12 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
           revisions: declaration.revisions.map((r) => ({ ...r, cites: r.cites?.filter((ref) => allowed.has(ref.split("@")[0])) })),
           current: declaration.current && { ...declaration.current, cites: declaration.current.cites?.filter((ref) => allowed.has(ref.split("@")[0])) }
         } : declaration;
-        const entries = api.visionLedger.entries();
+        const entries = refreshed ? [] : api.visionLedger.entries();
         const visibleProjects = project === undefined ? [...allowed] : [...new Set([...allowed, project])];
-        const trace = portfolioTrace(portfolio, visibleProjects, entries);
-        const synthesis = suggestSynthesis(portfolio, trace, entries);
-        const recovery = project === undefined || project === ARCADIA_VISION_SOURCES.project ? recover?.() : undefined;
-        const intentTrace = recovery && api.visionTrace(recovery);
+        const trace = refreshed?.trace ?? portfolioTrace(portfolio, visibleProjects, entries);
+        const synthesis = refreshed?.synthesis ?? suggestSynthesis(portfolio, trace, entries);
+        const recovery = project === undefined || project === VISION_PROJECT ? refreshed?.recovery ?? recovered : undefined;
+        const intentTrace = recovery && (refreshed?.intentions ?? api.visionTrace(recovery));
         const evidencedTasks = new Set(intentTrace?.intentions.flatMap((i) => i.steps.map((s) => s.task)));
         const tasksWithDecisions = recovery && evidencedTasks.size > 0
           ? projectRecords(api, recovery.project)?.tasks.filter((t) => t.openCardId && evidencedTasks.has(t.id)) ?? [] : [];
@@ -95,7 +110,8 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
             kind: synthesis.kind, declared: synthesis.declared, observed: synthesis.observed,
             suggested: synthesis.suggested, heldChoices: synthesis.heldChoices, authority: synthesis.authority
           },
-          milestones
+          milestones,
+          followUps: refreshed?.followUps.filter((row) => project === undefined || row.project === project)
         };
       });
     },

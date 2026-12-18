@@ -1,6 +1,7 @@
 import type { VisionRecovery, RecoveredIntention, RecoveredLandmark } from "../../../../src/ask/visionRecovery.ts";
 import type { IntentionTraceView, PortfolioTraceView, SynthesisView } from "../../../../src/loop/visionTrace.ts";
 import type { VisionView } from "../../../../src/loop/visions.ts";
+import type { VisionFollowUp } from "../../../../src/loop/visionCheckpoint.ts";
 
 export const LANDMARKS = ["M0", "M1", "M2", "M3", "M4", "M5"] as const;
 export const INTENTIONS = Array.from({ length: 14 }, (_, i) => `F${String(i + 1).padStart(2, "0")}`);
@@ -21,6 +22,7 @@ export interface VisionBoard {
   portfolio: Omit<PortfolioTraceView, "suppressed">;
   synthesis: Omit<SynthesisView, "suppressed">;
   milestones: LinkedMilestone[];
+  followUps?: VisionFollowUp[];
 }
 
 export interface LinkedMilestone {

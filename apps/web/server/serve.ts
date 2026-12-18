@@ -261,9 +261,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
+      visionCheckpoints: opts.api.visionCheckpoints,
       visionTrace: opts.api.visionTrace.bind(opts.api), recordVision: opts.api.recordVision.bind(opts.api),
       getProject: opts.api.getProject.bind(opts.api)
-    }, recoverOperatorVision));
+    }, opts.api.visionCheckpoints ? undefined : recoverOperatorVision));
   }
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");

@@ -166,6 +166,8 @@ export interface ReviewGateOptions {
   runner: ReviewRunner;
   /** The review skill setting of the Project that owns the PR's repository; "auto" when unset. */
   settingFor: (request: ReviewRequest) => Promise<string>;
+  /** Local checkpoint before publishing status or invoking the reviewer. */
+  onStart?: () => void;
   /** Told when a review finishes, to put the result in the conversation. */
   onDone?: (request: ReviewRequest, receipt: ReviewReceipt) => void | Promise<void>;
   /** Publishes each review's state as the head's GitHub commit status (REVIEW_STATUS_CONTEXT). */
@@ -245,6 +247,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
       if (now.state === "running") return now;
       const startedAt = new Date().toISOString();
       running.set(key(request), startedAt);
+      opts.onStart?.();
       void (async () => {
         await send(request, "pending", "Independent code review running.", { phase: "running", startedAt });
         let receipt: ReviewReceipt;
