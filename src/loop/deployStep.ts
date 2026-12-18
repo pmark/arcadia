@@ -37,7 +37,7 @@ export function deployCardLine(ship: string, merged: boolean): string {
 const APP_TERMS = /operator (?:web )?app|arcadia-web|(?:\.\/)?apps\/web|loop serve|\bupdate (?:button|press|arrow)|\/api\/v1\/app\/update/gi;
 // Anything else on the host, another machine, or anywhere else: never covered by the app's own update.
 const OTHER_TARGETS = /go-broker|services\.sh|restart-arcadia-services|recover-arcadia|promote-beta|walk-install|install\.sh|arcadia-app|migrat|publish|deploy|wrangler|vercel|cloudflare|pages|docker|fastlane|beta|pilot|litellm|discord|dashboard|intelligence|every|other|each|remote|production|staging|\$\(/i;
-const COMMAND_WORD = /(?<![\w./-])(?:pnpm|npm|npx|yarn|node|bash|sh|zsh|make|curl|git|gh|cargo|launchctl|kill|pkill|sudo|cp|mv|rm|echo|export|source)\s/g;
+const COMMAND_WORD = /(?<![\w./-])(?:pnpm|npm|npx|yarn|node|bash|sh|zsh|make|curl|git|gh|cargo|launchctl|kill|pkill|sudo|cp|mv|rm|echo|export|source)\s/gi;
 // The self-restart runs `pnpm install --frozen-lockfile` and the arcadia-web build only, never the root `pnpm build` (dist, worker hooks, the bot).
 const APP_COMMAND = /^pnpm (?:install(?: --frozen-lockfile)?|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)(?![\w-])/;
 // Where it runs: this checkout on this host. Read as filler once matched.
@@ -69,7 +69,7 @@ export function appOnlyShip(ship: string, env: NodeJS.ProcessEnv): boolean {
 
 const GENERIC_WORDS = new Set(("a an the it its this that to from of with under after once when by via e.g eg either or and then " +
   "run rebuild build restart start pull update updated install press use merge merged main latest new " +
-  "app pnpm --frozen-lockfile").split(" "));
+  "app --frozen-lockfile").split(" "));
 
 /** The app pulls merged main and restarts on its own only under the supervisor with the PR flow's pull on (apps/web/server/serve.ts). */
 export function selfUpdatingApp(env: NodeJS.ProcessEnv): boolean {

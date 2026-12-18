@@ -199,6 +199,8 @@ describe("operator app notes the app's own update covers", () => {
     "restart loop serve on every connected Mac",
     // The root build (dist, worker hooks, the bot) is not the app's own build.
     "pnpm build, then restart the operator app",
+    "Pnpm build and restart the operator app",
+    "Restart the operator app then PNPM BUILD",
     "npm run build and restart the web app",
     "pnpm install && pnpm build && run arcadia loop serve",
     // A flag the app doesn't already run with won't turn on by a same-environment restart.
