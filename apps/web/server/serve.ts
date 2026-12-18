@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
+import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
@@ -254,6 +255,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           logDir: join(opts.stateDir, "web", "dev-services")
         });
   const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
+    Object.assign(source, createVisionSource({
+      visions: opts.api.visions, visionLedger: opts.api.visionLedger,
+      visionTrace: opts.api.visionTrace.bind(opts.api), recordVision: opts.api.recordVision.bind(opts.api),
+      listProjects: opts.api.listProjects.bind(opts.api), getProject: opts.api.getProject.bind(opts.api)
+    }, recoverOperatorVision));
+  }
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.

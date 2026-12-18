@@ -1,0 +1,199 @@
+/** Operator Vision browser QA. Build arcadia-web, then run this file with node --import tsx. */
+import { chromium, expect } from "@playwright/test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ARCADIA_VISION_SOURCES, LANDMARK_IDS, type VisionRecovery } from "../../../src/ask/visionRecovery.ts";
+import { LoopApi } from "../../../src/loop/api.ts";
+import { MILESTONE_MAP, type LedgerInput } from "../../../src/loop/visionTrace.ts";
+import { createLoopSource } from "../server/loopSource.ts";
+import { createVisionSource } from "../server/vision.ts";
+import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
+import { matchRoute, ROUTES } from "../src/contract/routes.ts";
+
+const root = mkdtempSync(join(tmpdir(), "arcadia-vision-browser-"));
+const state = join(root, "state");
+const operator = { surface: "operator" } as const;
+const at = "2026-12-17T12:00:00.000Z";
+const source = { ...ARCADIA_VISION_SOURCES.flow, lessonId: ARCADIA_VISION_SOURCES.lessonId };
+const readFrom = { ...source, createdAt: at, fingerprint: "fixture-revision" };
+const recovery: VisionRecovery = {
+  kind: "vision-recovery", project: "arcadia", readOnly: true, status: "complete", problems: [],
+  vision: null, framing: [], boardGuidance: [],
+  sources: {
+    flow: { role: "flow", requested: source, readFrom, criteriaCount: 18, status: "found", settlement: null, supersededBy: [] },
+    board: { role: "board", requested: ARCADIA_VISION_SOURCES.board, readFrom, criteriaCount: 6, status: "found", settlement: null, supersededBy: [] }
+  },
+  landmarks: LANDMARK_IDS.map((id, n) => ({ id, title: `Promise ${id}`, demonstration: `Proof ${id}`, intentionIds: [...MILESTONE_MAP[id] ?? []], flowPromise: `Promise ${id}`, boardCriterionIndex: n })),
+  intentions: Object.entries(MILESTONE_MAP).flatMap(([milestone, ids]) => ids.map((id, n) => ({
+    id, name: `Intention ${id}`, milestone, motivation: `Promise ${milestone}`, recommendation: `Original ${id}`,
+    original: `Original ${id}`, test: `Proof ${milestone}`, boardLandmark: milestone, source, criterionIndex: n
+  })))
+};
+
+let api = new LoopApi(state);
+const projects = ["arcadia", "garden", "standalone", "private"];
+let sequence = 0;
+const record = (input: LedgerInput) => api.recordVision(input, { by: operator, requestId: `test-vision-${sequence++}` });
+const link = (project: string, aspiration: string, milestone: string, evidence: string) => record({
+  kind: "link", project, aspiration, milestone, evidence, stance: "advances"
+});
+let unavailable = false;
+let incomplete = false;
+const build = new URL("../dist/", import.meta.url);
+const base = "http://vision.arcadia.test";
+const browser = await chromium.launch().catch((error: unknown) => {
+  rmSync(root, { recursive: true, force: true });
+  throw error;
+});
+try {
+  for (const slug of projects) {
+    const repoPath = join(root, slug);
+    mkdirSync(join(repoPath, ".git"), { recursive: true });
+    api.registerProject({ slug, title: slug, repoPath });
+    api.drafts.setConsent(slug, "operator", "on", "cli");
+  }
+  api.visions.declare({ kind: "project", slug: "standalone" }, { requestId: "standalone-vision", text: "Observe the weather", shareable: true, by: operator });
+  const arcadia = api.getProject("arcadia");
+  arcadia.plans.push({ id: "test-plan", moduleId: null, title: "Vision QA", outcome: "Prove the board", status: "approved", proposalId: null, priority: 0, approvedAt: at, createdAt: at, updatedAt: at });
+  arcadia.tasks.push({ id: "blocked-focus", planId: "test-plan", title: "Deliver F01 F02 F05", acceptance: [], status: "needs-you", persona: "ellis", dependsOn: [], order: 0, attempts: [], openCardId: "decision-focus", createdAt: at, updatedAt: at });
+  arcadia.tasks.push({ id: "verified-return", planId: "test-plan", title: "Deliver F07 F08 F12", acceptance: [], status: "done", persona: "ellis", dependsOn: [], order: 1, attempts: [], openCardId: null, createdAt: at, updatedAt: at, mergedAt: at });
+  api.store.writeProject(arcadia);
+  for (const intention of MILESTONE_MAP.M2) {
+    for (const stage of ["reachable", "in-use"] as const) api.recordVision({ kind: "evidence", intention, stage, sourceRevision: readFrom.fingerprint, ref: "Observed fixture return" }, { by: { surface: "codex" }, requestId: `fixture-${intention}-${stage}` });
+    record({ kind: "confirm", intention, observation: `fixture-${intention}-in-use` });
+    record({ kind: "recognized", intention, sourceRevision: readFrom.fingerprint, ref: "Operator recognition" });
+  }
+
+  for (const width of [320, 1440]) {
+    const isPhone = width === 320;
+    const context = await browser.newContext({ viewport: { width, height: 840 }, hasTouch: isPhone, isMobile: isPhone, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    await page.route(`${base}/**`, async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (!url.pathname.startsWith(`${OPERATOR_API_PREFIX}/`)) {
+        const path = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+        return route.fulfill({ path: new URL(path, build).pathname });
+      }
+      const hit = matchRoute(request.method(), url.pathname.slice(OPERATOR_API_PREFIX.length));
+      if (!hit) return route.fulfill({ status: 404, json: { message: "Fixture route unavailable" } });
+      if (unavailable && (hit.name === "portfolioVision" || hit.name === "projectVision")) return route.abort();
+      const source = {
+        ...createLoopSource(api, { conversationsDir: join(root, "conversations") }),
+        ...createVisionSource(api, () => incomplete ? { ...recovery, status: "incomplete" } : recovery)
+      };
+      try {
+        const json: unknown = await ROUTES[hit.name].call(source, hit.params, url.searchParams, request.postDataJSON());
+        return route.fulfill({ json });
+      } catch (error) {
+        return route.fulfill({ status: 400, json: { message: error instanceof Error ? error.message : String(error) } });
+      }
+    });
+    await page.goto(`${base}/#/vision`);
+    const main = page.getByRole("main");
+    const landmarks = main.getByRole("navigation", { name: "Arcadia landmarks" });
+    await expect(main.getByText("14/14 recovered")).toBeVisible();
+    await expect(landmarks.getByRole("link", { name: /^M0 / })).toHaveAttribute("aria-current", "location");
+    await expect(main.getByText("Pending", { exact: true })).toBeVisible();
+    for (const landmark of recovery.landmarks) {
+      const stop = landmarks.getByRole("link", { name: `${landmark.id} ${landmark.title}` });
+      const size = await stop.boundingBox();
+      expect(size?.height).toBeGreaterThanOrEqual(44);
+      expect(size?.width).toBeGreaterThanOrEqual(44);
+      if (isPhone) await stop.tap();
+      else await stop.press("Enter");
+      await expect(stop).toHaveAttribute("aria-current", "location");
+      await expect(main.getByRole("heading", { name: `${landmark.id} · ${landmark.title}` })).toBeVisible();
+      if (landmark.id === "M2") await expect(main.getByText("Achieved", { exact: true })).toBeVisible();
+      for (const id of landmark.intentionIds) {
+        const mark = main.getByRole("link", { name: new RegExp(`^${id} Intention`) });
+        if (isPhone) await mark.tap();
+        else await mark.press("Enter");
+        await expect(main.getByRole("heading", { name: `${id} evidence` })).toBeFocused();
+        const detail = main.getByRole("region", { name: `${id} · Intention ${id}` });
+        for (const label of ["Source", "Time window", "Denominator", "Evidence freshness", "Owner", "Next step"]) await expect(detail.getByText(label, { exact: true })).toBeVisible();
+        if (id === "F01") {
+          await expect(detail.getByRole("link", { name: "Deliver F01 F02 F05" })).toHaveAttribute("href", "#/p/arcadia/task/blocked-focus");
+          await expect(detail.getByRole("link", { name: "Decision decision-focus" })).toHaveAttribute("href", "#/p/arcadia/card/decision-focus");
+          await detail.getByRole("link", { name: "Activity" }).click();
+          await page.goBack();
+          await expect(detail).toBeVisible();
+        }
+      }
+    }
+    expect(await page.locator(".vision-page").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await landmarks.getByRole("link").first().evaluate((el) => getComputedStyle(el).transitionDuration)).toBe("0s");
+    incomplete = true;
+    await page.reload();
+    await expect(main.getByText("Recovery incomplete · 14 of 14 intentions retrieved")).toBeVisible();
+    await expect(main.getByText("14/14 recovered")).toHaveCount(0);
+    incomplete = false;
+    await page.evaluate(() => dispatchEvent(new Event("offline")));
+    await expect(main.getByText("Vision data is unknown", { exact: false })).toBeVisible();
+    await expect(main.getByText("Evidence freshness", { exact: true })).toBeVisible();
+    unavailable = true;
+    await page.reload();
+    await expect(main.getByText("Vision data is unknown", { exact: false })).toBeVisible();
+    await expect(main.getByText("Original F11", { exact: true })).toHaveCount(0);
+    unavailable = false;
+    await main.getByRole("button", { name: "Check again" }).click();
+    await expect(main.getByText("14/14 recovered")).toBeVisible();
+    console.log(`${width}px: six landmarks and 14 details, ${isPhone ? "touch" : "keyboard"}, role names, reduced motion, Back and unknown after failed read`);
+
+    if (!isPhone) {
+      for (const [project, words] of [["arcadia", "Calm work in Arcadia"], ["garden", "Calm gardening"], ["private", "Private words only"]]) {
+        await page.goto(`${base}/#/vision/project/${project}`);
+        await main.getByRole("button", { name: "Declare vision" }).click();
+        await main.getByRole("textbox", { name: "Project statement" }).fill(words);
+        await main.getByRole("checkbox", { name: "Share with portfolio" }).check();
+        await main.getByRole("button", { name: "Save vision" }).click();
+        await expect(main.locator("blockquote").filter({ hasText: words })).toBeVisible();
+      }
+      record({ kind: "aspiration", aspiration: "flow", text: "Protect flow" });
+      record({ kind: "aspiration", aspiration: "care", text: "Care for people" });
+      link("arcadia", "flow", "M1", "One shared evidence record");
+      link("arcadia", "care", "M1", "One shared evidence record");
+      link("arcadia", "flow", "M1", "One shared evidence record");
+      link("garden", "flow", "Seedlings", "Garden observation");
+      link("private", "flow", "Private milestone", "Private evidence only");
+      api.drafts.setConsent("private", "operator", "off", "cli");
+      await page.goto(`${base}/#/vision`);
+      await main.getByRole("button", { name: "Declare vision" }).click();
+      const words = main.getByRole("textbox", { name: "Portfolio statement" });
+      await words.fill("Make room for focused work");
+      await main.getByRole("button", { name: "Save vision" }).click();
+      await main.getByRole("button", { name: "Edit vision" }).click();
+      await words.fill("Keep the portfolio sustainable");
+      await main.getByRole("button", { name: "Save vision" }).click();
+      await expect(main.locator("blockquote").filter({ hasText: "Keep the portfolio sustainable" })).toBeVisible();
+      await expect(main.getByText("1 of 2 advancing · 0 of 2 straining · 1 of 2 blocked", { exact: false })).toBeVisible();
+      await expect(main.getByText("0 of 1 advancing · 0 of 1 straining · 1 of 1 blocked", { exact: false })).toBeVisible();
+      await expect(main.getByText("Private evidence only", { exact: false })).toHaveCount(0);
+      await expect(main.getByText("Private words only", { exact: false })).toHaveCount(0);
+      await expect(main.getByRole("listitem").filter({ hasText: "standalone Vision" }).getByText("No mapped milestones")).toBeVisible();
+      await main.getByRole("link", { name: /theme · .*each advance.*Protect flow/ }).click();
+      const citations = main.getByRole("list", { name: "Suggestion citations" });
+      await expect(citations.getByRole("link", { name: "arcadia · M1" })).toHaveCount(1);
+      await citations.getByRole("link", { name: "arcadia · M1" }).click();
+      await expect(main.getByRole("heading", { name: "M1 · Promise M1" })).toBeVisible();
+      await page.goBack();
+      await citations.getByRole("link", { name: "garden · Seedlings" }).click();
+      await expect(main.getByText("Garden observation", { exact: false })).toBeVisible();
+      await page.goBack();
+      await main.getByRole("button", { name: "Dismiss suggestion" }).click();
+      await expect(main.getByText("dismissed", { exact: true })).toBeVisible();
+      api = new LoopApi(state);
+      await page.reload();
+      await expect(main.getByText("dismissed", { exact: true })).toBeVisible();
+      expect(api.visions.portfolio().current?.text).toBe("Keep the portfolio sustainable");
+      expect(api.visions.view({ kind: "project", slug: "arcadia" }).current?.text).toBe("Calm work in Arcadia");
+      expect(api.visions.view({ kind: "project", slug: "garden" }).current?.text).toBe("Calm gardening");
+      console.log("Vision writes and suggestion review survive a fresh LoopApi; shared, blocked, unmapped and revoked contributions covered");
+    }
+    await context.close();
+  }
+} finally {
+  await browser.close();
+  rmSync(root, { recursive: true, force: true });
+}

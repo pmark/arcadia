@@ -48,6 +48,9 @@ export function createHttpSource(base = ""): OperatorSource {
   }
 
   return {
+    vision: (slug) => slug === undefined ? call("portfolioVision") : call("projectVision", { slug }),
+    saveVision: (slug, input) => slug === undefined ? call("savePortfolioVision", {}, {}, input) : call("saveProjectVision", { slug }, {}, input),
+    reviewSuggestion: (input) => call("reviewSuggestion", {}, {}, input),
     weather: () => call("weather"),
     portfolio: () => call("portfolio"),
     activity: (query) => call("activity", {}, { ...query }),

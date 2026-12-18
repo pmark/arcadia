@@ -36,6 +36,7 @@ export function Portfolio() {
     <div className="stack-group">
       {/* The place's name for screen readers; the header already shows Projects as the current place. */}
       <h1 className="sr-only">Projects</h1>
+      <a className="btn" href={href({ name: "vision" })}>Portfolio Vision</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}

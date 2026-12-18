@@ -192,6 +192,10 @@ jobs:
             sleep 10
           done
       - run: mise exec -- pnpm exec playwright install chromium
+      - name: Verify Operator Vision on phone and desktop
+        run: |
+          mise exec -- pnpm --filter arcadia-web build
+          mise exec -- node --import tsx apps/web/scripts/check-vision.ts
       - run: mise exec -- pnpm dashboard:build
       - run: mise exec -- pnpm test:e2e
       - name: Upload E2E failure evidence

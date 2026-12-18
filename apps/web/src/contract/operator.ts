@@ -1256,6 +1256,9 @@ export interface CardAnswerInput {
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
+  vision?(project?: string): Promise<import("./vision.ts").VisionBoard>;
+  saveVision?(project: string | undefined, input: import("./vision.ts").SaveVision): Promise<import("../../../../src/loop/visions.ts").VisionReceipt>;
+  reviewSuggestion?(input: import("./vision.ts").ReviewSuggestion): Promise<import("../../../../src/loop/visionTrace.ts").LedgerReceipt>;
   weather(): Promise<SystemWeather>;
   portfolio(): Promise<Portfolio>;
   activity?(query: ActivityQuery): Promise<ActivityHistory>;

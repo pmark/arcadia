@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/app.css";
+import "./styles/vision.css";
 import { App } from "./App.tsx";
 import { SourceProvider } from "./client/data.tsx";
 import { createHttpSource } from "./client/http.ts";
