@@ -131,14 +131,21 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     const started = Date.now();
     let result: TidyProjectResult;
     let purgeFailed = false;
+    // Set only when a stop actually left work undone, so a run that finished just as the clock ran out is ok.
+    let cutShort = false;
+    const stopNow = (): boolean => {
+      if (stopReason() === null) return false;
+      cutShort = true;
+      return true;
+    };
     try {
-      const report = tidy({ repo: top, workspace: options.workspace, apply: options.apply, now, shouldStop: () => stopReason() !== null }).data;
+      const report = tidy({ repo: top, workspace: options.workspace, apply: options.apply, now, shouldStop: stopNow }).data;
       // Each phase looks again before it starts, so an unwatched run stops between them too.
-      const purge = options.apply && stopReason() === null ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null }) : null;
-      const slim = options.apply && stopReason() === null ? slimTidyQuarantine(top, { now, shouldStop: () => stopReason() !== null }) : null;
+      const purge = options.apply && !stopNow() ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now, shouldStop: stopNow }) : null;
+      const slim = options.apply && !stopNow() ? slimTidyQuarantine(top, { now, shouldStop: stopNow }) : null;
       // A preview lists the archived work too; only an applied run lets anything go.
-      const archive = stopReason() === null
-        ? reviewTidyArchive(top, { baseRef: report.comparisonRef, mayDrop: options.apply === true && report.fetched, olderThanDays: quarantineDays, now, shouldStop: () => stopReason() !== null })
+      const archive = !stopNow()
+        ? reviewTidyArchive(top, { baseRef: report.comparisonRef, mayDrop: options.apply === true && report.fetched, olderThanDays: quarantineDays, now, shouldStop: stopNow })
         : null;
       purgeFailed = (purge?.failed.length ?? 0) + (slim?.failed.length ?? 0) + (archive?.failed.length ?? 0) > 0;
       const kept = report.worktrees.filter((entry) => !entry.retired && entry.verdict !== "protected" && entry.verdict !== "merged" && entry.verdict !== "missing" && entry.verdict !== "detached").length;
@@ -183,7 +190,7 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
       const run: TidyProjectRun = {
         at: now.toISOString(),
         // A purge that couldn't finish, or a run stopped partway, is tried again in an hour, like any failed run.
-        status: result.status === "error" || purgeFailed || stopReason() !== null ? "error" : "ok",
+        status: result.status === "error" || purgeFailed || cutShort ? "error" : "ok",
         detail: result.detail,
         worktreesRetired: result.worktreesRetired,
         branchesRetired: result.branchesRetired,

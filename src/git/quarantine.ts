@@ -936,7 +936,7 @@ function reconcilePurging(purging: string, runs: TidyQuarantineManifest[], shoul
 }
 
 /** Folders a package manager or framework rebuilds from the code: never anything only the worktree held. */
-export const REBUILDABLE_DIRS: ReadonlySet<string> = new Set(["node_modules", ".next", ".turbo", ".vite", ".parcel-cache", ".svelte-kit", "DerivedData"]);
+export const REBUILDABLE_DIRS: ReadonlySet<string> = new Set(["node_modules", ".next", ".turbo", ".vite", ".parcel-cache", ".svelte-kit", "DerivedData", ".pnpm-store"]);
 
 export interface TidySlimResult {
   /** Quarantined worktrees whose rebuildable folders were deleted on this call, by original path. */
@@ -1053,12 +1053,20 @@ export function reviewTidyArchive(
   try {
     const now = input.now ?? new Date();
     const cutoff = now.getTime() - Math.max(0, input.olderThanDays) * 86_400_000;
-    const judged = new Map<string, boolean>();
-    const contentOnBase = (tip: string): boolean => {
+    const judged = new Map<string, boolean | null>();
+    // true: main has it; false: it holds work main lacks; null: git couldn't say (too old a git, an error).
+    const contentOnBase = (tip: string): boolean | null => {
       const known = judged.get(tip);
       if (known !== undefined) return known;
-      const present = tryGit(repoRoot, ["merge-base", "--is-ancestor", tip, baseCommit]) !== null
-        || tryGit(repoRoot, ["merge-tree", "--write-tree", baseCommit, tip])?.split("\n")[0]?.trim() === baseTree;
+      let present: boolean | null;
+      if (tryGit(repoRoot, ["merge-base", "--is-ancestor", tip, baseCommit]) !== null) present = true;
+      else {
+        // Exit 0: a clean merge, judged by its tree. Exit 1: it conflicts, so it holds work main lacks.
+        // Anything else (a git older than 2.38, an error) is no answer, and the branch is neither dropped nor listed.
+        const merged = spawnSync("git", ["merge-tree", "--write-tree", baseCommit, tip], { cwd: repoRoot, encoding: "utf8", timeout: 60_000 });
+        if (merged.status === 0) present = merged.stdout.split("\n")[0]?.trim() === baseTree;
+        else present = merged.status === 1 && !merged.error ? false : null;
+      }
       judged.set(tip, present);
       return present;
     };
@@ -1086,8 +1094,9 @@ export function reviewTidyArchive(
       const created = Date.parse(manifest.createdAt);
       const old = mayDrop && Number.isFinite(created) && created <= cutoff;
       const branches = manifest.branches.filter((entry) => {
-        if (old && contentOnBase(entry.oldTip)) return !drop(manifest, entry.branch, entry.quarantineRef, entry.oldTip);
-        if (!contentOnBase(entry.oldTip)) {
+        const onBase = contentOnBase(entry.oldTip);
+        if (old && onBase === true) return !drop(manifest, entry.branch, entry.quarantineRef, entry.oldTip);
+        if (onBase === false) {
           const subject = tryGit(repoRoot, ["log", "-1", "--format=%s", entry.oldTip])?.trim() ?? "";
           review.holdingWork.push({ run: manifest.run, branch: entry.branch, tip: entry.oldTip, subject });
         }
@@ -1098,7 +1107,7 @@ export function reviewTidyArchive(
       const worktrees = manifest.worktrees.filter((entry) =>
         !(old && entry.purgedAt
           && !existsSync(entry.quarantineDir) && !existsSync(path.join(purging, `${manifest.run}-${path.basename(entry.quarantineDir)}`))
-          && contentOnBase(entry.head) && drop(manifest, entry.worktreePath, entry.pinRef, entry.head)));
+          && contentOnBase(entry.head) === true && drop(manifest, entry.worktreePath, entry.pinRef, entry.head)));
       if (branches.length === manifest.branches.length && worktrees.length === manifest.worktrees.length) continue;
       if (branches.length === 0 && worktrees.length === 0) {
         rmSync(quarantineRunRoot(commonDir, manifest.run), { recursive: true, force: true });

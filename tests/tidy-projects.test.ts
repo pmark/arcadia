@@ -296,11 +296,12 @@ describe("what the archive is worth", () => {
     git(a, "commit", "-q", "-m", "commit a folder named like a cache");
     const tree = landedWorktree(a, "deps");
     // Ignored, as every project ignores its dependencies.
-    writeFileSync(path.join(git(a, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude"), "node_modules\n.next\n");
+    writeFileSync(path.join(git(a, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude"), "node_modules\n.next\n.pnpm-store\n");
     mkdirSync(path.join(tree, "node_modules", "left-pad"), { recursive: true });
     writeFileSync(path.join(tree, "node_modules", "left-pad", "index.js"), "x\n");
     mkdirSync(path.join(tree, "apps", "web", "node_modules"), { recursive: true });
     mkdirSync(path.join(tree, "apps", "web", ".next"), { recursive: true });
+    mkdirSync(path.join(tree, ".pnpm-store", "v11"), { recursive: true });
     const outside = temp("outside");
     writeFileSync(path.join(outside, "keep.txt"), "keep\n");
     mkdirSync(path.join(tree, "linked"), { recursive: true });
@@ -314,6 +315,7 @@ describe("what the archive is worth", () => {
     expect(existsSync(path.join(quarantined, "node_modules"))).toBe(false);
     expect(existsSync(path.join(quarantined, "apps", "web", "node_modules"))).toBe(false);
     expect(existsSync(path.join(quarantined, "apps", "web", ".next"))).toBe(false);
+    expect(existsSync(path.join(quarantined, ".pnpm-store"))).toBe(false);
     expect(existsSync(path.join(quarantined, "linked", "node_modules"))).toBe(false);
     // A link is removed as a link: what it pointed at is untouched.
     expect(readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("keep\n");
