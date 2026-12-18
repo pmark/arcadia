@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { assertRehearsalFreezeAllows } from "../production/freezeWindow.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
 import { readBoard, type BoardDeploy } from "./board.js";
-import { releaseDetails, releaseOptions } from "./deploymentApproval.js";
+import { hostReleaseVerified, releaseDetails, releaseOptions } from "./deploymentApproval.js";
 import { raiseCard } from "./cards.js";
 import { appOnlyShip, DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
 import { isHostDeployTask } from "./model.js";
@@ -278,11 +278,17 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
         if (problem) throw new Error(problem);
         return null;
       }
-      verification.passed.push("app");
-      output.push(`Operator app running ${revision}.`);
-      save("checking-app");
+      if (!verification.passed.includes("app")) {
+        verification.passed.push("app");
+        output.push(`Operator app running ${revision}.`);
+        save("checking-app");
+      }
     }
-    return { kind: "done", summary: [`Deployed merged main ${revision}.`, ...output, ...batch.changes.map((change) => `Live: ${change.title}`)].join("\n"), links: [] };
+    const verified = hostReleaseVerified(verification);
+    const summary = verified
+      ? [`Deployed and verified merged main ${revision}.`, ...output, ...batch.changes.map((change) => `Live: ${change.title}`)]
+      : [`Ran deployment commands for merged main ${revision}.`, ...output, "The live release could not be fully verified."];
+    return { kind: "done", summary: summary.join("\n"), links: [] };
   } catch (error) {
     return { kind: "failed", cause: "blocked", retryable: false, summary: [`Deployment of ${revision} incomplete. ${(error as Error).message}`, ...output].join("\n") };
   }

@@ -46,6 +46,11 @@ export function releaseDetails(
   return { attemptId, changes: ships.map(({ title, prs }) => ({ title, prs })), checks };
 }
 
+export function hostReleaseVerified(verification: NonNullable<TaskAttempt["hostDeploy"]>["verification"]): boolean {
+  if (!verification) return false;
+  return verification.required.length > 0 && verification.required.every((target) => verification.passed.includes(target));
+}
+
 function resultFor(card: DecisionCard, attempt: TaskAttempt | undefined, delivered: boolean): NonNullable<DeploymentApproval["result"]> {
   const empty = { live: "unknown", verification: "unknown" } as const;
   if (!card.answer) return { state: "waiting", ...empty };
@@ -60,11 +65,11 @@ function resultFor(card: DecisionCard, attempt: TaskAttempt | undefined, deliver
   if (attempt.hostDeploy) {
     const successful = attempt.outcome === "done";
     const verification = attempt.hostDeploy.verification;
-    const verified = successful && verification && verification.required.length > 0
-      && verification.required.every((target) => verification.passed.includes(target));
+    const verified = successful && hostReleaseVerified(verification);
     return {
-      state: "finished", ...empty, source: "host", detail: attempt.summary ?? undefined,
-      live: successful ? "yes" : "unknown",
+      state: "finished", ...empty, source: "host",
+      detail: successful && !verification ? attempt.hostDeploy.output.join("\n") : attempt.summary ?? undefined,
+      live: verified ? "yes" : "unknown",
       verification: verified ? "passed" : "unknown"
     };
   }

@@ -175,8 +175,9 @@ describe("Focus Board shared-host deploys", () => {
     await h.poll();
     expect(h.task().status).toBe("done");
     expect(h.api.listCards().find((card) => card.id === id)?.deployment?.result).toMatchObject({
-      state: "finished", live: "yes", verification: "unknown"
+      state: "finished", live: "unknown", verification: "unknown"
     });
+    expect(h.task().attempts[0].summary).not.toContain("Live:");
   });
 
   it("defers even a card prepared before Menu approval, and needs a fresh grant after relaunch", async () => {
