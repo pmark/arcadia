@@ -411,7 +411,7 @@ tailscale_bin() {
 }
 
 setup_tailscale() {
-  local ts host
+  local ts host login
   # The Mac app's binary opens the app instead of answering when there is no terminal, unless told to be the command line.
   export TAILSCALE_BE_CLI=1
   ts="$(tailscale_bin)"
@@ -433,6 +433,9 @@ setup_tailscale() {
   if "$ts" serve --bg --https="$PORT" "http://127.0.0.1:$PORT" >/dev/null 2>&1; then
     APP_URL="https://$host:$PORT"
     set_app_env ARCADIA_ALLOW_HOSTS "$host"
+    # Plan approvals in the app count only from this Tailscale login (docs/operator-app-governed-activation.md).
+    login="$("$ts" status --json 2>/dev/null | node_json "((d.User||{})[d.Self&&d.Self.UserID]||{}).LoginName||''" || true)"
+    if [ -n "$login" ]; then set_app_env ARCADIA_OPERATOR_LOGIN "$login"; fi
     ok "On your phone: $APP_URL/"
   else
     warn "Tailscale wouldn't serve port $PORT. HTTPS may be off for your tailnet: turn on HTTPS certificates in the Tailscale admin console (DNS page), then run this again."
