@@ -193,7 +193,14 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
       happens: "It reads the current time in UTC"
     };
   }
-  if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
+  if (tool === "clocksleep" && Object.keys(input).length === 1 && whole(input.duration_ms) && (input.duration_ms as number) <= 30 * 60_000) {
+    return {
+      ...lookRow(context),
+      sentence: "The builder wants to wait a little before checking again.",
+      happens: "It pauses and changes nothing"
+    };
+  }
+    if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
@@ -270,20 +277,31 @@ interface GithubTool {
   repoKey: string;
   key: string;
   value: (value: unknown) => boolean;
+  /** Other keys the tool may also be given, each with its own check. */
+  more?: Record<string, (value: unknown) => boolean>;
 }
 
 const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+/** A branch, tag or commit name: plain characters only. */
+const gitRef = (value: unknown) => typeof value === "string" && /^[\w./-]{1,200}$/.test(value) && !value.startsWith("-") && !value.includes("..");
 
 const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__get_pr_info: { repoKey: "repository_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__fetch_commit_workflow_runs: { repoKey: "repo_full_name", key: "commit_sha", value: (value) => typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) },
-  mcp__codex_apps__github__fetch_workflow_job_logs: { repoKey: "repo_full_name", key: "job_id", value: whole }
+  mcp__codex_apps__github__fetch_workflow_job_logs: { repoKey: "repo_full_name", key: "job_id", value: whole },
+  mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
+  mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
+  mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300, more: { topn: whole } }
 };
 
 function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
   const keys = Object.keys(input).sort();
   const repo = input[spec.repoKey];
-  if (keys.length !== 2 || !keys.includes(spec.repoKey) || !keys.includes(spec.key) || typeof repo !== "string" || !spec.value(input[spec.key])) return unknown();
+  const more = spec.more ?? {};
+  const optional = Object.keys(more);
+  if (!keys.includes(spec.repoKey) || !keys.includes(spec.key) || typeof repo !== "string" || !spec.value(input[spec.key])) return unknown();
+  if (!keys.every((key) => key === spec.repoKey || key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
   const row = githubReadRow(context);
   if (!context.repo) return { ...row, tier: "check", safe: DONT_ALLOW, risk: "Medium: it only reads, but Arcadia can't confirm it stays within the project's own repository", why: "Arcadia doesn't know this project's GitHub repository, so it can't confirm the tool reads only that." };
   if (ghRepoName(repo) !== context.repo.toLowerCase()) {
@@ -851,16 +869,23 @@ function exists(place: string): boolean {
  * expansion, redirection into a file, background jobs, subshells, or
  * unbalanced quotes.
  */
+/** The most words one brace list may become: past that the command is left unread. */
+const BRACE_WORDS = 32;
+
 export function splitCommand(command: string): string[][] | null {
   const pieces: string[][] = [];
   let words: string[] = [];
   let word = "";
   let quoted = false;
   let quote: "'" | '"' | null = null;
+  // What a plain brace list ("docs/{a,b}.md") has made of the word so far: the shell expands it into one word for each.
+  let heads: string[] | null = null;
   const endWord = () => {
-    if (word !== "" || quoted) words.push(word);
+    if (heads) words.push(...heads.map((head) => head + word));
+    else if (word !== "" || quoted) words.push(word);
     word = "";
     quoted = false;
+    heads = null;
   };
   const endPiece = () => {
     endWord();
@@ -879,6 +904,17 @@ export function splitCommand(command: string): string[][] | null {
     if (char === "'" || char === '"') {
       quote = char;
       quoted = true;
+      continue;
+    }
+    if (char === "{") {
+      // Only a flat list of plain names, at least two: anything else ("{}", "${x}", "{a..z}", nesting) is left unread.
+      const list = /^\{([\w./-]*(?:,[\w./-]*)+)\}/.exec(command.slice(index));
+      const names = list?.[1].split(",") ?? [];
+      const next: string[] = (heads ?? [""]).flatMap((head) => names.map((name) => head + word + name));
+      if (!list || next.length > BRACE_WORDS) return null;
+      heads = next;
+      word = "";
+      index += list[0].length - 1;
       continue;
     }
     if (/[$`\\(){}*?[\]]/.test(char)) return null;
@@ -976,6 +1012,8 @@ const BUILD_SCRIPTS = /^(build|build:[\w:.-]+|compile)$/;
 const LIVE_WORDS = /deploy|release|publish|(?<![a-z])ship(?![a-z])|(?<![a-z])prod(uction)?(?![a-z])/i;
 const TEST_TOOLS = new Set(["vitest", "jest", "pytest", "mocha", "ava", "tap"]);
 const CHECK_TOOLS = new Set(["tsc", "eslint", "prettier", "biome", "ruff", "mypy", "swiftlint", "stylelint"]);
+/** Setting names that may hold a secret. */
+const SECRET_SETTING = /TOKEN|SECRET|PASS|PWD|KEY|PRIVATE|AUTH|CREDENTIAL|COOKIE|SESSION|CERT/i;
 /** Programs that read secrets or sign in. */
 const KEY_PROGRAMS = new Set(["security", "ssh-keygen", "ssh-add", "gpg", "op", "pass", "printenv", "env", "keychain", "aws", "gcloud", "az", "doctl"]);
 /** Programs that change Arcadia itself or the agent's permissions. */
@@ -1005,7 +1043,7 @@ function classify(raw: string[], where: Where): Piece {
   let words = raw;
   while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
     const setting = words[0].slice(0, words[0].indexOf("="));
-    if (/(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE|AUTH|CREDENTIAL)/i.test(setting)) return { kind: "keys" };
+    if (SECRET_SETTING.test(setting)) return { kind: "keys" };
     if (!SAFE_SETTINGS.has(setting)) return { kind: "unknown" };
     words = words.slice(1);
   }
@@ -1031,6 +1069,8 @@ function classify(raw: string[], where: Where): Piece {
 function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
+  // printenv with names prints only those settings: a name that may hold a secret still asks, and so does printing them all.
+  if (name === "printenv" && args.length > 0 && args.every((arg) => /^[A-Z][A-Z0-9_]{0,60}$/.test(arg) && !SECRET_SETTING.test(arg))) return { kind: "look", routine: true };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
@@ -1168,6 +1208,22 @@ function rgPiece(args: string[], where: Where): Piece {
  */
 function arcadiaRead(args: string[], where: Where): boolean {
   if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
+  // Read-only views, with no flag that points them at another workspace or Project.
+  if (args[0] === "agent-ask" && args[1] === "vision") return args.slice(2).every((arg) => arg === "--json");
+  if (args[0] === "design" && args[1] === "check") {
+    const rest = args.slice(2);
+    return rest.filter((arg) => !arg.startsWith("-")).length === 1 && rest.every((arg) => !arg.startsWith("-") || arg === "--json" || arg === "--ready" || arg === "--matrix");
+  }
+  if (args[0] === "loop" && args[1] === "draft") {
+    const rest = args[2] === "show" ? args.slice(3) : args.slice(2);
+    for (let index = 0; index < rest.length; index += 1) {
+      if (rest[index] === "--json") continue;
+      if (rest[index] === "--project" && Boolean(where.slug) && rest[index + 1] === where.slug) { index += 1; continue; }
+      if (rest[index] === "--since" && /^\d{1,9}$/.test(rest[index + 1] ?? "")) { index += 1; continue; }
+      return false;
+    }
+    return true;
+  }
   return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && Boolean(where.slug) && args[4] === `project:${where.slug}`;
 }
 
@@ -1392,6 +1448,8 @@ const GH_OTHER_READS = "Auto mode approves only checking pull requests and test 
 
 function ghPiece(args: string[], where: Where): Piece {
   const [group, verb, ...rest] = args;
+  // "gh auth status" says which account is signed in; the token stays hidden unless asked for (--show-token).
+  if (group === "auth" && verb === "status" && rest.length === 0) return { kind: "look", routine: true, github: {} };
   if (group === "auth" || group === "secret" || group === "ssh-key" || group === "gpg-key") return { kind: "keys" };
   if (group === "release") return verb === "view" || verb === "list" ? { kind: "look", github: { why: GH_OTHER_READS } } : { kind: "publish" };
   // Running a workflow or merging a pull request is how most projects go live.

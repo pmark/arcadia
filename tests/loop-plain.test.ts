@@ -725,5 +725,49 @@ describe("plain-language asks", () => {
     expect(splitCommand("echo `id`")).toBeNull();
     expect(splitCommand("pnpm test > out.txt")).toBeNull();
     expect(splitCommand("echo 'open")).toBeNull();
+    // A flat brace list becomes one word for each name, as the shell expands it; any other brace is left unread.
+    expect(splitCommand("rg -n x docs/{a,b}.md")).toEqual([["rg", "-n", "x", "docs/a.md", "docs/b.md"]]);
+    expect(splitCommand("wc -c .arcadia/{x.md,y.json} z{1,2}{a,b}")).toEqual([["wc", "-c", ".arcadia/x.md", ".arcadia/y.json", "z1a", "z1b", "z2a", "z2b"]]);
+    for (const command of ["rg x {}", "rg x a{b}", "echo ${a,b}", "echo {a..z}", "echo {a,{b,c}}", "find . -exec ls {} ;"]) expect(splitCommand(command), command).toBeNull();
+  });
+
+  it("stops the false 'password, key or sign-in' cards of 2026-12-18 and keeps real ones", () => {
+    const ws = { project: "Arcadia", slug: "arcadia", workspace: "/runs/w1/worktree", repo: "pmark/arcadia" };
+    const sh = (command: string) => plainForPermit("Bash", { command }, ws);
+    for (const command of [
+      "rg --files docs/design apps/web | rg -i 'draft|token|design|presence'; command -v arcadia; command -v gh; printenv ARCADIA_ARTIFACTS_DIR",
+      "printenv HOME PATH",
+      "gh auth status",
+      "rg -n '^#' docs/agent-guidance/{pull-requests,arcadia-repository,git-identity}.md",
+      "arcadia agent-ask vision --json",
+      "arcadia loop draft show --project arcadia --json",
+      "arcadia loop draft",
+      "arcadia design check docs/design/vision-board/record.yaml --matrix"
+    ]) expect(sh(command).tier, command).toBe("routine");
+    for (const command of ["printenv", "printenv GITHUB_TOKEN", "printenv HOME OPENAI_API_KEY", "printenv DB_PASSWORD", "gh auth status --show-token", "gh auth token", "env"]) {
+      expect(sh(command), command).toMatchObject({ sentence: "The builder wants to use or change a password, key or sign-in.", tier: "never-routine" });
+    }
+    for (const command of [
+      "arcadia agent-ask vision --workspace /elsewhere",
+      "arcadia loop draft show --project ppn",
+      "arcadia loop draft submit --ops '[]'",
+      "arcadia design check x.yaml --workspace /elsewhere",
+      "arcadia design check /etc/hosts",
+      "rg x docs/{a,../../../etc}"
+    ]) expect(sh(command).tier, command).not.toBe("routine");
+    // Codex's GitHub app: reads of the project's own repository, and a pause.
+    for (const [tool, input] of [
+      ["mcp__codex_apps__github__fetch_pr", { repo_full_name: "pmark/arcadia", pr_number: 3655 }],
+      ["mcp__codex_apps__github__fetch_pr_comments", { repo_full_name: "pmark/arcadia", pr_number: 3652 }],
+      ["mcp__codex_apps__github__compare_commits", { base: "main", head: "claude/project-thread-o0v3k0", repo_full_name: "pmark/arcadia" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"Design Draft" "placeholder"', topn: 5 }],
+      ["clocksleep", { duration_ms: 45000 }]
+    ] as const) expect(plainForPermit(tool, input, ws).tier, tool).toBe("routine");
+    for (const [tool, input] of [
+      ["mcp__codex_apps__github__fetch_pr", { repo_full_name: "someone/else", pr_number: 1 }],
+      ["mcp__codex_apps__github__compare_commits", { base: "main", head: "--force", repo_full_name: "pmark/arcadia" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x", topn: 5, extra: 1 }],
+      ["clocksleep", { duration_ms: 24 * 3_600_000 }]
+    ] as const) expect(plainForPermit(tool, input, ws).tier, tool).not.toBe("routine");
   });
 });
