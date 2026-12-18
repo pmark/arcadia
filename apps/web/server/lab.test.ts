@@ -749,16 +749,21 @@ describe("pictures on the Lab's input", () => {
 describe("readInside", () => {
   it("reads an experiment's own file and refuses a symlink out of it", () => {
     const root = mkdtempSync(join(tmpdir(), "inside-"));
-    mkdirSync(join(root, "sky"));
-    writeFileSync(join(root, "sky", "index.html"), "<p>Sky</p>");
-    writeFileSync(join(root, "secret.txt"), "host secret");
-    symlinkSync(join(root, "secret.txt"), join(root, "sky", "leak.html"));
-    expect(readInside(join(root, "sky"), "index.html")).toBe("<p>Sky</p>");
-    expect(() => readInside(join(root, "sky"), "leak.html")).toThrow(/outside/);
-    // A symlinked folder on the way out is refused too.
     const lab = join(root, "lab");
-    mkdirSync(lab);
-    symlinkSync(root, join(lab, "experiments"));
-    expect(() => readInside(lab, join("experiments", "sky", "index.html"))).toThrow(/outside/);
+    mkdirSync(join(lab, "experiments", "sky"), { recursive: true });
+    writeFileSync(join(lab, "experiments", "sky", "index.html"), "<p>Sky</p>");
+    writeFileSync(join(lab, ".env"), "SECRET=1");
+    writeFileSync(join(root, "host.txt"), "host secret");
+    expect(readInside(lab, "experiments/sky", "index.html")).toBe("<p>Sky</p>");
+    // A link to a file elsewhere in the Lab, or outside it, is refused.
+    symlinkSync(join(lab, ".env"), join(lab, "experiments", "sky", "env.html"));
+    symlinkSync(join(root, "host.txt"), join(lab, "experiments", "sky", "host.html"));
+    expect(() => readInside(lab, "experiments/sky", "env.html")).toThrow(/outside the experiment/);
+    expect(() => readInside(lab, "experiments/sky", "host.html")).toThrow(/outside the experiment/);
+    // So is an experiment folder that is itself a link out of the Lab.
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere", "index.html"), "<p>x</p>");
+    symlinkSync(join(root, "elsewhere"), join(lab, "experiments", "out"));
+    expect(() => readInside(lab, "experiments/out", "index.html")).toThrow(/outside the Lab/);
   });
 });
