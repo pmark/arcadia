@@ -168,6 +168,19 @@ describe("vision recovery", () => {
     expect(r.status).toBe("complete");
     expect(r.sources.flow.settlement).toMatchObject({ id: "agentasksettlement_fixture", disposition: "accepted" });
     expect(r.intentions).toHaveLength(14);
+
+    // A readable replacement must not inherit the original Ask's acceptance.
+    const successor = "flow-vision-unsettled";
+    runAgentAskPreviewCommand({ workspace: f.workspace, request: ask(successor, "demo", `Protect flow. Operator vision verbatim — “${VISION}”`, flowCriteria()) });
+    withDatabase(f.workspace, (db) => recordSupersession(db, {
+      oldAskRequestId: f.input.flow.requestId, newAskRequestId: successor, targetType: "agent_ask",
+      projectId: null, oldKind: "idea", oldRecordId: null, newKind: "idea", newRecordId: null,
+      oldDisposition: "unchanged", source: "fixture", actor: null
+    }));
+    const replacement = read(f);
+    expect(replacement.status).toBe("complete");
+    expect(replacement.sources.flow.readFrom?.requestId).toBe(successor);
+    expect(replacement.sources.flow.settlement).toBeNull();
   });
 
   it("follows an amendment (supersession) to the newer Ask and keeps the original recorded", () => {

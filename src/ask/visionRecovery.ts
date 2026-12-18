@@ -211,7 +211,7 @@ function readSource(
       status: "found",
       readFrom: { requestId: current.requestId, proposalId: current.id, fingerprint: current.fingerprint, createdAt: current.createdAt },
       criteriaCount: proposal.normalized.acceptance.length,
-      settlement: current.settlement ?? found.settlement
+      settlement: current.settlement
     },
     proposal
   };
