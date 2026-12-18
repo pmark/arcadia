@@ -151,7 +151,12 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
         worktreesPurged: result.worktreesPurged,
         attention: result.attention
       };
-      recordTidyRun(stateDir, top, run);
+      try {
+        recordTidyRun(stateDir, top, run);
+      } catch (error) {
+        // The work is done either way; an unrecorded run only means the next look tidies it again.
+        problems.push(`${top}: its run could not be recorded (${error instanceof Error ? error.message : String(error)}).`);
+      }
     }
   }
   if (options.ifDue && options.apply) recordTidyCheck(stateDir, now);
