@@ -12,7 +12,7 @@ Arcadia’s goal is to “Turn stated outcomes into clarified, routed, executabl
 | Vision-first tree | Shared aspirations are easy to trace. The operator has to open a portfolio concept to get back to the work in progress. |
 | Day route with a quiet Vision entry | A single deferral sentence sits above six stops and one selected promise. The operator can open either a stop’s record or a portfolio aspiration when they need context. |
 
-**Chosen** is the day route. On desktop, the stops and proof read side by side. On phone, a two-row route puts all six taps within reach and brings the same proof directly below. The rail is a sequence of experiences, not a completion bar. Vision stays a quiet utility link. It never auto-opens or takes focus.
+The day route puts the stops and proof side by side on desktop. On phone, a two-row route puts all six taps within reach and brings the same proof directly below. The six stops show the order of the day. Vision is a quiet utility link that opens on request.
 
 ## Walk the prototype
 
@@ -50,3 +50,5 @@ For a fresh-session replay, read the same pinned evidence and current review tri
 ## Fit and proof boundary
 
 This is an exploratory slice using [DESIGN.md](../../../DESIGN.md) and [UX Vision](../UX-VISION.md), the 2026-12-10 project design proposals, and the 2026-12-14 [room themes](../themes/README.md). The generated app token sheet drives type, ink, spacing, focus and status. The room sheet supplies existing brand marks and edges. The static canvas stands in for the shared sky renderer. Confidence is highest in the interaction structure and reversible URL trail. Evidence sharing, exact-once returns, a full four-project day in order, operator recognition and customer impact remain later proof. The riskiest day-route assumption is whether the very first glance answers what can wait. A cheap test is to show the Focus frame on a phone without explanation and ask the operator which work can wait and until when. The design supports a technical check of presence and order. It still needs that human observation.
+
+The DOM replay passed all six stops, the three room round trips, keyboard focus restoration, privacy and the dated correction. The token build passed in both schemes. The 20 existing recovery and vision declaration tests passed. The host denied Chromium’s Mach port registration, and WebKit and Firefox were unavailable, leaving rendered screenshots and physical touch verification pending. The responsive source and the PR’s QA walk are the available visual design artifacts.
