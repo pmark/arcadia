@@ -17,7 +17,9 @@ import * as visionRecovery from "../src/ask/visionRecovery.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import type { VisionRecovery, RecoveredIntention } from "../src/ask/visionRecovery.js";
 import { LoopApi } from "../src/loop/api.js";
+import { nextReadyTaskIn } from "../src/loop/model.js";
 import { LoopStore } from "../src/loop/store.js";
+import { applyOutcome } from "../src/loop/tick.js";
 import type { LoopTask } from "../src/loop/types.js";
 import { MILESTONE_MAP, TraceRefusal, type LedgerInput } from "../src/loop/visionTrace.js";
 import { createVisionSource } from "../apps/web/server/vision.ts";
@@ -99,6 +101,48 @@ function proofTask(met: "yes" | "partly") {
 }
 
 describe("vision checkpoints", () => {
+  it("gates scheduled and direct launches on a settled M0.6 proof with evidence for every check", async () => {
+    const { store, stateDir } = setUp();
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    const at = checkpointTime();
+    const criterion = "Recover the Vision from a fresh session";
+    const proof = task("t_proof", "M0.6 · Verify recovery", { acceptance: [criterion], status: "running",
+      attempts: [{ id: "a_proof", persona: "quinn", workerId: null, startedAt: at.toISOString(),
+        endedAt: null, outcome: null, summary: null, links: [] }] });
+    plan(store, [proof, task("t_m1", "M1 · Deliver F01", { dependsOn: [proof.id], acceptance: ["Deliver focus"] })]);
+
+    const proofBrief = api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: proof.id }).lines.join("\n");
+    expect(proofBrief).toContain(recovery().vision!.text);
+    expect(proofBrief).toContain("Resolve the source records from Project context.");
+    expect(proofBrief).not.toContain(FLOW.proposalId);
+    expect(proofBrief).not.toContain(FLOW.requestId);
+    expect(applyOutcome(store, "arcadia", proof.id, { kind: "done", summary: "No structured evidence." }, at)).toBe("failed");
+    const project = store.requireProject("arcadia");
+    expect(project.tasks.find((item) => item.id === proof.id)?.status).toBe("needs-you");
+    expect(nextReadyTaskIn(project, "plan_vb")).toBeNull();
+    project.tasks.find((item) => item.id === proof.id)!.status = "skipped";
+    expect(nextReadyTaskIn(project, "plan_vb")).toBeNull();
+
+    const start = vi.fn(async () => ({ id: "worker" }));
+    await expect(api.launchTask("arcadia", "t_m1", {
+      launcher: { name: "fixture", start, poll: async () => null, stop: async () => true },
+      provider: "claude", spendCheck: () => ({ ok: true as const })
+    })).rejects.toThrow("waits for verified M0.6");
+    expect(start).not.toHaveBeenCalled();
+
+    store.updateProject("arcadia", (fresh) => {
+      const rerun = fresh.tasks.find((item) => item.id === proof.id)!;
+      rerun.status = "running";
+      rerun.attempts.push({ ...proof.attempts[0], id: "a_rerun" });
+    }, at);
+    const report = { checks: [{ criterion: "1. " + criterion, met: "yes" as const, evidence: "Replayed from a clean session." }] };
+    applyOutcome(store, "arcadia", proof.id, { kind: "done", summary: "Proof passed.", report, links: ["https://github.com/example/arcadia/pull/1"] }, at);
+    expect(nextReadyTaskIn(store.requireProject("arcadia"), "plan_vb")).toBeNull();
+    store.updateProject("arcadia", (fresh) => { fresh.tasks.find((item) => item.id === proof.id)!.pendingMerges = []; }, at);
+    expect(nextReadyTaskIn(store.requireProject("arcadia"), "plan_vb")?.id).toBe("t_m1");
+  });
+
+
   it("dates M0 in the ordinary written and spoken briefing only after the actual proof passes", async () => {
     const { root, store, stateDir } = setUp();
     const api = new LoopApi(stateDir, {}, checkpointTime, recovery);

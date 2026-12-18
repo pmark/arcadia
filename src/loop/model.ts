@@ -3,7 +3,7 @@
  * anything; the store and the tick call these.
  */
 import { randomBytes } from "node:crypto";
-import { closePlan } from "./closeout.js";
+import { checksFor, closePlan, reportedChecks } from "./closeout.js";
 import { inferPersona } from "./personas.js";
 import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
 import {
@@ -20,7 +20,8 @@ import {
   type PersonaId,
   type StepInstruction,
   type TaskOwner,
-  type TaskSize
+  type TaskSize,
+  type WorkReport
 } from "./types.js";
 import { parseStepInstructions } from "./instructions.js";
 
@@ -597,6 +598,7 @@ export function nextReadyTask(project: LoopProject, env = process.env): { plan: 
  * every step after an operator step still to do waits for it.
  */
 export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?: (task: LoopTask) => boolean): LoopTask | null {
+  const plan = project.plans.find((item) => item.id === planId);
   const tasks = project.tasks.filter((task) => task.planId === planId).sort((a, b) => a.order - b.order);
   for (const task of tasks) {
     if (isOperatorTask(task)) {
@@ -605,6 +607,7 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
     }
     if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
     if (eligible && !eligible(task)) continue;
+    if (waitsForVisionProof(project, task, plan?.title)) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
     const blocked = task.dependsOn.some((dep) => {
       const other = tasks.find((item) => item.id === dep);
@@ -662,6 +665,29 @@ export function settlePlanIfComplete(project: LoopProject, planId: string, now: 
 /** Done and, if the worker opened pull requests, all of them merged. */
 export function isSettled(task: LoopTask | undefined): boolean {
   return task !== undefined && task.status === "done" && (task.pendingMerges ?? []).length === 0;
+}
+
+export function isVisionBoardProof(slug: string, planTitle: string | undefined, task: LoopTask): boolean {
+  return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s*·/.test(task.title);
+}
+
+export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport): boolean {
+  return task.acceptance.length > 0 && checksFor(task.acceptance, reportedChecks(report))
+    .every((check) => check.met === "yes" && check.evidence.trim().length > 0);
+}
+
+export function verifiedVisionProofAt(task: LoopTask): string | null {
+  const attempt = task.attempts.at(-1);
+  const verified = !task.withdrawn && isSettled(task) && attempt?.outcome === "done"
+    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allVisionProofChecksPassed(task, attempt.report);
+  return verified ? attempt.endedAt : null;
+}
+
+export function waitsForVisionProof(project: LoopProject, task: LoopTask, planTitle?: string): boolean {
+  if (project.slug !== "arcadia" || task.dependsOn.length === 0) return false;
+  const title = planTitle ?? project.plans.find((plan) => plan.id === task.planId)?.title;
+  return project.tasks.some((dependency) => dependency.planId === task.planId && task.dependsOn.includes(dependency.id)
+    && isVisionBoardProof(project.slug, title, dependency) && !verifiedVisionProofAt(dependency));
 }
 
 export function requirePlan(project: LoopProject, planId: string): LoopPlan {

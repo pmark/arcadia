@@ -17,7 +17,7 @@ import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp,
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { heldReason, isHostDeployTask, isOperatorTask, isSelfProject, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete } from "./model.js";
+import { allVisionProofChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
@@ -601,17 +601,26 @@ function withVisionHandoff(deps: TickDeps, project: string, task: string, brief:
 }
 
 function finishAttempt(deps: TickDeps, slug: string, taskId: string, outcome: WorkerOutcome, at: Date): void {
-  applyOutcome(deps.store, slug, taskId, outcome, at, deps.env);
-  deps.visionCheckpoints?.observe(outcome.kind === "done" ? "milestone-review" : "handoff");
+  const kind = applyOutcome(deps.store, slug, taskId, outcome, at, deps.env);
+  deps.visionCheckpoints?.observe(kind === "done" ? "milestone-review" : "handoff");
 }
 
 /** Records a worker's result on its task and raises the matching card. Exported for the API and tests. */
-export function applyOutcome(store: LoopStore, slug: string, taskId: string, outcome: WorkerOutcome, at: Date, env: NodeJS.ProcessEnv = process.env): void {
+export function applyOutcome(store: LoopStore, slug: string, taskId: string, outcome: WorkerOutcome, at: Date, env: NodeJS.ProcessEnv = process.env): WorkerOutcome["kind"] | undefined {
   // Raise the card first, so the task can point at it.
   const project = store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task || task.status !== "running") return;
   const plan = requirePlan(project, task.planId);
+  if (isVisionBoardProof(slug, plan.title, task)) {
+    if (outcome.kind === "done" && !allVisionProofChecksPassed(task, outcome.report)) {
+      outcome = { ...outcome, kind: "failed", cause: "blocked",
+        summary: `M0.6 needs a passing structured report with evidence for every approved check. ${outcome.summary}` };
+    } else if (outcome.kind === "failed" && outcome.cause === "code" && !outcome.usageLimited) {
+      // Another proof is useful only once the reported gaps have been addressed.
+      outcome = { ...outcome, cause: "blocked" };
+    }
+  }
   const links = outcome.links ?? [];
   // Running out of usage says nothing about the task: it waits for an agent, and no attempt is used up.
   const usageLimited = outcome.kind === "failed" && outcome.usageLimited !== undefined;
@@ -739,6 +748,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       settlePlanIfComplete(fresh, target.planId, at);
     }
   }, at);
+  return outcome.kind;
 }
 
 /**
@@ -1053,6 +1063,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const parkedPlan = project.plans.find((item) => item.id === task.planId && item.parked);
   if (parkedPlan) throw new Error(`"${parkedPlan.title}" is on the back burner. Bring it back first to launch its steps.`);
   if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
+  if (waitsForVisionProof(project, task)) throw new Error(`"${task.title}" waits for verified M0.6 fresh-session proof.`);
   if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
   const at = now();
   const ready = launchReady(deps, project, at);
@@ -1259,6 +1270,7 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (!task) throw new Error(`No task ${taskId} in ${slug}.`);
     const refused = resumeRefusal(task);
     if (refused) throw new Error(refused);
+    if (waitsForVisionProof(project, task)) throw new Error(`"${task.title}" waits for verified M0.6 fresh-session proof.`);
     const from = resumableAttempt(task)!;
     const at = now();
     // A session resumes on the coding agent that ran it, whichever one new work goes to now.

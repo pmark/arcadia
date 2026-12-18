@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { VisionRecovery } from "../ask/visionRecovery.js";
+import { isVisionBoardProof } from "./model.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 import { GAP_OWNER, MILESTONE_MAP, portfolioTrace, suggestSynthesis, traceIntentions, type VisionLedger } from "./visionTrace.js";
 import type { DeclaredVisions } from "./visions.js";
@@ -157,8 +158,13 @@ export class VisionCheckpoints {
           && row.project === audience.project && row.task === audience.task).slice(0, 6);
       const state = { sequence, open };
       if (JSON.stringify(state) !== JSON.stringify(prior)) writeJsonAtomic(this.file, state, 0o600);
+      const workerProject = audience?.kind === "worker" && audience.project === this.projectSlug
+        ? this.store.readProject(this.projectSlug) : null;
+      const task = audience?.kind === "worker" ? workerProject?.tasks.find((item) => item.id === audience.task) : undefined;
+      const plan = workerProject?.plans.find((item) => item.id === task?.planId);
+      const freshProof = !!(workerProject && task && isVisionBoardProof(workerProject.slug, plan?.title, task));
       const context = audience && (audience.kind === "coordinator" || audience.project === this.projectSlug)
-        && current.intentions ? visionLines(current.recovery) : [];
+        && current.intentions ? visionLines(current.recovery, freshProof) : [];
       return { kind, changed: changed.map(publicRow), open: open.map(publicRow),
         lines: [...context, ...brief.map(followUpLine)], occurrences: brief.map((row) => row.occurrence) };
     });
@@ -182,14 +188,17 @@ export class VisionCheckpoints {
 }
 
 /** Stable context accompanies each handoff, independently of exception receipts. */
-function visionLines(recovery?: VisionRecovery): string[] {
+function visionLines(recovery: VisionRecovery | undefined, freshProof: boolean): string[] {
   if (recovery?.status !== "complete" || !recovery.vision) return [];
   const sources = Object.values(recovery.sources).map(({ requested, readFrom }) =>
     readFrom ? `${requested.requestId}${requested.requestId === readFrom.requestId ? "" : " → " + readFrom.requestId} (${readFrom.proposalId})` : requested.requestId);
   return [
-    `Arcadia vision · ${recovery.vision.lessonId} v${recovery.vision.version}`,
+    freshProof ? "Arcadia vision for comparison with clean Project recovery" : `Arcadia vision · ${recovery.vision.lessonId} v${recovery.vision.version}`,
     recovery.vision.text,
-    `Source records · ${sources.join(" · ")}`,
+    ...(freshProof ? [
+      "Resolve the source records from Project context. Report one structured check per approved criterion with its result and evidence.",
+      ...recovery.landmarks.map(({ id, title }) => `${id} · ${title}`)
+    ] : [`Source records · ${sources.join(" · ")}`]),
     ...recovery.intentions.map((i) => `${i.id} (${i.milestone}) ${i.name}`)
   ];
 }
