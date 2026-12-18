@@ -2,6 +2,7 @@
  * The loop's typed API. The web app and the CLI both call this; neither
  * touches the store directly. Every method returns plain JSON-safe data.
  */
+import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
@@ -272,6 +273,16 @@ export class LoopApi {
 
   personas(): Persona[] {
     return Object.values(PERSONAS);
+  }
+
+  /** The operator's "Always allow requests like this" rules (src/loop/standing.ts). */
+  standingAllows(): StandingRule[] {
+    return readStanding(this.store.stateDir);
+  }
+
+  /** Removes one; false when there was none with that id. */
+  removeStandingAllow(id: string): boolean {
+    return removeStanding(this.store.stateDir, id);
   }
 
   listCards(query: CardQuery = {}): DecisionCard[] {
