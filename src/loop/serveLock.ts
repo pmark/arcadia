@@ -14,11 +14,14 @@
  * supervisor and the app it runs; the lock file names both.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, closeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { processAlive } from "./store.js";
 
 export const SERVE_LOCK_FILE = "serve.lock.json";
+
+/** How long a takeover waits for a racing start's rename to land before trusting its own. */
+const TAKEOVER_SETTLE_MS = 250;
 
 export interface ServeLockHolder {
   pid: number;
@@ -95,12 +98,16 @@ export function claimServeLock(stateDir: string, port: number, deps: ServeLockDe
       continue;
     }
     if (current && isServe(current.pid)) return { ok: false, file, holder: current };
-    // Stale: its process is gone or is now something else. Take it over.
-    try {
-      unlinkSync(file);
-    } catch {
-      /* another start removed it first; the next "wx" decides */
-    }
+    // Stale: its process is gone or is now something else. Take it over by replacing the file in one
+    // rename, never by deleting it: a delete could remove a claim another start made a moment ago.
+    // Only replace the very stale holder just read; then let a racing start's rename land and look again.
+    const again = readHolder(file);
+    if (current && again && (again.pid !== current.pid || again.startedAt !== current.startedAt)) continue;
+    writeAtomic(file, holder);
+    sleepMs(TAKEOVER_SETTLE_MS);
+    const after = readHolder(file);
+    if (after?.pid === pid) return granted(file, holder);
+    if (after && isServe(after.pid)) return { ok: false, file, holder: after };
   }
   const current = readHolder(file);
   return current ? { ok: false, file, holder: current } : granted(file, holder);

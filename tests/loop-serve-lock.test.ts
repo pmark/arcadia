@@ -80,3 +80,27 @@ describe("the supervisor's crash backoff", () => {
     expect(crashBackoffMs(9, 11 * 60_000)).toBe(2_000);
   });
 });
+
+describe("a racing takeover of a stale lock", () => {
+  it("never deletes a fresh claim: the start whose rename landed last wins, the other sees it running", () => {
+    const dir = stateDir();
+    const file = path.join(dir, SERVE_LOCK_FILE);
+    writeFileSync(file, JSON.stringify({ pid: 999_999, port: 3031, startedAt: "2026-12-18T00:00:00Z", cwd: "/x" }));
+    // Start A judges the holder stale; while A checks, start B already took the lock over.
+    let raced = false;
+    const claim = claimServeLock(dir, 3031, {
+      pid: 111,
+      isServe: (pid) => {
+        if (pid === 999_999 && !raced) {
+          raced = true;
+          writeFileSync(file, JSON.stringify({ pid: 222, port: 3031, startedAt: "2026-12-18T00:00:01Z", cwd: "/y" }));
+          return false;
+        }
+        return pid === 222;
+      }
+    });
+    expect(claim.ok).toBe(false);
+    if (!claim.ok) expect(claim.holder.pid).toBe(222);
+    expect(JSON.parse(readFileSync(file, "utf8")).pid).toBe(222);
+  });
+});
