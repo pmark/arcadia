@@ -249,9 +249,10 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
       refuse("EXPERIMENT_WORKSPACE", error instanceof Error ? error.message : String(error), String(details.alternative ?? "Run operator scripts only against the live workspace."));
     }
     // Do not invoke broad Ask discovery: only this exact input may be recorded.
-    withDatabase(workspace, (db) => {
+    const registeredProjectId = withDatabase(workspace, (db) => {
       const project = getProjectBySlug(db, input.envelope.project);
-      const metadata = project ? getProjectMetadata(db, project.id) : null;
+      if (!project) refuse("WRONG_CHECKOUT", "Workspace Project is not registered.");
+      const metadata = getProjectMetadata(db, project.id);
       equal(metadata?.repo_path ? realpathSync(metadata.repo_path) : null, repo, "WRONG_CHECKOUT", "Workspace Project repository");
       const row = db.prepare("SELECT proposal_json FROM agent_ask_proposals WHERE request_id = ?").get(input.ask.proposal) as { proposal_json: string } | undefined;
       if (row) {
@@ -262,6 +263,7 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
           input.settlement.requestId, "ANOTHER_PROPOSAL", "Existing settlement request");
       }
       previewAgentAskRequest(db, { request: ask, sourcePath: first ? null : source, repoRoot: repo });
+      return project.id;
     });
     const activationFlags = activation
       ? { activate: true, action: activation.settlement.action, model: activation.settlement.model, effort: activation.settlement.effort, top: true }
@@ -306,11 +308,15 @@ export function runPlanAmendment(descriptorPath: string): PlanAmendmentResult {
       if (git(["status", "--porcelain"])) refuse("DIRTY_CHECKOUT", "Checkout changed after preview.");
       if (!first) equal(hash(readFileSync(source)), input.ask.sha256, "CHANGED_ASK", "Ask bytes after preview");
       equal(hash(readFileSync(descriptorPath)), result.descriptorSha256, "CHANGED_ENVELOPE", "Reviewed descriptor after preview");
-      const beforeGovernanceWrite = (db: Database.Database) => {
+      const beforeGovernanceWrite = (db: Database.Database, target: { projectId: string; repoRoot: string }) => {
         // The same interlock used by every canonical settlement holds this fence.
         if (git(["status", "--porcelain"])) refuse("DIRTY_CHECKOUT", "Checkout changed before governance write.");
         equal(hash(readFileSync(descriptorPath)), result.descriptorSha256, "CHANGED_ENVELOPE", "Descriptor at write fence");
         if (first) {
+          const registered = getProjectBySlug(db, input.envelope.project);
+          const metadata = registered ? getProjectMetadata(db, registered.id) : null;
+          equal([registered?.id, metadata?.repo_path ? realpathSync(metadata.repo_path) : null, target.projectId, realpathSync(target.repoRoot)],
+            [registeredProjectId, repo, registeredProjectId, repo], "WRONG_CHECKOUT", "Workspace Project and settlement target at write fence");
           equal(git(["rev-parse", "HEAD"]), input.checkout.reviewedBase, "BASE_NOT_SYNCHRONIZED", "Reviewed base at write fence");
           equal(git(["branch", "--show-current"]), input.checkout.branch, "WRONG_CHECKOUT", "Branch at write fence");
           equal(git(["remote", "get-url", "origin"]), input.checkout.origin, "WRONG_CHECKOUT", "Origin at write fence");

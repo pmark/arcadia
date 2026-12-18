@@ -108,7 +108,11 @@ the same launcher. The dashboard and runner must both support this contract.
 Use the Project’s registered clean primary checkout, its origin, branch and
 exact reviewed commit. Pin the existing draft and its first eligible Action,
 the full dependency-ordered queue segment, model, effort and Mission Log path
-(`MISSION_LOG.md` if absent). Use these first-only fields.
+(`MISSION_LOG.md` if absent). The Runs display uses the card’s authored text. In
+`desired_effect` and `authority.does`, state the Project, Plan, reviewed
+revision, first Action, model, effort and complete ordered segment at the
+top. Explain that other Projects retain their current order and that the
+commit stays local for review. Include these first-only fields.
 
 - Set `envelope.previousPlan` to `null`, both predecessor images to `{}`,
   both Project pointers and the draft’s current Action before activation to

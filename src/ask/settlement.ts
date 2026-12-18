@@ -247,7 +247,7 @@ export function settleAgentAsk(db: Database.Database, input: {
    */
   projectionBusyTimeoutMs?: number;
   /** Optional caller authority fence, rechecked under the workspace write interlock. */
-  beforeGovernanceWrite?: (db: Database.Database) => void;
+  beforeGovernanceWrite?: (db: Database.Database, target: { projectId: string; repoRoot: string }) => void;
 }, hooks?: AgentAskSettlementTestHooks): AgentAskSettlementReceipt {
   if (input.projectionBusyTimeoutMs !== undefined &&
       (!Number.isInteger(input.projectionBusyTimeoutMs) || input.projectionBusyTimeoutMs < 1)) {
@@ -347,6 +347,7 @@ export function settleAgentAsk(db: Database.Database, input: {
   }
 
   const fileMutations: FileMutation[] = [];
+  let firstActivation = false;
   let queueActionKey: string | null = null;
   let queueActionKeys: string[] = [];
   let queueAfter = queue.ordered.flatMap((entry) => entry.orderKey ? [entry.orderKey] : []);
@@ -462,7 +463,8 @@ export function settleAgentAsk(db: Database.Database, input: {
           discovered.docs.some(doc => doc.type === "plan" && doc.project === project.slug && doc.status === "active"))) {
         throw validationError("First activation requires absent Project pointers and no active Plan.");
       }
-      if (!plan && input.apply && (!input.operator || !inPlanActivationRunner())) throw validationError("First activation requires operator approval.");
+      firstActivation = !plan;
+      if (firstActivation && input.apply && (!input.operator || !inPlanActivationRunner())) throw validationError("First activation requires operator approval.");
       const targetPath = path.join(repoRoot, target.relativePath);
       const before = readFileSync(targetPath, "utf8");
       if (proposal.normalized.actions.length || proposal.normalized.planMetadata || input.responsibility) throw validationError("Activate an existing Plan separately from Action amendments.");
@@ -1671,7 +1673,7 @@ export function settleAgentAsk(db: Database.Database, input: {
       // First inside the transaction, before anything is written: a settlement
       // whose claim has been superseded writes nothing at all.
       if (claimFence) assertActionClaimGeneration(db, claimFence);
-      input.beforeGovernanceWrite?.(db);
+      input.beforeGovernanceWrite?.(db, { projectId: project.id, repoRoot });
       // The PROJECT.md + Plan pair is written through the same fingerprint-checked
       // compare-and-set `arcadia advance queue make-next` uses: a concurrent
       // settlement that moved the pointer between this settlement's resolution and
@@ -1859,9 +1861,16 @@ export function settleAgentAsk(db: Database.Database, input: {
         // between). Reconcile instead of refusing the whole arrange: positioned
         // keys keep their relative place, and an Action nobody has positioned
         // stays unpositioned unless this settlement queued it.
-        const positioned = loadActionOrder(db).positions;
+        const { positions: positioned, revision } = loadActionOrder(db);
+        // First activation approved only a top insertion. Between the document
+        // commit and this transaction another Project may have changed order.
+        // Use its latest positions, including any newly positioned Actions.
+        const targetPrefix = project.slug + "/";
+
         const currentKeys = buildAgentQueue(db).ordered.flatMap((entry) => entry.orderKey ? [entry.orderKey] : [])
-          .filter((key) => arranged(key) && (positioned.has(key) || queueActionKeys.includes(key)));
+          .filter((key) => firstActivation
+            ? queueActionKeys.includes(key) || (!key.startsWith(targetPrefix) && positioned.has(key))
+            : arranged(key) && (positioned.has(key) || queueActionKeys.includes(key)));
         const current = new Set(currentKeys);
         // Drift may drop keys someone else owned, never this settlement's own:
         // an Action it queued that failed to project must fail loudly.
@@ -1872,7 +1881,9 @@ export function settleAgentAsk(db: Database.Database, input: {
             remedy: "The settled Plan Actions did not project into the queue; run `arcadia docs sync` and inspect the Plan."
           });
         }
-        const order = queueAfter.filter((key) => arranged(key) && current.has(key));
+        const order = firstActivation
+          ? [...queueActionKeys, ...[...positioned.keys()].filter(key => !key.startsWith(targetPrefix) && current.has(key))]
+          : queueAfter.filter((key) => arranged(key) && current.has(key));
         const byPosition = [...current].sort((left, right) =>
           (positioned.get(left) ?? Number.MAX_SAFE_INTEGER) - (positioned.get(right) ?? Number.MAX_SAFE_INTEGER));
         byPosition.forEach((key, index) => {
@@ -1884,7 +1895,7 @@ export function settleAgentAsk(db: Database.Database, input: {
           currentKeys,
           order,
           requestId: `agent-ask:${input.settlementRequestId}`,
-          expectedRevision: queue.revision,
+          expectedRevision: firstActivation ? revision : queue.revision,
           apply: true
         });
       }

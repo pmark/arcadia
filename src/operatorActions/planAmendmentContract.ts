@@ -125,12 +125,12 @@ export function validatePlanActivationInput(input: PlanActivationInput): void {
   exactKeys(input, ["schema", "checkout", "ask", "settlement", "envelope", "publication"], "Runner input");
   equal(input.schema, "arcadia-plan-activation-v1", "INVALID_CONTRACT", "Runner version");
   exactKeys(input.checkout, ["path", "origin", "branch", "reviewedBase"], "Checkout");
-  const first = input.envelope.previousPlan === null;
+  const e = input.envelope;
+  exactKeys(e, ["project", "plan", "previousPlan", "action", "log", "projectBefore", "projectAfter", "planBefore", "planAfter", "previousPlanBefore", "previousPlanAfter", "actionUnchanged", "queueSegment"], "Envelope");
+  const first = e.previousPlan === null;
   exactKeys(input.ask, first ? ["path", "sha256", "proposal", "inline"] : ["path", "sha256", "proposal"], "Ask");
   exactKeys(input.settlement, ["requestId", "disposition", "operator", "activate", "action", "model", "effort", "placement"], "Settlement flags");
   exactKeys(input.publication, first ? ["mode", "remote", "branch"] : ["remote", "branch"], "Publication");
-  const e = input.envelope;
-  exactKeys(e, ["project", "plan", "previousPlan", "action", "log", "projectBefore", "projectAfter", "planBefore", "planAfter", "previousPlanBefore", "previousPlanAfter", "actionUnchanged", "queueSegment"], "Envelope");
   for (const value of [input.ask.proposal, input.settlement.requestId, e.project, e.plan, ...(first ? [] : [e.previousPlan]), e.action]) {
     if (typeof value !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) refuse("INVALID_CONTRACT", "Pinned identifiers must be lowercase slugs.");
   }

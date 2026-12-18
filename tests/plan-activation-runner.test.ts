@@ -3,21 +3,23 @@ import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { withDatabase } from "../src/db/connection.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { arrangeActionOrder, loadActionOrder } from "../src/dispatch/order.js";
 import { planAmendmentLauncher, startRunLauncher, validateOperatorScriptContract } from "../src/operatorActions/libraryContract.js";
 import { documentState, runPlanAmendment, type PlanActivationInput, type PlanAmendmentResult } from "../src/operatorActions/planAmendment.js";
+import * as commands from "../src/commands/agentAsk.js";
+import { buildAgentQueue } from "../src/dispatch/queue.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
 const roots: string[] = [];
 const sourceRoot = path.resolve(import.meta.dirname, "..");
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const action = (id: string, status: string, depends_on: string[] = []) => ({ id, title: `Do ${id}`, status, responsibility: "agent", effort: "session", next_action: `Do ${id}`, expected_artifact: `${id} evidence`, clarification: "clarified", confidence: "high", acceptance_criteria: [`The ${id} receipt records a real newline.`], depends_on, decisions: [], references: [] });
 
-function fixture(options: { first?: boolean; previousFinished?: boolean; startRunCard?: boolean } = {}) {
+function fixture(options: { first?: boolean; inProcess?: boolean; previousFinished?: boolean; startRunCard?: boolean } = {}) {
   const finished = options.previousFinished === true;
   const root = mkdtempSync(path.join(os.tmpdir(), "arcadia-plan-activation-"));
   roots.push(root);
@@ -112,7 +114,7 @@ function fixture(options: { first?: boolean; previousFinished?: boolean; startRu
   writeFileSync(script, options.startRunCard ? startRunLauncher(id) : planAmendmentLauncher(id)); chmodSync(script, 0o755);
   if (!options.first) { git("add", "."); git("commit", "-qm", "Publish reviewed envelope"); } git("push", "-q", "origin", "main");
   const run = () => {
-    if (options.startRunCard) {
+    if (options.startRunCard || options.inProcess) {
       // The START-card launcher drives the same in-process runner entry point (scripts/plan-amendment-worker.ts).
       const names = ["ARCADIA_WORKSPACE", "ARCADIA_CONFIG_PATH", "ARCADIA_OPERATOR_SCRIPT_ID", "ARCADIA_OPERATOR_SCRIPT_DESCRIPTOR"];
       const previous = names.map(name => process.env[name]);
@@ -163,6 +165,66 @@ describe("Plan-activation operator action through the shared runner", () => {
     expect(f.count()).toBe(1);
     expect(f.git("ls-remote", "origin", "refs/heads/main").split("\t")[0]).toBe(f.input.checkout.reviewedBase);
   }, 120_000);
+
+  it("refuses a registry move after resolution but before the first governance write", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const settle = commands.runAgentAskSettleCommand;
+    vi.spyOn(commands, "runAgentAskSettleCommand").mockImplementation(options => settle({
+      ...options, hooks: { beforeDocumentWrite: () => withDatabase(f.workspace, db => {
+        upsertProjectMetadata(db, { projectId: f.projectId, repoPath: f.root });
+      }) }
+    }));
+    expect(f.noMutation("WRONG_CHECKOUT").message).toContain("at write fence");
+  });
+
+  it("retains a recovery receipt if an approved first activation Action cannot project", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const settle = commands.runAgentAskSettleCommand;
+    vi.spyOn(commands, "runAgentAskSettleCommand").mockImplementation(options => settle({
+      ...options, hooks: { beforeOperationalProjection: () => {
+        const file = "docs/plans/new-plan.md";
+        const fields = documentState(readFileSync(path.join(f.repo, file), "utf8")).fields;
+        f.writeDoc(file, { ...fields, actions: f.newPlan.actions.slice(0, -1) });
+      } }
+    }));
+    const result = f.run();
+    expect(result.reason, result.message).toBe("SETTLEMENT_RECOVERY");
+    expect(result.settlement?.documentsCommit).toBe(f.git("rev-parse", "HEAD"));
+    expect(result.settlement?.recovery).toMatchObject({ documentsCommitted: true, operationalSync: "pending",
+      reason: expect.stringMatching(/exactly once/) });
+    expect(f.count()).toBe(1);
+    expect(withDatabase(f.workspace, db => loadActionOrder(db).positions.size)).toBe(0);
+  });
+
+  it("inserts the first segment above the latest unrelated order after commit, leaving unranked work alone", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const other = path.join(f.root, "other");
+    mkdirSync(path.join(other, "docs/plans"), { recursive: true });
+    const doc = (file: string, fields: unknown) => writeFileSync(path.join(other, file), "---\n" + stringify(fields) + "---\n");
+    doc("PROJECT.md", { ...f.project, name: "Other", slug: "other", current_action: "one" });
+    doc("docs/plans/old-plan.md", { ...f.oldPlan, project: "other", current_action: "one",
+      actions: ["one", "two", "unranked"].map(id => action(id, "open")) });
+    const keys = ["other/one", "other/two"];
+    withDatabase(f.workspace, db => {
+      const project = upsertProject(db, { name: "Other", mission: "Other work", goal: "Keep order", status: "active",
+        currentMilestone: "Old milestone", nextAction: "Keep going", workClassification: "agent" });
+      upsertProjectMetadata(db, { projectId: project.id, repoPath: other });
+      arrangeActionOrder(db, { currentKeys: keys, order: keys, requestId: "initial-order", apply: true });
+    });
+    const settle = commands.runAgentAskSettleCommand;
+    vi.spyOn(commands, "runAgentAskSettleCommand").mockImplementation(options => settle({
+      ...options, hooks: { beforeOperationalProjection: () => withDatabase(f.workspace, db => {
+        arrangeActionOrder(db, { currentKeys: keys, order: [...keys].reverse(), requestId: "reverse-order", apply: true });
+      }) }
+    }));
+    const result = f.run();
+    expect(result.reason, result.message).toBe("SETTLED_LOCAL");
+    withDatabase(f.workspace, db => {
+      expect([...loadActionOrder(db).positions.keys()]).toEqual([...f.input.envelope.queueSegment, "other/two", "other/one"]);
+      expect(buildAgentQueue(db).ordered.filter(entry => entry.orderStatus === "unpositioned").map(entry => entry.orderKey))
+        .toEqual(["other/unranked"]);
+    });
+  });
 
   it("rejects first activation with an unpinned Ask, push publication, or a START card", () => {
     const f = fixture({ first: true });
