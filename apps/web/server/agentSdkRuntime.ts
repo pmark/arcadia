@@ -21,7 +21,7 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
 import type { CoordinatorAction } from "./coordinatorActions.ts";
-import { TLDR_BRIEF } from "./tldr.ts";
+import { RECAP_BRIEF, TLDR_BRIEF } from "./tldr.ts";
 import { tmpdir } from "node:os";
 import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.ts";
 import { parseThreadGuess, threadClassifierPrompt, type ThreadClassifier } from "./threadRoute.ts";
@@ -361,7 +361,7 @@ export const REPLY_RULES = [
   "Progress goes on the task's checklist, not into messages. Don't narrate steps, say a worker is still going, or send status updates; the operator sees that on the task. Write when there is an outcome, an ask, or an answer to their question."
 ];
 
-export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr", canRevise = false, awayMinutes?: number): string {
+export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr" | "recap", canRevise = false, awayMinutes?: number): string {
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     ...REPLY_RULES,
@@ -398,6 +398,7 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
   lines.push("Never say how the operator feels (frustrated, worried, excited); respond to what they said.");
   lines.push("If the operator asks for a change you can't make, say what you would propose and that they can add it as a task or proposal in the app; don't claim you did it.");
   if (skin === "tldr") lines.push("", TLDR_BRIEF);
+  if (skin === "recap") lines.push("", RECAP_BRIEF);
   return lines.join("\n");
 }
 

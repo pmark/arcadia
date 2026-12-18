@@ -33,6 +33,8 @@ import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
+import { CatchUpFab } from "./components/CatchUpFab.tsx";
+import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
 import { OutboxRunner } from "./client/outbox.ts";
@@ -127,6 +129,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
               place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
+            ) : place.name === "voice-menu" ? (
+              <VoiceMenu />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
             ) : place.name === "activity" ? (
@@ -151,6 +155,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             <Companion portfolio={portfolio.data ?? null} />
           </aside>
         )}
+        {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
+        {place.name !== "remote" && <CatchUpFab />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && <FollowStage />}

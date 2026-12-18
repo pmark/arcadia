@@ -36,6 +36,8 @@ export interface Sent {
   said: ConversationMessage | null;
   /** Stored with the plain say verb: no live coordinator will read it now. */
   storedOnly: boolean;
+  /** The coordinator's stored reply, when the turn ended with one. */
+  reply?: ConversationMessage | null;
 }
 
 interface TalkCtx {
@@ -47,7 +49,7 @@ interface TalkCtx {
    * can put them back. Otherwise it says what the host stored and whether it
    * was only stored (no live coordinator to read it).
    */
-  send: (slug: string, text: string, extra?: { about?: About; pictures?: string[] }) => Promise<Sent | false>;
+  send: (slug: string, text: string, extra?: { about?: About; pictures?: string[]; quiet?: boolean }) => Promise<Sent | false>;
   busy: boolean;
   error: { slug: string; error: Error } | null;
   /** The refetched thread now carries the turn: stop drawing it separately. */
@@ -122,7 +124,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const send = useCallback(
-    async (slug: string, t: string, extra: { about?: About; pictures?: string[] } = {}): Promise<Sent | false> => {
+    async (slug: string, t: string, extra: { about?: About; pictures?: string[]; quiet?: boolean } = {}): Promise<Sent | false> => {
       setFailedSlug(slug);
       // Sent before the host answered its status: ask it (the same cached lookup), never guess.
       const live = overHttp && coordinator.known === false ? (await coordinatorStatus()).live : coordinator.live;
@@ -151,7 +153,9 @@ export function TalkProvider({ children }: { children: ReactNode }) {
               stored = ev.kind === "reply" ? ev.message : ev.reply!;
               const message = stored;
               patch(slug, (p) => ({ ...p, reply: message, tool: null }));
-              announceReply(slug, message);
+              // A caller that voices the reply itself (Catch me up) asks for quiet, so it isn't heard twice.
+              if (!extra.quiet) announceReply(slug, message);
+              else announcer.claim(`message:${message.id}`);
             }
             if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
           }
@@ -164,9 +168,9 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       if (turns.current.get(slug) === abort) turns.current.delete(slug);
       // Keep the turn on screen until the refetched thread carries the reply, so nothing blinks out.
       if (!stored) settle(slug);
-      return said ? { said, storedOnly: false } : false;
+      return said ? { said, storedOnly: false, reply: stored } : false;
     },
-    [overHttp, coordinator.known, coordinator.live, run, patch, settle, announceReply]
+    [overHttp, coordinator.known, coordinator.live, run, patch, settle, announceReply, announcer]
   );
 
   return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle }}>{children}</Ctx.Provider>;

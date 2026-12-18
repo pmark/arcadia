@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { OperatorError, type About, type ConversationMessage, type DecisionCard, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
-import { isTldrAsk, tldrSince, tldrSnapshot } from "./tldr.ts";
+import { isRecapAsk, isTldrAsk, recapSince, tldrSince, tldrSnapshot } from "./tldr.ts";
 import { memoryForTurn } from "./memory.ts";
 import { preferencesPath, readPreferences } from "./preferences.ts";
 import { learnedLines, takeCitations, type LearnedStore } from "./learned.ts";
@@ -52,7 +52,7 @@ export interface CoordinatorTurnInput {
   /** Operator verbs for this turn, each gated on the operator's words in `text`. Absent: read-only. */
   actions?: CoordinatorAction[];
   /** A reply form for this one turn; "tldr" is Clara's TLDR skin (tldr.ts). */
-  skin?: "tldr";
+  skin?: "tldr" | "recap";
   /** Live state for this turn only (the TLDR snapshot), kept apart from the conversation lines in context. */
   snapshot?: string[];
   /** What the coordinator knows of the Project (memory.ts): its docs index and state for a fresh session, a changed index for a resumed one. */
@@ -399,11 +399,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         }
         const marks: LearnedMark[] = [];
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
-        const skin = isTldrAsk(text) ? ("tldr" as const) : undefined;
+        // Clara's recap ("Catch me up"): the same snapshot over a longer window, told as the week's story.
+        const skin = isTldrAsk(text) ? ("tldr" as const) : isRecapAsk(text) ? ("recap" as const) : undefined;
         let snapshot: string[] | undefined;
         if (skin) {
           const board = await opts.source.board().catch(() => null);
-          snapshot = tldrSnapshot({ project, cards, board, since: tldrSince(thread, now()), now: now() });
+          const since = skin === "recap" ? recapSince(thread, now()) : tldrSince(thread, now());
+          snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now() });
         }
         // Kept in the workspace only now, just before the message that cites them is written.
         const pictures = keys.map((held) => {

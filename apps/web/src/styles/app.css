@@ -2520,7 +2520,7 @@ main[data-labs] {
 }
 @media (max-width: 700px) {
   .companion-panel {
-    left: var(--corner-right);
+    left: max(var(--space-gap-group), env(safe-area-inset-left));
     width: auto;
   }
 }
@@ -6248,7 +6248,7 @@ html:has(.room-composer) {
 }
 @media (max-width: 700px) {
   /* While the field is in use on a phone, the corner's floating buttons step aside: nothing covers the field, its mic or send above the keyboard. */
-  .shell:has(.room-composer textarea:focus) :is(.companion-fab, .companion-peek, .merge-fab, .jump-end-page) {
+  .shell:has(.room-composer textarea:focus) :is(.companion-fab, .companion-peek, .merge-fab, .jump-end-page, .catchup) {
     display: none;
   }
 }
@@ -6600,4 +6600,181 @@ details.activity-item[open] > .activity-item-line .step-line {
 }
 .zen-composer-help {
   color: var(--color-ink-muted);
+}
+
+/* ---------- "Catch me up": the recap, read aloud (CatchUpFab.tsx) ---------- */
+/* The bottom-left corner on every place, opposite the companion and the merge button. */
+.catchup {
+  position: fixed;
+  z-index: var(--elevation-overlay-z);
+  left: max(var(--space-gap-group), env(safe-area-inset-left));
+  bottom: calc(var(--corner-bottom) + (var(--corner-button) - var(--size-target-min) - var(--space-gap-related)) / 2);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+  max-width: min(20rem, calc(100vw - 2 * var(--corner-right) - var(--corner-button) - var(--space-gap-group)));
+  pointer-events: none;
+}
+.catchup-fab {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: calc(var(--size-target-min) + var(--space-gap-related));
+  padding: 0 var(--space-inset-card) 0 var(--space-inset-control);
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.catchup-fab:hover {
+  filter: brightness(var(--state-hover));
+}
+.catchup-fab:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 3px;
+}
+.catchup-fab[data-phase="playing"] {
+  border: 3px solid var(--color-line-focus);
+}
+.catchup-mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5em;
+}
+.catchup-spin {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid var(--color-line-strong);
+  border-top-color: var(--color-ink-primary);
+  animation: catchup-spin 1s linear infinite;
+}
+@keyframes catchup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.catchup-note {
+  pointer-events: auto;
+  margin: 0;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-secondary);
+  box-shadow: var(--elevation-overlay-shadow);
+  white-space: normal;
+}
+@media (prefers-reduced-motion: reduce) {
+  .catchup-spin {
+    animation: none;
+  }
+}
+@media print {
+  .catchup {
+    display: none;
+  }
+}
+/* A narrow screen with the merge button out too: just the mark, so the two pills never meet. */
+@media (max-width: 40rem) {
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="idle"] .catchup-words,
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="ready"] .catchup-words {
+    display: none;
+  }
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="idle"],
+  body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="ready"] {
+    padding: 0;
+    width: calc(var(--size-target-min) + var(--space-gap-related));
+    justify-content: center;
+  }
+}
+
+/* ---------- Voice menu, a Lab experiment (docs/design/voice-menu/README.md) ---------- */
+.voice-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  max-width: var(--space-measure);
+  margin: 0 auto;
+  padding: var(--space-inset-card);
+}
+.voice-menu-lab {
+  color: var(--color-ink-secondary);
+  font-weight: normal;
+}
+.voice-menu-listen {
+  min-height: calc(var(--size-target-min) * 2);
+  border-radius: var(--radius-card);
+  border: 2px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  cursor: pointer;
+}
+.voice-menu-listen[data-phase="listening"] {
+  border-color: var(--color-line-focus);
+}
+.voice-menu-listen:focus-visible,
+.voice-menu-item:focus-visible,
+.voice-menu-more:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.voice-menu-how,
+.voice-menu-caption {
+  color: var(--color-ink-secondary);
+}
+.voice-menu-caption:empty {
+  display: none;
+}
+.voice-menu-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.voice-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: calc(var(--size-target-min) + var(--space-gap-related));
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.voice-menu-item:disabled {
+  cursor: default;
+}
+.voice-menu-n {
+  min-width: var(--size-target-min);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  text-align: center;
+}
+.voice-menu-more {
+  align-self: flex-start;
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: transparent;
+  color: var(--color-ink-primary);
+  cursor: pointer;
 }

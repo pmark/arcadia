@@ -40,7 +40,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "velocity" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -57,6 +57,8 @@ export function parse(hash: string): Place {
   // An experiment's own page; the view says plainly when the Lab has no such experiment.
   if (parts[0] === "lab" && parts.length === 2) return { name: "lab", experiment: parts[1] };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
+  // The voice menu, a Lab experiment built into the app (docs/design/voice-menu/README.md).
+  if (parts[0] === "voice-menu" && parts.length === 1) return { name: "voice-menu" };
   if (parts[0] === "activity" && parts.length === 1) return { name: "activity" };
   if (parts[0] === "vision") {
     const project = parts[1] === "project" ? parts[2] : undefined;
@@ -103,6 +105,7 @@ export function href(place: Place): string {
   if (place.name === "learned") return "#/learned";
   if (place.name === "lab") return place.experiment ? `#/lab/${encodeURIComponent(place.experiment)}` : "#/lab";
   if (place.name === "velocity") return "#/velocity";
+  if (place.name === "voice-menu") return "#/voice-menu";
   if (place.name === "activity") return "#/activity";
   if (place.name === "vision") {
     const base = place.project === undefined ? "#/vision" : `#/vision/project/${encodeURIComponent(place.project)}`;

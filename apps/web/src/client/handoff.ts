@@ -28,6 +28,7 @@ export function placeLabel(place: Place, portfolio: Portfolio | null): string {
   if (place.name === "learned") return "what Arcadia has learned";
   if (place.name === "lab") return "the Lab";
   if (place.name === "velocity") return "the portfolio's velocity";
+  if (place.name === "voice-menu") return "the voice menu";
   if (place.name === "activity") return "Activity";
   if (place.name === "vision") return place.project ? `${place.project} Vision` : "Portfolio Vision";
   if (place.name === "brief") return "the morning brief";
