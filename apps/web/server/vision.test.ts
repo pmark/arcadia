@@ -19,7 +19,7 @@ it("keeps independent statements and suggestion choices on restart and excludes 
       mkdirSync(join(repoPath, ".git"), { recursive: true });
       api.registerProject({ slug, title: slug, repoPath });
     }
-    const projectWrite = (slug: string, text: string) => ROUTES.saveProjectVision.call(source, { slug }, query, {
+    const projectWrite = (slug: string, text: string) => ROUTES.saveVision.call(source, {}, new URLSearchParams({ project: slug }), {
       baseRevision: 0, requestId: `${slug}-initial`, text, shareable: true, by: { surface: "codex" }
     });
     await expect(projectWrite("arcadia", "Focused work with momentum")).rejects.toMatchObject({ code: "invalid" });
@@ -27,7 +27,7 @@ it("keeps independent statements and suggestion choices on restart and excludes 
     await projectWrite("arcadia", "Focused work with momentum");
     await projectWrite("garden", "Garden visits with momentum");
     await expect(projectWrite("garden", "Garden visits with momentum")).resolves.toMatchObject({ replayed: true });
-    const write = (baseRevision: number, text: string) => ROUTES.savePortfolioVision.call(source, {}, query, { baseRevision, text, requestId: `portfolio-${baseRevision}-${text.length}` });
+    const write = (baseRevision: number, text: string) => ROUTES.saveVision.call(source, {}, query, { baseRevision, text, requestId: `portfolio-${baseRevision}-${text.length}` });
     await write(0, "Keep the work sustainable");
     await write(1, "Make space for calm and care");
     await expect(write(1, "Stale revision tries to replace current words")).rejects.toMatchObject({ code: "conflict" });
@@ -35,7 +35,7 @@ it("keeps independent statements and suggestion choices on restart and excludes 
     record("protected-flow", { kind: "aspiration", aspiration: "flow", text: "Protect flow" });
     record("garden-link", { kind: "link", project: "garden", aspiration: "flow", milestone: "Visit", evidence: "Private after revocation", stance: "advances" });
     record("arcadia-link", { kind: "link", project: "arcadia", aspiration: "flow", milestone: "M1", evidence: "Focus observation", stance: "advances" });
-    const before = await ROUTES.portfolioVision.call(source);
+    const before = await ROUTES.vision.call(source, {}, query);
     const theme = before.synthesis.suggested.find((s) => s.kind === "theme" && s.citations.every((c) => c.milestone))!;
     expect(theme.citations.map((c) => [c.project, c.milestone])).toEqual([["garden", "Visit"], ["arcadia", "M1"]]);
     const choice = { requestId: "dismiss-theme", suggestion: theme.id, choice: "dismiss" };

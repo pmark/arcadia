@@ -78,7 +78,7 @@ try {
       }
       const hit = matchRoute(request.method(), url.pathname.slice(OPERATOR_API_PREFIX.length));
       if (!hit) return route.fulfill({ status: 404, json: { message: "Fixture route unavailable" } });
-      if (unavailable && (hit.name === "portfolioVision" || hit.name === "projectVision")) return route.abort();
+      if (unavailable && hit.name === "vision") return route.abort();
       const source = {
         ...createLoopSource(api, { conversationsDir: join(root, "conversations") }),
         ...createVisionSource(api, () => incomplete ? { ...recovery, status: "incomplete" } : recovery)
@@ -123,7 +123,9 @@ try {
       }
     }
     expect(await page.locator(".vision-page").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    expect(await landmarks.getByRole("link").first().evaluate((el) => getComputedStyle(el).transitionDuration)).toBe("0s");
+    // Reduced motion: the app-wide rule (styles/app.css) cuts every transition to 1ms, so nothing visibly moves.
+    const transition = await landmarks.getByRole("link").first().evaluate((el) => getComputedStyle(el).transitionDuration);
+    expect(Math.max(...transition.split(",").map((d) => parseFloat(d) * (d.trim().endsWith("ms") ? 0.001 : 1)))).toBeLessThanOrEqual(0.001);
     incomplete = true;
     await page.reload();
     await expect(main.getByText("Recovery incomplete · 14 of 14 intentions retrieved")).toBeVisible();

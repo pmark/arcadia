@@ -174,6 +174,14 @@ function p(params: Params, key: string): string {
 
 const VISION_OFF = "Vision is unavailable on this host.";
 
+/** The optional `project` query: absent means the portfolio; present must name a Project. */
+function visionProject(query: URLSearchParams): string | undefined {
+  const project = query.get("project");
+  if (project === null) return undefined;
+  if (project.trim() === "") throw new OperatorError("invalid", "project is required");
+  return project;
+}
+
 function checkSaveVision(body: unknown): SaveVision {
   const b = body as Partial<SaveVision> | null;
   if (!b || typeof b.requestId !== "string" || typeof b.text !== "string" || typeof b.baseRevision !== "number"
@@ -194,21 +202,14 @@ function checkSuggestion(body: unknown): ReviewSuggestion {
 }
 
 export const ROUTES = {
-  portfolioVision: { method: "GET", path: "/vision", call: (s) => {
+  // One verb per route: a Project's board is `?project=<slug>`; without it, the portfolio's.
+  vision: { method: "GET", path: "/vision", call: (s, _pr, q) => {
     if (!s.vision) throw new OperatorError("unavailable", VISION_OFF);
-    return s.vision();
+    return s.vision(visionProject(q));
   } },
-  projectVision: { method: "GET", path: "/projects/:slug/vision", call: (s, pr) => {
-    if (!s.vision) throw new OperatorError("unavailable", VISION_OFF);
-    return s.vision(p(pr, "slug"));
-  } },
-  savePortfolioVision: { method: "POST", path: "/vision", call: (s, _pr, _q, b) => {
+  saveVision: { method: "POST", path: "/vision", call: (s, _pr, q, b) => {
     if (!s.saveVision) throw new OperatorError("unavailable", VISION_OFF);
-    return s.saveVision(undefined, checkSaveVision(b));
-  } },
-  saveProjectVision: { method: "POST", path: "/projects/:slug/vision", call: (s, pr, _q, b) => {
-    if (!s.saveVision) throw new OperatorError("unavailable", VISION_OFF);
-    return s.saveVision(p(pr, "slug"), checkSaveVision(b));
+    return s.saveVision(visionProject(q), checkSaveVision(b));
   } },
   reviewSuggestion: { method: "POST", path: "/vision/choice", call: (s, _pr, _q, b) => {
     if (!s.reviewSuggestion) throw new OperatorError("unavailable", VISION_OFF);
