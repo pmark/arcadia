@@ -742,9 +742,10 @@ describe("plain-language asks", () => {
       "arcadia agent-ask vision --json",
       "arcadia loop draft show --project arcadia --json",
       "arcadia loop draft",
-      "arcadia design check docs/design/vision-board/record.yaml --matrix"
+      "arcadia design check docs/design/vision-board/record.yaml --matrix",
+      "env XDG_CACHE_HOME=/private/tmp gh run view 50257838069 --repo pmark/arcadia --job 155008769349 --log"
     ]) expect(sh(command).tier, command).toBe("routine");
-    for (const command of ["printenv", "printenv GITHUB_TOKEN", "printenv HOME OPENAI_API_KEY", "printenv DB_PASSWORD", "gh auth status --show-token", "gh auth token", "env"]) {
+    for (const command of ["printenv", "printenv GITHUB_TOKEN", "printenv HOME OPENAI_API_KEY", "printenv DB_PASSWORD", "gh auth status --show-token", "gh auth token", "env", "env CI=1", "env GITHUB_TOKEN=x gh pr view 1", "env -i gh pr view 1"]) {
       expect(sh(command), command).toMatchObject({ sentence: "The builder wants to use or change a password, key or sign-in.", tier: "never-routine" });
     }
     for (const command of [

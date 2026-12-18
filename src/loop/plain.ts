@@ -1019,7 +1019,8 @@ const KEY_PROGRAMS = new Set(["security", "ssh-keygen", "ssh-add", "gpg", "op", 
 /** Programs that change Arcadia itself or the agent's permissions. */
 const RULES_PROGRAMS = new Set(["arcadia", "claude", "codex", "opencode", "sudo", "su", "chmod", "chown", "crontab", "launchctl", "systemctl"]);
 /** Settings a command may carry in front ("CI=1 pnpm test"). Any other (PATH, NODE_OPTIONS, …) can change what runs. */
-const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "NO_COLOR"]);
+// XDG_CACHE_HOME only moves a tool's cache (Codex's sandbox sets it so gh can write one).
+const SAFE_SETTINGS = new Set(["CI", "NODE_ENV", "FORCE_COLOR", "TZ", "DEBUG", "NO_COLOR", "XDG_CACHE_HOME"]);
 
 /**
  * Where a command's pieces may be running: every folder, relative to the
@@ -1040,6 +1041,11 @@ interface Where {
 }
 
 function classify(raw: string[], where: Where): Piece {
+  // "env NAME=value program …" is the same as "NAME=value program …". With no program after the settings, or with a flag, env prints or changes the whole environment.
+  if (raw[0] === "env" && raw.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw[1])) {
+    const rest = raw.slice(1);
+    return rest.some((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) ? classify(rest, where) : { kind: "keys" };
+  }
   let words = raw;
   while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) {
     const setting = words[0].slice(0, words[0].indexOf("="));
