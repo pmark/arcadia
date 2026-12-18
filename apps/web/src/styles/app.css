@@ -6363,3 +6363,65 @@ html {
   outline-offset: 4px;
 }
 
+
+/* The Zen composer (components/ZenComposer.tsx): one calm full screen for saying or writing a message. */
+.zen-composer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--elevation-overlay-z) + 1);
+  background: var(--color-surface-canvas);
+  color: var(--color-ink-primary);
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  padding: max(env(safe-area-inset-top), var(--space-gap-related)) var(--space-inset-card) max(env(safe-area-inset-bottom), var(--space-gap-related));
+}
+.zen-composer-inner {
+  width: 100%;
+  max-width: 46rem;
+  min-height: 100%;
+  gap: var(--space-gap-related);
+}
+.zen-composer-top {
+  align-items: center;
+}
+.zen-composer-page {
+  flex: 1 1 auto;
+  min-height: 40vh;
+  width: 100%;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--type-title-size);
+  line-height: 1.5;
+}
+.zen-composer-page:focus-visible {
+  box-shadow: inset 0 -2px 0 var(--color-line-subtle);
+}
+.zen-composer-heard {
+  min-height: 1.5em;
+  color: var(--color-ink-muted);
+}
+.zen-composer-reply {
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-left: 3px solid var(--color-line-subtle);
+  color: var(--color-ink-secondary);
+  max-height: 30vh;
+  overflow: auto;
+}
+.zen-composer-actions {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.zen-composer-foot {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-related);
+  color: var(--color-ink-muted);
+}
+.zen-composer-help {
+  color: var(--color-ink-muted);
+}

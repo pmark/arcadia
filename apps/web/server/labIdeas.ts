@@ -284,6 +284,9 @@ export function createLabIdeas(opts: {
     },
 
     async add(req) {
+      // A board only for an experiment that exists, so a typo or a deleted one can't leave an
+      // orphan board whose looks keep failing.
+      await opts.lab.context(req.name);
       const held = (req.pictures ?? []).map((pid) => {
         if (!opts.pictures) throw new OperatorError("unavailable", "Pictures need the live coordinator on this host.");
         const p = opts.pictures.held(pid);
@@ -323,20 +326,28 @@ export function createLabIdeas(opts: {
         try {
           report = await opts.lab.askWithFiles({ name: req.name, words: requestWords(r) }, files);
         } catch (error) {
-          starting.delete(r.id);
           // Nothing started: put it back so the operator can press again.
           await serial(async () => {
-            const b = read(req.name);
-            write(req.name, { ...b, requests: b.requests.map((x) => (x.id === r.id && x.state === "building" ? { ...x, state: "open" as const } : x)) });
+            try {
+              const b = read(req.name);
+              write(req.name, { ...b, requests: b.requests.map((x) => (x.id === r.id && x.state === "building" ? { ...x, state: "open" as const } : x)) });
+            } finally {
+              starting.delete(r.id);
+            }
           });
           throw error;
         }
+        // Release the claim only inside the lock that writes the task, so a sweep queued
+        // behind it never sees "building, no task, not starting" and reopens a live build.
         return serial(async () => {
-          starting.delete(r.id);
-          const b = read(req.name);
-          const next = { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, state: "building" as const, ...(report.task ? { task: report.task.id } : {}) } : x)) };
-          write(req.name, next);
-          return { ...boardOf(req.name, next), did: report.did };
+          try {
+            const b = read(req.name);
+            const next = { ...b, requests: b.requests.map((x) => (x.id === r.id ? { ...x, state: "building" as const, ...(report.task ? { task: report.task.id } : {}) } : x)) };
+            write(req.name, next);
+            return { ...boardOf(req.name, next), did: report.did };
+          } finally {
+            starting.delete(r.id);
+          }
         });
       }
       return serial(async () => {

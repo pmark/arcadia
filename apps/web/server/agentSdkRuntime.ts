@@ -410,7 +410,8 @@ export function withContext(context: string[], text: string, resumed: boolean): 
 
 /**
  * Iris on the Lab's idea board (labIdeas.ts): one model turn with no tools at
- * all, in an empty folder, that sees the board's pictures and answers JSON.
+ * all (so the folder it starts in, the system temp folder, is never read), that sees the
+ * board's pictures and answers JSON.
  * She can only answer, never act. Throws when there is no usable answer.
  */
 export function createAgentSdkIris(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): IrisRefiner {

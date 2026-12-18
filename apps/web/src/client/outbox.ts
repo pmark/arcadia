@@ -25,6 +25,8 @@ export interface Queued {
   slug: string;
   words: string;
   about?: About;
+  /** The composer it was written in (its Project's slug, "*" for one with none), when that isn't `slug`. */
+  from?: string;
   /** When it was queued (ms). */
   at: number;
   /** Failed sends while the host answered (a 5xx, a timeout): retried until MAX_TRIES. */
@@ -87,8 +89,15 @@ function writeAll(items: Queued[]): boolean {
 }
 
 /** Puts a message in the outbox; false when this device can't keep it (storage refused). */
-export function queueMessage(item: { slug: string; words: string; about?: About }, now = Date.now()): Queued | null {
-  const q: Queued = { id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, slug: item.slug, words: item.words, ...(item.about ? { about: item.about } : {}), at: now };
+export function queueMessage(item: { slug: string; words: string; about?: About; from?: string }, now = Date.now()): Queued | null {
+  const q: Queued = {
+    id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    slug: item.slug,
+    words: item.words,
+    ...(item.about ? { about: item.about } : {}),
+    ...(item.from && item.from !== item.slug ? { from: item.from } : {}),
+    at: now
+  };
   return writeAll([...readAll(), q]) ? q : null;
 }
 
@@ -180,13 +189,20 @@ export function OutboxRunner() {
   const reachable = useHostReachable();
   const items = useOutbox();
   const running = useRef(false);
+  const again = useRef(false);
+  const latest = useRef<(() => Promise<void>) | null>(null);
   const waiting = items.filter((q) => !q.refused).length;
 
   useEffect(() => {
     if (!waiting || !overHttp) return;
     let stopped = false;
     const drain = async () => {
-      if (running.current || stopped || !claimOutbox()) return;
+      // One already running: it picks up whatever is still queued when it ends.
+      if (running.current) {
+        again.current = true;
+        return;
+      }
+      if (stopped || !claimOutbox()) return;
       running.current = true;
       // Keep the claim fresh through a slow send, so no other tab takes over mid-send.
       const beat = setInterval(() => claimOutbox(), BEAT_MS);
@@ -211,9 +227,14 @@ export function OutboxRunner() {
       } finally {
         clearInterval(beat);
         running.current = false;
+        if (again.current) {
+          again.current = false;
+          setTimeout(() => void latest.current?.(), 0);
+        }
         releaseOutbox();
       }
     };
+    latest.current = drain;
     if (reachable) void drain();
     const timer = setInterval(() => void drain(), RETRY_MS);
     const online = () => void drain();

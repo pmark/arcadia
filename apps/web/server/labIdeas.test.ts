@@ -148,6 +148,29 @@ describe("the idea board", () => {
     await expect(first).resolves.toMatchObject({ requests: [{ state: "building", task: "T5" }] });
     expect(t.asked).toHaveLength(1);
 
+    // A sweep queued the moment the task starts never reopens it for a second build.
+    const waiting: (() => void)[] = [];
+    const go = () => waiting.splice(0).forEach((f) => f());
+    const t3 = setup({ ask: () => new Promise<void>((resolve) => void waiting.push(resolve)) });
+    t3.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
+    await t3.ideas.add({ name: "sky", words: "twinkle" });
+    const r3 = (await t3.ideas.act({ name: "sky", op: "look" })).requests[0];
+    const building = t3.ideas.act({ name: "sky", op: "build", id: r3.id });
+    await new Promise((x) => setTimeout(x, 10));
+    go();
+    // A sweep and a second press at every moment around the start: one task, never two.
+    const presses = Array.from({ length: 30 }, (_, n) => n).map(async (n) => {
+      for (let i = 0; i < n; i++) await Promise.resolve();
+      void t3.ideas.sweep();
+      await t3.ideas.act({ name: "sky", op: "build", id: r3.id }).catch(() => undefined);
+    });
+    await building;
+    await new Promise((x) => setTimeout(x, 10));
+    go();
+    await Promise.all(presses);
+    expect(t3.asked).toHaveLength(1);
+    expect((await t3.ideas.view("sky")).requests[0]).toMatchObject({ state: "building", task: "T5" });
+
     const t2 = setup({ ask: () => Promise.reject(new Error("The Lab's crew couldn't start.")) });
     t2.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
     await t2.ideas.add({ name: "sky", words: "twinkle" });
@@ -183,9 +206,13 @@ describe("the idea board", () => {
   });
 
   it("records a look that failed before Iris ran, and doesn't retry it in a loop", async () => {
-    const t = setup({ context: () => Promise.reject(new Error("That experiment isn't in the Lab.")) });
+    // The experiment is there when the idea is added, and gone by the time Iris looks.
+    let gone = false;
+    const t = setup({ context: () => (gone ? Promise.reject(new Error("That experiment isn't in the Lab.")) : Promise.resolve({ title: "Sky", about: "", recent: [], page: "", others: [] } as never)) });
     t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
     await t.ideas.add({ name: "sky", words: "twinkle" });
+    gone = true;
+    await expect(t.ideas.add({ name: "sky", words: "more" })).rejects.toThrow(/isn't in the Lab/);
     await t.advance(3 * 60_000 + 100);
     const board = await t.ideas.view("sky");
     expect(board.problem).toMatch(/isn't in the Lab/);
