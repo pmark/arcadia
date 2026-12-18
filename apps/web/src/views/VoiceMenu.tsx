@@ -71,7 +71,7 @@ export function VoiceMenu() {
     lastSaid.current = words;
     setCaption(words);
     setPhase("speaking");
-    let blob: Blob | null = null;
+    let blob: Blob | null;
     try {
       blob = await hostVoice(words, s.abort.signal);
     } catch {
