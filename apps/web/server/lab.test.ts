@@ -755,5 +755,10 @@ describe("readInside", () => {
     symlinkSync(join(root, "secret.txt"), join(root, "sky", "leak.html"));
     expect(readInside(join(root, "sky"), "index.html")).toBe("<p>Sky</p>");
     expect(() => readInside(join(root, "sky"), "leak.html")).toThrow(/outside/);
+    // A symlinked folder on the way out is refused too.
+    const lab = join(root, "lab");
+    mkdirSync(lab);
+    symlinkSync(root, join(lab, "experiments"));
+    expect(() => readInside(lab, join("experiments", "sky", "index.html"))).toThrow(/outside/);
   });
 });

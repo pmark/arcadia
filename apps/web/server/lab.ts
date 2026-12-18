@@ -236,8 +236,9 @@ function inside(root: string, full: string): boolean {
 
 /** A page's visible words, for Iris: no scripts, styles or tags, cut short. */
 /**
- * Reads a file of one experiment only if it really is inside that experiment's folder: a
- * committed symlink can't hand Iris (or anyone) a file from elsewhere on the host.
+ * Reads a file only if it really is inside `dir` (the Lab's checkout) once every symlink, of
+ * the file or of any folder on the way such as experiments/, is resolved: a committed symlink
+ * can't hand Iris (or anyone) a file from elsewhere on the host.
  */
 export function readInside(dir: string, file: string): string {
   const root = realpathSync(dir);
@@ -992,7 +993,7 @@ export function createLab(opts: LabOptions): Lab {
       if (!experimentNames(lab).includes(name)) throw new OperatorError("not_found", `No experiment called ${name} in the Lab.`);
       const meta = (n: string): { title: string; about: string } => {
         try {
-          const m = JSON.parse(readInside(join(lab.path, "experiments", n), "experiment.json")) as { title?: unknown; about?: unknown };
+          const m = JSON.parse(readInside(lab.path, join("experiments", n, "experiment.json"))) as { title?: unknown; about?: unknown };
           return { title: typeof m.title === "string" ? m.title : n, about: typeof m.about === "string" ? m.about : "" };
         } catch {
           return { title: n, about: "" };
@@ -1001,7 +1002,7 @@ export function createLab(opts: LabOptions): Lab {
       const log = await run("git", ["-C", lab.path, "log", "-n", "12", "--format=%s", "--", `experiments/${name}`], lab.path);
       let page: string;
       try {
-        page = pageText(readInside(join(lab.path, "experiments", name), "index.html"));
+        page = pageText(readInside(lab.path, join("experiments", name, "index.html")));
       } catch {
         page = "";
       }
