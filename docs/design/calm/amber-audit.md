@@ -26,6 +26,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/design/thread.ts` | 2 | A thread whose `openCardId` is set | yes: an open card | keep |
 | `src/components/StatusGlyph.tsx` | 1 | Draws the ▲ | — | keep (the glyph) |
 | `src/components/DecisionCardView.tsx` | 1 | An unanswered card of kind `needs-you` | yes | keep |
+| `src/components/DeploymentMenuCard.tsx` | 1 | A release waiting for a decision in the Voice Menu | yes, filtered by `needsYouNow` | keep |
 | `src/components/ThreadCard.tsx` | 1 | A question opened in a room's thread list | yes | keep |
 | `src/components/Companion.tsx` | 2 | The companion's asks (filtered by `needsYouNow`) | yes | keep; the filter now uses the predicate |
 | `src/components/Switcher.tsx` | 1 | Open cards in the switcher | yes | keep; filter now uses the predicate (was kind-based, missed nothing but could include a card with no options) |

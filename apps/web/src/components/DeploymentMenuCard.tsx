@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useWrite } from "../client/data.tsx";
 import type { DecisionCard, DeploymentApproval } from "../contract/operator.ts";
+import { needsYouNow } from "../design/attention.ts";
 import { safeHref } from "../design/links.ts";
 import { ExtLink } from "./ExtLink.tsx";
 import { StatusPair } from "./StatusGlyph.tsx";
@@ -44,7 +45,7 @@ export function DeploymentMenuCard({ card, projectTitle, disabled }: { card: Dec
   const resultTitle = state === "finished" && result?.verification !== "passed"
     ? result?.live === "yes" ? "Release is live" : "Release attempt ended"
     : stateText[state];
-  const signal = state === "waiting" ? "attention" : state === "finished" && result?.verification === "failed" ? "failed"
+  const signal = state === "waiting" ? (needsYouNow(card) ? "attention" : "waiting") : state === "finished" && result?.verification === "failed" ? "failed"
     : state === "finished" && result?.verification === "passed" ? "done"
     : state === "finished" ? "unknown"
     : state === "approved" || state === "deploying" || state === "verifying" ? "working" : "idle";
