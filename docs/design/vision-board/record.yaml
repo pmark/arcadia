@@ -1,0 +1,121 @@
+schema: arcadia-design-record-v1
+design: vision-board
+project: arcadia
+authors: [Iris]
+frame:
+  status: confirmed
+  confirmed_ref: Loop assignment M0.3, att_ac86639af8
+  outcome: Protect flow across projects and recover the operator’s promises across sessions.
+  milestone: M0.3, design the journey from Portfolio to Project to Milestone.
+  experience_target: Know what can wait and find the next trustworthy proof.
+  mission:
+    - id: M1
+      file: PROJECT.md
+      quote: Turn stated outcomes into clarified, routed, executable work without the operator holding the whole portfolio in their head.
+  requirements:
+    - id: REQ-001
+      statement: The first phone or desktop view shows what can wait and the proof for one promise.
+      mission: [M1]
+      proof: Open Focus and find the hold, evidence and next check before opening any disclosure.
+    - id: REQ-002
+      statement: A landmark exposes intention provenance and retains previous evidence when a check changes.
+      mission: [M1]
+      proof: Open each landmark record, then compare the dated pass and correction at Impact.
+    - id: REQ-003
+      statement: The operator can visit a project and milestone from an aspiration and return to the same day stop.
+      mission: [M1]
+      proof: Walk the Arcadia project round trip, then repeat with Number Trek.
+    - id: REQ-004
+      statement: Only allowed evidence contributes to a portfolio claim, with uncertainty and disagreements retained.
+      mission: [M1]
+      proof: Inspect the measure and its sample project records, including MIDI Opener’s missing receipt and Number Trek’s regression.
+  non_goals: [Operator app implementation, new alerts, scoring the portfolio, changing a declaration or priority]
+sources:
+  - id: S001
+    title: Arcadia visual design
+    kind: agent
+    added: 2026-12-17
+    retention: pointer
+    url: https://github.com/pmark/arcadia/blob/6221a4d30024381775950afdbea8b2d995c16c44/DESIGN.md
+    revision: 6221a4d30024381775950afdbea8b2d995c16c44
+    rights: Repository reference
+  - id: S002
+    title: Arcadia UX vision
+    kind: agent
+    added: 2026-12-17
+    retention: pointer
+    url: https://github.com/pmark/arcadia/blob/6221a4d30024381775950afdbea8b2d995c16c44/docs/design/UX-VISION.md
+    revision: 6221a4d30024381775950afdbea8b2d995c16c44
+    rights: Repository reference
+  - id: S003
+    title: Vision Board recovery and declarations
+    kind: agent
+    added: 2026-12-17
+    retention: pointer
+    url: https://github.com/pmark/arcadia/blob/acce7c7d87238c546169d625cc84bc5866a7c2a5/docs/vision-board.md
+    revision: acce7c7d87238c546169d625cc84bc5866a7c2a5
+    rights: Repository reference
+  - id: S004
+    title: Vision Board trace and synthesis
+    kind: agent
+    added: 2026-12-17
+    retention: pointer
+    url: https://github.com/pmark/arcadia/blob/84dca1633c0ed3cd53c2ab53dec9cb50bd0e8b46/docs/vision-board.md
+    revision: 84dca1633c0ed3cd53c2ab53dec9cb50bd0e8b46
+    rights: Repository reference
+concepts:
+  - id: C-001
+    title: Day route and one proof
+    kind: interface
+    statement: Sequence the landmarks around an explicit safe hold and show one promise and one next proof.
+    origins: [{source: S001, locator: '§5–6'}, {source: S002, locator: '§3–4'}]
+    fit: {status: partial, evidence: [apps/web/src/styles/tokens.css, src/ask/visionRecovery.ts]}
+    position: chosen
+    serves: [REQ-001, REQ-002]
+  - id: C-002
+    title: Portfolio grid as the opening view
+    kind: interface
+    statement: Open at a grid of project rooms and their states.
+    origins: [{source: S001, locator: '§4–5'}]
+    fit: {status: partial, evidence: [apps/web/src/design/rooms.ts]}
+    position: rejected
+    reason: A grid makes the operator derive the safe hold from several project states.
+  - id: C-003
+    title: Vision tree as the opening view
+    kind: interface
+    statement: Open at an aspiration, then descend to project evidence.
+    origins: [{source: S001, locator: '§6.2'}, {source: S003, locator: 'Declare a portfolio or Project vision'}]
+    fit: {status: partial, evidence: [src/loop/visions.ts]}
+    position: rejected
+    reason: Opening on an aspiration interrupts the work context during focus.
+  - id: C-004
+    title: Optional aspiration route with a return address
+    kind: interface
+    statement: Carry the originating day stop through the aspiration, project and milestone views.
+    origins: [{source: S001, locator: '§6.2'}, {source: S002, locator: '§6–7'}]
+    fit: {status: missing, evidence: [src/loop/visions.ts]}
+    position: chosen
+    serves: [REQ-001, REQ-003]
+  - id: C-005
+    title: Evidence traced to a permitted revision
+    kind: mechanism
+    statement: Keep declarations, proposed links and measured outcomes independently attributable, with history across corrections.
+    origins: [{source: S003, locator: 'Recover the vision; Declare a portfolio or Project vision'}, {source: S004, locator: 'Trace intentions, aspirations and suggestions'}]
+    fit: {status: partial, evidence: [src/ask/visionRecovery.ts, src/loop/visions.ts]}
+    position: chosen
+    serves: [REQ-002, REQ-004]
+choices:
+  - id: CH-01
+    question: What opens when the operator enters the board?
+    options:
+      - {concept: C-001, consequence: Begin with what can wait and the work in view.}
+      - {concept: C-002, consequence: All shareable rooms compete for the first glance.}
+      - {concept: C-003, consequence: The aspiration takes the first glance during focus.}
+    chosen: C-001
+    decided_by: agent
+    reason: Keeps the day’s next evidence in view using a reversible presentation choice delegated to Iris.
+riskiest_assumption:
+  statement: The opening view makes the safe hold legible on phone before the operator opens details.
+  test: Show the phone Focus view and ask which work can wait and until when, without explaining the route.
+  status: untested
+scrutiny: []
