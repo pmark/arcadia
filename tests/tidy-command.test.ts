@@ -817,6 +817,28 @@ describe("evaluateMerge — squash merges, without GitHub", () => {
     expect(result.merged).toBe(false);
   });
 
+  it("does not call a squash merged once a later commit took back only a file mode", () => {
+    const root = repo();
+    run(root, ["checkout", "-q", "-b", "claude/mode"]);
+    writeFileSync(path.join(root, "a.txt"), "a\n", "utf8");
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "add a"]);
+    chmodSync(path.join(root, "README.md"), 0o755);
+    run(root, ["commit", "-q", "-am", "make README executable"]);
+    commitOnMain(root, "unrelated.txt");
+    run(root, ["checkout", "-q", "claude/mode", "--", "a.txt"]);
+    chmodSync(path.join(root, "README.md"), 0o755);
+    run(root, ["add", "-A"]);
+    run(root, ["commit", "-q", "-m", "Squashed mode (#12)"]);
+    const squashed = evaluateMerge({ cwd: root, branch: "claude/mode", compareRef: "main", prMergeCommits: new Map(), squash: () => baseSquashIndex(root, "main") });
+    expect(squashed.merged).toBe(true);
+    chmodSync(path.join(root, "README.md"), 0o644);
+    run(root, ["commit", "-q", "-am", "take back the executable bit"]);
+
+    const result = evaluateMerge({ cwd: root, branch: "claude/mode", compareRef: "main", prMergeCommits: new Map(), squash: () => baseSquashIndex(root, "main") });
+    expect(result.merged).toBe(false);
+  });
+
   it("retires a detached worktree whose commit landed as a squash, the way a pull-request fix worker leaves one", () => {
     const root = repo();
     const target = path.join(root, "..", `${path.basename(root)}-detached-squash`);

@@ -764,32 +764,41 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
   const cutoff = (input.now ?? new Date()).getTime() - olderThanDays * 24 * 60 * 60_000;
   const commonDir = gitCommonDir(repoRoot);
   const result: TidyPurgeResult = { worktreesPurged: [], failed: [], olderThanDays };
+  // Files being deleted wait in a folder of their own, outside every run folder, so no quarantined
+  // worktree's name can ever be mistaken for a leftover. Whatever is there is already recorded as purged.
+  const purging = path.join(commonDir, "arcadia-tidy", "purging");
+  for (const name of existsSync(purging) ? readdirSync(purging) : []) {
+    try { rmSync(path.join(purging, name), { recursive: true, force: true }); } catch { /* tried again next time */ }
+  }
   for (const manifest of listTidyRuns(repoRoot)) {
-    // Leftovers of a purge that could not finish deleting: already counted, only their disk is still held.
-    const runFolder = quarantineRunRoot(commonDir, manifest.run);
-    for (const name of existsSync(runFolder) ? readdirSync(runFolder) : []) {
-      if (name.endsWith(".purging")) {
-        try { rmSync(path.join(runFolder, name), { recursive: true, force: true }); } catch { /* tried again next time */ }
-      }
-    }
     const created = Date.parse(manifest.createdAt);
     if (!Number.isFinite(created) || created > cutoff) continue;
+    const runRoot = quarantineRunRoot(commonDir, manifest.run);
     for (const entry of manifest.worktrees) {
       if (entry.purgedAt) continue;
       // Never anything outside this run's own quarantine folder.
-      const runRoot = quarantineRunRoot(commonDir, manifest.run);
       if (path.dirname(path.resolve(entry.quarantineDir)) !== path.resolve(runRoot)) {
         result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is not inside its run's folder; left alone." });
         continue;
       }
       // Moved aside in one rename and recorded as purged before anything is deleted, so a delete that
       // stops halfway never leaves a half-emptied tree that undo would rename back as if it were whole.
-      const aside = `${entry.quarantineDir}.purging`;
-      try {
-        if (existsSync(entry.quarantineDir)) renameSync(entry.quarantineDir, aside);
-      } catch (error) {
-        result.failed.push({ path: entry.worktreePath, error: error instanceof Error ? error.message : String(error) });
-        continue;
+      const aside = path.join(purging, `${manifest.run}-${path.basename(entry.quarantineDir)}`);
+      if (!existsSync(entry.quarantineDir)) {
+        // Moved aside by a purge that stopped before recording it: finish recording. Otherwise it is gone
+        // for a reason nobody recorded, which is said rather than written down as a purge.
+        if (!existsSync(aside)) {
+          result.failed.push({ path: entry.worktreePath, error: "Its quarantine folder is missing; nothing was purged." });
+          continue;
+        }
+      } else {
+        try {
+          mkdirSync(purging, { recursive: true });
+          renameSync(entry.quarantineDir, aside);
+        } catch (error) {
+          result.failed.push({ path: entry.worktreePath, error: error instanceof Error ? error.message : String(error) });
+          continue;
+        }
       }
       entry.purgedAt = (input.now ?? new Date()).toISOString();
       writeManifest(commonDir, manifest.run, manifest);

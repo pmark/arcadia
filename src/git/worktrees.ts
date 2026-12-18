@@ -288,10 +288,28 @@ export function isSquashEquivalent(cwd: string, base: string, revision: string, 
     if (result.status !== 0 || result.error) return false;
     const id = result.stdout.trim().split(/\s+/)[0];
     if (!id || !index.has(id)) return false;
-    return netDiffStillPresent(cwd, base, revision);
+    return netDiffStillPresent(cwd, base, revision) && modesStillPresent(cwd, base, mergeBase.trim(), revision);
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether every file the branch left behind has the same mode on `base`. The
+ * reverse-apply check only warns about a mode it can't match, so a later
+ * commit that took back just an executable bit would otherwise go unseen.
+ */
+function modesStillPresent(cwd: string, base: string, mergeBase: string, revision: string): boolean {
+  const raw = tryGit(cwd, ["diff", "--raw", "--no-renames", "-z", mergeBase, revision]);
+  if (raw === null) return false;
+  const fields = raw.split("\0").filter(Boolean);
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, newMode, , , status] = fields[i].replace(/^:/, "").split(/\s+/);
+    if (status === "D") continue;
+    const entry = tryGit(cwd, ["ls-tree", base, "--", fields[i + 1]]);
+    if (!entry || entry.split(/\s+/)[0] !== newMode) return false;
+  }
+  return true;
 }
 
 /** Whether a ref exists at all, so a missing branch is never mistaken for an unmerged one. */

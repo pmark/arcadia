@@ -164,7 +164,7 @@ export interface ServeOptions {
    * Tidies every project's worktrees and branches when due (`arcadia tidy projects --if-due --apply`,
    * src/loop/tidySync.ts): daily, and sooner once new merges reach a checkout. Off with ARCADIA_TIDY_DAILY=0.
    */
-  tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void };
+  tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
   /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
   assetsDir?: string;
 }
@@ -498,6 +498,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.once("close", () => {
       clearTimeout(first);
       clearInterval(timer);
+      opts.tidySync!.stop?.();
     });
   }
   const address = server.address();

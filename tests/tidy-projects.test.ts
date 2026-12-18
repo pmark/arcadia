@@ -191,4 +191,21 @@ describe("tidy purge", () => {
     expect(undone.worktreesRestored).toEqual([tree]);
     expect(git(tree, "rev-parse", "HEAD")).toBe(head);
   });
+
+  it("never mistakes a quarantined worktree named like a leftover for one, and does not record a missing folder as purged", () => {
+    const a = repo();
+    const tree = landedWorktree(a, "x.purging");
+    workspaceWith(a);
+    tidyNoNetwork({ repo: a, apply: true });
+    const [run] = listTidyRuns(a);
+    const quarantined = run.worktrees[0].quarantineDir;
+    expect(purgeTidyQuarantine(a, { olderThanDays: 14 }).worktreesPurged).toEqual([]);
+    expect(existsSync(quarantined)).toBe(true);
+
+    rmSync(quarantined, { recursive: true, force: true });
+    const purge = purgeTidyQuarantine(a, { olderThanDays: 1, now: new Date(Date.now() + 2 * 24 * 60 * 60_000) });
+    expect(purge.worktreesPurged).toEqual([]);
+    expect(purge.failed.map((f) => f.path)).toEqual([tree]);
+    expect(listTidyRuns(a)[0].worktrees[0].purgedAt).toBeUndefined();
+  });
 });

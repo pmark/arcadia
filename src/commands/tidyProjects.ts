@@ -85,7 +85,14 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
   for (const ref of refs) {
     if (wanted && ![ref.projectId, ref.projectName, ref.slug ?? "", ...(ref.aliases ?? [])].some((name) => name.toLowerCase() === wanted)) continue;
     const empty = { projectName: ref.projectName, repoPath: ref.repoPath, worktreesRetired: 0, branchesRetired: 0, worktreesPurged: 0, worktreesKept: 0, attention: 0, githubVerified: false, seconds: 0 };
-    const top = ref.repoPath && existsSync(ref.repoPath) ? repositoryTop(ref.repoPath) : null;
+    let top: string | null;
+    try {
+      top = ref.repoPath && existsSync(ref.repoPath) ? repositoryTop(ref.repoPath) : null;
+    } catch (error) {
+      // A checkout git can't answer for in time is this project's problem, not the rest's.
+      projects.push({ ...empty, status: "error", detail: `Its checkout couldn't be read: ${error instanceof Error ? error.message : String(error)}` });
+      continue;
+    }
     if (!top) {
       projects.push({ ...empty, status: "skipped", detail: ref.repoPath ? "Its folder isn't a Git checkout on this computer." : "It has no folder." });
       continue;
@@ -99,9 +106,11 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     }
     const started = Date.now();
     let result: TidyProjectResult;
+    let purgeFailed = false;
     try {
       const report = tidy({ repo: top, workspace: options.workspace, apply: options.apply, now }).data;
       const purge = options.apply ? purgeTidyQuarantine(top, { olderThanDays: quarantineDays, now }) : null;
+      purgeFailed = (purge?.failed.length ?? 0) > 0;
       const kept = report.worktrees.filter((entry) => !entry.retired && entry.verdict !== "protected" && entry.verdict !== "merged" && entry.verdict !== "missing" && entry.verdict !== "detached").length;
       const worktreesRetired = report.worktrees.filter((entry) => entry.retired).length;
       const branchesRetired = report.branches.filter((entry) => entry.retired).length;
@@ -134,7 +143,8 @@ function tidyAll(options: TidyProjectsOptions & { workspace: string }, stateDir:
     if (options.apply && (result.status === "tidied" || result.status === "error")) {
       const run: TidyProjectRun = {
         at: now.toISOString(),
-        status: result.status === "error" ? "error" : "ok",
+        // A purge that couldn't finish is tried again in an hour, like any failed run.
+        status: result.status === "error" || purgeFailed ? "error" : "ok",
         detail: result.detail,
         worktreesRetired: result.worktreesRetired,
         branchesRetired: result.branchesRetired,

@@ -8,6 +8,7 @@
  * work reached its checkout, so worktrees may have just become retirable), and
  * an hour after a failed run.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { waySyncKey } from "./waySync.js";
@@ -71,18 +72,20 @@ export function tidyDue(entry: TidySyncLedger["projects"][string] | undefined, n
  * the app records requests while the tidy process records runs, and neither
  * may write back a stale copy over the other's entry.
  */
-function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void): void {
+function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void, waitMs = 5_000): boolean {
   mkdirSync(stateDir, { recursive: true });
   const lock = path.join(stateDir, "tidy-sync.json.lock");
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       writeFileSync(lock, String(process.pid), { flag: "wx" });
       break;
     } catch {
-      // A writer killed mid-update leaves its lock: a ledger write takes milliseconds, so a minute-old one is stale.
-      try { if (Date.now() - statSync(lock).mtimeMs > 60_000) rmSync(lock, { force: true }); } catch { /* gone already */ }
-      if (Date.now() > deadline) throw new Error("The tidy ledger stayed locked by another writer.");
+      reclaimStaleLock(lock);
+      if (Date.now() >= deadline) {
+        if (waitMs === 0) return false;
+        throw new Error("The tidy ledger stayed locked by another writer.");
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
@@ -93,14 +96,46 @@ function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void
   } finally {
     rmSync(lock, { force: true });
   }
+  return true;
 }
 
-/** Asks for a project's next look to tidy it, e.g. because merged work just reached its checkout. */
-export function requestTidy(stateDir: string, repoPath: string, now: Date = new Date()): void {
-  const key = waySyncKey(repoPath);
-  updateLedger(stateDir, (ledger) => {
+/**
+ * A writer killed mid-update leaves its lock; a ledger write takes milliseconds, so a minute-old one is
+ * stale. It is renamed aside before it is judged, so a lock another writer just took is never deleted.
+ */
+function reclaimStaleLock(lock: string): void {
+  const claimed = `${lock}.${process.pid}.stale`;
+  try {
+    if (Date.now() - statSync(lock).mtimeMs <= 60_000) return;
+    renameSync(lock, claimed);
+  } catch {
+    return;
+  }
+  try {
+    // Someone took a fresh lock between the look and the rename: give it back.
+    if (Date.now() - statSync(claimed).mtimeMs <= 60_000) renameSync(claimed, lock);
+    else rmSync(claimed, { force: true });
+  } catch { /* nothing to give back */ }
+}
+
+/**
+ * Asks for a project's next look to tidy it, e.g. because merged work just reached its checkout. Never
+ * waits: the Operator app calls it, and a request lost to a busy ledger only means the daily look comes.
+ */
+export function requestTidy(stateDir: string, repoPath: string, now: Date = new Date()): boolean {
+  const key = waySyncKey(repositoryTopOf(repoPath));
+  return updateLedger(stateDir, (ledger) => {
     ledger.projects[key] = { ...ledger.projects[key], requestedAt: now.toISOString() };
-  });
+  }, 0);
+}
+
+/** The checkout's top folder, so a project registered at a subfolder is keyed as `tidy projects` keys it. */
+function repositoryTopOf(folder: string): string {
+  try {
+    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim() || folder;
+  } catch {
+    return folder;
+  }
 }
 
 /** Records one project's run, keeping any request made while it ran. */

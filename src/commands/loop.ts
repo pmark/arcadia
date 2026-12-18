@@ -795,20 +795,30 @@ export function waySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.en
  * work, which would hold up the app. Only for the workspace's own loop state,
  * like the Way updates above. Off with ARCADIA_TIDY_DAILY=0.
  */
-export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.env): { run: () => Promise<void>; request: (repoPath: string) => void } | undefined {
+export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.env): { run: () => Promise<void>; request: (repoPath: string) => void; stop: () => void } | undefined {
   if (env.ARCADIA_TIDY_DAILY === "0") return undefined;
   let workspace: string | null = null;
   try { workspace = resolveWorkspace({ env }).workspacePath ?? null; } catch { /* no workspace: nothing to tidy against */ }
   if (!workspace || path.resolve(stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
   const home = workspace;
+  let child: ReturnType<typeof execFile> | null = null;
   return {
-    request: (repoPath) => requestTidy(stateDir, repoPath),
+    request: (repoPath) => void requestTidy(stateDir, repoPath),
+    // The app stopping takes its tidy with it; quarantine and its journal make a cut-off run safe to redo.
+    stop: () => {
+      child?.kill("SIGTERM");
+      child = null;
+    },
     run: () => new Promise((resolve, reject) => {
-      execFile(
+      child = execFile(
         process.execPath,
         [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home],
         { encoding: "utf8", timeout: 90 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
-        (error, _stdout, stderr) => (error ? reject(new Error(stderr.trim().split("\n").at(-1) || error.message)) : resolve())
+        (error, _stdout, stderr) => {
+          child = null;
+          if (error) reject(new Error(stderr.trim().split("\n").at(-1) || error.message));
+          else resolve();
+        }
       );
     })
   };
@@ -895,7 +905,7 @@ interface OperatorAppModule {
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
     refresh?: { reader: typeof githubPrReader; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
-    tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void };
+    tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
     assetsDir?: string;
   }): Promise<{
