@@ -10,14 +10,16 @@
  *   exit         the exit code, written when the process ends
  */
 import { parseFailureCause, parseWorkReport } from "./closeout.js";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { lastBusy, readProcesses, type ReadProcesses } from "./busy.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
+import { repoFromRemote } from "./bug.js";
 import { newId } from "./model.js";
 import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
 import { harnessById } from "./harness/index.js";
@@ -35,6 +37,7 @@ export { AUTO_MODE_MIN_CLAUDE, claudeKnowsAutoMode, claudeVersionAtLeast, defaul
 
 /** A run folder with no pid file this long after it was made never started its process. */
 const START_GRACE_MS = 60_000;
+const execFileAsync = promisify(execFile);
 
 /** Finds the last line of output that parses as a worker outcome. */
 export function parseWorkerOutcome(output: string): WorkerOutcome | null {
@@ -51,6 +54,29 @@ export function parseWorkerOutcome(output: string): WorkerOutcome | null {
     if (outcome) return outcome;
   }
   return null;
+}
+
+/** Recover a JSON object surrounded by prose or inline Markdown. */
+function inlineWorkerOutcome(output: string): WorkerOutcome | null {
+  let depth = 0;
+  let start = 0;
+  let outcome: WorkerOutcome | null = null;
+  for (const token of output.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)) {
+    if (token[0] === "{") {
+      if (depth === 0) start = token.index;
+      depth += 1;
+    } else if (token[0] === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          outcome = validateOutcome(JSON.parse(output.slice(start, token.index + 1))) ?? outcome;
+        } catch {
+          // Prose can contain braces too.
+        }
+      }
+    }
+  }
+  return outcome;
 }
 
 function validateOutcome(value: unknown): WorkerOutcome | null {
@@ -396,7 +422,16 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // Measured from the agent's own record, never from the worker's outcome line (which can't set it).
     const usage = this.measuredUsage(dir, handle);
     const measured = usage ? { usage } : {};
-    const outcome = parseWorkerOutcome(this.options.command ? output : this.harnessOf(dir).outcomeText(dir));
+    const answer = this.options.command ? output : this.harnessOf(dir).outcomeText(dir);
+    let outcome = parseWorkerOutcome(answer);
+    if (!outcome && code === 0) {
+      outcome = inlineWorkerOutcome(answer);
+      if (outcome?.kind === "done" && !outcome.links?.some((link) => /\/pull\/\d+\/?$/.test(link))) {
+        const cwd = this.worktreeOf(handle.id);
+        const delivery = cwd ? await recoverDeliveredWork(cwd, this.options.env ?? process.env) : null;
+        if (delivery?.kind === "done") outcome.links = [...new Set([...(outcome.links ?? []), ...(delivery.links ?? [])])];
+      }
+    }
     if (outcome) return { ...outcome, ...(outcome.artifacts ? { artifactsDir: path.join(dir, "artifacts") } : {}), ...measured };
     // Only with the picker: without it nothing would keep the next retry off the same spent agent.
     const ranOn = this.agents && !this.options.command ? this.harnessOf(dir) : null;
@@ -405,6 +440,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
       return { kind: "failed", summary: `${ranOn.label} ran out of usage: ${limit.slice(0, 300)}`, retryable: true, usageLimited: { agent: ranOn.id, until: usageResetAt(limit, statSync(exitFile).mtime).toISOString() }, ...measured };
     }
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
+    if (code === 0) {
+      const cwd = this.worktreeOf(handle.id);
+      if (cwd) {
+        const recovered = await recoverDeliveredWork(cwd, this.options.env ?? process.env);
+        if (recovered.kind === "failed" && tail) recovered.summary += ` ${tail}`;
+        return { ...recovered, ...measured };
+      }
+    }
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true, ...measured };
   }
 
@@ -435,6 +478,42 @@ export class CliWorkerLauncher implements WorkerLauncher {
     } catch {
       return this.harness;
     }
+  }
+}
+
+/** Only a PR carrying this branch's current commit can stand in for its missing outcome. */
+async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promise<WorkerOutcome> {
+  const failed = (reason: string): WorkerOutcome => ({
+    kind: "failed", summary: `Worker exited with code 0 and no outcome line. ${reason}`, retryable: true
+  });
+  const git = (...args: string[]): string => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 5_000 });
+    return result.status === 0 ? result.stdout.trim() : "";
+  };
+  const branch = git("symbolic-ref", "--quiet", "--short", "HEAD");
+  const commit = git("rev-parse", "--verify", "HEAD");
+  const repo = repoFromRemote(git("remote", "get-url", "origin"));
+  if (!branch || !commit) return failed("The worker's branch or commit could not be read.");
+  if (!repo) return failed(`Branch ${branch} has no GitHub origin for pull request lookup.`);
+
+  const head = `${branch} at ${commit.slice(0, 12)}`;
+  try {
+    const { stdout } = await execFileAsync("gh", [
+      "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
+      "--json", "headRefOid,isCrossRepository,isDraft,state,title,url"
+    ], { cwd, env, timeout: 10_000 });
+    const prs = JSON.parse(stdout) as Array<{
+      headRefOid: string; isCrossRepository: boolean; isDraft: boolean; state: string; title: string; url: string;
+    }>;
+    const matching = prs.filter((pr) => pr.headRefOid === commit && !pr.isCrossRepository && !pr.isDraft &&
+      (pr.state === "OPEN" || pr.state === "MERGED") && pr.url.startsWith(`https://github.com/${repo}/pull/`));
+    if (matching.length === 1) {
+      const pr = matching[0];
+      return { kind: "done", summary: `${pr.title} (recovered from the pull request for ${head}).`, links: [pr.url] };
+    }
+    return failed(`No unique open or merged, non-draft pull request matches ${head}.`);
+  } catch {
+    return failed(`GitHub pull requests could not be verified for ${head}.`);
   }
 }
 

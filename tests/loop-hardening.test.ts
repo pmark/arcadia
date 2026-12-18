@@ -287,6 +287,76 @@ describe("worker launcher", () => {
     return result.stdout.trim();
   }
 
+  async function finishedRun(branch: string, output: string, delivery: "matching" | "stale" | "none", prNumber = 3656, code = 0) {
+    const loop = setup();
+    await loop.launch();
+    const runsDir = tempDir();
+    const run = path.join(runsDir, "w1");
+    const cwd = path.join(run, "worktree");
+    mkdirSync(cwd, { recursive: true });
+    git(cwd, "init", "-q", "-b", "main");
+    git(cwd, "commit", "-q", "--allow-empty", "-m", "base");
+    const base = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "checkout", "-qb", branch);
+    if (delivery !== "none") git(cwd, "commit", "-q", "--allow-empty", "-m", "deliver the change");
+    git(cwd, "remote", "add", "origin", "https://github.com/pmark/arcadia.git");
+    const link = `https://github.com/pmark/arcadia/pull/${prNumber}`;
+    const prs = delivery === "none" ? [] : [{
+      headRefOid: delivery === "stale" ? base : git(cwd, "rev-parse", "HEAD"),
+      isCrossRepository: false, isDraft: false, state: "MERGED", title: `Recovered PR ${prNumber}`, url: link
+    }];
+    const bin = tempDir();
+    // Bind the GitHub reply to the same branch and repository as the real lookup.
+    writeFileSync(path.join(bin, "gh"), [
+      "#!/bin/sh",
+      '[ "$1 $2 $3 $4 $5 $6 $7 $8" = "pr list --repo pmark/arcadia --head $EXPECTED_BRANCH --state all" ] || exit 1',
+      'printf "%s" "$PR_RESPONSE"'
+    ].join("\n"), { mode: 0o755 });
+    writeFileSync(path.join(run, "exit"), String(code));
+    writeFileSync(path.join(run, "out.log"), output);
+    const launcher = new CliWorkerLauncher({
+      runsDir, identity: null, command: ["true"],
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EXPECTED_BRANCH: branch, PR_RESPONSE: JSON.stringify(prs) }
+    });
+    await loop.api.pollWorkers({ ...loop.deps, launcher });
+    const task = loop.api.getProject("ppn").tasks[0];
+    return { task, card: loop.api.store.readCards().cards.at(-1), link };
+  }
+
+  it.each([
+    ["Vision Board M0.2", "loop/task_c9de1d9b4c-att_6bcf79e315", 3656],
+    ["read-only GitHub checks", "loop/task_6c23bf7483-att_3c06d14729", 3649]
+  ])("records the December 17–18 %s delivery without an outcome line", async (_title, branch, number) => {
+    const { task, card, link } = await finishedRun(branch, "The pull request is ready.", "matching", number);
+    expect(task).toMatchObject({ status: "done", pendingMerges: [link], attempts: [{ outcome: "done", links: [link] }] });
+    expect(card).toMatchObject({ kind: "done", links: [link] });
+  });
+
+  it("uses inline outcome JSON and preserves its PR link", async () => {
+    const url = "https://github.com/pmark/arcadia/pull/3649";
+    const inline = JSON.stringify({ kind: "done", summary: 'Checked {read-only} calls: "passing".', links: [url] });
+    const { task, card } = await finishedRun("loop/inline", `Result: \`${inline}\` — finished.`, "none");
+    expect(task).toMatchObject({ status: "done", pendingMerges: [url] });
+    expect(card).toMatchObject({ kind: "done", links: [url], body: expect.stringContaining("Checked {read-only} calls") });
+  });
+
+  it("recovers the PR link when the inline outcome leaves it out", async () => {
+    const { task, card, link } = await finishedRun("loop/inline-delivery", 'Result: {"kind":"done","summary":"Checks passed."}', "matching");
+    expect(task).toMatchObject({ status: "done", pendingMerges: [link] });
+    expect(card).toMatchObject({ links: [link], body: expect.stringContaining("Checks passed.") });
+  });
+
+  it.each(["none", "stale"] as const)("records failure and its reason when PR evidence is %s", async (delivery) => {
+    const { task, card } = await finishedRun("loop/incomplete", "Stopping here.", delivery);
+    expect(task.attempts[0]).toMatchObject({ outcome: "failed", summary: expect.stringContaining("No unique open or merged") });
+    expect(card?.kind).not.toBe("done");
+  });
+
+  it("does not infer delivery from a matching PR after a nonzero exit", async () => {
+    const { task } = await finishedRun("loop/nonzero", "Stopped.", "matching", 3656, 1);
+    expect(task.attempts[0]).toMatchObject({ outcome: "failed", summary: expect.stringContaining("exited with code 1") });
+  });
+
   it("starts a retry from the earlier attempt's branch when it left commits, and says so in the brief", async () => {
     const repo = tempDir();
     git(repo, "init", "-q", "-b", "main");
