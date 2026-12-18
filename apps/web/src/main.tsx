@@ -7,12 +7,14 @@ import { createHttpSource } from "./client/http.ts";
 import { createFixtureSource } from "./fixtures/source.ts";
 import { voiceLabsOn } from "./client/labs.ts";
 import { trackNetwork } from "./client/network.ts";
+import { registerOffline } from "./client/offline.ts";
 
 trackNetwork();
 
 // ?source=fixtures runs entirely in the browser (no server), e.g. a static preview.
 const params = new URLSearchParams(window.location.search);
 const inBrowser = params.get("source") === "fixtures";
+registerOffline({ overHttp: !inBrowser, prod: import.meta.env.PROD });
 const source = inBrowser ? createFixtureSource({ latencyMs: 120, inBrowser: true }) : createHttpSource();
 
 createRoot(document.getElementById("root")!).render(

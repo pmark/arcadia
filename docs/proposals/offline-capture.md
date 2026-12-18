@@ -36,6 +36,8 @@ Rules that keep it safe: queued items are messages and ideas only. Answers to as
 ## Next actions
 
 1. Slice 1: built.
-2. Slices 2 and 3 together, then 4 with the Zen composer.
+2. **Slice 2 built (2026-12-18), text only:** `client/outbox.ts` queues a coordinator message when the host can't be reached and `OutboxRunner` sends the queue in order when it can, one tab at a time; refused items stay with Send again / Remove (`components/Outbox.tsx`). Pictures don't queue yet (they are held on the host).
+3. **Slice 3 built (2026-12-18):** `public/sw.js` keeps the app and the last reads, network first; offline they come back marked `x-arcadia-saved`, `client/network.ts` then counts the host as away and `components/OfflineBar.tsx` says so. Browsers run it only on https or localhost, so a phone reaching the Mac over plain http gets slices 1 and 2 only. `?offline=off` removes it from a device.
+4. Next: pictures in the outbox (IndexedDB), then slice 4 with the Zen composer.
 
 Revival trigger: the beta ships, or a tester reports lost text.
