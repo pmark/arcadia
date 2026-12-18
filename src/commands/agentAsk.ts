@@ -319,7 +319,7 @@ export function runAgentAskSettleCommand(options: {
   cwd?: string;
   projectionBusyTimeoutMs?: number;
   hooks?: AgentAskSettlementTestHooks;
-  beforeGovernanceWrite?: (db: Database.Database) => void;
+  beforeGovernanceWrite?: (db: Database.Database, target: { projectId: string; repoRoot: string }) => void;
 }): CommandSuccess<AgentAskSettleData> {
   const { workspacePath } = resolveReadyWorkspace(options.workspace);
   if (options.disposition !== "accepted" && options.disposition !== "rejected") {

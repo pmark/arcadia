@@ -78,6 +78,25 @@ describe("Agent Ask settlement", () => {
     withDatabase(workspace, (db) => expect([...loadActionOrder(db).positions.keys()]).toHaveLength(15));
   });
 
+  it("previews first activation without a predecessor and refuses a CLI-only approval", () => {
+    const { workspace, repo } = activationFixture();
+    writeFileSync(path.join(repo, "PROJECT.md"), projectDoc().replace("active_plan: demo-plan", "").replace("current_action: existing", ""));
+    rmSync(path.join(repo, "docs/plans/demo-plan.md"));
+    const draft = path.join(repo, "docs/plans/production.md");
+    writeFileSync(draft, readFileSync(draft, "utf8").replace("current_action: first", ""));
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-qm", "Only the existing draft remains"], { cwd: repo });
+    addOtherProject(workspace, repo);
+    const options = { workspace, proposal: "activate-production", requestId: "first-production", disposition: "accepted" as const,
+      activate: true, action: "first", model: "gpt-6-astra", effort: "medium", top: true };
+    const preview = runAgentAskSettleCommand(options).data.receipt;
+    expect(preview.review?.documents.map(change => change.path).sort()).toEqual(["MISSION_LOG.md", "PROJECT.md", "docs/plans/production.md"]);
+    expect(preview.applied).toBe(false);
+    expect(preview.review?.queueAfter).toEqual(["demo/first", "other/waiting"]);
+    expect(() => runAgentAskSettleCommand({ ...options, operator: true, apply: true, preview: preview.previewFingerprint })).toThrow(/operator approval/);
+    expect(readFileSync(draft, "utf8")).toContain("status: draft");
+  });
+
   it("refuses activation while an old Run is active outside the recent-history window", () => {
     const { workspace } = activationFixture();
     withDatabase(workspace, (db) => {

@@ -3,32 +3,35 @@ import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { withDatabase } from "../src/db/connection.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { arrangeActionOrder, loadActionOrder } from "../src/dispatch/order.js";
 import { planAmendmentLauncher, startRunLauncher, validateOperatorScriptContract } from "../src/operatorActions/libraryContract.js";
 import { documentState, runPlanAmendment, type PlanActivationInput, type PlanAmendmentResult } from "../src/operatorActions/planAmendment.js";
+import * as commands from "../src/commands/agentAsk.js";
+import { buildAgentQueue } from "../src/dispatch/queue.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
 const roots: string[] = [];
 const sourceRoot = path.resolve(import.meta.dirname, "..");
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const action = (id: string, status: string, depends_on: string[] = []) => ({ id, title: `Do ${id}`, status, responsibility: "agent", effort: "session", next_action: `Do ${id}`, expected_artifact: `${id} evidence`, clarification: "clarified", confidence: "high", acceptance_criteria: [`The ${id} receipt records a real newline.`], depends_on, decisions: [], references: [] });
 
-function fixture(options: { previousFinished?: boolean; startRunCard?: boolean } = {}) {
+function fixture(options: { first?: boolean; inProcess?: boolean; previousFinished?: boolean; startRunCard?: boolean } = {}) {
   const finished = options.previousFinished === true;
   const root = mkdtempSync(path.join(os.tmpdir(), "arcadia-plan-activation-"));
   roots.push(root);
   const repo = path.join(root, "repo");
   const workspace = path.join(root, "workspace");
   const origin = path.join(root, "origin.git");
-  const library = path.join(repo, "artifacts/generated/operator-scripts");
+  const host = options.first ? path.join(root, "arcadia") : repo;
+  const library = path.join(host, "artifacts/generated/operator-scripts");
   mkdirSync(library, { recursive: true });
   mkdirSync(path.join(repo, "docs/plans"), { recursive: true });
-  mkdirSync(path.join(repo, "scripts"));
-  copyFileSync(path.join(sourceRoot, "mise.toml"), path.join(repo, "mise.toml"));
+  mkdirSync(path.join(host, "scripts"));
+  copyFileSync(path.join(sourceRoot, "mise.toml"), path.join(host, "mise.toml"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.email", "runner-test@example.invalid");
@@ -42,31 +45,31 @@ function fixture(options: { previousFinished?: boolean; startRunCard?: boolean }
   const oldPlan = { arcadia: "v1", type: "plan", slug: "old-plan", project: "demo", status: finished ? "complete" : "active", milestone: "Old milestone", ...oldCurrent, token_impact: "none", token_budget: "No models", updated: "2026-10-01", actions: [action("old-first", finished ? "done" : "open")], questions: [], decisions: [], recommended_model: "sonnet", recommended_reasoning_effort: "medium" };
   const newPlan = { arcadia: "v1", type: "plan", slug: "new-plan", project: "demo", status: "draft", milestone: "New milestone: unattended", token_impact: "none", token_budget: "No models", updated: "2026-10-01", actions: [action("done-one", "done"), action("next-one", "open", ["done-one"]), action("later-one", "open", ["next-one"])], questions: [], decisions: [], recommended_model: "standard", recommended_reasoning_effort: "medium" };
   const writeDoc = (file: string, data: unknown) => writeFileSync(path.join(repo, file), `---\n${stringify(data)}---\n\n# Real document body\n`);
-  writeDoc("PROJECT.md", project);
-  writeDoc("docs/plans/old-plan.md", oldPlan);
+  writeDoc("PROJECT.md", options.first ? { ...project, active_plan: undefined, current_action: undefined } : project);
+  if (!options.first) writeDoc("docs/plans/old-plan.md", oldPlan);
   writeDoc("docs/plans/new-plan.md", newPlan);
   // An older-dated log proves the canonical append may restamp its `updated` on any later day.
-  writeDoc("MISSION_LOG.md", { arcadia: "v1", type: "log", slug: "demo-mission-log", project: "demo", updated: "2026-10-01" });
+  if (!options.first) writeDoc("MISSION_LOG.md", { arcadia: "v1", type: "log", slug: "demo-mission-log", project: "demo", updated: "2026-10-01" });
   writeFileSync(path.join(repo, ".gitignore"), "node_modules\nsrc\nartifacts/generated/operator-scripts/runs/\n");
-  symlinkSync(path.join(sourceRoot, "src"), path.join(repo, "src"), "dir");
-  symlinkSync(path.join(sourceRoot, "node_modules"), path.join(repo, "node_modules"), "dir");
-  for (const file of ["run-plan-amendment.mjs", "plan-amendment-worker.ts"]) copyFileSync(path.join(sourceRoot, "scripts", file), path.join(repo, "scripts", file));
+  symlinkSync(path.join(sourceRoot, "src"), path.join(host, "src"), "dir");
+  symlinkSync(path.join(sourceRoot, "node_modules"), path.join(host, "node_modules"), "dir");
+  for (const file of ["run-plan-amendment.mjs", "plan-amendment-worker.ts"]) copyFileSync(path.join(sourceRoot, "scripts", file), path.join(host, "scripts", file));
   initWorkspace(workspace);
   const projectId = withDatabase(workspace, db => {
     const row = upsertProject(db, { name: "Demo", mission: "Hermetic proof", goal: "Safe activation", status: "active", currentMilestone: "Old milestone", nextAction: "Prove activation", workClassification: "agent" });
     upsertProjectMetadata(db, { projectId: row.id, repoPath: repo });
-    arrangeActionOrder(db, { currentKeys: ["demo/old-first"], order: ["demo/old-first"], requestId: "fixture-order", apply: true });
+    if (!options.first) arrangeActionOrder(db, { currentKeys: ["demo/old-first"], order: ["demo/old-first"], requestId: "fixture-order", apply: true });
     return row.id;
   });
   // The Ask is never registered beforehand: the runner records exactly this input, as on the live host.
   const ask = { agent_ask: "v1", request_id: "activate-new", project: "demo", intent: "plan", target_ref: "plan/new-plan", requested_authority: "apply_if_approved", desired_result: "Make new-plan the active Plan at next-one and park old-plan as draft." };
   const askPath = path.join(repo, ".arcadia/asks/agent-ask-activate-new.yaml");
-  mkdirSync(path.dirname(askPath), { recursive: true }); writeFileSync(askPath, stringify(ask));
+  if (!options.first) { mkdirSync(path.dirname(askPath), { recursive: true }); writeFileSync(askPath, stringify(ask)); }
   git("add", "."); git("commit", "-qm", "Pinned source");
   const input: PlanActivationInput = {
     schema: "arcadia-plan-activation-v1",
     checkout: { path: repo, origin, branch: "main", reviewedBase: git("rev-parse", "HEAD") },
-    ask: { path: path.relative(repo, askPath), sha256: createHash("sha256").update(readFileSync(askPath)).digest("hex"), proposal: "activate-new" },
+    ask: { path: path.relative(repo, askPath), sha256: createHash("sha256").update(stringify(ask)).digest("hex"), proposal: "activate-new" },
     settlement: { requestId: "accept-activate-new", disposition: "accepted", operator: true, activate: true, action: "next-one", model: "standard", effort: "medium", placement: "top" },
     envelope: {
       project: "demo", plan: "new-plan", previousPlan: "old-plan", action: "next-one", log: "MISSION_LOG.md",
@@ -81,6 +84,14 @@ function fixture(options: { previousFinished?: boolean; startRunCard?: boolean }
     },
     publication: { remote: "origin", branch: "main" }
   };
+  if (options.first) {
+    input.ask.inline = stringify(ask);
+    input.publication.mode = "local-review";
+    Object.assign(input.envelope, {
+      previousPlan: null, previousPlanBefore: {}, previousPlanAfter: {},
+      projectBefore: { ...input.envelope.projectBefore, active_plan: null, current_action: null }
+    });
+  }
   const id = "activate-new-plan";
   const descriptor = path.join(library, `${id}.json`);
   const script = path.join(library, `${id}.sh`);
@@ -101,9 +112,9 @@ function fixture(options: { previousFinished?: boolean; startRunCard?: boolean }
   const saveDescriptor = () => writeFileSync(descriptor, JSON.stringify({ schema: "arcadia-operator-script-v1", id, script: `${id}.sh`, title: "Hermetic activation", problem: "Prove safe activation", desired_effect: "Activate the pinned Plan", authority: { does: ["Activate this Plan"], never_does: ["Start a Session"] }, success: { effect: "Plan active", next: "Keep receipt" }, failure: { effect: "Refused", next: "Restore named precondition" }, repeatable: false, planActivation: input, ...(options.startRunCard ? startCard : {}) }, null, 2) + "\n");
   saveDescriptor();
   writeFileSync(script, options.startRunCard ? startRunLauncher(id) : planAmendmentLauncher(id)); chmodSync(script, 0o755);
-  git("add", "."); git("commit", "-qm", "Publish reviewed envelope"); git("push", "-q", "origin", "main");
+  if (!options.first) { git("add", "."); git("commit", "-qm", "Publish reviewed envelope"); } git("push", "-q", "origin", "main");
   const run = () => {
-    if (options.startRunCard) {
+    if (options.startRunCard || options.inProcess) {
       // The START-card launcher drives the same in-process runner entry point (scripts/plan-amendment-worker.ts).
       const names = ["ARCADIA_WORKSPACE", "ARCADIA_CONFIG_PATH", "ARCADIA_OPERATOR_SCRIPT_ID", "ARCADIA_OPERATOR_SCRIPT_DESCRIPTOR"];
       const previous = names.map(name => process.env[name]);
@@ -111,14 +122,14 @@ function fixture(options: { previousFinished?: boolean; startRunCard?: boolean }
       try { return runPlanAmendment(descriptor); }
       finally { names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; }); }
     }
-    const execution = spawnSync(script, ["run"], { cwd: repo, encoding: "utf8", timeout: 60_000, env: { ...process.env, ARCADIA_WORKSPACE: workspace, ARCADIA_CONFIG_PATH: path.join(root, "no-host-config.json"), ARCADIA_OPERATOR_SCRIPT_ID: id, ARCADIA_OPERATOR_SCRIPT_DESCRIPTOR: descriptor } });
+    const execution = spawnSync(script, ["run"], { cwd: host, encoding: "utf8", timeout: 60_000, env: { ...process.env, ARCADIA_WORKSPACE: workspace, ARCADIA_CONFIG_PATH: path.join(root, "no-host-config.json"), ARCADIA_OPERATOR_SCRIPT_ID: id, ARCADIA_OPERATOR_SCRIPT_DESCRIPTOR: descriptor } });
     const receipt = JSON.parse(readFileSync(path.join(library, "runs/receipts", `${id}.json`), "utf8")) as PlanAmendmentResult;
     expect(execution.status, execution.stderr + execution.stdout).toBe(receipt.status === "succeeded" ? 0 : 1);
     return receipt;
   };
   const commit = () => { git("add", "."); git("commit", "-qm", "Fixture change"); git("push", "-q", "origin", "main"); };
   const count = () => withDatabase(workspace, db => (db.prepare("SELECT count(*) AS count FROM agent_ask_settlements").get() as { count: number }).count);
-  const governed = ["PROJECT.md", "docs/plans/old-plan.md", "docs/plans/new-plan.md"];
+  const governed = ["PROJECT.md", ...(options.first ? [] : ["docs/plans/old-plan.md"]), "docs/plans/new-plan.md"];
   const noMutation = (reason: string) => {
     const head = git("rev-parse", "HEAD");
     const before = governed.map(file => readFileSync(path.join(repo, file), "utf8"));
@@ -138,6 +149,108 @@ function fixture(options: { previousFinished?: boolean; startRunCard?: boolean }
 }
 
 describe("Plan-activation operator action through the shared runner", () => {
+  it("activates the first draft from a separate operator library, leaves origin untouched and replays locally", () => {
+    const f = fixture({ first: true });
+    const descriptor = JSON.parse(execFileSync(f.script, ["--describe"], { encoding: "utf8" }));
+    validateOperatorScriptContract(descriptor, descriptor.id, readFileSync(f.script, "utf8"));
+    const result = f.run();
+    expect(result.reason, result.message).toBe("SETTLED_LOCAL");
+    expect(f.git("rev-parse", "HEAD")).toBe(result.settlement?.documentsCommit);
+    expect(f.git("rev-parse", "HEAD^")).toBe(f.input.checkout.reviewedBase);
+    expect(f.git("diff", "--name-only", "HEAD^", "HEAD").split("\n")).toEqual(["MISSION_LOG.md", "PROJECT.md", "docs/plans/new-plan.md"]);
+    expect(withDatabase(f.workspace, db => [...loadActionOrder(db).positions.keys()])).toEqual(f.input.envelope.queueSegment);
+    const replay = f.run();
+    expect(replay.reason, replay.message).toBe("REPLAY_LOCAL");
+    expect(replay.settlement?.documentsCommit).toBe(result.settlement?.documentsCommit);
+    expect(f.count()).toBe(1);
+    expect(f.git("ls-remote", "origin", "refs/heads/main").split("\t")[0]).toBe(f.input.checkout.reviewedBase);
+  }, 120_000);
+
+  it("refuses a registry move after resolution but before the first governance write", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const settle = commands.runAgentAskSettleCommand;
+    vi.spyOn(commands, "runAgentAskSettleCommand").mockImplementation(options => settle({
+      ...options, hooks: { beforeDocumentWrite: () => withDatabase(f.workspace, db => {
+        upsertProjectMetadata(db, { projectId: f.projectId, repoPath: f.root });
+      }) }
+    }));
+    expect(f.noMutation("WRONG_CHECKOUT").message).toContain("at write fence");
+  });
+
+  it("retains a recovery receipt if an approved first activation Action cannot project", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const settle = commands.runAgentAskSettleCommand;
+    vi.spyOn(commands, "runAgentAskSettleCommand").mockImplementation(options => settle({
+      ...options, hooks: { beforeOperationalProjection: () => {
+        const file = "docs/plans/new-plan.md";
+        const fields = documentState(readFileSync(path.join(f.repo, file), "utf8")).fields;
+        f.writeDoc(file, { ...fields, actions: f.newPlan.actions.slice(0, -1) });
+      } }
+    }));
+    const result = f.run();
+    expect(result.reason, result.message).toBe("SETTLEMENT_RECOVERY");
+    expect(result.settlement?.documentsCommit).toBe(f.git("rev-parse", "HEAD"));
+    expect(result.settlement?.recovery).toMatchObject({ documentsCommitted: true, operationalSync: "pending",
+      reason: expect.stringMatching(/exactly once/) });
+    expect(f.count()).toBe(1);
+    expect(withDatabase(f.workspace, db => loadActionOrder(db).positions.size)).toBe(0);
+  });
+
+  it("inserts the first segment above the latest unrelated order after commit, leaving unranked work alone", () => {
+    const f = fixture({ first: true, inProcess: true });
+    const other = path.join(f.root, "other");
+    mkdirSync(path.join(other, "docs/plans"), { recursive: true });
+    const doc = (file: string, fields: unknown) => writeFileSync(path.join(other, file), "---\n" + stringify(fields) + "---\n");
+    doc("PROJECT.md", { ...f.project, name: "Other", slug: "other", current_action: "one" });
+    doc("docs/plans/old-plan.md", { ...f.oldPlan, project: "other", current_action: "one",
+      actions: ["one", "two", "unranked"].map(id => action(id, "open")) });
+    const keys = ["other/one", "other/two"];
+    withDatabase(f.workspace, db => {
+      const project = upsertProject(db, { name: "Other", mission: "Other work", goal: "Keep order", status: "active",
+        currentMilestone: "Old milestone", nextAction: "Keep going", workClassification: "agent" });
+      upsertProjectMetadata(db, { projectId: project.id, repoPath: other });
+      arrangeActionOrder(db, { currentKeys: keys, order: keys, requestId: "initial-order", apply: true });
+    });
+    const settle = commands.runAgentAskSettleCommand;
+    vi.spyOn(commands, "runAgentAskSettleCommand").mockImplementation(options => settle({
+      ...options, hooks: { beforeOperationalProjection: () => withDatabase(f.workspace, db => {
+        arrangeActionOrder(db, { currentKeys: keys, order: [...keys].reverse(), requestId: "reverse-order", apply: true });
+      }) }
+    }));
+    const result = f.run();
+    expect(result.reason, result.message).toBe("SETTLED_LOCAL");
+    withDatabase(f.workspace, db => {
+      expect([...loadActionOrder(db).positions.keys()]).toEqual([...f.input.envelope.queueSegment, "other/two", "other/one"]);
+      expect(buildAgentQueue(db).ordered.filter(entry => entry.orderStatus === "unpositioned").map(entry => entry.orderKey))
+        .toEqual(["other/unranked"]);
+    });
+  });
+
+  it("rejects first activation with an unpinned Ask, push publication, or a START card", () => {
+    const f = fixture({ first: true });
+    const d = JSON.parse(readFileSync(f.descriptor, "utf8"));
+    const script = planAmendmentLauncher(d.id);
+    delete d.planActivation.publication.mode;
+    expect(() => validateOperatorScriptContract(d, d.id, script)).toThrow();
+    d.planActivation.publication.mode = "local-review";
+    d.planActivation.ask.inline += " ";
+    expect(() => validateOperatorScriptContract(d, d.id, script)).toThrow(/inline Ask/);
+    const start = fixture({ first: true, startRunCard: true });
+    const combined = JSON.parse(readFileSync(start.descriptor, "utf8"));
+    expect(() => validateOperatorScriptContract(combined, combined.id, startRunLauncher(combined.id))).toThrow(/standalone/);
+  });
+
+  it("refuses a new predecessor and an advanced reviewed base", () => {
+    const f = fixture({ first: true });
+    f.writeDoc("PROJECT.md", f.project);
+    f.writeDoc("docs/plans/old-plan.md", f.oldPlan);
+    f.commit();
+    f.noMutation("TARGET_STATE_DRIFT");
+    f.writeDoc("PROJECT.md", { ...f.project, active_plan: undefined, current_action: undefined });
+    f.commit();
+    f.noMutation("BASE_NOT_SYNCHRONIZED");
+  }, 120_000);
+
   it("activates exactly the pinned images, places the segment at the top, publishes and replays once", () => {
     const f = fixture();
     const base = f.git("rev-parse", "HEAD");
@@ -221,8 +334,8 @@ describe("Plan-activation operator action through the shared runner", () => {
   it("refuses changed Ask bytes", () => {
     const f = fixture(); const file = path.join(f.repo, f.input.ask.path); writeFileSync(file, readFileSync(file, "utf8") + "\n"); f.commit(); f.noMutation("CHANGED_ASK");
   });
-  it("refuses while a Session for the Project is running", () => {
-    const f = fixture();
+  it.each([true, false])("refuses while a Session for the Project is running (first=%s)", (first) => {
+    const f = fixture({ first });
     withDatabase(f.workspace, db => {
       db.pragma("foreign_keys = OFF");
       const at = "2026-10-17T12:00:00.000Z";
