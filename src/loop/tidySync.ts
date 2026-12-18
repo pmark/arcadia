@@ -8,9 +8,9 @@
  * work reached its checkout, so worktrees may have just become retirable), and
  * an hour after a failed run.
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { releasePidLock, takePidLock } from "../git/quarantine.js";
 import { waySyncKey } from "./waySync.js";
 
 export interface TidyProjectRun {
@@ -73,90 +73,35 @@ export function tidyDue(entry: TidySyncLedger["projects"][string] | undefined, n
  * may write back a stale copy over the other's entry.
  */
 function updateLedger(stateDir: string, change: (ledger: TidySyncLedger) => void, waitMs = 5_000): boolean {
-  mkdirSync(stateDir, { recursive: true });
   const lock = path.join(stateDir, "tidy-sync.json.lock");
   const deadline = Date.now() + waitMs;
-  for (;;) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch {
-      if (reclaimStaleLock(lock)) continue;
-      if (Date.now() >= deadline) {
-        if (waitMs === 0) return false;
-        throw new Error("The tidy ledger stayed locked by another writer.");
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  while (!takePidLock(lock)) {
+    if (Date.now() >= deadline) {
+      if (waitMs === 0) return false;
+      throw new Error("The tidy ledger stayed locked by another writer.");
     }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
   try {
     const ledger = readTidySync(stateDir);
     change(ledger);
     writeTidySync(stateDir, ledger);
   } finally {
-    rmSync(lock, { force: true });
+    releasePidLock(lock);
   }
   return true;
 }
 
 /**
- * A writer killed mid-update leaves its lock. A lock is stale only when it is over a minute old (a ledger
- * write takes milliseconds) and the process named in it is gone: a lock whose owner is still running is
- * never removed, however old. Judging and removing happens under a second lock with the same rule.
- */
-function reclaimStaleLock(lock: string): boolean {
-  const reclaim = `${lock}.reclaim`;
-  try {
-    writeFileSync(reclaim, String(process.pid), { flag: "wx" });
-  } catch {
-    // Another process is reclaiming, or one died doing it.
-    if (lockAbandoned(reclaim)) rmSync(reclaim, { force: true });
-    return false;
-  }
-  try {
-    if (!lockAbandoned(lock)) return false;
-    rmSync(lock, { force: true });
-    return true;
-  } finally {
-    rmSync(reclaim, { force: true });
-  }
-}
-
-/** Over a minute old and its owner process no longer runs. A lock that vanished meanwhile is not abandoned. */
-function lockAbandoned(file: string): boolean {
-  try {
-    if (Date.now() - statSync(file).mtimeMs <= 60_000) return false;
-    const pid = Number.parseInt(readFileSync(file, "utf8"), 10);
-    if (!Number.isInteger(pid) || pid <= 0) return true;
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ESRCH";
-    }
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Asks for a project's next look to tidy it, e.g. because merged work just reached its checkout. Never
  * waits: the Operator app calls it, and a request lost to a busy ledger only means the daily look comes.
+ * `repoTop` is the checkout's top folder, as `tidy projects` keys it.
  */
-export function requestTidy(stateDir: string, repoPath: string, now: Date = new Date()): boolean {
-  const key = waySyncKey(repositoryTopOf(repoPath));
+export function requestTidy(stateDir: string, repoTop: string, now: Date = new Date()): boolean {
+  const key = waySyncKey(repoTop);
   return updateLedger(stateDir, (ledger) => {
     ledger.projects[key] = { ...ledger.projects[key], requestedAt: now.toISOString() };
   }, 0);
-}
-
-/** The checkout's top folder, so a project registered at a subfolder is keyed as `tidy projects` keys it. */
-function repositoryTopOf(folder: string): string {
-  try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim() || folder;
-  } catch {
-    return folder;
-  }
 }
 
 /** Records one project's run, keeping any request made while it ran. */
@@ -177,8 +122,7 @@ export function recordTidyCheck(stateDir: string, now: Date): void {
 /** Runs `work` unless another unattended tidy holds the lock; a lock left by a killed run expires. */
 export function withTidySyncLock<T>(stateDir: string, now: Date, work: () => T): T | null {
   const lock = path.join(stateDir, "tidy-sync.lock");
-  mkdirSync(stateDir, { recursive: true });
-  if (existsSync(lock) && now.getTime() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true });
-  try { writeFileSync(lock, String(process.pid), { flag: "wx" }); } catch { return null; }
-  try { return work(); } finally { rmSync(lock, { force: true }); }
+  void now;
+  if (!takePidLock(lock, LOCK_STALE_MS)) return null;
+  try { return work(); } finally { releasePidLock(lock); }
 }

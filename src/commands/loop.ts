@@ -803,7 +803,13 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
   const home = workspace;
   let child: ReturnType<typeof execFile> | null = null;
   return {
-    request: (repoPath) => void requestTidy(stateDir, repoPath),
+    // Keyed by the checkout's top folder, found without holding up the app; a request lost here only
+    // means the daily look comes.
+    request: (repoPath) => {
+      execFile("git", ["rev-parse", "--show-toplevel"], { cwd: repoPath, encoding: "utf8", timeout: 10_000 }, (error, stdout) => {
+        try { requestTidy(stateDir, (!error && stdout.trim()) || repoPath); } catch { /* the daily look still comes */ }
+      });
+    },
     // The app stopping takes its tidy with it; quarantine and its journal make a cut-off run safe to redo.
     stop: () => {
       child?.kill("SIGTERM");

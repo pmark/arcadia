@@ -249,6 +249,25 @@ describe("tidy purge", () => {
     expect(readFileSync(path.join(tree, ".env.local"), "utf8")).toBe("ignored\n");
   });
 
+  it("never runs while another purge or undo holds the repository, and leaves that holder's lock alone", () => {
+    const a = repo();
+    landedWorktree(a, "busy");
+    workspaceWith(a);
+    tidyNoNetwork({ repo: a, apply: true });
+    const [run] = listTidyRuns(a);
+    const lock = path.join(git(a, "rev-parse", "--path-format=absolute", "--git-common-dir"), "arcadia-tidy", "quarantine.lock");
+    writeFileSync(lock, String(process.ppid));
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(lock, old, old);
+
+    const purge = purgeTidyQuarantine(a, { olderThanDays: 1, now: new Date(Date.now() + 2 * 24 * 60 * 60_000) });
+    expect(purge.worktreesPurged).toEqual([]);
+    expect(purge.failed[0]?.error).toMatch(/Another purge or undo/);
+    expect(() => runTidyUndoCommand({ repo: a, run: run.run })).toThrow(/purge or another undo/);
+    expect(readFileSync(lock, "utf8")).toBe(String(process.ppid));
+    expect(existsSync(run.worktrees[0].quarantineDir)).toBe(true);
+  });
+
   it("never mistakes a quarantined worktree named like a leftover for one, and does not record a missing folder as purged", () => {
     const a = repo();
     const tree = landedWorktree(a, "x.purging");

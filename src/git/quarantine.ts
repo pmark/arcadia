@@ -112,6 +112,67 @@ function writeManifest(commonDir: string, run: string, manifest: TidyQuarantineM
   renameSync(temp, file);
 }
 
+/**
+ * A lock file holding its owner's PID, taken with an exclusive create. It is abandoned only when the
+ * process named in it is gone (or, as a fallback for a reused PID, it is older than `maxAgeMs`), so a lock
+ * whose owner still runs is never removed. Judging and removing an abandoned lock happens under a second
+ * `.reclaim` lock with the same rule. Returns whether the lock is now held by this process.
+ */
+export function takePidLock(file: string, maxAgeMs = Number.POSITIVE_INFINITY): boolean {
+  mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: "wx" });
+      return true;
+    } catch {
+      if (!reclaimPidLock(file, maxAgeMs)) return false;
+    }
+  }
+  return false;
+}
+
+/** Releases a lock this process holds; a lock now held by another process is left alone. */
+export function releasePidLock(file: string): void {
+  try {
+    if (readFileSync(file, "utf8").trim() === String(process.pid)) rmSync(file, { force: true });
+  } catch { /* already gone */ }
+}
+
+function reclaimPidLock(file: string, maxAgeMs: number): boolean {
+  const reclaim = `${file}.reclaim`;
+  try {
+    writeFileSync(reclaim, String(process.pid), { flag: "wx" });
+  } catch {
+    if (pidLockAbandoned(reclaim, Number.POSITIVE_INFINITY)) rmSync(reclaim, { force: true });
+    return false;
+  }
+  try {
+    if (!pidLockAbandoned(file, maxAgeMs)) return false;
+    rmSync(file, { force: true });
+    return true;
+  } finally {
+    rmSync(reclaim, { force: true });
+  }
+}
+
+function pidLockAbandoned(file: string, maxAgeMs: number): boolean {
+  try {
+    const age = Date.now() - statSync(file).mtimeMs;
+    if (age <= 1_000) return false; // just created; its PID may not be written yet
+    const pid = Number.parseInt(readFileSync(file, "utf8"), 10);
+    if (!Number.isInteger(pid) || pid <= 0) return age > 60_000;
+    if (age > maxAgeMs) return true;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** Every manifest of a run that still exists, newest first. */
 export function listTidyRuns(repoRoot: string): TidyQuarantineManifest[] {
   const commonDir = gitCommonDir(repoRoot);
@@ -764,6 +825,23 @@ export interface TidyPurgeResult {
  * here was already proven landed and clean before it was quarantined.
  */
 export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
+  const lock = quarantineLockPath(gitCommonDir(repoRoot));
+  if (!takePidLock(lock)) {
+    return { worktreesPurged: [], failed: [{ path: repoRoot, error: "Another purge or undo is running in this repository; nothing was purged." }], olderThanDays: Math.max(0, input.olderThanDays) };
+  }
+  try {
+    return purgeTidyQuarantineLocked(repoRoot, input);
+  } finally {
+    releasePidLock(lock);
+  }
+}
+
+/** Purge and undo both move quarantine folders, so they never run at once in one repository. */
+function quarantineLockPath(commonDir: string): string {
+  return path.join(commonDir, "arcadia-tidy", "quarantine.lock");
+}
+
+function purgeTidyQuarantineLocked(repoRoot: string, input: { olderThanDays: number; now?: Date }): TidyPurgeResult {
   const olderThanDays = Math.max(0, input.olderThanDays);
   const cutoff = (input.now ?? new Date()).getTime() - olderThanDays * 24 * 60 * 60_000;
   const commonDir = gitCommonDir(repoRoot);
@@ -804,7 +882,15 @@ export function purgeTidyQuarantine(repoRoot: string, input: { olderThanDays: nu
         }
       }
       entry.purgedAt = (input.now ?? new Date()).toISOString();
-      writeManifest(commonDir, manifest.run, manifest);
+      try {
+        writeManifest(commonDir, manifest.run, manifest);
+      } catch (error) {
+        // Not on record, so not deleted: the files go back where undo looks for them.
+        delete entry.purgedAt;
+        try { renameSync(aside, entry.quarantineDir); } catch { /* reconciled on the next purge */ }
+        result.failed.push({ path: entry.worktreePath, error: `Its purge could not be recorded; nothing was deleted: ${error instanceof Error ? error.message : String(error)}` });
+        continue;
+      }
       result.worktreesPurged.push(entry.worktreePath);
       try {
         rmSync(aside, { recursive: true, force: true });
@@ -846,6 +932,18 @@ function reconcilePurging(purging: string, runs: TidyQuarantineManifest[]): void
  * undo never has to re-derive or guess anything about the prior state.
  */
 export function undoTidyRun(repoRoot: string, run: string): TidyUndoResult {
+  const lock = quarantineLockPath(gitCommonDir(repoRoot));
+  if (!takePidLock(lock)) {
+    throw validationError("A tidy purge or another undo is running in this repository; try again in a moment.", { run });
+  }
+  try {
+    return undoTidyRunLocked(repoRoot, run);
+  } finally {
+    releasePidLock(lock);
+  }
+}
+
+function undoTidyRunLocked(repoRoot: string, run: string): TidyUndoResult {
   const commonDir = gitCommonDir(repoRoot);
   const manifest = readTidyRun(repoRoot, run);
   if (!manifest) {
