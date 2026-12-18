@@ -3,6 +3,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ARCADIA_VISION_SOURCES, LANDMARK_IDS, type VisionRecovery } from "../../../src/ask/visionRecovery.ts";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { MILESTONE_MAP, type LedgerInput } from "../../../src/loop/visionTrace.ts";
@@ -40,7 +41,8 @@ const link = (project: string, aspiration: string, milestone: string, evidence: 
 });
 let unavailable = false;
 let incomplete = false;
-const build = new URL("../dist/", import.meta.url);
+// The e2e spec builds into its own folder and names it here; by hand, build arcadia-web first.
+const build = process.env.ARCADIA_VISION_DIST ? pathToFileURL(`${process.env.ARCADIA_VISION_DIST}/`) : new URL("../dist/", import.meta.url);
 const base = "http://vision.arcadia.test";
 const browser = await chromium.launch().catch((error: unknown) => {
   rmSync(root, { recursive: true, force: true });
