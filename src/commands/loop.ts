@@ -14,7 +14,7 @@ import { isPersona, taskSize } from "../loop/model.js";
 import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
 import { SESSION_AGENTS, type DirectSessionsView } from "../loop/directSessions.js";
 import type { VisionScope, VisionView } from "../loop/visions.js";
-import type { LedgerInput } from "../loop/visionTrace.js";
+import { ledgerSurface, type LedgerInput } from "../loop/visionTrace.js";
 import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../ask/visionRecovery.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
@@ -1066,8 +1066,9 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
     .option("--name <label>", "A short label for who recorded it")
     .action((options: TraceOptions & { requestId: string; entry: string; agent?: string; name?: string }) => run(() => {
       const input = JSON.parse(options.entry) as LedgerInput & { sourceRevision?: string };
-      if (!options.agent) operatorOnly();
-      const surface = (options.agent ?? "operator") as "operator" | "claude" | "codex" | "opencode";
+      // --agent names only a coding agent; the operator surface comes from the terminal check alone.
+      const surface = ledgerSurface(options.agent);
+      if (surface === "operator") operatorOnly();
       if ((input.kind === "evidence" || input.kind === "recognized") && !input.sourceRevision) {
         // Evidence is checked against the source as it reads now.
         input.sourceRevision = recovered(options).sources.flow.readFrom?.fingerprint ?? "";

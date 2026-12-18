@@ -99,7 +99,22 @@ export interface LedgerReceipt {
   entry: LedgerInput["kind"];
   replayed: boolean;
   fingerprint: string;
+  /** Hash of the request as sent, so a retry replays before checks that depend on the current state. */
+  requestFingerprint?: string;
   writes: { ledger: true; visions: false; plans: false; tasks: false; priorities: false; permissions: false };
+}
+
+/** The coding agents that may record evidence, deferrals and reviews from the CLI. */
+export const LEDGER_AGENT_SURFACES = ["claude", "codex", "opencode"] as const;
+
+/**
+ * The CLI's author surface: no `--agent` is the operator (the caller then requires the
+ * operator's own terminal); `--agent` must name a coding agent, never "operator".
+ */
+export function ledgerSurface(agent: string | undefined): VisionAuthor["surface"] {
+  if (agent === undefined) return "operator";
+  if (!(LEDGER_AGENT_SURFACES as readonly string[]).includes(agent)) throw new TraceRefusal("not-operator", `--agent is ${LEDGER_AGENT_SURFACES.join(", ")}; only the operator's own terminal records as the operator.`);
+  return agent as VisionAuthor["surface"];
 }
 
 export class TraceRefusal extends Error {
@@ -217,8 +232,13 @@ export class VisionLedger {
     const surface = meta.by?.surface;
     if (!["operator", "claude", "codex", "opencode"].includes(surface)) throw new TraceRefusal("invalid", "by.surface is operator, claude, codex or opencode.");
     if (OPERATOR_ONLY.has(input?.kind) && surface !== "operator") throw new TraceRefusal("not-operator", `Only the operator records ${input.kind}; agents may record evidence, deferrals and reviews.`);
-    const entry = this.validate(input, current);
     const by: VisionAuthor = { surface, ...(meta.by.name ? { name: cleanText(meta.by.name, "name").slice(0, 60) } : {}) };
+    // A retry of the same request replays first: validation can depend on state that has since moved
+    // (a chosen suggestion is no longer current), and the original write already happened.
+    const requestFingerprint = hash({ input, by });
+    const prior = this.read().receipts[meta.requestId];
+    if (prior?.requestFingerprint === requestFingerprint) return { ...prior, replayed: true };
+    const entry = this.validate(input, current);
     const fingerprint = hash({ entry, by });
     return withFileLock(this.file, () => {
       const file = this.read();
@@ -231,7 +251,7 @@ export class VisionLedger {
       if (entry.kind === "link") stored.sourceRevision = this.shareableRevision(entry.project);
       if (entry.kind === "choice") stored.projects = (current?.().suggested.find((s) => s.id === entry.suggestion)?.citations ?? []).flatMap((c) => c.project ? [c.project] : []);
       file.entries.push(stored);
-      const receipt: LedgerReceipt = { kind: "vision-ledger-receipt", requestId: meta.requestId, entry: entry.kind, replayed: false, fingerprint, writes: { ledger: true, visions: false, plans: false, tasks: false, priorities: false, permissions: false } };
+      const receipt: LedgerReceipt = { kind: "vision-ledger-receipt", requestId: meta.requestId, entry: entry.kind, replayed: false, fingerprint, requestFingerprint, writes: { ledger: true, visions: false, plans: false, tasks: false, priorities: false, permissions: false } };
       file.receipts[meta.requestId] = receipt;
       writeJsonAtomic(this.file, file);
       return receipt;
@@ -387,7 +407,9 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       }),
       ...recognitions.filter((e) => e.sourceRevision === revision).map((e) => ({ ...ev(e), stage: "recognized" as const }))
     ].sort((a, b) => (seq.get(a.requestId) ?? 0) - (seq.get(b.requestId) ?? 0));
-    const lastRegression = latest(fresh.filter((e) => e.stage === "regression"));
+    // A regression reopens the intention even when checked against an older source revision:
+    // a reported failure stays open until a newer confirmed observation clears it.
+    const lastRegression = latest(evidence.filter((e) => e.stage === "regression"));
     const lastVerified = latest(wins.filter((w) => w.stage === "verified-in-use"));
     const lastRecognized = latest(wins.filter((w) => w.stage === "recognized"));
     // A regression holds until a newer confirmed observation; the dated wins stay in `wins`.

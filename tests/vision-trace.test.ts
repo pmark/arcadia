@@ -225,6 +225,13 @@ describe("vision trace: stages from captured to recognized", () => {
     expect(recovered.regression).toBeNull();
     expect(recovered.stage).toBe("verified-in-use");
     expect(recovered.wins).toHaveLength(3);
+
+    // A regression checked against an older source revision still reopens the intention (and is flagged stale).
+    rec(api, "regress-f12-2", { kind: "evidence", intention: "F12", stage: "regression", ref: "check:old-replay-failed", sourceRevision: "rev-old" }, rowanAgent);
+    const reopened = api.visionTrace(recovery());
+    expect(reopened.intentions.find((it) => it.id === "F12")!.regression).toMatchObject({ ref: "check:old-replay-failed", owner: "rowan" });
+    expect(reopened.problems.map((p) => p.code)).toEqual(expect.arrayContaining(["regression-open", "stale-evidence"]));
+    expect(reopened.intentions.find((it) => it.id === "F12")!.wins).toHaveLength(3);
   });
 });
 
@@ -352,6 +359,10 @@ describe("portfolio aspirations and the suggested synthesis", () => {
     // Arcadia's link survives; the opportunity the operator adopted is still theirs.
     expect(revoked.observed.map((o) => o.project)).toEqual(["arcadia", "clinic", "clinic"]);
     expect(revoked.suggested.find((x) => x.id === opportunity.id)?.status).toBe("adopted");
+    // A retry of the edit replays even though the suggestion it chose is no longer current.
+    const ledgerAfterRevoke = bytes(ledgerFile);
+    expect(rec(api, "edit-theme-1", { kind: "choice", suggestion: theme.id, choice: "edit", text: "Focus is the thread through my work." }).replayed).toBe(true);
+    expect(bytes(ledgerFile)).toBe(ledgerAfterRevoke);
   });
 });
 
@@ -389,6 +400,12 @@ describe("CLI: loop vision record and synthesis", () => {
     const asAgent = await cli(["vision", "record", "--agent", "claude", "--request-id", "cli-asp-1", "--entry", aspiration, "--state", stateDir]);
     expect(asAgent.code).toBe(1);
     expect(asAgent.err).toContain("Only the operator records aspiration");
+    // --agent names a coding agent only: "operator" or anything else can't forge an operator entry.
+    for (const forged of ["operator", "rowan"]) {
+      const attempt = await cli(["vision", "record", "--agent", forged, "--request-id", "cli-asp-1", "--entry", aspiration, "--state", stateDir]);
+      expect(attempt.code).toBe(1);
+      expect(attempt.err).toContain("--agent is claude, codex, opencode");
+    }
     expect(bytes(ledgerFile)).toBeNull();
 
     const review = await cli(["vision", "record", "--agent", "claude", "--name", "Rowan", "--request-id", "cli-review-1", "--entry", JSON.stringify({ kind: "review", intentions: ["F01"] }), "--state", stateDir, "--json"]);
