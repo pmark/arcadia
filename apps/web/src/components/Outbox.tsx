@@ -7,10 +7,10 @@ import { dropQueued, retryQueued, useOutbox } from "../client/outbox.ts";
 import { useHostReachable } from "../client/network.ts";
 
 export function OutboxList({ slug }: { slug: string | null }) {
-  // This Project's messages, and those written here but routed to another Project (they say
-  // where they're going), so each shows under one composer, not under every one.
+  // Each message shows under exactly one composer: the one it was written in (one routed to
+  // another Project says where it's going), or, without that, its own Project's.
   const here = slug ?? "*";
-  const items = useOutbox().filter((q) => q.slug === slug || q.from === here);
+  const items = useOutbox().filter((q) => (q.from ?? q.slug) === here);
   const reachable = useHostReachable();
   if (items.length === 0) return null;
   const waiting = items.filter((q) => !q.refused).length;

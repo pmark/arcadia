@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { checkAddIdea, checkIdeaAct, checkIdeaSettings, boardFold, ideaPreview, requestWords } from "../src/contract/labIdeas.ts";
 import { cleanIris, createLabIdeas, irisPrompt, parseIris, type IrisInput, type IrisRefiner } from "./labIdeas.ts";
 import type { Picture } from "./pictures.ts";
+import { OperatorError } from "../src/contract/operator.ts";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const A = "a".repeat(32);
@@ -205,10 +206,19 @@ describe("the idea board", () => {
     expect(seen).toEqual([["first"], ["while she thinks"]]);
   });
 
+  it("keeps an idea when the Lab can't be read just now, and refuses one for a missing experiment", async () => {
+    let fail: Error | null = new Error("git is busy");
+    const t = setup({ context: () => (fail ? Promise.reject(fail) : Promise.resolve({ title: "Sky", about: "", recent: [], page: "", others: [] } as never)) });
+    await t.ideas.add({ name: "sky", words: "kept anyway" });
+    expect((await t.ideas.view("sky")).ideas.map((i) => i.words)).toEqual(["kept anyway"]);
+    fail = new OperatorError("not_found", "No experiment called sky in the Lab.");
+    await expect(t.ideas.add({ name: "sky", words: "nowhere" })).rejects.toThrow(/No experiment/);
+  });
+
   it("records a look that failed before Iris ran, and doesn't retry it in a loop", async () => {
     // The experiment is there when the idea is added, and gone by the time Iris looks.
     let gone = false;
-    const t = setup({ context: () => (gone ? Promise.reject(new Error("That experiment isn't in the Lab.")) : Promise.resolve({ title: "Sky", about: "", recent: [], page: "", others: [] } as never)) });
+    const t = setup({ context: () => (gone ? Promise.reject(new OperatorError("not_found", "That experiment isn't in the Lab.")) : Promise.resolve({ title: "Sky", about: "", recent: [], page: "", others: [] } as never)) });
     t.ideas.settings({ involvement: "polish", low: 2, high: 7, quietMinutes: 3 });
     await t.ideas.add({ name: "sky", words: "twinkle" });
     gone = true;

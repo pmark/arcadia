@@ -130,8 +130,11 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     return () => all.forEach((u) => URL.revokeObjectURL(u));
   }, []);
   useEffect(() => {
-    if (asking) firstChoice.current?.focus();
-  }, [asking]);
+    if (!asking) return;
+    // The question "which Project?" is on the composer, not in Zen: step out so it can be answered.
+    if (zen) setZen(false);
+    else firstChoice.current?.focus();
+  }, [asking, zen]);
   // "Sent to …" belongs to a worked-out message; it goes once the box is scoped again.
   useEffect(() => {
     if (slug || about) setWent(null);
@@ -570,6 +573,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         to={slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}
         busy={busy || routing}
+        notice={problem}
       />
       {kept.recovered && !problem && (
         <p className="t-small ask-recovered" role="status" style={{ margin: 0 }}>

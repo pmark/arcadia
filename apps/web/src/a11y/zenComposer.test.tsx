@@ -173,6 +173,40 @@ describe("the Zen composer", () => {
     }
   });
 
+  it("sends a phrase said just before \"send it\", before any render", async () => {
+    act(() => root!.render(<Harness />));
+    await settle();
+    act(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "Talk")!.click());
+    act(() => {
+      made.at(-1)!.say("ship the moon");
+      made.at(-1)!.say("send it");
+    });
+    await settle();
+    expect(sent).toEqual(["Ship the moon"]);
+  });
+
+  it("makes the page behind inert while open, and catches Esc before the page's own handlers", async () => {
+    let pageSawEsc = 0;
+    const onPage = (e: KeyboardEvent) => {
+      if (e.key === "Escape") pageSawEsc++;
+    };
+    document.addEventListener("keydown", onPage);
+    try {
+      act(() => root!.render(<Harness />));
+      await settle();
+      expect(document.getElementById("root")!.hasAttribute("inert")).toBe(true);
+      act(() => {
+        document.getElementById("zen-composer-page")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(closed).toBe(1);
+      expect(pageSawEsc).toBe(0);
+      act(() => root!.render(<></>));
+      expect(document.getElementById("root")!.hasAttribute("inert")).toBe(false);
+    } finally {
+      document.removeEventListener("keydown", onPage);
+    }
+  });
+
   it("closes on Esc", async () => {
     act(() => root!.render(<Harness />));
     await settle();
