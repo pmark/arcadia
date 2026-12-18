@@ -293,7 +293,7 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.
-  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !/[\w-]:/.test(value), more: { topn: whole } }
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":"), more: { topn: whole } }
 };
 
 function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
