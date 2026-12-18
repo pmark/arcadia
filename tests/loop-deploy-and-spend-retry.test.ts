@@ -138,11 +138,13 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
 
   const appNote = "Merging doesn't deploy this; to ship it: pnpm --filter arcadia-web build, then ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve on the connected Mac";
   it.each([
-    { slug: "arcadia", self: "1", ships: true },
-    { slug: "arcadia", self: undefined, ships: false },
-    { slug: "ppn", self: "1", ships: false }
-  ])("the loop's own app ships itself with no deploy step ($slug, self-restart=$self)", async ({ slug, self, ships }) => {
-    const { api, state, launcher, tick } = loop(slug, { ARCADIA_APP_SELF_RESTART: self });
+    { slug: "arcadia", self: "1", flow: "1", pull: undefined, ships: true },
+    { slug: "arcadia", self: undefined, flow: "1", pull: undefined, ships: false },
+    { slug: "arcadia", self: "1", flow: undefined, pull: undefined, ships: false },
+    { slug: "arcadia", self: "1", flow: "1", pull: "0", ships: false },
+    { slug: "ppn", self: "1", flow: "1", pull: undefined, ships: false }
+  ])("the loop's own app ships itself with no deploy step ($slug, self-restart=$self, flow=$flow, pull=$pull)", async ({ slug, self, flow, pull, ships }) => {
+    const { api, state, launcher, tick } = loop(slug, { ARCADIA_APP_SELF_RESTART: self, ARCADIA_PR_FLOW: flow, ARCADIA_PR_FLOW_PULL: pull });
     await tick();
     launcher.outcome = { kind: "done", summary: `Added the view. ${appNote}`, links: ["https://github.com/pmark/arcadia/pull/9"] };
     await tick();
@@ -166,13 +168,13 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
 describe("operator app notes the app's own update covers", () => {
   it.each([
     "pnpm --filter ./apps/web build on the host, then restart arcadia loop serve",
-    "rebuild the operator app the host serves (the app's Update arrow with ARCADIA_APP_SELF_RESTART=1, or pnpm --filter arcadia-web build)",
     "rebuild the host's Operator app from main, either with the app's Update button or pnpm --filter arcadia-web build and a restart of the host's loop serve",
-    "run pnpm --filter arcadia-web build in the updated Arcadia checkout on the Operator Mac, then restart the configured ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve process with its existing host flags",
     "use the operator app's Update button (pull, build, restart under the supervisor) on the host after merge",
     "POST /api/v1/app/update on the supervised Arcadia host",
-    "run pnpm install --frozen-lockfile && pnpm --filter arcadia-web build && ARCADIA_OPERATOR_APP=1 ARCADIA_APP_SELF_RESTART=1 pnpm arcadia loop serve from the merged Arcadia main checkout on the shared operator-app host, retaining its configured workspace and service environment",
-    "rebuild the operator web app on the Arcadia host from main (pnpm --dir apps/web build) and restart the host's web app"
+    "rebuild the operator web app on the Arcadia host from main (pnpm --dir apps/web build) and restart the host's web app",
+    "pnpm --filter arcadia-web build, then ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve on the connected Mac",
+    "restart the updated operator app on its host with ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve",
+    "rebuild the operator app (the app's Update arrow with ARCADIA_APP_SELF_RESTART=1, or pnpm --filter arcadia-web build)"
   ])("covered: %s", (ship) => expect(appOnlyShip(ship)).toBe(true));
 
   it.each([
@@ -182,7 +184,21 @@ describe("operator app notes the app's own update covers", () => {
     "pnpm --filter arcadia-web build && pnpm migrate",
     "restart the operator app with $(cat cmd)",
     "scripts/services.sh restart",
-    "wrangler deploy --env production"
+    "wrangler deploy --env production",
+    // Anything the app's own update (same environment, this host) wouldn't do keeps its step.
+    "set ARCADIA_TASK_SESSIONS=1 in the operator app's environment and restart it",
+    "restart the operator app with ARCADIA_NEW_FLAG=1",
+    "add ARCADIA_FOO to the operator app's launchd plist, then restart it",
+    "cp .env.example apps/web/.env.local and restart the operator app",
+    "rebuild the operator app and restart the Arcadia service",
+    "rebuild the operator app and restart the host",
+    "deploy the web app to Cloudflare Pages",
+    "restart the operator app after running the backfill script",
+    "rebuild the operator app after you rotate the token",
+    "update the operator app on the pilot Mac",
+    "restart loop serve on every connected Mac",
+    // Unusual wording is kept as a step rather than guessed.
+    "run pnpm --filter arcadia-web build, then restart the configured ARCADIA_OPERATOR_APP=1 pnpm arcadia loop serve process with its existing host flags"
   ])("not covered: %s", (ship) => expect(appOnlyShip(ship)).toBe(false));
 });
 
