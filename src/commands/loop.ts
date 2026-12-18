@@ -906,7 +906,7 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
     run: () => new Promise((resolve, reject) => {
       child = execFile(
         process.execPath,
-        [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home],
+        [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home, "--parent-pid", String(process.pid), "--max-minutes", "80"],
         { encoding: "utf8", timeout: 90 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
         (error, _stdout, stderr) => {
           child = null;

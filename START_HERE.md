@@ -3366,7 +3366,22 @@ a day, a project sooner (at most every two hours) when the PR flow pulls newly
 merged work into its checkout, and a failed project again an hour later. Each
 run then frees quarantine older than 14 days. What happened to each project is
 kept in the workspace's `loop/tidy-sync.json`. Turn it off with
-`ARCADIA_TIDY_DAILY=0`.
+`ARCADIA_TIDY_DAILY=0`. A run stops starting new work after 80 minutes, or as
+soon as the app that launched it restarts; the next look picks up the rest.
+
+Quarantine is not a place work goes to be forgotten. Each daily run also:
+
+- deletes `node_modules` and framework caches (`.next`, `.turbo`, `.vite` and
+  the like) from newly quarantined worktrees at once, keeping their code, so a
+  quarantine waiting out its 14 days costs code-sized disk (`tidy purge` does
+  this too);
+- once a run is 14 days old, lets go of each archived branch, and each purged
+  worktree's pinned commit, whose content main already has (an ancestor of
+  main, or merging it changes nothing). It is recorded in
+  `.git/arcadia-tidy/dropped.jsonl`, and a run with nothing left is removed;
+- lists the archived branches still holding work main doesn't have, with each
+  one's last commit subject, so you can keep what matters with
+  `arcadia tidy undo <run>`.
 
 `--apply` also requires the Arcadia workspace (resolved normally, or supplied
 with `--workspace`). Before quarantining anything, `tidy` checks live

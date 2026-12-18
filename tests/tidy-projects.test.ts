@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { runTidyProjectsCommand } from "../src/commands/tidyProjects.js";
 import { tidySyncFor } from "../src/commands/loop.js";
 import { withDatabase } from "../src/db/connection.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
-import { listTidyRuns, purgeTidyQuarantine } from "../src/git/quarantine.js";
+import { listTidyRuns, purgeTidyQuarantine, reviewTidyArchive, slimTidyQuarantine } from "../src/git/quarantine.js";
 import { readTidySync, requestTidy, tidyDue } from "../src/loop/tidySync.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 
@@ -283,5 +283,110 @@ describe("tidy purge", () => {
     expect(purge.worktreesPurged).toEqual([]);
     expect(purge.failed.map((f) => f.path)).toEqual([tree]);
     expect(listTidyRuns(a)[0].worktrees[0].purgedAt).toBeUndefined();
+  });
+});
+
+describe("what the archive is worth", () => {
+  it("deletes only the dependencies of a quarantined worktree, and undo still brings its code back", () => {
+    const a = repo();
+    const tree = landedWorktree(a, "deps");
+    // Ignored, as every project ignores its dependencies.
+    writeFileSync(path.join(git(a, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude"), "node_modules\n.next\n");
+    mkdirSync(path.join(tree, "node_modules", "left-pad"), { recursive: true });
+    writeFileSync(path.join(tree, "node_modules", "left-pad", "index.js"), "x\n");
+    mkdirSync(path.join(tree, "apps", "web", "node_modules"), { recursive: true });
+    mkdirSync(path.join(tree, "apps", "web", ".next"), { recursive: true });
+    const outside = temp("outside");
+    writeFileSync(path.join(outside, "keep.txt"), "keep\n");
+    mkdirSync(path.join(tree, "linked"), { recursive: true });
+    symlinkSync(outside, path.join(tree, "linked", "node_modules"));
+    workspaceWith(a);
+    tidyNoNetwork({ repo: a, apply: true });
+    const [run] = listTidyRuns(a);
+    const quarantined = path.join(run.worktrees[0].quarantineDir, "worktree");
+
+    expect(slimTidyQuarantine(a).worktreesSlimmed).toEqual([tree]);
+    expect(existsSync(path.join(quarantined, "node_modules"))).toBe(false);
+    expect(existsSync(path.join(quarantined, "apps", "web", "node_modules"))).toBe(false);
+    expect(existsSync(path.join(quarantined, "apps", "web", ".next"))).toBe(false);
+    expect(existsSync(path.join(quarantined, "linked", "node_modules"))).toBe(false);
+    // A link is removed as a link: what it pointed at is untouched.
+    expect(readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(existsSync(path.join(quarantined, "deps.txt"))).toBe(true);
+    expect(listTidyRuns(a)[0].worktrees[0].slimmedAt).toBeTruthy();
+    expect(slimTidyQuarantine(a).worktreesSlimmed).toEqual([]);
+
+    runTidyUndoCommand({ repo: a, run: run.run });
+    expect(readFileSync(path.join(tree, "deps.txt"), "utf8")).toBe("x\n");
+    expect(readFileSync(path.join(tree, ".env.local"), "utf8")).toBe("ignored\n");
+  });
+
+  it("lets go of archived branches main already has, and lists the ones holding work", () => {
+    const a = repo();
+    git(a, "checkout", "-q", "-b", "claude/landed");
+    writeFileSync(path.join(a, "landed.txt"), "landed\n");
+    git(a, "add", "landed.txt");
+    git(a, "commit", "-q", "-m", "landed work");
+    git(a, "checkout", "-q", "main");
+    git(a, "merge", "-q", "--ff-only", "claude/landed");
+    git(a, "checkout", "-q", "-b", "rowan/idea");
+    writeFileSync(path.join(a, "idea.txt"), "idea\n");
+    git(a, "add", "idea.txt");
+    git(a, "commit", "-q", "-m", "An idea nobody merged");
+    git(a, "checkout", "-q", "main");
+    const ideaTip = git(a, "rev-parse", "rowan/idea");
+    workspaceWith(a);
+    const later = new Date(Date.now() + 31 * 24 * 60 * 60_000);
+    tidyNoNetwork({ repo: a, apply: true, now: later });
+    const [run] = listTidyRuns(a);
+    expect(run.branches.map((b) => b.branch).sort()).toEqual(["claude/landed", "rowan/idea"]);
+
+    // Within the retention nothing is let go: undo must still be whole.
+    const early = reviewTidyArchive(a, { baseRef: "main", olderThanDays: 14, now: new Date() });
+    expect(early.dropped).toEqual([]);
+    expect(early.holdingWork.map((w) => [w.branch, w.subject])).toEqual([["rowan/idea", "An idea nobody merged"]]);
+
+    const review = reviewTidyArchive(a, { baseRef: "main", olderThanDays: 14, now: later });
+    expect(review.dropped.map((d) => d.name)).toEqual(["claude/landed"]);
+    expect(review.holdingWork.map((w) => w.branch)).toEqual(["rowan/idea"]);
+    expect(git(a, "for-each-ref", "--format=%(refname)", "refs/arcadia/tidy")).not.toMatch(/claude\/landed/);
+    expect(listTidyRuns(a)[0].branches.map((b) => b.branch)).toEqual(["rowan/idea"]);
+    const commonDir = git(a, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    expect(readFileSync(path.join(commonDir, "arcadia-tidy", "dropped.jsonl"), "utf8")).toMatch(/claude\/landed/);
+
+    runTidyUndoCommand({ repo: a, run: run.run });
+    expect(git(a, "rev-parse", "rowan/idea")).toBe(ideaTip);
+  });
+
+  it("treats a branch whose change main already holds in another commit as worth nothing", () => {
+    const a = repo();
+    git(a, "checkout", "-q", "-b", "codex/redone");
+    writeFileSync(path.join(a, "same.txt"), "same\n");
+    git(a, "add", "same.txt");
+    git(a, "commit", "-q", "-m", "first try");
+    git(a, "checkout", "-q", "main");
+    writeFileSync(path.join(a, "same.txt"), "same\n");
+    writeFileSync(path.join(a, "other.txt"), "other\n");
+    git(a, "add", "-A");
+    git(a, "commit", "-q", "-m", "landed differently, with more");
+    workspaceWith(a);
+    const later = new Date(Date.now() + 31 * 24 * 60 * 60_000);
+    tidyNoNetwork({ repo: a, apply: true, now: later });
+    expect(listTidyRuns(a)[0].branches.map((b) => b.branch)).toEqual(["codex/redone"]);
+
+    const review = reviewTidyArchive(a, { baseRef: "main", olderThanDays: 14, now: later });
+    expect(review.dropped.map((d) => d.name)).toEqual(["codex/redone"]);
+    // Nothing left to restore: the run itself is gone.
+    expect(listTidyRuns(a)).toEqual([]);
+  });
+
+  it("starts nothing once the Operator app that launched it is gone", () => {
+    const a = repo();
+    const tree = landedWorktree(a, "orphan");
+    workspaceWith(a);
+    const data = runTidyProjectsCommand({ tidy: tidyNoNetwork, apply: true, parentPid: process.ppid + 1_000_000 }).data;
+    expect(data.projects.map((p) => p.status)).toEqual(["skipped"]);
+    expect(data.projects[0].detail).toMatch(/Operator app that started it is gone/);
+    expect(existsSync(tree)).toBe(true);
   });
 });

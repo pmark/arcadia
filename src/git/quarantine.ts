@@ -69,6 +69,12 @@ export interface QuarantinedWorktree {
    * worktree from it; only gitignored and build files are gone.
    */
   purgedAt?: string;
+  /**
+   * When tidy deleted the worktree's rebuildable folders (node_modules and
+   * framework caches) while keeping everything else, so a quarantine waiting
+   * out its retention costs code-sized disk, not dependency-sized.
+   */
+  slimmedAt?: string;
 }
 
 export interface TidyQuarantineManifest {
@@ -924,6 +930,143 @@ function reconcilePurging(purging: string, runs: TidyQuarantineManifest[]): void
       else if (!existsSync(owner.entry.quarantineDir)) renameSync(aside, owner.entry.quarantineDir);
     } catch { /* tried again next time */ }
   }
+}
+
+/** Folders a package manager or framework rebuilds from the code: never anything only the worktree held. */
+export const REBUILDABLE_DIRS: ReadonlySet<string> = new Set(["node_modules", ".next", ".turbo", ".vite", ".parcel-cache", ".svelte-kit", "DerivedData"]);
+
+export interface TidySlimResult {
+  /** Quarantined worktrees whose rebuildable folders were deleted on this call, by original path. */
+  worktreesSlimmed: string[];
+  failed: Array<{ path: string; error: string }>;
+}
+
+/**
+ * Delete the rebuildable folders inside quarantined worktrees right away, instead of carrying them for the
+ * whole retention. A retired worktree was clean (its work proven landed), so what is left after this is
+ * its code and gitignored local files; `tidy undo` restores it, and a `pnpm install` brings dependencies back.
+ */
+export function slimTidyQuarantine(repoRoot: string, input: { now?: Date } = {}): TidySlimResult {
+  const commonDir = gitCommonDir(repoRoot);
+  const lock = quarantineLockPath(commonDir);
+  const result: TidySlimResult = { worktreesSlimmed: [], failed: [] };
+  if (!takePidLock(lock)) {
+    result.failed.push({ path: repoRoot, error: "Another purge or undo is running in this repository; nothing was slimmed." });
+    return result;
+  }
+  try {
+    for (const manifest of listTidyRuns(repoRoot)) {
+      let changed = false;
+      for (const entry of manifest.worktrees) {
+        if (entry.purgedAt || entry.slimmedAt || !entry.treeMoved) continue;
+        const tree = path.join(entry.quarantineDir, "worktree");
+        if (!existsSync(tree)) continue;
+        try {
+          removeRebuildable(tree, 0);
+          entry.slimmedAt = (input.now ?? new Date()).toISOString();
+          changed = true;
+          result.worktreesSlimmed.push(entry.worktreePath);
+        } catch (error) {
+          result.failed.push({ path: entry.worktreePath, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      if (changed) writeManifest(commonDir, manifest.run, manifest);
+    }
+  } finally {
+    releasePidLock(lock);
+  }
+  return result;
+}
+
+function removeRebuildable(dir: string, depth: number): void {
+  if (depth > 5) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git") continue;
+    const full = path.join(dir, entry.name);
+    if (REBUILDABLE_DIRS.has(entry.name)) {
+      // A link named like one goes as a link; its target is never followed.
+      rmSync(full, { recursive: !entry.isSymbolicLink(), force: true });
+    } else if (entry.isDirectory()) {
+      removeRebuildable(full, depth + 1);
+    }
+  }
+}
+
+export interface TidyArchiveReview {
+  /** Archived branches and pinned commits let go because their content is already on the base branch. */
+  dropped: Array<{ run: string; name: string; tip: string }>;
+  /** Archived branches still holding work the base branch does not have: what is worth a look. */
+  holdingWork: Array<{ run: string; branch: string; tip: string; subject: string }>;
+  failed: Array<{ name: string; error: string }>;
+}
+
+/**
+ * Judge what the archive is still worth keeping. Once a run is past its retention, an archived branch or a
+ * purged worktree's pinned commit whose content is already on `baseRef` (an ancestor of it, or merging it
+ * changes nothing) holds no value: its ref is dropped and recorded in `arcadia-tidy/dropped.jsonl`, and git's
+ * own housekeeping can reclaim its objects. Everything else is kept and listed as holding work, so it is
+ * looked at rather than forgotten. A run with nothing left to restore is removed.
+ */
+export function reviewTidyArchive(repoRoot: string, input: { baseRef: string; olderThanDays: number; now?: Date }): TidyArchiveReview {
+  const commonDir = gitCommonDir(repoRoot);
+  const review: TidyArchiveReview = { dropped: [], holdingWork: [], failed: [] };
+  const baseTree = tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", `${input.baseRef}^{tree}`])?.trim();
+  if (!baseTree) {
+    review.failed.push({ name: input.baseRef, error: "The base branch could not be read; nothing was reviewed." });
+    return review;
+  }
+  const lock = quarantineLockPath(commonDir);
+  if (!takePidLock(lock)) {
+    review.failed.push({ name: repoRoot, error: "Another purge or undo is running in this repository; nothing was reviewed." });
+    return review;
+  }
+  try {
+    const now = input.now ?? new Date();
+    const cutoff = now.getTime() - Math.max(0, input.olderThanDays) * 86_400_000;
+    const judged = new Map<string, boolean>();
+    const contentOnBase = (tip: string): boolean => {
+      const known = judged.get(tip);
+      if (known !== undefined) return known;
+      const present = tryGit(repoRoot, ["merge-base", "--is-ancestor", tip, input.baseRef]) !== null
+        || tryGit(repoRoot, ["merge-tree", "--write-tree", input.baseRef, tip])?.split("\n")[0]?.trim() === baseTree;
+      judged.set(tip, present);
+      return present;
+    };
+    const drop = (manifest: TidyQuarantineManifest, name: string, ref: string, tip: string): boolean => {
+      if (tryGit(repoRoot, ["update-ref", "-d", ref, tip]) === null) {
+        review.failed.push({ name, error: `Could not drop ${ref}.` });
+        return false;
+      }
+      const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, reason: "content already on " + input.baseRef });
+      writeFileSync(path.join(commonDir, "arcadia-tidy", "dropped.jsonl"), `${line}\n`, { flag: "a" });
+      review.dropped.push({ run: manifest.run, name, tip });
+      return true;
+    };
+    for (const manifest of listTidyRuns(repoRoot)) {
+      const created = Date.parse(manifest.createdAt);
+      const old = Number.isFinite(created) && created <= cutoff;
+      const branches = manifest.branches.filter((entry) => {
+        if (old && contentOnBase(entry.oldTip)) return !drop(manifest, entry.branch, entry.quarantineRef, entry.oldTip);
+        if (!contentOnBase(entry.oldTip)) {
+          const subject = tryGit(repoRoot, ["log", "-1", "--format=%s", entry.oldTip])?.trim() ?? "";
+          review.holdingWork.push({ run: manifest.run, branch: entry.branch, tip: entry.oldTip, subject });
+        }
+        return true;
+      });
+      // A purged worktree is only its pinned commit now: the same test applies. One still holding files stays.
+      const worktrees = manifest.worktrees.filter((entry) =>
+        !(old && entry.purgedAt && contentOnBase(entry.head) && drop(manifest, entry.worktreePath, entry.pinRef, entry.head)));
+      if (branches.length === manifest.branches.length && worktrees.length === manifest.worktrees.length) continue;
+      if (branches.length === 0 && worktrees.length === 0) {
+        rmSync(quarantineRunRoot(commonDir, manifest.run), { recursive: true, force: true });
+      } else {
+        writeManifest(commonDir, manifest.run, { ...manifest, branches, worktrees });
+      }
+    }
+  } finally {
+    releasePidLock(lock);
+  }
+  return review;
 }
 
 /**
