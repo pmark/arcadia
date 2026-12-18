@@ -40,22 +40,29 @@ interface StandingFile {
 export interface StandingContext {
   /** The Project's own GitHub repository, owner/name. */
   repo?: string | null;
+  /** The worker's own copy: a command that names another folder to run in never matches. */
+  workspace?: string | null;
+  /** Whether the worker's shell starts in its copy; relative words only stay inside when it does. */
+  shellStartsInWorktree?: boolean;
 }
 
-/** Programs whose words can run code, write, delete, reach out or change Arcadia, whatever their flags: never a rule. */
-const NEVER = new Set([
-  "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "python", "python2", "python3", "node", "deno", "bun", "perl", "ruby", "php", "lua", "osascript",
-  "eval", "exec", "source", ".", "xargs", "env", "sudo", "su", "doas", "nohup", "timeout", "watch", "time", "nice", "command", "builtin", "parallel",
-  "npx", "pnpm", "npm", "yarn", "make", "tsx", "ts-node", "awk", "gawk", "nawk", "sed", "find", "fd", "tee", "cp", "mv", "rm", "ln", "install", "dd", "touch", "mkdir",
-  "curl", "wget", "ssh", "scp", "rsync", "nc", "ncat", "open", "git", "gh", "docker", "kubectl", "jq", "yq", "vim", "vi", "emacs", "nano", "code",
-  "crontab", "launchctl", "kill", "pkill", "killall", "chmod", "chown", "security", "arcadia", "claude", "codex", "opencode", "defaults", "sqlite3", "psql", "mysql"
+/**
+ * The only programs a rule may name: each reads, and none runs other code or writes through its words. An allowlist, so a
+ * runner nobody thought of (uv run, go run, cargo, swift, …) is never offered. Write flags are refused per program below.
+ */
+const READERS = new Set([
+  "cat", "head", "tail", "wc", "ls", "rg", "grep", "cut", "sort", "uniq", "tr", "nl", "diff", "cmp", "comm", "file", "stat", "du", "pwd",
+  "basename", "dirname", "realpath", "readlink", "tree", "column", "fold", "paste", "expand", "od", "hexdump", "shasum", "md5", "true"
 ]);
+
+/** Flags that write a file in an otherwise reading program (sort -o, uniq's second file is handled by the wildcard rule). */
+const WRITE_FLAGS: Record<string, RegExp> = { sort: /^-[a-zA-Z]*o|^--output/, diff: /^--(to-file|from-file)/ };
 
 /** Flags that run another program, or write, in otherwise reading programs (rg --pre, --output, --fix …). */
 const RUNS_OR_WRITES = /^--?(pre|pre-glob|exec|execdir|ok|delete|output|in-place|write|fix|config|eval|require|import|loader|hostname-bin)(=|$)/;
 
-/** Read verbs a tool's own name must start with to be offered a rule. */
-const READ_TOOL = /__(get|fetch|search|list|read|view|find)_[a-z0-9_]+$/;
+/** GitHub read tools: the only tools a rule may name. Local, browser, mail and clipboard tools never get one. */
+const READ_TOOL = /^mcp__(codex_apps__github|github)__(get|fetch|search|list)_[a-z0-9_]+$/;
 
 /** Words in a tool's input that could point past the Project's own repository. */
 const ELSEWHERE = /\b(repo|org|user|owner):/i;
@@ -70,11 +77,9 @@ export function standingShape(tool: string, input: Record<string, unknown>, plai
     return shape ? { tool, shape, ownRepo: false, label: shapeLabel(shape) } : null;
   }
   if (!READ_TOOL.test(tool) || LOCAL_TOOLS.test(tool) || soundsDangerous(tool.slice(tool.lastIndexOf("__") + 2).replace(/_/g, " "))) return null;
-  const repo = repoWords(input);
-  if (repo === null) return null;
-  if (repo.length > 0 && !(context.repo && repo.every((name) => name.toLowerCase() === context.repo!.toLowerCase()))) return null;
+  if (!ownRepository(input, context)) return null;
   const name = tool.slice(tool.lastIndexOf("__") + 2).replace(/_/g, " ");
-  return { tool, shape: [], ownRepo: true, label: `${toolFamily(tool)}: ${name}${repo.length > 0 ? " on the project's own repository" : ""}` };
+  return { tool, shape: [], ownRepo: true, label: `${toolFamily(tool)}: ${name} on the project's own repository` };
 }
 
 /** The first saved rule this request fits, or null. */
@@ -82,14 +87,11 @@ export function standingMatch(rules: readonly StandingRule[], tool: string, inpu
   if (tool === "Bash") {
     const command = typeof input.command === "string" ? input.command : "";
     const shape = commandShape(command);
-    if (!shape) return null;
+    if (!shape || !inOwnCopy(input, context)) return null;
     return rules.find((rule) => rule.tool === "Bash" && fits(rule.shape, shape)) ?? null;
   }
   const rule = rules.find((item) => item.tool === tool);
-  if (!rule) return null;
-  const repo = repoWords(input);
-  if (repo === null) return null;
-  if (repo.length > 0 && !(context.repo && repo.every((name) => name.toLowerCase() === context.repo!.toLowerCase()))) return null;
+  if (!rule || !READ_TOOL.test(tool) || !ownRepository(input, context)) return null;
   return rule;
 }
 
@@ -101,13 +103,15 @@ export function commandShape(command: string): string[][] | null {
   const shape: string[][] = [];
   for (const words of pieces) {
     const [program, ...args] = words;
-    if (program === undefined || !/^[a-z][\w.+-]{0,40}$/.test(program) || NEVER.has(program)) return null;
+    if (program === undefined || !READERS.has(program)) return null;
+    // uniq IN OUT writes OUT: one file at most.
+    if (program === "uniq" && args.filter((word) => !word.startsWith("-")).length > 1) return null;
     const out = [program];
     let subcommands = 0;
     let open = true;
     for (const word of args) {
       if (word.startsWith("-") && word !== "-") {
-        if (word.length > 80 || RUNS_OR_WRITES.test(word) || (word.includes("=") && /[$`\\~]|^\/|\.\./.test(word.slice(word.indexOf("=") + 1)))) return null;
+        if (word.length > 80 || RUNS_OR_WRITES.test(word) || WRITE_FLAGS[program]?.test(word) || (word.includes("=") && /[$`\\~]|^\/|\.\./.test(word.slice(word.indexOf("=") + 1)))) return null;
         out.push(word);
         open = false;
         continue;
@@ -131,16 +135,40 @@ function fits(saved: string[][], seen: string[][]): boolean {
   return saved.length === seen.length && saved.every((piece, index) => piece.length === seen[index].length && piece.every((word, at) => word === seen[index][at]));
 }
 
-/** Every repository a tool's input names (keys with "repo" in them), or null when one points elsewhere in another way. */
-function repoWords(input: Record<string, unknown>): string[] | null {
-  const repos: string[] = [];
+/**
+ * Whether a tool's input names the Project's own repository and nothing else: a repository key equal to it (or an owner and
+ * repo pair that make it), no other key that could name an owner, and no query qualifier that reaches elsewhere.
+ */
+function ownRepository(input: Record<string, unknown>, context: StandingContext): boolean {
+  const own = context.repo?.toLowerCase();
+  if (!own) return false;
+  const owner = input.owner;
+  let named = false;
   for (const [key, value] of Object.entries(input)) {
-    if (typeof value === "string") {
-      if (/repo/i.test(key)) repos.push(value);
-      else if (ELSEWHERE.test(value)) return null;
-    } else if (value !== null && typeof value === "object") return null;
+    if (value !== null && typeof value === "object") return false;
+    if (typeof value !== "string") continue;
+    if (/^(owner|org|organization|user|username)$/i.test(key)) continue;
+    if (/repo/i.test(key)) {
+      const full = value.includes("/") ? value : typeof owner === "string" ? `${owner}/${value}` : "";
+      if (full.toLowerCase() !== own) return false;
+      named = true;
+    } else if (ELSEWHERE.test(value)) return false;
   }
-  return repos;
+  if (typeof owner === "string" && owner.toLowerCase() !== own.split("/")[0]) return false;
+  for (const key of ["org", "organization", "user", "username"]) if (key in input) return false;
+  return named;
+}
+
+/** A command runs in the worker's copy: its shell starts there, and any folder it names to run in is inside it. */
+function inOwnCopy(input: Record<string, unknown>, context: StandingContext): boolean {
+  for (const key of ["workdir", "cwd"]) {
+    const folder = input[key];
+    if (folder === undefined || folder === null) continue;
+    if (typeof folder !== "string" || !context.workspace) return false;
+    const relative = path.relative(path.resolve(context.workspace), path.resolve(context.workspace, folder));
+    if (relative.startsWith("..") || path.isAbsolute(relative)) return false;
+  }
+  return context.shellStartsInWorktree === true || typeof input.workdir === "string" || typeof input.cwd === "string";
 }
 
 function toolFamily(tool: string): string {

@@ -402,21 +402,21 @@ describe("the loop and a worker's questions", () => {
     const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
     api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
     const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
-    const launcher = new AskingLauncher(asks);
+    const launcher = new AskingLauncher(asks, tempDir());
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
     await api.launchTask("ppn", task.id, deps);
     // Asked twice, so the first-time turn-down doesn't answer it.
-    ask(asks, "a1", "foo-tool list docs/a.md");
-    ask(asks, "b1", "foo-tool list docs/b.md docs/c.md");
+    ask(asks, "a1", "tail -n docs/a.md");
+    ask(asks, "b1", "tail -n docs/b.md docs/c.md");
     await api.pollWorkers(deps);
-    ask(asks, "a2", "foo-tool list docs/a.md");
-    ask(asks, "b2", "foo-tool list docs/b.md docs/c.md");
+    ask(asks, "a2", "tail -n docs/a.md");
+    ask(asks, "b2", "tail -n docs/b.md docs/c.md");
     ask(asks, "danger", "wrangler deploy");
     await api.pollWorkers(deps);
     const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you" && item.answer === null);
     const first = cards.find((card) => card.questionKey === "permit:w1:a2");
-    expect(first?.options.map((option) => option.id)).toEqual(["allow", "standing", "deny"]);
-    expect(first?.options[1].consequence).toContain("foo-tool list <files or words in its copy>");
+    expect(first?.options.map((option) => option.id)).toEqual(["allow", "standing", "always", "deny"]);
+    expect(first?.options[1].consequence).toContain("tail -n <files or words in its copy>");
     expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny"]);
 
     api.answerCard(first!.id, { optionId: "standing" });
@@ -429,8 +429,8 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "danger")?.answer).toBeNull();
     // Later requests of that shape get no card at all, with auto mode off too.
     api.updateSettings("ppn", { autoMode: false });
-    ask(asks, "later", "foo-tool list src/x.ts");
-    ask(asks, "outside", "foo-tool list /etc/passwd");
+    ask(asks, "later", "tail -n src/x.ts");
+    ask(asks, "outside", "tail -n /etc/passwd");
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "later")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
     expect(readAsks(asks).find((item) => item.id === "outside")?.answer).toBeNull();
