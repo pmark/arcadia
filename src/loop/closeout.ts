@@ -10,6 +10,7 @@
  * reports with no model call, and each set-aside idea becomes an exploring
  * proposal, so nothing a worker noticed is lost.
  */
+import { deploymentSiteUrl } from "./places.js";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { listProjectSkills } from "./skills.js";
@@ -59,7 +60,9 @@ export function parseWorkReport(value: unknown): WorkReport | undefined {
       .map((item) => ({ name: String(item.name), action: item.action as SkillChange["action"], summary: clip(typeof item.summary === "string" ? item.summary.trim() : "", 200) }))
       .slice(0, MAX_ITEMS)
     : [];
+  const liveUrl = deploymentSiteUrl(record.liveUrl);
   const report: WorkReport = {
+    ...(liveUrl ? { liveUrl } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(checks.length > 0 ? { checks } : {}),
     ...optional("concerns", lines(record.concerns)),

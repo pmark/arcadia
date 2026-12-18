@@ -179,6 +179,8 @@ export interface CriterionCheck {
  */
 export interface WorkReport {
   checks?: CriterionCheck[];
+  /** Canonical production site the worker checked after deploying this attempt. */
+  liveUrl?: string;
   /** Doubts about finished work: "done, but…" (PAUL's DONE_WITH_CONCERNS). */
   concerns?: string[];
   /** What it did differently from the step as written, and why. */
@@ -384,7 +386,7 @@ export interface PlaceLink {
   /** Its stable environment, when known. */
   env?: PlaceEnv;
   /**
-   * Set only on a link Detect services wrote. An operator's edit replaces the
+   * Set on links saved from service detection or deployment. An operator's edit replaces the
    * link without it, so a later detection leaves that edit alone.
    */
   detected?: PlaceDetected;
@@ -620,6 +622,7 @@ export interface DeploymentApproval {
     live: "yes" | "no" | "unknown";
     verification: "passed" | "failed" | "unknown";
     source?: "host" | "worker";
+    liveUrl?: string;
     detail?: string;
   };
 }

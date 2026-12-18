@@ -14,7 +14,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
-import { releaseDetails, releaseOptions } from "./deploymentApproval.js";
+import { releaseDetails, releaseOptions, rememberLivePlace } from "./deploymentApproval.js";
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
@@ -767,7 +767,10 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const target = fresh.tasks.find((item) => item.id === taskId);
     if (!target) return;
     const attempt = target.attempts.at(-1);
-    if (attempt) closeAttempt(attempt, outcome, at);
+    if (attempt) {
+      closeAttempt(attempt, outcome, at);
+      rememberLivePlace(store, fresh, target, attempt);
+    }
     // A task withdrawn from its plan document is never re-queued automatically.
     target.status = target.withdrawn && nextStatus === "ready" ? "skipped" : nextStatus;
     target.openCardId = target.status === "skipped" ? null : cardId;

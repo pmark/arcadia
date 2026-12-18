@@ -4,6 +4,7 @@
  * tools. They live in the project's settings (`settings.links`), are written
  * only through LoopApi.updateSettings, and reach every worker's brief.
  */
+import { isIP } from "node:net";
 import type { DevLaunch, PlaceEnv, PlaceKind, PlaceLink } from "./types.js";
 import { LINKS_MAX, PLACE_ENVS, PLACE_KINDS, PLACE_NAME_MAX, PLACE_URL_MAX } from "./types.js";
 
@@ -97,6 +98,19 @@ export function placeUrl(value: unknown): string {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("A link must be an https:// or http:// address.");
   if (url.username || url.password) throw new Error("A link can't carry a user name or password.");
   return url.href;
+}
+
+/** A reported production address safe to retain and open from Project settings. */
+export function deploymentSiteUrl(value: unknown): string | undefined {
+  try {
+    const url = new URL(placeUrl(value));
+    const host = url.hostname.replace(/^\[|\]$|\.$/g, "");
+    if (url.protocol === "https:" && host.includes(".") && !isIP(host) && !isLoopbackHost(host)
+      && !host.endsWith(".local") && !url.search && !url.hash) return url.href;
+  } catch {
+    // Missing and malformed report addresses do not affect release settlement.
+  }
+  return undefined;
 }
 
 const KIND_WORD: Record<PlaceKind, string> = { live: "Live", preview: "Preview", dev: "Dev server", tool: "Tool" };

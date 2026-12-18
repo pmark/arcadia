@@ -1,8 +1,9 @@
 import { readBoard, type BoardDeploy } from "./board.js";
 import { DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
+import { checkPlaceLinks, deploymentSiteUrl, placeUrl } from "./places.js";
 import type { LoopStore } from "./store.js";
-import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "./types.js";
-import type { CardOption, DecisionCard, DeploymentApproval, LoopProject, LoopTask, TaskAttempt } from "./types.js";
+import { LINKS_MAX, RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "./types.js";
+import type { CardOption, DecisionCard, DeploymentApproval, LoopProject, LoopTask, PlaceLink, TaskAttempt, WorkReport } from "./types.js";
 
 export function releaseOptions(approve: CardOption): CardOption[] {
   return [
@@ -51,6 +52,55 @@ export function hostReleaseVerified(verification: NonNullable<TaskAttempt["hostD
   return verification.required.length > 0 && verification.required.every((target) => verification.passed.includes(target));
 }
 
+function livePlace(links: readonly PlaceLink[] = []): PlaceLink | undefined {
+  const destinations = links.filter((link) => link.kind === "live" && (!link.env || link.env === "production"));
+  return destinations.find((link) => !link.detected) ?? destinations[0];
+}
+
+function releaseCheck(report: WorkReport | undefined, criterion: string) {
+  const matches = report?.checks?.filter((check) => check.criterion === criterion && check.evidence.trim());
+  return matches?.length === 1 ? matches[0] : undefined;
+}
+
+/** Save the first confirmed production link from this exact approved attempt. */
+export function rememberLivePlace(store: LoopStore, project: LoopProject, task: LoopTask, attempt: TaskAttempt): void {
+  const links = project.settings.links ?? [];
+  if (livePlace(links) || attempt.outcome !== "done" || !attempt.endedAt) return;
+  const url = deploymentSiteUrl(attempt.report?.liveUrl);
+  if (!url || releaseCheck(attempt.report, RELEASE_LIVE_CHECK)?.met !== "yes") return;
+  const verification = releaseCheck(attempt.report, RELEASE_VERIFY_CHECK);
+  if (verification?.met !== "yes") return;
+  const probed = verification.evidence.match(/https:\/\/[^\s<>"'`]+/g) ?? [];
+  if (!probed.some((address) => deploymentSiteUrl(address) === url || deploymentSiteUrl(address.replace(/[),.;]+$/, "")) === url)) return;
+  const approved = store.readCards().cards.some((card) =>
+    card.project === project.slug && card.taskId === task.id
+    && card.deployment?.attemptId === attempt.id && card.deployment.delivered === true
+    && card.answer?.by === "operator" && card.answer.optionId === "allow"
+  );
+  if (!approved) return;
+  const existing = links.findIndex((link) => link.url === url);
+  if (existing < 0 && links.length >= LINKS_MAX) return;
+  const link: PlaceLink = {
+    kind: "live", name: links[existing]?.name ?? "Live site", url, env: "production",
+    ...(links[existing]?.service ? { service: links[existing].service } : {}),
+    detected: { at: attempt.endedAt, verified: true, evidence: verification.evidence }
+  };
+  const updated = [...links];
+  if (existing < 0) updated.push(link);
+  else updated[existing] = link;
+  try {
+    project.settings.links = checkPlaceLinks(updated);
+  } catch {
+    // A legacy settings list that cannot be saved must not interrupt settlement.
+  }
+}
+
+function savedLiveUrl(project: LoopProject | null): string | undefined {
+  const saved = livePlace(project?.settings.links)?.url;
+  if (!saved) return undefined;
+  try { return placeUrl(saved); } catch { return undefined; }
+}
+
 function resultFor(card: DecisionCard, attempt: TaskAttempt | undefined, delivered: boolean): NonNullable<DeploymentApproval["result"]> {
   const empty = { live: "unknown", verification: "unknown" } as const;
   if (!card.answer) return { state: "waiting", ...empty };
@@ -73,17 +123,16 @@ function resultFor(card: DecisionCard, attempt: TaskAttempt | undefined, deliver
       verification: verified ? "passed" : "unknown"
     };
   }
-  const checks = delivered ? attempt.report?.checks : undefined;
-  const live = checks?.filter((check) => check.criterion === RELEASE_LIVE_CHECK && check.evidence.trim());
-  const verified = checks?.filter((check) => check.criterion === RELEASE_VERIFY_CHECK && check.evidence.trim());
-  const liveState = live?.length === 1 ? live[0].met : undefined;
-  const verification = verified?.length === 1 ? verified[0].met : undefined;
+  const live = releaseCheck(delivered ? attempt.report : undefined, RELEASE_LIVE_CHECK);
+  const verified = releaseCheck(delivered ? attempt.report : undefined, RELEASE_VERIFY_CHECK);
+  const liveState = live?.met;
+  const verification = verified?.met;
   return {
     state: "finished",
     live: liveState === "yes" ? "yes" : liveState === "no" ? "no" : "unknown",
     verification: verification === "no" ? "failed" : liveState === "yes" && verification === "yes" ? "passed" : "unknown",
     source: "worker",
-    detail: [card.answer.note, attempt.summary, ...(live ?? []).map((check) => check.evidence), ...(verified ?? []).map((check) => check.evidence)].filter(Boolean).join("\n")
+    detail: [card.answer.note, attempt.summary, live?.evidence, verified?.evidence].filter(Boolean).join("\n")
   };
 }
 
@@ -95,9 +144,11 @@ export function deploymentCard(card: DecisionCard, project: LoopProject | null):
   if (!deployment) return card;
   const attempt = attempts?.find((row) => row.id === deployment.attemptId);
   const allow = card.options.find((option) => option.id === "allow");
+  const result = resultFor(card, attempt, deployment.delivered === true);
+  const liveUrl = result.live === "yes" ? savedLiveUrl(project) : undefined;
   return {
     ...card,
     options: allow && !card.deployment ? releaseOptions(allow) : card.options,
-    deployment: { ...deployment, result: resultFor(card, attempt, deployment.delivered === true) }
+    deployment: { ...deployment, result: { ...result, ...(liveUrl ? { liveUrl } : {}) } }
   };
 }

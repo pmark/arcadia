@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { pathToFileURL } from "node:url";
 import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
-import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY } from "../src/loop/workers.js";
+import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY, parseWorkerOutcome } from "../src/loop/workers.js";
 import { RELEASE_LIVE_CHECK, RELEASE_VERIFY_CHECK } from "../src/loop/types.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -271,10 +271,23 @@ describe("the loop and a worker's questions", () => {
     expect(card.questionKey.startsWith("permit:")).toBe(true);
   });
 
-  it.each(["allow", "deny", "defer"])("resolves a Number Trek release request by %s with exact worker evidence", async (optionId) => {
+  const reportedUrl = "https://number-trek.example/";
+  const configuredUrl = "https://number-trek.example/game";
+  it.each([
+    { name: "verified URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, expected: reportedUrl },
+    { name: "configured URL", optionId: "allow", verification: "yes", url: reportedUrl, probed: reportedUrl, configured: configuredUrl, expected: configuredUrl },
+    { name: "failed check", optionId: "allow", verification: "no", url: reportedUrl, probed: reportedUrl },
+    { name: "different URL checked", optionId: "allow", verification: "yes", url: reportedUrl, probed: "https://another.example/" },
+    { name: "unsafe URL", optionId: "allow", verification: "yes", url: "https://localhost/", probed: "https://localhost/" },
+    { name: "rejected", optionId: "deny", verification: "yes", url: reportedUrl, probed: reportedUrl },
+    { name: "deferred", optionId: "defer", verification: "yes", url: reportedUrl, probed: reportedUrl }
+  ])("resolves a Number Trek release request with $name", async ({ optionId, verification, url, probed, configured, expected }) => {
     const api = new LoopApi(tempDir());
     const asks = tempDir();
     api.registerProject({ slug: "number-trek", title: "Number Trek", repoPath: tempDir() });
+    const preview = { kind: "preview" as const, name: "QA preview", url: "https://preview.example/" };
+    const links = configured ? [preview, { kind: "live" as const, name: "Operator’s live site", url: configured }] : [preview];
+    api.updateSettings("number-trek", { links });
     const { task } = api.addQuickTask("number-trek", "Ship the Number Trek map cues");
     const launcher = new AskingLauncher(asks);
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
@@ -283,6 +296,7 @@ describe("the loop and a worker's questions", () => {
     await api.pollWorkers(deps);
     const cardId = api.listCards().find((card) => card.deployment)!.id;
     const release = () => api.listCards().find((card) => card.id === cardId)?.deployment?.result;
+    expect(release()?.liveUrl).toBeUndefined();
     api.answerCard(cardId, { optionId });
     await api.pollWorkers(deps);
     expect(readAsks(asks)[0].answer?.behavior).toBe(optionId === "allow" ? "allow" : "deny");
@@ -292,17 +306,22 @@ describe("the loop and a worker's questions", () => {
       expect(readAsks(asks).find((row) => row.id === "another")?.answer?.behavior).toBe("deny");
       expect(api.listCards().filter((card) => card.deployment)).toHaveLength(1);
     }
-    launcher.result = {
+    launcher.result = parseWorkerOutcome(JSON.stringify({
       kind: "done", summary: "Release finished",
-      report: { checks: [
+      report: { liveUrl: url, checks: [
         { criterion: RELEASE_LIVE_CHECK, met: "yes", evidence: "Provider reports production version v12." },
-        { criterion: RELEASE_VERIFY_CHECK, met: "no", evidence: "Smoke check returned HTTP 503." }
+        { criterion: RELEASE_VERIFY_CHECK, met: verification, evidence: `Smoke check for ${probed} returned ${verification === "yes" ? "HTTP 200" : "HTTP 503"}.` }
       ] }
-    };
+    }));
     await api.pollWorkers(deps);
-    const expected = optionId === "allow" ? { state: "finished", live: "yes", verification: "failed", source: "worker" }
-      : optionId === "deny" ? { state: "rejected", live: "no" } : { state: "deferred", live: "no" };
-    expect(release()).toMatchObject(expected);
+    expect(release()).toMatchObject(optionId === "allow"
+      ? { state: "finished", live: "yes", verification: verification === "yes" ? "passed" : "failed", source: "worker" }
+      : optionId === "deny" ? { state: "rejected", live: "no" } : { state: "deferred", live: "no" });
+    expect(release()?.liveUrl).toBe(expected);
+    const finalLinks = api.getProject("number-trek").settings.links!;
+    expect(finalLinks[0]).toEqual(preview);
+    expect(finalLinks.filter((link) => link.kind === "live").map((link) => link.url)).toEqual(expected ? [expected] : []);
+    if (configured) expect(finalLinks).toEqual(links);
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {

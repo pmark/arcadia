@@ -347,54 +347,52 @@ export function VoiceMenu() {
   const busy = phase !== "off";
   return (
     <section className="voice-menu" aria-labelledby="voice-menu-title">
-      <h1 id="voice-menu-title" className="t-heading">
-        Voice menu <span className="t-small voice-menu-lab">Lab experiment</span>
-      </h1>
-      <button type="button" className="voice-menu-listen" data-phase={phase} onClick={() => void start()}>
-        {phase === "off" ? "Listen" : phase === "listening" ? "Listening… (press to stop)" : phase === "speaking" ? "Speaking… (press to stop)" : "Stop"}
-      </button>
-      <p className="t-small voice-menu-how">
-        {ears === "none"
-          ? "This device can't listen yet, so tap a number."
-          : "Press Listen once. Arcadia reads what needs you, then listens: say a number, back, more, repeat or stop. Every change is read back and waits for your yes."}
-      </p>
-      <p className="voice-menu-caption" aria-live={busy ? "off" : "polite"}>
-        {caption}
-      </p>
+      <header className="panel voice-menu-header">
+        <h1 id="voice-menu-title" className="t-title">Voice menu</h1>
+        <button type="button" className="btn voice-menu-listen" data-phase={phase} onClick={() => void start()}>
+          {phase === "off" ? "Listen" : phase === "listening" ? "Stop listening" : "Stop"}
+        </button>
+        {(caption || ears === "none") && (
+          <p className="t-small voice-menu-caption" aria-live={busy ? "off" : "polite"}>
+            {caption || "Voice input is unavailable. You can tap any choice."}
+          </p>
+        )}
+      </header>
       <Stale read={cards} />
       {pendingDeployments.length + recentDeployments.length > 0 && (
-        <section className="stack" aria-labelledby="menu-deployments">
-          <h2 className="t-label" id="menu-deployments">Deployments</h2>
+        <section className="stack" aria-label="Deployments">
           {[...pendingDeployments, ...recentDeployments].map((card) => (
             <DeploymentMenuCard key={card.id} card={card} projectTitle={title(card.project)} disabled={busy || cards.state !== "ready"} />
           ))}
         </section>
       )}
-      <h2 className="t-label">{menu.title}</h2>
-      <p>{menu.intro}</p>
-      <ol className="voice-menu-items" aria-live="off">
-        {shown.map((item, i) => (
-          <li key={`${menu.title}-${first + i}`}>
-            <button type="button" className="voice-menu-item" onClick={() => void tap(item)} disabled={busy}>
-              <span className="voice-menu-n" aria-hidden="true">
-                {i + 1}
-              </span>
-              <span>{item.words}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
-      {menu.items.length > first + shown.length && (
-        <button type="button" className="voice-menu-more" onClick={() => setMenu({ ...menu, page: menu.page + 1 })} disabled={busy}>
-          More ({menu.items.length - first - shown.length})
-        </button>
-      )}
-      {menuPrompt(menu) && <p className="t-small voice-menu-how">{menuPrompt(menu)}</p>}
-      {menu.level !== "top" && !busy && !menu.items.some((i) => i.action.kind === "back") && (
-        <button type="button" className="voice-menu-more" onClick={() => setMenu(topMenu(waiting(live.current.cards, live.current.steps)))}>
-          Back
-        </button>
-      )}
+      <section className="panel voice-menu-queue stack">
+        <h2 className="t-heading">{menu.title}</h2>
+        <p>{menu.intro}</p>
+        <ol className="voice-menu-items" aria-live="off">
+          {shown.map((item, i) => (
+            <li key={`${menu.title}-${first + i}`}>
+              <button type="button" className="voice-menu-item" onClick={() => void tap(item)} disabled={busy}>
+                <span className="voice-menu-n" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span>{item.words}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        {menu.items.length > first + shown.length && (
+          <button type="button" className="voice-menu-more" onClick={() => setMenu({ ...menu, page: menu.page + 1 })} disabled={busy}>
+            More ({menu.items.length - first - shown.length})
+          </button>
+        )}
+        {menuPrompt(menu) && <p className="t-small voice-menu-how">{menuPrompt(menu)}</p>}
+        {menu.level !== "top" && !busy && !menu.items.some((i) => i.action.kind === "back") && (
+          <button type="button" className="voice-menu-more" onClick={() => setMenu(topMenu(waiting(live.current.cards, live.current.steps)))}>
+            Back
+          </button>
+        )}
+      </section>
     </section>
   );
 }

@@ -570,6 +570,7 @@ export interface DeploymentApproval {
     live: "yes" | "no" | "unknown";
     verification: "passed" | "failed" | "unknown";
     source?: "host" | "worker";
+    liveUrl?: string;
     detail?: string;
   };
 }

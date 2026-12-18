@@ -65,8 +65,10 @@ it.each([["Approve", "allow"], ["Reject", "deny"], ["Defer", "defer"]])(
       await act(async () => target!.click());
     };
     expect(panel.textContent).toContain("Map cues and glove hint");
-    expect(panel.textContent).toContain("Passed · Release dry run");
-    expect(panel.textContent).toContain("Pending · Hosted review");
+    const checkRows = [...panel.querySelectorAll(".deployment-check")];
+    expect(checkRows.map((row) => row.querySelector(".deployment-check-name")?.textContent)).toEqual(["Release dry run", "Hosted review"]);
+    expect(checkRows.map((row) => row.querySelector("[role=img]")?.getAttribute("aria-label"))).toEqual(["Passed", "Pending"]);
+    expect(panel.querySelector(".deployment-live-link")).toBeNull();
     await click(label);
     if (optionId === "allow") {
       expect(answerCard).not.toHaveBeenCalled();
@@ -76,11 +78,12 @@ it.each([["Approve", "allow"], ["Reject", "deny"], ["Defer", "defer"]])(
     expect(answerCard).toHaveBeenCalledExactlyOnceWith("release", { optionId });
     expect(panel.textContent).toContain(optionId === "allow" ? "Approval recorded" : optionId === "deny" ? "Rejected" : "Deferred");
     if (optionId === "allow") {
-      card = { ...card, deployment: { ...card.deployment!, result: { state: "finished", live: "yes", verification: "passed", source: "host", detail: "Production is running 0123." } } };
+      card = { ...card, deployment: { ...card.deployment!, result: { state: "finished", live: "yes", verification: "passed", source: "host", liveUrl: "https://number-trek.example/game", detail: "Production is running 0123." } } };
       await click("Refresh fixture", document);
       expect(document.getElementById("deployment-release")).toBe(panel);
       expect(panel.textContent).toContain("LiveYesVerificationPassed");
       expect(panel.textContent).toContain("Production is running 0123.");
+      expect(panel.querySelector(".deployment-live-link")?.getAttribute("href")).toBe("https://number-trek.example/game");
     }
   }
 );
