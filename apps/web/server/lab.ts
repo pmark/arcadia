@@ -234,7 +234,6 @@ function inside(root: string, full: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith(sep));
 }
 
-/** A page's visible words, for Iris: no scripts, styles or tags, cut short. */
 /**
  * Reads one experiment's file only if, with every symlink resolved, the experiment's folder is
  * inside the Lab's checkout and the file is inside the experiment's folder: a committed symlink
@@ -250,6 +249,7 @@ export function readInside(lab: string, experiment: string, file: string): strin
   return readFileSync(real, "utf8");
 }
 
+/** A page's visible words, for Iris: no scripts, styles or tags, cut short. */
 export function pageText(html: string, max = 1500): string {
   return html
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")

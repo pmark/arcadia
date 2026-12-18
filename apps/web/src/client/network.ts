@@ -67,10 +67,15 @@ export function hostReachable(): boolean {
 /** Re-renders when the host stops or starts answering, or the device goes on or off line. */
 export function useHostReachable(): boolean {
   useEffect(() => {
-    window.addEventListener("online", emit);
+    // Back online: try again rather than keep a stale "no connection" until some request happens.
+    const online = () => {
+      reachable = true;
+      emit();
+    };
+    window.addEventListener("online", online);
     window.addEventListener("offline", emit);
     return () => {
-      window.removeEventListener("online", emit);
+      window.removeEventListener("online", online);
       window.removeEventListener("offline", emit);
     };
   }, []);

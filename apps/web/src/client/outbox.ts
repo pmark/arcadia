@@ -180,13 +180,20 @@ export function OutboxRunner() {
   const reachable = useHostReachable();
   const items = useOutbox();
   const running = useRef(false);
+  const again = useRef(false);
+  const latest = useRef<(() => Promise<void>) | null>(null);
   const waiting = items.filter((q) => !q.refused).length;
 
   useEffect(() => {
     if (!waiting || !overHttp) return;
     let stopped = false;
     const drain = async () => {
-      if (running.current || stopped || !claimOutbox()) return;
+      // One already running: it picks up whatever is still queued when it ends.
+      if (running.current) {
+        again.current = true;
+        return;
+      }
+      if (stopped || !claimOutbox()) return;
       running.current = true;
       // Keep the claim fresh through a slow send, so no other tab takes over mid-send.
       const beat = setInterval(() => claimOutbox(), BEAT_MS);
@@ -211,9 +218,14 @@ export function OutboxRunner() {
       } finally {
         clearInterval(beat);
         running.current = false;
+        if (again.current) {
+          again.current = false;
+          setTimeout(() => void latest.current?.(), 0);
+        }
         releaseOutbox();
       }
     };
+    latest.current = drain;
     if (reachable) void drain();
     const timer = setInterval(() => void drain(), RETRY_MS);
     const online = () => void drain();
