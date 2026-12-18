@@ -225,3 +225,43 @@ describe("the page's message box tells Rowan what to change (task: Let you work 
     ]);
   });
 });
+
+describe("the idea board on an experiment's page", () => {
+  const board = () => main().querySelector("[aria-labelledby='ideas-head']")!;
+  async function typeIdea(words: string) {
+    const area = board().querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, words);
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press([...board().querySelectorAll("button")].find((b) => b.textContent === "Add to the board")!);
+  }
+
+  it("keeps ideas without starting work, folds a long board, and builds only what is pressed", async () => {
+    await open("#/lab/tide-clock");
+    expect(board().querySelector("h2")?.textContent).toBe("Ideas");
+    expect(board().textContent).toContain("Nothing gets built until you press Build it.");
+    const iris = board().querySelector("select")!;
+    expect(iris.closest("label")?.textContent).toContain("Iris");
+    expect([...iris.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Off", "Advice", "Polish", "Yes, and…"]);
+
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) await typeIdea(`idea ${n}\nwith a second line`);
+    const waiting = board().querySelector("[aria-labelledby='ideas-waiting']")!;
+    expect(waiting.querySelector("h3")?.textContent).toBe("On the board (7)");
+    // Newest five, one line each once there are many; the rest behind a count.
+    expect([...waiting.querySelectorAll(".idea-words")].map((p) => p.textContent)).toEqual(["idea 7", "idea 6", "idea 5", "idea 4", "idea 3"]);
+    expect(button(/^Show 2 more$/)).toBeTruthy();
+    expect(main().querySelector("[aria-labelledby='x-tasks-head']")).toBeNull();
+
+    await press(button(/^Make sense of these now$/)!);
+    const ready = board().querySelector("[aria-labelledby='ideas-requests']")!;
+    expect(ready.querySelector("h3")?.textContent).toBe("Ready to build (1)");
+    expect(ready.textContent).toContain("From your ideas");
+    expect(board().querySelector("[aria-labelledby='ideas-waiting']")).toBeNull();
+    expect(board().querySelector("details.idea-done summary")?.textContent).toBe("7 ideas used");
+
+    await press(button(/^Build it$/)!);
+    expect(board().textContent).toContain("Rowan's crew started on it");
+    expect(board().querySelector("details.idea-done summary")?.textContent).toBe("1 being built · 7 ideas used");
+  });
+});

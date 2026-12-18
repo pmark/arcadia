@@ -7,7 +7,7 @@ question: How should the Lab take loose ideas, text and pictures, without treati
 
 # Lab idea board: spitball freely, Iris turns it into change requests
 
-Status: proposal, captured from the operator on 2026-12-17. It authorizes nothing and is not planned yet. The current focus is the Operator app beta (Friday 2026-12-18). It builds on [the Lab](../../templates/lab/README.md) (PRs #3520, #3528, #3574) and on Iris, the design-help handle ([arcadia-design](../../.agents/skills/arcadia-design/SKILL.md)).
+Status: captured from the operator on 2026-12-17; first version built 2026-12-18 (see Next actions). It builds on [the Lab](../../templates/lab/README.md) (PRs #3520, #3528, #3574) and on Iris, the design-help handle ([arcadia-design](../../.agents/skills/arcadia-design/SKILL.md)).
 
 ## The operator's words
 
@@ -73,7 +73,7 @@ A per-operator setting (and per experiment, if wanted):
 
 1. The operator asked on 2026-12-18 to build this now (no beta gate).
 2. Pictures on the Lab input: built.
-3. Then Iris designs the idea board, the batching and the involvement setting, with mockups, before anyone builds (a design pass, like Zen Mode's).
-4. Then build in slices: board and "ideas are not requests"; Iris batches at level Polish; the other levels and the temperature range.
+3. **Built 2026-12-18** (the operator asked to build now, without a separate design pass): `apps/web/server/labIdeas.ts`, `src/contract/labIdeas.ts`, `src/views/IdeaBoard.tsx` on each experiment's page. Ideas and their pictures live on the host (`<state>/lab-ideas/`), never in git and never as tasks. After a quiet spell (3 minutes by default) or "Make sense of these now", Iris is one model turn with no tools (`createAgentSdkIris`, `ARCADIA_LAB_IRIS_MODEL`) that reads the rings above and answers JSON; the host keeps only what fits the level (advice only at Advice; requests from the operator's ideas at Polish; plus her own suggestions inside the chosen 0 to 10 range at Yes, and…). Build it sends a request through the Lab's usual ask with its ideas' pictures; Drop puts its ideas back on the board. Iris needs `ARCADIA_COORDINATOR_CHAT=agent-sdk`; without it the board still keeps ideas.
+4. Next: a kept per-experiment summary (abstract, direction, north star) that Iris updates, a whole-Lab gestalt, per-experiment involvement, and an Iris design review of the board's look.
 
 Revival trigger: the beta ships, or the operator starts a Lab experiment and wants the board.

@@ -25,6 +25,7 @@ import { TLDR_BRIEF } from "./tldr.ts";
 import { tmpdir } from "node:os";
 import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.ts";
 import { parseThreadGuess, threadClassifierPrompt, type ThreadClassifier } from "./threadRoute.ts";
+import { irisPrompt, parseIris, type IrisRefiner } from "./labIdeas.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 /** The MCP server name the verbs live under; Claude Code names them mcp__arcadia__<verb>. */
@@ -405,4 +406,54 @@ export function withContext(context: string[], text: string, resumed: boolean): 
   if (context.length === 0) return text;
   const heading = resumed ? "Since your last reply, this was added to the conversation:" : "Earlier in this conversation:";
   return `${heading}\n${context.join("\n")}\n\nThe operator now says:\n${text}`;
+}
+
+/**
+ * Iris on the Lab's idea board (labIdeas.ts): one model turn with no tools at
+ * all, in an empty folder, that sees the board's pictures and answers JSON.
+ * She can only answer, never act. Throws when there is no usable answer.
+ */
+export function createAgentSdkIris(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): IrisRefiner {
+  return async (input) => {
+    const query = opts.query ?? ((await import(/* @vite-ignore */ SDK)) as { query: QueryFn }).query;
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), opts.timeoutMs ?? 120_000);
+    const ended = deferred();
+    const pictures = input.ideas.flatMap((i) => i.pictures).slice(0, 8);
+    const prompt = irisPrompt(input);
+    const sent = pictures.length ? pictureInput(prompt, pictures.map((p) => ({ type: p.type, data: p.bytes.toString("base64") })), ended.promise) : prompt;
+    let reply = "";
+    let failed = "";
+    try {
+      for await (const msg of query({
+        prompt: sent,
+        options: {
+          cwd: tmpdir(),
+          abortController,
+          tools: [],
+          disallowedTools: [...READ_ONLY_TOOLS, ...NEVER],
+          canUseTool: async () => ({ behavior: "deny", message: "No tools here." }),
+          settingSources: [],
+          mcpServers: {},
+          strictMcpConfig: true,
+          maxTurns: 1,
+          systemPrompt: "You are Iris, a design partner. You make sense of an operator's loose ideas for a prototype. Reply with one JSON object only.",
+          ...(opts.model ? { model: opts.model } : {})
+        }
+      })) {
+        if (msg.type === "result") {
+          ended.resolve();
+          if (msg.subtype === "success" && !msg.is_error && msg.result) reply = msg.result;
+          else failed = "the model turn didn't finish.";
+        }
+      }
+    } catch (error) {
+      throw new Error(abortController.signal.aborted ? "she took too long." : error instanceof Error ? error.message : String(error), { cause: error });
+    } finally {
+      ended.resolve();
+      clearTimeout(timer);
+    }
+    if (!reply) throw new Error(failed || "she gave no answer.");
+    return parseIris(reply);
+  };
 }
