@@ -27,6 +27,7 @@ import { GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 import type { OutputLedger } from "./library.ts";
+import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
 import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
@@ -118,6 +119,8 @@ export interface CoordinatorChatOptions {
   router?: ThreadRouter;
   /** The Library ledger in the workspace asset store (library.ts): a reply's outputs are recorded there too. Absent: they are only on the message. */
   outputs?: OutputLedger;
+  /** Plan approval cards on Focus (governedActivation.ts), so Rowan and the TLDR know them. Absent or failing: left out. */
+  approvals?: () => ApprovalsRead;
 }
 
 export interface CoordinatorReport {
@@ -236,6 +239,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   /** Messages this chat writes carry the coord- prefix, so a resumed turn can leave out the coordinator's own replies. */
   const id = () => `coord-${now().getTime().toString(36)}-${(seq += 1).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+  /** Plan approval lines for one Project; a failed read leaves them out rather than failing the turn. */
+  const readApprovals = (project: { slug: string; title: string }) => {
+    let read: ApprovalsRead | null;
+    try { read = opts.approvals?.() ?? null; } catch { read = null; }
+    return approvalLines(read, project, !!opts.selfSlug && project.slug === opts.selfSlug);
+  };
+
   /** What the coordinator hasn't seen yet, and the Project's memory, for one turn. */
   const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>) => {
     const limit = opts.historyLimit ?? 30;
@@ -269,6 +279,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       }
     }
     const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences, learned });
+    // Plan approval cards on Focus: Rowan can say why one is there and whether it can be pressed.
+    const approvals = readApprovals(project);
+    for (const line of [...approvals.needs, ...approvals.stuck]) context.push(line);
     return { thread, cards, resume, context, memory };
   };
 
@@ -405,7 +418,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (skin) {
           const board = await opts.source.board().catch(() => null);
           const since = skin === "recap" ? recapSince(thread, now()) : tldrSince(thread, now());
-          snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now() });
+          snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now(), approvals: readApprovals(project) });
         }
         // Kept in the workspace only now, just before the message that cites them is written.
         const pictures = keys.map((held) => {

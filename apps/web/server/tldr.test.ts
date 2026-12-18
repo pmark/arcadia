@@ -135,6 +135,12 @@ describe("the snapshot", () => {
     expect(bare[0]).toContain("couldn't be read");
     expect(bare.filter((l) => l === "- none")).toHaveLength(3);
   });
+
+  it("lists Plan approval cards from Focus under waiting and stuck", () => {
+    const lines = tldrSnapshot({ project: { ...project, tasks: [], plans: [] }, cards: [], board: null, since: new Date("2026-03-05T16:00:00Z"), now: NOW, approvals: { needs: ["Plan approval waiting on the operator: \"X\"."], stuck: ["Plan approval \"Y\" didn't go through."] } });
+    expect(lines).toContain("- Plan approval waiting on the operator: \"X\".");
+    expect(lines).toContain("- Plan approval \"Y\" didn't go through.");
+  });
 });
 
 describe("cards about finished work", () => {
