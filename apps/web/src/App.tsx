@@ -34,6 +34,7 @@ import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
+import { OutboxRunner } from "./client/outbox.ts";
 import { ZEN } from "./client/labs.ts";
 import { setZenFull, useZenFull } from "./client/zen.ts";
 import { Zen } from "./views/Zen.tsx";
@@ -60,6 +61,7 @@ export function App({ labs = false }: { labs?: boolean }) {
         {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
         <VoiceProvider enabled={labs || pairing}>
           <TalkProvider>
+            <OutboxRunner />
             <Shell labs={labs} paired={pairing} />
           </TalkProvider>
         </VoiceProvider>

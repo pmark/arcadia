@@ -1,0 +1,190 @@
+/**
+ * The outbox (docs/proposals/offline-capture.md, slice 2): a message sent
+ * while the host can't be reached waits on this device and goes, in order,
+ * once the host answers again. Nothing is lost and nothing is sent twice on
+ * purpose: an item leaves the outbox only after the host has it.
+ *
+ * Only messages to a Project's coordinator wait here. Answers to cards,
+ * approvals, merges and anything else with a gate are never queued: offline
+ * they fail as before and wait for the operator. Pictures are held on the
+ * host, so a message with pictures isn't queued either; its words go back in
+ * the box (keptWords.ts).
+ *
+ * Kept in localStorage, so it survives a reload, a closed tab and a phone
+ * that killed the app. Each open tab may send the queue; a claim with a
+ * heartbeat keeps two tabs from sending the same item at once.
+ */
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import type { About } from "../contract/operator.ts";
+import { hostReachable, useHostReachable } from "./network.ts";
+import { useTalk } from "./talk.tsx";
+
+export interface Queued {
+  id: string;
+  slug: string;
+  words: string;
+  about?: About;
+  /** When it was queued (ms). */
+  at: number;
+  /** Why the host refused it, once it did: it then stays for the operator, and isn't retried. */
+  refused?: string;
+}
+
+const KEY = "arcadia:outbox";
+const CLAIM = "arcadia:outbox-claim";
+const PAGE = Math.random().toString(36).slice(2, 10);
+/** How long a tab's claim on sending holds without a beat. */
+const CLAIM_MS = 15_000;
+/** How often a waiting outbox tries again while the host seems away. */
+export const RETRY_MS = 30_000;
+
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((fn) => fn());
+
+function readAll(): Queued[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? (v as Queued[]).filter((q) => q && typeof q.id === "string" && typeof q.slug === "string" && typeof q.words === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+let snapshot: Queued[] = [];
+let snapshotRaw: string | null = null;
+function current(): Queued[] {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw !== snapshotRaw) {
+    snapshotRaw = raw;
+    snapshot = readAll();
+  }
+  return snapshot;
+}
+
+function writeAll(items: Queued[]): boolean {
+  try {
+    if (items.length) localStorage.setItem(KEY, JSON.stringify(items));
+    else localStorage.removeItem(KEY);
+    emit();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Puts a message in the outbox; false when this device can't keep it (storage refused). */
+export function queueMessage(item: { slug: string; words: string; about?: About }, now = Date.now()): Queued | null {
+  const q: Queued = { id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, slug: item.slug, words: item.words, ...(item.about ? { about: item.about } : {}), at: now };
+  return writeAll([...readAll(), q]) ? q : null;
+}
+
+export function dropQueued(id: string): void {
+  writeAll(readAll().filter((q) => q.id !== id));
+}
+
+function markRefused(id: string, why: string): void {
+  writeAll(readAll().map((q) => (q.id === id ? { ...q, refused: why } : q)));
+}
+
+export function queued(): Queued[] {
+  return current();
+}
+
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === KEY) fn();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(fn);
+    window.removeEventListener("storage", onStorage);
+  };
+};
+
+/** The outbox, live; with a slug, only that Project's messages. */
+export function useOutbox(slug?: string | null): Queued[] {
+  const all = useSyncExternalStore(subscribe, current, () => snapshot);
+  return slug ? all.filter((q) => q.slug === slug) : all;
+}
+
+/** This tab may send the outbox now: no other tab holds a fresh claim. Takes or renews the claim. */
+export function claimOutbox(now = Date.now()): boolean {
+  try {
+    const raw = localStorage.getItem(CLAIM);
+    const held = raw ? (JSON.parse(raw) as { page?: string; at?: number }) : null;
+    if (held && held.page !== PAGE && typeof held.at === "number" && now - held.at < CLAIM_MS) return false;
+    localStorage.setItem(CLAIM, JSON.stringify({ page: PAGE, at: now }));
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function releaseOutbox(): void {
+  try {
+    const raw = localStorage.getItem(CLAIM);
+    if (raw && (JSON.parse(raw) as { page?: string }).page === PAGE) localStorage.removeItem(CLAIM);
+  } catch {
+    // Nothing to release.
+  }
+}
+
+/**
+ * Sends the outbox, oldest first, whenever the host can be reached: at once,
+ * when the device comes back online, when any request gets an answer again,
+ * and every RETRY_MS while something waits. Draws nothing.
+ */
+export function OutboxRunner() {
+  const { send } = useTalk();
+  const reachable = useHostReachable();
+  const items = useOutbox();
+  const running = useRef(false);
+  const waiting = items.filter((q) => !q.refused).length;
+
+  useEffect(() => {
+    if (!waiting) return;
+    let stopped = false;
+    const drain = async () => {
+      if (running.current || stopped || !claimOutbox()) return;
+      running.current = true;
+      try {
+        for (;;) {
+          const next = readAll().find((q) => !q.refused);
+          if (!next || stopped || !claimOutbox()) break;
+          const sent = await send(next.slug, next.words, next.about ? { about: next.about } : {}).catch(() => false as const);
+          if (sent) {
+            dropQueued(next.id);
+            continue;
+          }
+          // Still away: try again later. The host answered and refused: keep it for the operator, don't retry.
+          if (hostReachable()) markRefused(next.id, "The host didn't take it.");
+          break;
+        }
+      } finally {
+        running.current = false;
+        releaseOutbox();
+      }
+    };
+    if (reachable) void drain();
+    const timer = setInterval(() => void drain(), RETRY_MS);
+    const online = () => void drain();
+    window.addEventListener("online", online);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      window.removeEventListener("online", online);
+    };
+  }, [waiting, reachable, send]);
+  return null;
+}
+
+/** Sends a refused message again on the next try. */
+export function retryQueued(id: string): void {
+  writeAll(readAll().map((q) => (q.id === id ? { id: q.id, slug: q.slug, words: q.words, ...(q.about ? { about: q.about } : {}), at: q.at } : q)));
+}

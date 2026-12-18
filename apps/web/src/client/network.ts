@@ -19,13 +19,52 @@ export function trackNetwork(target: { fetch: typeof fetch } = window): void {
   const tracked = ((...args: Parameters<typeof fetch>) => {
     inFlight++;
     emit();
-    return original.apply(target, args).finally(() => {
-      inFlight--;
-      emit();
-    });
+    return original
+      .apply(target, args)
+      .then(
+        (res) => {
+          // Any answer, even a refusal, means the host is there.
+          setReachable(true);
+          return res;
+        },
+        (error: unknown) => {
+          // A request that never reached anything (no network, host down) rejects with a TypeError; an abort doesn't count.
+          if (error instanceof TypeError) setReachable(false);
+          throw error;
+        }
+      )
+      .finally(() => {
+        inFlight--;
+        emit();
+      });
   }) as typeof fetch & { arcadiaTracked?: boolean };
   tracked.arcadiaTracked = true;
   target.fetch = tracked;
+}
+
+/** Whether the host answered the app's last request (offline capture, docs/proposals/offline-capture.md). */
+let reachable = true;
+function setReachable(next: boolean): void {
+  if (reachable === next) return;
+  reachable = next;
+  emit();
+}
+
+export function hostReachable(): boolean {
+  return reachable && (typeof navigator === "undefined" || navigator.onLine !== false);
+}
+
+/** Re-renders when the host stops or starts answering, or the device goes on or off line. */
+export function useHostReachable(): boolean {
+  useEffect(() => {
+    window.addEventListener("online", emit);
+    window.addEventListener("offline", emit);
+    return () => {
+      window.removeEventListener("online", emit);
+      window.removeEventListener("offline", emit);
+    };
+  }, []);
+  return useSyncExternalStore(subscribe, hostReachable, () => true);
 }
 
 export function requestsInFlight(): number {

@@ -2657,6 +2657,29 @@ main[data-labs] {
 .ask-box {
   gap: var(--space-gap-related);
 }
+/* The outbox under a composer (components/Outbox.tsx): what waits on this device to send. */
+.outbox {
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px dashed var(--color-line-subtle);
+}
+.outbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-tight);
+}
+.outbox-item {
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.outbox-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 .ask-about {
   align-self: flex-start;
   align-items: center;
