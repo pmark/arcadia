@@ -130,7 +130,7 @@ APP_BUSY_EXIT=73
 # makes the start exit APP_BUSY_EXIT. Then this waits quietly and tries again,
 # so the service takes over once that app stops, without a log line every try.
 serve() {
-  local child code=0 started stopping=0
+  local child="" code=0 started stopping=0
   update || say "Update step failed; serving the current version."
   trap 'stopping=1; kill -TERM "$child" 2>/dev/null || true' TERM INT
   ARCADIA_APP_WAITING=0
@@ -179,7 +179,7 @@ serve_once() {
     export ARCADIA_APP_BAD_UPDATE="${XDG_STATE_HOME:-$HOME/.local/state}/arcadia/bad-update"
   fi
   if [ "${ARCADIA_APP_WAITING:-0}" = 1 ]; then
-    # Still waiting for the other app to stop: say nothing new each try.
+    # Still waiting for the other app to stop: say nothing new each try. A start that gets in says so itself.
     export ARCADIA_SERVE_QUIET_BUSY=1
   else
     say "Starting: arcadia ${args[*]}"
@@ -224,7 +224,7 @@ install_dev() {
   local installer="$repo/install.sh"
   [ -f "$installer" ] || { echo "No install.sh in $repo." >&2; return 1; }
   if [ -f "$env_file" ]; then
-    say "Keeping the settings already in $env_file."
+    say "Keeping the settings already in $env_file${from:+ (--env-from $from not used; move that file aside to take the settings from process $from)}."
   else
     mkdir -p "$(dirname "$env_file")"
     ( umask 077; dev_env "$from" >"$env_file" )
