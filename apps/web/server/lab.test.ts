@@ -746,6 +746,31 @@ describe("pictures on the Lab's input", () => {
   });
 });
 
+describe("what Iris reads about an experiment", () => {
+  it("gives its title, page words and recent changes, and nothing a committed link points at", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: "octo/lab" });
+    const folder = join(h.root, "lab");
+    await h.lab.newExperiment({ name: "tide-clock", title: "Tide clock", idea: "When the tide turns." });
+    await h.lab.newExperiment({ name: "sky", title: "Sky", idea: "Stars." });
+    const ctx = await h.lab.context("tide-clock");
+    expect(ctx.title).toBe("Tide clock");
+    expect(ctx.page).toContain("Tide clock");
+    expect(ctx.others.map((o) => o.title)).toContain("Sky");
+    // A worker commits links: the page to the Lab's own .env, the other experiment's metadata out of the Lab.
+    writeFileSync(join(folder, ".env"), "SECRET=lab-secret");
+    rmSync(join(folder, "experiments/tide-clock/index.html"));
+    symlinkSync(join(folder, ".env"), join(folder, "experiments/tide-clock/index.html"));
+    writeFileSync(join(h.root, "host.json"), JSON.stringify({ title: "HOST SECRET", about: "x" }));
+    rmSync(join(folder, "experiments/sky/experiment.json"));
+    symlinkSync(join(h.root, "host.json"), join(folder, "experiments/sky/experiment.json"));
+    const after = await h.lab.context("tide-clock");
+    expect(after.page).toBe("");
+    expect(JSON.stringify(after)).not.toMatch(/SECRET/);
+    expect(after.others.find((o) => o.title === "sky")).toBeTruthy();
+  });
+});
+
 describe("readInside", () => {
   it("reads an experiment's own file and refuses a symlink out of it", () => {
     const root = mkdtempSync(join(tmpdir(), "inside-"));
