@@ -1055,7 +1055,7 @@ function classify(raw: string[], where: Where): Piece {
     if (SECRET_SETTING.test(setting)) return { kind: "keys" };
     if (!SAFE_SETTINGS.has(setting)) return { kind: "unknown" };
     // A cache moved anywhere but a scratch folder could write outside the worker's copy.
-    if (setting === "XDG_CACHE_HOME" && !/^\/(private\/)?tmp(\/[\w.-]+)*\/?$/.test(words[0].slice(setting.length + 1))) return { kind: "unknown" };
+    if (setting === "XDG_CACHE_HOME" && !/^\/(private\/)?tmp(\/[\w.-]+)*\/?$/.test(words[0].slice(setting.length + 1)) || /(^|\/)\.\.(\/|$)/.test(words[0])) return { kind: "unknown" };
     words = words.slice(1);
   }
   if (words.length === 0) return { kind: "look" };

@@ -758,6 +758,7 @@ describe("plain-language asks", () => {
       "printenv DISCORD_WEBHOOK_URL",
       "printenv SENTRY_DSN",
       "env XDG_CACHE_HOME=/Users/op/.local/share gh pr view 1 --repo pmark/arcadia",
+      "env XDG_CACHE_HOME=/tmp/../Users/op gh pr view 1 --repo pmark/arcadia",
       "rg x docs/{a,../../../etc}"
     ]) expect(sh(command).tier, command).not.toBe("routine");
     // Codex's GitHub app: reads of the project's own repository, and a pause.
