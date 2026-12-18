@@ -187,7 +187,7 @@ describe("Focus Board shared-host deploys", () => {
 
   it.each(["scripts/services.sh restart && pnpm migrate", "pnpm migrate before scripts/services.sh restart"])("cannot certify partial instructions: %s", async (ship) => {
     const h = setup([ship]);
-    await expect(h.launch()).rejects.toThrow("unsupported instructions");
+    await expect(h.launch()).rejects.toThrow(`Not those for: “Change 1” (${ship})`);
     expect(h.card()).toBeUndefined();
     expect(h.writes).toEqual([]);
   });
@@ -248,6 +248,19 @@ describe("Focus Board shared-host deploys", () => {
     await h.poll();
     expect(h.task().status).toBe("done");
     expect(h.writes).toEqual([`git merge --ff-only ${revision}`, restart]);
+  });
+
+  it("reads an operator app note in a worker's own words as the app's update", async () => {
+    const h = setup([install, "use the operator app's Update button (pull, build, restart under the supervisor) on the host after merge"]);
+    await h.launch();
+    expect(h.card().body).toContain("supervised app restart when idle");
+    expect(h.launcher.start).not.toHaveBeenCalled();
+  });
+
+  it("names the changes a host release can't ship instead of refusing the whole batch blindly", async () => {
+    const h = setup([install, "bash scripts/pilot/promote-beta.sh abc"]);
+    await expect(h.launch()).rejects.toThrow("“Change 2” (bash scripts/pilot/promote-beta.sh abc)");
+    expect(h.writes).toEqual([]);
   });
 
   it("leaves other targets with their normal worker", async () => {

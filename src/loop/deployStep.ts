@@ -33,6 +33,56 @@ export function deployCardLine(ship: string, merged: boolean): string {
     : `This isn't deployed yet. It's in the project's "${DEPLOY_GROUP}" step on the Focus Board: launch it, and the worker runs only after you press Allow on the exact command (${ship}).`;
 }
 
+// The operator app's own words: its build, its server, its Update control.
+const APP_TERMS = /operator (?:web )?app|arcadia-web|(?:\.\/)?apps\/web|loop serve|\bupdate (?:button|press|arrow)|\/api\/v1\/app\/update/gi;
+// Anything else on the host, another machine, or anywhere else: never covered by the app's own update.
+const OTHER_TARGETS = /go-broker|services\.sh|restart-arcadia-services|recover-arcadia|promote-beta|walk-install|install\.sh|arcadia-app|migrat|publish|deploy|wrangler|vercel|cloudflare|pages|docker|fastlane|beta|pilot|litellm|discord|dashboard|intelligence|every|other|each|remote|production|staging|\$\(/i;
+const COMMAND_WORD = /(?<![\w./-])(?:pnpm|npm|npx|yarn|node|bash|sh|zsh|make|curl|git|gh|cargo|launchctl|kill|pkill|sudo|cp|mv|rm|echo|export|source)\s/gi;
+// The self-restart runs `pnpm install --frozen-lockfile` and the arcadia-web build only, never the root `pnpm build` (dist, worker hooks, the bot).
+const APP_COMMAND = /^pnpm (?:install(?: --frozen-lockfile)?|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)(?![\w-])/;
+// Where it runs: this checkout on this host. Read as filler once matched.
+const PLACE = /\bunder (?:the |its )?supervisor\b|\b(?:on|in|from|at) (?:the |its |this )?(?:(?:loop|arcadia|shared|supervised) )*(?:host|(?:connected |operator )?mac|(?:updated |merged )?(?:arcadia )?(?:main )?checkout)\b|\bthe host['’]s\b/gi;
+
+/**
+ * Whether a deploy note asks only for the operator app to run merged main:
+ * rebuild it, restart it, or press its Update. For the loop's own checkout
+ * with ARCADIA_APP_SELF_RESTART=1 and the PR flow's pull on, that already
+ * happens by itself after the merge (pull, install, build, restart when idle,
+ * same environment), so it needs no deploy step. Deliberately narrow: another
+ * target or machine, another command, a variable, a file, or any word outside
+ * the app's terms and deploy filler keeps the step.
+ */
+export function appOnlyShip(ship: string, env: NodeJS.ProcessEnv): boolean {
+  // A note cut at its limit may hide its last step.
+  if (ship.length >= 500 || !new RegExp(APP_TERMS.source, "i").test(ship) || OTHER_TARGETS.test(ship)) return false;
+  for (const match of ship.matchAll(COMMAND_WORD)) {
+    if (!APP_COMMAND.test(ship.slice(match.index))) return false;
+  }
+  for (const assignment of ship.matchAll(/([\w.-]+)=([^\s,;)]*)/g)) {
+    // The app restarts with the same environment: only a flag it already runs with is no change.
+    if (!/^ARCADIA_\w+$/.test(assignment[1]) || assignment[2] !== "1" || env[assignment[1]] !== "1") return false;
+  }
+  const rest = ship.replace(/(?:pnpm (?:install(?: --frozen-lockfile)?|(?:--filter|--dir) (?:\.\/)?(?:arcadia-web|apps\/web) build|arcadia loop serve)|\barcadia loop serve)(?![\w-])/g, " ")
+    .replace(/\bPOST (?=\/api\/v1\/app\/update)/g, " ").replace(APP_TERMS, " ").replace(PLACE, " ").replace(/\b[A-Z_]+=1\b/g, " ").replace(/['’]s\b/g, " ");
+  return (rest.toLowerCase().match(/[a-z0-9_.'’/-]+/g) ?? []).every((word) => GENERIC_WORDS.has(word.replace(/['’]s$/, "").replace(/[.]$/, "")));
+}
+
+const GENERIC_WORDS = new Set(("a an the it its this that to from of with under after once when by via e.g eg either or and then " +
+  "run rebuild build restart start pull update updated install press use merge merged main latest new " +
+  "app --frozen-lockfile").split(" "));
+
+/** The app pulls merged main and restarts on its own only under the supervisor with the PR flow's pull on (apps/web/server/serve.ts). */
+export function selfUpdatingApp(env: NodeJS.ProcessEnv): boolean {
+  return env.ARCADIA_APP_SELF_RESTART === "1" && env.ARCADIA_PR_FLOW === "1" && env.ARCADIA_PR_FLOW_PULL !== "0";
+}
+
+/** The card line for a change the operator app ships by itself once it merges. */
+export function selfShipCardLine(merged: boolean): string {
+  return merged
+    ? "This ships itself: once it merges, the operator app pulls main, rebuilds and restarts on its own when nothing is running. No deploy step."
+    : "This ships itself: the operator app runs merged main on its own when nothing is running. No deploy step.";
+}
+
 /** The board group deploy steps sit under. */
 export const DEPLOY_GROUP = "Deploys waiting";
 
