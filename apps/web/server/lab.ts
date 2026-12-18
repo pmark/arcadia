@@ -112,6 +112,17 @@ export interface LabOptions {
   pictures?: { held(id: string): Picture | null };
 }
 
+export interface ExperimentContext {
+  title: string;
+  about: string;
+  /** Newest first: the experiment's last commits' subjects. */
+  recent: string[];
+  /** The page's visible words, cut short. */
+  page: string;
+  /** The Lab's other experiments, title and about. */
+  others: { title: string; about: string }[];
+}
+
 export interface Lab {
   view(): Promise<LabView>;
   setUp(req: LabSetUpRequest): Promise<LabReport>;
@@ -128,6 +139,10 @@ export interface Lab {
    * (and its thread's replies) show on that experiment's page.
    */
   ask(req: LabAskRequest): Promise<LabReport>;
+  /** The same ask with pictures already read (the idea board's), saved in notes/ the same way. */
+  askWithFiles(req: LabAskRequest, files: Picture[]): Promise<LabReport>;
+  /** What Iris reads about one experiment (labIdeas.ts): its title and about, recent changes, page text, and the Lab's other experiments. */
+  context(name: string): Promise<ExperimentContext>;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -217,6 +232,31 @@ export function starterPage(title: string, idea: string): string {
 function inside(root: string, full: string): boolean {
   const rel = relative(root, full);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith(sep));
+}
+
+/** A page's visible words, for Iris: no scripts, styles or tags, cut short. */
+/**
+ * Reads one experiment's file only if, with every symlink resolved, the experiment's folder is
+ * inside the Lab's checkout and the file is inside the experiment's folder: a committed symlink
+ * can't hand Iris (or anyone) a file from elsewhere on the host or elsewhere in the Lab.
+ */
+export function readInside(lab: string, experiment: string, file: string): string {
+  const within = (outer: string, real: string) => real === outer || real.startsWith(`${outer}${sep}`);
+  const root = realpathSync(lab);
+  const folder = realpathSync(join(lab, experiment));
+  if (!within(root, folder)) throw new Error("outside the Lab");
+  const real = realpathSync(join(folder, file));
+  if (!within(folder, real)) throw new Error("outside the experiment");
+  return readFileSync(real, "utf8");
+}
+
+export function pageText(html: string, max = 1500): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
 /** What a worker's ask says first about the operator's pictures, or nothing. */
@@ -351,27 +391,32 @@ export function createLab(opts: LabOptions): Lab {
    * same one twice is one file) and returns their paths from the Lab's root. They are
    * committed with the experiment, because a worker builds in its own copy of the Lab.
    */
-  function savePictures(lab: Found, name: string, ids: string[] | undefined): string[] {
+  function heldPictures(ids: string[] | undefined): Picture[] {
     if (!ids?.length) return [];
     if (!opts.pictures) throw new OperatorError("unavailable", "Pictures need the live coordinator on this host.");
     const held = ids.map((id) => opts.pictures!.held(id));
     if (held.some((p) => !p)) throw new OperatorError("invalid", "A picture waited too long and was dropped. Add it again.");
+    return held as Picture[];
+  }
+
+  function savePictures(lab: Found, name: string, held: Picture[]): string[] {
+    if (!held.length) return [];
     const dir = join(lab.path, "experiments", name, LAB_NOTES_DIR);
     mkdirSync(dir, { recursive: true });
     return held.map((p) => {
-      const file = `${createHash("sha256").update(p!.bytes).digest("hex").slice(0, 16)}${PICTURE_EXT[p!.type]}`;
+      const file = `${createHash("sha256").update(p.bytes).digest("hex").slice(0, 16)}${PICTURE_EXT[p.type]}`;
       const at = join(dir, file);
-      if (!existsSync(at)) writeFileSync(at, p!.bytes);
+      if (!existsSync(at)) writeFileSync(at, p.bytes);
       return `experiments/${name}/${LAB_NOTES_DIR}/${file}`;
     });
   }
 
-  async function commitPictures(lab: Found, name: string, ids: string[], did: string[]): Promise<string[]> {
+  async function commitPictures(lab: Found, name: string, held: Picture[], did: string[]): Promise<string[]> {
     const behind = await sync(lab.path, true);
     if (behind) did.push(behind);
     const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
     if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
-    const paths = savePictures(lab, name, ids);
+    const paths = savePictures(lab, name, held);
     const saved = await commit(lab.path, `Add the operator's pictures to ${name}`, paths);
     if (!saved.ok) throw new OperatorError("conflict", `Couldn't commit your pictures: ${saved.err}`);
     did.push(`Saved your ${paths.length === 1 ? "picture" : `${paths.length} pictures`} in experiments/${name}/${LAB_NOTES_DIR}/.`);
@@ -756,6 +801,32 @@ export function createLab(opts: LabOptions): Lab {
     }
   }
 
+  async function askNow(req: LabAskRequest, files: Picture[]): Promise<LabReport> {
+    const lab = await need();
+    if (!experimentNames(lab).includes(req.name)) throw new OperatorError("not_found", `No experiment called ${req.name} in the Lab.`);
+    const did: string[] = [];
+    // Pictures go into the experiment's notes/ and onto the Lab's main first, so the worker's copy has them.
+    const pictured = files.length ? await serial(() => commitPictures(lab, req.name, files, did)) : [];
+    const title = askTitle(req.words);
+    // The folder named in its words is what puts the task, and its replies, on the experiment's page.
+    const task = await opts.source
+      .startTask(lab.slug, {
+        title,
+        ask: `${picturesNote(pictured)}${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
+        acceptance: [`experiments/${req.name}/ does what was asked`, `experiments/${req.name}/index.html still works on a phone`, "node scripts/check.mjs passes"],
+        persona: null
+      })
+      .catch((error: unknown) => {
+        // The pictures stay committed in notes/ (named by content, so sending again adds no copies); say so with the reason.
+        if (!pictured.length) throw error;
+        const why = error instanceof Error ? error.message : String(error);
+        throw new OperatorError(error instanceof OperatorError ? error.code : "unavailable", `${why} Your pictures are saved in experiments/${req.name}/${LAB_NOTES_DIR}/; sending again won't copy them twice.`);
+      });
+    const status: LabTask["status"] = task.status === "running" || task.status === "needs-you" || task.status === "failed" || task.status === "done" ? task.status : "ready";
+    did.push(`Rowan's crew started on it (task ${task.id}). Its replies show here.`);
+    return { did, href: null, task: { id: task.id, title: task.title || title, status } };
+  }
+
   return {
     async view() {
       const lab = await find();
@@ -864,7 +935,7 @@ export function createLab(opts: LabOptions): Lab {
             writeFileSync(settings, readFileSync(settings, "utf8").replace(/^export const GAME_NAME = .*$/m, () => `export const GAME_NAME = ${JSON.stringify(req.title)};`), "utf8");
           } else writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
           writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
-          pictured = savePictures(lab, req.name, req.pictures);
+          pictured = savePictures(lab, req.name, heldPictures(req.pictures));
         } catch (error) {
           // Leave nothing half-made behind, so the same name can be tried again.
           rmSync(dir, { recursive: true, force: true });
@@ -913,22 +984,32 @@ export function createLab(opts: LabOptions): Lab {
     },
 
     async ask(req) {
+      return askNow(req, heldPictures(req.pictures));
+    },
+
+    async askWithFiles(req, files) {
+      return askNow(req, files);
+    },
+
+    async context(name) {
       const lab = await need();
-      if (!experimentNames(lab).includes(req.name)) throw new OperatorError("not_found", `No experiment called ${req.name} in the Lab.`);
-      const did: string[] = [];
-      // Pictures go into the experiment's notes/ and onto the Lab's main first, so the worker's copy has them.
-      const pictured = req.pictures?.length ? await serial(() => commitPictures(lab, req.name, req.pictures!, did)) : [];
-      const title = askTitle(req.words);
-      // The folder named in its words is what puts the task, and its replies, on the experiment's page.
-      const task = await opts.source.startTask(lab.slug, {
-        title,
-        ask: `${picturesNote(pictured)}${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
-        acceptance: [`experiments/${req.name}/ does what was asked`, `experiments/${req.name}/index.html still works on a phone`, "node scripts/check.mjs passes"],
-        persona: null
-      });
-      const status: LabTask["status"] = task.status === "running" || task.status === "needs-you" || task.status === "failed" || task.status === "done" ? task.status : "ready";
-      did.push(`Rowan's crew started on it (task ${task.id}). Its replies show here.`);
-      return { did, href: null, task: { id: task.id, title: task.title || title, status } };
+      if (!experimentNames(lab).includes(name)) throw new OperatorError("not_found", `No experiment called ${name} in the Lab.`);
+      const meta = (n: string): { title: string; about: string } => {
+        try {
+          const m = JSON.parse(readInside(lab.path, join("experiments", n), "experiment.json")) as { title?: unknown; about?: unknown };
+          return { title: typeof m.title === "string" ? m.title : n, about: typeof m.about === "string" ? m.about : "" };
+        } catch {
+          return { title: n, about: "" };
+        }
+      };
+      const log = await run("git", ["-C", lab.path, "log", "-n", "12", "--format=%s", "--", `experiments/${name}`], lab.path);
+      let page: string;
+      try {
+        page = pageText(readInside(lab.path, join("experiments", name), "index.html"));
+      } catch {
+        page = "";
+      }
+      return { ...meta(name), recent: log.ok && log.out ? log.out.split("\n").filter(Boolean) : [], page, others: experimentNames(lab).filter((n) => n !== name).slice(0, 30).map(meta) };
     },
 
     preview(req) {

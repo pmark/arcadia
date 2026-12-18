@@ -28,3 +28,19 @@ describe("trackNetwork", () => {
     expect(requestsInFlight()).toBe(0);
   });
 });
+
+describe("hostReachable", () => {
+  it("turns false when a request can't reach anything, and true at the next answer", async () => {
+    const { hostReachable } = await import("./network.ts");
+    let ok = false;
+    const target = {
+      fetch: (() => (ok ? Promise.resolve(new Response("ok")) : Promise.reject(new TypeError("Failed to fetch")))) as unknown as typeof fetch
+    };
+    trackNetwork(target);
+    await target.fetch("x").catch(() => undefined);
+    expect(hostReachable()).toBe(false);
+    ok = true;
+    await target.fetch("x");
+    expect(hostReachable()).toBe(true);
+  });
+});

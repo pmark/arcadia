@@ -18,6 +18,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Graduate, PullRow, Report, useAction } from "./Lab.tsx";
 import { useKeptText } from "../client/keptWords.ts";
 import { PictureTray, usePictures } from "../components/PictureTray.tsx";
+import { IdeaBoard } from "./IdeaBoard.tsx";
 
 export function ExperimentPage({ name }: { name: string }) {
   const { view, state, client, reload } = useLab();
@@ -44,6 +45,7 @@ export function ExperimentPage({ name }: { name: string }) {
         </p>
       )}
       <TellRowan experiment={x} client={client} onDone={reload} />
+      <IdeaBoard name={x.name} title={x.title} />
       {tasks.length > 0 && (
         <section className="panel stack lab-list" aria-labelledby="x-tasks-head">
           <h2 className="t-heading" id="x-tasks-head">
@@ -139,9 +141,10 @@ function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperimen
   const { text: words, setText: setWords } = useKeptText(`lab:${x.name}`);
   const pictures = usePictures();
   const action = useAction(async () => {
-    const report = await client.ask({ name: x.name, words, ...(pictures.ready.length ? { pictures: pictures.ready } : {}) });
+    const sent = pictures.ready;
+    const report = await client.ask({ name: x.name, words, ...(sent.length ? { pictures: sent } : {}) });
     setWords("");
-    pictures.clear();
+    pictures.clear(sent);
     return report;
   }, onDone);
   return (

@@ -2657,6 +2657,37 @@ main[data-labs] {
 .ask-box {
   gap: var(--space-gap-related);
 }
+/* No connection (components/OfflineBar.tsx). */
+.offline-bar {
+  margin: 0 0 var(--space-gap-related);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+}
+/* The outbox under a composer (components/Outbox.tsx): what waits on this device to send. */
+.outbox {
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px dashed var(--color-line-subtle);
+}
+.outbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-tight);
+}
+.outbox-item {
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.outbox-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 .ask-about {
   align-self: flex-start;
   align-items: center;
@@ -6282,3 +6313,53 @@ html {
     -webkit-line-clamp: 2;
   }
 }
+
+/* The Lab's idea board (views/IdeaBoard.tsx): calm, folded, never a wall of text. */
+.idea-board-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.idea-setting {
+  gap: var(--space-gap-tight);
+  max-width: 22rem;
+}
+.idea-range {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.idea-list,
+.idea-requests {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-related);
+}
+.idea,
+.idea-request {
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  gap: var(--space-gap-tight);
+}
+.idea-request[data-kind="suggestion"] {
+  border-style: dashed;
+}
+.idea-row {
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+}
+.idea-words {
+  overflow-wrap: anywhere;
+}
+.idea-more {
+  align-self: flex-start;
+}
+.idea-tag {
+  white-space: nowrap;
+}
+.idea-add[data-dragging] {
+  outline: 2px dashed var(--color-line-subtle);
+  outline-offset: 4px;
+}
+

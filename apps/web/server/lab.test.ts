@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
 import { askTitle, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
-import { LAB_PAGE_CSP, createLab, runCommand, starterPage, type Run } from "./lab.ts";
+import { LAB_PAGE_CSP, createLab, readInside, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 import type { Picture } from "./pictures.ts";
 
@@ -743,5 +743,27 @@ describe("pictures on the Lab's input", () => {
     await bare.lab.newExperiment({ name: "tide", title: "Tide", idea: "" });
     await expect(bare.lab.ask({ name: "tide", words: "x", pictures: [A] })).rejects.toThrow(/live coordinator/);
     expect(bare.tasks).toHaveLength(0);
+  });
+});
+
+describe("readInside", () => {
+  it("reads an experiment's own file and refuses a symlink out of it", () => {
+    const root = mkdtempSync(join(tmpdir(), "inside-"));
+    const lab = join(root, "lab");
+    mkdirSync(join(lab, "experiments", "sky"), { recursive: true });
+    writeFileSync(join(lab, "experiments", "sky", "index.html"), "<p>Sky</p>");
+    writeFileSync(join(lab, ".env"), "SECRET=1");
+    writeFileSync(join(root, "host.txt"), "host secret");
+    expect(readInside(lab, "experiments/sky", "index.html")).toBe("<p>Sky</p>");
+    // A link to a file elsewhere in the Lab, or outside it, is refused.
+    symlinkSync(join(lab, ".env"), join(lab, "experiments", "sky", "env.html"));
+    symlinkSync(join(root, "host.txt"), join(lab, "experiments", "sky", "host.html"));
+    expect(() => readInside(lab, "experiments/sky", "env.html")).toThrow(/outside the experiment/);
+    expect(() => readInside(lab, "experiments/sky", "host.html")).toThrow(/outside the experiment/);
+    // So is an experiment folder that is itself a link out of the Lab.
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere", "index.html"), "<p>x</p>");
+    symlinkSync(join(root, "elsewhere"), join(lab, "experiments", "out"));
+    expect(() => readInside(lab, "experiments/out", "index.html")).toThrow(/outside the Lab/);
   });
 });

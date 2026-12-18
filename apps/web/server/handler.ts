@@ -38,6 +38,8 @@ import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type Learne
 import type { LearnedStore } from "./learned.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
+import type { LabIdeas } from "./labIdeas.ts";
+import { LAB_IDEAS_ACT_PATH, LAB_IDEAS_PATH, LAB_IDEAS_PIC_PREFIX, LAB_IDEAS_SETTINGS_PATH, checkAddIdea, checkIdeaAct, checkIdeaName, checkIdeaSettings } from "../src/contract/labIdeas.ts";
 import { LIBRARY_ROUTE, newestFirst, type LibraryView } from "../src/contract/outputs.ts";
 import type { OutputLedger } from "./library.ts";
 import { DRAFTS_CONSENT_PATH, DRAFTS_PATH, DRAFTS_STREAM_PATH, DRAFTS_SUBMIT_PATH, DRAFTS_WHY_PATH, checkDraftConsent, checkDraftSubmit } from "../src/contract/drafts.ts";
@@ -73,6 +75,8 @@ export interface OperatorHandlerOptions {
   learned?: LearnedStore;
   /** The Lab of quick experiments (lab.ts). Absent, GET /lab answers that it is off. */
   lab?: Lab;
+  /** The Lab's idea board (labIdeas.ts). */
+  labIdeas?: LabIdeas;
   /** The Library ledger in the workspace asset store (library.ts). Absent, GET /projects/<slug>/library answers that it is off. */
   library?: Pick<OutputLedger, "read">;
   /** Each Project's shared draft (src/loop/drafts.ts). Absent, the /drafts routes answer that drafts are off. */
@@ -269,6 +273,36 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           throw error;
         }
         return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+      }
+      if (path === LAB_IDEAS_PATH || path === LAB_IDEAS_ACT_PATH || path === LAB_IDEAS_SETTINGS_PATH || path.startsWith(LAB_IDEAS_PIC_PREFIX)) {
+        const ideas = opts.labIdeas;
+        if (!ideas) return send(res, 503, { error: "unavailable", message: "The Lab's idea board is off on this host" });
+        const check = <T,>(input: T | string): T => {
+          if (typeof input === "string") throw new OperatorError("invalid", input);
+          return input;
+        };
+        if (req.method === "GET" && path.startsWith(LAB_IDEAS_PIC_PREFIX)) {
+          let picName: string;
+          try {
+            picName = decodeURIComponent(path.slice(LAB_IDEAS_PIC_PREFIX.length));
+          } catch {
+            picName = "";
+          }
+          const pic = picName ? ideas.picture(picName) : null;
+          if (!pic) return send(res, 404, { error: "not_found", message: "No such picture on a board" });
+          res.statusCode = 200;
+          res.setHeader("content-type", pic.type);
+          res.setHeader("cache-control", "private, max-age=86400, immutable");
+          res.setHeader("x-content-type-options", "nosniff");
+          return void res.end(pic.bytes);
+        }
+        if (req.method === "GET" && path === LAB_IDEAS_PATH) return send(res, 200, await ideas.view(check(checkIdeaName(url.searchParams.get("name"))).name));
+        if (req.method === "GET" && path === LAB_IDEAS_SETTINGS_PATH) return send(res, 200, ideas.settings());
+        if (req.method !== "POST" || path.startsWith(LAB_IDEAS_PIC_PREFIX)) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        const body = await readJson(req);
+        if (path === LAB_IDEAS_PATH) return send(res, 200, await ideas.add(check(checkAddIdea(body))));
+        if (path === LAB_IDEAS_ACT_PATH) return send(res, 200, await ideas.act(check(checkIdeaAct(body))));
+        return send(res, 200, ideas.settings(check(checkIdeaSettings(body))));
       }
       if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH || path === LAB_PREVIEW_PATH || path === LAB_ASK_PATH) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });

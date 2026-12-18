@@ -21,6 +21,9 @@ import { MAX_PICTURES, type AskChoice, type AskRoute, type HeldPicture } from ".
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
 import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
+import { hostReachable } from "../client/network.ts";
+import { queueMessage } from "../client/outbox.ts";
+import { OutboxList } from "./Outbox.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { useHoldToTalk } from "../voice/holdToTalk.ts";
@@ -188,6 +191,12 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setText("");
     setAsking(null);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
+    if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}) })) {
+      // No connection: it waits on this device and goes by itself when the host is back (client/outbox.ts).
+      kept.done();
+      setAnnounce("No connection. Saved on this device; it sends by itself when the host is back.");
+      return;
+    }
     if (!sent) {
       // Anything typed while it was sending stays, after the message.
       setText((t) => (t.trim() ? `${keep}\n\n${t}` : keep));
@@ -538,6 +547,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           {problem}
         </p>
       )}
+      <OutboxList slug={slug} />
       {kept.recovered && !problem && (
         <p className="t-small ask-recovered" role="status" style={{ margin: 0 }}>
           {RECOVERED_WORDS}

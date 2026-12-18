@@ -66,6 +66,17 @@ describe("the Lab's picture tray", () => {
     expect(p!.ready).toEqual([]);
   });
 
+  it("after a send takes out only the pictures that went, keeping one added meanwhile", async () => {
+    act(() => root!.render(<Form />));
+    act(() => p!.add([png("first.png")]));
+    await settle();
+    const sent = p!.ready;
+    act(() => p!.add([png("meanwhile.png")]));
+    await settle();
+    act(() => p!.clear(sent));
+    expect(p!.tray.map((x) => x.name)).toEqual(["meanwhile.png"]);
+  });
+
   it("takes no more than four at a time", async () => {
     act(() => root!.render(<Form />));
     act(() => p!.add([1, 2, 3, 4, 5].map((n) => png(`${n}.png`))));
