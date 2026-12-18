@@ -24,6 +24,7 @@ import {
   type ZenChoice
 } from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { useKeptText } from "../client/keptWords.ts";
 
 type Screen = "home" | "asks" | "start";
 
@@ -451,7 +452,8 @@ function ZenStart({ projects, onDone }: { projects: ProjectSummary[]; onDone: ()
   const source = useSource();
   const overHttp = useOverHttp();
   const [step, setStep] = useState<StartStep>({ kind: "what" });
-  const [words, setWords] = useState("");
+  // Kept on this device until the plan is asked for (client/keptWords.ts).
+  const { text: words, setText: setWords, sending, done } = useKeptText("zen:start");
   const [slug, setSlug] = useState<string | null>(projects.length === 1 ? projects[0].slug : null);
   const [rest, setRest] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -469,12 +471,16 @@ function ZenStart({ projects, onDone }: { projects: ProjectSummary[]; onDone: ()
     if (!slug) return;
     setStep({ kind: "sending" });
     try {
+      sending(words);
       const how = await askForPlan(source, overHttp, slug, words);
+      setWords("");
       setLastProject(slug);
       notifyWrote();
       setStep({ kind: "sent", waiting: how === "waiting" });
     } catch (error) {
       setStep({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
+    } finally {
+      done();
     }
   };
   const back = (

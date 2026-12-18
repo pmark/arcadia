@@ -5,7 +5,7 @@
  * task's newest replies, the pull requests that change it with Preview, and
  * Make it a project.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { LAB_ASK_MAX, type LabExperiment, type LabPull, type LabTask, type LabView } from "../contract/lab.ts";
 import type { ConversationMessage } from "../contract/operator.ts";
 import { useLab, type LabClient } from "../client/lab.ts";
@@ -16,6 +16,7 @@ import { NewTabLink } from "../components/NewTabLink.tsx";
 import { Reading } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Graduate, PullRow, Report, useAction } from "./Lab.tsx";
+import { useKeptText } from "../client/keptWords.ts";
 
 export function ExperimentPage({ name }: { name: string }) {
   const { view, state, client, reload } = useLab();
@@ -134,7 +135,7 @@ function Head({ experiment: x, line }: { experiment: LabExperiment; line: string
 
 /** The message box: the operator's words go to Rowan as a task about this experiment, which then shows under Being worked on. */
 function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperiment; client: LabClient; onDone: () => void }) {
-  const [words, setWords] = useState("");
+  const { text: words, setText: setWords } = useKeptText(`lab:${x.name}`);
   const action = useAction(async () => {
     const report = await client.ask({ name: x.name, words });
     setWords("");

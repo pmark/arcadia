@@ -1,0 +1,97 @@
+/**
+ * Offline capture, slice 1 (docs/proposals/offline-capture.md): words typed in
+ * a composer survive a reload, and a send that never heard back puts its words
+ * back in the field with a note, instead of losing them.
+ */
+import "./dom.ts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { RECOVERED_WORDS, keepSending, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement;
+let kept: Kept | null = null;
+
+function Field({ k }: { k: string | undefined }) {
+  kept = useKeptText(k);
+  return <textarea value={kept.text} onChange={(e) => kept!.setText(e.target.value)} />;
+}
+
+function mount(k: string | undefined) {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<Field k={k} />));
+}
+function unmount() {
+  act(() => root?.unmount());
+  root = null;
+  host?.remove();
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(unmount);
+
+describe("kept words", () => {
+  it("keeps what is typed across a reload", () => {
+    mount("room:arcadia");
+    act(() => kept!.setText("an idea I don't want to lose"));
+    unmount();
+    mount("room:arcadia");
+    expect(kept!.text).toBe("an idea I don't want to lose");
+    expect(kept!.recovered).toBe(false);
+  });
+
+  it("keeps each key apart and follows a key change", () => {
+    mount("room:a");
+    act(() => kept!.setText("for a"));
+    act(() => root!.render(<Field k="room:b" />));
+    expect(kept!.text).toBe("");
+    act(() => kept!.setText("for b"));
+    act(() => root!.render(<Field k="room:a" />));
+    expect(kept!.text).toBe("for a");
+  });
+
+  it("brings back a send the page died during, before anything typed after it", () => {
+    mount("thread:arcadia:t1");
+    act(() => {
+      kept!.sending("the message being sent");
+      kept!.setText("");
+    });
+    act(() => kept!.setText("typed meanwhile"));
+    unmount();
+    mount("thread:arcadia:t1");
+    expect(kept!.text).toBe("the message being sent\n\ntyped meanwhile");
+    expect(kept!.recovered).toBe(true);
+    // Recovered once: the copy has moved into the field, so a second reload says nothing more.
+    unmount();
+    mount("thread:arcadia:t1");
+    expect(kept!.recovered).toBe(false);
+    expect(RECOVERED_WORDS).toMatch(/may not have been sent/);
+  });
+
+  it("drops the in-flight copy once the send is done", () => {
+    keepSending("k", "words");
+    sendDone("k");
+    expect(recoverKept("k")).toEqual({ text: "", recovered: false });
+  });
+
+  it("moves a draft from the old this-tab-only store", () => {
+    sessionStorage.setItem("arcadia:composer-draft:room:x", "older draft");
+    expect(recoverKept("room:x").text).toBe("older draft");
+    expect(sessionStorage.getItem("arcadia:composer-draft:room:x")).toBeNull();
+    expect(recoverKept("room:x").text).toBe("older draft");
+  });
+
+  it("keeps nothing without a key", () => {
+    mount(undefined);
+    act(() => kept!.setText("not kept"));
+    expect(localStorage.length).toBe(0);
+  });
+});
