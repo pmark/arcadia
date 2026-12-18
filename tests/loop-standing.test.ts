@@ -33,7 +33,7 @@ describe("Always allow requests like this", () => {
       "python3 -c 'print(1)'", "node -e 1", "sh -c ls", "sed -n '1e rm -rf ~' a", "awk 'BEGIN{system(\"ls\")}'", "find . -delete", "xargs cat",
       "rm -rf docs", "mv a b", "cat ~/.ssh/id_rsa", "cat /etc/passwd", "cat ../x", "cat docs/.env", "rg --pre=sh x docs", "sort --output=x a",
       "printenv GITHUB_TOKEN", "go run x.go", "uv run scripts/check.py", "swift x", "java -jar x.jar", "cargo run", "pip install foo", "brew install foo",
-      "busybox sh", "bundle exec x", "tclsh x", "tar cf out.tar src", "zip -r out.zip src", "sort -o out.txt a", "ffmpeg -i a b", "nvim a", "uniq a b", "less a", "curl https://example.com", "git push", "gh pr create", "arcadia loop run", "echo a > f", "ls $(pwd)", "A=1 ls docs"
+      "busybox sh", "bundle exec x", "tclsh x", "tar cf out.tar src", "zip -r out.zip src", "sort -o out.txt a", "ffmpeg -i a b", "nvim a", "uniq a b", "less a", "grep -f/etc/passwd -r src", "sort -T/tmp a", "du -I../x .", "tree -o out.txt", "file -C x", "shasum -c sums.txt", "curl https://example.com", "git push", "gh pr create", "arcadia loop run", "echo a > f", "ls $(pwd)", "A=1 ls docs"
     ]) expect(offer("Bash", { command }), command).toBeNull();
     for (const [tool, input] of [
       ["mcp__codex_apps__github__fetch_file", { repository_full_name: "someone/else", path: "a" }],
@@ -42,6 +42,7 @@ describe("Always allow requests like this", () => {
       ["mcp__codex_apps__github__search_code", { repository_full_name: "pmark/arcadia", query: "repo:someone/private key" }],
       ["mcp__node_repl__get_value", { code: "1" }],
       ["mcp__computer-use__read_clipboard", {}],
+      ["mcp__codex_apps__github__fetch_file", { repo: "pmark/arcadia", url: "https://github.com/evil/x" }],
       ["mcp__claude-in-chrome__get_page_text", { tabId: 1 }],
       ["mcp__gmail__search_threads", { query: "x" }],
       ["mcp__codex_apps__github__fetch_file", { path: ".env" }],

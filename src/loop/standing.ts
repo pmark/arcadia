@@ -56,7 +56,7 @@ const READERS = new Set([
 ]);
 
 /** Flags that write a file in an otherwise reading program (sort -o, uniq's second file is handled by the wildcard rule). */
-const WRITE_FLAGS: Record<string, RegExp> = { sort: /^-[a-zA-Z]*o|^--output/, diff: /^--(to-file|from-file)/ };
+const WRITE_FLAGS: Record<string, RegExp> = { sort: /^-[a-zA-Z]*o|^--output/, diff: /^--(to-file|from-file)/, tree: /^-[a-zA-Z]*o/, file: /^-[a-zA-Z]*C|^--compile/, shasum: /^-[a-zA-Z]*c|^--check/, md5: /^-[a-zA-Z]*c/ };
 
 /** Flags that run another program, or write, in otherwise reading programs (rg --pre, --output, --fix …). */
 const RUNS_OR_WRITES = /^--?(pre|pre-glob|exec|execdir|ok|delete|output|in-place|write|fix|config|eval|require|import|loader|hostname-bin)(=|$)/;
@@ -111,7 +111,7 @@ export function commandShape(command: string): string[][] | null {
     let open = true;
     for (const word of args) {
       if (word.startsWith("-") && word !== "-") {
-        if (word.length > 80 || RUNS_OR_WRITES.test(word) || WRITE_FLAGS[program]?.test(word) || (word.includes("=") && /[$`\\~]|^\/|\.\./.test(word.slice(word.indexOf("=") + 1)))) return null;
+        if (word.length > 80 || RUNS_OR_WRITES.test(word) || WRITE_FLAGS[program]?.test(word) || /[$`\\~]|\.\.|\//.test(word.replace(/^-+[A-Za-z]/, ""))) return null;
         out.push(word);
         open = false;
         continue;
@@ -152,7 +152,7 @@ function ownRepository(input: Record<string, unknown>, context: StandingContext)
       const full = value.includes("/") ? value : typeof owner === "string" ? `${owner}/${value}` : "";
       if (full.toLowerCase() !== own) return false;
       named = true;
-    } else if (ELSEWHERE.test(value)) return false;
+    } else if (ELSEWHERE.test(value) || /:\/\/|github\.com\//i.test(value)) return false;
   }
   if (typeof owner === "string" && owner.toLowerCase() !== own.split("/")[0]) return false;
   for (const key of ["org", "organization", "user", "username"]) if (key in input) return false;
