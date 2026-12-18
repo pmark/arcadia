@@ -189,8 +189,9 @@ export function OutboxRunner() {
         // Two tabs can claim in the same instant; the later write wins. Wait, then check it's still ours.
         await new Promise((r) => setTimeout(r, SETTLE_MS));
         for (;;) {
-          const next = readAll().find((q) => !q.refused);
-          if (!next || stopped || !ownsClaim() || !claimOutbox() || busyRef.current?.[next.slug]) break;
+          // Skip a Project whose own turn is in flight; the others still go.
+          const next = readAll().find((q) => !q.refused && !busyRef.current?.[q.slug]);
+          if (!next || stopped || !ownsClaim() || !claimOutbox()) break;
           const sent = await send(next.slug, next.words, next.about ? { about: next.about } : {}).catch(() => false as const);
           if (sent) {
             dropQueued(next.id);

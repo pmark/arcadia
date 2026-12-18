@@ -34,7 +34,7 @@ export function trackNetwork(target: { fetch: typeof fetch } = window): void {
       .then(
         (res) => {
           // Any answer, even a refusal, means the host is there; one the offline shell saved earlier (public/sw.js) means it isn't.
-          setReachable(!res.headers?.get?.("x-arcadia-saved"));
+          if (sameOrigin(args[0])) setReachable(!res.headers?.get?.("x-arcadia-saved"));
           return res;
         },
         (error: unknown) => {

@@ -374,7 +374,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const labIdeas = lab
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
-  void labIdeas?.sweep();
+  void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {

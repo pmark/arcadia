@@ -208,6 +208,8 @@ export function createLabIdeas(opts: {
     if (s.involvement === "off") throw new OperatorError("conflict", "Iris is off. Pick Advice, Polish or Yes, and… to have her look.");
     if (!opts.iris) throw new OperatorError("unavailable", "Iris needs the live coordinator on this host.");
     const level = s.involvement;
+    // Taken before the read, so an idea added between the two is newer than the look and stays fresh.
+    const startedAt = now();
     const before = await serial(async () => read(name));
     const ideas = waiting(before, level);
     if (!asked && !fresh(before, level)) return [];
@@ -215,8 +217,7 @@ export function createLabIdeas(opts: {
     if (thinking.has(name)) return ["Iris is already looking."];
     thinking.add(name);
     // What Iris saw is what was on the board when she started. Ideas added while she
-    // thinks are newer than this, so they stay fresh and get their own look.
-    const startedAt = now();
+    // thinks are newer than startedAt, so they stay fresh and get their own look.
     try {
       let input: IrisInput;
       let out: IrisOutput;
@@ -336,6 +337,7 @@ export function createLabIdeas(opts: {
           const r = b.requests.find((x) => x.id === req.id);
           if (!r) throw new OperatorError("not_found", "That change request isn't on the board.");
           if (r.state === "building") throw new OperatorError("conflict", "That one is already being built.");
+          if (r.state === "dropped") throw new OperatorError("conflict", "That one was dropped.");
           next =
             req.op === "drop"
               ? // Its ideas go back on the board, so nothing the operator said is lost.

@@ -1,5 +1,5 @@
 /** Browser side of the Lab's idea board (contract/labIdeas.ts, server/labIdeas.ts). */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
 import {
   DEFAULT_IDEA_SETTINGS,
@@ -96,11 +96,19 @@ export function useIdeaBoard(name: string): { board: IdeaBoard | null; state: "r
   const [state, setState] = useState<"reading" | "ready" | "off" | "error">("reading");
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  // Every board set (a poll or an action's answer) takes a number; a poll that began before the
+  // latest set is stale and is dropped, so a slow poll never undoes what a press just did.
+  const sets = useRef(0);
+  const set = useCallback((b: IdeaBoard) => {
+    sets.current++;
+    setBoard(b);
+  }, []);
   useEffect(() => {
     let live = true;
+    const at = sets.current;
     client.view(name).then(
       (b) => {
-        if (!live) return;
+        if (!live || at !== sets.current) return;
         setBoard(b);
         setState(b ? "ready" : "off");
       },
@@ -116,5 +124,5 @@ export function useIdeaBoard(name: string): { board: IdeaBoard | null; state: "r
     const t = setInterval(reload, 8_000);
     return () => clearInterval(t);
   }, [waiting, reload]);
-  return { board, state, client, set: setBoard, reload };
+  return { board, state, client, set, reload };
 }

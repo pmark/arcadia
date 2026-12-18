@@ -98,7 +98,8 @@ export function usePictures(): Pictures {
     setTray((t) => t.filter((p) => p.key !== key));
   };
   const clear = (sent?: string[]) => {
-    const goes = (p: Pic) => !sent || (!!p.id && sent.includes(p.id));
+    // After a send, the sent pictures and any that failed to upload leave; one still uploading stays.
+    const goes = (p: Pic) => !sent || (!!p.id && sent.includes(p.id)) || !!p.problem;
     now.current.filter(goes).forEach(forget);
     now.current = now.current.filter((p) => !goes(p));
     setTray((t) => t.filter((p) => !goes(p)));
