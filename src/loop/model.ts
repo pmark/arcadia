@@ -556,16 +556,6 @@ export function planInTheWay(project: LoopProject, plan: LoopPlan): LoopPlan | n
   return null;
 }
 
-/** The project's held plan, said plainly, when other plans are the only thing in the way; else null. */
-export function heldReason(project: LoopProject): string | null {
-  for (const plan of project.plans) {
-    if (plan.status !== "approved" || !nextReadyTaskIn(project, plan.id)) continue;
-    const inTheWay = planInTheWay(project, plan);
-    if (inTheWay) return `"${plan.title}" waits for "${inTheWay.title}", which works the same part of the project`;
-  }
-  return null;
-}
-
 /** The Project whose checkout this loop and its operator app run from. */
 export function isSelfProject(project: Pick<LoopProject, "slug">, env = process.env): boolean {
   return project.slug === (env.ARCADIA_SELF_PROJECT?.trim() || "arcadia");
@@ -640,10 +630,59 @@ export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: 
   return due;
 }
 
-/** What the project waits on when an operator step is all that's in the way, said plainly; else null. */
-export function operatorWaitReason(project: LoopProject): string | null {
-  const [first] = operatorStepsDue(project);
-  return first ? `waiting for your step "${first.task.title}" (on the Focus Board)` : null;
+/** When nothing can start, count each waiting agent task once per root cause, even across a fork and join. */
+export function waitReason(project: LoopProject, env = process.env): string {
+  const holds = new Map<string, { label: string; count: number }>();
+  const due = operatorStepsDue(project);
+  for (const plan of project.plans) {
+    if (plan.status !== "approved" || plan.parked) continue;
+    const tasks = project.tasks.filter((t) => t.planId === plan.id && !t.withdrawn).sort((a, b) => a.order - b.order);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const conflict = planInTheWay(project, plan);
+    const waits = new Map<LoopTask, LoopTask[]>();
+    let operator: LoopTask | undefined;
+    for (const task of tasks) {
+      if (isSettled(task) || task.status === "skipped") continue;
+      const deps = task.dependsOn.map((id) => byId.get(id)).filter((t): t is LoopTask => !!t && !isSettled(t) && t.status !== "skipped");
+      // A later step waits for the first open operator step, which itself waits for every earlier step.
+      if (operator) deps.push(operator);
+      else if (isOperatorTask(task)) {
+        deps.push(...waits.keys());
+        operator = task;
+      }
+      waits.set(task, deps);
+    }
+    for (const target of waits.keys()) {
+      if (target.status !== "ready" || isOperatorTask(target) || !target.acceptance.length || isHostDeployTask(project, target, env)) continue;
+      const seen = new Set<string>();
+      const pending = [target];
+      while (pending.length) {
+        const task = pending.pop()!;
+        if (seen.has(task.id)) continue;
+        seen.add(task.id);
+        const deps = waits.get(task);
+        if (task.status === "ready" && deps?.length) {
+          pending.push(...deps);
+          continue;
+        }
+        let key = task.id;
+        let label = `"${task.title}" (${task.status === "done" ? "awaiting merge" : task.status})`;
+        if (isOperatorTask(task)) label = `your step "${task.title}" (on the Focus Board)`;
+        else if (task.status === "ready" && conflict) {
+          key = plan.id;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          label = `"${plan.title}" waits for "${conflict.title}", which works the same part of the project and`;
+        }
+        const hold = holds.get(key) ?? { label, count: 0 };
+        hold.count++;
+        holds.set(key, hold);
+      }
+    }
+  }
+  if (!holds.size) return due.length ? `waiting for your step "${due[0].task.title}" (on the Focus Board)` : "no ready task in an approved plan";
+  return [...holds.values()].sort((a, b) => b.count - a.count)
+    .map(({ label, count }) => `${label} holds ${count} task${count === 1 ? "" : "s"}`).join(", ");
 }
 
 /** Marks a plan done once every task in it is done or skipped. */

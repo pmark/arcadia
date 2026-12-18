@@ -68,6 +68,14 @@ describe("the bar's words come from the project's counts", () => {
 });
 
 describe("a project tile", () => {
+  it("keeps every blocker visible outside the clipped desktop-only summary and in the spoken name", () => {
+    const summary = '"M0.6" (needs-you) holds 6 tasks, "Build" (failed) holds 2 tasks';
+    const box = document.createElement("div");
+    box.innerHTML = renderToStaticMarkup(createElement(ProjectTile, { project: project({ summary, summaryIsWait: true }) }));
+    expect(box.querySelector(".tile-wait")?.textContent).toBe(summary);
+    expect(box.querySelector(".tile")?.getAttribute("aria-label")).toContain(summary);
+  });
+
   const long = "A very long project name that keeps going well past the width of a phone screen at 360 points";
   const states: [string, Partial<ProjectSummary>][] = [
     ["zero", { counts: { ...zero } }],

@@ -423,13 +423,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           const p = project(s.slug);
           const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
+          const wait = !p.settings.paused && active && s.counts.ready > 0 ? s.blockedBy : null;
           const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
           const read = p.tasks.map(withProgress);
           return {
             slug: s.slug,
             title: s.title,
             brand: brandFor(p),
-            summary: p.settings.paused ? "Paused." : active ? active.outcome : (s.blockedBy ?? "Nothing planned."),
+            summary: p.settings.paused ? "Paused." : (wait ?? active?.outcome ?? s.blockedBy ?? "Nothing planned."),
+            summaryIsWait: !!wait,
             health: needsYou ? "attention" : projectHealth(p),
             openCards: s.openCards,
             counts: s.counts,

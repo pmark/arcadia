@@ -3484,6 +3484,10 @@ main[data-labs] {
   min-height: var(--size-target-min);
   padding-block: var(--space-gap-tight);
 }
+.tile-wait {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .tile-summary {
   margin: 0;
   display: -webkit-box;
