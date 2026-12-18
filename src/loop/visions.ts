@@ -12,7 +12,7 @@
  *   nothing. The portfolio has no Project; the operator's own declaration on
  *   their own surface is its consent.
  * - Explicitly shareable. A Project vision reaches the portfolio only when its
- *   current revision says `shareable: true`. A portfolio revision may cite
+ *   capture consent is on and its current revision says `shareable: true`. A portfolio revision may cite
  *   only shareable Project visions; anything else is refused.
  * - Nothing is lost. Each scope is its own append-only file of revisions
  *   (text, author, source, time, base revision, what it corrects), under a
@@ -181,13 +181,19 @@ export class DeclaredVisions {
     return this.viewOf(this.read(this.checkScope(scope)));
   }
 
+  private sharedVision(slug: string): VisionRevision | undefined {
+    if (this.consentOf(slug) !== "on") return undefined;
+    const current = this.read({ kind: "project", slug }).revisions.at(-1);
+    return current?.shareable === true ? current : undefined;
+  }
+
   /** The portfolio's own declaration, with only the explicitly shareable Project visions beside it. */
   portfolio(): PortfolioView {
     const own = this.viewOf(this.read({ kind: "portfolio" }));
     const contributions = this.store.listProjectSlugs().flatMap((slug) => {
       if (!this.store.readProject(slug)) return [];
-      const current = this.read({ kind: "project", slug }).revisions.at(-1);
-      return current?.shareable === true ? [{ project: slug, revision: current.revision, text: current.text, by: current.by, at: current.at }] : [];
+      const current = this.sharedVision(slug);
+      return current ? [{ project: slug, revision: current.revision, text: current.text, by: current.by, at: current.at }] : [];
     });
     return { ...own, contributions };
   }
@@ -232,6 +238,10 @@ export class DeclaredVisions {
       if (base !== null && head && base !== head.revision) throw new VisionRefusal("stale", `${scopeKey(scope)} changed to revision ${head.revision} after your revision ${base}; read it again. Nothing was changed.`);
       if (input.corrects !== undefined && !file.revisions.some((r) => r.revision === input.corrects)) throw new VisionRefusal("invalid", `There is no revision ${input.corrects} to correct.`);
       const cites = input.cites === undefined ? head?.cites : this.checkCites(input.cites);
+      if (input.cites === undefined && cites?.length) {
+        // Recheck permission without moving inherited citations to newer revisions.
+        this.checkCites(cites.map((ref) => ref.split("@")[0]));
+      }
       const shareable = scope.kind === "project" ? (input.shareable ?? head?.shareable ?? false) : undefined;
       const nextText = text ?? head!.text;
       const unchanged = head !== null && nextText === head.text && shareable === head.shareable && JSON.stringify(cites ?? null) === JSON.stringify(head.cites ?? null) && input.corrects === undefined;
@@ -266,9 +276,8 @@ export class DeclaredVisions {
     return cites.map((raw) => {
       const slug = typeof raw === "string" ? raw : "";
       if (!this.store.readProject(slug)) throw new VisionRefusal("unknown-project", `No registered Project "${slug}".`);
-      const current = this.read({ kind: "project", slug }).revisions.at(-1);
-      if (!current) throw new VisionRefusal("not-shareable", `${slug} has no declared vision to draw on.`);
-      if (current.shareable !== true) throw new VisionRefusal("not-shareable", `${slug}'s vision is not marked shareable; the portfolio can't draw on it.`);
+      const current = this.sharedVision(slug);
+      if (!current) throw new VisionRefusal("not-shareable", `${slug} has no shareable vision with active capture consent. Remove it from the citations.`);
       return `${slug}@${current.revision}`;
     });
   }

@@ -97,6 +97,23 @@ describe("declared visions", () => {
     expect(api.visions.view(trek).current?.text).toBe("Maths as adventure.");
   });
 
+  it.each(["capture", "sharing"])("withdraws portfolio access and refuses new or inherited citations when %s is off", (control) => {
+    const { api, bytes } = setUp();
+    api.visions.declare(trek, { requestId: "trek-vision-1", text: "Maths as adventure.", by: operator, shareable: true });
+    api.visions.declare(portfolio, { requestId: "portfolio-vision-1", text: "Calm work.", by: operator, cites: ["number-trek"] });
+    const before = bytes(portfolio);
+    if (control === "capture") api.drafts.setConsent("number-trek", "operator", "off", "cli");
+    else api.visions.revise(trek, { requestId: "trek-vision-2", baseRevision: 1, by: operator, shareable: false });
+
+    expect(api.visions.portfolio().contributions).toEqual([]);
+    const edit = { requestId: "portfolio-vision-2", baseRevision: 1, text: "New words.", by: operator };
+    expect(refusal(() => api.visions.revise(portfolio, { ...edit, cites: ["number-trek"] })).code).toBe("not-shareable");
+    expect(refusal(() => api.visions.revise(portfolio, edit)).code).toBe("not-shareable");
+    expect(bytes(portfolio)).toBe(before);
+    api.visions.revise(portfolio, { ...edit, cites: [] });
+    expect(api.visions.portfolio().revisions.map((r) => r.cites)).toEqual([["number-trek@1"], []]);
+  });
+
   it("makes every denied save visible and leaves the prior state intact", () => {
     const { api, bytes } = setUp();
     api.visions.declare(trek, { requestId: "trek-vision-1", text: "Original words.", by: operator });
