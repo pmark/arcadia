@@ -422,3 +422,9 @@ The full pre-press gate, supervision cadence and operator-communication rules ar
 keys: rowan-off, deactivate, request-id, DAY_ENDED_BY_OPERATOR, rg -r, replace, malformed request id, MALFORMED_REQUEST_ID
 
 `rg -r` is `--replace`, not recursive: a command that fed it a pattern printed it as `^.-`, and that text was pasted as the Off request id (`.-plan3-pins-13-15-complete-20261115`). The day-grant check accepts only `rowan-off-<slug>` (`ROWAN_OFF_REQUEST`), so the day ended with `DAY_ENDED_BY_OPERATOR`. Rowan runs `arcadia production deactivate --rowan-off <slug>`, which composes the id; `--request-id` now refuses an id that does not start with a letter or digit (`MALFORMED_REQUEST_ID`). Never type the id by hand (2026-11-15).
+
+## Local narration failed with SPEECH_UNAVAILABLE fetch failed at 127.0.0.1:4000
+
+keys: narrate, intelligence narrate, TTS, speech, SPEECH_UNAVAILABLE, fetch failed, 127.0.0.1:4000, arcadia-tts, oMLX, read aloud, afconvert, m4a
+
+Inside the Claude Code sandbox `arcadia intelligence narrate` reports `SPEECH_UNAVAILABLE ... fetch failed` because the sandbox blocks the local LiteLLM port, even with LiteLLM and oMLX up; rerun the same command outside the sandbox. `afconvert -d aac` also refused there; `ffmpeg -c:a aac -b:a 64k` made the phone-sized file. Full route: the `arcadia-narrate` skill (2026-12-18).

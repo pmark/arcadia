@@ -45,6 +45,14 @@ changing global configuration.
   with only what needs them, what finished and what is stuck, written to be read
   aloud. The operator app's coordinator applies it on its own
   (`apps/web/server/tldr.ts`); any agent can load it by hand. Read-only.
+- [`arcadia-recap`](../.agents/skills/arcadia-recap/SKILL.md): Clara's recap,
+  the long sibling of the TLDR. A detailed, plain-language account of what just
+  happened, set against the past week or the time since the operator was last
+  active, written to be read or listened to. Read-only.
+- [`arcadia-narrate`](../.agents/skills/arcadia-narrate/SKILL.md): turns any
+  text into an audio file in Arcadia's own local voice
+  (`arcadia intelligence narrate`, LiteLLM, oMLX) and hands the file to the
+  operator to play on their phone. Plays nothing on the Mac. Read-only.
 - [`arcadia-guardrail`](../.agents/skills/arcadia-guardrail/SKILL.md):
   a narrow quality supplement for focused implementation, economical
   delegation, and evidence-based validation. It references the governing
