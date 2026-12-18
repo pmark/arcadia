@@ -21,12 +21,14 @@ describe("Arcadia's voice on the host", () => {
     expect(said).toEqual(["Still open: merge PR 42 now."]);
   });
 
-  it("falls back to the WAV without a converter, and keeps a result so playing again costs nothing", async () => {
+  it("falls back to the WAV when the default converter fails, and caches the result", async () => {
     const said: string[] = [];
-    const speech = createLocalSpeech({ narrate: fakeNarrator(said), compress: async () => Promise.reject(new Error("no ffmpeg")) });
+    // The fake narrator writes a RIFF prefix and text, which ffmpeg cannot decode as WAV.
+    const speech = createLocalSpeech({ narrate: fakeNarrator(said) });
     const first = await speech.speak("Nothing needs you.");
     const again = await speech.speak("Nothing needs you.");
     expect(first.type).toBe("audio/wav");
+    expect(first.bytes.toString()).toBe("RIFFNothing needs you.");
     expect(again).toBe(first);
     expect(said).toHaveLength(1);
   });
