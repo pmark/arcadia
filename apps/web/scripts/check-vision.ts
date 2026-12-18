@@ -3,6 +3,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ARCADIA_VISION_SOURCES, LANDMARK_IDS, type VisionRecovery } from "../../../src/ask/visionRecovery.ts";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { MILESTONE_MAP, type LedgerInput } from "../../../src/loop/visionTrace.ts";
@@ -40,7 +41,8 @@ const link = (project: string, aspiration: string, milestone: string, evidence: 
 });
 let unavailable = false;
 let incomplete = false;
-const build = new URL("../dist/", import.meta.url);
+// The e2e spec builds into its own folder and names it here; by hand, build arcadia-web first.
+const build = process.env.ARCADIA_VISION_DIST ? pathToFileURL(`${process.env.ARCADIA_VISION_DIST}/`) : new URL("../dist/", import.meta.url);
 const base = "http://vision.arcadia.test";
 const browser = await chromium.launch().catch((error: unknown) => {
   rmSync(root, { recursive: true, force: true });
@@ -96,6 +98,10 @@ try {
     await expect(main.getByText("14/14 recovered")).toBeVisible();
     await expect(landmarks.getByRole("link", { name: /^M0 / })).toHaveAttribute("aria-current", "location");
     await expect(main.getByText("Pending", { exact: true })).toBeVisible();
+    const routeBounds = (await landmarks.boundingBox())!;
+    const proofBounds = (await main.getByRole("heading", { name: "M0 · Promise M0" }).boundingBox())!;
+    if (isPhone) expect(proofBounds.y).toBeGreaterThanOrEqual(routeBounds.y + routeBounds.height);
+    else expect(proofBounds.x).toBeGreaterThanOrEqual(routeBounds.x + routeBounds.width);
     for (const landmark of recovery.landmarks) {
       const stop = landmarks.getByRole("link", { name: `${landmark.id} ${landmark.title}` });
       const size = await stop.boundingBox();
@@ -173,6 +179,7 @@ try {
       await expect(main.getByText("0 of 1 advancing · 0 of 1 straining · 1 of 1 blocked", { exact: false })).toBeVisible();
       await expect(main.getByText("Private evidence only", { exact: false })).toHaveCount(0);
       await expect(main.getByText("Private words only", { exact: false })).toHaveCount(0);
+      await expect(main.getByRole("link", { name: "private Vision" })).toHaveCount(0);
       await expect(main.getByRole("listitem").filter({ hasText: "standalone Vision" }).getByText("No mapped milestones")).toBeVisible();
       await main.getByRole("link", { name: /theme · .*each advance.*Protect flow/ }).click();
       const citations = main.getByRole("list", { name: "Suggestion citations" });

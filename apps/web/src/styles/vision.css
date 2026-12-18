@@ -7,6 +7,16 @@
   overflow-wrap: anywhere;
 }
 
+.vision-day-route {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+  gap: var(--space-gap-group);
+  margin-block-end: var(--space-gap-group);
+}
+
+.vision-day-route h3 { margin-block-start: 0; }
+
 .vision-landmarks {
   position: relative;
   isolation: isolate;
@@ -127,6 +137,7 @@
 }
 
 @media (max-width: 48rem) {
+  .vision-day-route { grid-template-columns: minmax(0, 1fr); }
   .vision-landmarks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 

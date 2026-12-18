@@ -48,8 +48,9 @@ it("keeps independent statements and suggestion choices on restart and excludes 
     api.drafts.setConsent("garden", "operator", "off", "cli");
     const restricted = await resumed.vision!();
     expect(restricted.milestones.map((m) => [m.project, m.milestone])).toEqual([["arcadia", "M1"]]);
-    expect(restricted.portfolio.projects.find((p) => p.project === "park")).toMatchObject({ aspirations: [], ownVision: null });
-    expect(JSON.stringify(restricted)).not.toMatch(/Garden visits|Private after revocation/);
+    expect(restricted.portfolio.projects.map((p) => p.project)).toEqual(["arcadia"]);
+    expect(JSON.stringify(restricted)).not.toMatch(/garden|park|Private after revocation|suppressed/);
+    expect((await resumed.vision!("garden")).declaration.current?.text).toBe("Garden visits with momentum");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

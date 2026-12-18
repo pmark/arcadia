@@ -43,22 +43,26 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
       <h2 id="vision-landmarks-heading">Arcadia landmarks</h2>
       {evidence?.vision && <blockquote>{evidence.vision.text}</blockquote>}
       <p>{complete ? "14/14 recovered" : evidence ? `Recovery incomplete · ${count} of 14 intentions retrieved` : "Recovery unknown"}</p>
-      <nav className="vision-landmarks" aria-label="Arcadia landmarks">
-        {LANDMARKS.map((id) => {
-          const name = evidence?.landmarks.find((l) => l.id === id)?.title;
-          return <a key={id} className="btn" href={target(id)} aria-current={selected === id ? "location" : undefined}><span className="vision-stop" aria-hidden="true" /><strong>{id}</strong>{name && <span>{name}</span>}</a>;
-        })}
-      </nav>
-      <h3>{selected}{landmark?.title ? ` · ${landmark.title}` : ""}</h3>
-      <p><strong>{achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
-      {landmark?.flowPromise && <p>{landmark.flowPromise}</p>}
-      <dl className="vision-facts">
-        <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>
-        <dt>Next proof</dt><dd>{landmark?.demonstration ?? UNKNOWN}</dd>
-      </dl>
-      {landmark && <details><summary>Landmark source</summary>
-        <p>{evidence?.sources.board.readFrom?.requestId ?? UNKNOWN} · criterion {landmark.boardCriterionIndex + 1}</p>
-      </details>}
+      <div className="vision-day-route">
+        <nav className="vision-landmarks" aria-label="Arcadia landmarks">
+          {LANDMARKS.map((id) => {
+            const name = evidence?.landmarks.find((l) => l.id === id)?.title;
+            return <a key={id} className="btn" href={target(id)} aria-current={selected === id ? "location" : undefined}><span className="vision-stop" aria-hidden="true" /><strong>{id}</strong>{name && <span>{name}</span>}</a>;
+          })}
+        </nav>
+        <div>
+          <h3>{selected}{landmark?.title ? ` · ${landmark.title}` : ""}</h3>
+          <p><strong>{achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
+          {landmark?.flowPromise && <p>{landmark.flowPromise}</p>}
+          <dl className="vision-facts">
+            <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>
+            <dt>Next proof</dt><dd>{landmark?.demonstration ?? UNKNOWN}</dd>
+          </dl>
+          {landmark && <details><summary>Landmark source</summary>
+            <p>{evidence?.sources.board.readFrom?.requestId ?? UNKNOWN} · criterion {landmark.boardCriterionIndex + 1}</p>
+          </details>}
+        </div>
+      </div>
       {ids.length > 0 && <nav className="vision-marks" aria-label={`${selected} intentions`}>
         {ids.map((id) => {
           const mark = trace.find((i) => i.id === id);

@@ -8,7 +8,6 @@ import { OperatorError, type LoopProject, type OperatorSource } from "../src/con
 import type { LinkedMilestone } from "../src/contract/vision.ts";
 
 type VisionApi = Pick<LoopApi, "visions" | "visionLedger" | "visionTrace" | "recordVision"> & {
-  listProjects(): { slug: string }[];
   getProject(slug: string): Pick<LoopProject, "tasks" | "plans">;
 };
 const operator = { surface: "operator" } as const;
@@ -40,6 +39,11 @@ function checked<T>(run: () => T): T {
   }
 }
 
+function projectRecords(api: VisionApi, slug: string) {
+  // A milestone can outlive its Project or a readable local task record.
+  try { return api.getProject(slug); } catch { return null; }
+}
+
 /** The trusted Operator surface; request bodies cannot supply an author or ledger verb. */
 export function createVisionSource(api: VisionApi, recover?: () => VisionRecovery | undefined): Pick<OperatorSource, "vision" | "saveVision" | "reviewSuggestion"> {
   return {
@@ -54,20 +58,22 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
           current: declaration.current && { ...declaration.current, cites: declaration.current.cites?.filter((ref) => allowed.has(ref.split("@")[0])) }
         } : declaration;
         const entries = api.visionLedger.entries();
-        const trace = portfolioTrace(portfolio, api.listProjects().map((p) => p.slug), entries);
+        const visibleProjects = project === undefined ? [...allowed] : [...new Set([...allowed, project])];
+        const trace = portfolioTrace(portfolio, visibleProjects, entries);
+        const synthesis = suggestSynthesis(portfolio, trace, entries);
         const recovery = project === undefined || project === ARCADIA_VISION_SOURCES.project ? recover?.() : undefined;
         const intentTrace = recovery && api.visionTrace(recovery);
         const evidencedTasks = new Set(intentTrace?.intentions.flatMap((i) => i.steps.map((s) => s.task)));
         const tasksWithDecisions = recovery && evidencedTasks.size > 0
-          ? api.getProject(recovery.project).tasks.filter((t) => t.openCardId && evidencedTasks.has(t.id)) : [];
+          ? projectRecords(api, recovery.project)?.tasks.filter((t) => t.openCardId && evidencedTasks.has(t.id)) ?? [] : [];
         const milestones: LinkedMilestone[] = [];
         for (const { project: slug, milestone } of trace.aspirations.flatMap((a) => a.contributions)) {
           if (milestones.some((m) => m.project === slug && m.milestone === milestone)) continue;
-          const record = api.getProject(slug);
+          const record = projectRecords(api, slug);
           // A recorded contribution may name a task/Plan title or ID. Ambiguous matches stay unknown.
           const byName = (item: { id: string; title: string }) => item.id === milestone || item.title === milestone;
-          const tasks = record.tasks.filter(byName);
-          const plans = record.plans.filter(byName);
+          const tasks = record?.tasks.filter(byName) ?? [];
+          const plans = record?.plans.filter(byName) ?? [];
           const target = tasks.length + plans.length !== 1 ? null : tasks[0]
             ? { kind: "task" as const, id: tasks[0].id } : { kind: "plan" as const, id: plans[0].id };
           const blocked = (status: string) => status === "failed" || status === "needs-you" || status === "paused";
@@ -84,8 +90,12 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
             landmarks: recovery.landmarks, intentions: recovery.intentions, trace: intentTrace!,
             decisionCards: Object.fromEntries(tasksWithDecisions.map((t) => [t.id, t.openCardId!]))
           } : null,
-          portfolio: trace,
-          synthesis: suggestSynthesis(portfolio, trace, entries), milestones
+          portfolio: { kind: trace.kind, aspirations: trace.aspirations, projects: trace.projects },
+          synthesis: {
+            kind: synthesis.kind, declared: synthesis.declared, observed: synthesis.observed,
+            suggested: synthesis.suggested, heldChoices: synthesis.heldChoices, authority: synthesis.authority
+          },
+          milestones
         };
       });
     },
