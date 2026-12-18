@@ -115,7 +115,7 @@ export function validateBoundCandidate<T>(workspace: string, candidate: { id: st
   try {
     onStage?.("seatbelt-validation");
     preservationStage("validation.materialize", { evidenceRef, executionRoot: root });
-    materializeCandidateTree(candidate.worktree, tree, source);
+    materializeCandidateTree(candidate.worktree, tree, source, candidate.base);
     const quote = (s: string) => JSON.stringify(s);
     // Default read visibility matches the coding sandbox; write/process/network
     // capabilities are restricted separately. Secrets are not passed in env.

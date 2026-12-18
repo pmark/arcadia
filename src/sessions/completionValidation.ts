@@ -532,7 +532,7 @@ function runCompletionValidation(candidate: CompletionValidationCandidate, given
   const reports: CompletionEvidenceRecord["reports"] = [];
   try {
     try {
-      materializeCandidateTree(candidate.repository, tree, source);
+      materializeCandidateTree(candidate.repository, tree, source, candidate.base);
     } catch (error) {
       return stopped("materialized", error) ?? deny(`the candidate tree could not be materialized (${untrusted(normalizeError(error).message, 300)}).`);
     }
