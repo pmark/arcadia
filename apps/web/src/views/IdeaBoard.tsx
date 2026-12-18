@@ -134,10 +134,11 @@ function AddIdea({ name, client, onAdded }: { name: string; client: IdeasClient;
     setBusy(true);
     setError(null);
     sending(text);
+    const sent = pictures.ready;
     try {
-      onAdded(await client.add({ name, words: text.trim(), ...(pictures.ready.length ? { pictures: pictures.ready } : {}) }));
+      onAdded(await client.add({ name, words: text.trim(), ...(sent.length ? { pictures: sent } : {}) }));
       setText("");
-      pictures.clear();
+      pictures.clear(sent);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
