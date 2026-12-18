@@ -393,6 +393,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       res.on("close", onClose);
       try {
         const { thread, cards, resume, context, memory } = await prepare(slug, project);
+        const visionBrief = opts.source.prepareVisionBrief?.(slug);
+        if (visionBrief?.lines.length) {
+          context.push("Vision follow-ups for Rowan. Keep mechanical follow-ups in existing work. Bring portfolio judgment to the normal briefing.", ...visionBrief.lines);
+        }
         const marks: LearnedMark[] = [];
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
         // Clara's recap ("Catch me up"): the same snapshot over a longer window, told as the week's story.
@@ -477,6 +481,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           about: turnAbout
         };
         await opts.log.append(reply);
+        if (answered && visionBrief && !abort.signal.aborted) opts.source.acknowledgeVisionBrief?.(visionBrief.occurrences);
         recordOutputs(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
         if (answered && sessions.get(slug)) sessions.markSeen(slug, said.id, memory.hash);

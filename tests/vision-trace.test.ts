@@ -5,9 +5,11 @@
  * suggested synthesis the operator alone adopts, edits or dismisses.
  * Fixtures only: a synthetic recovery and throwaway Projects in a temp folder.
  */
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerLoopCommands } from "../src/commands/loop.js";
@@ -16,6 +18,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { LoopStore } from "../src/loop/store.js";
 import type { LoopTask } from "../src/loop/types.js";
 import { MILESTONE_MAP, TraceRefusal, type LedgerInput } from "../src/loop/visionTrace.js";
+import { createVisionSource } from "../apps/web/server/vision.ts";
 
 const temporary: string[] = [];
 afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -78,6 +81,94 @@ function refusal(fn: () => unknown): TraceRefusal {
 }
 
 const rec = (api: LoopApi, requestId: string, input: LedgerInput, by: { surface: "operator" | "claude" | "codex" | "opencode"; name?: string } = operator) => api.recordVision(input, { requestId, by });
+
+const checkpointTime = () => new Date("2026-12-19T10:00:00Z");
+
+describe("vision checkpoints", () => {
+  it("runs the same check on plan approval, worker handoff, milestone review and release review without a board read", async () => {
+    const { store, stateDir } = setUp();
+    let available = true;
+    const api = new LoopApi(stateDir, {}, checkpointTime, () => available ? recovery() : undefined);
+    const check = vi.spyOn(api.visionCheckpoints, "run");
+    const acceptance = ["Show current proof"];
+    plan(store, [task("t_f01", "Deliver F01", { acceptance }), task("t_other", "Unrelated", { acceptance }), task("t_f04", "Deliver F04", { acceptance, persona: "" })], "draft");
+    api.setPlanStatus("arcadia", "plan_vb", "approved");
+    rec(api, "defer-at-checkpoint", { kind: "deferral", intention: "F01", owner: "ellis", reason: "Private personal reason", wake: { kind: "date", on: "2026-12-18" } }, rowanAgent);
+    const start = vi.fn(async (_request: import("../src/loop/types.js").WorkerStartRequest) => ({ id: "worker-1" }));
+    const deps = { launcher: { name: "offline fixture", start, poll: async () => null, stop: async () => true }, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("arcadia", "t_f01", deps);
+    expect(start.mock.calls[0][0].brief).toContain("F01 (deferral-due, ellis)");
+    expect(start.mock.calls[0][0].brief).not.toMatch(/Private personal reason|F04 \(missing-owner|F02 \(missing-link/);
+    const restricted = api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: "t_other" });
+    expect(restricted.lines).toEqual([]);
+
+    rec(api, "regression-at-checkpoint", { kind: "evidence", intention: "F01", stage: "regression", sourceRevision: FLOW.fingerprint, ref: "private observation" }, rowanAgent);
+    rec(api, "milestone-checkpoint", { kind: "review", intentions: ["F01"] }, rowanAgent);
+    const source = createVisionSource(api);
+    source.visionReleaseReview!();
+    expect(check.mock.calls.map(([event]) => event)).toEqual(["planning", "handoff", "handoff", "milestone-review", "release-review"]);
+    const open = (await source.vision!()).followUps!;
+    expect(open).toEqual(expect.arrayContaining([
+      expect.objectContaining({ intention: "F01", cause: "regression-open", owner: "ellis" }),
+      expect.objectContaining({ intention: "F02", cause: "missing-link", owner: "rowan" }),
+      expect.objectContaining({ intention: "F04", cause: "missing-owner", owner: "rowan" })
+    ]));
+    expect(source.prepareVisionBrief!("other-project")).toBeNull();
+    const pending = source.prepareVisionBrief!("arcadia")!;
+    expect(pending.lines.length).toBeGreaterThan(0);
+    expect(pending.lines.join(" ")).not.toMatch(/private|observation/i);
+    source.acknowledgeVisionBrief!(pending.occurrences);
+    expect(source.prepareVisionBrief!("arcadia")!.occurrences).not.toEqual(expect.arrayContaining(pending.occurrences));
+
+    available = false;
+    source.visionReleaseReview!();
+    const unavailable = (await source.vision!()).followUps!;
+    expect(unavailable).toEqual(expect.arrayContaining(open));
+    expect(unavailable.some((row) => row.cause === "recovery-incomplete")).toBe(true);
+    available = true;
+    expect((await source.vision!()).followUps).toEqual(open);
+    expect(api.listCards()).toEqual([]);
+  });
+
+  it("serializes simultaneous processes, replays events, catches missed checkpoints, clears on proof and reopens on recurrence", async () => {
+    const { store, stateDir, bytes } = setUp();
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    plan(store, [task("t_f01", "Deliver F01")]);
+    const request = { kind: "deferral", intention: "F01", owner: "ellis", reason: "private", wake: { kind: "date", on: "2026-12-18" } } as const;
+    rec(api, "defer-for-replay", request, rowanAgent);
+    // No handoff ran when the deferral came due. Two independent offline processes catch it now.
+    const child = `
+      import { VisionCheckpoints } from ${JSON.stringify(new URL("../src/loop/visionCheckpoint.ts", import.meta.url).href)};
+      import { DeclaredVisions } from ${JSON.stringify(new URL("../src/loop/visions.ts", import.meta.url).href)};
+      import { VisionLedger } from ${JSON.stringify(new URL("../src/loop/visionTrace.ts", import.meta.url).href)};
+      import { LoopStore } from ${JSON.stringify(new URL("../src/loop/store.ts", import.meta.url).href)};
+      globalThis.fetch = () => { throw new Error("network disabled"); };
+      const [state, recovered] = process.argv.slice(1);
+      const store = new LoopStore(state);
+      const visions = new DeclaredVisions(store, () => null);
+      const ledger = new VisionLedger(state, () => visions.portfolio(), (slug) => !!store.readProject(slug));
+      const checkpoints = new VisionCheckpoints(store, visions, ledger, "arcadia", () => JSON.parse(recovered), () => new Date("2026-12-19T10:00:00Z"));
+      console.log(JSON.stringify(checkpoints.run("handoff")));
+    `;
+    const run = () => promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", child, stateDir, JSON.stringify(recovery())], { timeout: 35_000 });
+    const results = (await Promise.all([run(), run()])).map(({ stdout }) => JSON.parse(stdout) as ReturnType<typeof api.visionCheckpoints.run>);
+    expect(results.flatMap((r) => r.changed).filter((r) => r.cause === "deferral-due")).toHaveLength(1);
+    expect(results[0].open).toEqual(results[1].open);
+    const first = results[0].open.find((r) => r.cause === "deferral-due")!;
+    const checkpointFile = path.join(stateDir, "visions", "follow-ups.json");
+    const before = bytes(checkpointFile);
+    expect(rec(api, "defer-for-replay", request, rowanAgent).replayed).toBe(true);
+    expect(api.visionCheckpoints.run("handoff").changed).toEqual([]);
+    expect(bytes(checkpointFile)).toBe(before);
+    expect(before).not.toContain("private");
+
+    rec(api, "proof-for-resume", { kind: "resume", intention: "F01" }, rowanAgent);
+    const restarted = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    expect(restarted.visionCheckpoints.run("planning").open).not.toContainEqual(first);
+    rec(restarted, "second-deferral", request, rowanAgent);
+    expect(restarted.visionCheckpoints.run("release-review").changed).toContainEqual(first);
+  }, 40_000);
+});
 
 describe("vision trace: F01–F14", () => {
   it("resolves every F ID to milestone, rationale, owner, next step or deferral, source revision, last review and proof from one source, and reading writes nothing", () => {
@@ -255,6 +346,46 @@ describe("portfolio aspirations and the suggested synthesis", () => {
     rec(api, "solo-garden", { kind: "standalone", project: "garden", standalone: true, reason: "A personal hobby; keep it apart." });
     return env;
   }
+
+  it("refreshes shared goals, changed evidence and one conflict, preserves overrides and drops removed or revoked projects", async () => {
+    const { api, store, stateDir, bytes } = portfolioSetUp();
+    const source = createVisionSource(api);
+    const check = () => api.visionCheckpoints.run("planning");
+    const theme = api.visionSynthesis().suggested.find((s) => s.text.startsWith("arcadia, number-trek each advance"))!;
+    rec(api, "edit-before-refresh", { kind: "choice", suggestion: theme.id, choice: "edit", text: "Keep our focus on calm work." });
+    expect(check().open.filter((r) => r.cause === "portfolio-divergence").map((r) => r.project)).toEqual(["clinic"]);
+    api.visions.revise({ kind: "project", slug: "number-trek" }, { requestId: "trek-changed", baseRevision: 1, text: "Shorter play sessions, with timers.", by: operator });
+    expect(check().changed).toEqual(expect.arrayContaining([expect.objectContaining({ project: "number-trek", cause: "portfolio-link" })]));
+    let board = await source.vision!();
+    expect(board.synthesis.heldChoices).toContainEqual(expect.objectContaining({ suggestion: theme.id, text: "Keep our focus on calm work." }));
+    expect(board.synthesis.suggested.some((s) => s.text.includes("the Project vision changed"))).toBe(true);
+
+    rec(api, "trek-conflict-proof", { kind: "link", project: "number-trek", aspiration: "protect-flow", milestone: "Level 3", evidence: "Observed forced resets interrupt sessions", stance: "strains" });
+    const changed = check().changed.filter((r) => r.project === "number-trek");
+    expect(changed).toEqual([expect.objectContaining({ cause: "portfolio-divergence", owner: "rowan" })]);
+    expect(check().changed).toEqual([]);
+    expect(api.visionCheckpoints.judgmentLines().join(" ")).toContain('strain "Protect deep focus"');
+    board = await source.vision!();
+    expect(board.synthesis.suggested.some((s) => s.kind === "tension" && s.citations.some((c) => c.evidence === "Observed forced resets interrupt sessions"))).toBe(true);
+    expect(board.synthesis.observed.some((l) => l.requestId === "link-trek-flow")).toBe(false);
+    expect((await source.vision!("garden")).followUps).toEqual([]);
+
+    // Removing a Project and revoking consent suppresses even an unread briefing before another checkpoint.
+    rmSync(path.join(stateDir, "projects", "number-trek.json"));
+    api.drafts.setConsent("clinic", "operator", "off", "cli");
+    board = await source.vision!();
+    expect(JSON.stringify(board)).not.toMatch(/number-trek|clinic|first invoice|forced resets|Keep our focus on calm work\./);
+    expect(check().open.some((r) => r.project === "number-trek" || r.project === "clinic")).toBe(false);
+    expect(api.visionCheckpoints.judgmentLines()).toEqual([]);
+    expect(bytes(path.join(stateDir, "visions", "follow-ups.json"))).not.toMatch(/first invoice|forced resets|calm work/);
+
+    plan(store, [task("task_test", "Deliver F01")]);
+    rec(api, "local-milestone-link", { kind: "link", project: "arcadia", aspiration: "protect-flow", milestone: "task_test", evidence: "Local proof", stance: "advances" });
+    expect(check().open.some((r) => r.cause === "portfolio-link")).toBe(false);
+    store.updateProject("arcadia", (p) => { p.tasks.find((t) => t.id === "task_test")!.withdrawn = true; }, checkpointTime());
+    expect(check().changed).toContainEqual(expect.objectContaining({ project: "arcadia", cause: "portfolio-link" }));
+    expect((await source.vision!()).synthesis.observed.find((l) => l.milestone === "task_test")).toMatchObject({ stale: true, staleReason: "the local milestone link is missing" });
+  });
 
   it("links many Projects to many aspirations, traces each to milestone, evidence and source revision, and shows gaps and stand-alone Projects without touching their own goals", () => {
     const { api, stateDir, bytes } = portfolioSetUp();

@@ -28,6 +28,7 @@ import { buildPersonaBrief, PERSONAS } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+import type { VisionCheckpoints } from "./visionCheckpoint.js";
 
 export interface TickDeps {
   deployHost?: DeployHost;
@@ -68,6 +69,7 @@ export interface TickDeps {
   checkAddress?: AddressCheck;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  visionCheckpoints?: VisionCheckpoints;
 }
 
 export type MergeState = "merged" | "open" | "closed" | "unknown";
@@ -152,7 +154,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (attempt?.hostDeploy) {
       outcome = await pollRelease(deps.store, project, task, attempt, deps.deployHost ?? deployHost, deps.deployApp, now(), deps.env);
       report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
-      if (outcome) applyOutcome(deps.store, slug, task.id, outcome, now(), deps.env);
+      if (outcome) finishAttempt(deps, slug, task.id, outcome, now());
       continue;
     }
     if (attempt && attempt.workerId === null) {
@@ -233,7 +235,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       // Only origins, and only hosts the repo's tracked files name (or loopback): a worker can't send data out through the check.
       outcome = { ...outcome, services: (await checkDetected(outcome.services, { check: deps.checkAddress, hostKnown: repoHostKnown(project.repoPath) })) as unknown[] };
     }
-    applyOutcome(deps.store, slug, task.id, outcome, now(), deps.env);
+    finishAttempt(deps, slug, task.id, outcome, now());
   }
 }
 
@@ -508,7 +510,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   let handle: { id: string; sessionId?: string | null };
   try {
     handle = resume
-      ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:"), resume })
+      ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: withVisionHandoff(deps, slug, taskId, resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:")), resume })
       : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: briefFor(deps, fresh, plan, current, attemptId), prior: priorOf(current, attemptId) });
   } catch (error) {
     applyOutcome(deps.store, slug, taskId, { kind: "failed", summary: `${summary} The restart did not start: ${(error as Error).message}`, retryable: false }, at);
@@ -553,7 +555,17 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
   ];
-  return buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) });
+  return withVisionHandoff(deps, project.slug, task.id, buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) }));
+}
+
+function withVisionHandoff(deps: TickDeps, project: string, task: string, brief: string): string {
+  const lines = deps.visionCheckpoints?.observe("handoff", { kind: "worker", project, task })?.lines;
+  return lines?.length ? `${brief}\n\n${lines.join("\n")}` : brief;
+}
+
+function finishAttempt(deps: TickDeps, slug: string, taskId: string, outcome: WorkerOutcome, at: Date): void {
+  applyOutcome(deps.store, slug, taskId, outcome, at, deps.env);
+  deps.visionCheckpoints?.observe(outcome.kind === "done" ? "milestone-review" : "handoff");
 }
 
 /** Records a worker's result on its task and raises the matching card. Exported for the API and tests. */
@@ -757,6 +769,7 @@ async function resolveMerges(deps: TickDeps, slug: string, report: ProjectTickRe
       target.updatedAt = at.toISOString();
       settlePlanIfComplete(fresh, target.planId, at);
     }, at);
+    if (cardId || [...states.values()].includes("merged")) deps.visionCheckpoints?.observe("release-review");
     if (closed.length > 0) report.polled.push({ taskId: task.id, outcome: "failed" });
   }
 }
@@ -1242,7 +1255,7 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (openCard) deps.store.updateCards((file) => answerCard(file, openCard.id, { optionId: "retry", note: `Resumed the session: ${text}`.slice(0, 2000) }, at));
     let handle: { id: string; sessionId?: string | null };
     try {
-      handle = await deps.launcher.start({ agent: ready.agent, project, plan, task, attemptId, brief: resumeBrief(text, attemptId), resume: { sessionId: from.sessionId!, workerId: from.workerId } });
+      handle = await deps.launcher.start({ agent: ready.agent, project, plan, task, attemptId, brief: withVisionHandoff(deps, slug, taskId, resumeBrief(text, attemptId)), resume: { sessionId: from.sessionId!, workerId: from.workerId } });
     } catch (error) {
       applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The session did not resume: ${(error as Error).message}`, retryable: true }, at);
       throw new Error(`The session did not resume: ${(error as Error).message}`, { cause: error });

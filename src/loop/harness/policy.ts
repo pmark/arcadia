@@ -34,7 +34,21 @@ export const DEFAULT_WORKER_ALLOW = [
   "Bash(wc:*)",
   "Bash(rg:*)",
   "Bash(find:*)",
-  "Bash(mkdir:*)"
+  "Bash(mkdir:*)",
+  // Arcadia's own read-only views. Each raised, or would raise, a needs-you
+  // card that stopped a night run (2026-12-18). None changes a record or a
+  // queue; showing the board may file steps whose park time has come, the same
+  // catch-up any reader triggers. Write verbs (loop add, plan, answer, board
+  // done/import/refresh, agent-ask preview/settle, ...) still ask.
+  "Bash(arcadia project list:*)",
+  "Bash(arcadia plans:*)",
+  "Bash(arcadia loop status:*)",
+  "Bash(arcadia loop board)",
+  "Bash(arcadia loop board show:*)",
+  "Bash(arcadia loop cards:*)",
+  "Bash(arcadia loop vision show:*)",
+  "Bash(arcadia loop vision trace:*)",
+  "Bash(arcadia agent-ask vision:*)"
 ];
 
 /** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */

@@ -447,6 +447,26 @@ describe("guard hook", () => {
     expect(judge({ ...policy, allow: [...policy.allow, "Bash(make:*)"] }, "Bash", { command: "make build" })).toBe("allow");
   });
 
+  it("lets Arcadia's own read-only views run, and still asks for its write verbs", async () => {
+    const { judge } = await load();
+    const bash = (command: string) => judge(policy, "Bash", { command });
+    expect(bash("arcadia project list --json")).toBe("allow");
+    expect(bash("arcadia loop vision trace")).toBe("allow");
+    expect(bash("arcadia agent-ask vision --json")).toBe("allow");
+    expect(bash("arcadia loop status --json")).toBe("allow");
+    expect(bash("arcadia plans")).toBe("allow");
+    expect(bash("arcadia loop board")).toBe("allow");
+    expect(bash("arcadia loop board show")).toBe("allow");
+    expect(bash("arcadia loop board done S1")).toBe("ask");
+    expect(bash("arcadia loop board import board.json")).toBe("ask");
+    expect(bash("arcadia loop board refresh")).toBe("ask");
+    expect(bash("arcadia loop add arcadia 'Do a thing -- done'")).toBe("ask");
+    expect(bash("arcadia loop answer card_1 allow")).toBe("ask");
+    expect(bash("arcadia loop plan arcadia plan_1 approved")).toBe("ask");
+    expect(bash("arcadia agent-ask preview --file ask.yaml")).toBe("ask");
+    expect(bash("arcadia loop vision trace && arcadia loop on")).toBe("ask");
+  });
+
   it("splits shell lines on separators but not inside quotes or redirections", async () => {
     const { splitCommand } = await load();
     expect(splitCommand("a && b || c; d | e\nf & g")).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
