@@ -204,21 +204,25 @@ function ActivityOverview({ projects }: { projects: ProjectSummary[] }) {
       <ul className="t-small taskbar-key activity-counts" aria-label="Portfolio counts">
         {shown.map((c) => {
           const look = COUNT_LOOK[c.key as keyof typeof COUNT_LOOK];
+          // The Focus link's name is its visible words (WCAG 2.5.3); the other counts say their full phrase.
+          const link = c.key === "needsYou";
           const body = (
             <>
               <span aria-hidden="true" className="activity-count-glyph">
                 <StatusGlyph status={look.status} size="sm" still />
               </span>
-              <span aria-hidden="true">
+              <span aria-hidden={link ? undefined : "true"}>
                 <strong>{c.value}</strong> {look.word}
               </span>
-              <span className="sr-only">{c.phrase}</span>
+              {!link && <span className="sr-only">{c.phrase}</span>}
             </>
           );
           return (
             <li key={c.key} data-status={look.status}>
               {/* What needs the operator is answered on Focus. */}
-              {c.key === "needsYou" ? <a className="activity-count-link" href={href({ name: "board", step: null })}>{body}</a> : body}
+              {link ? (
+                <a className="activity-count-link" href={href({ name: "board", step: null })} title="Answer them on Focus">{body}</a>
+              ) : body}
             </li>
           );
         })}
@@ -364,8 +368,8 @@ function History({ read, projects, now }: {
           {data.truncated && <p className="t-small muted">Some history is outside this result. Narrow the filters to see more.</p>}
           {events.length ? (
             <>
-              {days.map((day) => (
-                <div key={day.label} className="stack activity-day">
+              {days.map((day, i) => (
+                <div key={`${i}:${day.label}`} className="stack activity-day">
                   <h3 className="t-label">{day.label}</h3>
                   <ol className="steps">
                     {day.events.map((event) => (

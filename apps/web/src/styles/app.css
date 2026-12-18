@@ -6372,7 +6372,7 @@ details.activity-item[open] > .activity-item-line .chevron,
 }
 .activity-output {
   display: grid;
-  gap: 2px;
+  gap: calc(var(--space-gap-tight) / 2);
   color: var(--color-ink-primary);
 }
 .activity-links {
@@ -6450,6 +6450,16 @@ details.activity-item[open] > .activity-item-line .chevron,
   }
   .activity-detail {
     padding-inline-start: var(--space-inset-control);
+  }
+  /* History keeps what happened, where and by whom for a screen reader when the phone hides it from the eye. */
+  .activity-day .step-row.compact .step-latest {
+    display: inline;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 }
 

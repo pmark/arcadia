@@ -16,8 +16,9 @@ export function ProjectMark({ project }: { project: ProjectSummary }) {
 /**
  * One row of a list: a one-line summary (glyph, Project mark, title, Project,
  * one quiet fact, chevron) that opens in place. Rows sharing a group name
- * open one at a time. The closed row keeps its detail in the page, so a
- * screen reader and find-in-page still reach it.
+ * open one at a time. The closed row keeps its detail in the page, so
+ * find-in-page still reaches it; a screen reader opens the row like anyone
+ * else, so the summary alone says what the row is.
  */
 export function ActivityItem({ group, status, statusWord, project, projectTitle, title, glance, state, children }: {
   group: string;

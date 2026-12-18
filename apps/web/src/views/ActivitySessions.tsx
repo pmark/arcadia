@@ -61,7 +61,7 @@ export function ActivitySessions({ projects, query, now }: { projects: ProjectSu
           )}
           <details className="activity-item activity-coverage">
             <summary className="activity-item-line">
-              <StatusGlyph status={view.gaps.length ? "unknown" : "done"} size="md" label={view.gaps.length ? "Gaps" : "None"} still />
+              <StatusGlyph status={view.gaps.length ? "unknown" : "done"} size="md" label={view.gaps.length ? "Gaps" : "All visible"} still />
               <span className="step-line">
                 <h3 id="activity-coverage" className="step-title">What Arcadia can't see</h3>
               </span>
@@ -75,13 +75,14 @@ export function ActivitySessions({ projects, query, now }: { projects: ProjectSu
               <p className="muted">
                 Watching finds a session from its own files: its folder, Git branch and times, never its words. A session can report its purpose with <code>arcadia loop sessions report</code>. Neither watching nor linking lets a session run anything.
               </p>
-              <ul className="row activity-watch" aria-label="Watching">
-                {view.coverage.map((c) => (
-                  <li key={c.agent}><WatchButton coverage={c} busy={busy} onWatch={(on) => void run((src) => src.watchSessions!(c.agent, on))} /></li>
-                ))}
-              </ul>
             </div>
           </details>
+          {/* The operator's consent stays in sight, never folded away. */}
+          <ul className="row activity-watch" aria-label="Watching">
+            {view.coverage.map((c) => (
+              <li key={c.agent}><WatchButton coverage={c} busy={busy} onWatch={(on) => void run((src) => src.watchSessions!(c.agent, on))} /></li>
+            ))}
+          </ul>
           {error && <p className="t-small" role="alert">{error.message}</p>}
         </>
       )}
