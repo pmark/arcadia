@@ -167,6 +167,7 @@ function invocations(): Record<string, string[][]> {
     "pr code-review": [["pr", "code-review", "0", "--repo", repo]],
     "tidy list": [["tidy", "--repo", repo, "list"]],
     "tidy undo": [["tidy", "--repo", repo, "undo", "no-such-run"]],
+    "tidy purge": [["tidy", "--repo", repo, "purge"]],
     triggers: [["triggers", "--repo", repo]],
     docket: [["docket", "--repo", repo]],
     plans: [["plans", "--repo", repo]],
