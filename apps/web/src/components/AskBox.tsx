@@ -239,12 +239,18 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     onSent?.(to);
   };
 
-  /** `said` is the message: the field's words, or with push-to-talk, the field's words and what was heard. */
-  const submit = async (said = text) => {
-    if (!(said.trim() || ready.length > 0) || busy || uploading || routing || inFlight.current) return;
+  /**
+   * `said` is the message: the field's words, or with push-to-talk, the field's words and what was heard.
+   * Resolves with why it didn't go, or null once it went (Zen shows the reason over its own layer).
+   */
+  const submit = async (said = text): Promise<string | null> => {
+    if (!(said.trim() || ready.length > 0)) return "There's nothing to send yet.";
+    if (busy || routing || inFlight.current) return "Wait for the last message to finish, then send.";
+    if (uploading) return "Wait for the pictures to finish, then send.";
     inFlight.current = true;
     try {
       await submitNow(said);
+      return problemNow.current;
     } finally {
       inFlight.current = false;
     }
@@ -584,7 +590,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         }}
         text={text}
         setText={setText}
-        onSend={(words) => submit(words).then(() => problemNow.current)}
+        onSend={(words) => submit(words)}
         to={slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}
         busy={busy || routing}
