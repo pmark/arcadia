@@ -57,10 +57,42 @@ function oldDraft(key: string): string {
   }
 }
 
-/** What the field should hold for `key`, and whether a send was cut off. */
-export function recoverKept(key: string): { text: string; recovered: boolean } {
+/** This page's id: a send kept by another open tab is never taken over while that tab still beats. */
+const PAGE = Math.random().toString(36).slice(2, 10);
+/** How often a send in flight says it is still going, and how long before a silent one counts as cut off. */
+export const BEAT_MS = 5_000;
+export const STALE_MS = 20_000;
+
+interface InFlight {
+  words: string;
+  page: string;
+  at: number;
+}
+
+function readSending(key: string): InFlight | null {
+  const raw = get(SENDING + key);
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<InFlight>;
+    if (typeof v.words === "string" && typeof v.page === "string" && typeof v.at === "number") return v as InFlight;
+  } catch {
+    // An older plain copy: its words, cut off.
+  }
+  return { words: raw, page: "", at: 0 };
+}
+
+/** How long until a send another page is still beating for may be taken over, or 0 for now. */
+export function keptWait(key: string, now = Date.now()): number {
+  const s = readSending(key);
+  if (!s || s.page === PAGE) return 0;
+  return Math.max(0, s.at + STALE_MS - now);
+}
+
+/** What the field should hold for `key`, and whether a send was cut off. A send still beating in another tab is left alone. */
+export function recoverKept(key: string, now = Date.now()): { text: string; recovered: boolean } {
   const draft = get(PREFIX + key) || oldDraft(key);
-  const sending = get(SENDING + key);
+  const inFlight = readSending(key);
+  const sending = inFlight && keptWait(key, now) === 0 ? inFlight.words : "";
   if (!sending) {
     if (draft) put(PREFIX + key, draft);
     return { text: draft, recovered: false };
@@ -72,9 +104,9 @@ export function recoverKept(key: string): { text: string; recovered: boolean } {
   return { text, recovered: true };
 }
 
-/** The words of a send in flight, kept until `sendDone`. */
-export function keepSending(key: string, words: string): void {
-  put(SENDING + key, words);
+/** The words of a send in flight, kept until `sendDone`; call again to say it is still going. */
+export function keepSending(key: string, words: string, now = Date.now()): void {
+  put(SENDING + key, JSON.stringify({ words, page: PAGE, at: now } satisfies InFlight));
 }
 
 /** The send finished: sent, or its words are back in the field. Either way the copy goes. */
@@ -125,12 +157,39 @@ export function useKeptText(key: string | undefined): Kept {
       return v;
     });
   }, []);
+  // A send in flight beats, so another tab on the same key doesn't take it for cut off.
+  const beat = useRef<{ key: string; timer: ReturnType<typeof setInterval> } | null>(null);
+  const stopBeat = () => {
+    if (beat.current) clearInterval(beat.current.timer);
+    beat.current = null;
+  };
+  useEffect(() => stopBeat, []);
   const sending = useCallback((words: string) => {
-    if (keyNow.current) keepSending(keyNow.current, words);
+    const k = keyNow.current;
+    if (!k) return;
+    stopBeat();
+    keepSending(k, words);
+    beat.current = { key: k, timer: setInterval(() => keepSending(k, words), BEAT_MS) };
   }, []);
   const done = useCallback(() => {
-    if (keyNow.current) sendDone(keyNow.current);
+    const k = beat.current?.key ?? keyNow.current;
+    stopBeat();
+    if (k) sendDone(k);
   }, []);
+  // A send another tab was beating for: look again once it would count as cut off.
+  useEffect(() => {
+    if (!key) return;
+    const wait = keptWait(key);
+    if (!wait) return;
+    const timer = setTimeout(() => {
+      if (keptWait(key) > 0 || beat.current) return;
+      const next = recoverKept(key);
+      if (!next.recovered) return;
+      setTextNow(next.text);
+      setRecovered(true);
+    }, wait + 50);
+    return () => clearTimeout(timer);
+  }, [key]);
   const clearRecovered = useCallback(() => setRecovered(false), []);
   return { text, setText, recovered, clearRecovered, sending, done };
 }

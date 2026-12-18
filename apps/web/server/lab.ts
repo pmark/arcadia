@@ -25,7 +25,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
-import { EXPERIMENT_NAME, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { PICTURE_EXT } from "../src/contract/ask.ts";
+import type { Picture } from "./pictures.ts";
+import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
@@ -106,6 +108,8 @@ export interface LabOptions {
   /** Default: templates/lab-starters in this checkout; one folder per starter beside the plain page. */
   startersDir?: string;
   run?: Run;
+  /** Pictures the operator added (pictures.ts); absent, a request with pictures is refused. */
+  pictures?: { held(id: string): Picture | null };
 }
 
 export interface Lab {
@@ -213,6 +217,13 @@ export function starterPage(title: string, idea: string): string {
 function inside(root: string, full: string): boolean {
   const rel = relative(root, full);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith(sep));
+}
+
+/** What a worker's ask says first about the operator's pictures, or nothing. */
+export function picturesNote(paths: string[]): string {
+  if (!paths.length) return "";
+  const list = paths.map((p) => `- ${p}`).join("\n");
+  return `The operator added ${paths.length === 1 ? "a picture" : `${paths.length} pictures`} for this. Open and look at ${paths.length === 1 ? "it" : "each one"} before changing anything; ${paths.length === 1 ? "it is" : "they are"} their reference (a sketch, a screenshot or a look they want). Leave ${paths.length === 1 ? "it" : "them"} where ${paths.length === 1 ? "it is" : "they are"}:\n${list}\n\n`;
 }
 
 export function createLab(opts: LabOptions): Lab {
@@ -333,6 +344,42 @@ export function createLab(opts: LabOptions): Lab {
     const staged = await run("git", ["-C", folder, "diff", "--cached", "--quiet", "--", ...paths], folder);
     if (staged.ok) return { ok: true, err: "" }; // nothing to commit
     return run("git", ["-C", folder, ...(await identityFor(folder)), "commit", "-q", "-m", message, "--", ...paths], folder);
+  }
+
+  /**
+   * Writes held pictures into experiments/<name>/notes/ (named by their content, so the
+   * same one twice is one file) and returns their paths from the Lab's root. They are
+   * committed with the experiment, because a worker builds in its own copy of the Lab.
+   */
+  function savePictures(lab: Found, name: string, ids: string[] | undefined): string[] {
+    if (!ids?.length) return [];
+    if (!opts.pictures) throw new OperatorError("unavailable", "Pictures need the live coordinator on this host.");
+    const held = ids.map((id) => opts.pictures!.held(id));
+    if (held.some((p) => !p)) throw new OperatorError("invalid", "A picture waited too long and was dropped. Add it again.");
+    const dir = join(lab.path, "experiments", name, LAB_NOTES_DIR);
+    mkdirSync(dir, { recursive: true });
+    return held.map((p) => {
+      const file = `${createHash("sha256").update(p!.bytes).digest("hex").slice(0, 16)}${PICTURE_EXT[p!.type]}`;
+      const at = join(dir, file);
+      if (!existsSync(at)) writeFileSync(at, p!.bytes);
+      return `experiments/${name}/${LAB_NOTES_DIR}/${file}`;
+    });
+  }
+
+  async function commitPictures(lab: Found, name: string, ids: string[], did: string[]): Promise<string[]> {
+    const behind = await sync(lab.path, true);
+    if (behind) did.push(behind);
+    const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+    if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+    const paths = savePictures(lab, name, ids);
+    const saved = await commit(lab.path, `Add the operator's pictures to ${name}`, paths);
+    if (!saved.ok) throw new OperatorError("conflict", `Couldn't commit your pictures: ${saved.err}`);
+    did.push(`Saved your ${paths.length === 1 ? "picture" : `${paths.length} pictures`} in experiments/${name}/${LAB_NOTES_DIR}/.`);
+    if (await origin(lab.path)) {
+      const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
+      if (!push.ok) did.push(`Committed them, but couldn't push: ${push.err}`);
+    }
+    return paths;
   }
 
   /** The host's own git identity, filled in with Arcadia's only where it has none. */
@@ -802,6 +849,7 @@ export function createLab(opts: LabOptions): Lab {
         const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
         if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
         const game = req.starter === "game";
+        let pictured: string[];
         const starterDir = join(startersDir, "game");
         if (game && !existsSync(join(starterDir, "index.html"))) throw new OperatorError("unavailable", "This Arcadia checkout has no game starter (templates/lab-starters/game). Update it.");
         try {
@@ -816,12 +864,15 @@ export function createLab(opts: LabOptions): Lab {
             writeFileSync(settings, readFileSync(settings, "utf8").replace(/^export const GAME_NAME = .*$/m, () => `export const GAME_NAME = ${JSON.stringify(req.title)};`), "utf8");
           } else writeFileSync(join(dir, "index.html"), starterPage(req.title, req.idea), "utf8");
           writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
+          pictured = savePictures(lab, req.name, req.pictures);
         } catch (error) {
           // Leave nothing half-made behind, so the same name can be tried again.
           rmSync(dir, { recursive: true, force: true });
+          if (error instanceof OperatorError) throw error;
           throw new OperatorError("unavailable", `Couldn't make the experiment's files: ${error instanceof Error ? error.message : String(error)}`);
         }
         did.push(game ? `Made experiments/${req.name}/ from the game starter: a little game you can play now.` : `Made experiments/${req.name}/ with a starter page you can open now.`);
+        if (pictured.length) did.push(`Saved your ${pictured.length === 1 ? "picture" : `${pictured.length} pictures`} in its ${LAB_NOTES_DIR}/ folder.`);
         const saved = await commit(lab.path, `Start the ${req.title} experiment`, [`experiments/${req.name}`]);
         if (!saved.ok) {
           // Leave nothing half-made behind, so the same name can be tried again.
@@ -835,13 +886,13 @@ export function createLab(opts: LabOptions): Lab {
           const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
           did.push(push.ok ? "Committed and pushed it." : `Committed it, but couldn't push: ${push.err}`);
         } else did.push("Committed it.");
-        if (req.idea.trim()) {
+        if (req.idea.trim() || pictured.length) {
           try {
             const task = await opts.source.startTask(lab.slug, {
               title: `Build the ${req.title} experiment`,
-              ask: game
-                ? `${req.idea.trim()}\n\nBuild it as the Lab experiment experiments/${req.name}/. It starts from Arcadia's game starter, a small game that already plays: read its GAME.md first and follow it and the Lab's AGENTS.md. It's made with a child, so keep each change small, fun and easy to see, and put every new knob in game-settings.js.`
-                : `${req.idea.trim()}\n\nBuild it as the Lab experiment experiments/${req.name}/ (its starter page is there), following the Lab's AGENTS.md.`,
+              ask: picturesNote(pictured) + (game
+                ? `${req.idea.trim() || "Make it match the pictures I added."}\n\nBuild it as the Lab experiment experiments/${req.name}/. It starts from Arcadia's game starter, a small game that already plays: read its GAME.md first and follow it and the Lab's AGENTS.md. It's made with a child, so keep each change small, fun and easy to see, and put every new knob in game-settings.js.`
+                : `${req.idea.trim() || "Make it match the pictures I added."}\n\nBuild it as the Lab experiment experiments/${req.name}/ (its starter page is there), following the Lab's AGENTS.md.`),
               acceptance: [
                 `experiments/${req.name}/index.html is the working experiment and works on a phone`,
                 ...(game ? [`experiments/${req.name}/game-settings.js holds the game's settings, each with a comment a child can follow`] : []),
@@ -864,16 +915,20 @@ export function createLab(opts: LabOptions): Lab {
     async ask(req) {
       const lab = await need();
       if (!experimentNames(lab).includes(req.name)) throw new OperatorError("not_found", `No experiment called ${req.name} in the Lab.`);
+      const did: string[] = [];
+      // Pictures go into the experiment's notes/ and onto the Lab's main first, so the worker's copy has them.
+      const pictured = req.pictures?.length ? await serial(() => commitPictures(lab, req.name, req.pictures!, did)) : [];
       const title = askTitle(req.words);
       // The folder named in its words is what puts the task, and its replies, on the experiment's page.
       const task = await opts.source.startTask(lab.slug, {
         title,
-        ask: `${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
+        ask: `${picturesNote(pictured)}${req.words}\n\nThis is about the Lab experiment experiments/${req.name}/ (sent from its page). Change it there, following the Lab's AGENTS.md.`,
         acceptance: [`experiments/${req.name}/ does what was asked`, `experiments/${req.name}/index.html still works on a phone`, "node scripts/check.mjs passes"],
         persona: null
       });
       const status: LabTask["status"] = task.status === "running" || task.status === "needs-you" || task.status === "failed" || task.status === "done" ? task.status : "ready";
-      return { did: [`Rowan's crew started on it (task ${task.id}). Its replies show here.`], href: null, task: { id: task.id, title: task.title || title, status } };
+      did.push(`Rowan's crew started on it (task ${task.id}). Its replies show here.`);
+      return { did, href: null, task: { id: task.id, title: task.title || title, status } };
     },
 
     preview(req) {

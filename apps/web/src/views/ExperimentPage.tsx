@@ -17,6 +17,7 @@ import { Reading } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Graduate, PullRow, Report, useAction } from "./Lab.tsx";
 import { useKeptText } from "../client/keptWords.ts";
+import { PictureTray, usePictures } from "../components/PictureTray.tsx";
 
 export function ExperimentPage({ name }: { name: string }) {
   const { view, state, client, reload } = useLab();
@@ -136,22 +137,33 @@ function Head({ experiment: x, line }: { experiment: LabExperiment; line: string
 /** The message box: the operator's words go to Rowan as a task about this experiment, which then shows under Being worked on. */
 function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperiment; client: LabClient; onDone: () => void }) {
   const { text: words, setText: setWords } = useKeptText(`lab:${x.name}`);
+  const pictures = usePictures();
   const action = useAction(async () => {
-    const report = await client.ask({ name: x.name, words });
+    const report = await client.ask({ name: x.name, words, ...(pictures.ready.length ? { pictures: pictures.ready } : {}) });
     setWords("");
+    pictures.clear();
     return report;
   }, onDone);
   return (
-    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-labelledby="x-ask-head">
+    <form
+      className="panel stack lab-form"
+      onSubmit={(e) => void action.go(e)}
+      aria-labelledby="x-ask-head"
+      data-dragging={pictures.dragging ? "" : undefined}
+      onDragOver={pictures.onDragOver}
+      onDragLeave={pictures.onDragLeave}
+      onDrop={pictures.onDrop}
+    >
       <h2 className="t-heading" id="x-ask-head">
         Tell Rowan what to change
       </h2>
       <label className="stack">
         <span className="t-label">Your words about {x.title}</span>
-        <textarea className="field" rows={3} value={words} onChange={(e) => setWords(e.target.value)} placeholder="Make it…" maxLength={LAB_ASK_MAX} readOnly={action.busy} />
+        <textarea className="field" rows={3} value={words} onChange={(e) => setWords(e.target.value)} onPaste={pictures.onPaste} placeholder="Make it…" maxLength={LAB_ASK_MAX} readOnly={action.busy} />
       </label>
+      <PictureTray pictures={pictures} disabled={action.busy} />
       <div className="row">
-        <button type="submit" className="btn btn-primary" disabled={action.busy || !words.trim()}>
+        <button type="submit" className="btn btn-primary" disabled={action.busy || pictures.adding || !(words.trim() || pictures.ready.length)}>
           {action.busy ? "Sending…" : "Send to Rowan"}
         </button>
       </div>

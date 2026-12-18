@@ -11,6 +11,7 @@ import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
 import { NewTabLink } from "../components/NewTabLink.tsx";
 import { useKeptText } from "../client/keptWords.ts";
+import { PictureTray, usePictures } from "../components/PictureTray.tsx";
 
 export function Lab() {
   const { view, state, client, reload } = useLab();
@@ -201,14 +202,24 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
   const [starter, setStarter] = useState<LabStarter>("page");
   const name = experimentName(title);
   const taken = !!title.trim() && names.includes(name);
+  const pictures = usePictures();
   const action = useAction(async () => {
-    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter });
+    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter, ...(pictures.ready.length ? { pictures: pictures.ready } : {}) });
     setIdea("");
     setTitle("");
+    pictures.clear();
     return report;
   }, onDone);
   return (
-    <form className="panel stack lab-form" onSubmit={(e) => void action.go(e)} aria-labelledby="lab-new-head">
+    <form
+      className="panel stack lab-form"
+      onSubmit={(e) => void action.go(e)}
+      aria-labelledby="lab-new-head"
+      data-dragging={pictures.dragging ? "" : undefined}
+      onDragOver={pictures.onDragOver}
+      onDragLeave={pictures.onDragLeave}
+      onDrop={pictures.onDrop}
+    >
       <h2 className="t-heading" id="lab-new-head">
         Try something new
       </h2>
@@ -226,8 +237,9 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
       </div>
       <label className="stack">
         <span className="t-label">What do you want to try?</span>
-        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} placeholder={starter === "game" ? "A game where…" : "A page that…"} readOnly={action.busy} />
+        <textarea className="field" rows={3} value={idea} onChange={(e) => setIdea(e.target.value)} onPaste={pictures.onPaste} placeholder={starter === "game" ? "A game where…" : "A page that…"} readOnly={action.busy} />
       </label>
+      <PictureTray pictures={pictures} disabled={action.busy} />
       <label className="stack">
         <span className="t-label">Call it</span>
         <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder="Tide clock" maxLength={80} readOnly={action.busy} />
@@ -239,14 +251,14 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
             : `It goes in experiments/${name}/. ${
                 starter === "game"
                   ? `A little game you can play opens at once${idea.trim() ? ", and Rowan's crew changes it to match your words" : ""}. Its game-settings.js is the file to tweak together.`
-                  : idea.trim()
-                    ? "Rowan's crew builds it from your words; a starter page opens at once."
+                  : idea.trim() || pictures.ready.length
+                    ? `Rowan's crew builds it from your ${idea.trim() ? "words" : "pictures"}; a starter page opens at once.`
                     : "With no idea yet, it starts as a blank page."
               }`}
         </p>
       )}
       <div className="row">
-        <button type="submit" className="btn btn-primary" disabled={action.busy || !title.trim() || taken || !EXPERIMENT_NAME.test(name)}>
+        <button type="submit" className="btn btn-primary" disabled={action.busy || pictures.adding || !title.trim() || taken || !EXPERIMENT_NAME.test(name)}>
           {action.busy ? "Starting…" : "Start it"}
         </button>
         {action.report?.href && (

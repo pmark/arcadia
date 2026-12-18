@@ -366,7 +366,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
-  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env }) : undefined;
+  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined }) : undefined;
   const server = createServer(operatorAppHandler({ source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, drafts }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {

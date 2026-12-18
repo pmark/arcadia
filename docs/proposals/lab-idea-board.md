@@ -66,13 +66,13 @@ A per-operator setting (and per experiment, if wanted):
 ## What exists today (checked 2026-12-17)
 
 - The Lab: set up, new experiment from one text box ("A page that…" / "A game where…"), preview PRs, graduate (`apps/web/src/views/Lab.tsx`, `apps/web/server/lab.ts`).
-- Pictures with a message: only in Ask about this (`AskBox.tsx`, up to `MAX_PICTURES`). The Lab's new-experiment box and the room composer take text only.
+- Pictures with a message: Ask about this and the companion (`AskBox.tsx`, up to `MAX_PICTURES`). **Built 2026-12-18:** the Lab's "Try something new" and an experiment's "Tell Rowan what to change" take pictures too (`components/PictureTray.tsx`); the host saves them in `experiments/<name>/notes/`, commits them so a worker's copy has them, and the crew's ask lists them first.
 - Iris exists as a design skill, not as a standing per-experiment agent. Nothing batches or debounces input.
 
 ## Next actions
 
-1. **Nothing before the beta.**
-2. After the beta, smallest first: pictures on the Lab input by reusing AskBox's picture handling (small).
+1. The operator asked on 2026-12-18 to build this now (no beta gate).
+2. Pictures on the Lab input: built.
 3. Then Iris designs the idea board, the batching and the involvement setting, with mockups, before anyone builds (a design pass, like Zen Mode's).
 4. Then build in slices: board and "ideas are not requests"; Iris batches at level Polish; the other levels and the temperature range.
 
