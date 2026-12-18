@@ -74,7 +74,9 @@ export function cardVoice(card: DecisionCard): "yes" | "label" | "screen" {
   if (card.kind === "fix-it" || card.fixIt || card.options.length === 0) return "screen";
   const tier = card.plain?.tier;
   if (tier === "always-ask" || tier === "never-routine") return "screen";
-  return card.plain?.request ? "yes" : "label";
+  if (card.plain?.request) return "yes";
+  // Answered by saying an option's label: a label that is itself a yes word would let a stray yes answer it.
+  return card.options.some((o) => YES.test(normalize(o.label))) ? "screen" : "label";
 }
 
 /** A Focus Board step can be ticked by voice only when nothing in it needs the screen: no command to paste, no link to open. */

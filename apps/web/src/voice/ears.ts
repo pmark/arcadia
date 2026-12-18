@@ -97,7 +97,10 @@ async function recordAndHear({ windowMs, stream, signal, base = "" }: ListenOpti
   if (!clip || signal?.aborted) return "";
   const body: HearRequest = { type: clip.type || "audio/mp4", audio: await base64(clip) };
   const res = await fetch(`${base}${OPERATOR_API_PREFIX}${HEAR_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
-  if (!res.ok) return "";
+  if (!res.ok) {
+    const why = ((await res.json().catch(() => null)) as { message?: string } | null)?.message;
+    throw new Error(why ?? `the Mac answered ${res.status}`);
+  }
   return ((await res.json()) as Heard).words ?? "";
 }
 
@@ -111,6 +114,8 @@ function recordAnswer(stream: MediaStream, windowMs: number, signal?: AbortSigna
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     const ctx = Ctx ? new Ctx() : null;
     const analyser = ctx?.createAnalyser();
+    // iOS may start a context suspended outside a tap; a suspended meter reads only silence.
+    void ctx?.resume?.().catch(() => undefined);
     if (ctx && analyser) {
       analyser.fftSize = 1024;
       ctx.createMediaStreamSource(stream).connect(analyser);
@@ -156,7 +161,7 @@ function recordAnswer(stream: MediaStream, windowMs: number, signal?: AbortSigna
       if (!heardAt && now - started > windowMs) finish(false);
       else if (heardAt && (now - lastVoice > TRAILING_QUIET_MS || now - heardAt > MAX_ANSWER_MS)) finish(true);
     }, 100);
-    signal?.addEventListener("abort", () => finish(false));
+    signal?.addEventListener("abort", () => finish(false), { once: true });
   });
 }
 

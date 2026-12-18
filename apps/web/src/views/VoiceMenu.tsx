@@ -10,11 +10,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { hostVoice, unlockedPlayer } from "../client/catchUp.ts";
-import { cardMenu, changes, confirms, hear, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
+import { cardMenu, cardVoice, changes, confirms, hear, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
 import { listenForAnswer, openMic, pickEars, type EarsKind } from "../voice/ears.ts";
 import { earcon, speak as deviceSpeak, stopSpeaking } from "../voice/speech.ts";
 
 type Phase = "off" | "speaking" | "listening" | "working";
+/** One press of Listen. Every await checks it is still the current one (a quick Stop and Listen starts another). */
+interface Session {
+  abort: AbortController;
+  player: HTMLAudioElement | null;
+  mic: MediaStream | null;
+  ears: EarsKind;
+}
 
 /** How long the mic waits for an answer to start, after a question. */
 const ANSWER_WINDOW_MS = 8000;
@@ -45,7 +52,7 @@ export function VoiceMenu() {
     if (phase === "off") setMenu(topMenu(waiting(live.current.cards, live.current.steps)));
   }, [phase, cards.data, board.data, waiting]);
 
-  const session = useRef<{ abort: AbortController; player: HTMLAudioElement | null; mic: MediaStream | null; ears: EarsKind } | null>(null);
+  const session = useRef<Session | null>(null);
 
   const end = useCallback(() => {
     const s = session.current;
@@ -59,9 +66,8 @@ export function VoiceMenu() {
   useEffect(() => end, [end]);
 
   /** Speaks in Arcadia's voice (the host), else the device's; resolves when it has finished. */
-  const say = useCallback(async (words: string) => {
-    const s = session.current;
-    if (!s) return;
+  const sayAs = useCallback(async (s: Session, words: string) => {
+    if (session.current !== s) return;
     lastSaid.current = words;
     setCaption(words);
     setPhase("speaking");
@@ -79,7 +85,7 @@ export function VoiceMenu() {
         await new Promise<void>((resolve) => {
           s.player!.onended = () => resolve();
           s.player!.onerror = () => resolve();
-          s.abort.signal.addEventListener("abort", () => resolve());
+          s.abort.signal.addEventListener("abort", () => resolve(), { once: true });
           s.player!.play().catch(() => resolve());
         });
       } finally {
@@ -87,21 +93,21 @@ export function VoiceMenu() {
       }
       return;
     }
-    await deviceSpeak(words);
+    if (session.current === s) await deviceSpeak(words);
   }, []);
 
   /** The last thing Arcadia said, so its own words heard back by the mic are dropped (echo). */
   const lastSaid = useRef("");
   /** Listens once after a question; "" when nothing was heard. */
-  const listen = useCallback(async (): Promise<string> => {
-    const s = session.current;
-    if (!s || s.ears === "none") return "";
+  const listenAs = useCallback(async (s: Session): Promise<string> => {
+    if (session.current !== s || s.ears === "none") return "";
     earcon("heard", true);
     // Let the earcon and any Bluetooth delay finish before the mic records.
     await new Promise((r) => setTimeout(r, LISTEN_DELAY_MS));
     if (session.current !== s) return "";
     setPhase("listening");
-    const words = await listenForAnswer(s.ears, { windowMs: ANSWER_WINDOW_MS, stream: s.mic, signal: s.abort.signal }).catch(() => "");
+    // A failure on the Mac is not silence: it is said, and the session stops.
+    const words = await listenForAnswer(s.ears, { windowMs: ANSWER_WINDOW_MS, stream: s.mic, signal: s.abort.signal });
     if (session.current === s) setPhase("working");
     return isEcho(words, lastSaid.current) ? "" : words;
   }, []);
@@ -131,44 +137,61 @@ export function VoiceMenu() {
 
   /** Acts on a change after yes, re-reading its object first. Returns the result sentence. */
   const act = useCallback(
-    async (action: MenuAction): Promise<{ ok: boolean; words: string }> => {
+    async (action: MenuAction, byVoice = true): Promise<{ ok: boolean; words: string; now: { cards: DecisionCard[]; steps: BoardStep[] } }> => {
       const now = await fresh();
+      const out = (ok: boolean, words: string, after = now) => ({ ok, words, now: after });
       if (action.kind === "answer") {
         const card = now.cards.find((c) => c.id === action.cardId);
-        if (!card || card.answer) return { ok: false, words: "That card was already answered elsewhere. Nothing changed." };
+        if (!card || card.answer) return out(false, "That card was already answered elsewhere. Nothing changed.");
+        // The card may have changed since its menu was spoken: voice still may not answer it, or its option is gone.
+        if (byVoice && cardVoice(card) === "screen") return out(false, "That card now needs your screen. Nothing changed.");
+        if (action.optionId && !card.options.some((o) => o.id === action.optionId)) return out(false, "That option is gone. Nothing changed.");
         const done = await run((src) => src.answerCard(card.id, { optionId: action.optionId, note: "Answered by voice (voice menu)" }));
         const label = action.optionId ? card.options.find((o) => o.id === action.optionId)?.label : "Seen";
-        return done ? { ok: true, words: `Answered: ${label}.` } : { ok: false, words: "That didn't go through. Nothing changed." };
+        const after = { cards: now.cards.filter((c) => c.id !== card.id), steps: now.steps };
+        return done ? out(true, `Answered: ${label}.`, after) : out(false, "That didn't go through. Nothing changed.");
       }
       if (action.kind === "step-done") {
         const step = now.steps.find((st) => st.code === action.code);
-        if (!step || step.doneAt) return { ok: false, words: "That step is already done. Nothing changed." };
+        if (!step || step.doneAt) return out(false, "That step is already done. Nothing changed.");
         const done = await run((src) => src.markStep(step.code, { done: true }));
-        return done ? { ok: true, words: `Done: ${step.title.replace(/[.?!]*$/, "")}.` } : { ok: false, words: "That didn't go through. Nothing changed." };
+        const after = { cards: now.cards, steps: now.steps.filter((st) => st.code !== step.code) };
+        return done ? out(true, `Done: ${step.title.replace(/[.?!]*$/, "")}.`, after) : out(false, "That didn't go through. Nothing changed.");
       }
-      return { ok: false, words: "" };
+      return out(false, "");
     },
     [fresh, run]
   );
 
   /** The conversation: speak a menu, listen, follow the choice, until stop or nothing is left. */
   const loop = useCallback(
-    async (first: Menu) => {
+    async (s: Session, first: Menu) => {
+      const alive = () => session.current === s;
+      const say = (w: string) => sayAs(s, w);
+      const listen = async () => {
+        try {
+          return await listenAs(s);
+        } catch (error) {
+          if (alive()) await say(`Listening failed on this host: ${error instanceof Error ? error.message : String(error)} Stopped.`);
+          if (alive()) end();
+          return null;
+        }
+      };
       let current = first;
       const stack: Menu[] = [];
       let silences = 0;
       let lead = "";
-      while (session.current) {
+      while (alive()) {
         setMenu(current);
         await say(`${lead}${menuSentence(current)}`);
         lead = "";
-        if (!session.current) return;
+        if (!alive()) return;
         if (current.items.length === 0) {
           earcon("done", true);
           return end();
         }
         const words = await listen();
-        if (!session.current) return;
+        if (words === null || !alive()) return;
         const h = hear(words, current);
         if (h.kind === "nothing") {
           silences += 1;
@@ -232,52 +255,59 @@ export function VoiceMenu() {
           }
           continue;
         }
-        // A change: read it back, and act only on a spoken yes within 30 seconds.
+        // A change: read it back, and act only on a confirmation heard within 30 seconds of it.
         const card = action.kind === "answer" ? live.current.cards.find((c) => c.id === action.cardId) : undefined;
         const step = action.kind === "step-done" ? live.current.steps.find((st) => st.code === action.code) : undefined;
         const back = readBack(action, { card, step });
-        const askedAt = Date.now();
+        if (!back || (action.kind === "answer" && (!card || cardVoice(card) === "screen"))) {
+          lead = "That isn't waiting any more. Nothing changed. ";
+          stack.length = 0;
+          current = topMenu(waiting(live.current.cards, live.current.steps));
+          continue;
+        }
         await say(back);
-        if (!session.current) return;
+        if (!alive()) return;
+        const askedAt = Date.now();
         const said = await listen();
-        if (!session.current) return;
+        if (said === null || !alive()) return;
         const ok = confirms(said, action, card);
         if (ok && Date.now() - askedAt < YES_WINDOW_MS) {
           const result = await act(action);
+          if (!alive()) return;
           earcon(result.ok ? "done" : "refused", true);
           stack.length = 0;
-          current = (await menuFor({ kind: "back" })) as Menu;
+          current = topMenu(waiting(result.now.cards, result.now.steps));
           lead = `${result.words} `;
           continue;
         }
         lead = ok ? "That expired. Nothing changed. " : "Cancelled. Nothing changed. ";
       }
     },
-    [say, listen, end, menuFor, act]
+    [sayAs, listenAs, end, menuFor, act, waiting]
   );
 
   const start = useCallback(async () => {
     if (session.current) return end();
     // Everything a phone allows only inside a tap happens here, before anything is awaited for long.
-    const player = unlockedPlayer();
-    const abort = new AbortController();
+    const s: Session = { abort: new AbortController(), player: unlockedPlayer(), mic: null, ears: "none" };
     const micPromise = openMic();
-    session.current = { abort, player, mic: null, ears: "none" };
+    session.current = s;
     setPhase("working");
     const [mic, kind] = await Promise.all([micPromise, pickEars()]);
-    if (!session.current) return mic?.getTracks().forEach((t) => t.stop());
-    const chosen: EarsKind = kind === "host" && !mic ? (navigator && "webkitSpeechRecognition" in window ? "browser" : "none") : kind;
-    session.current = { abort, player, mic, ears: chosen };
-    setEars(chosen);
+    // Stopped (and maybe started again) while the mic was being asked for: this mic belongs to no one.
+    if (session.current !== s) return mic?.getTracks().forEach((t) => t.stop());
+    s.mic = mic;
+    s.ears = kind === "host" && !mic ? ("webkitSpeechRecognition" in window || "SpeechRecognition" in window ? "browser" : "none") : kind;
+    setEars(s.ears);
     const first = topMenu(waiting(live.current.cards, live.current.steps));
-    if (chosen === "none") await say("I can't listen on this device yet. Tap a number instead.");
-    if (chosen === "none") {
+    if (s.ears === "none") {
       setMenu(first);
-      await say(menuSentence(first));
-      return end();
+      await sayAs(s, `I can't listen on this device yet. Tap a number instead. ${menuSentence(first)}`);
+      if (session.current === s) end();
+      return;
     }
-    await loop(first);
-  }, [end, loop, say, waiting]);
+    await loop(s, first);
+  }, [end, loop, sayAs, waiting]);
 
   /** A tap on a numbered button: the same as saying its number, when no session runs. */
   const tap = useCallback(
@@ -288,9 +318,9 @@ export function VoiceMenu() {
         const card = item.action.kind === "answer" ? live.current.cards.find((c) => item.action.kind === "answer" && c.id === item.action.cardId) : undefined;
         const step = item.action.kind === "step-done" ? live.current.steps.find((st) => item.action.kind === "step-done" && st.code === item.action.code) : undefined;
         if (!window.confirm(readBack(item.action, { card, step }).replace(/ Say yes, or cancel\.$/, ""))) return;
-        const result = await act(item.action);
+        const result = await act(item.action, false);
         setCaption(result.words);
-        setMenu(topMenu(waiting(live.current.cards, live.current.steps)));
+        setMenu(topMenu(waiting(result.now.cards, result.now.steps)));
         return;
       }
       const next = await menuFor(item.action);
@@ -308,7 +338,7 @@ export function VoiceMenu() {
       <h1 id="voice-menu-title" className="t-heading">
         Voice menu <span className="t-small voice-menu-lab">Lab experiment</span>
       </h1>
-      <button type="button" className="voice-menu-listen" data-phase={phase} onClick={() => void start()} aria-pressed={busy}>
+      <button type="button" className="voice-menu-listen" data-phase={phase} onClick={() => void start()}>
         {phase === "off" ? "Listen" : phase === "listening" ? "Listening… (press to stop)" : phase === "speaking" ? "Speaking… (press to stop)" : "Stop"}
       </button>
       <p className="t-small voice-menu-how">

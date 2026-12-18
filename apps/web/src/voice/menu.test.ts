@@ -20,6 +20,10 @@ describe("cardVoice: how a card may be answered by voice", () => {
     expect(cardVoice({ ...icons(), kind: "fix-it" })).toBe("screen");
     expect(cardVoice({ ...icons(), options: [] })).toBe("screen");
   });
+  it("keeps a label-confirmed card on the screen when an option's label is itself a yes word", () => {
+    const c = icons();
+    expect(cardVoice({ ...c, options: [{ ...c.options[0], label: "Yes" }, ...c.options.slice(1)] })).toBe("screen");
+  });
 });
 
 describe("stepVoice", () => {
