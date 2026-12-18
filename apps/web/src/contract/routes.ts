@@ -542,6 +542,22 @@ export const ROUTES = {
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
   refreshBoard: { method: "POST", path: "/board/refresh", call: (s) => s.refreshBoard() },
+  standingAllows: {
+    method: "GET",
+    path: "/standing-allows",
+    call: (s) => {
+      if (!s.standingAllows) throw new OperatorError("unavailable", PORTFOLIO_OFF);
+      return s.standingAllows();
+    }
+  },
+  removeStandingAllow: {
+    method: "POST",
+    path: "/standing-allows/:id/remove",
+    call: (s, pr) => {
+      if (!s.removeStandingAllow) throw new OperatorError("unavailable", PORTFOLIO_OFF);
+      return s.removeStandingAllow(p(pr, "id"));
+    }
+  },
   portfolioSettings: {
     method: "GET",
     path: "/settings",

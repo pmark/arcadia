@@ -1340,6 +1340,10 @@ export interface OperatorSource {
   /** Revises a draft plan in place: its Done when, and its steps' words, order and withdrawals. Starts nothing. Absent where the loop can't. */
   revisePlan?(slug: string, planId: string, revision: PlanRevision): Promise<LoopPlan>;
   setPaused(slug: string, paused: boolean): Promise<LoopSettings>;
+  /** The operator's standing allow rules, every project's. Absent on hosts whose loop can't keep them. */
+  standingAllows?(): Promise<StandingAllow[]>;
+  /** Removes one rule; its requests ask again. */
+  removeStandingAllow?(id: string): Promise<{ removed: string }>;
   /** Turns the project's auto mode on or off (LoopSettings.autoMode). */
   setAutoMode(slug: string, on: boolean): Promise<LoopSettings>;
   /** Renames a project for people (title on the loop record and the Focus Board). Its slug and folder stay. */
@@ -1489,6 +1493,16 @@ export function isOpenCard(card: Pick<DecisionCard, "answer" | "options"> & { ki
 
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */
 export const OPERATOR_API_PREFIX = "/api/v1" as const;
+
+/** An "Always allow requests like this" rule, as Settings lists it (src/loop/standing.ts). */
+export interface StandingAllow {
+  id: string;
+  /** What it allows, in the words the card showed. */
+  label: string;
+  createdAt: string;
+  /** The project whose card saved it; the rule covers every project. */
+  project: string | null;
+}
 
 export class OperatorError extends Error {
   constructor(

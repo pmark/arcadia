@@ -424,6 +424,16 @@ export function registerLoopCommands(program: Command): void {
       ]));
     })());
 
+  const allows = loop.command("allows").description('The "Always allow requests like this" rules: requests of these shapes reach no card, in any project');
+  common(allows.command("list", { isDefault: true }).description("List the rules")).action((options: Opts) => run(() => {
+    const rules = api(options).standingAllows();
+    print(options, rules, () => rules.length === 0 ? ["No standing rules."] : rules.map((rule) => `${rule.id}  ${rule.label}  (saved ${rule.createdAt.slice(0, 16)}${rule.from.project ? ` from ${rule.from.project}` : ""})`));
+  })());
+  common(allows.command("remove <id>").description("Remove a rule; its requests ask again")).action((id: string, options: Opts) => run(() => {
+    if (!api(options).removeStandingAllow(id)) throw new Error(`No standing rule ${id}. See "arcadia loop allows".`);
+    print(options, { removed: id }, () => [`Removed ${id}. Requests like it ask again.`]);
+  })());
+
   common(loop.command("answer <cardId> [optionId]").description("Answer a decision card").option("--note <text>"))
     .action((cardId: string, optionId: string | undefined, options: Opts & { note?: string }) => run(() => {
       const card = api(options).answerCard(cardId, { optionId: optionId ?? null, note: options.note });
@@ -1083,6 +1093,7 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
     .action((options: TraceOptions) => run(() => {
       const view = api(options).visionTrace(recovered(options));
       print(options, view, () => [
+        ...view.m0.waiting.map((id) => `${id} waiting on M0 · ${view.m0.unmet}`),
         ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
         ...view.problems.map((p) => `! ${p.code} ${p.ref} → ${p.owner}: ${p.message}`),
         `${view.intentions.length} intentions, ${view.problems.length} problem(s); read-only, creates no work.`

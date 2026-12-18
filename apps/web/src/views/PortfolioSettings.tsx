@@ -200,8 +200,48 @@ export function PortfolioSettingsView({ row, field }: { row: string | null; fiel
           );
         })}
       </ul>
+      <StandingAllowsPanel />
       <WayPanel />
       <p className="t-small">Each project's own settings (name, standing instructions, caps) are in its Views › Settings.</p>
+    </section>
+  );
+}
+
+/** The "Always allow requests like this" rules a permission card saved: what each lets through, and Remove. */
+function StandingAllowsPanel() {
+  const rules = useRead("standing-allows", (s) => (s.standingAllows ? s.standingAllows() : Promise.resolve(null)));
+  const { run, busy, error } = useWrite();
+  if (rules.data === null) return null;
+  return (
+    <section className="panel stack settings-standing" aria-labelledby="standing-allows-title">
+      <h2 id="standing-allows-title" className="t-subheading">
+        Always allowed
+      </h2>
+      <p className="t-small">
+        Requests you answered with "Always allow requests like this". Workers in every project do these without asking. Remove one and its requests ask again.
+      </p>
+      {!rules.data ? (
+        rules.state === "error" ? <Failed error={rules.error} /> : <Reading what="the standing rules" />
+      ) : rules.data.length === 0 ? (
+        <p className="t-small">None yet.</p>
+      ) : (
+        <ul className="stack" role="list">
+          {rules.data.map((rule) => (
+            <li key={rule.id} className="row">
+              <code className="grow t-small">{rule.label}</code>
+              <span className="t-small">{rule.createdAt.slice(0, 10)}</span>
+              <button type="button" className="btn btn-quiet" disabled={busy} aria-label={`Remove the rule ${rule.label}`} onClick={() => void run((s) => s.removeStandingAllow!(rule.id))}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p className="t-small settings-problem" role="alert">
+          Remove didn't go through: {error.message}
+        </p>
+      )}
     </section>
   );
 }

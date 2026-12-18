@@ -119,13 +119,15 @@ export class VisionCheckpoints {
 
   judgmentLines(): string[] {
     try {
-      const { synthesis } = this.view();
-      if (!synthesis.declared.portfolioVision) return [];
+      const { intentions, synthesis } = this.view();
+      const at = intentions?.m0.provedAt;
+      const wins = at ? [`M0 · Nothing is lost. M0.6 proof passed on ${at.slice(0, 10)} UTC.`] : [];
+      if (!synthesis.declared.portfolioVision) return wins;
       const strains = new Set(synthesis.observed.filter((l) => !l.stale && l.stance === "strains").map((l) => l.requestId));
-      return synthesis.suggested.filter((s) => s.status === "suggested"
+      return wins.concat(synthesis.suggested.filter((s) => s.status === "suggested"
         && (s.kind === "tension" || s.kind === "uncertainty")
         && s.citations.some((c) => c.link && strains.has(c.link)))
-        .slice(0, 3).map((s) => `Portfolio judgment in Vision. ${s.text}`);
+        .slice(0, 3).map((s) => `Portfolio judgment in Vision. ${s.text}`));
     } catch {
       return [];
     }
@@ -155,8 +157,10 @@ export class VisionCheckpoints {
           && row.project === audience.project && row.task === audience.task).slice(0, 6);
       const state = { sequence, open };
       if (JSON.stringify(state) !== JSON.stringify(prior)) writeJsonAtomic(this.file, state, 0o600);
+      const context = audience && (audience.kind === "coordinator" || audience.project === this.projectSlug)
+        && current.intentions ? visionLines(current.recovery) : [];
       return { kind, changed: changed.map(publicRow), open: open.map(publicRow),
-        lines: brief.map(followUpLine), occurrences: brief.map((row) => row.occurrence) };
+        lines: [...context, ...brief.map(followUpLine)], occurrences: brief.map((row) => row.occurrence) };
     });
   }
 
@@ -175,6 +179,19 @@ export class VisionCheckpoints {
       // Keep the briefing eligible when its acknowledgment could not be written.
     }
   }
+}
+
+/** Stable context accompanies each handoff, independently of exception receipts. */
+function visionLines(recovery?: VisionRecovery): string[] {
+  if (recovery?.status !== "complete" || !recovery.vision) return [];
+  const sources = Object.values(recovery.sources).map(({ requested, readFrom }) =>
+    readFrom ? `${requested.requestId}${requested.requestId === readFrom.requestId ? "" : " → " + readFrom.requestId} (${readFrom.proposalId})` : requested.requestId);
+  return [
+    `Arcadia vision · ${recovery.vision.lessonId} v${recovery.vision.version}`,
+    recovery.vision.text,
+    `Source records · ${sources.join(" · ")}`,
+    ...recovery.intentions.map((i) => `${i.id} (${i.milestone}) ${i.name}`)
+  ];
 }
 
 function isIntentionCause(cause: Cause): boolean {
