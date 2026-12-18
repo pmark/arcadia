@@ -55,9 +55,13 @@ describe("candidate capture limit", () => {
     expect(() => materializeCandidateTree(f.repo, tree, unbound)).toThrow(/exceeds/);
     writeFileSync(large, Buffer.alloc(size, 8));
     expect(() => snapshotCandidate(f.repo, base, { captureLimitBytes: LIMIT })).toThrow(/Candidate capture refused/);
+    f.git(["add", "large"]);
+    expect(() => materializeCandidateTree(f.repo, f.git(["write-tree"]), unbound, base)).toThrow(/exceeds/);
     writeFileSync(large, Buffer.alloc(size, 7));
     writeFileSync(path.join(f.repo, "added-large"), Buffer.alloc(size, 7));
     expect(() => snapshotCandidate(f.repo, base, { captureLimitBytes: LIMIT })).toThrow(/Candidate capture refused/);
+    f.git(["add", "large", "added-large"]);
+    expect(() => materializeCandidateTree(f.repo, f.git(["write-tree"]), unbound, base)).toThrow(/exceeds/);
   });
 
   it("keeps the candidate's mode for a mode-only change", () => {
