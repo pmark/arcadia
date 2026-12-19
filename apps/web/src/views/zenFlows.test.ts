@@ -135,7 +135,9 @@ describe("answer it (§3.2, §3.3, §5.2)", () => {
       { term: "Happens", value: "adds one package" },
       { term: "Undo", value: "easy" },
       { term: "Costs", value: "nothing" },
-      { term: "Seen by", value: "only you" }
+      { term: "Seen by", value: "only you" },
+      { term: "Time waiting", value: "Unknown" },
+      { term: "Time eligible for help", value: "Unknown" }
     ]);
     expect(view.big.map((b) => [b.label, b.suggested])).toEqual([
       ["Allow once", true],

@@ -3,7 +3,8 @@
  * touches the store directly. Every method returns plain JSON-safe data.
  */
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
-import { readWorkSnapshot } from "./workSnapshot.js";
+import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
+import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
@@ -185,11 +186,13 @@ function recoverCheckpointVision(stateDir: string, env: NodeJS.ProcessEnv): Visi
 
 export class LoopApi {
   readonly store: LoopStore;
+  private readonly waits: WaitClock;
   /** How Arcadia Local runs programs; tests swap in fakes so the real proxy is never touched. */
   localDeps: LocalDeps = realLocalDeps;
 
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date(), recoverVision = () => recoverCheckpointVision(stateDir, env)) {
     this.store = new LoopStore(stateDir);
+    this.waits = new WaitClock(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
     this.visionLedger = new VisionLedger(this.store.stateDir, () => this.visions.portfolio(), (slug) => this.store.readProject(slug) !== null, clock);
@@ -258,8 +261,31 @@ export class LoopApi {
 
   // ---- reading ----
 
-  workSnapshot(): ReturnType<typeof readWorkSnapshot> {
-    return readWorkSnapshot(this.store, this.env, this.clock());
+  workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
+    const now = this.clock();
+    return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
+  }
+
+  observeRequestWaits(): void {
+    const now = this.clock();
+    try {
+      withWaitTiming(readWorkSnapshot(this.store, this.env, now), this.waits, now, true);
+    } catch (error) {
+      this.waits.invalidate();
+      throw error;
+    }
+  }
+
+  cardsWithWaitTiming(query: CardQuery = {}): (DecisionCard & { wait?: WaitTiming })[] {
+    const cards = this.listCards(query);
+    if (cards.length === 0) return cards;
+    const timings = new Map(this.workSnapshot(cards.map((card) => card.project)).projects.flatMap((project) => project.items.flatMap((item) =>
+      item.wait ? [[item.wait.id, item.wait] as const] : []
+    )));
+    return cards.map((card) => {
+      const wait = timings.get(requestWaitId(card, cardItemId(card)));
+      return wait ? { ...card, wait } : card;
+    });
   }
 
   status(): LoopStatus {
@@ -1049,7 +1075,17 @@ export class LoopApi {
   board(): BoardView {
     this.wakeBoard();
     this.syncOperatorSteps();
-    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+    const view = boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+    const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
+    if (steps.length === 0) return view;
+    const snapshot = this.workSnapshot(steps.map((step) => step.project));
+    const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
+    for (const step of steps) {
+      const item = items.get(`task:${step.project}:${step.planTask}`);
+      const timing = item?.freshness === "fresh" && item.steps.some(({ code }) => code === step.code) ? item.wait : null;
+      step.wait = { elapsedMs: timing?.elapsedMs ?? null, eligibleMs: timing?.eligibleMs ?? null };
+    }
+    return view;
   }
 
   /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */

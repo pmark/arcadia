@@ -100,6 +100,8 @@ export interface LoopApiLike {
   getProject(slug: string): LoopProject;
   personas(): { id: PersonaId; name: string; role: string; stance: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
+  cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
+  observeRequestWaits?(): void;
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
@@ -522,7 +524,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
-    cards: (o) => Promise.resolve().then(() => api.listCards({ project: o?.project, open: o?.open === true ? true : undefined }).filter((c) => (o?.open === false ? !!c.answer : true))),
+    cards: (o) => Promise.resolve().then(() => {
+      const query = { project: o?.project, open: o?.open === true ? true : undefined };
+      const cards = api.cardsWithWaitTiming?.(query) ?? api.listCards(query);
+      return cards.filter((card) => o?.open !== false || !!card.answer);
+    }),
 
     answerCard: (cardId, input: CardAnswerInput) =>
       Promise.resolve().then(() => {
