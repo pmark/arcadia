@@ -20,6 +20,7 @@ import path from "node:path";
 import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
+import { trackTaskWaitContinuity } from "./waitContinuity.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxConcurrent: 1,
@@ -199,7 +200,11 @@ export class LoopStore {
   }
 
   writeProject(project: LoopProject): void {
-    writeJsonAtomic(this.projectFile(project.slug), project);
+    const file = this.projectFile(project.slug);
+    withFileLock(file, () => {
+      trackTaskWaitContinuity(readJson<LoopProject>(file), project);
+      writeJsonAtomic(file, project);
+    });
   }
 
   /** Read, change and write one project. The mutator may return a value. */

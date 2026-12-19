@@ -6,6 +6,7 @@ import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
 import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
+import { cardTaskReady, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
 
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
@@ -104,6 +105,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   const b = valid(input.board, `board:${slug}`);
   const project = p.value;
   const tasks = project?.tasks ?? [];
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  const plansById = new Map(project?.plans.map((plan) => [plan.id, plan]));
   const steps = b.value ?? [];
   const cards = c.value ?? [];
   const due = new Set(project ? operatorStepsDue(project).map(({ task }) => task.id) : []);
@@ -138,17 +141,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       return ref != null && (!task || (step.planTask != null && Boolean(step.doneAt) !== (isSettled(task) || task.status === "skipped")));
     });
     const freshness = sources.find((source) => source.state !== "fresh")?.state ?? (mismatch ? "contradictory" : "fresh");
-    // A project or linked board write can conceal a transition between two
-    // eligible samples. Discard that interval even if the final state agrees.
-    const continuity = JSON.stringify([p.revision, board.length ? b.revision : null]);
-    const prerequisites = linked.every((task) => {
-      const plan = project?.plans.find((entry) => entry.id === task.planId);
-      return plan?.status === "approved" && !plan.parked && !task.withdrawn &&
-        task.status !== "skipped" && task.status !== "done" && task.dependsOn.every((id) => {
-          const dep = tasks.find((entry) => entry.id === id && entry.planId === task.planId);
-          return isSettled(dep) || dep?.status === "skipped";
-        });
-    }) && !board.some((step) => step.parked);
+    const prerequisites = linked.every((task) => cardTaskReady(task, plansById.get(task.planId), tasksById)) &&
+      !board.some((step) => step.parked);
     const roots = linked.filter((t) => card ? t.openCardId === card.id : holds.has(t.id) || due.has(t.id));
     const effects = [...new Set(roots.flatMap((t) => [...(holds.get(t.id)?.taskIds ?? [])].filter((id) => id !== t.id)))];
     return {
@@ -161,7 +155,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       wait: null,
       request: card ? {
         id: requestWaitId(card, id), newRequest: card.observeWait === true,
-        eligible: freshness === "fresh" && actionable(card) && prerequisites, continuity,
+        eligible: freshness === "fresh" && actionable(card) && prerequisites,
+        continuity: waitContinuity(linked, board),
         answeredAt: c.state === "fresh" ? card.answer?.answeredAt ?? null : null
       } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
@@ -195,10 +190,10 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const entry = item(id, task.title, handLaunch ? "operator" : task.owner ?? "agent", move, [task], board);
     if (task.owner === "operator") {
       entry.request = {
-        id: waitId(slug, id, [task.planId, task.title, task.acceptance, task.dependsOn, task.instructions]),
+        id: waitId(slug, id, operatorWaitScope(task)),
         newRequest: task.observeWait === true,
         eligible: entry.move === "do-step",
-        continuity: JSON.stringify([p.revision, board.length ? b.revision : null]),
+        continuity: waitContinuity([task], board),
         answeredAt: entry.freshness === "fresh" && isSettled(task) ? board.find((step) => step.doneAt)?.doneAt ?? task.updatedAt : null
       };
     }

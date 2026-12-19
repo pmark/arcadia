@@ -10,13 +10,15 @@
  * An agent step becomes a loop task only when the operator presses Launch.
  * Its status is then the task's status, read live; nothing is copied.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
 import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
+import { withFileLock, writeJsonAtomic } from "./store.js";
+import { trackBoardWaitContinuity } from "./waitContinuity.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId, StepInstruction, TaskAttempt, TaskStatus } from "./types.js";
 
 export const BOARD_SCHEMA = "arcadia-board-v1" as const;
@@ -29,6 +31,8 @@ export const BOARD_STEP_KINDS: readonly BoardStepKind[] = ["agent", "agent-mac",
 export type BoardInstruction = StepInstruction;
 
 export interface BoardStep {
+  /** Host revision of this step's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** Short stable code, e.g. PPN-3. */
   code: string;
   /** The loop project slug this step belongs to. */
@@ -230,10 +234,10 @@ export function readBoard(stateDir: string): BoardFile | null {
 
 export function writeBoard(stateDir: string, board: BoardFile): void {
   const file = boardFile(stateDir);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(board, null, 2)}\n`, "utf8");
-  renameSync(temp, file);
+  withFileLock(file, () => {
+    trackBoardWaitContinuity(readBoard(stateDir)?.steps ?? [], board.steps);
+    writeJsonAtomic(file, board);
+  });
 }
 
 export { MAX_INSTRUCTIONS };

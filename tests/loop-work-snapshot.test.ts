@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +58,29 @@ const attempt: TaskAttempt = {
 };
 
 describe("operator request wait clock", () => {
+  it.each(["control", "unrelated Focus write", "unrelated task write"])("credits a continuously due MIDI step across %s", (scenario) => {
+    const { api, add, advance } = setup();
+    const check = add("midi", true);
+    const unrelated = add("midi");
+    api.importBoard({
+      title: "Focus", projects: [{ slug: "second", title: "Second" }],
+      steps: [{ code: "SECOND-1", project: "second", group: "Checks", kind: "you", title: "Other check", instructions: ["Check the other project"] }]
+    });
+    api.syncOperatorSteps();
+    const sample = (seconds: number) => {
+      advance(new Date(+time + seconds * 1000));
+      api.observeRequestWaits();
+    };
+    sample(0);
+    sample(30);
+    advance(new Date(+time + 45_000));
+    if (scenario === "unrelated Focus write") api.markBoardStep("SECOND-1", { checked: [0] });
+    if (scenario === "unrelated task write") patchTask(api, unrelated.id, { status: "skipped" });
+    sample(60);
+    const step = api.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${check.id}`);
+    expect(step).toMatchObject({ move: "do-step", wait: { elapsedMs: 60_000, eligibleMs: 60_000, assistanceTimingReady: true } });
+  });
+
   it("tracks a cardless device check when its prerequisite merges and excludes a defer and return between samples", () => {
     const { api, dir, advance, restart } = setup();
     const plan = api.addPlan("midi", { title: "Walk away and check the device", outcome: "Verify MIDI input" });
@@ -92,14 +115,39 @@ describe("operator request wait clock", () => {
     expect(wait()).toMatchObject({ id: first?.id, elapsedMs: 60_000, eligibleMs: 30_000, assistanceTimingReady: false });
     sample(120);
     expect(wait()).toMatchObject({ id: first?.id, elapsedMs: 90_000, eligibleMs: 60_000, assistanceTimingReady: true });
+    advance(at(125));
+    patchTask(api, build.id, { status: "ready" });
+    advance(at(135));
+    patchTask(api, build.id, { status: "done" });
+    sample(150);
+    expect(wait()).toMatchObject({ id: first?.id, eligibleMs: 60_000, assistanceTimingReady: false });
     const saved = readFileSync(path.join(dir, "request-waits.json"), "utf8");
     const restarted = restart();
     expect(wait(restarted)).toMatchObject({ id: first?.id, startedAt: at(30).toISOString(), eligibleMs: 60_000, assistanceTimingReady: false });
     expect(readFileSync(path.join(dir, "request-waits.json"), "utf8")).toBe(saved);
-    sample(150, restarted);
-    expect(wait(restarted)).toMatchObject({ id: first?.id, eligibleMs: 60_000, assistanceTimingReady: false });
     sample(180, restarted);
+    expect(wait(restarted)).toMatchObject({ id: first?.id, eligibleMs: 60_000, assistanceTimingReady: false });
+    sample(210, restarted);
     expect(wait(restarted)).toMatchObject({ id: first?.id, eligibleMs: 90_000, assistanceTimingReady: true });
+    advance(at(215));
+    restarted.markBoardStep(operatorStepCode(check.id), { park: { wake: { kind: "someday" } } });
+    advance(at(225));
+    restarted.markBoardStep(operatorStepCode(check.id), { park: null });
+    sample(240, restarted);
+    expect(wait(restarted)).toMatchObject({ id: first?.id, eligibleMs: 90_000, assistanceTimingReady: false });
+  });
+
+  it("leaves damaged wait history intact and withholds timing", () => {
+    const { api, add, dir } = setup();
+    const task = add("midi", true);
+    api.syncOperatorSteps();
+    const file = path.join(dir, "request-waits.json");
+    const damaged = '{"incomplete":';
+    writeFileSync(file, damaged);
+    expect(() => api.observeRequestWaits()).toThrow(SyntaxError);
+    expect(api.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${task.id}`)?.wait)
+      .toMatchObject({ startedAt: null, elapsedMs: null, eligibleMs: null, assistanceTimingReady: false });
+    expect(readFileSync(file, "utf8")).toBe(damaged);
   });
 
   it("leaves a due legacy operator step unknown when there is no timing provenance", () => {

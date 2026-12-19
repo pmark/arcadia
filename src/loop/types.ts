@@ -266,6 +266,8 @@ export interface LoopTask {
   owner?: TaskOwner;
   /** This operator step was created with host wait observation available. */
   observeWait?: true;
+  /** Host revision of this task's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** An operator step's instructions, in order. */
   instructions?: StepInstruction[];
   persona: PersonaId;
