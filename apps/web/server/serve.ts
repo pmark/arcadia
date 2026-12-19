@@ -422,17 +422,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
   };
   if (opts.api.observeRequestWaits) {
-    let nextSetUp = 0;
     const observe = () => {
-      try {
-        if (Date.now() >= nextSetUp) {
-          nextSetUp = Date.now() + 10 * 60_000;
-          opts.api.autoSetUpBoard?.();
-        }
-        opts.api.maintainBoard?.();
-      } catch (error) {
-        log(`Maintaining Focus Board failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
       try {
         opts.api.observeRequestWaits?.();
       } catch (error) {

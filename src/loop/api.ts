@@ -1073,18 +1073,8 @@ export class LoopApi {
   // ---- the Focus Board ----
 
   board(): BoardView {
-    this.maintainBoard();
-    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
-  }
-
-  /** Host maintenance, separate from the app's board read. */
-  maintainBoard(): void {
     this.wakeBoard();
     this.syncOperatorSteps();
-  }
-
-  /** The app reads persisted steps and projects wait facts without advancing the clock. */
-  operatorBoard(): BoardView {
     const view = boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
     if (steps.length === 0) return view;

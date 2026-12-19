@@ -130,8 +130,6 @@ export interface LoopApiLike {
   setTheme?(slug: string, input: { accent: string; mark: string }): { accent: string; mark: string };
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
-  operatorBoard?: import("../../../src/loop/api.ts").LoopApi["operatorBoard"];
-  maintainBoard?(): void;
   markBoardStep?(code: string, patch: StepPatch): unknown;
   /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
   setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
@@ -345,12 +343,23 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
   const launchState = { on: !!opts.launch, reason: opts.launch ? null : (opts.launchOffReason ?? LAUNCH_OFF_REASON) };
   const refreshState = { on: !!opts.refresh, reason: opts.refresh ? null : REFRESH_OFF_REASON, everyMinutes: opts.refresh ? (opts.refreshEveryMinutes ?? null) : null };
+  // Board projects with no coordinator yet are set up on their own when their only checkout is found (setUpBoard.ts),
+  // at most every ten minutes, so the board never asks the operator to register a project by hand.
+  let autoSetUpAt = 0;
+  const autoSetUp = () => {
+    if (!api.autoSetUpBoard || Date.now() - autoSetUpAt < 10 * 60_000) return;
+    autoSetUpAt = Date.now();
+    try {
+      api.autoSetUpBoard();
+    } catch {
+      // Setting up is a help, never a reason the board can't be read.
+    }
+  };
   const readBoard = (): Board => {
-    const view = api.operatorBoard
-      ? guard(() => api.operatorBoard!())
-      : api.board
-        ? guard(() => api.board!())
-        : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
+    autoSetUp();
+    const view = api.board
+      ? guard(() => api.board!())
+      : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
     // An older loop's view has no refresh times.
     return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState };
   };

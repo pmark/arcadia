@@ -39,27 +39,35 @@ it("shows verified and unknown MIDI Operator waits through the Focus board read 
     }, now);
     api.setPlanStatus(slug, plan.id, "approved");
     api.setPlanStatus(slug, oldPlan.id, "approved");
-    api.maintainBoard();
-    expect(api.operatorBoard().steps.some((step) => step.planTask === check.id)).toBe(false);
+    expect(api.board().steps.some((step) => step.planTask === check.id)).toBe(false);
 
     api.store.updateProject(slug, (project) => {
       project.tasks.find(({ id }) => id === prerequisite.id)!.pendingMerges = [];
     }, now);
-    api.maintainBoard();
+    api.board();
+    const observerSetUp = vi.spyOn(api, "autoSetUpBoard");
+    const observerWake = vi.spyOn(api, "wakeBoard");
+    const observerSync = vi.spyOn(api, "syncOperatorSteps");
     for (const seconds of [0, 30, 60]) {
       now = new Date(start + seconds * 1000);
       api.observeRequestWaits();
     }
+    expect(observerSetUp).not.toHaveBeenCalled();
+    expect(observerWake).not.toHaveBeenCalled();
+    expect(observerSync).not.toHaveBeenCalled();
     now = new Date(start + 180_000);
     const reopened = host();
-    const maintain = vi.spyOn(reopened, "maintainBoard");
+    const wake = vi.spyOn(reopened, "wakeBoard");
     const observe = vi.spyOn(reopened, "observeRequestWaits");
     const setUp = vi.spyOn(reopened, "autoSetUpBoard");
     const source = createLoopSource(reopened, { conversationsDir: join(dir, "conversations") });
     const files = () => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile()).map((entry) => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name), "utf8")]));
     const before = files();
-    expect(reopened.listCards()).toEqual([]);
+    expect(await source.cards()).toEqual([]);
+    expect(files()).toEqual(before);
+    expect(wake).not.toHaveBeenCalled();
+    expect(setUp).not.toHaveBeenCalled();
     const board = await ROUTES.board.call(source);
     const render = (task: string) => renderToStaticMarkup(
       <SourceProvider source={source}>
@@ -72,9 +80,9 @@ it("shows verified and unknown MIDI Operator waits through the Focus board read 
     expect(render(legacy.id)).toContain("<dt>Time eligible for help</dt><dd>Unknown</dd>");
     await ROUTES.board.call(source);
     expect(files()).toEqual(before);
-    expect(maintain).not.toHaveBeenCalled();
+    expect(wake).toHaveBeenCalledTimes(2);
     expect(observe).not.toHaveBeenCalled();
-    expect(setUp).not.toHaveBeenCalled();
+    expect(setUp).toHaveBeenCalledTimes(1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
