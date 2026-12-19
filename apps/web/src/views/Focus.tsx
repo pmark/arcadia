@@ -764,12 +764,16 @@ function AsOf({ board }: { board: Board }) {
       <span className="row-tight">
         <span className="t-small muted" aria-hidden="true">
           {busy ? (
-            "Reading GitHub…"
+            <>
+              <span className="as-of-long">Reading GitHub…</span>
+              <span className="as-of-short">Reading…</span>
+            </>
           ) : read ? (
             <>
               <span className="as-of-word">Board updated </span>
               <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
-                {ago(read)}
+                <span className="as-of-long">{ago(read)}</span>
+                <span className="as-of-short">{shortAgo(read)}</span>
               </time>
             </>
           ) : board.asOf ? (
@@ -1130,6 +1134,17 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
 }
 
 const RELATIVE = typeof Intl !== "undefined" && "RelativeTimeFormat" in Intl ? new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }) : null;
+
+/** The board's age in a few characters ("10m", "3h", "8d"), for the narrowest phones. */
+export function shortAgo(iso: string, now: number = Date.now()): string {
+  // Rounded exactly as ago() rounds, so "8d" and "8 days ago" always agree.
+  const minutes = Math.round((Date.parse(iso) - now) / 60_000);
+  if (Number.isNaN(minutes)) return "";
+  if (Math.abs(minutes) < 1) return "now";
+  if (Math.abs(minutes) < 60) return `${Math.abs(minutes)}m`;
+  const hours = Math.round(minutes / 60);
+  return Math.abs(hours) < 24 ? `${Math.abs(hours)}h` : `${Math.abs(Math.round(hours / 24))}d`;
+}
 
 export function ago(iso: string, now: number = Date.now()): string {
   const minutes = Math.round((Date.parse(iso) - now) / 60_000);
