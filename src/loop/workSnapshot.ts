@@ -97,12 +97,22 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   const cap = project ? projectCap(project, now) : null;
   const startRefusal = gate.state === "fresh" && gate.value?.state !== "on" ? gate.value?.reason : null;
   const launchRefusal = killed.state === "fresh" && killed.value ? "The loop's OFF switch is set." : cap?.ok === false && p.state === "fresh" ? cap.reason : null;
+  const questions = new Map<string, DecisionCard[]>();
+  for (const card of cards) {
+    if (!requiresAction(card)) continue;
+    const id = card.kind === "needs-you" ? `question:${questionScope(slug, card.questionKey)}` : `card:${slug}:${card.id}`;
+    const entries = questions.get(id) ?? [];
+    entries.push(card);
+    questions.set(id, entries);
+  }
+  const conflictingCards = [...questions.values()].filter((entries) => entries.length > 1).flat();
   const unresolved = new Set(tasks.filter((task) =>
     !project?.plans.some((plan) => plan.id === task.planId) ||
     task.dependsOn.some((id) => !tasks.some((dep) => dep.id === id && dep.planId === task.planId)) ||
     (task.openCardId !== null && !cards.some((card) => card.id === task.openCardId && actionable(card))) ||
     (task.status === "needs-you" && !task.openCardId) ||
-    (task.boardCode && !steps.some((step) => stepLinks(task, step)))
+    (task.boardCode && !steps.some((step) => stepLinks(task, step))) ||
+    conflictingCards.some((card) => task.id === card.taskId || task.openCardId === card.id)
   ).map((task) => task.id));
 
   function item(id: string, title: string, owner: WorkItem["owner"], move: Move, linked: LoopTask[], board: BoardStep[], card?: DecisionCard): WorkItem {
@@ -129,19 +139,10 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
 
   const items: WorkItem[] = [];
   const represented = new Set<string>();
-  const questions = new Map<string, DecisionCard[]>();
-  for (const card of cards) {
-    if (!requiresAction(card)) continue;
-    const isQuestion = card.kind === "needs-you";
-    const id = isQuestion ? `question:${questionScope(slug, card.questionKey)}` : `card:${slug}:${card.id}`;
-    const entries = questions.get(id) ?? [];
-    entries.push(card);
-    questions.set(id, entries);
-  }
   for (const [id, entries] of questions) {
     const [card] = entries;
     const linked = tasks.filter((task) => entries.some((entry) => task.id === entry.taskId || task.openCardId === entry.id));
-    // Only an open question replaces the linked work's next move. History never hides it.
+    // An open or conflicting question governs the next move for its linked work.
     if (entries.some(actionable) || entries.length > 1) for (const task of linked) represented.add(task.id);
     const board = steps.filter((step) => linked.some((task) => stepLinks(task, step)));
     const question = item(id, card.title, "operator", card.answer ? "none" : card.kind === "fix-it" ? "check-setup" : "answer", linked, board, card);

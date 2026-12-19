@@ -248,15 +248,39 @@ describe("device refresh and source contracts", () => {
     expect(api.workSnapshot()).toMatchObject({ nothingNeedsYou: false, projects: [{ items: [{ move: "refresh" }] }, { state: "complete" }] });
   });
 
+  it.each(["done", "parked"] as const)("keeps a %s Focus step with a missing plan task uncertain", (state) => {
+    const { api, dir } = setup();
+    const board = readBoard(dir)!;
+    board.steps.push({
+      code: "MIDI-1", project: "midi", kind: "you", group: "Verify", title: "Verify output", detail: "Run the check", planTask: "task_missing",
+      ...(state === "done" ? { doneAt: time.toISOString(), doneBy: "operator" as const } :
+        { parked: { at: time.toISOString(), by: "operator" as const, wake: { kind: "someday" as const } } })
+    });
+    writeBoard(dir, board);
+    expect(api.workSnapshot()).toMatchObject({ nothingNeedsYou: false, projects: [
+      { items: [{ move: "refresh", freshness: "contradictory", heldTaskIds: null }] }, { state: "complete" }
+    ] });
+    expect(readBoard(dir)).toEqual(board);
+  });
+
   it("quarantines every task linked to a contradictory duplicate question", () => {
-    const { api, add } = setup();
+    const { api, add, dir } = setup();
     const first = add("midi", true);
     const second = api.addTask("midi", { planId: first.planId, title: "Verify output", acceptance: ["Verified"] });
     const card = question(api, first);
+    const board = readBoard(dir)!;
+    board.steps.push({ code: "MIDI-2", project: "midi", kind: "agent", group: "Verify", title: "Verify output", detail: "Run the check", taskId: second.id });
+    writeBoard(dir, board);
+    expect(api.workSnapshot().projects[0].items[1]).toMatchObject({ move: "check-launch", steps: [{ code: "MIDI-2" }] });
     api.store.updateCards((file) => file.cards.push({ ...card, id: "duplicate", taskId: second.id }));
     expect(api.workSnapshot()).toMatchObject({ nothingNeedsYou: false, projects: [{ items: [
-      { id: "question:midi:device", move: "refresh", answer: null, cardId: null, tasks: [{ id: first.id }, { id: second.id }] }
+      { id: "question:midi:device", move: "refresh", answer: null, cardId: null, tasks: [{ id: first.id }, { id: second.id }], steps: [{ code: "MIDI-2" }] }
     ] }, { state: "complete" }] });
+
+    question(api, second, "separate-question");
+    expect(api.workSnapshot().projects[0].items.map((item) => [item.id, item.move])).toEqual([
+      ["question:midi:device", "refresh"], ["question:midi:separate-question", "refresh"]
+    ]);
   });
 
   it("reads durable vision proof only from the matching landed task and passing report", () => {
