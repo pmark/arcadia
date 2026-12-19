@@ -4,11 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { boardFile, readBoard, writeBoard } from "../src/loop/board.js";
-import { raiseCard } from "../src/loop/cards.js";
+import { batchPending, raiseCard } from "../src/loop/cards.js";
 import { nextReadyTask } from "../src/loop/model.js";
 import { operatorStepCode } from "../src/loop/operatorSteps.js";
 import type { DecisionCard, LoopTask, TaskAttempt } from "../src/loop/types.js";
 import { projectWorkSnapshot, type WorkSnapshotReads } from "../src/loop/workSnapshot.js";
+import * as storeWrites from "../src/loop/store.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -39,7 +40,7 @@ function setup(withBoard = true) {
     api.setPlanStatus(slug, plan.id, "approved");
     return task;
   };
-  return { api, dir, add, restart, advance: () => { now = later; } };
+  return { api, dir, add, restart, advance: (at = later) => { now = at; } };
 }
 
 function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>) {
@@ -56,6 +57,102 @@ const attempt: TaskAttempt = {
   id: "attempt-1", persona: "ellis", workerId: "worker-1", startedAt: time.toISOString(), endedAt: null, outcome: null, summary: null, links: []
 };
 
+describe("operator request wait clock", () => {
+  it("starts at the first verified eligible observation and survives refresh, reminders, replies and restart", () => {
+    const { api, add, advance, restart } = setup();
+    const task = add("midi");
+    const card = question(api, task);
+    patchTask(api, task.id, { dependsOn: ["missing"] });
+    const wait = (host = api) => host.cardsWithWaitTiming().find((item) => item.id === card.id)?.wait;
+    api.observeRequestWaits();
+    expect(wait()).toMatchObject({ startedAt: null, assistanceTimingReady: false });
+    advance(later);
+    patchTask(api, task.id, { dependsOn: [] });
+    expect(wait()?.startedAt).toBeNull();
+    api.observeRequestWaits();
+    const started = wait();
+    expect(started).toMatchObject({ startedAt: later.toISOString(), elapsedMs: 0, eligibleMs: 0 });
+    const at = new Date(+later + 30_000);
+    advance(at);
+    api.store.updateCards((file) => batchPending(file, at));
+    api.observeRequestWaits();
+    expect(wait()).toMatchObject({ id: started?.id, startedAt: later.toISOString(), elapsedMs: 30_000, eligibleMs: 30_000, assistanceTimingReady: true });
+    expect(wait(restart())).toMatchObject({ id: started?.id, startedAt: later.toISOString(), eligibleMs: 30_000, assistanceTimingReady: false });
+    api.answerCard(card.id, { optionId: "yes", note: "This is my reply." });
+    advance(new Date(+at + 300_000));
+    expect(wait(restart())).toMatchObject({ id: started?.id, startedAt: later.toISOString(), elapsedMs: 30_000, eligibleMs: 30_000, assistanceTimingReady: false });
+  });
+
+  it("excludes deferred, broken, unverified and offline intervals and restarts timing for a changed scope or new request", () => {
+    const { api, add, advance } = setup();
+    const task = add("midi");
+    const card = question(api, task);
+    const wait = () => api.workSnapshot().projects[0].items.find((item) => item.cardId === card.id)?.wait;
+    const sample = (seconds: number) => {
+      advance(new Date(+time + seconds * 1000));
+      api.observeRequestWaits();
+    };
+    sample(0);
+    sample(30);
+    const identity = wait()?.id;
+    api.parkPlan("midi", task.planId, { wake: { kind: "someday" } });
+    sample(60);
+    expect(wait()).toMatchObject({ id: identity, eligibleMs: 30_000, assistanceTimingReady: false });
+    api.store.updateProject("midi", (project) => { delete project.plans[0].parked; });
+    sample(90);
+    expect(wait()).toMatchObject({ id: identity, elapsedMs: 90_000, eligibleMs: 30_000, assistanceTimingReady: false });
+    patchTask(api, task.id, { dependsOn: ["missing"] });
+    sample(120);
+    expect(wait()?.eligibleMs).toBe(30_000);
+    patchTask(api, task.id, { dependsOn: [] });
+    sample(150);
+    const offline = vi.spyOn(api.store, "readProject").mockImplementationOnce(() => { throw new Error("Unavailable"); });
+    sample(180);
+    offline.mockRestore();
+    sample(210);
+    expect(wait()).toMatchObject({ eligibleMs: 30_000, assistanceTimingReady: false });
+    sample(240);
+    expect(wait()).toMatchObject({ eligibleMs: 60_000, assistanceTimingReady: true });
+    advance(new Date(+time + 1_800_000));
+    expect(wait()).toMatchObject({ eligibleMs: 60_000, assistanceTimingReady: false });
+    sample(1_800);
+    expect(wait()).toMatchObject({ eligibleMs: 60_000, assistanceTimingReady: false });
+    sample(1_830);
+    expect(wait()).toMatchObject({ eligibleMs: 90_000, assistanceTimingReady: true });
+    api.store.updateCards((file) => { file.cards[0].options[0].consequence = "Replace the change"; });
+    expect(wait()).toMatchObject({ startedAt: null, assistanceTimingReady: false });
+    sample(1_860);
+    expect(wait()?.id).not.toBe(identity);
+    const next = question(api, task, "a-new-question");
+    sample(1_890);
+    expect(api.workSnapshot().projects[0].items.find((item) => item.cardId === next.id)?.wait)
+      .toMatchObject({ startedAt: new Date(+time + 1_890_000).toISOString(), eligibleMs: 0 });
+  });
+
+  it("never backdates legacy requests or grants timing evidence after a failed save", () => {
+    const { api, add, advance } = setup();
+    const task = add("midi");
+    question(api, task, "legacy");
+    question(api, task, "new");
+    api.store.updateCards((file) => { delete file.cards[0].observeWait; });
+    const waits = () => api.workSnapshot().projects[0].items.map((item) => item.wait);
+    advance();
+    const failure = vi.spyOn(storeWrites, "writeJsonAtomic").mockImplementationOnce(() => { throw new Error("Disk unavailable"); });
+    try {
+      expect(() => api.observeRequestWaits()).toThrow("Disk unavailable");
+    } finally {
+      failure.mockRestore();
+    }
+    expect(waits().map((wait) => [wait?.elapsedMs, wait?.eligibleMs, wait?.assistanceTimingReady])).toEqual([
+      [null, null, false], [null, null, false]
+    ]);
+    api.observeRequestWaits();
+    const [legacy, current] = waits();
+    expect(legacy?.startedAt).toBeNull();
+    expect(current).toMatchObject({ startedAt: later.toISOString(), assistanceTimingReady: false });
+  });
+});
+
 describe("shared work snapshot", () => {
   it("joins by scoped ids, keeps separate questions, and retains original request time across restart", () => {
     const { api, add, restart, advance } = setup();
@@ -65,6 +162,7 @@ describe("shared work snapshot", () => {
     api.markBoardStep(code, { checked: [0] });
     const card = question(api, task);
     question(api, task, "other-device");
+    api.observeRequestWaits();
     const initial = api.workSnapshot().projects[0];
     expect(initial.items.map((item) => item.id)).toEqual(["question:midi:device", "question:midi:other-device"]);
     expect(initial.items[0]).toMatchObject({ owner: "operator", project: "midi", freshness: "fresh", move: "answer", tasks: [{ id: task.id }], steps: [{ code, checked: [0] }], consequences: [{ optionId: "yes", effect: "Keep the change" }, { optionId: "no", effect: "Leave it as it was" }] });
@@ -190,7 +288,7 @@ describe("device refresh and source contracts", () => {
     }
     const recovered = desktop.workSnapshot();
     expect(recovered).toEqual(phone.workSnapshot());
-    expect(recovered.projects[0]).toMatchObject({ state: "complete", items: [{ move: "none", firstActionableAt: time.toISOString(), answer: { optionId: "yes", answeredAt: later.toISOString() }, steps: [{ checked: [0] }], tasks: [{ complete: true }] }, { move: "none" }] });
+    expect(recovered.projects[0]).toMatchObject({ state: "complete", items: [{ move: "none", firstActionableAt: null, answer: { optionId: "yes", answeredAt: later.toISOString() }, steps: [{ checked: [0] }], tasks: [{ complete: true }] }, { move: "none" }] });
     expect(() => api.answerCard(card.id, { optionId: "no" })).toThrow(/already answered/);
     expect(api.store.readCards().cards).toHaveLength(1);
   });

@@ -74,6 +74,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
+    observeWait: true,
     createdAt: now.toISOString(),
     batchId: null,
     answer: null

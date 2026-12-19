@@ -633,6 +633,8 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** Requests raised with host wait observation available. Older cards have no such proof. */
+  observeWait?: true;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;

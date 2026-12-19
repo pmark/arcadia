@@ -5,6 +5,7 @@ import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHol
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
+import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
 
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
@@ -25,6 +26,8 @@ export interface WorkItem {
   steps: { code: string; checked: number[] | null }[];
   answer: CardAnswer | null;
   firstActionableAt: string | null;
+  wait: WaitTiming | null;
+  request: WaitObservation | null;
   consequences: { optionId: string; label: string; effect: string }[];
   /** Null means that the impact was not established. Count distinct ids across items. */
   heldTaskIds: string[] | null;
@@ -65,8 +68,16 @@ function valid<T>(read: Read<T>, source: string): Read<T> {
   return read;
 }
 
-function firstActionableAt(card: DecisionCard): string | null {
-  return Number.isFinite(Date.parse(card.createdAt)) ? card.createdAt : null;
+export function requestWaitId(card: DecisionCard, itemId: string): string {
+  const revision = createHash("sha256").update(JSON.stringify([
+    card.id, card.taskId, card.kind, card.title, card.body,
+    card.options.map(({ id, label, consequence }) => [id, label, consequence])
+  ])).digest("hex");
+  return JSON.stringify([card.project, itemId, revision]);
+}
+
+export function cardItemId(card: DecisionCard): string {
+  return card.kind === "needs-you" ? `question:${questionScope(card.project, card.questionKey)}` : `card:${card.project}:${card.id}`;
 }
 
 function requiresAction(card: DecisionCard): boolean {
@@ -100,7 +111,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   const questions = new Map<string, DecisionCard[]>();
   for (const card of cards) {
     if (!requiresAction(card)) continue;
-    const id = card.kind === "needs-you" ? `question:${questionScope(slug, card.questionKey)}` : `card:${slug}:${card.id}`;
+    const id = cardItemId(card);
     const entries = questions.get(id) ?? [];
     entries.push(card);
     questions.set(id, entries);
@@ -123,6 +134,14 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       return ref != null && (!task || (step.planTask != null && Boolean(step.doneAt) !== (isSettled(task) || task.status === "skipped")));
     });
     const freshness = sources.find((source) => source.state !== "fresh")?.state ?? (mismatch ? "contradictory" : "fresh");
+    const prerequisites = linked.every((task) => {
+      const plan = project?.plans.find((entry) => entry.id === task.planId);
+      return plan?.status === "approved" && !plan.parked && !task.withdrawn &&
+        task.status !== "skipped" && task.status !== "done" && task.dependsOn.every((id) => {
+          const dep = tasks.find((entry) => entry.id === id && entry.planId === task.planId);
+          return isSettled(dep) || dep?.status === "skipped";
+        });
+    }) && !board.some((step) => step.parked);
     const roots = linked.filter((t) => card ? t.openCardId === card.id : holds.has(t.id) || due.has(t.id));
     const effects = [...new Set(roots.flatMap((t) => [...(holds.get(t.id)?.taskIds ?? [])].filter((id) => id !== t.id)))];
     return {
@@ -131,7 +150,13 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       tasks: linked.map((task) => ({ id: task.id, status: task.status, dependsOn: task.dependsOn, complete: p.state === "fresh" ? isSettled(task) : null })),
       steps: board.map((step) => ({ code: step.code, checked: step.kind === "you" && b.state === "fresh" ? step.checked ?? [] : null })),
       answer: c.state === "fresh" ? card?.answer ?? null : null,
-      firstActionableAt: card ? firstActionableAt(card) : null,
+      firstActionableAt: null,
+      wait: null,
+      request: card ? {
+        id: requestWaitId(card, id), newRequest: card.observeWait === true,
+        eligible: freshness === "fresh" && actionable(card) && prerequisites,
+        answeredAt: c.state === "fresh" ? card.answer?.answeredAt ?? null : null
+      } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
       heldTaskIds: freshness === "fresh" && roots.length > 0 && unresolved.size === 0 ? effects : null
     };
@@ -149,7 +174,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
-      firstActionableAt: null, consequences: [], heldTaskIds: null
+      request: null, consequences: [], heldTaskIds: null
     });
   }
   for (const task of tasks) {
@@ -287,4 +312,17 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
       return prior ? { slug: p.slug, project: verify(prior.project, p.project), cards: verify(prior.cards, p.cards), board: verify(prior.board, p.board) } : p;
     })
   }, env);
+}
+
+/** Host observation is explicit. All normal projections remain read-only. */
+export function withWaitTiming(snapshot: ReturnType<typeof readWorkSnapshot>, clock: WaitClock, now: Date, observe = false) {
+  const items = snapshot.projects.flatMap((project) => project.items);
+  const requests = items.flatMap((item) => item.request ? [item.request] : []);
+  if (observe) clock.observe(requests, now);
+  const timings = clock.timings(requests, now);
+  for (const item of items) {
+    item.wait = item.request ? timings.get(item.request.id) ?? null : null;
+    item.firstActionableAt = item.wait?.startedAt ?? null;
+  }
+  return snapshot;
 }

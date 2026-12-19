@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
-import { askWords, markName, moreAfter, zenAsks, zenState } from "./zen.ts";
+import { askWords, markName, moreAfter, zenAsks, zenAskView, zenState } from "./zen.ts";
 
 const project = (slug: string, title: string, health: ProjectSummary["health"], summary = ""): ProjectSummary => ({
   slug, title, brand: null, summary, health, openCards: 0, counts: {} as ProjectSummary["counts"], paused: false, lastActivityAt: null
@@ -11,6 +11,20 @@ const card = (id: string, kind: DecisionCard["kind"], projectSlug = "ppn", extra
 } as DecisionCard);
 
 describe("Zen words", () => {
+  it("shows unknown request waits and labels elapsed and eligible time separately", () => {
+    const request = card("a", "needs-you", "ppn", { questionKey: "use-device", title: "Use this device?" });
+    expect(zenAskView(request).facts).toEqual([
+      { term: "Time waiting", value: "Unknown" },
+      { term: "Time eligible for help", value: "Unknown" }
+    ]);
+    expect(zenAskView({
+      ...request, wait: { id: "wait", startedAt: request.createdAt, elapsedMs: 180_000, eligibleMs: 60_000, assistanceTimingReady: false }
+    }).facts).toEqual([
+      { term: "Time waiting", value: "3 min" },
+      { term: "Time eligible for help", value: "1 min" }
+    ]);
+  });
+
   it("says All calm, counts only what moves, and never draws a zero", () => {
     const state = zenState(portfolio([project("ppn", "PPN", "working"), project("nt", "Number Trek", "working"), project("mo", "MIDI Opener", "done")]), []);
     expect(state).toMatchObject({ sentence: "All calm.", line: "Two projects moving. Nothing needs you.", asks: [] });

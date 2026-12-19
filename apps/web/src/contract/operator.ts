@@ -561,6 +561,13 @@ export interface CardIcon {
 }
 
 export interface DecisionCard {
+  wait?: {
+    id: string;
+    startedAt: string | null;
+    elapsedMs: number | null;
+    eligibleMs: number | null;
+    assistanceTimingReady: boolean;
+  };
   id: string;
   project: string;
   taskId: string | null;
