@@ -6922,7 +6922,7 @@ details.activity-item[open] > .activity-item-line .step-line {
 }
 @media (max-width: 370px) {
   /* The narrowest phones: the three places are the navigation here, so Back steps aside on them, and the badge rides the Focus tab's corner. */
-  .places:is([data-place="board"], [data-place="activity"], [data-place="portfolio"]) .back-button {
+  .places:has(.seg):is([data-place="board"], [data-place="activity"], [data-place="portfolio"]) .back-button {
     display: none;
   }
   .places .seg .seg-item {
@@ -6942,7 +6942,7 @@ details.activity-item[open] > .activity-item-line .step-line {
     transform: scale(0.85);
   }
   /* Focus line: the board's age moves into the Refresh button's tooltip (screen readers keep the sentence). */
-  .focus .focus-header .as-of time {
+  .focus .focus-header .as-of:has(.btn) time {
     display: none;
   }
 }
