@@ -633,9 +633,9 @@ export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: 
   return due;
 }
 
-/** When nothing can start, count each waiting agent task once per root cause, even across a fork and join. */
-export function heldReason(project: LoopProject, env = process.env): string | null {
-  const holds = new Map<string, { label: string; count: number }>();
+/** Each waiting agent task appears once per root cause, even across a fork and join. */
+export function taskHolds(project: LoopProject, env = process.env): Map<string, { label: string; taskIds: Set<string> }> {
+  const holds = new Map<string, { label: string; taskIds: Set<string> }>();
   for (const plan of project.plans) {
     if (plan.status !== "approved" || plan.parked) continue;
     const tasks = project.tasks
@@ -678,15 +678,20 @@ export function heldReason(project: LoopProject, env = process.env): string | nu
           seen.add(key);
           label = `"${plan.title}" waits for "${conflict.title}", which works the same part of the project and`;
         }
-        const hold = holds.get(key) ?? { label, count: 0 };
-        hold.count++;
+        const hold = holds.get(key) ?? { label, taskIds: new Set<string>() };
+        hold.taskIds.add(target.id);
         holds.set(key, hold);
       }
     }
   }
+  return holds;
+}
+
+export function heldReason(project: LoopProject, env = process.env): string | null {
+  const holds = taskHolds(project, env);
   if (!holds.size) return null;
-  return [...holds.values()].sort((a, b) => b.count - a.count)
-    .map(({ label, count }) => `${label} holds ${count} task${count === 1 ? "" : "s"}`).join(", ");
+  return [...holds.values()].sort((a, b) => b.taskIds.size - a.taskIds.size)
+    .map(({ label, taskIds }) => `${label} holds ${taskIds.size} task${taskIds.size === 1 ? "" : "s"}`).join(", ");
 }
 
 /** A final operator step can still be due when no agent work is waiting. */

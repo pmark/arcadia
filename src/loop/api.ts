@@ -3,6 +3,7 @@
  * touches the store directly. Every method returns plain JSON-safe data.
  */
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
+import { readWorkSnapshot } from "./workSnapshot.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
@@ -256,6 +257,10 @@ export class LoopApi {
   }
 
   // ---- reading ----
+
+  workSnapshot(): ReturnType<typeof readWorkSnapshot> {
+    return readWorkSnapshot(this.store, this.env, this.clock());
+  }
 
   status(): LoopStatus {
     const cards = this.store.readCards().cards;

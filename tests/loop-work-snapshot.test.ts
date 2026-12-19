@@ -1,0 +1,260 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { boardFile, readBoard, writeBoard } from "../src/loop/board.js";
+import { raiseCard } from "../src/loop/cards.js";
+import { nextReadyTask } from "../src/loop/model.js";
+import { operatorStepCode } from "../src/loop/operatorSteps.js";
+import type { DecisionCard, LoopTask, TaskAttempt } from "../src/loop/types.js";
+import { projectWorkSnapshot, type WorkSnapshotReads } from "../src/loop/workSnapshot.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const time = new Date("2026-12-18T18:00:00Z");
+const later = new Date("2026-12-18T18:05:00Z");
+const env = { ARCADIA_LOOP: "1" };
+const options = [{ id: "yes", label: "Yes", consequence: "Keep the change" }, { id: "no", label: "No", consequence: "Leave it as it was" }];
+
+function setup() {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-work-snapshot-"));
+  dirs.push(dir);
+  let now = time;
+  const restart = () => new LoopApi(dir, env, () => now);
+  const api = restart();
+  api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir, settings: { maxConcurrent: 3 } });
+  api.registerProject({ slug: "second", title: "Second", repoPath: dir });
+  api.setEnabled(true);
+  api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [] });
+  const add = (slug: string, operator = false) => {
+    const plan = api.addPlan(slug, { title: "Test readiness", outcome: "Verified" });
+    const task = api.addTask(slug, {
+      planId: plan.id, title: "Check MIDI input", acceptance: ["Verified"],
+      ...(operator ? { owner: "operator" as const, instructions: [{ text: "Play a note" }] } : {})
+    });
+    api.setPlanStatus(slug, plan.id, "approved");
+    return task;
+  };
+  return { api, dir, add, restart, advance: () => { now = later; } };
+}
+
+function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>) {
+  api.store.updateProject("midi", (project) => Object.assign(project.tasks.find((t) => t.id === taskId)!, patch), later);
+}
+
+function question(api: LoopApi, task: LoopTask, key = "device"): DecisionCard {
+  return api.store.updateCards((file) => raiseCard(file, {
+    project: "midi", taskId: task.id, kind: "needs-you", questionKey: key, title: "Use this device?", body: "Found a device", options
+  }, time).card);
+}
+
+const attempt: TaskAttempt = {
+  id: "attempt-1", persona: "ellis", workerId: "worker-1", startedAt: time.toISOString(), endedAt: null, outcome: null, summary: null, links: []
+};
+
+describe("shared work snapshot", () => {
+  it("joins by scoped ids, keeps separate questions, and retains original request time across restart", () => {
+    const { api, add, restart, advance } = setup();
+    const task = add("midi", true);
+    api.syncOperatorSteps();
+    const code = operatorStepCode(task.id);
+    api.markBoardStep(code, { checked: [0] });
+    const card = question(api, task);
+    question(api, task, "other-device");
+    const initial = api.workSnapshot().projects[0];
+    expect(initial.items.map((item) => item.id)).toEqual(["question:midi:device", "question:midi:other-device"]);
+    expect(initial.items[0]).toMatchObject({ owner: "operator", project: "midi", freshness: "fresh", move: "answer", tasks: [{ id: task.id }], steps: [{ code, checked: [0] }], consequences: [{ optionId: "yes", effect: "Keep the change" }, { optionId: "no", effect: "Leave it as it was" }] });
+    expect(initial.items[0].evidence.map((ref) => ref.source)).toEqual(["project:midi", "cards:midi", "board:midi"]);
+    expect(initial.items[0].evidence.every((ref) => ref.revision)).toBe(true);
+    advance();
+    api.answerCard(card.id, { optionId: "yes" });
+    const next = restart().workSnapshot();
+    expect(next.nothingNeedsYou).toBe(false);
+    expect(next.projects[0].items[0]).toMatchObject({ move: "none", firstActionableAt: time.toISOString(), answer: { optionId: "yes", answeredAt: later.toISOString() }, tasks: [{ complete: false }], steps: [{ checked: [0] }] });
+    expect(next.projects[0].items[1].move).toBe("answer");
+    expect(next.projects[0].items[0].evidence[1].revision).not.toBe(initial.items[0].evidence[1].revision);
+    expect(next.projects[0].items[0].evidence[2].revision).toBe(initial.items[0].evidence[2].revision);
+  });
+
+  it("uses scheduler effects including an independent later step, with zero writes or launches", () => {
+    const { api, add, dir } = setup();
+    const op = add("midi", true);
+    const dependent = api.addTask("midi", { planId: op.planId, title: "Verify", dependsOn: [op.id], acceptance: ["Works"] });
+    const independent = api.addTask("midi", { planId: op.planId, title: "Document", acceptance: ["Written"] });
+    const join = api.addTask("midi", { planId: op.planId, title: "Finish", dependsOn: [op.id, dependent.id, independent.id], acceptance: ["Done"] });
+    const paths = [boardFile(dir), path.join(dir, "projects", "midi.json"), path.join(dir, "config.json")];
+    const before = paths.map((file) => readFileSync(file, "utf8"));
+    const launch = vi.spyOn(api, "launchTask");
+    const board = vi.spyOn(api, "board");
+    const snap = api.workSnapshot();
+    expect(snap.projects[0]).toMatchObject({ state: "operator-due", blockedTaskCount: 3, eligibleTaskId: null });
+    expect(snap.projects[0].items[0]).toMatchObject({ move: "do-step", heldTaskIds: [dependent.id, independent.id, join.id] });
+    expect(snap.nothingNeedsYou).toBe(false);
+    expect(paths.map((file) => readFileSync(file, "utf8"))).toEqual(before);
+    expect(launch).not.toHaveBeenCalled();
+    expect(board).not.toHaveBeenCalled();
+    expect(nextReadyTask(api.getProject("midi"))).toBeNull();
+    api.markOperatorStep("midi", op.id, true);
+    expect(nextReadyTask(api.getProject("midi"))?.task.id).toBe(dependent.id);
+  });
+
+  it("distinguishes quiet, eligible idle, paused starts with recorded activity, and external waits without cards", () => {
+    const { api, add } = setup();
+    expect(api.workSnapshot()).toMatchObject({ projects: [{ state: "complete" }, { state: "complete" }], nothingNeedsYou: true, activity: [] });
+    const task = add("midi");
+    expect(api.workSnapshot()).toMatchObject({ projects: [{ state: "eligible-idle", eligibleTaskId: task.id }, { state: "complete" }], activity: [] });
+    patchTask(api, task.id, { status: "running", attempts: [attempt] });
+    api.turnOff("fixture");
+    expect(api.workSnapshot()).toMatchObject({ projects: [{ state: "starts-paused", launchPermission: { state: "refused" } }, { state: "complete" }], activity: [{ taskId: task.id, attemptId: attempt.id, execution: "recorded" }] });
+    api.turnOn();
+    const pr = "https://github.com/pmark/arcadia/pull/1";
+    patchTask(api, task.id, { status: "done", pendingMerges: [pr] });
+    expect(api.workSnapshot().projects[0]).toMatchObject({ state: "external-wait", waits: [{ taskId: task.id, url: pr }], items: [{ tasks: [{ complete: false }] }] });
+    patchTask(api, task.id, { pendingMerges: [] });
+    expect(api.workSnapshot().projects[0].state).toBe("complete");
+  });
+
+  it("keeps an answered but refused Start with the refusal and no execution", () => {
+    const { api } = setup();
+    const plan = api.addPlan("midi", { title: "Draft", outcome: "Ready" });
+    const task = api.addTask("midi", { planId: plan.id, title: "Build", acceptance: ["Works"] });
+    const ask = api.askToStartPlan("midi", plan.id)!;
+    patchTask(api, task.id, { acceptance: [] });
+    const answered = api.answerCard(ask.card.id, { optionId: "start-all" });
+    expect(answered.answer?.refused?.length).toBe(1);
+    const snap = api.workSnapshot();
+    expect(snap.projects[0].items[0]).toMatchObject({ answer: { optionId: "start-all", refused: answered.answer?.refused }, move: "none" });
+    expect(snap.activity).toEqual([]);
+    expect(api.getProject("midi").plans[0].status).toBe("draft");
+  });
+
+  it("does not infer a block count or launch permission from setup cards, waits, or a claimed attempt", () => {
+    const { api, add } = setup();
+    const task = add("midi");
+    question(api, task);
+    patchTask(api, task.id, { status: "running", attempts: [{ ...attempt, workerId: null }] });
+    expect(api.workSnapshot()).toMatchObject({ nothingNeedsYou: false, activity: [{ execution: "unverified" }],
+      projects: [{ blockedTaskCount: null, launchPermission: { state: "unverified" } }, { state: "complete" }] });
+  });
+});
+
+const orders = ["ATB", "ABT", "TAB", "TBA", "BAT", "BTA"];
+
+describe("device refresh and source contracts", () => {
+  it.each(orders)("converges after %s with one failed refresh", (order) => {
+    const { api, add, dir, restart, advance } = setup();
+    const task = add("midi", true);
+    add("second", true);
+    api.syncOperatorSteps();
+    const code = operatorStepCode(task.id);
+    const card = question(api, task);
+    const oldProject = api.getProject("midi");
+    const oldBoard = readBoard(dir)!;
+    const oldCards = api.store.readCards();
+    advance();
+    api.answerCard(card.id, { optionId: "yes" });
+    api.markBoardStep(code, { done: true, checked: [0] });
+    const newProject = api.getProject("midi");
+    const newBoard = readBoard(dir)!;
+    const newCards = api.store.readCards();
+    api.store.writeProject(oldProject);
+    writeBoard(dir, oldBoard);
+    api.store.updateCards((file) => { file.cards = oldCards.cards; });
+    const desktop = restart();
+    const phone = restart();
+    const writes = {
+      A: () => api.store.updateCards((file) => { file.cards = newCards.cards; }),
+      T: () => api.store.writeProject(newProject),
+      B: () => writeBoard(dir, newBoard)
+    };
+    for (const [index, event] of [...order].entries()) {
+      writes[event as keyof typeof writes]();
+      if (index === 0) {
+        const offline = vi.spyOn(desktop.store, "readProject").mockImplementationOnce(() => { throw new Error("Lost refresh"); });
+        const snap = desktop.workSnapshot();
+        offline.mockRestore();
+        expect(snap.nothingNeedsYou).toBe(false);
+        expect(snap.projects[0].items.every((item) => item.move === "refresh")).toBe(true);
+        expect(snap.projects[1].items[0].move).toBe("do-step");
+      }
+      const current = phone.workSnapshot().projects[0];
+      if (!["T", "B"].every((e) => order.slice(0, index + 1).includes(e)) && /[TB]/.test(order.slice(0, index + 1))) {
+        expect(current.items[0]).toMatchObject({ freshness: "contradictory", move: "refresh", heldTaskIds: null });
+      }
+    }
+    const recovered = desktop.workSnapshot();
+    expect(recovered).toEqual(phone.workSnapshot());
+    expect(recovered.projects[0]).toMatchObject({ state: "complete", items: [{ move: "none", firstActionableAt: time.toISOString(), answer: { optionId: "yes", answeredAt: later.toISOString() }, steps: [{ checked: [0] }], tasks: [{ complete: true }] }, { move: "none" }] });
+    expect(() => api.answerCard(card.id, { optionId: "no" })).toThrow(/already answered/);
+    expect(api.store.readCards().cards).toHaveLength(1);
+  });
+
+  it.each(["cached", "stale", "missing", "unverified"] as const)("blocks an all-clear on %s evidence and keeps other projects usable", (state) => {
+    const { api, add } = setup();
+    const task = add("midi", true);
+    const other = add("second", true);
+    question(api, task);
+    const fresh = <T>(source: string, value: T) => ({ source, state: "fresh" as const, revision: "same-string-for-unrelated-sources", value });
+    const inputs: WorkSnapshotReads = {
+      observedAt: later.toISOString(), portfolio: fresh("portfolio", ["midi", "second"]), gate: fresh("automatic-starts", { state: "on" }), killed: fresh("hand-starts-off", false),
+      projects: [{ slug: "midi", project: fresh("project:midi", api.getProject("midi")), cards: { ...fresh("cards:midi", api.store.readCards().cards), state }, board: fresh("board:midi", []) },
+        { slug: "second", project: fresh("project:second", api.getProject("second")), cards: fresh("cards:second", []), board: fresh("board:second", []) }]
+    };
+    const snap = projectWorkSnapshot(inputs, env);
+    expect(snap).toMatchObject({ nothingNeedsYou: false, uncertain: true, projects: [{ items: [{ move: "refresh", freshness: state, heldTaskIds: null }] }, { items: [{ move: "do-step", tasks: [{ id: other.id }] }] }] });
+    const wrongSource = { ...inputs.projects[0].cards, source: "board:midi", state: "fresh" as const };
+    inputs.projects[0].cards = wrongSource;
+    expect(projectWorkSnapshot(inputs, env).projects[0].items[0].freshness).toBe("unverified");
+  });
+
+  it("keeps unsupported REQ-02, 03, 06, 10 and 11 evidence explicit on restart", () => {
+    const { api, add, restart, advance } = setup();
+    const task = add("midi", true);
+    api.syncOperatorSteps();
+    advance();
+    const snap = restart().workSnapshot();
+    expect(snap.unsupported).toEqual({ externalDeadline: null, confirmedTurn: null, assistanceBudget: null, assistanceAttempt: null, milestoneProof: null, presentationClaim: null });
+    expect(snap.projects[0].items[0]).toMatchObject({ firstActionableAt: null, tasks: [{ id: task.id, complete: false }], steps: [{ checked: [] }] });
+    expect(snap.projects[0].visionProof).toEqual([]);
+    expect(snap.activity).toEqual([]);
+  });
+
+  it("detects a change to one source even when its update timestamp is unchanged", () => {
+    const { api, add } = setup();
+    const task = add("midi", true);
+    add("second", true);
+    const old = api.getProject("midi");
+    old.tasks[0].title = "Earlier instructions";
+    vi.spyOn(api.store, "readProject").mockReturnValueOnce(old);
+    const snap = api.workSnapshot();
+    expect(snap).toMatchObject({ nothingNeedsYou: false, projects: [
+      { items: [{ move: "refresh", freshness: "contradictory", tasks: [{ id: task.id }] }] },
+      { items: [{ move: "do-step", freshness: "fresh" }] }
+    ] });
+    expect(api.workSnapshot().projects[0].items[0].move).toBe("do-step");
+  });
+
+  it("reads durable vision proof only from the matching landed task and passing report", () => {
+    const { api, dir, restart } = setup();
+    api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: dir });
+    const plan = api.addPlan("arcadia", { title: "Arcadia Vision Board · Nothing is lost", outcome: "Vision carries through" });
+    const proof = api.addTask("arcadia", { planId: plan.id, title: "M0.6 · Prove the vision", acceptance: ["Verified"] });
+    const other = api.addTask("arcadia", { planId: plan.id, title: "Some other work", acceptance: ["Verified"] });
+    const pr = "https://github.com/pmark/arcadia/pull/1";
+    api.store.updateProject("arcadia", (project) => {
+      for (const task of project.tasks) {
+        task.status = "done";
+        task.attempts = [{ ...attempt, outcome: "done", endedAt: later.toISOString(), report: { checks: [{ criterion: "Verified", met: "yes", evidence: "Fixture passed" }] } }];
+        if (task.id === proof.id) task.pendingMerges = [pr];
+      }
+    });
+    expect(restart().workSnapshot().projects[0].visionProof).toEqual([]);
+    api.store.updateProject("arcadia", (project) => { project.tasks[0].pendingMerges = []; });
+    expect(restart().workSnapshot().projects[0].visionProof).toEqual([{ taskId: proof.id, at: later.toISOString() }]);
+    expect(restart().workSnapshot().projects[0].visionProof.map((item) => item.taskId)).not.toContain(other.id);
+  });
+});
