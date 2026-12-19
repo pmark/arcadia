@@ -6790,6 +6790,7 @@ details.activity-item[open] > .activity-item-line .step-line {
 }
 /* Active work opens with a drawn chevron, not the browser's triangle, and its counts never break mid-phrase. */
 .active-work > summary {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
