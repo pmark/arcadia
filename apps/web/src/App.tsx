@@ -27,6 +27,7 @@ import { Project } from "./views/Project.tsx";
 import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
+import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
@@ -131,6 +132,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "voice-menu" ? (
               <VoiceMenu />
+            ) : place.name === "health" ? (
+              <HealthPage />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
             ) : place.name === "activity" ? (
@@ -269,6 +272,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <ActivityTicker quiet={phone} />}
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
+      {!phone && <a className="btn btn-quiet" href={href({ name: "health" })}>Health &amp; Status</a>}
       {!phone && (
         <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
           <span aria-hidden="true">🧪</span>
@@ -387,6 +391,9 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
               </span>
             </div>
           )}
+          <a className="btn btn-quiet menu-item" href={href({ name: "health" })} onClick={() => close(false)}>
+            <span className="grow">Health &amp; Status</span>
+          </a>
           <a className="btn btn-quiet menu-item" href={href({ name: "settings", row: null, field: null })} onClick={() => close(false)}>
             <GearGlyph />
             <span className="grow stack" style={{ gap: 0 }}>

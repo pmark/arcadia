@@ -4,6 +4,8 @@
  * table is the only place the HTTP shape of OperatorSource is written; the
  * browser client in src/client/http.ts reads the same table.
  */
+import { cachedHostHealth } from "./hostHealth.ts";
+import { HEALTH_PATH } from "../src/contract/health.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
@@ -137,6 +139,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
     if (refusal) return send(res, 403, { error: "forbidden", message: refusal });
     const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
     try {
+      if (req.method === "GET" && path === HEALTH_PATH) return send(res, 200, await cachedHostHealth());
       if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
         const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
         return send(res, 200, status.live ? { ...status, ...(opts.pictures ? { pictures: true } : {}), ...(opts.askRouter ? { route: true } : {}) } : status);
