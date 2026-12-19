@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { BOARD_SCHEMA, readBoard, stepBusyReason, type BoardStep } from "./board.js";
+import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
@@ -7,6 +7,7 @@ import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
 import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
 import { cardTaskReady, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
+import { readWorkBoard, readWorkProject } from "./workInputs.js";
 
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
@@ -244,7 +245,17 @@ export function projectWorkSnapshot(reads: WorkSnapshotReads, env: NodeJS.Proces
   const portfolio = valid(reads.portfolio, "portfolio");
   const gate = valid(reads.gate, "automatic-starts");
   const killed = valid(reads.killed, "hand-starts-off");
-  const projects = reads.projects.map((p) => projectItems(p, gate, killed, new Date(reads.observedAt), env));
+  const now = new Date(reads.observedAt);
+  const projects = reads.projects.map((p) => {
+    try {
+      return projectItems(p, gate, killed, now, env);
+    } catch {
+      // An unreadable nested record must never turn a portfolio read into an
+      // error or offer an action based on partial evidence.
+      const unavailable = <T>(input: Read<T>): Read<T> => ({ ...input, value: null, revision: null, state: "unverified" });
+      return projectItems({ ...p, project: unavailable(p.project), board: unavailable(p.board), cards: unavailable(p.cards) }, gate, killed, now, env);
+    }
+  });
   const covered = new Set(projects.map((p) => p.slug));
   const complete = portfolio.state === "fresh" && portfolio.value?.length === covered.size && projects.length === covered.size &&
     portfolio.value.every((slug) => covered.has(slug));
@@ -281,37 +292,25 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
         typeof c.questionKey !== "string" || !Array.isArray(c.options) || c.answer === undefined)) throw new Error("Invalid Cards journal");
       return values;
     });
-    const board = read("board", () => {
-      const value = readBoard(store.stateDir);
-      if (!value) return { projects: [], steps: [], updatedAt: "" };
-      if (value.schema !== BOARD_SCHEMA || !Array.isArray(value.projects) || !Array.isArray(value.steps) || value.steps.some((s) =>
-        !s || typeof s.project !== "string" || typeof s.code !== "string")) throw new Error("Invalid Focus Board");
-      return value;
-    });
+    const { board, unknown, damagedProjects } = readWorkBoard(store.stateDir);
     const portfolio = read("portfolio", () => scope ? [...new Set(scope)].sort() : [...new Set([
-      ...store.listProjectSlugs(), ...(board.value?.projects.map((p) => p.slug) ?? []),
-      ...(board.value?.steps.map((s) => s.project) ?? []), ...(cards.value?.map((c) => c.project) ?? [])
+      ...store.listProjectSlugs(), ...(board?.projects.map((p) => p.slug) ?? []),
+      ...(board?.steps.map((s) => s.project) ?? []), ...damagedProjects, ...(cards.value?.map((c) => c.project) ?? [])
     ])].sort());
-    if (!portfolio.value?.length && (board.state !== "fresh" || cards.state !== "fresh")) portfolio.state = "unverified";
+    if (unknown || (!portfolio.value?.length && cards.state !== "fresh")) portfolio.state = "unverified";
     return {
       portfolio, gate: read("automatic-starts", () => loopGate(store, env)), killed: read("hand-starts-off", () => store.isKilled()),
       projects: (portfolio.value ?? []).map((slug) => ({
         slug,
-        project: read(`project:${slug}`, () => {
-          const value = store.readProject(slug);
-          if (!value) return null;
-          if (value.slug !== slug || !Array.isArray(value.plans) || !Array.isArray(value.tasks) || value.tasks.some((t) =>
-            !t || typeof t.id !== "string" || !Array.isArray(t.dependsOn) || !Array.isArray(t.acceptance) || !Array.isArray(t.attempts))) throw new Error("Invalid project");
-          return value;
-        }),
+        project: read(`project:${slug}`, () => readWorkProject(store, slug)),
         cards: read(`cards:${slug}`, () => {
           if (cards.state === "unverified") throw new Error("Unreadable Cards journal");
           return cards.value?.filter((c) => c.project === slug) ?? null;
         }),
         board: read(`board:${slug}`, () => {
-          if (board.state === "unverified") throw new Error("Unreadable Focus Board");
-          return board.value?.steps.filter((s) => s.project === slug) ?? null;
-        }, board.value?.updatedAt)
+          if (unknown || damagedProjects.has(slug)) throw new Error("Unreadable Focus Board");
+          return board?.steps.filter((s) => s.project === slug) ?? [];
+        }, board?.updatedAt ?? "")
       }))
     };
   };
@@ -334,7 +333,10 @@ export function withWaitTiming(snapshot: ReturnType<typeof readWorkSnapshot>, cl
   if (observe) clock.observe(requests, now);
   const timings = clock.timings(requests, now);
   for (const item of items) {
-    item.wait = item.request ? timings.get(item.request.id) ?? null : null;
+    const timing = item.request ? timings.get(item.request.id) ?? null : null;
+    item.wait = timing && item.evidence.some((source) => source.state === "unverified" || source.state === "missing")
+      ? { ...timing, startedAt: null, elapsedMs: null, eligibleMs: null, assistanceTimingReady: false }
+      : timing;
     item.firstActionableAt = item.wait?.startedAt ?? null;
   }
   return snapshot;

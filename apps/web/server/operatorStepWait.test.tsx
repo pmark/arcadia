@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
+import { boardFile, readBoard } from "../../../src/loop/board.ts";
 import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { SourceProvider } from "../src/client/data.tsx";
 import { ROUTES } from "../src/contract/routes.ts";
@@ -29,6 +30,12 @@ it("shows verified and unknown MIDI Operator waits through the Focus board read 
       acceptance: ["Note received"], dependsOn: [prerequisite.id]
     });
     const oldPlan = api.addPlan(slug, { title: "Check legacy setup", outcome: "Verify the existing setup" });
+    const parkedPlan = api.addPlan(slug, { title: "Check after the input plan", outcome: "Verify later" });
+    api.parkPlan(slug, parkedPlan.id, { wake: { kind: "after", plan: plan.id } });
+    api.importBoard({
+      title: "Focus", projects: [{ slug, title: "MIDI Opener" }],
+      steps: [{ code: "MIDI-LATER", project: slug, group: "Checks", kind: "you", title: "Check again", instructions: ["Play another note"] }]
+    });
     const legacy = api.addTask(slug, {
       planId: oldPlan.id, title: "Read the device name", owner: "operator",
       instructions: [{ text: "Read the name shown on the device" }], acceptance: ["Name recorded"]
@@ -47,6 +54,7 @@ it("shows verified and unknown MIDI Operator waits through the Focus board read 
       project.tasks.find(({ id }) => id === prerequisite.id)!.pendingMerges = [];
     }, now);
     api.board();
+    api.markBoardStep("MIDI-LATER", { park: { wake: { kind: "after", step: operatorStepCode(check.id) } } });
     const observerSetUp = vi.spyOn(api, "autoSetUpBoard");
     const observerWake = vi.spyOn(api, "wakeBoard");
     const observerSync = vi.spyOn(api, "syncOperatorSteps");
@@ -71,6 +79,8 @@ it("shows verified and unknown MIDI Operator waits through the Focus board read 
     expect(wake).not.toHaveBeenCalled();
     expect(setUp).not.toHaveBeenCalled();
     const board = await ROUTES.board.call(source);
+    expect(board.steps.find((step) => step.code === "MIDI-LATER")?.parked?.wake).toEqual({ kind: "after", step: operatorStepCode(check.id) });
+    expect(reopened.workSnapshot().projects[0].parked).toContainEqual({ id: parkedPlan.id, wake: { kind: "after", plan: plan.id } });
     const render = (task: string) => renderToStaticMarkup(
       <SourceProvider source={source}>
         <StepSheet code={operatorStepCode(task)} board={board} brand={null} people={[]} cards={[]} portfolio={null} />
@@ -146,3 +156,74 @@ it.each(["start", "interval end"] as const)("keeps Focus and Zen readable with a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it.each(["pendingMerges", "plan row", "attempt row", "attempt links", "Focus checks", "Focus wake", "Focus pull requests"] as const)(
+  "isolates malformed %s on cold Zen and Focus reads",
+  async (fault) => {
+    const dir = mkdtempSync(join(tmpdir(), "isolated-operator-wait-"));
+    try {
+      let now = new Date("2026-12-19T12:00:00Z");
+      const host = () => new LoopApi(dir, {}, () => now);
+      const api = host();
+      for (const slug of ["healthy", "midi"]) {
+        api.registerProject({ slug, title: slug, repoPath: dir });
+        const plan = api.addPlan(slug, { title: "Check input", outcome: "Device checked" });
+        api.addTask(slug, { planId: plan.id, title: "Play a note", owner: "operator", instructions: [{ text: "Play a note" }], acceptance: ["Checked"] });
+        api.setPlanStatus(slug, plan.id, "approved");
+        api.store.updateCards((file) => raiseCard(file, {
+          project: slug, taskId: null, kind: "needs-you", questionKey: "device", title: "Use this device?", body: "",
+          options: [{ id: "yes", label: "Yes", consequence: "Use it" }, { id: "no", label: "No", consequence: "Leave it" }]
+        }, now));
+      }
+      api.board();
+      api.observeRequestWaits();
+      now = new Date(+now + 30_000);
+      api.observeRequestWaits();
+      const focusFault = fault === "Focus checks" || fault === "Focus wake" || fault === "Focus pull requests";
+      const file = focusFault ? boardFile(dir) : join(dir, "projects", "midi.json");
+      const project = api.getProject("midi");
+      const board = readBoard(dir)!;
+      const invalidFields = {
+        pendingMerges: { pendingMerges: {} },
+        "attempt row": { attempts: [null] },
+        "attempt links": { attempts: [{ startedAt: now.toISOString(), links: {} }] },
+        "Focus checks": { checked: {} },
+        "Focus wake": { parked: { wake: null } },
+        "Focus pull requests": { live: { prs: null } },
+        "plan row": {}
+      }[fault];
+      const damaged = JSON.stringify(focusFault ? {
+        ...board, steps: board.steps.map((step) => step.project !== "midi" ? step : {
+          ...step, ...invalidFields
+        })
+      } : {
+        ...project, ...(fault === "plan row" ? { plans: [null] } : {
+          tasks: [{ ...project.tasks[0], ...invalidFields }]
+        })
+      });
+      writeFileSync(file, damaged);
+      const ledger = join(dir, "request-waits.json");
+      const saved = readFileSync(ledger, "utf8");
+      const cold = host();
+      const source = createLoopSource(cold, { conversationsDir: join(dir, "conversations") });
+      const cards = await source.cards({ open: true });
+      expect(cards).toHaveLength(2);
+      expect(zenAskView(cards.find((card) => card.project === "midi")!).facts).toContainEqual({ term: "Time waiting", value: "Unknown" });
+      expect(cards.find((card) => card.project === "healthy")?.wait).toMatchObject({ elapsedMs: 30_000, eligibleMs: 30_000 });
+      const portfolio = await source.portfolio();
+      expect(portfolio.projects.map((entry) => entry.slug)).toEqual(focusFault ? ["healthy", "midi"] : ["healthy"]);
+      const view = await ROUTES.board.call(source);
+      expect(view.steps.find((step) => step.project === "healthy")?.wait).toEqual({ elapsedMs: 30_000, eligibleMs: 30_000 });
+      if (focusFault) expect(view.steps.some((step) => step.project === "midi")).toBe(false);
+      else expect(view.steps.find((step) => step.project === "midi")?.wait).toEqual({ elapsedMs: null, eligibleMs: null });
+      const snapshot = cold.workSnapshot();
+      expect(snapshot.projects.find((entry) => entry.slug === "midi")).toMatchObject({ uncertain: true, eligibleTaskId: null });
+      expect(snapshot.projects.find((entry) => entry.slug === "midi")?.items.some((item) =>
+        item.request?.eligible || item.wait?.assistanceTimingReady)).toBe(false);
+      expect(readFileSync(file, "utf8")).toBe(damaged);
+      expect(readFileSync(ledger, "utf8")).toBe(saved);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+);

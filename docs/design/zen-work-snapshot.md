@@ -23,3 +23,5 @@ For integrated portfolio validation, measure ledger size and host sample and rea
 Focus reads the recorded wait through its existing board response and shows it in the Operator step sheet. The timing projection performs reads only. Focus retains its existing setup, wake and sync triggers. The wait observer and Zen card reads call none of those operations.
 
 An explicit full replacement of a malformed project or Focus snapshot starts fresh source revisions. The wait ledger keeps its recorded start and intervals, and the clock skips the interval across the replacement. Ordinary reads and updates surface the malformed snapshot. Other I/O errors still fail the replacement.
+
+Zen and Focus isolate malformed evidence by project. Affected waits have unknown timing and cannot earn eligible time. Focus omits unreadable rows and preserves the saved board when a row cannot be decoded. If damage cannot be attributed to a project, the shared Focus timing evidence is unverified for all projects.

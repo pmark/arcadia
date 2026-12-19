@@ -4,6 +4,7 @@
  */
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
+import { readWorkBoard, readWorkProject } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -296,6 +297,19 @@ export class LoopApi {
 
   listProjects(): ProjectSummary[] {
     return this.status().projects;
+  }
+
+  /** The app can show verified projects even while one source cannot be read. */
+  readableProjects(): ProjectSummary[] {
+    const cards = this.store.readCards().cards;
+    return this.store.listProjectSlugs().flatMap((slug) => {
+      try {
+        const project = readWorkProject(this.store, slug);
+        return project ? [this.summarize(project, cards)] : [];
+      } catch {
+        return [];
+      }
+    });
   }
 
   getProject(slug: string): LoopProject {
@@ -1073,9 +1087,27 @@ export class LoopApi {
   // ---- the Focus Board ----
 
   board(): BoardView {
-    this.wakeBoard();
-    this.syncOperatorSteps();
-    const view = boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+    const slugs = this.store.listProjectSlugs();
+    const projects = new Map<string, LoopProject>();
+    const damaged = new Set<string>();
+    for (const slug of slugs) {
+      try {
+        const project = readWorkProject(this.store, slug);
+        if (project) projects.set(slug, project);
+      } catch {
+        damaged.add(slug);
+      }
+    }
+    let read = readWorkBoard(this.store.stateDir);
+    // Maintenance may write the board. Keep its normal triggers when the
+    // relevant data is readable and never serialize a filtered board.
+    if (!read.unknown && read.damagedProjects.size === 0) {
+      if (!read.board?.steps.some((step) => damaged.has(step.project))) this.wakeBoard(read.board);
+      this.syncOperatorSteps([...projects.values()]);
+      read = readWorkBoard(this.store.stateDir);
+    }
+    const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
+    for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
     if (steps.length === 0) return view;
     const snapshot = this.workSnapshot(steps.map((step) => step.project));
@@ -1089,8 +1121,8 @@ export class LoopApi {
   }
 
   /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */
-  syncOperatorSteps(): { added: string[]; closed: string[] } {
-    return syncOperatorSteps(this.store.stateDir, this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug)), this.clock());
+  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
+    return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }
 
   /**

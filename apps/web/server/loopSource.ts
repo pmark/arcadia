@@ -97,6 +97,7 @@ export interface LoopApiLike {
   recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
+  readableProjects?(): ReturnType<LoopApiLike["listProjects"]>;
   getProject(slug: string): LoopProject;
   personas(): { id: PersonaId; name: string; role: string; stance: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
@@ -424,7 +425,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     portfolio: () =>
       Promise.resolve().then((): Portfolio => {
         const cards = api.listCards({ open: true });
-        const projects: ProjectSummary[] = api.listProjects().map((s) => {
+        const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
           const p = project(s.slug);
           const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
