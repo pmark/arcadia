@@ -109,15 +109,18 @@ function mergeHolds(tasks: LoopTask[]): { holder: LoopTask; held: LoopTask[] }[]
 }
 
 /** The first ready agent task whose dependencies are all finished: the one the loop would start next. */
-function nextStartable(tasks: LoopTask[]): LoopTask | null {
+function nextStartable(tasks: LoopTask[], self = true): LoopTask | null {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   for (const t of tasks) {
     if (t.owner === "operator" && !finished(t)) return null;
-    if (t.status !== "ready" || t.owner === "operator" || t.acceptance.length === 0 || isDeployStep(t)) continue;
+    if (t.status !== "ready" || t.owner === "operator" || t.acceptance.length === 0 || (self && isDeployStep(t))) continue;
     if (t.dependsOn.every((id) => finished(byId.get(id)))) return t;
   }
   return null;
 }
+
+/** The project the host runs from, whose deploy steps the operator launches (src/loop/model.ts isSelfProject's default). */
+const SELF_PROJECT = "arcadia";
 
 /** A Focus Board deploy step: the loop never starts it; the operator launches it from the Focus Board (src/loop/model.ts isHostDeployTask). */
 export const isDeployStep = (t: Pick<LoopTask, "boardCode">) => t.boardCode?.startsWith("DEPLOY-") === true;
@@ -194,7 +197,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
 
   // Work is running: moving, unless it has gone quiet.
   const running = tasks.filter((t) => t.status === "running");
-  const next = nextStartable(tasks);
+  const next = nextStartable(tasks, project.slug === SELF_PROJECT);
   if (running.length > 0) {
     const r = running[0];
     const who = personaName(r.persona, people);
@@ -256,7 +259,9 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
 
   // A deploy step is due: the loop never launches it; the operator does, from the Focus Board.
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  const deploy = tasks.find((t) => t.status === "ready" && isDeployStep(t) && t.dependsOn.every((id) => finished(byId.get(id))));
+  // The loop holds DEPLOY- steps back only on its own project (src/loop/model.ts isHostDeployTask); an open operator step earlier still comes first.
+  const operatorFirst = (t: LoopTask) => tasks.some((o) => o.order < t.order && o.owner === "operator" && !finished(o));
+  const deploy = project.slug === SELF_PROJECT ? tasks.find((t) => t.status === "ready" && isDeployStep(t) && !operatorFirst(t) && t.dependsOn.every((id) => finished(byId.get(id)))) : undefined;
   if (deploy && !next) {
     return at("your-step", {
       operatorHolds: true,
@@ -381,7 +386,7 @@ export function projectCompass({ project, cards, people = [], now = Date.now() }
 
   // 2. Paused by the operator.
   if (project.settings.paused) {
-    const next = plans.map((p) => nextStartable(planTasks(project, p.id))).find((t) => t !== null) ?? null;
+    const next = plans.map((p) => nextStartable(planTasks(project, p.id), project.slug === SELF_PROJECT)).find((t) => t !== null) ?? null;
     return {
       ...base,
       state: "paused",

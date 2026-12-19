@@ -195,10 +195,15 @@ describe("Arcadia's read", () => {
   });
 
   it("hands a due deploy step to the operator instead of asking Rowan to start it", () => {
-    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "done"), task("a", 2, "ready", { boardCode: "DEPLOY-1234", title: "Deploy: the compass" })]), cards: [], now: NOW });
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "done"), task("a", 2, "ready", { boardCode: "DEPLOY-1234", title: "Deploy: the compass" })], { slug: "arcadia" }), cards: [{ ...card(), project: "x" }], now: NOW });
     expect(c.state).toBe("your-step");
     expect(c.operatorHolds).toBe(true);
     expect(c.moves[0].action).toEqual({ kind: "open-board", code: "DEPLOY-1234" });
+  });
+
+  it("leaves a deploy step on another project to the loop, as the loop does", () => {
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "ready", { boardCode: "DEPLOY-1", title: "Deploy" })]), cards: [], now: NOW });
+    expect(c.state).toBe("ready-idle");
   });
 
   it("says the operator holds a plan whose next step waits for an answer", () => {
