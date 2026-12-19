@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
+import { isDeliberate } from "../design/deliberate.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
@@ -27,12 +28,8 @@ const SHORT_BODY = 160;
  * permission asks without everyday words) keep the deliberate form: pick, then
  * Answer.
  */
-/** True when a card keeps pick-then-Answer instead of one tap. */
-export function isDeliberate(card: Pick<DecisionCard, "questionKey" | "plain">): boolean {
-  const plain = card.plain?.request ? card.plain : undefined;
-  if (plain) return plain.tier === "always-ask" || plain.tier === "never-routine";
-  return card.questionKey.startsWith("permit:");
-}
+/** True when a card keeps pick-then-Answer instead of one tap (design/deliberate.ts, shared with the Project compass). */
+export { isDeliberate };
 
 export function DecisionCardView({
   card,

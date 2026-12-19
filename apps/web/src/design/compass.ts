@@ -10,6 +10,7 @@
  */
 import { isOpenCard, type DecisionCard, type LoopPlan, type LoopProject, type LoopTask, type Persona } from "../contract/operator.ts";
 import { stuckFor } from "./work.ts";
+import { isDeliberate } from "./deliberate.ts";
 
 /** What a move does when tapped. Each maps to one existing operator operation. */
 export type CompassAction =
@@ -23,6 +24,7 @@ export type CompassAction =
   | { kind: "start-plan"; planId: string }
   | { kind: "promote"; proposalId: string }
   | { kind: "open-plans" }
+  | { kind: "open-board"; code: string }
   | { kind: "ask"; text: string };
 
 export interface CompassMove {
@@ -111,11 +113,14 @@ function nextStartable(tasks: LoopTask[]): LoopTask | null {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   for (const t of tasks) {
     if (t.owner === "operator" && !finished(t)) return null;
-    if (t.status !== "ready" || t.owner === "operator" || t.acceptance.length === 0) continue;
+    if (t.status !== "ready" || t.owner === "operator" || t.acceptance.length === 0 || isDeployStep(t)) continue;
     if (t.dependsOn.every((id) => finished(byId.get(id)))) return t;
   }
   return null;
 }
+
+/** A Focus Board deploy step: the loop never starts it; the operator launches it from the Focus Board (src/loop/model.ts isHostDeployTask). */
+export const isDeployStep = (t: Pick<LoopTask, "boardCode">) => t.boardCode?.startsWith("DEPLOY-") === true;
 
 /** The operator's own step that is due: ready, everything before it finished. */
 function yourStep(tasks: LoopTask[]): LoopTask | null {
@@ -249,6 +254,23 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
     });
   }
 
+  // A deploy step is due: the loop never launches it; the operator does, from the Focus Board.
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const deploy = tasks.find((t) => t.status === "ready" && isDeployStep(t) && t.dependsOn.every((id) => finished(byId.get(id))));
+  if (deploy && !next) {
+    return at("your-step", {
+      operatorHolds: true,
+      read: `A deploy is waiting for your launch: ${deploy.title}.`,
+      brief: `${name} waits for you to launch a deploy.`,
+      why: ["Deploys start only from your tap on the Focus Board."],
+      wonder: null,
+      moves: recommend([
+        { id: `board:${deploy.boardCode}`, label: "Launch it on the Focus Board", consequence: "Opens the deploy step on the Focus Board, where one tap starts it.", action: { kind: "open-board", code: deploy.boardCode as string }, recommended: true },
+        askMove("ask:deploy", "Is it safe to ship now?", `In ${project.title}, “${deploy.title}” is ready for me to launch. What does it ship, what could go wrong, and is now a good time?`),
+      ]),
+    });
+  }
+
   // A step can start but nothing is running.
   if (next) {
     return at("ready-idle", {
@@ -291,7 +313,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
   // Work is left but nothing above explains why it isn't moving.
   const blocked = tasks.find((t) => !finished(t));
   return at("held", {
-    operatorHolds: false,
+    operatorHolds: blocked?.status === "needs-you",
     read: `${name} is not moving.`,
     brief: `${name} is not moving.`,
     why: blocked ? [`The next step, “${blocked.title}”, is ${blocked.status === "needs-you" ? "waiting for an answer" : "waiting on something earlier"}.`] : [],
@@ -341,15 +363,19 @@ export function projectCompass({ project, cards, people = [], now = Date.now() }
       `${open.length === 1 ? "One question waits" : `${plural(open.length, "question")} wait`} for you${age ? `, the oldest for ${age}` : ""}.`,
       holds ? `It holds “${holds.title}”.` : "Work here waits on your answer.",
     ];
-    const options = [...first.options].sort((a, b) => Number(b.id === first.recommended) - Number(a.id === first.recommended)).slice(0, 3);
+    // Only the card's own pick is starred (its safe pick, else its recommendation): the compass never invents one.
+    const pick = first.plain?.request ? (first.plain.safe.optionId ?? first.recommended) : first.recommended;
+    // A risky or wordless permission ask keeps its deliberate form on the card: the compass only opens it.
+    const options = isDeliberate(first) ? [] : [...first.options].sort((a, b) => Number(b.id === pick) - Number(a.id === pick)).slice(0, 3);
     const moves: CompassMove[] = options.map((o) => ({
       id: `answer:${first.id}:${o.id}`,
       label: o.label,
       consequence: o.consequence,
       action: { kind: "answer", cardId: first.id, optionId: o.id },
-      ...(o.id === first.recommended ? { recommended: true as const } : {}),
+      ...(o.id === pick ? { recommended: true as const } : {}),
     }));
-    moves.push({ id: `open:${first.id}`, label: options.length ? "Show me the whole question" : "Open it", consequence: "Opens the question with everything it is about.", action: { kind: "open-card", cardId: first.id } });
+    const opener: CompassMove = { id: `open:${first.id}`, label: options.length ? "Show me the whole question" : "Open it", consequence: "Opens the question with everything it is about.", action: { kind: "open-card", cardId: first.id } };
+    moves.push(moves.some((m) => m.recommended) ? opener : { ...opener, recommended: true });
     return { ...base, state: "you", operatorHolds: true, read: `This project is waiting on you: ${cardWords(first)}.`, why, wonder: null, moves: recommend(moves) };
   }
 

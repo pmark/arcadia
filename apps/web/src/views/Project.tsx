@@ -134,7 +134,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
         </p>
       </header>
       {/* Where this project is heading, how it is going, why it stalls and what to do next (design/compass.ts). */}
-      <Compass project={p} cards={cards.data ?? []} people={crew} />
+      <Compass key={slug} project={p} cards={cards.data ?? []} people={crew} />
       <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single waiting={waiting} />
       {pauseError && <Failed error={pauseError} />}
 

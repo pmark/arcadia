@@ -1,10 +1,17 @@
 import { useState } from "react";
 import type { DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
-import { useWrite } from "../client/data.tsx";
+import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
+import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { useTalk } from "../client/talk.tsx";
 import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
+
+const ASKED_WORDS = {
+  sending: "Asking Rowan…",
+  sent: "Asked. Rowan's answer arrives below in the conversation.",
+  failed: "Couldn't reach Rowan. Tap to ask again.",
+} as const;
 
 /**
  * The Project page's compass (design/compass.ts): where the project is
@@ -16,7 +23,14 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   const compass = projectCompass({ project, cards, people });
   const { run, busy, error } = useWrite();
   const talk = useTalk();
-  const [asked, setAsked] = useState<string | null>(null);
+  const source = useSource();
+  const bump = useBump();
+  // What was asked, for this project only: the page keeps the compass mounted across projects.
+  const [asked, setAsked] = useState<{ slug: string; id: string; state: "sending" | "sent" | "failed" } | null>(null);
+  const askedHere = asked?.slug === project.slug ? asked : null;
+  // An answer waits a few seconds with Undo, as on the card itself (client/answerSoon.ts).
+  const answerCard = compass.moves.find((m) => m.action.kind === "answer")?.action;
+  const pending = usePendingAnswer(answerCard?.kind === "answer" ? answerCard.cardId : "");
   const slug = project.slug;
   const { heading } = compass;
   const pct = heading && heading.total > 0 ? Math.round((heading.done / heading.total) * 100) : 0;
@@ -25,13 +39,19 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
     const a: CompassAction = move.action;
     switch (a.kind) {
       case "answer":
-        return void run((s) => s.answerCard(a.cardId, { optionId: a.optionId }));
+        return answerSoon({ cardId: a.cardId, optionId: a.optionId, label: move.label, consequence: move.consequence }, async () => {
+          await source.answerCard(a.cardId, { optionId: a.optionId, note: "Answered from the Project compass" });
+          bump();
+          notifyWrote();
+        });
       case "open-card":
         return go({ name: "project", slug, tab: "map", sheet: { kind: "card", id: a.cardId } });
       case "open-task":
         return go({ name: "project", slug, tab: "map", sheet: { kind: "task", id: a.taskId } });
       case "open-plans":
         return go({ name: "project", slug, tab: "map", sheet: heading ? { kind: "plan", id: heading.planId } : null });
+      case "open-board":
+        return go({ name: "board", step: a.code });
       case "resume":
         return void run((s) => s.setPaused(slug, false));
       case "restart":
@@ -42,9 +62,12 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
         return void run((s) => s.startPlan(slug, a.planId));
       case "promote":
         return void run((s) => s.promoteProposal(slug, a.proposalId));
-      case "ask":
-        setAsked(move.id);
-        return void talk.send(slug, a.text);
+      case "ask": {
+        const id = move.id;
+        setAsked({ slug, id, state: "sending" });
+        const done = (state: "sent" | "failed") => setAsked((now) => (now?.slug === slug && now.id === id ? { slug, id, state } : now));
+        return void talk.send(slug, a.text).then((sent) => done(sent === false ? "failed" : "sent"), () => done("failed"));
+      }
       case "open-link":
         return;
     }
@@ -88,6 +111,24 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           </ul>
         )}
       </div>
+      {pending && (
+        <div className="row compass-pending" role="status">
+          <span className="grow">
+            {pending.kind === "failed" ? `Couldn't send “${pending.pending.label}”.` : pending.kind === "sending" ? `Sending “${pending.pending.label}”…` : `Answering “${pending.pending.label}” in a few seconds.`}
+          </span>
+          {pending.kind === "failed" ? (
+            <button type="button" className="btn" onClick={() => void sendNow(pending.pending.cardId)}>
+              Try again
+            </button>
+          ) : (
+            pending.kind === "waiting" && (
+              <button type="button" className="btn" onClick={() => undoAnswer(pending.pending.cardId)}>
+                Undo
+              </button>
+            )
+          )}
+        </div>
+      )}
       {compass.moves.length > 0 && (
         <div className="options compass-moves" role="group" aria-label="Next moves">
           {compass.moves.map((m) =>
@@ -102,7 +143,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                 type="button"
                 className="option option-tap"
                 data-recommended={m.recommended ? "" : undefined}
-                disabled={busy || (m.action.kind === "ask" && asked === m.id)}
+                disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
                 onClick={() => act(m)}
               >
                 <span className="row">
@@ -113,7 +154,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                     </span>
                   )}
                 </span>
-                <span className="option-consequence">{m.action.kind === "ask" && asked === m.id ? "Asked. Rowan's answer arrives below in the conversation." : m.consequence}</span>
+                <span className="option-consequence">{m.action.kind === "ask" && askedHere?.id === m.id ? ASKED_WORDS[askedHere.state] : m.consequence}</span>
               </button>
             ),
           )}

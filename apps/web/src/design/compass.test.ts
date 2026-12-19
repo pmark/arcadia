@@ -91,6 +91,23 @@ describe("Arcadia's read", () => {
     expect(c.moves[0]).toMatchObject({ recommended: true, action: { kind: "answer", cardId: "c1", optionId: "b" } });
   });
 
+  it("never invents a recommendation: with none, opening the question is the best move", () => {
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "ready")]), cards: [card({ recommended: null })], now: NOW });
+    expect(c.moves.filter((m) => m.recommended).map((m) => m.action.kind)).toEqual(["open-card"]);
+  });
+
+  it("stars the card's own safe pick when it has everyday words", () => {
+    const plain = { sentence: "Pick the icon.", request: true, tier: "check", safe: { label: "The rover", optionId: "a" } } as never;
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "ready")]), cards: [card({ plain })], now: NOW });
+    expect(c.moves[0]).toMatchObject({ recommended: true, action: { kind: "answer", optionId: "a" } });
+  });
+
+  it("only opens a deliberate permission ask, never answers it in one tap", () => {
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "ready")]), cards: [card({ questionKey: "permit:git push --force", recommended: "a" })], now: NOW });
+    expect(c.moves.map((m) => m.action.kind)).toEqual(["open-card"]);
+    expect(c.moves[0].recommended).toBe(true);
+  });
+
   it("ignores answered cards and cards of other projects", () => {
     const p = project([plan("a")], [task("a", 1, "ready")]);
     const c = projectCompass({ project: p, cards: [card({ answer: { optionId: "a", note: null, answeredAt: hoursAgo(1), by: "operator" } }), card({ id: "c2", project: "other" })], now: NOW });
@@ -175,6 +192,19 @@ describe("Arcadia's read", () => {
     expect(c.state).toBe("plan-paused");
     expect(c.read).toBe("“Release” is paused with 1 step left.");
     expect(c.moves[0].action).toEqual({ kind: "start-plan", planId: "a" });
+  });
+
+  it("hands a due deploy step to the operator instead of asking Rowan to start it", () => {
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "done"), task("a", 2, "ready", { boardCode: "DEPLOY-1234", title: "Deploy: the compass" })]), cards: [], now: NOW });
+    expect(c.state).toBe("your-step");
+    expect(c.operatorHolds).toBe(true);
+    expect(c.moves[0].action).toEqual({ kind: "open-board", code: "DEPLOY-1234" });
+  });
+
+  it("says the operator holds a plan whose next step waits for an answer", () => {
+    const c = projectCompass({ project: project([plan("a")], [task("a", 1, "needs-you")]), cards: [], now: NOW });
+    expect(c.state).toBe("held");
+    expect(c.operatorHolds).toBe(true);
   });
 
   it("asks why ready work is not starting", () => {
