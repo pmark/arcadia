@@ -3389,7 +3389,9 @@ Quarantine is not a place work goes to be forgotten. Each daily run also:
   this too; a folder of that name the project commits is kept);
 - once a run is 14 days old, lets go of each archived branch, and each purged
   worktree's pinned commit, whose content main already has (an ancestor of
-  main, or merging it changes nothing), judged against main just fetched from
+  main, merging it changes nothing, or its whole change landed on main as one
+  squashed commit at any time, even if main changed those lines again since),
+  judged against main just fetched from
   origin; when the fetch fails nothing is let go that run. It is recorded in
   `.git/arcadia-tidy/dropped.jsonl`, and a run with nothing left is removed;
 - lists the archived branches still holding work main doesn't have, with each

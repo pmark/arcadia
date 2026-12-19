@@ -100,7 +100,8 @@ pinned under `refs/arcadia/tidy/` so `tidy undo` re-creates the worktree at it.
 also delete rebuildable folders (`node_modules`, framework caches) from a
 quarantined worktree at once, unless the commit tracks files there. After the
 retention (14 days by default; `--quarantine-days` changes it), an archived ref
-whose content the freshly fetched base branch already has is dropped, and
+whose content the freshly fetched base branch already has (or that landed on it
+as one squashed commit, even if later edited) is dropped, and
 `tidy undo` no longer restores it; its tip is logged first in
 `arcadia-tidy/dropped.jsonl` under the common Git directory
 (`git rev-parse --git-common-dir`), so `git branch <name> <tip>` brings it back

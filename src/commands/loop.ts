@@ -891,6 +891,7 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
   if (!workspace || path.resolve(stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
   const home = workspace;
   let child: ReturnType<typeof execFile> | null = null;
+  let stopping = false;
   return {
     // Keyed by the checkout's top folder, found without holding up the app; a request lost here only
     // means the daily look comes.
@@ -901,22 +902,37 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
     },
     // The app stopping takes its tidy with it; quarantine and its journal make a cut-off run safe to redo.
     stop: () => {
+      stopping = true;
       child?.kill("SIGTERM");
       child = null;
     },
     run: () => new Promise((resolve, reject) => {
+      stopping = false;
       child = execFile(
         process.execPath,
         [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home, "--parent-pid", String(process.pid), "--max-minutes", "80"],
         { encoding: "utf8", timeout: 90 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
         (error, _stdout, stderr) => {
           child = null;
-          if (error) reject(new Error(stderr.trim().split("\n").at(-1) || error.message));
+          // Stopped on purpose (the app restarting or closing): not a failure. The project it was on is still
+          // due, so the next start's look finishes it.
+          if (error && stopping) resolve();
+          else if (error) reject(new Error(tidyFailure(error, stderr)));
           else resolve();
         }
       );
     })
   };
+}
+
+/** The tidy child's last words, or how it ended when it said nothing (a signal, a time limit, an exit code). */
+export function tidyFailure(error: Error & { code?: unknown; signal?: unknown; killed?: boolean }, stderr: string): string {
+  const said = stderr.trim().split("\n").at(-1);
+  if (said) return said;
+  if (error.killed && error.signal) return `it was stopped (${String(error.signal)}) after its time limit`;
+  if (error.signal) return `it was stopped by ${String(error.signal)}`;
+  if (typeof error.code === "number") return `it exited with code ${error.code} and printed no error`;
+  return error.message;
 }
 
 /** What every tick needs: a fresh worker launcher, the merge check, and the digest notifier when any backend is on. */

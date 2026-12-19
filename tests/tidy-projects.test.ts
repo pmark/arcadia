@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runTidyCommand, runTidyUndoCommand, type TidyCommandOptions } from "../src/commands/tidy.js";
 import { runTidyProjectsCommand } from "../src/commands/tidyProjects.js";
-import { tidySyncFor } from "../src/commands/loop.js";
+import { tidyFailure, tidySyncFor } from "../src/commands/loop.js";
 import { withDatabase } from "../src/db/connection.js";
 import { upsertProject, upsertProjectMetadata } from "../src/db/repositories.js";
 import { listTidyRuns, purgeTidyQuarantine, reviewTidyArchive, slimTidyQuarantine } from "../src/git/quarantine.js";
@@ -179,6 +179,14 @@ describe("arcadia tidy projects", () => {
     expect(tidySyncFor(path.join(workspace, "loop"), { ARCADIA_WORKSPACE: workspace })).toBeDefined();
     expect(tidySyncFor(path.join(workspace, "loop"), { ARCADIA_WORKSPACE: workspace, ARCADIA_TIDY_DAILY: "0" })).toBeUndefined();
     expect(tidySyncFor(temp("elsewhere"), { ARCADIA_WORKSPACE: workspace })).toBeUndefined();
+  });
+
+  it("says how a silent tidy child ended instead of only its command line", () => {
+    const failed = (fields: object) => Object.assign(new Error("Command failed: node cli.ts tidy projects"), fields);
+    expect(tidyFailure(failed({ code: 1 }), "warning\nFetch failed: offline\n")).toBe("Fetch failed: offline");
+    expect(tidyFailure(failed({ killed: true, signal: "SIGTERM" }), "")).toBe("it was stopped (SIGTERM) after its time limit");
+    expect(tidyFailure(failed({ signal: "SIGKILL" }), "")).toBe("it was stopped by SIGKILL");
+    expect(tidyFailure(failed({ code: 3 }), "")).toBe("it exited with code 3 and printed no error");
   });
 });
 
@@ -391,6 +399,31 @@ describe("what the archive is worth", () => {
     expect(review.dropped.map((d) => d.name)).toEqual(["codex/redone"]);
     // Nothing left to restore: the run itself is gone.
     expect(listTidyRuns(a)).toEqual([]);
+  });
+
+  it("lets go of a branch squash-merged long ago even after main changed the same lines again", () => {
+    const a = repo();
+    writeFileSync(path.join(a, "page.txt"), "title\nold body\n");
+    git(a, "add", "page.txt");
+    git(a, "commit", "-q", "-m", "a page");
+    git(a, "checkout", "-q", "-b", "claude/reworded");
+    writeFileSync(path.join(a, "page.txt"), "title\nnew body\n");
+    git(a, "commit", "-q", "-am", "reword");
+    git(a, "checkout", "-q", "main");
+    // The squash merge, then a later edit on top: merging the branch now conflicts, and its change no
+    // longer reverses off main, yet everything it did landed.
+    writeFileSync(path.join(a, "page.txt"), "title\nnew body\n");
+    git(a, "commit", "-q", "-am", "reword (#12)");
+    writeFileSync(path.join(a, "page.txt"), "title\nnewer body\n");
+    git(a, "commit", "-q", "-am", "reword again");
+    workspaceWith(a);
+    const later = new Date(Date.now() + 31 * 24 * 60 * 60_000);
+    tidyNoNetwork({ repo: a, apply: true, now: later });
+    expect(listTidyRuns(a)[0].branches.map((b) => b.branch)).toEqual(["claude/reworded"]);
+
+    const review = reviewTidyArchive(a, { baseRef: "main", mayDrop: true, olderThanDays: 14, now: later });
+    expect(review.holdingWork).toEqual([]);
+    expect(review.dropped.map((d) => d.name)).toEqual(["claude/reworded"]);
   });
 
   it("starts nothing once the Operator app that launched it is gone", () => {
