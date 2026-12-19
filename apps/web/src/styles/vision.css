@@ -4,6 +4,9 @@
   max-inline-size: 74rem;
   margin-inline: auto;
   padding: var(--space-inset-card);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-canvas);
+  color: var(--color-ink-primary);
   overflow-wrap: anywhere;
 }
 
@@ -21,7 +24,7 @@
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
   gap: var(--space-gap-related);
   padding: var(--space-inset-card);
   border-radius: var(--radius-card);
@@ -52,6 +55,8 @@
   justify-content: center;
   text-align: center;
   padding-block: var(--space-gap-related);
+  padding-inline: var(--space-gap-related);
+  overflow-wrap: break-word;
   background: #f8f0df;
   color: #282035;
 }
@@ -138,7 +143,13 @@
 
 @media (max-width: 48rem) {
   .vision-day-route { grid-template-columns: minmax(0, 1fr); }
-  .vision-landmarks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .shell:has(.vision-page) > .catchup {
+    position: static;
+    align-self: flex-start;
+    margin-inline-start: max(var(--space-gap-group), env(safe-area-inset-left));
+    margin-block-end: calc(var(--space-gap-section) + env(safe-area-inset-bottom));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
