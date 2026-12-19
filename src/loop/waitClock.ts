@@ -18,6 +18,8 @@ export interface WaitObservation {
   id: string;
   newRequest: boolean;
   eligible: boolean;
+  /** Durable source revisions that can change whether this item can be acted on. */
+  continuity: string;
   answeredAt: string | null;
 }
 
@@ -30,7 +32,7 @@ type Ledger = { [id: string]: Record };
 
 export class WaitClock {
   private readonly file: string;
-  private previous: { at: number; eligible: Set<string>; confirmed: Set<string> } | null = null;
+  private previous: { at: number; eligible: Map<string, string>; confirmed: Set<string> } | null = null;
 
   constructor(stateDir: string) {
     this.file = join(stateDir, "request-waits.json");
@@ -61,7 +63,7 @@ export class WaitClock {
   observe(items: readonly WaitObservation[], now: Date): void {
     const at = now.getTime();
     const prior = this.previous;
-    const eligible = new Set<string>();
+    const eligible = new Map<string, string>();
     const confirmed = new Set<string>();
     this.previous = null;
     withFileLock(this.file, () => {
@@ -75,8 +77,8 @@ export class WaitClock {
           changed = true;
         }
         if (!row || row.start > at || (row.intervals.at(-1)?.[1] ?? row.start) > at) continue;
-        eligible.add(item.id);
-        if (!prior?.eligible.has(item.id) || at <= prior.at || at - prior.at > MAX_GAP_MS) continue;
+        eligible.set(item.id, item.continuity);
+        if (prior?.eligible.get(item.id) !== item.continuity || at <= prior.at || at - prior.at > MAX_GAP_MS) continue;
         const last = row.intervals.at(-1);
         if (last && last[1] === prior.at) last[1] = at;
         else if (prior.at >= (last?.[1] ?? row.start)) row.intervals.push([prior.at, at]);
@@ -108,6 +110,7 @@ export class WaitClock {
         elapsedMs: known ? end - row.start : null,
         eligibleMs: known ? row.intervals.reduce((total, [from, to]) => total + Math.max(0, Math.min(to, end) - from), 0) : null,
         assistanceTimingReady: Boolean(known && item.eligible && prior?.confirmed.has(item.id) &&
+          prior.eligible.get(item.id) === item.continuity &&
           at >= prior.at && at - prior.at <= MAX_GAP_MS && row.intervals.at(-1)?.[1] === prior.at)
       }];
     }));

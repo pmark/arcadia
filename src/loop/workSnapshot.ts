@@ -68,12 +68,16 @@ function valid<T>(read: Read<T>, source: string): Read<T> {
   return read;
 }
 
+function waitId(project: string, itemId: string, scope: unknown): string {
+  const revision = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+  return JSON.stringify([project, itemId, revision]);
+}
+
 export function requestWaitId(card: DecisionCard, itemId: string): string {
-  const revision = createHash("sha256").update(JSON.stringify([
+  return waitId(card.project, itemId, [
     card.id, card.taskId, card.kind, card.title, card.body,
     card.options.map(({ id, label, consequence }) => [id, label, consequence])
-  ])).digest("hex");
-  return JSON.stringify([card.project, itemId, revision]);
+  ]);
 }
 
 export function cardItemId(card: DecisionCard): string {
@@ -134,6 +138,9 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       return ref != null && (!task || (step.planTask != null && Boolean(step.doneAt) !== (isSettled(task) || task.status === "skipped")));
     });
     const freshness = sources.find((source) => source.state !== "fresh")?.state ?? (mismatch ? "contradictory" : "fresh");
+    // A project or linked board write can conceal a transition between two
+    // eligible samples. Discard that interval even if the final state agrees.
+    const continuity = JSON.stringify([p.revision, board.length ? b.revision : null]);
     const prerequisites = linked.every((task) => {
       const plan = project?.plans.find((entry) => entry.id === task.planId);
       return plan?.status === "approved" && !plan.parked && !task.withdrawn &&
@@ -154,7 +161,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       wait: null,
       request: card ? {
         id: requestWaitId(card, id), newRequest: card.observeWait === true,
-        eligible: freshness === "fresh" && actionable(card) && prerequisites,
+        eligible: freshness === "fresh" && actionable(card) && prerequisites, continuity,
         answeredAt: c.state === "fresh" ? card.answer?.answeredAt ?? null : null
       } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
@@ -184,7 +191,18 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const handLaunch = project && board.some((step) => step.kind !== "you" && !step.parked && !step.doneAt && !stepBusyReason(project, step));
     const move = due.has(task.id) && available ? "do-step" : handLaunch ? "check-launch" : task.status === "failed" ? "review-task" :
       isSettled(task) || task.status === "skipped" || task.withdrawn ? "none" : "wait";
-    items.push(item(`task:${slug}:${task.id}`, task.title, handLaunch ? "operator" : task.owner ?? "agent", move, [task], board));
+    const id = `task:${slug}:${task.id}`;
+    const entry = item(id, task.title, handLaunch ? "operator" : task.owner ?? "agent", move, [task], board);
+    if (task.owner === "operator") {
+      entry.request = {
+        id: waitId(slug, id, [task.planId, task.title, task.acceptance, task.dependsOn, task.instructions]),
+        newRequest: task.observeWait === true,
+        eligible: entry.move === "do-step",
+        continuity: JSON.stringify([p.revision, board.length ? b.revision : null]),
+        answeredAt: entry.freshness === "fresh" && isSettled(task) ? board.find((step) => step.doneAt)?.doneAt ?? task.updatedAt : null
+      };
+    }
+    items.push(entry);
   }
   for (const step of steps) {
     if (tasks.some((task) => stepLinks(task, step))) continue;
@@ -243,11 +261,11 @@ export function projectWorkSnapshot(reads: WorkSnapshotReads, env: NodeJS.Proces
   };
 }
 
-function read<T>(source: string, get: () => T | null): Read<T> {
+function read<T>(source: string, get: () => T | null, version?: string): Read<T> {
   try {
     const value = get();
     if (value === null) return { source, value, revision: null, state: "missing" };
-    return { source, value, revision: createHash("sha256").update(JSON.stringify(value)).digest("hex"), state: "fresh" };
+    return { source, value, revision: createHash("sha256").update(JSON.stringify([value, version])).digest("hex"), state: "fresh" };
   } catch {
     return { source, value: null, revision: null, state: "unverified" };
   }
@@ -270,7 +288,7 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
     });
     const board = read("board", () => {
       const value = readBoard(store.stateDir);
-      if (!value) return { projects: [], steps: [] };
+      if (!value) return { projects: [], steps: [], updatedAt: "" };
       if (value.schema !== BOARD_SCHEMA || !Array.isArray(value.projects) || !Array.isArray(value.steps) || value.steps.some((s) =>
         !s || typeof s.project !== "string" || typeof s.code !== "string")) throw new Error("Invalid Focus Board");
       return value;
@@ -298,7 +316,7 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
         board: read(`board:${slug}`, () => {
           if (board.state === "unverified") throw new Error("Unreadable Focus Board");
           return board.value?.steps.filter((s) => s.project === slug) ?? null;
-        })
+        }, board.value?.updatedAt)
       }))
     };
   };

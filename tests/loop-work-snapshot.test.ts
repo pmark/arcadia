@@ -58,6 +58,63 @@ const attempt: TaskAttempt = {
 };
 
 describe("operator request wait clock", () => {
+  it("tracks a cardless device check when its prerequisite merges and excludes a defer and return between samples", () => {
+    const { api, dir, advance, restart } = setup();
+    const plan = api.addPlan("midi", { title: "Walk away and check the device", outcome: "Verify MIDI input" });
+    const build = api.addTask("midi", { planId: plan.id, title: "Prepare MIDI input", acceptance: ["Build passes"] });
+    const check = api.addTask("midi", {
+      planId: plan.id, title: "Check the device", owner: "operator", acceptance: ["Note received"],
+      instructions: [{ text: "Play a note" }], dependsOn: [build.id]
+    });
+    api.setPlanStatus("midi", plan.id, "approved");
+    patchTask(api, build.id, { status: "done", pendingMerges: ["https://example.test/pull/1"] });
+    const wait = (host = api) => host.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${check.id}`)?.wait;
+    const at = (seconds: number) => new Date(+time + seconds * 1000);
+    const sample = (seconds: number, host = api) => { advance(at(seconds)); host.observeRequestWaits(); };
+    sample(0);
+    expect(api.listCards()).toEqual([]);
+    expect(wait()).toMatchObject({ startedAt: null, assistanceTimingReady: false });
+    advance(at(30));
+    api.store.updateProject("midi", (project) => { project.tasks[0].pendingMerges = []; }, at(30));
+    api.syncOperatorSteps();
+    expect(wait()?.startedAt).toBeNull();
+    sample(30);
+    const first = wait();
+    expect(first).toMatchObject({ startedAt: at(30).toISOString(), elapsedMs: 0, eligibleMs: 0 });
+    sample(60);
+    expect(wait()).toMatchObject({ id: first?.id, eligibleMs: 30_000, assistanceTimingReady: true });
+    advance(at(65));
+    api.parkPlan("midi", plan.id, { wake: { kind: "someday" } });
+    advance(at(75));
+    api.bringBackPlan("midi", plan.id);
+    expect(wait()?.assistanceTimingReady).toBe(false);
+    sample(90);
+    expect(wait()).toMatchObject({ id: first?.id, elapsedMs: 60_000, eligibleMs: 30_000, assistanceTimingReady: false });
+    sample(120);
+    expect(wait()).toMatchObject({ id: first?.id, elapsedMs: 90_000, eligibleMs: 60_000, assistanceTimingReady: true });
+    const saved = readFileSync(path.join(dir, "request-waits.json"), "utf8");
+    const restarted = restart();
+    expect(wait(restarted)).toMatchObject({ id: first?.id, startedAt: at(30).toISOString(), eligibleMs: 60_000, assistanceTimingReady: false });
+    expect(readFileSync(path.join(dir, "request-waits.json"), "utf8")).toBe(saved);
+    sample(150, restarted);
+    expect(wait(restarted)).toMatchObject({ id: first?.id, eligibleMs: 60_000, assistanceTimingReady: false });
+    sample(180, restarted);
+    expect(wait(restarted)).toMatchObject({ id: first?.id, eligibleMs: 90_000, assistanceTimingReady: true });
+  });
+
+  it("leaves a due legacy operator step unknown when there is no timing provenance", () => {
+    const { api, add, advance, restart } = setup();
+    const task = add("midi", true);
+    api.store.updateProject("midi", (project) => { delete project.tasks[0].observeWait; });
+    api.syncOperatorSteps();
+    api.observeRequestWaits();
+    advance();
+    const host = restart();
+    host.observeRequestWaits();
+    expect(host.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${task.id}`))
+      .toMatchObject({ move: "do-step", cardId: null, wait: { startedAt: null, elapsedMs: null, eligibleMs: null, assistanceTimingReady: false } });
+  });
+
   it("starts at the first verified eligible observation and survives refresh, reminders, replies and restart", () => {
     const { api, add, advance, restart } = setup();
     const task = add("midi");

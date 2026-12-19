@@ -264,6 +264,8 @@ export interface LoopTask {
    * marks it done. Later steps in its plan wait for it. Absent means an agent's.
    */
   owner?: TaskOwner;
+  /** This operator step was created with host wait observation available. */
+  observeWait?: true;
   /** An operator step's instructions, in order. */
   instructions?: StepInstruction[];
   persona: PersonaId;
