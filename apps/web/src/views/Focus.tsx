@@ -115,7 +115,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <LoopSwitch />
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
-          Today's brief ›
+          <span className="brief-long">Today's brief ›</span>
+          <span className="brief-short">Brief ›</span>
         </a>
         <AsOf board={b} />
       </header>
@@ -763,16 +764,22 @@ function AsOf({ board }: { board: Board }) {
       <span className="row-tight">
         <span className="t-small muted" aria-hidden="true">
           {busy ? (
-            "Reading GitHub…"
+            <>
+              <span className="as-of-long">Reading GitHub…</span>
+              <span className="as-of-short">Reading…</span>
+            </>
           ) : read ? (
             <>
-              Board updated <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
-                {ago(read)}
+              <span className="as-of-word">Board updated </span>
+              <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
+                <span className="as-of-long">{ago(read)}</span>
+                <span className="as-of-short">{shortAgo(read)}</span>
               </time>
             </>
           ) : board.asOf ? (
             <>
-              Board updated <time dateTime={board.asOf} title={sentence}>
+              <span className="as-of-word">Board updated </span>
+              <time dateTime={board.asOf} title={sentence}>
                 {clock(board.asOf)}
               </time>
             </>
@@ -784,7 +791,7 @@ function AsOf({ board }: { board: Board }) {
         </span>
         {!busy && sentence && <span className="sr-only">{sentence}</span>}
         {board.refresh.on && (
-          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title="Refresh">
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title={sentence ? `Refresh. ${sentence}` : "Refresh"}>
             <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M13 8 A5 5 0 1 1 11.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               <path d="M12 1.5 V5 H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -1127,6 +1134,17 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
 }
 
 const RELATIVE = typeof Intl !== "undefined" && "RelativeTimeFormat" in Intl ? new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }) : null;
+
+/** The board's age in a few characters ("10m", "3h", "8d"), for the narrowest phones. */
+export function shortAgo(iso: string, now: number = Date.now()): string {
+  // Rounded exactly as ago() rounds, so "8d" and "8 days ago" always agree.
+  const minutes = Math.round((Date.parse(iso) - now) / 60_000);
+  if (Number.isNaN(minutes)) return "";
+  if (Math.abs(minutes) < 1) return "now";
+  if (Math.abs(minutes) < 60) return `${Math.abs(minutes)}m`;
+  const hours = Math.round(minutes / 60);
+  return Math.abs(hours) < 24 ? `${Math.abs(hours)}h` : `${Math.abs(Math.round(hours / 24))}d`;
+}
 
 export function ago(iso: string, now: number = Date.now()): string {
   const minutes = Math.round((Date.parse(iso) - now) / 60_000);
