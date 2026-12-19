@@ -4810,7 +4810,7 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
   addJsonOption(
     tidyCommand
       .command("purge")
-      .description("Free the disk of worktrees quarantined longer than --older-than-days; their commits stay recoverable with `tidy undo`")
+      .description("Free the disk of worktrees quarantined longer than --older-than-days (their commits stay recoverable with `tidy undo`), and delete dependency and build-cache folders from every quarantined worktree now")
       .option("--older-than-days <days>", "Age a quarantine run must reach", String(DEFAULT_QUARANTINE_DAYS))
   ).action((options: { olderThanDays: string; json?: boolean }, command: Command) => {
     const parent = (command.parent as Command).opts<{ repo?: string; json?: boolean }>();

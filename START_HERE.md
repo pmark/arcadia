@@ -3383,7 +3383,7 @@ soon as the app that launched it restarts; the next look picks up the rest.
 
 Quarantine is not a place work goes to be forgotten. Each daily run also:
 
-- deletes `node_modules` and framework caches (`.next`, `.turbo`, `.vite` and
+- deletes `node_modules`, a worktree's own `.pnpm-store` and framework caches (`.next`, `.turbo`, `.vite` and
   the like) from newly quarantined worktrees at once, keeping their code, so a
   quarantine waiting out its 14 days costs code-sized disk (`tidy purge` does
   this too; a folder of that name the project commits is kept);
