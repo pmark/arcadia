@@ -96,9 +96,10 @@ export interface LoopApiLike {
   visionTrace?: import("../../../src/loop/api.ts").LoopApi["visionTrace"];
   recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
-  listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
+  listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null; unavailable?: string }[];
   readableProjects?(): ReturnType<LoopApiLike["listProjects"]>;
   getProject(slug: string): LoopProject;
+  readableProject?(slug: string): LoopProject;
   personas(): { id: PersonaId; name: string; role: string; stance: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
@@ -426,6 +427,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then((): Portfolio => {
         const cards = api.listCards({ open: true });
         const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
+          if (s.unavailable) return {
+            slug: s.slug, title: s.title, brand: null, summary: s.unavailable, unavailable: s.unavailable,
+            health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null
+          };
           const p = project(s.slug);
           const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
@@ -467,7 +472,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     project: (slug) =>
       Promise.resolve().then(() => {
-        const p = project(slug);
+        const p = api.readableProject ? guard(() => api.readableProject!(slug)) : project(slug);
         const launchers = opts.devServices?.list(slug) ?? [];
         return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
       }),
@@ -1016,6 +1021,7 @@ function guard<T>(fn: () => T): T {
     if (error instanceof OperatorError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     if (/^No (registered |)\S*/.test(message) || /not found/i.test(message)) throw new OperatorError("not_found", message);
+    if (/^(Project|Focus) (is )?unavailable because /.test(message)) throw new OperatorError("unavailable", message);
     if (/already|running|only|cannot|can't|^The queue changed since you looked\b/i.test(message)) throw new OperatorError("conflict", message);
     throw new OperatorError("invalid", message);
   }

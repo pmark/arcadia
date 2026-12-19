@@ -51,15 +51,18 @@ export interface OperatorSync {
  * when its plan step was marked done another way. Mutates `board`; returns
  * what changed so the caller writes only when something did.
  */
-export function applyOperatorSteps(board: BoardFile, projects: LoopProject[], now: Date): OperatorSync {
+export function applyOperatorSteps(
+  board: BoardFile, projects: LoopProject[], now: Date,
+  reserved?: { codes: ReadonlySet<string>; tasks: ReadonlySet<string> }
+): OperatorSync {
   const out: OperatorSync = { added: [], closed: [] };
   const at = now.toISOString();
   const byTask = new Map(board.steps.filter((step) => step.planTask).map((step) => [step.planTask as string, step]));
   for (const project of projects) {
     for (const { plan, task } of operatorStepsDue(project)) {
-      if (byTask.has(task.id)) continue;
+      if (byTask.has(task.id) || reserved?.tasks.has(task.id)) continue;
       const step = operatorBoardStep(project, plan, task);
-      if (board.steps.some((other) => other.code.toUpperCase() === step.code)) continue;
+      if (reserved?.codes.has(step.code) || board.steps.some((other) => other.code.toUpperCase() === step.code)) continue;
       if (!board.projects.some((entry) => entry.slug === project.slug)) board.projects.push({ slug: project.slug, title: project.title.slice(0, 120), goal: "", stand: [] });
       board.steps.push(step);
       byTask.set(task.id, step);

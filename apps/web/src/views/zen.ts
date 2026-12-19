@@ -42,7 +42,11 @@ export function zenState(portfolio: Portfolio, open: readonly DecisionCard[]): Z
   const asks = zenAsks(open);
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";
+  const unavailable = portfolio.projects.filter((project) => project.unavailable).length;
+  const unavailableLine = unavailable === 0 ? "" :
+    `${cap(count(unavailable))} ${unavailable === 1 ? "project is" : "projects are"} unavailable.`;
   if (asks.length === 0) {
+    if (unavailableLine) return { sentence: unavailableLine, line: movingLine, asks };
     const line = portfolio.projects.length === 0 ? "No projects yet." : [movingLine, "Nothing needs you."].filter(Boolean).join(" ");
     return { sentence: "All calm.", line, asks };
   }
@@ -50,7 +54,7 @@ export function zenState(portfolio: Portfolio, open: readonly DecisionCard[]): Z
   const where = portfolio.projects.find((project) => project.slug === asks[0].project);
   // Plain words only (§6): the ask's own words, or Arcadia's when they would leak.
   const words = zenWords(askWords(asks[0]), portfolio.projects) ?? ZEN_UNEXPLAINED;
-  const line = `${where ? `${zenProjectName(where, portfolio.projects)}: ` : ""}${words}`;
+  const line = [`${where ? `${zenProjectName(where, portfolio.projects)}: ` : ""}${words}`, unavailableLine].filter(Boolean).join(" ");
   return { sentence, line, asks };
 }
 

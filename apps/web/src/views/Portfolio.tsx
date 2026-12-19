@@ -117,7 +117,7 @@ export function ProjectTile({ project }: { project: ProjectSummary }) {
             <StatusPair status={project.health} size="sm" word={tileStatusWord(project)} />
           </div>
         </div>
-        <TaskBar parts={parts} />
+        {!project.unavailable && <TaskBar parts={parts} />}
         {project.summary && <p className={project.summaryIsWait ? "t-small tile-wait" : "t-small tile-summary"}>{project.summary}</p>}
       </a>
     </Scope>

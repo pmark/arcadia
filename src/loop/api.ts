@@ -4,7 +4,7 @@
  */
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
-import { readWorkBoard, readWorkProject } from "./workInputs.js";
+import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -72,7 +72,7 @@ import {
   type PrReader
 } from "./board.js";
 import { foldDeploySteps } from "./deployStep.js";
-import { syncOperatorSteps } from "./operatorSteps.js";
+import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
@@ -129,6 +129,7 @@ export interface ProjectSummary {
   next: { planId: string; taskId: string; title: string; persona: string } | null;
   /** Why the loop would not start work here right now, or null if it would. */
   blockedBy: string | null;
+  unavailable?: string;
 }
 
 export interface LoopStatus {
@@ -302,18 +303,39 @@ export class LoopApi {
   /** The app can show verified projects even while one source cannot be read. */
   readableProjects(): ProjectSummary[] {
     const cards = this.store.readCards().cards;
-    return this.store.listProjectSlugs().flatMap((slug) => {
+    const { board, damagedProjects } = readWorkBoard(this.store.stateDir);
+    return this.store.listProjectSlugs().map((slug) => {
+      let title = board?.projects.find((project) => project.slug === slug)?.title ?? slug;
       try {
         const project = readWorkProject(this.store, slug);
-        return project ? [this.summarize(project, cards)] : [];
+        if (project) {
+          title = project.title;
+          if (!damagedProjects.has(slug)) return this.summarize(project, cards);
+        }
       } catch {
-        return [];
+        // Registration and saved cards are independent of the damaged project file.
       }
+      return {
+        slug, title, counts: { ...EMPTY_COUNTS }, approvedPlans: 0, openProposals: 0,
+        openCards: cards.filter((card) => card.project === slug && isOpen(card)).length,
+        next: null, blockedBy: PROJECT_UNAVAILABLE, unavailable: PROJECT_UNAVAILABLE
+      };
     });
   }
 
   getProject(slug: string): LoopProject {
     return this.store.requireProject(slug);
+  }
+
+  readableProject(slug: string): LoopProject {
+    let project: LoopProject | null;
+    try {
+      project = readWorkProject(this.store, slug);
+    } catch {
+      throw new Error(PROJECT_UNAVAILABLE);
+    }
+    if (!project) throw new Error(`No registered loop project "${slug}".`);
+    return project;
   }
 
   personas(): Persona[] {
@@ -1086,27 +1108,43 @@ export class LoopApi {
 
   // ---- the Focus Board ----
 
-  board(): BoardView {
-    const slugs = this.store.listProjectSlugs();
+  private focusProjects() {
     const projects = new Map<string, LoopProject>();
     const damaged = new Set<string>();
-    for (const slug of slugs) {
+    for (const slug of this.store.listProjectSlugs()) {
       try {
         const project = readWorkProject(this.store, slug);
         if (project) projects.set(slug, project);
+        else damaged.add(slug);
       } catch {
         damaged.add(slug);
       }
     }
+    return { projects, damaged };
+  }
+
+  board(): BoardView {
+    const { projects, damaged } = this.focusProjects();
     let read = readWorkBoard(this.store.stateDir);
-    // Maintenance may write the board. Keep its normal triggers when the
-    // relevant data is readable and never serialize a filtered board.
-    if (!read.unknown && read.damagedProjects.size === 0) {
-      if (!read.board?.steps.some((step) => damaged.has(step.project))) this.wakeBoard(read.board);
-      this.syncOperatorSteps([...projects.values()]);
+    if (!read.unknown) {
+      const now = this.clock();
+      updateWorkBoard(this.store.stateDir, now, damaged, (board, excluded, reserved) => {
+        const parked = board.steps.filter((step) => step.parked).length;
+        this.wakeBoard(board, false, (step) => {
+          const wake = step.parked?.wake;
+          if (wake?.kind !== "after") return true;
+          const code = wake.step.toUpperCase();
+          return !reserved.codes.has(code) &&
+            (!reserved.unknownCode || board.steps.some((target) => target.code.toUpperCase() === code));
+        });
+        const woke = board.steps.filter((step) => step.parked).length !== parked;
+        const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
+        return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
+      });
       read = readWorkBoard(this.store.stateDir);
     }
     const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
+    if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
     if (steps.length === 0) return view;
@@ -1198,13 +1236,13 @@ export class LoopApi {
    * every read of the board and every refresh, so a date or a finished step
    * needs nobody to remember it. Writes only when something came back.
    */
-  wakeBoard(board: BoardFile | null = readBoard(this.store.stateDir), write = true): string[] {
+  wakeBoard(board: BoardFile | null = readBoard(this.store.stateDir), write = true, canWake?: (step: BoardStep) => boolean): string[] {
     if (!board || !board.steps.some((step) => step.parked)) return [];
     const parkedBefore = board.steps.filter((step) => step.parked).length;
     const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step), (step) => {
       const status = this.boardTaskOf(step)?.status;
       return status === "running" || status === "needs-you";
-    });
+    }, canWake);
     // A parked step that got done also leaves the shelf, without a "came back".
     const changed = board.steps.filter((step) => step.parked).length !== parkedBefore;
     if (changed && write) {
@@ -1254,12 +1292,19 @@ export class LoopApi {
 
   /** Sets up every unregistered board project whose checkout is the only one found. The rest are left for the operator's "Set up". */
   autoSetUpBoard(): SetUpResult[] {
-    const board = readBoard(this.store.stateDir);
+    const { board, unknown, damagedProjects } = readWorkBoard(this.store.stateDir);
     const out: SetUpResult[] = [];
+    if (unknown) return out;
+    // Folder ownership needs registrations, independent of plan and task summaries.
+    const registrations = {
+      listProjects: () => this.store.listProjectSlugs().map((slug) => ({ slug })),
+      getProject: (slug: string) => this.store.requireProject(slug),
+      registerProject: (input: NewProjectInput) => this.registerProject(input)
+    };
     for (const entry of board?.projects ?? []) {
-      if (this.store.readProject(entry.slug) || !entry.repo) continue;
       try {
-        out.push(setUpBoardProject(entry, this, { env: this.env, cached: true }));
+        if (damagedProjects.has(entry.slug) || this.store.readProject(entry.slug) || !entry.repo) continue;
+        out.push(setUpBoardProject(entry, registrations, { env: this.env, cached: true }));
       } catch {
         // One project that can't be set up never keeps the others from it.
       }
@@ -1281,7 +1326,22 @@ export class LoopApi {
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
   markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string } }): BoardStep {
-    const board = readBoard(this.store.stateDir);
+    const { projects, damaged } = this.focusProjects();
+    const now = this.clock();
+    return updateWorkBoard(this.store.stateDir, now, damaged, (board, excluded, reserved) => {
+      if (reserved.codes.has(code.trim().toUpperCase()) ||
+        (reserved.unknownCode && !board.steps.some((step) => step.code.toUpperCase() === code.trim().toUpperCase()))) {
+        throw new Error(PROJECT_UNAVAILABLE);
+      }
+      const step = this.applyBoardMark(board, code, patch);
+      // An operator mark can bring the plan's next step onto the board.
+      if (step.planTask) applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug))
+        .map((project) => project.slug === step.project ? this.store.requireProject(project.slug) : project), now, reserved);
+      return { changed: true, result: step };
+    });
+  }
+
+  private applyBoardMark(board: BoardFile, code: string, patch: Parameters<LoopApi["markBoardStep"]>[1]): BoardStep {
     const step = findStep(board, code);
     const at = this.clock().toISOString();
     const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
@@ -1291,7 +1351,7 @@ export class LoopApi {
         const status = this.boardTaskOf(s)?.status;
         return status === "running" || status === "needs-you";
       };
-      const plan = planPark(step, patch.park.wake, patch.park.group === true, board!.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
+      const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
       if ("refusal" in plan) throw new Error(plan.refusal);
       // One write for the whole group: every step passed before any is parked.
       for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", at);
@@ -1336,10 +1396,6 @@ export class LoopApi {
       step.doneBy = null;
       delete step.letGo;
     }
-    board!.updatedAt = at;
-    writeBoard(this.store.stateDir, board!);
-    // A plan operator step done (or let go) can bring the plan's next one onto the board.
-    if (planTask) this.syncOperatorSteps();
     return step;
   }
 

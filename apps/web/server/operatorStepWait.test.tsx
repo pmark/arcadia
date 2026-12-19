@@ -1,5 +1,5 @@
 import "../src/a11y/dom.ts";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -13,7 +13,7 @@ import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { SourceProvider } from "../src/client/data.tsx";
 import { ROUTES } from "../src/contract/routes.ts";
 import { StepSheet } from "../src/views/StepSheet.tsx";
-import { zenAskView } from "../src/views/zen.ts";
+import { zenAskView, zenState } from "../src/views/zen.ts";
 import { createLoopSource } from "./loopSource.ts";
 
 it("shows verified and unknown MIDI Operator waits through the Focus board read without writing", async () => {
@@ -213,7 +213,8 @@ it.each(["pendingMerges", "plan row", "attempt row", "attempt links", "Focus che
       expect(zenAskView(cards.find((card) => card.project === "midi")!).facts).toContainEqual({ term: "Time waiting", value: "Unknown" });
       expect(cards.find((card) => card.project === "healthy")?.wait).toMatchObject({ elapsedMs: 30_000, eligibleMs: 30_000 });
       const portfolio = await source.portfolio();
-      expect(portfolio.projects.map((entry) => entry.slug)).toEqual(focusFault ? ["healthy", "midi"] : ["healthy"]);
+      expect(portfolio.projects.map((entry) => entry.slug)).toEqual(["healthy", "midi"]);
+      expect(portfolio.projects[1]).toMatchObject({ health: "unknown", openCards: 1, unavailable: expect.stringMatching(/unavailable/i) });
       const view = await ROUTES.board.call(source);
       expect(view.steps.find((step) => step.project === "healthy")?.wait).toEqual({ elapsedMs: 30_000, eligibleMs: 30_000 });
       if (focusFault) expect(view.steps.some((step) => step.project === "midi")).toBe(false);
@@ -229,6 +230,188 @@ it.each(["pendingMerges", "plan row", "attempt row", "attempt links", "Focus che
     }
   }
 );
+
+it.each(["clean board", "malformed Focus row", "malformed project"] as const)(
+  "keeps healthy Focus wake, setup and controls working with %s",
+  async (fault) => {
+    const dir = mkdtempSync(join(tmpdir(), "healthy-focus-upkeep-"));
+    try {
+      let now = new Date("2026-12-19T12:00:00Z");
+      const host = () => new LoopApi(dir, {}, () => now);
+      const api = host();
+      for (const slug of ["healthy", "damaged"]) api.registerProject({ slug, title: slug, repoPath: dir });
+      api.importBoard({
+        title: "Focus", projects: [{ slug: "healthy", title: "Healthy" }, { slug: "damaged", title: "Damaged" }],
+        steps: [
+          { code: "HEALTHY", project: "healthy", group: "Checks", kind: "you", title: "Wake independently" },
+          { code: "DAMAGED", project: "damaged", group: "Checks", kind: "you", title: "Unrelated" }
+        ]
+      });
+      api.markBoardStep("HEALTHY", { park: { wake: { kind: "date", on: "2026-12-20" } } });
+      const plan = api.addPlan("healthy", { title: "Next due step", outcome: "Device named" });
+      const task = api.addTask("healthy", {
+        planId: plan.id, title: "Name the MIDI device", owner: "operator",
+        instructions: [{ text: "Name the device" }], acceptance: ["Device named"]
+      });
+      const next = api.addTask("healthy", { planId: plan.id, title: "Play a note", owner: "operator", instructions: [{ text: "Play a note" }], acceptance: ["Note played"], dependsOn: [task.id] });
+      api.setPlanStatus("healthy", plan.id, "approved");
+      api.store.updateCards((file) => raiseCard(file, {
+        project: "damaged", taskId: null, kind: "needs-you", questionKey: "device", title: "Use this device?", body: "",
+        options: [{ id: "yes", label: "Yes", consequence: "Use it" }, { id: "no", label: "No", consequence: "Leave it" }]
+      }, now));
+      const projectFile = join(dir, "projects", "damaged.json");
+      const board = readBoard(dir)!;
+      const damagedRow = board.steps.find((step) => step.code === "DAMAGED")!;
+      if (fault === "malformed Focus row") {
+        Object.assign(damagedRow, { code: null, checked: {}, evidence: { keep: [null, "original"] } });
+        writeFileSync(boardFile(dir), JSON.stringify(board));
+      }
+      if (fault === "malformed project") writeFileSync(projectFile, '{"broken":');
+      const projectBytes = readFileSync(projectFile, "utf8");
+      now = new Date("2026-12-21T12:00:00Z");
+      const cold = () => createLoopSource(host(), { conversationsDir: join(dir, "conversations") });
+      const source = cold();
+      const view = await ROUTES.board.call(source);
+      expect(view.steps.find((step) => step.code === "HEALTHY")?.cameBack?.why).toBe("Its date came.");
+      const due = view.steps.find((step) => step.planTask === task.id);
+      expect(due?.title).toBe("Name the MIDI device");
+      const maintained = readFileSync(boardFile(dir), "utf8");
+      expect(await ROUTES.board.call(cold())).toEqual(view);
+      expect(readFileSync(boardFile(dir), "utf8")).toBe(maintained);
+      await cold().markStep(due!.code, { checked: [0] });
+      expect((await ROUTES.board.call(cold())).steps.find((step) => step.planTask === task.id)?.checked).toEqual([0]);
+      await cold().markStep(due!.code, { done: true });
+      const done = await ROUTES.board.call(cold());
+      expect(done.steps.find((step) => step.planTask === task.id)?.doneBy).toBe("operator");
+      expect(done.steps.filter((step) => step.planTask === next.id)).toHaveLength(1);
+      expect(readBoard(dir)?.steps.find((step) => step.project === "damaged")).toEqual(damagedRow);
+      expect(readFileSync(projectFile, "utf8")).toBe(projectBytes);
+      if (fault !== "clean board") {
+        const [card] = await source.cards({ open: true });
+        expect(card.title).toBe("Use this device?");
+        expect(card.wait).toMatchObject({ elapsedMs: null, eligibleMs: null });
+        expect((await source.portfolio()).projects.find((entry) => entry.slug === "damaged")?.summary).toMatch(/unavailable/i);
+        await expect(cold().markStep("DAMAGED", { done: true })).rejects.toThrow(/unavailable/i);
+        if (fault === "malformed project") await expect(cold().project("damaged")).rejects.toMatchObject({ code: "unavailable" });
+        // Close the saved card in the fixture to exercise a real zero-card home read.
+        api.store.updateCards((file) => {
+          file.cards = [];
+        });
+        const open = await cold().cards({ open: true });
+        const portfolio = await cold().portfolio();
+        expect(open).toEqual([]);
+        expect(zenState(portfolio, open).sentence).toBe("One project is unavailable.");
+        expect(portfolio.projects.find((entry) => entry.slug === "healthy")?.unavailable).toBeUndefined();
+        expect(readBoard(dir)?.steps.find((step) => step.project === "damaged")).toEqual(damagedRow);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+);
+
+it("reads legacy Focus and project rows without filling in saved fields", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "legacy-focus-upkeep-"));
+  try {
+    const now = new Date("2026-12-19T12:00:00Z");
+    const api = new LoopApi(dir, {}, () => now);
+    api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir });
+    const plan = api.addPlan("midi", { title: "Verify MIDI", outcome: "MIDI heard" });
+    const task = api.addTask("midi", {
+      planId: plan.id, owner: "operator", title: "Play a note", instructions: [{ text: "Play a note" }], acceptance: ["Note heard"]
+    });
+    api.setPlanStatus("midi", plan.id, "approved");
+    api.board();
+    const path = join(dir, "projects", "midi.json");
+    const project = api.getProject("midi");
+    const { startsByDay: _startsByDay, ...older } = project;
+    const projectBytes = JSON.stringify({
+      ...older,
+      tasks: project.tasks.map(({ observeWait: _observeWait, waitRevision: _waitRevision, waitScopeRevision: _waitScopeRevision, ...task }) => task)
+    });
+    const board = readBoard(dir)!;
+    const boardBytes = JSON.stringify({
+      ...board,
+      projects: board.projects.map(({ stand: _stand, ...entry }) => entry),
+      steps: board.steps.map(({ waitRevision: _waitRevision, waitScopeRevision: _waitScopeRevision, ...step }) => step)
+    });
+    writeFileSync(path, projectBytes);
+    writeFileSync(boardFile(dir), boardBytes);
+    const source = createLoopSource(new LoopApi(dir, {}, () => now), { conversationsDir: join(dir, "conversations") });
+    const portfolio = await source.portfolio();
+    expect(portfolio.projects[0]).toMatchObject({ title: "MIDI Opener", openCards: 0 });
+    expect(portfolio.projects[0].unavailable).toBeUndefined();
+    expect(zenState(portfolio, await source.cards({ open: true })).sentence).toBe("All calm.");
+    const view = await ROUTES.board.call(source);
+    expect(view.projects[0].stand).toEqual([]);
+    expect(view.steps.find((step) => step.planTask === task.id)?.wait).toEqual({ elapsedMs: null, eligibleMs: null });
+    expect(readFileSync(path, "utf8")).toBe(projectBytes);
+    expect(readFileSync(boardFile(dir), "utf8")).toBe(boardBytes);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("runs normal Focus checkout setup while retaining a damaged project's folder ownership", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "isolated-focus-setup-"));
+  try {
+    const root = join(dir, "checkouts");
+    const env = { ARCADIA_PROJECTS_ROOT: root };
+    const now = () => new Date("2026-12-19T12:00:00Z");
+    const api = new LoopApi(dir, env, now);
+    const occupied = join(root, "occupied");
+    api.registerProject({ slug: "damaged", title: "Damaged", repoPath: occupied });
+    api.importBoard({
+      title: "Focus",
+      projects: [
+        { slug: "midi", title: "MIDI Opener" },
+        { slug: "alias", title: "Another project" }
+      ]
+    });
+    const file = join(dir, "projects", "damaged.json");
+    const bytes = JSON.stringify({ ...api.getProject("damaged"), tasks: [null] });
+    writeFileSync(file, bytes);
+    for (const name of ["occupied", "midi"]) {
+      const git = join(root, name, ".git");
+      mkdirSync(git, { recursive: true });
+      writeFileSync(join(git, "config"), `[remote "origin"]\n  url = https://github.com/example/${name}.git\n`);
+    }
+    const imported = readBoard(dir)!;
+    imported.projects.find((entry) => entry.slug === "midi")!.repo = "example/midi";
+    imported.projects.find((entry) => entry.slug === "alias")!.repo = "example/occupied";
+    writeFileSync(boardFile(dir), JSON.stringify(imported));
+    const source = createLoopSource(new LoopApi(dir, env, now), { conversationsDir: join(dir, "conversations") });
+    const board = await ROUTES.board.call(source);
+    expect(board.projects.find((entry) => entry.slug === "midi")?.registered).toBe(true);
+    expect(board.projects.find((entry) => entry.slug === "alias")?.registered).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    expect(await ROUTES.board.call(source)).toEqual(board);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each(["unreadable", "unassignable"] as const)("reports an %s Focus board and leaves it alone", async (fault) => {
+  const dir = mkdtempSync(join(tmpdir(), "unknown-focus-upkeep-"));
+  try {
+    const api = new LoopApi(dir, {}, () => new Date("2026-12-19T12:00:00Z"));
+    api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir });
+    api.importBoard({
+      title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }],
+      steps: [{ code: "MIDI", project: "midi", kind: "you", title: "Play a note" }]
+    });
+    const board = readBoard(dir)!;
+    const damaged = fault === "unreadable" ? "{" : JSON.stringify({ ...board, steps: [null, ...board.steps] });
+    writeFileSync(boardFile(dir), damaged);
+    const source = createLoopSource(api, { conversationsDir: join(dir, "conversations") });
+    expect((await ROUTES.board.call(source)).unavailable).toMatch(/Focus is unavailable/i);
+    await expect(source.markStep("MIDI", { done: true })).rejects.toMatchObject({ code: "unavailable" });
+    expect(api.workSnapshot().projects[0]).toMatchObject({ uncertain: true, eligibleTaskId: null });
+    expect(readFileSync(boardFile(dir), "utf8")).toBe(damaged);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it.each([
   ["Focus acceptance", true],

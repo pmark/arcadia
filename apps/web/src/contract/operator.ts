@@ -755,6 +755,7 @@ export interface Board {
   refreshedAt: string | null;
   /** Why the last refresh couldn't read GitHub at all, if it couldn't. */
   refreshError: string | null;
+  unavailable?: string;
   /** Whether this host refreshes the board (ARCADIA_BOARD_REFRESH=1), how often, and why not. */
   refresh: { on: boolean; reason: string | null; everyMinutes: number | null };
   projects: BoardProject[];
@@ -1009,6 +1010,7 @@ export interface ProjectSummary {
   summary: string;
   /** A wait must stay readable in full, including on compact tiles. */
   summaryIsWait?: boolean;
+  unavailable?: string;
   health: Status;
   openCards: number;
   counts: Record<TaskStatus, number>;

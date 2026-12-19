@@ -2,7 +2,11 @@
 // and the mutation paths keep their own contracts.
 import { existsSync } from "node:fs";
 import { BOARD_SCHEMA, boardFile, readBoard, type BoardFile } from "./board.js";
-import type { LoopStore } from "./store.js";
+import { withFileLock, writeJsonAtomic, type LoopStore } from "./store.js";
+import { trackBoardWaitContinuity } from "./waitContinuity.js";
+
+export const PROJECT_UNAVAILABLE = "Project unavailable because saved work could not be read.";
+export const FOCUS_UNAVAILABLE = "Focus is unavailable because its saved board could not be read.";
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -11,16 +15,21 @@ function record(value: unknown): value is Record<string, unknown> {
 const string = (value: unknown) => typeof value === "string";
 const rows = (value: unknown, valid: (entry: unknown) => boolean) => Array.isArray(value) && value.every(valid);
 const optional = (value: unknown, valid: (entry: unknown) => boolean) => value == null || valid(value);
+const projectSlug = (value: unknown) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(value);
+const planStatuses = new Set(["draft", "approved", "paused", "done"]);
+const taskStatuses = new Set(["ready", "running", "needs-you", "done", "failed", "skipped"]);
 
 function parked(value: unknown, after: "plan" | "step"): boolean {
-  if (!record(value) || !string(value.at) || !record(value.wake)) return false;
+  if (!record(value) || !string(value.at) || !optional(value.why, string) || !record(value.wake)) return false;
   const wake = value.wake;
   return wake.kind === "room" || wake.kind === "someday" ||
     (wake.kind === "date" && string(wake.on)) || (wake.kind === "after" && string(wake[after]));
 }
 
 function instructions(value: unknown): boolean {
-  return rows(value, (line) => record(line) && string(line.text) && optional(line.link, string));
+  return rows(value, (line) => record(line) && string(line.text) && optional(line.link, string) &&
+    optional(line.command, string) && optional(line.check, string) && optional(line.undo, string) &&
+    optional(line.minutes, Number.isFinite));
 }
 
 function attempt(value: unknown): boolean {
@@ -33,11 +42,16 @@ function attempt(value: unknown): boolean {
 export function readWorkProject(store: LoopStore, slug: string) {
   const project = store.readProject(slug);
   if (!project) return null;
+  // Older records can omit optional wait fields and counters.
+  if (project.startsByDay === undefined) project.startsByDay = {};
   if (project.slug !== slug || !string(project.title) || !record(project.startsByDay) || !string(project.settings.timeZone) ||
-    !rows(project.plans, (plan) => record(plan) && string(plan.id) && string(plan.title) && string(plan.status) && string(plan.outcome) &&
+    !rows(project.proposals, (proposal) => record(proposal) && string(proposal.status)) ||
+    !rows(project.plans, (plan) => record(plan) && string(plan.id) && string(plan.title) && typeof plan.status === "string" &&
+      planStatuses.has(plan.status) && string(plan.outcome) &&
       optional(plan.parked, (value) => parked(value, "plan"))) ||
     !rows(project.tasks, (task) => record(task) && string(task.id) && string(task.planId) &&
-      string(task.title) && string(task.status) && rows(task.dependsOn, string) && rows(task.acceptance, string) &&
+      string(task.title) && typeof task.status === "string" && taskStatuses.has(task.status) && Number.isFinite(task.order) &&
+      rows(task.dependsOn, string) && rows(task.acceptance, string) &&
       rows(task.attempts, attempt) && optional(task.pendingMerges, (links) => rows(links, string)) &&
       optional(task.instructions, instructions) && optional(task.waitRevision, string) &&
       optional(task.waitScopeRevision, string))) throw new Error("Invalid project evidence");
@@ -45,36 +59,94 @@ export function readWorkProject(store: LoopStore, slug: string) {
 }
 
 function boardStep(step: unknown): boolean {
-  return record(step) && string(step.project) && string(step.code) && string(step.title) && string(step.group) && string(step.detail) &&
+  return record(step) && projectSlug(step.project) && string(step.code) && string(step.title) && string(step.group) && string(step.detail) &&
     (step.kind === "you" || step.kind === "agent" || step.kind === "agent-mac") &&
     optional(step.parked, (value) => parked(value, "step")) && optional(step.instructions, instructions) &&
     optional(step.checked, (checks) => rows(checks, Number.isInteger)) &&
     optional(step.taskId, string) && optional(step.planTask, string) && optional(step.doneAt, string) &&
-    optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url))) &&
+    optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url) && optional(pr.title, string))) &&
     optional(step.prs, (links) => rows(links, string)) && optional(step.acceptance, (criteria) => rows(criteria, string)) &&
     optional(step.waitRevision, string) && optional(step.waitScopeRevision, string);
 }
 
-export function readWorkBoard(stateDir: string): { board: BoardFile | null; unknown: boolean; damagedProjects: Set<string> } {
+function workBoard(stateDir: string, writing = false) {
   const damagedProjects = new Set<string>();
   let unknown = false;
   const reject = (row: unknown, key: string) => {
     const slug = record(row) ? row[key] : null;
-    if (typeof slug === "string" && slug) damagedProjects.add(slug);
+    if (typeof slug === "string" && projectSlug(slug)) damagedProjects.add(slug);
     else unknown = true;
     return false;
   };
   try {
     const board = readBoard(stateDir);
-    if (!board) return { board, unknown: existsSync(boardFile(stateDir)), damagedProjects };
+    if (!board) return { stored: null, board, unknown: existsSync(boardFile(stateDir)), damagedProjects };
     if (board.schema !== BOARD_SCHEMA || !string(board.title) || !Array.isArray(board.projects) || !Array.isArray(board.steps)) {
-      return { board: null, unknown: true, damagedProjects };
+      if (writing) throw new TypeError(FOCUS_UNAVAILABLE);
+      return { stored: null, board: null, unknown: true, damagedProjects };
     }
-    const projects = board.projects.filter((entry) => (record(entry) && string(entry.slug) && string(entry.title) &&
-      rows(entry.stand, string)) || reject(entry, "slug"));
+    const projects = board.projects.filter((entry) => (record(entry) && projectSlug(entry.slug) && string(entry.title) &&
+      optional(entry.goal, string) && optional(entry.repo, string) &&
+      (entry.stand === undefined || rows(entry.stand, string))) || reject(entry, "slug"))
+      .map((entry) => entry.stand === undefined ? { ...entry, stand: [] } : entry);
     const steps = board.steps.filter((step) => boardStep(step) || reject(step, "project"));
-    return { board: { ...board, projects, steps }, unknown, damagedProjects };
-  } catch {
-    return { board: null, unknown: true, damagedProjects };
+    return { stored: board, board: { ...board, projects, steps }, unknown, damagedProjects };
+  } catch (error) {
+    if (writing) {
+      if (error instanceof SyntaxError) throw new SyntaxError(FOCUS_UNAVAILABLE, { cause: error });
+      throw error;
+    }
+    return { stored: null, board: null, unknown: true, damagedProjects };
   }
+}
+
+export function readWorkBoard(stateDir: string): Omit<ReturnType<typeof workBoard>, "stored"> {
+  const { board, unknown, damagedProjects } = workBoard(stateDir);
+  return { board, unknown, damagedProjects };
+}
+
+/** Mutate verified rows under the board lock. Existing rows in the projection
+ * refer to their stored counterparts. Only appends are copied back explicitly.
+ */
+export function updateWorkBoard<T>(
+  stateDir: string,
+  now: Date,
+  damaged: ReadonlySet<string>,
+  update: (board: BoardFile, excluded: ReadonlySet<string>, reserved: { codes: Set<string>; tasks: Set<string>; unknownCode: boolean }) =>
+    { changed: boolean; result: T }
+): T {
+  const file = boardFile(stateDir);
+  return withFileLock(file, () => {
+    const read = workBoard(stateDir, true);
+    if (read.unknown) throw new Error(FOCUS_UNAVAILABLE);
+    const excluded = new Set([...damaged, ...read.damagedProjects]);
+    const stored = read.stored ?? {
+      schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now.toISOString()
+    };
+    const board = {
+      ...stored,
+      projects: (read.board?.projects ?? []).filter((project) => !excluded.has(project.slug)),
+      steps: (read.board?.steps ?? []).filter((step) => !excluded.has(step.project))
+    };
+    const steps = board.steps.length;
+    const projects = board.projects.length;
+    const prior = structuredClone(board.steps);
+    const reserved = { codes: new Set<string>(), tasks: new Set<string>(), unknownCode: false };
+    const verified = new Set(board.steps);
+    for (const step of stored.steps) {
+      if (verified.has(step)) continue;
+      if (typeof step.code === "string") reserved.codes.add(step.code.toUpperCase());
+      else reserved.unknownCode = true;
+      if (typeof step.planTask === "string") reserved.tasks.add(step.planTask);
+    }
+    const { changed, result } = update(board, excluded, reserved);
+    if (changed) {
+      trackBoardWaitContinuity(prior, board.steps);
+      stored.steps.push(...board.steps.slice(steps));
+      stored.projects.push(...board.projects.slice(projects));
+      stored.updatedAt = now.toISOString();
+      writeJsonAtomic(file, stored);
+    }
+    return result;
+  });
 }

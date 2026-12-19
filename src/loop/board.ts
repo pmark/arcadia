@@ -218,6 +218,7 @@ export interface BoardView {
   updatedAt: string | null;
   refreshedAt: string | null;
   refreshError: string | null;
+  unavailable?: string;
   projects: (BoardProject & { registered: boolean })[];
   steps: BoardStepView[];
   /** The loop's OFF switch: when set, nothing new starts, hand launches included. */
