@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { validationError } from "../cli/errors.js";
-import { git, tryGit } from "./worktrees.js";
+import { baseSquashIndex, git, squashedInto, tryGit } from "./worktrees.js";
 
 /**
  * Retiring a worktree or branch by quarantine, not deletion.
@@ -1054,6 +1054,12 @@ export function reviewTidyArchive(
     const now = input.now ?? new Date();
     const cutoff = now.getTime() - Math.max(0, input.olderThanDays) * 86_400_000;
     const judged = new Map<string, boolean | null>();
+    // Every squash main ever took, read once and only when a branch needs it (the daily proof looks back 120 days).
+    let landed: Set<string> | null | undefined;
+    const landedIndex = (): Set<string> | null => {
+      if (landed === undefined) landed = baseSquashIndex(repoRoot, baseCommit, { sinceDays: 3650, maxCommits: 100_000 });
+      return landed;
+    };
     // true: main has it; false: it holds work main lacks; null: git couldn't say (too old a git, an error).
     const contentOnBase = (tip: string): boolean | null => {
       const known = judged.get(tip);
@@ -1061,11 +1067,14 @@ export function reviewTidyArchive(
       let present: boolean | null;
       if (tryGit(repoRoot, ["merge-base", "--is-ancestor", tip, baseCommit]) !== null) present = true;
       else {
-        // Exit 0: a clean merge, judged by its tree. Exit 1: it conflicts, so it holds work main lacks.
+        // Exit 0: a clean merge, judged by its tree. Exit 1: it conflicts, so main lacks something it has.
         // Anything else (a git older than 2.38, an error) is no answer, and the branch is neither dropped nor listed.
         const merged = spawnSync("git", ["merge-tree", "--write-tree", baseCommit, tip], { cwd: repoRoot, encoding: "utf8", timeout: 60_000 });
         if (merged.status === 0) present = merged.stdout.split("\n")[0]?.trim() === baseTree;
         else present = merged.status === 1 && !merged.error ? false : null;
+        // Main moving on since (later edits to the same lines, or taking it back out) is no reason to keep a
+        // branch whose whole change landed on main as one commit, as a squash merge does.
+        if (present !== true && squashedInto(repoRoot, baseCommit, tip, landedIndex())) present = true;
       }
       judged.set(tip, present);
       return present;
@@ -1073,7 +1082,7 @@ export function reviewTidyArchive(
     const drop = (manifest: TidyQuarantineManifest, name: string, ref: string, tip: string): boolean => {
       // The receipt is written first: a ref is never gone without its tip on record to bring it back.
       try {
-        const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, base: baseCommit, reason: "content already on " + input.baseRef });
+        const line = JSON.stringify({ at: now.toISOString(), run: manifest.run, name, ref, tip, base: baseCommit, reason: "content already on, or landed on, " + input.baseRef });
         writeFileSync(path.join(commonDir, "arcadia-tidy", "dropped.jsonl"), `${line}\n`, { flag: "a" });
       } catch (error) {
         review.failed.push({ name, error: `Could not record dropping ${ref}, so it was kept: ${error instanceof Error ? error.message : String(error)}` });

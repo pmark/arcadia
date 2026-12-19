@@ -267,31 +267,40 @@ export function baseSquashIndex(cwd: string, base: string, options: { sinceDays?
  * later commit took it back out.
  */
 export function isSquashEquivalent(cwd: string, base: string, revision: string, index: Set<string> | null): boolean {
-  if (!index || index.size === 0) return false;
   try {
-    const mergeBase = tryGit(cwd, ["merge-base", base, revision]);
-    if (!mergeBase) return false;
-    const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-squash-diff-"));
-    let result: SpawnSyncReturns<string>;
-    try {
-      const script = 'git diff --no-color --no-ext-diff "$1" "$2" -- > "$3" || exit 3; git patch-id --stable < "$3"';
-      result = spawnSync("sh", ["-c", script, "sh", mergeBase.trim(), revision, path.join(scratch, "diff")], {
-        cwd,
-        encoding: "utf8",
-        timeout: 120_000,
-        maxBuffer: 8 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-    if (result.status !== 0 || result.error) return false;
-    const id = result.stdout.trim().split(/\s+/)[0];
-    if (!id || !index.has(id)) return false;
-    return netDiffStillPresent(cwd, base, revision) && modesStillPresent(cwd, base, mergeBase.trim(), revision);
+    const mergeBase = squashedInto(cwd, base, revision, index);
+    return mergeBase !== null && netDiffStillPresent(cwd, base, revision) && modesStillPresent(cwd, base, mergeBase, revision);
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `revision`'s whole change since it left `base` landed on `base` as one commit at some point,
+ * by patch-id alone: later commits may have changed or even removed it since. Returns the merge base
+ * when it did, null when it didn't or git couldn't say.
+ */
+export function squashedInto(cwd: string, base: string, revision: string, index: Set<string> | null): string | null {
+  if (!index || index.size === 0) return null;
+  const mergeBase = tryGit(cwd, ["merge-base", base, revision])?.trim();
+  if (!mergeBase) return null;
+  const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-squash-diff-"));
+  let result: SpawnSyncReturns<string>;
+  try {
+    const script = 'git diff --no-color --no-ext-diff "$1" "$2" -- > "$3" || exit 3; git patch-id --stable < "$3"';
+    result = spawnSync("sh", ["-c", script, "sh", mergeBase, revision, path.join(scratch, "diff")], {
+      cwd,
+      encoding: "utf8",
+      timeout: 120_000,
+      maxBuffer: 8 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  if (result.status !== 0 || result.error) return null;
+  const id = result.stdout.trim().split(/\s+/)[0];
+  return id && index.has(id) ? mergeBase : null;
 }
 
 /**
