@@ -6951,3 +6951,66 @@ details.activity-item[open] > .activity-item-line .step-line {
     display: inline;
   }
 }
+
+/* ---------- The Project page's compass (components/Compass.tsx) ---------- */
+.compass {
+  gap: var(--space-gap-group);
+}
+.compass[data-you] {
+  border-color: var(--color-brand-accent);
+}
+.compass-kicker {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.compass-plan {
+  margin: 0;
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+.compass-outcome {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.compass-bar {
+  display: block;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+}
+.compass-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-brand-accent);
+  border-radius: inherit;
+}
+.compass-sentence {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compass-why {
+  margin: 0;
+  padding-inline-start: 1.1em;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
+.compass-wonder {
+  margin: 0;
+  font-style: italic;
+}
+.compass-wonder::before {
+  content: "Wondering: ";
+  font-style: normal;
+  color: var(--color-ink-secondary);
+}
+.compass-moves .option {
+  text-decoration: none;
+  color: inherit;
+}
+.compass-also {
+  margin: 0;
+  padding-inline-start: 1.1em;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
