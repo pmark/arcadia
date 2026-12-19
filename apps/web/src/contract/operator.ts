@@ -463,6 +463,8 @@ export interface LoopTask {
   ask?: string;
   /** Where the loop made it from ("places:detect" is Detect services; src/loop/types.ts). */
   sourceId?: string | null;
+  /** The Focus Board step it came from (src/loop/types.ts); a DEPLOY- step is launched by the operator, never by the loop. */
+  boardCode?: string | null;
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
   /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */
