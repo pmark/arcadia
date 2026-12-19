@@ -100,7 +100,10 @@ describe("operator request wait clock", () => {
     expect(step).toMatchObject({ move: "do-step", wait: { elapsedMs: 60_000, eligibleMs: 60_000, assistanceTimingReady: true } });
   });
 
-  it.each(["project", "board"] as const)("replaces malformed %s JSON without crediting the unverified interval", (target) => {
+  it.each([
+    ["project", "invalid JSON"], ["board", "invalid JSON"],
+    ["project", "invalid structure"], ["board", "invalid structure"]
+  ] as const)("replaces a %s with %s without crediting the unverified interval", (target, fault) => {
     const { api, dir, task, advance, file, read, replace } = replacementFixture(target);
     const at = (seconds: number) => new Date(+time + seconds * 1000);
     const wait = () => api.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${task.id}`)?.wait;
@@ -111,14 +114,16 @@ describe("operator request wait clock", () => {
     expect(first).toMatchObject({ eligibleMs: 30_000, assistanceTimingReady: true });
     const ledger = path.join(dir, "request-waits.json");
     const saved = readFileSync(ledger, "utf8");
-    const malformed = '{"incomplete":';
+    const invalidShape = target === "project" ? { tasks: null } : { steps: {} };
+    const malformed = fault === "invalid JSON" ? '{"incomplete":' : JSON.stringify({ ...read(), ...invalidShape });
     advance(at(45));
     writeFileSync(file, malformed);
-    expect(read).toThrow(SyntaxError);
-    const mutate = vi.fn();
-    if (target === "project") expect(() => api.store.updateProject("midi", mutate)).toThrow(SyntaxError);
-    else expect(() => api.markBoardStep(operatorStepCode(task.id), { checked: [0] })).toThrow(SyntaxError);
-    expect(mutate).not.toHaveBeenCalled();
+    if (fault === "invalid JSON") expect(read).toThrow(SyntaxError);
+    else expect(read()).toMatchObject(invalidShape);
+    const patch = target === "project"
+      ? () => patchTask(api, task.id, { title: "Changed" })
+      : () => api.markBoardStep(operatorStepCode(task.id), { checked: [0] });
+    expect(patch).toThrow(fault === "invalid JSON" ? SyntaxError : TypeError);
     expect(readFileSync(file, "utf8")).toBe(malformed);
     replace();
     expect(read()).toBeTruthy();

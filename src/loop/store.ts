@@ -219,7 +219,15 @@ export class LoopStore {
   writeProject(project: LoopProject): void {
     const file = this.projectFile(project.slug);
     withFileLock(file, () => {
-      trackTaskWaitContinuity(readPriorJsonForReplacement<LoopProject>(file), project);
+      const prior = readPriorJsonForReplacement<LoopProject>(file);
+      const hasPriorEvidence = prior?.schema === LOOP_SCHEMA && prior.slug === project.slug &&
+        Array.isArray(prior.plans) && prior.plans.every((plan) => plan && typeof plan.id === "string" && typeof plan.status === "string") &&
+        Array.isArray(prior.tasks) && prior.tasks.every((task) =>
+          task && typeof task.id === "string" && typeof task.planId === "string" && typeof task.status === "string" &&
+          Number.isFinite(task.order) && Array.isArray(task.dependsOn) && Array.isArray(task.acceptance) &&
+          (task.pendingMerges == null || Array.isArray(task.pendingMerges)) &&
+          (task.waitRevision === undefined || typeof task.waitRevision === "string"));
+      trackTaskWaitContinuity(hasPriorEvidence ? prior : null, project);
       writeJsonAtomic(file, project);
     });
   }

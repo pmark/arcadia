@@ -235,7 +235,12 @@ export function readBoard(stateDir: string): BoardFile | null {
 export function writeBoard(stateDir: string, board: BoardFile): void {
   const file = boardFile(stateDir);
   withFileLock(file, () => {
-    trackBoardWaitContinuity(readPriorJsonForReplacement<BoardFile>(file)?.steps ?? [], board.steps);
+    const prior = readPriorJsonForReplacement<BoardFile>(file);
+    const hasPriorEvidence = prior?.schema === BOARD_SCHEMA && Array.isArray(prior.projects) &&
+      Array.isArray(prior.steps) && prior.steps.every((step) =>
+        step && typeof step.project === "string" && typeof step.code === "string" &&
+        (step.waitRevision === undefined || typeof step.waitRevision === "string"));
+    trackBoardWaitContinuity(hasPriorEvidence ? prior.steps : [], board.steps);
     writeJsonAtomic(file, board);
   });
 }
