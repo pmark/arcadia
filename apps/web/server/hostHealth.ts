@@ -16,7 +16,7 @@ async function backupCheck(): Promise<HealthCheck> {
     const { stdout } = await run("/usr/bin/tmutil", ["destinationinfo", "-X"], { timeout: 2000, maxBuffer: 65536 });
     const contents = stdout.match(/<plist[^>]*>\s*<dict>([\s\S]*)<\/dict>\s*<\/plist>/)?.[1];
     if (contents === undefined) return unknown("Backups");
-    if (!contents.trim()) return { name: "Backups", level: "attention", message: "Time Machine has no backup disk selected. Check Time Machine settings." };
+    if (!contents.trim()) return { name: "Backups", level: "warning", message: "Time Machine has no backup disk selected. Check Time Machine settings." };
     return { name: "Backups", level: "unknown", message: "Time Machine has a backup disk selected. The last successful backup is unverified." };
   } catch { return unknown("Backups"); }
 }
@@ -26,7 +26,7 @@ export function memoryPressureLevel(output: string): HealthCheck["level"] {
   // macOS exposes the XNU NOTE_MEMORYSTATUS_PRESSURE_* flags as 1, 2, and 4.
   const level = output.trim();
   if (level === "1") return "good";
-  if (level === "2" || level === "4") return "attention";
+  if (level === "2" || level === "4") return "warning";
   return "unknown";
 }
 
@@ -52,9 +52,9 @@ async function probe(name: string, port: number, path: string): Promise<HealthCh
     await response.body?.cancel();
     return response.status < 400
       ? { name, level: "good", message: "The local web address answered." }
-      : { name, level: "attention", message: "The local web address returned an error. Open the service to investigate." };
+      : { name, level: "warning", message: "The local web address returned an error. Open the service to investigate." };
   } catch {
-    return { name, level: "attention", message: "The local web address did not answer. The service may be stopped." };
+    return { name, level: "warning", message: "The local web address did not answer. The service may be stopped." };
   }
 }
 export async function readHostHealth(): Promise<HostHealth> {
@@ -69,7 +69,7 @@ export async function readHostHealth(): Promise<HostHealth> {
     const busy = ratio >= 1;
     resources.push({
       name: "System load",
-      level: busy ? "attention" : "good",
+      level: busy ? "warning" : "good",
       message: busy ? "The Mac is busy and may respond slowly." : "The Mac has capacity for more work.",
       detail: `${ratio.toFixed(2)} one-minute load per CPU core.`
     });
@@ -80,7 +80,7 @@ export async function readHostHealth(): Promise<HostHealth> {
     const free = Number(disk.bavail) * Number(disk.bsize);
     const total = Number(disk.blocks) * Number(disk.bsize);
     if (!total) throw new Error();
-    resources.push({ name: "System disk", level: free / total < 0.1 ? "attention" : "good", message: `${(free / 2 ** 30).toFixed(1)} GiB available.` });
+    resources.push({ name: "System disk", level: free / total < 0.1 ? "warning" : "good", message: `${(free / 2 ** 30).toFixed(1)} GiB available.` });
   } catch { resources.push(unknown("System disk")); }
   try {
     resources.push({ name: "Host uptime", level: "good", message: `${Math.floor(uptime() / 3600)} hours since the host started.` });
