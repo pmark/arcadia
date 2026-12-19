@@ -6,7 +6,7 @@ import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
 import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
-import { cardTaskReady, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
+import { cardTaskReady, cardWaitScope, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
 import { readWorkBoard, readWorkProject } from "./workInputs.js";
 
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
@@ -70,16 +70,15 @@ function valid<T>(read: Read<T>, source: string): Read<T> {
   return read;
 }
 
-function waitId(project: string, itemId: string, scope: unknown): string {
-  const revision = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+function waitId(project: string, itemId: string, scope: unknown, revisions: (string | undefined)[]): string {
+  const stamped = revisions.filter((revision) => revision !== undefined);
+  // Preserve the exact key for pre-existing requests until their scope changes.
+  const revision = createHash("sha256").update(JSON.stringify(stamped.length ? [scope, stamped] : scope)).digest("hex");
   return JSON.stringify([project, itemId, revision]);
 }
 
 export function requestWaitId(card: DecisionCard, itemId: string): string {
-  return waitId(card.project, itemId, [
-    card.id, card.taskId, card.kind, card.title, card.body,
-    card.options.map(({ id, label, consequence }) => [id, label, consequence])
-  ]);
+  return waitId(card.project, itemId, cardWaitScope(card), [card.waitScopeRevision]);
 }
 
 export function cardItemId(card: DecisionCard): string {
@@ -190,9 +189,10 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const id = `task:${slug}:${task.id}`;
     const entry = item(id, task.title, handLaunch ? "operator" : task.owner ?? "agent", move, [task], board);
     if (task.owner === "operator") {
+      const boardScopes = board.flatMap((step) => step.waitScopeRevision ? [step.waitScopeRevision] : []).sort();
       entry.request = {
-        id: waitId(slug, id, operatorWaitScope(task)),
-        newRequest: task.observeWait === true,
+        id: waitId(slug, id, operatorWaitScope(task), [task.waitScopeRevision, ...boardScopes]),
+        newRequest: task.observeWait === true || boardScopes.length > 0,
         eligible: entry.move === "do-step",
         continuity: waitContinuity([task], board),
         answeredAt: entry.freshness === "fresh" && isSettled(task) ? board.find((step) => step.doneAt)?.doneAt ?? task.updatedAt : null

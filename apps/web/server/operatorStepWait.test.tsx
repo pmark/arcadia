@@ -7,6 +7,8 @@ import { expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
 import { boardFile, readBoard } from "../../../src/loop/board.ts";
+import { syncFixIts } from "../../../src/loop/fixIt.ts";
+import * as storeWrites from "../../../src/loop/store.ts";
 import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { SourceProvider } from "../src/client/data.tsx";
 import { ROUTES } from "../src/contract/routes.ts";
@@ -227,3 +229,111 @@ it.each(["pendingMerges", "plan row", "attempt row", "attempt links", "Focus che
     }
   }
 );
+
+it.each([
+  ["Focus acceptance", true],
+  ["Focus acceptance", false],
+  ["Focus instructions", false],
+  ["Zen setup cause", true],
+  ["Zen setup cause", false],
+  ["Zen same words", false]
+] as const)("starts a new wait when %s returns to A (sampled in B: %s)", async (kind, sampleB) => {
+  const dir = mkdtempSync(join(tmpdir(), "returned-operator-scope-"));
+  try {
+    const slug = "midi";
+    const start = Date.parse("2026-12-19T12:00:00Z");
+    let now = new Date(start);
+    const host = () => new LoopApi(dir, {}, () => now);
+    let api = host();
+    api.registerProject({ slug, title: "MIDI Opener", repoPath: dir });
+    const plan = api.addPlan(slug, { title: "Check MIDI input", outcome: "Device checked" });
+    const task = api.addTask(slug, {
+      planId: plan.id, title: "Play a note", owner: "operator", instructions: [{ text: "Play C" }], acceptance: ["Verify C"]
+    });
+    api.setPlanStatus(slug, plan.id, "approved");
+    api.board();
+    const code = operatorStepCode(task.id);
+    const at = (seconds: number) => { now = new Date(start + seconds * 1000); };
+    const sample = (seconds: number) => { at(seconds); api.observeRequestWaits(); };
+    const scope = (pitch: "C" | "D") => {
+      if (kind === "Focus acceptance") api.updateTask(slug, task.id, { acceptance: [`Verify ${pitch}`] });
+      else if (kind === "Focus instructions") {
+        if (pitch === "D" || now.getTime() > start) api.reviseBoardStep(code, {
+          instructions: [{ text: `Play ${pitch}` }], why: "Check the requested pitch", by: "operator"
+        });
+      } else {
+        const cause = kind === "Zen same words" ? `cause-${pitch}` : pitch === "C" ? "stopped" : "https-off";
+        api.store.updateCards((file) => syncFixIts(file, slug, [{ check: "tailnet", ok: false, cause, output: "Fixture check" }], now));
+      }
+    };
+    const zen = kind.startsWith("Zen");
+    const timing = () => api.workSnapshot().projects[0].items.find((item) => zen ? item.cardId : item.id === `task:${slug}:${task.id}`)?.wait;
+    const visible = async () => {
+      const source = createLoopSource(api, { conversationsDir: join(dir, "conversations") });
+      if (zen) {
+        const [card] = await source.cards({ open: true });
+        return { elapsedMs: card.wait?.elapsedMs ?? null, eligibleMs: card.wait?.eligibleMs ?? null };
+      }
+      return (await ROUTES.board.call(source)).steps.find((step) => step.code === code)?.wait;
+    };
+    scope("C");
+    // Exercise a pre-upgrade record that already qualifies for observation but
+    // has never carried a scope marker.
+    if (sampleB) {
+      if (zen) {
+        const path = join(dir, "cards.json");
+        const cards = api.store.readCards();
+        delete cards.cards[0].waitScopeRevision;
+        writeFileSync(path, JSON.stringify(cards));
+      } else {
+        const project = api.getProject(slug);
+        delete project.tasks[0].waitScopeRevision;
+        writeFileSync(join(dir, "projects", `${slug}.json`), JSON.stringify(project));
+      }
+    }
+    sample(0);
+    sample(30);
+    const first = timing();
+    expect(first).toMatchObject({ elapsedMs: 30_000, eligibleMs: 30_000, assistanceTimingReady: true });
+    // A later full write can carry an older object, but scope is compared with
+    // the current record while holding the project write lock.
+    const staleProject = kind === "Focus acceptance" && !sampleB ? api.getProject(slug) : null;
+    if (zen) {
+      at(35);
+      scope("C");
+      expect(timing()?.id).toBe(first?.id);
+    }
+    at(40);
+    scope("D");
+    if (sampleB) {
+      sample(60);
+      expect(timing()).toMatchObject({ elapsedMs: 0, eligibleMs: 0, assistanceTimingReady: false });
+      sample(90);
+    }
+    api = host();
+    at(120);
+    if (staleProject) api.store.writeProject(staleProject);
+    else scope("C");
+    expect(await visible()).toEqual({ elapsedMs: null, eligibleMs: null });
+    if (staleProject) {
+      const write = vi.spyOn(storeWrites, "writeJsonAtomic").mockImplementation(() => { throw new Error("Fixture disk unavailable"); });
+      try {
+        for (const seconds of [110, 115]) {
+          expect(() => sample(seconds)).toThrow("Fixture disk unavailable");
+          expect(await visible()).toEqual({ elapsedMs: null, eligibleMs: null });
+          expect(timing()?.assistanceTimingReady).toBe(false);
+        }
+      } finally {
+        write.mockRestore();
+      }
+    }
+    sample(120);
+    expect(timing()).toMatchObject({ startedAt: now.toISOString(), elapsedMs: 0, eligibleMs: 0, assistanceTimingReady: false });
+    expect(timing()?.id).not.toBe(first?.id);
+    sample(150);
+    expect(await visible()).toEqual({ elapsedMs: 30_000, eligibleMs: 30_000 });
+    expect(timing()?.assistanceTimingReady).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

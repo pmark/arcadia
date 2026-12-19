@@ -39,7 +39,8 @@ export function readWorkProject(store: LoopStore, slug: string) {
     !rows(project.tasks, (task) => record(task) && string(task.id) && string(task.planId) &&
       string(task.title) && string(task.status) && rows(task.dependsOn, string) && rows(task.acceptance, string) &&
       rows(task.attempts, attempt) && optional(task.pendingMerges, (links) => rows(links, string)) &&
-      optional(task.instructions, instructions) && optional(task.waitRevision, string))) throw new Error("Invalid project evidence");
+      optional(task.instructions, instructions) && optional(task.waitRevision, string) &&
+      optional(task.waitScopeRevision, string))) throw new Error("Invalid project evidence");
   return project;
 }
 
@@ -51,7 +52,7 @@ function boardStep(step: unknown): boolean {
     optional(step.taskId, string) && optional(step.planTask, string) && optional(step.doneAt, string) &&
     optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url))) &&
     optional(step.prs, (links) => rows(links, string)) && optional(step.acceptance, (criteria) => rows(criteria, string)) &&
-    optional(step.waitRevision, string);
+    optional(step.waitRevision, string) && optional(step.waitScopeRevision, string);
 }
 
 export function readWorkBoard(stateDir: string): { board: BoardFile | null; unknown: boolean; damagedProjects: Set<string> } {

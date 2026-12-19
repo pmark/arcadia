@@ -31,6 +31,8 @@ export const BOARD_STEP_KINDS: readonly BoardStepKind[] = ["agent", "agent-mac",
 export type BoardInstruction = StepInstruction;
 
 export interface BoardStep {
+  /** Host revision of edits to a linked Operator step's displayed request. */
+  waitScopeRevision?: string;
   /** Host revision of this step's wait eligibility facts. Absent in older records. */
   waitRevision?: string;
   /** Short stable code, e.g. PPN-3. */
