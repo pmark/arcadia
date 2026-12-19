@@ -6782,3 +6782,181 @@ details.activity-item[open] > .activity-item-line .step-line {
   color: var(--color-ink-primary);
   cursor: pointer;
 }
+
+/* ---------- Focus Board on a phone (2026-12-19, pmark's screenshot) ---------- */
+/* The Plan-approval notes sit on a surface, never on the bare sky, and a long hash breaks instead of running off. */
+.activation-notes {
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-related) var(--space-inset-control);
+}
+.activation-notes > p {
+  margin: 0;
+}
+.activation-done {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+  overflow-wrap: anywhere;
+}
+.activation-done > .glyph {
+  margin-top: 2px;
+  flex: none;
+}
+.activation-done .clamp p {
+  margin: 0;
+}
+.activation-done > .btn {
+  flex: none;
+  margin-top: calc((1lh - var(--size-target-min)) / 2);
+}
+/* Active work opens with a drawn chevron, not the browser's triangle, and its counts never break mid-phrase. */
+.active-work > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  list-style: none;
+}
+.active-work > summary::-webkit-details-marker {
+  display: none;
+}
+.active-work > summary::before {
+  content: "";
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  margin-inline: 0.2em 0.1em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-duration-quick) var(--motion-ease-standard);
+}
+.active-work[open] > summary::before {
+  transform: rotate(45deg);
+}
+.active-work > summary > .work-counts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-secondary);
+}
+.work-glyphs {
+  display: none;
+}
+.brief-short {
+  display: none;
+}
+@media (max-width: 700px) {
+  /* Header: Focus is already the way home, so the home mark steps aside and the three places get real room. */
+  .places:has(.seg) .place-home {
+    display: none;
+  }
+  .places:has(.seg) .seg-item:first-child {
+    position: relative;
+  }
+  .places[data-busy]:has(.seg) .seg-item:first-child::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-start: 4px;
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: var(--radius-round);
+    background: var(--color-mark-dot);
+    pointer-events: none;
+  }
+  .places .seg .seg-item {
+    padding-inline: calc(var(--space-gap-related) + 2px);
+    gap: var(--space-gap-tight);
+  }
+  .places .seg .nav-badge {
+    margin-inline-end: calc(-1 * var(--space-gap-tight));
+  }
+  /* The resting mic is a quiet tool like the menu beside it, not a white tile. */
+  .chrome-tools .mic[data-state="ready"] {
+    background: transparent;
+    border-color: transparent;
+  }
+  /* Focus line: one row. Switch, then the brief, then how old the board is with its Refresh. */
+  .focus .panel.focus-header {
+    flex-wrap: nowrap;
+    align-items: center;
+    border-radius: var(--radius-card);
+    padding-inline: var(--space-gap-tight);
+  }
+  .focus .focus-header .loop-switch-compact .glyph {
+    display: none;
+  }
+  .focus .focus-header .switch {
+    padding-inline: var(--space-gap-tight);
+    gap: var(--space-gap-related);
+  }
+  .focus .focus-header > .grow {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .focus .focus-header .brief-link {
+    padding-inline: var(--space-gap-tight) var(--space-gap-related);
+    white-space: nowrap;
+  }
+  .brief-long,
+  .as-of-word {
+    display: none;
+  }
+  .brief-short {
+    display: inline;
+  }
+  .focus .focus-header .as-of {
+    flex: none;
+    align-items: flex-end;
+  }
+  .focus .focus-header .as-of > .row-tight {
+    flex-wrap: nowrap;
+    gap: 0;
+    white-space: nowrap;
+  }
+  .focus .focus-header .as-of .btn {
+    padding-inline: 0;
+  }
+  /* Active work: one line, a glyph and a count for each state; the words stay for listeners. */
+  .focus .active-work {
+    border-radius: var(--radius-card);
+  }
+  .active-work > summary > .work-counts {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .work-glyphs {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-gap-related);
+    color: var(--color-ink-secondary);
+  }
+}
+@media (max-width: 370px) {
+  /* The narrowest phones: the three places are the navigation here, so Back steps aside on them, and the badge rides the Focus tab's corner. */
+  .places:has(.seg) .back-button {
+    display: none;
+  }
+  .places .seg .seg-item {
+    padding-inline: var(--space-gap-related);
+  }
+  .places .seg .seg-item:first-child {
+    position: relative;
+  }
+  .places .seg .nav-badge {
+    position: absolute;
+    inset-block-start: -2px;
+    inset-inline-end: -4px;
+    margin: 0;
+    transform: scale(0.85);
+  }
+  /* Focus line: the board's age moves into the Refresh button's name and tooltip. */
+  .focus .focus-header .as-of time {
+    display: none;
+  }
+}

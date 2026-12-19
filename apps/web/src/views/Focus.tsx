@@ -115,7 +115,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <LoopSwitch />
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
-          Today's brief ›
+          <span className="brief-long">Today's brief ›</span>
+          <span className="brief-short">Brief ›</span>
         </a>
         <AsOf board={b} />
       </header>
@@ -766,13 +767,15 @@ function AsOf({ board }: { board: Board }) {
             "Reading GitHub…"
           ) : read ? (
             <>
-              Board updated <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
+              <span className="as-of-word">Board updated </span>
+              <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
                 {ago(read)}
               </time>
             </>
           ) : board.asOf ? (
             <>
-              Board updated <time dateTime={board.asOf} title={sentence}>
+              <span className="as-of-word">Board updated </span>
+              <time dateTime={board.asOf} title={sentence}>
                 {clock(board.asOf)}
               </time>
             </>
