@@ -5714,28 +5714,7 @@ section.places {
     margin-left: auto;
   }
 }
-@media (max-width: 360px) {
-  /* The narrowest phones: Focus already goes home, so the home mark steps aside rather than crush the places. */
-  .places:has(.seg) .place-home {
-    display: none;
-  }
-  /* The mark's activity ping moves to a dot at the Focus tab's corner, so the host's work still shows. */
-  .places:has(.seg) .seg-item:first-child {
-    position: relative;
-  }
-  .places[data-busy]:has(.seg) .seg-item:first-child::before {
-    content: "";
-    position: absolute;
-    inset-block-start: 2px;
-    inset-inline-start: 4px;
-    inline-size: 0.5rem;
-    block-size: 0.5rem;
-    border-radius: var(--radius-round);
-    background: var(--color-mark-dot);
-    pointer-events: none;
-  }
-}
-@media (max-width: 360px) and (prefers-reduced-motion: no-preference) {
+@media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
   .places[data-busy]:has(.seg) .seg-item:first-child::before {
     animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
   }
@@ -6812,9 +6791,13 @@ details.activity-item[open] > .activity-item-line .step-line {
 /* Active work opens with a drawn chevron, not the browser's triangle, and its counts never break mid-phrase. */
 .active-work > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-gap-related);
+  gap: 0 var(--space-gap-related);
   list-style: none;
+}
+.active-work > summary > .work-projects {
+  flex-basis: 100%;
 }
 .active-work > summary::-webkit-details-marker {
   display: none;
@@ -6884,7 +6867,7 @@ details.activity-item[open] > .activity-item-line .step-line {
     border-radius: var(--radius-card);
     padding-inline: var(--space-gap-tight);
   }
-  .focus .focus-header .loop-switch-compact .glyph {
+  .focus .focus-header .loop-switch-compact > .row-tight > .glyph {
     display: none;
   }
   .focus .focus-header .switch {
@@ -6939,7 +6922,7 @@ details.activity-item[open] > .activity-item-line .step-line {
 }
 @media (max-width: 370px) {
   /* The narrowest phones: the three places are the navigation here, so Back steps aside on them, and the badge rides the Focus tab's corner. */
-  .places:has(.seg) .back-button {
+  .places:is([data-place="board"], [data-place="activity"], [data-place="portfolio"]) .back-button {
     display: none;
   }
   .places .seg .seg-item {
@@ -6948,14 +6931,17 @@ details.activity-item[open] > .activity-item-line .step-line {
   .places .seg .seg-item:first-child {
     position: relative;
   }
+  .places .seg .seg-item:first-child:has(.nav-badge) {
+    padding-inline-end: calc(var(--space-gap-related) + 0.5rem);
+  }
   .places .seg .nav-badge {
     position: absolute;
-    inset-block-start: -2px;
-    inset-inline-end: -4px;
+    inset-block-start: -4px;
+    inset-inline-end: -6px;
     margin: 0;
     transform: scale(0.85);
   }
-  /* Focus line: the board's age moves into the Refresh button's name and tooltip. */
+  /* Focus line: the board's age moves into the Refresh button's tooltip (screen readers keep the sentence). */
   .focus .focus-header .as-of time {
     display: none;
   }

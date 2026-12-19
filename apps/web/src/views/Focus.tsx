@@ -787,7 +787,7 @@ function AsOf({ board }: { board: Board }) {
         </span>
         {!busy && sentence && <span className="sr-only">{sentence}</span>}
         {board.refresh.on && (
-          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title="Refresh">
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title={sentence ? `Refresh. ${sentence}` : "Refresh"}>
             <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M13 8 A5 5 0 1 1 11.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               <path d="M12 1.5 V5 H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
