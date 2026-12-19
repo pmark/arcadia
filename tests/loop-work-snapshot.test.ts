@@ -20,7 +20,7 @@ const later = new Date("2026-12-18T18:05:00Z");
 const env = { ARCADIA_LOOP: "1" };
 const options = [{ id: "yes", label: "Yes", consequence: "Keep the change" }, { id: "no", label: "No", consequence: "Leave it as it was" }];
 
-function setup() {
+function setup(withBoard = true) {
   const dir = mkdtempSync(path.join(tmpdir(), "arcadia-work-snapshot-"));
   dirs.push(dir);
   let now = time;
@@ -29,7 +29,7 @@ function setup() {
   api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir, settings: { maxConcurrent: 3 } });
   api.registerProject({ slug: "second", title: "Second", repoPath: dir });
   api.setEnabled(true);
-  api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [] });
+  if (withBoard) api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [] });
   const add = (slug: string, operator = false) => {
     const plan = api.addPlan(slug, { title: "Test readiness", outcome: "Verified" });
     const task = api.addTask(slug, {
@@ -108,6 +108,8 @@ describe("shared work snapshot", () => {
     const task = add("midi");
     expect(api.workSnapshot()).toMatchObject({ projects: [{ state: "eligible-idle", eligibleTaskId: task.id }, { state: "complete" }], activity: [] });
     patchTask(api, task.id, { status: "running", attempts: [attempt] });
+    api.updateSettings("midi", { maxConcurrent: 1 });
+    expect(api.workSnapshot().projects[0]).toMatchObject({ state: "running", launchPermission: { state: "refused" } });
     api.turnOff("fixture");
     expect(api.workSnapshot()).toMatchObject({ projects: [{ state: "starts-paused", launchPermission: { state: "refused" } }, { state: "complete" }], activity: [{ taskId: task.id, attemptId: attempt.id, execution: "recorded" }] });
     api.turnOn();
@@ -236,6 +238,25 @@ describe("device refresh and source contracts", () => {
       { items: [{ move: "do-step", freshness: "fresh" }] }
     ] });
     expect(api.workSnapshot().projects[0].items[0].move).toBe("do-step");
+  });
+
+  it("treats an unconfigured Focus Board as empty, and a lost linked step as unknown", () => {
+    const { api, add } = setup(false);
+    expect(api.workSnapshot().nothingNeedsYou).toBe(true);
+    const task = add("midi");
+    patchTask(api, task.id, { boardCode: "MIDI-1" });
+    expect(api.workSnapshot()).toMatchObject({ nothingNeedsYou: false, projects: [{ items: [{ move: "refresh" }] }, { state: "complete" }] });
+  });
+
+  it("quarantines every task linked to a contradictory duplicate question", () => {
+    const { api, add } = setup();
+    const first = add("midi", true);
+    const second = api.addTask("midi", { planId: first.planId, title: "Verify output", acceptance: ["Verified"] });
+    const card = question(api, first);
+    api.store.updateCards((file) => file.cards.push({ ...card, id: "duplicate", taskId: second.id }));
+    expect(api.workSnapshot()).toMatchObject({ nothingNeedsYou: false, projects: [{ items: [
+      { id: "question:midi:device", move: "refresh", answer: null, cardId: null, tasks: [{ id: first.id }, { id: second.id }] }
+    ] }, { state: "complete" }] });
   });
 
   it("reads durable vision proof only from the matching landed task and passing report", () => {

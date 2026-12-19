@@ -101,7 +101,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     !project?.plans.some((plan) => plan.id === task.planId) ||
     task.dependsOn.some((id) => !tasks.some((dep) => dep.id === id && dep.planId === task.planId)) ||
     (task.openCardId !== null && !cards.some((card) => card.id === task.openCardId && actionable(card))) ||
-    (task.status === "needs-you" && !task.openCardId)
+    (task.status === "needs-you" && !task.openCardId) ||
+    (task.boardCode && !steps.some((step) => stepLinks(task, step)))
   ).map((task) => task.id));
 
   function item(id: string, title: string, owner: WorkItem["owner"], move: Move, linked: LoopTask[], board: BoardStep[], card?: DecisionCard): WorkItem {
@@ -128,25 +129,27 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
 
   const items: WorkItem[] = [];
   const represented = new Set<string>();
-  const seenQuestions = new Set<string>();
+  const questions = new Map<string, DecisionCard[]>();
   for (const card of cards) {
     if (!requiresAction(card)) continue;
     const isQuestion = card.kind === "needs-you";
     const id = isQuestion ? `question:${questionScope(slug, card.questionKey)}` : `card:${slug}:${card.id}`;
-    if (seenQuestions.has(id)) {
-      // A valid journal has one card per needs-you key. Do not pick a winner if it disagrees.
-      const prior = items.find((entry) => entry.id === id)!;
-      prior.freshness = "contradictory";
-      prior.move = "refresh";
-      prior.heldTaskIds = null;
-      continue;
-    }
-    seenQuestions.add(id);
-    const linked = tasks.filter((task) => task.id === card.taskId || task.openCardId === card.id);
+    const entries = questions.get(id) ?? [];
+    entries.push(card);
+    questions.set(id, entries);
+  }
+  for (const [id, entries] of questions) {
+    const [card] = entries;
+    const linked = tasks.filter((task) => entries.some((entry) => task.id === entry.taskId || task.openCardId === entry.id));
     // Only an open question replaces the linked work's next move. History never hides it.
-    if (actionable(card)) for (const task of linked) represented.add(task.id);
+    if (entries.some(actionable) || entries.length > 1) for (const task of linked) represented.add(task.id);
     const board = steps.filter((step) => linked.some((task) => stepLinks(task, step)));
-    items.push(item(id, card.title, "operator", card.answer ? "none" : card.kind === "fix-it" ? "check-setup" : "answer", linked, board, card));
+    const question = item(id, card.title, "operator", card.answer ? "none" : card.kind === "fix-it" ? "check-setup" : "answer", linked, board, card);
+    // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
+    items.push(entries.length === 1 ? question : {
+      ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
+      firstActionableAt: null, consequences: [], heldTaskIds: null
+    });
   }
   for (const task of tasks) {
     if (represented.has(task.id)) continue;
@@ -178,11 +181,12 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     ...steps.flatMap((step) => step.parked ? [{ id: step.code, wake: step.parked.wake }] : [])
   ];
   const unfinished = tasks.some((t) => !t.withdrawn && !isSettled(t) && t.status !== "skipped") || items.some((entry) => entry.move === "wait");
-  const state: ProjectState = uncertain ? "uncertain" : needsOperator ? "operator-due" : (startRefusal || launchRefusal) && unfinished ? "starts-paused" :
-    activity.length ? "running" : eligible ? "eligible-idle" : waits.length ? "external-wait" : unfinished ? "waiting" : "complete";
+  const startsPaused = Boolean(startRefusal || project?.settings.paused);
+  const state: ProjectState = uncertain ? "uncertain" : needsOperator ? "operator-due" : startsPaused && unfinished ? "starts-paused" :
+    activity.length ? "running" : eligible && !launchRefusal ? "eligible-idle" : waits.length ? "external-wait" : unfinished ? "waiting" : "complete";
   return {
     slug, evidence: [p, c, b, gate, killed].map(evidence), items, activity, needsOperator, uncertain, state,
-    eligibleTaskId: uncertain ? null : eligible,
+    eligibleTaskId: uncertain || startsPaused || launchRefusal ? null : eligible,
     startRefusal: startRefusal ?? launchRefusal,
     launchPermission: { state: launchRefusal ? "refused" as const : "unverified" as const, reason: launchRefusal },
     waits, parked,
@@ -240,7 +244,7 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
     });
     const board = read("board", () => {
       const value = readBoard(store.stateDir);
-      if (!value) return null;
+      if (!value) return { projects: [], steps: [] };
       if (value.schema !== BOARD_SCHEMA || !Array.isArray(value.projects) || !Array.isArray(value.steps) || value.steps.some((s) =>
         !s || typeof s.project !== "string" || typeof s.code !== "string")) throw new Error("Invalid Focus Board");
       return value;
