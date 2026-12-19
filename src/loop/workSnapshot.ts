@@ -278,7 +278,7 @@ function verify<T>(first: Read<T>, second: Read<T>): Read<T> {
   return { ...second, state: "contradictory" };
 }
 
-export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: Date) {
+export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: Date, scope?: readonly string[]) {
   const collect = () => {
     const cards = read("cards", () => {
       const values = store.readCards().cards;
@@ -293,7 +293,7 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
         !s || typeof s.project !== "string" || typeof s.code !== "string")) throw new Error("Invalid Focus Board");
       return value;
     });
-    const portfolio = read("portfolio", () => [...new Set([
+    const portfolio = read("portfolio", () => scope ? [...new Set(scope)].sort() : [...new Set([
       ...store.listProjectSlugs(), ...(board.value?.projects.map((p) => p.slug) ?? []),
       ...(board.value?.steps.map((s) => s.project) ?? []), ...(cards.value?.map((c) => c.project) ?? [])
     ])].sort());

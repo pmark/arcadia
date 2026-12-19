@@ -203,6 +203,7 @@ export interface BoardTaskState {
 
 export interface BoardStepView extends BoardStep {
   task: BoardTaskState | null;
+  wait?: Pick<import("./waitClock.js").WaitTiming, "elapsedMs" | "eligibleMs">;
 }
 
 export interface BoardView {

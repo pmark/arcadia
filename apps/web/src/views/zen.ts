@@ -6,18 +6,7 @@
 import type { CardOption, DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { duration } from "../design/velocity.ts";
-
-function waitFacts(wait: DecisionCard["wait"]): { term: string; value: string }[] {
-  const elapsed = wait?.elapsedMs;
-  const eligible = wait?.eligibleMs;
-  return [
-    { term: "Time waiting", value: elapsed == null ? "Unknown" : duration(elapsed) },
-    ...(eligible === elapsed && elapsed != null ? [] : [
-      { term: "Time eligible for help", value: eligible == null ? "Unknown" : duration(eligible) }
-    ])
-  ];
-}
+import { waitFacts } from "../design/waitFacts.ts";
 
 const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 

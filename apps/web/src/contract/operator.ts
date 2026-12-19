@@ -678,6 +678,8 @@ export interface BoardStep {
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
   planTask?: string | null;
+  /** Verified elapsed and eligible time for a cardless Operator plan step. */
+  wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   doneAt?: string | null;
   checked?: number[];
   /** Pull request URLs this step is about. */

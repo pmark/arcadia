@@ -261,9 +261,9 @@ export class LoopApi {
 
   // ---- reading ----
 
-  workSnapshot(): ReturnType<typeof readWorkSnapshot> {
+  workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
     const now = this.clock();
-    return withWaitTiming(readWorkSnapshot(this.store, this.env, now), this.waits, now);
+    return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
   }
 
   observeRequestWaits(): void {
@@ -279,7 +279,7 @@ export class LoopApi {
   cardsWithWaitTiming(query: CardQuery = {}): (DecisionCard & { wait?: WaitTiming })[] {
     const cards = this.listCards(query);
     if (cards.length === 0) return cards;
-    const timings = new Map(this.workSnapshot().projects.flatMap((project) => project.items.flatMap((item) =>
+    const timings = new Map(this.workSnapshot(cards.map((card) => card.project)).projects.flatMap((project) => project.items.flatMap((item) =>
       item.wait ? [[item.wait.id, item.wait] as const] : []
     )));
     return cards.map((card) => {
@@ -1073,9 +1073,29 @@ export class LoopApi {
   // ---- the Focus Board ----
 
   board(): BoardView {
+    this.maintainBoard();
+    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** Host maintenance, separate from the app's board read. */
+  maintainBoard(): void {
     this.wakeBoard();
     this.syncOperatorSteps();
-    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+  }
+
+  /** The app reads persisted steps and projects wait facts without advancing the clock. */
+  operatorBoard(): BoardView {
+    const view = boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+    const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
+    if (steps.length === 0) return view;
+    const snapshot = this.workSnapshot(steps.map((step) => step.project));
+    const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
+    for (const step of steps) {
+      const item = items.get(`task:${step.project}:${step.planTask}`);
+      const timing = item?.freshness === "fresh" && item.steps.some(({ code }) => code === step.code) ? item.wait : null;
+      step.wait = { elapsedMs: timing?.elapsedMs ?? null, eligibleMs: timing?.eligibleMs ?? null };
+    }
+    return view;
   }
 
   /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */
