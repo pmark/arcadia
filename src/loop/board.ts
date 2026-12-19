@@ -17,7 +17,7 @@ import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
 import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
-import { withFileLock, writeJsonAtomic } from "./store.js";
+import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
 import { trackBoardWaitContinuity } from "./waitContinuity.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId, StepInstruction, TaskAttempt, TaskStatus } from "./types.js";
 
@@ -235,7 +235,7 @@ export function readBoard(stateDir: string): BoardFile | null {
 export function writeBoard(stateDir: string, board: BoardFile): void {
   const file = boardFile(stateDir);
   withFileLock(file, () => {
-    trackBoardWaitContinuity(readBoard(stateDir)?.steps ?? [], board.steps);
+    trackBoardWaitContinuity(readPriorJsonForReplacement<BoardFile>(file)?.steps ?? [], board.steps);
     writeJsonAtomic(file, board);
   });
 }

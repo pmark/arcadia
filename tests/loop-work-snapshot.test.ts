@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,21 @@ function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>) {
   api.store.updateProject("midi", (project) => Object.assign(project.tasks.find((t) => t.id === taskId)!, patch), later);
 }
 
+function replacementFixture(target: "project" | "board") {
+  const fixture = setup();
+  const { api, dir, add } = fixture;
+  const task = add("midi", true);
+  api.syncOperatorSteps();
+  const project = api.store.requireProject("midi");
+  const board = readBoard(dir)!;
+  return {
+    ...fixture, task,
+    file: target === "project" ? path.join(dir, "projects", "midi.json") : boardFile(dir),
+    read: () => target === "project" ? api.store.requireProject("midi") : readBoard(dir),
+    replace: () => target === "project" ? api.store.writeProject(project) : writeBoard(dir, board)
+  };
+}
+
 function question(api: LoopApi, task: LoopTask, key = "device"): DecisionCard {
   return api.store.updateCards((file) => raiseCard(file, {
     project: "midi", taskId: task.id, kind: "needs-you", questionKey: key, title: "Use this device?", body: "Found a device", options
@@ -58,13 +73,16 @@ const attempt: TaskAttempt = {
 };
 
 describe("operator request wait clock", () => {
-  it.each(["control", "unrelated Focus write", "unrelated task write"])("credits a continuously due MIDI step across %s", (scenario) => {
+  it.each(["control", "unrelated Focus write", "unlinked MIDI Focus write", "unrelated task write"])("credits a continuously due MIDI step across %s", (scenario) => {
     const { api, add, advance } = setup();
     const check = add("midi", true);
     const unrelated = add("midi");
     api.importBoard({
-      title: "Focus", projects: [{ slug: "second", title: "Second" }],
-      steps: [{ code: "SECOND-1", project: "second", group: "Checks", kind: "you", title: "Other check", instructions: ["Check the other project"] }]
+      title: "Focus", projects: [{ slug: "second", title: "Second" }, { slug: "midi", title: "MIDI Opener" }],
+      steps: [
+        { code: "SECOND-1", project: "second", group: "Checks", kind: "you", title: "Other check", instructions: ["Check the other project"] },
+        { code: "MIDI-OTHER", project: "midi", group: "Checks", kind: "you", title: "Separate MIDI check", instructions: ["Check the other device"] }
+      ]
     });
     api.syncOperatorSteps();
     const sample = (seconds: number) => {
@@ -75,10 +93,50 @@ describe("operator request wait clock", () => {
     sample(30);
     advance(new Date(+time + 45_000));
     if (scenario === "unrelated Focus write") api.markBoardStep("SECOND-1", { checked: [0] });
+    if (scenario === "unlinked MIDI Focus write") api.markBoardStep("MIDI-OTHER", { park: { wake: { kind: "someday" } } });
     if (scenario === "unrelated task write") patchTask(api, unrelated.id, { status: "skipped" });
     sample(60);
     const step = api.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${check.id}`);
     expect(step).toMatchObject({ move: "do-step", wait: { elapsedMs: 60_000, eligibleMs: 60_000, assistanceTimingReady: true } });
+  });
+
+  it.each(["project", "board"] as const)("replaces malformed %s JSON without crediting the unverified interval", (target) => {
+    const { api, dir, task, advance, file, read, replace } = replacementFixture(target);
+    const at = (seconds: number) => new Date(+time + seconds * 1000);
+    const wait = () => api.workSnapshot().projects[0].items.find((item) => item.id === `task:midi:${task.id}`)?.wait;
+    api.observeRequestWaits();
+    advance(at(30));
+    api.observeRequestWaits();
+    const first = wait();
+    expect(first).toMatchObject({ eligibleMs: 30_000, assistanceTimingReady: true });
+    const ledger = path.join(dir, "request-waits.json");
+    const saved = readFileSync(ledger, "utf8");
+    const malformed = '{"incomplete":';
+    advance(at(45));
+    writeFileSync(file, malformed);
+    expect(read).toThrow(SyntaxError);
+    const mutate = vi.fn();
+    if (target === "project") expect(() => api.store.updateProject("midi", mutate)).toThrow(SyntaxError);
+    else expect(() => api.markBoardStep(operatorStepCode(task.id), { checked: [0] })).toThrow(SyntaxError);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe(malformed);
+    replace();
+    expect(read()).toBeTruthy();
+    expect(wait()).toMatchObject({ id: first?.id, startedAt: first?.startedAt, assistanceTimingReady: false });
+    advance(at(60));
+    api.observeRequestWaits();
+    expect(wait()).toMatchObject({ id: first?.id, elapsedMs: 60_000, eligibleMs: 30_000, assistanceTimingReady: false });
+    expect(readFileSync(ledger, "utf8")).toBe(saved);
+    advance(at(90));
+    api.observeRequestWaits();
+    expect(wait()).toMatchObject({ id: first?.id, eligibleMs: 60_000, assistanceTimingReady: true });
+  });
+
+  it.each(["project", "board"] as const)("keeps a non-parse %s read error visible during replacement", (target) => {
+    const { file, replace } = replacementFixture(target);
+    renameSync(file, `${file}.saved`);
+    mkdirSync(file);
+    expect(replace).toThrow(expect.objectContaining({ code: "EISDIR", syscall: "read" }));
   });
 
   it("tracks a cardless device check when its prerequisite merges and excludes a defer and return between samples", () => {

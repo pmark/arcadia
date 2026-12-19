@@ -153,6 +153,23 @@ function readJson<T>(file: string): T | null {
   return JSON.parse(readFileSync(file, "utf8")) as T;
 }
 
+/** A full replacement can proceed without a decodable predecessor or its timing evidence. */
+export function readPriorJsonForReplacement<T>(file: string): T | null {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 export class LoopStore {
   constructor(readonly stateDir: string) {}
 
@@ -202,7 +219,7 @@ export class LoopStore {
   writeProject(project: LoopProject): void {
     const file = this.projectFile(project.slug);
     withFileLock(file, () => {
-      trackTaskWaitContinuity(readJson<LoopProject>(file), project);
+      trackTaskWaitContinuity(readPriorJsonForReplacement<LoopProject>(file), project);
       writeJsonAtomic(file, project);
     });
   }
