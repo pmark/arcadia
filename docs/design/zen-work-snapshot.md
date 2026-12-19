@@ -24,6 +24,10 @@ Focus reads the recorded wait through its existing board response and shows it i
 
 An explicit full replacement of a malformed project or Focus snapshot starts fresh source revisions. The wait ledger keeps its recorded start and intervals, and the clock skips the interval across the replacement. Ordinary reads and updates surface the malformed snapshot. Other I/O errors still fail the replacement.
 
-Zen and Focus isolate malformed evidence by project. Affected waits have unknown timing and cannot earn eligible time. Focus omits unreadable rows and preserves the saved board when a row cannot be decoded. If damage cannot be attributed to a project, the shared Focus timing evidence is unverified for all projects.
+Zen and the portfolio show damaged registered projects as unavailable and keep their saved cards visible. Zen shows the warning on its home screen even when there are no open cards. Affected waits display Unknown and earn no eligible time.
+
+When Focus can attribute damage to a project, it omits unreadable rows from the view and keeps those rows in the saved board. Healthy projects can still wake expired steps, add or sync due Operator steps, and save check marks or completion. A read with no healthy maintenance to save leaves the file byte-for-byte unchanged. An unreadable board or damage that cannot be assigned to a project leaves the entire file untouched, shows Focus as unavailable, and leaves shared Focus timing unverified for every project.
+
+Legacy fixtures verify that a project without `startsByDay`, a board project without `stand`, and tasks and board steps without wait metadata still appear on their normal surfaces. Missing counters and standing notes use empty read defaults. Missing wait provenance remains Unknown. Reading these fixtures leaves their saved files unchanged.
 
 Task and card writers persist a scope revision with material edits, and Focus board writes do the same for rewritten linked Operator instructions. Returning to earlier wording gets a new wait even when no sample saw the intervening wording. Unchanged pre-existing requests retain their keys. Replies, reminders, setup rechecks with the same cause, and eligibility or parking changes keep the same scope. Earlier changes that occurred before scope revisions were recorded cannot be reconstructed from the ledger.
