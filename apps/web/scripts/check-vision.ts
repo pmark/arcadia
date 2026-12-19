@@ -20,12 +20,13 @@ const source = { ...ARCADIA_VISION_SOURCES.flow, lessonId: ARCADIA_VISION_SOURCE
 const readFrom = { ...source, createdAt: at, fingerprint: "fixture-revision" };
 const recovery: VisionRecovery = {
   kind: "vision-recovery", project: "arcadia", readOnly: true, status: "complete", problems: [],
-  vision: null, framing: [], boardGuidance: [],
+  vision: { lessonId: source.lessonId, text: "Protect the operator’s focus.", version: 1, scope: "project:arcadia", lastKnown: false, freshness: "current", versions: [] },
+  framing: [], boardGuidance: [],
   sources: {
     flow: { role: "flow", requested: source, readFrom, criteriaCount: 18, status: "found", settlement: null, supersededBy: [] },
     board: { role: "board", requested: ARCADIA_VISION_SOURCES.board, readFrom, criteriaCount: 6, status: "found", settlement: null, supersededBy: [] }
   },
-  landmarks: LANDMARK_IDS.map((id, n) => ({ id, title: `Promise ${id}`, demonstration: `Proof ${id}`, intentionIds: [...MILESTONE_MAP[id] ?? []], flowPromise: `Promise ${id}`, boardCriterionIndex: n })),
+  landmarks: LANDMARK_IDS.map((id, n) => ({ id, title: id === "M5" ? "My work improves my circumstances" : `Promise ${id}`, demonstration: `Proof ${id}`, intentionIds: [...MILESTONE_MAP[id] ?? []], flowPromise: `Promise ${id}`, boardCriterionIndex: n })),
   intentions: Object.entries(MILESTONE_MAP).flatMap(([milestone, ids]) => ids.map((id, n) => ({
     id, name: `Intention ${id}`, milestone, motivation: `Promise ${milestone}`, recommendation: `Original ${id}`,
     original: `Original ${id}`, test: `Proof ${milestone}`, boardLandmark: milestone, source, criterionIndex: n
@@ -58,6 +59,14 @@ let incomplete = false;
 // The e2e spec builds into its own folder and names it here; by hand, build arcadia-web first.
 const build = process.env.ARCADIA_VISION_DIST ? pathToFileURL(`${process.env.ARCADIA_VISION_DIST}/`) : new URL("../dist/", import.meta.url);
 const base = "http://vision.arcadia.test";
+function luminance(color: string): number {
+  const [r, g, b] = color.match(/[\d.]+/g)!.map(Number).map((value) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 const browser = await chromium.launch().catch((error: unknown) => {
   rmSync(root, { recursive: true, force: true });
   throw error;
@@ -112,6 +121,41 @@ try {
     await expect(main.getByText("14/14 recovered")).toBeVisible();
     await expect(landmarks.getByRole("link", { name: /^M0 / })).toHaveAttribute("aria-current", "location");
     await expect(main.getByText("Pending", { exact: true })).toBeVisible();
+    if (isPhone) {
+      for (const phoneWidth of [320, 390]) {
+        await page.setViewportSize({ width: phoneWidth, height: 840 });
+        for (const scheme of ["light", "dark"]) {
+          await page.evaluate((theme) => { document.documentElement.dataset.scheme = theme; }, scheme);
+          const { background, colors } = await main.locator(".vision-page").evaluate((surface) => ({
+            background: getComputedStyle(surface).backgroundColor,
+            colors: [...surface.querySelectorAll("h1, h2, blockquote")].map((element) => getComputedStyle(element).color)
+          }));
+          expect(background).toMatch(/^rgb\(/);
+          const panel = luminance(background);
+          for (const color of colors) {
+            const ink = luminance(color);
+            expect((Math.max(panel, ink) + 0.05) / (Math.min(panel, ink) + 0.05)).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+        const name = landmarks.getByText("My work improves my circumstances", { exact: true });
+        expect(await name.evaluate((element) => {
+          const text = element.firstChild!;
+          const word = "circumstances";
+          const start = text.textContent!.indexOf(word);
+          const range = document.createRange();
+          range.setStart(text, start);
+          range.setEnd(text, start + word.length);
+          return range.getClientRects().length;
+        })).toBe(1);
+        const recap = page.getByRole("complementary", { name: "Catch me up" });
+        await expect(recap).toHaveCSS("position", "static");
+        const { y: recapTop } = (await recap.boundingBox())!;
+        const { y: navTop, height: navHeight } = (await landmarks.boundingBox())!;
+        expect(recapTop).toBeGreaterThanOrEqual(navTop + navHeight);
+      }
+      await page.setViewportSize({ width, height: 840 });
+      await page.evaluate(() => { delete document.documentElement.dataset.scheme; });
+    }
     const routeBounds = (await landmarks.boundingBox())!;
     const proofBounds = (await main.getByRole("heading", { name: "M0 · Promise M0" }).boundingBox())!;
     if (isPhone) expect(proofBounds.y).toBeGreaterThanOrEqual(routeBounds.y + routeBounds.height);
