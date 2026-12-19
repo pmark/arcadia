@@ -65,6 +65,8 @@ function boardStep(step: unknown): boolean {
     optional(step.checked, (checks) => rows(checks, Number.isInteger)) &&
     optional(step.taskId, string) && optional(step.planTask, string) && optional(step.doneAt, string) &&
     optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url) && optional(pr.title, string))) &&
+    optional(step.deploys, (deploys) => rows(deploys, (deploy) => record(deploy) && string(deploy.taskId) &&
+      string(deploy.title) && string(deploy.ship) && rows(deploy.prs, string))) &&
     optional(step.prs, (links) => rows(links, string)) && optional(step.acceptance, (criteria) => rows(criteria, string)) &&
     optional(step.waitRevision, string) && optional(step.waitScopeRevision, string);
 }
@@ -106,20 +108,20 @@ export function readWorkBoard(stateDir: string): Omit<ReturnType<typeof workBoar
 }
 
 /** Mutate verified rows under the board lock. Existing rows in the projection
- * refer to their stored counterparts. Only appends are copied back explicitly.
+ * refer to their stored counterparts. Only verified rows can be removed.
  */
 export function updateWorkBoard<T>(
   stateDir: string,
   now: Date,
-  damaged: ReadonlySet<string>,
-  update: (board: BoardFile, excluded: ReadonlySet<string>, reserved: { codes: Set<string>; tasks: Set<string>; unknownCode: boolean }) =>
+  damaged: () => ReadonlySet<string>,
+  update: (board: BoardFile, excluded: ReadonlySet<string>, reserved: { codes: Set<string>; tasks: Set<string>; unknownCode: boolean }, exists: boolean) =>
     { changed: boolean; result: T }
 ): T {
   const file = boardFile(stateDir);
   return withFileLock(file, () => {
     const read = workBoard(stateDir, true);
     if (read.unknown) throw new Error(FOCUS_UNAVAILABLE);
-    const excluded = new Set([...damaged, ...read.damagedProjects]);
+    const excluded = new Set([...damaged(), ...read.damagedProjects]);
     const stored = read.stored ?? {
       schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now.toISOString()
     };
@@ -128,7 +130,6 @@ export function updateWorkBoard<T>(
       projects: (read.board?.projects ?? []).filter((project) => !excluded.has(project.slug)),
       steps: (read.board?.steps ?? []).filter((step) => !excluded.has(step.project))
     };
-    const steps = board.steps.length;
     const projects = board.projects.length;
     const prior = structuredClone(board.steps);
     const reserved = { codes: new Set<string>(), tasks: new Set<string>(), unknownCode: false };
@@ -139,11 +140,15 @@ export function updateWorkBoard<T>(
       else reserved.unknownCode = true;
       if (typeof step.planTask === "string") reserved.tasks.add(step.planTask);
     }
-    const { changed, result } = update(board, excluded, reserved);
+    const { changed, result } = update(board, excluded, reserved, read.stored !== null);
     if (changed) {
       trackBoardWaitContinuity(prior, board.steps);
-      stored.steps.push(...board.steps.slice(steps));
+      const remaining = new Set(board.steps);
+      stored.steps = stored.steps.filter((step) => !verified.has(step) || remaining.has(step));
+      stored.steps.push(...board.steps.filter((step) => !verified.has(step)));
       stored.projects.push(...board.projects.slice(projects));
+      stored.refreshedAt = board.refreshedAt;
+      stored.refreshError = board.refreshError;
       stored.updatedAt = now.toISOString();
       writeJsonAtomic(file, stored);
     }

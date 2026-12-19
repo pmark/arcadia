@@ -26,7 +26,9 @@ An explicit full replacement of a malformed project or Focus snapshot starts fre
 
 Zen and the portfolio show damaged registered projects as unavailable and keep their saved cards visible. Zen shows the warning on its home screen even when there are no open cards. Affected waits display Unknown and earn no eligible time.
 
-When Focus can attribute damage to a project, it omits unreadable rows from the view and keeps those rows in the saved board. Healthy projects can still wake expired steps, add or sync due Operator steps, and save check marks or completion. A read with no healthy maintenance to save leaves the file byte-for-byte unchanged. An unreadable board or damage that cannot be assigned to a project leaves the entire file untouched, shows Focus as unavailable, and leaves shared Focus timing unverified for every project.
+When Focus can attribute damage to a project, it omits unreadable rows from the view and keeps those rows in the saved board. Healthy projects can still wake expired steps, add or sync due Operator steps, and save check marks or completion. Manual and scheduled refresh read GitHub outside the board lock and recheck the saved board and projects before applying PR status, wakes or deploy folding to verified rows. A read with no healthy maintenance to save leaves the file byte-for-byte unchanged. An unreadable board or damage that cannot be assigned to a project leaves the entire file untouched, shows Focus as unavailable, and leaves shared Focus timing unverified for every project.
+
+Automatic checkout registration still verifies folder ownership when a project's registration is readable and its work rows are damaged. It defers when registration ownership itself cannot be read. Taking a folder in that case could claim one that already belongs to another project.
 
 Legacy fixtures verify that a project without `startsByDay`, a board project without `stand`, and tasks and board steps without wait metadata still appear on their normal surfaces. Missing counters and standing notes use empty read defaults. Missing wait provenance remains Unknown. Reading these fixtures leaves their saved files unchanged.
 

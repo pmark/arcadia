@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { parseBoard, prUrl, readPrs, type BoardPrState, type PrReader } from "../src/loop/board.js";
+import { boardFile, parseBoard, prUrl, readBoard, readPrs, type BoardPrState, type PrReader } from "../src/loop/board.js";
 import { foldChecks } from "../src/loop/github.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -77,6 +77,65 @@ describe("a step's pull requests", () => {
 });
 
 describe("refreshing the board", () => {
+  it.each(["malformed row", "malformed project", "damage during PR read"])("preserves excluded rows on refresh with %s", async (fault) => {
+    const { api, state, advance } = setup();
+    api.registerProject({ slug: "other", title: "Other", repoPath: tempDir() });
+    api.markBoardStep("A-3", { park: { wake: { kind: "after", step: "A-1" } } });
+    const board = readBoard(state)!;
+    const damaged = board.steps.find((step) => step.code === "O-1")!;
+    const excludedPr = U("other/site", 99);
+    damaged.prs = [excludedPr];
+    const sibling = { ...damaged, code: "O-2" };
+    const deploy = { project: "acme", group: "Deploys waiting", kind: "agent" as const, title: "Deploy: A", detail: "" };
+    board.steps.push(sibling, { ...deploy, code: "DEPLOY-A" }, { ...deploy, code: "DEPLOY-B", title: "Deploy: B" });
+    if (fault === "malformed row") Object.assign(damaged, { checked: {} });
+    const file = boardFile(state);
+    writeFileSync(file, JSON.stringify(board));
+    const projectFile = path.join(state, "projects", "other.json");
+    if (fault === "malformed project") writeFileSync(projectFile, '{"broken":');
+    const projectBytes = readFileSync(projectFile, "utf8");
+    const now = advance(10).toISOString();
+    const asked: string[] = [];
+    const report = await api.refreshBoard(async (url) => {
+      expect(existsSync(`${file}.lock`)).toBe(false);
+      asked.push(url);
+      if (fault === "damage during PR read" && url === excludedPr) {
+        const current = readBoard(state)!;
+        Object.assign(damaged, { checked: {} });
+        Object.assign(current.steps.find((step) => step.code === damaged.code)!, damaged);
+        writeFileSync(file, JSON.stringify(current));
+      }
+      return pr(url, url === U("acme/site", 12) || url === excludedPr ? "merged" : "open");
+    });
+    const saved = readBoard(state)!;
+    expect(saved.steps.filter((step) => step.project === "other").map((step) => JSON.stringify(step)))
+      .toEqual([JSON.stringify(damaged), JSON.stringify(sibling)]);
+    expect(readFileSync(projectFile, "utf8")).toBe(projectBytes);
+    expect(asked.includes(excludedPr)).toBe(fault === "damage during PR read");
+    expect(report).toMatchObject({ checked: 4, merged: ["A-1"] });
+    expect(saved.steps.find((step) => step.code === "A-3")?.cameBack?.why).toBe("A-1 is done.");
+    expect(saved.steps.filter((step) => step.code.startsWith("DEPLOY-"))).toMatchObject([
+      { code: "DEPLOY-A", deploys: [{ taskId: "DEPLOY-A" }, { taskId: "DEPLOY-B" }] }
+    ]);
+    expect(saved).toMatchObject({ refreshedAt: now, updatedAt: now, refreshError: null });
+  });
+
+  it.each([false, true])("refuses unassignable damage without writing (arrives during read: %s)", async (duringRead) => {
+    const { api, state } = setup();
+    const file = boardFile(state);
+    const board = readBoard(state)!;
+    const bytes = JSON.stringify({ ...board, steps: [...board.steps, null] });
+    if (!duringRead) writeFileSync(file, bytes);
+    let asked = false;
+    await expect(api.refreshBoard(async (url) => {
+      asked = true;
+      writeFileSync(file, bytes);
+      return pr(url, "merged");
+    })).rejects.toThrow(/Focus is unavailable/);
+    expect(asked).toBe(duringRead);
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+  });
+
   it("records what GitHub says, with the time, and marks a step done when its PR merges", async () => {
     const { api, advance } = setup();
     const github = fakeGithub({ [U("acme/site", 12)]: "open", [U("acme/site", 13)]: "merged", [U("acme/api", 4)]: "draft", [U("acme/site", 14)]: "open" });

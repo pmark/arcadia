@@ -1128,15 +1128,9 @@ export class LoopApi {
     let read = readWorkBoard(this.store.stateDir);
     if (!read.unknown) {
       const now = this.clock();
-      updateWorkBoard(this.store.stateDir, now, damaged, (board, excluded, reserved) => {
+      updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
         const parked = board.steps.filter((step) => step.parked).length;
-        this.wakeBoard(board, false, (step) => {
-          const wake = step.parked?.wake;
-          if (wake?.kind !== "after") return true;
-          const code = wake.step.toUpperCase();
-          return !reserved.codes.has(code) &&
-            (!reserved.unknownCode || board.steps.some((target) => target.code.toUpperCase() === code));
-        });
+        this.wakeVerifiedBoard(board, reserved);
         const woke = board.steps.filter((step) => step.parked).length !== parked;
         const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
         return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
@@ -1225,9 +1219,9 @@ export class LoopApi {
   }
 
   /** Whether a board step counts as done for the back burner: marked done, or its task finished with nothing left to merge. */
-  private boardStepDone(step: BoardStep): boolean {
+  private boardStepDone(step: BoardStep, taskOf = (step: BoardStep) => this.boardTaskOf(step)): boolean {
     if (step.doneAt) return true;
-    const task = this.boardTaskOf(step);
+    const task = taskOf(step);
     return task?.status === "done" && (task.pendingMerges ?? []).length === 0;
   }
 
@@ -1236,11 +1230,14 @@ export class LoopApi {
    * every read of the board and every refresh, so a date or a finished step
    * needs nobody to remember it. Writes only when something came back.
    */
-  wakeBoard(board: BoardFile | null = readBoard(this.store.stateDir), write = true, canWake?: (step: BoardStep) => boolean): string[] {
+  wakeBoard(
+    board: BoardFile | null = readBoard(this.store.stateDir), write = true,
+    canWake?: (step: BoardStep) => boolean, taskOf = (step: BoardStep) => this.boardTaskOf(step)
+  ): string[] {
     if (!board || !board.steps.some((step) => step.parked)) return [];
     const parkedBefore = board.steps.filter((step) => step.parked).length;
-    const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step), (step) => {
-      const status = this.boardTaskOf(step)?.status;
+    const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step, taskOf), (step) => {
+      const status = taskOf(step)?.status;
       return status === "running" || status === "needs-you";
     }, canWake);
     // A parked step that got done also leaves the shelf, without a "came back".
@@ -1250,6 +1247,19 @@ export class LoopApi {
       writeBoard(this.store.stateDir, board);
     }
     return woke;
+  }
+
+  private wakeVerifiedBoard(
+    board: BoardFile, reserved: { codes: ReadonlySet<string>; unknownCode: boolean },
+    taskOf?: (step: BoardStep) => LoopTask | undefined
+  ): string[] {
+    return this.wakeBoard(board, false, (step) => {
+      const wake = step.parked?.wake;
+      if (wake?.kind !== "after") return true;
+      const code = wake.step.toUpperCase();
+      return !reserved.codes.has(code) &&
+        (!reserved.unknownCode || board.steps.some((target) => target.code.toUpperCase() === code));
+    }, taskOf);
   }
 
   /** Replaces the board's text from a board object (see board.ts parseBoard), keeping launches and progress. */
@@ -1328,7 +1338,7 @@ export class LoopApi {
   markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string } }): BoardStep {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
-    return updateWorkBoard(this.store.stateDir, now, damaged, (board, excluded, reserved) => {
+    return updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
       if (reserved.codes.has(code.trim().toUpperCase()) ||
         (reserved.unknownCode && !board.steps.some((step) => step.code.toUpperCase() === code.trim().toUpperCase()))) {
         throw new Error(PROJECT_UNAVAILABLE);
@@ -1416,20 +1426,30 @@ export class LoopApi {
    * requests all merged is marked done. Never starts or changes any work.
    */
   async refreshBoard(reader: PrReader): Promise<BoardRefreshReport> {
-    const taskOf = (step: BoardStep) => (step.taskId ? this.store.readProject(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined);
-    const first = readBoard(this.store.stateDir);
-    if (!first) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
-    const read = await readPrs(first.steps.flatMap((step) => trackedPrs(step, taskOf(step))), reader);
-    // Read the board again after the slow part, so a press made meanwhile (a tick, a launch, an import) isn't lost.
-    const board = readBoard(this.store.stateDir);
-    if (!board) throw new Error("The Focus Board was removed while it was being refreshed.");
-    const report = applyRefresh(board, read, taskOf, this.clock());
-    // Boards written before deploys were folded had one step per task; fold them on the next refresh.
-    foldDeploySteps(board);
-    // A step that merged just now can bring back what was parked after it.
-    this.wakeBoard(board, false);
-    writeBoard(this.store.stateDir, board);
-    return report;
+    const first = readWorkBoard(this.store.stateDir);
+    if (first.unknown) throw new Error(FOCUS_UNAVAILABLE);
+    if (!first.board) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
+    let facts = this.focusProjects();
+    const taskOf = (step: BoardStep) => step.taskId
+      ? facts.projects.get(step.project)?.tasks.find((task) => task.id === step.taskId)
+      : undefined;
+    const steps = first.board.steps.filter((step) => !facts.damaged.has(step.project) && !first.damagedProjects.has(step.project));
+    const urlsOf = (rows: BoardStep[]) => rows.flatMap((step) => trackedPrs(step, taskOf(step)));
+    const read = await readPrs(urlsOf(steps), reader);
+    const now = this.clock();
+    // Recheck the board and its registered projects under the lock after GitHub returns.
+    return updateWorkBoard(this.store.stateDir, now, () => {
+      facts = this.focusProjects();
+      return facts.damaged;
+    }, (board, _excluded, reserved, exists) => {
+      if (!exists) throw new Error("The Focus Board was removed while it was being refreshed.");
+      const urls = new Set(urlsOf(board.steps));
+      const current = new Map([...read].filter(([url]) => urls.has(url)));
+      const report = applyRefresh(board, current, taskOf, now);
+      foldDeploySteps(board);
+      this.wakeVerifiedBoard(board, reserved, taskOf);
+      return { changed: true, result: report };
+    });
   }
 
   /**
