@@ -192,6 +192,28 @@ describe("the CLI runner", () => {
     expect(after).toEqual(before);
   });
 
+  it("keeps the app's event loop free while it clones and checks out, however slow git is", async () => {
+    const { primary, head } = repos();
+    // A git that takes a while on every step, as on a busy host with a large repository.
+    const shim = mkdtempSync(join(tmpdir(), "slow-git-"));
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(shim, "git"), `#!/bin/sh\nsleep 0.5\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${shim}:${path}`;
+    let ticks = 0;
+    const timer = setInterval(() => { ticks += 1; }, 20);
+    try {
+      const runner = cliReviewRunner({ checkoutFor: async () => primary, command: () => ["sh", "-c", `cat > /dev/null; echo '{"kind":"review","head":"${head}","verdict":"pass","findings":[]}'`] });
+      const receipt = await runner({ ...request, headSha: head }, "auto");
+      expect(receipt).toMatchObject({ verdict: "pass", headSha: head });
+    } finally {
+      clearInterval(timer);
+      process.env.PATH = path;
+    }
+    // Five git steps of at least 0.5 s each: a synchronous call would let the timer run almost never.
+    expect(ticks).toBeGreaterThan(80);
+  });
+
   it("stops a reviewer that runs past its time, with its children, and fails the review", async () => {
     const { primary, head } = repos();
     const slow = cliReviewRunner({ checkoutFor: async () => primary, timeoutMinutes: 0.01, command: () => ["sh", "-c", "cat > /dev/null; (sleep 60 &); sleep 60"] });
