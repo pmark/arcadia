@@ -891,7 +891,8 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
   if (!workspace || path.resolve(stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
   const home = workspace;
   let child: ReturnType<typeof execFile> | null = null;
-  let stopping = false;
+  // The child stop() ended on purpose; a later run's child is never mistaken for it.
+  let stopped: ReturnType<typeof execFile> | null = null;
   return {
     // Keyed by the checkout's top folder, found without holding up the app; a request lost here only
     // means the daily look comes.
@@ -902,25 +903,25 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
     },
     // The app stopping takes its tidy with it; quarantine and its journal make a cut-off run safe to redo.
     stop: () => {
-      stopping = true;
+      stopped = child;
       child?.kill("SIGTERM");
       child = null;
     },
     run: () => new Promise((resolve, reject) => {
-      stopping = false;
-      child = execFile(
+      const mine: ReturnType<typeof execFile> = execFile(
         process.execPath,
         [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home, "--parent-pid", String(process.pid), "--max-minutes", "80"],
         { encoding: "utf8", timeout: 90 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
         (error, _stdout, stderr) => {
-          child = null;
-          // Stopped on purpose (the app restarting or closing): not a failure. The project it was on is still
-          // due, so the next start's look finishes it.
-          if (error && stopping) resolve();
+          if (child === mine) child = null;
+          // Ended by our own SIGTERM (the app restarting or closing): not a failure. The project it was on is
+          // still due, so the next start's look finishes it. Any other end of a stopped child is still reported.
+          if (error && stopped === mine && (error as { signal?: unknown }).signal === "SIGTERM") resolve();
           else if (error) reject(new Error(tidyFailure(error, stderr)));
           else resolve();
         }
       );
+      child = mine;
     })
   };
 }

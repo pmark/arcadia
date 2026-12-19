@@ -1057,7 +1057,7 @@ export function reviewTidyArchive(
     // Every squash main ever took, read once and only when a branch needs it (the daily proof looks back 120 days).
     let landed: Set<string> | null | undefined;
     const landedIndex = (): Set<string> | null => {
-      if (landed === undefined) landed = baseSquashIndex(repoRoot, baseCommit, { sinceDays: 3650, maxCommits: 100_000 });
+      if (landed === undefined) landed = baseSquashIndex(repoRoot, baseCommit, { sinceDays: 3650, maxCommits: 100_000, verbatim: true });
       return landed;
     };
     // true: main has it; false: it holds work main lacks; null: git couldn't say (too old a git, an error).
@@ -1073,8 +1073,9 @@ export function reviewTidyArchive(
         if (merged.status === 0) present = merged.stdout.split("\n")[0]?.trim() === baseTree;
         else present = merged.status === 1 && !merged.error ? false : null;
         // Main moving on since (later edits to the same lines, or taking it back out) is no reason to keep a
-        // branch whose whole change landed on main as one commit, as a squash merge does.
-        if (present !== true && squashedInto(repoRoot, baseCommit, tip, landedIndex())) present = true;
+        // branch whose whole change landed on main as one commit, as a squash merge does. The match keeps
+        // whitespace, so an indentation-only difference never passes for the same change.
+        if (present !== true && squashedInto(repoRoot, baseCommit, tip, landedIndex(), { verbatim: true })) present = true;
       }
       judged.set(tip, present);
       return present;
