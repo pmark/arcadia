@@ -426,6 +426,28 @@ describe("what the archive is worth", () => {
     expect(review.dropped.map((d) => d.name)).toEqual(["claude/reworded"]);
   });
 
+  it("keeps a branch whose change main took only with different whitespace", () => {
+    const a = repo();
+    writeFileSync(path.join(a, "code.py"), "if False:\n    pass\n");
+    git(a, "add", "code.py");
+    git(a, "commit", "-q", "-m", "code");
+    git(a, "checkout", "-q", "-b", "claude/indented");
+    writeFileSync(path.join(a, "code.py"), "if False:\n    pass\n    print(\"branch-only\")\n");
+    git(a, "commit", "-q", "-am", "indented print");
+    git(a, "checkout", "-q", "main");
+    // Same words, different indentation: a whitespace-blind patch-id would call this landed.
+    writeFileSync(path.join(a, "code.py"), "if False:\n    pass\nprint(\"branch-only\")\n");
+    git(a, "commit", "-q", "-am", "unindented print");
+    workspaceWith(a);
+    const later = new Date(Date.now() + 31 * 24 * 60 * 60_000);
+    tidyNoNetwork({ repo: a, apply: true, now: later });
+    expect(listTidyRuns(a)[0].branches.map((b) => b.branch)).toEqual(["claude/indented"]);
+
+    const review = reviewTidyArchive(a, { baseRef: "main", mayDrop: true, olderThanDays: 14, now: later });
+    expect(review.dropped).toEqual([]);
+    expect(review.holdingWork.map((w) => w.branch)).toEqual(["claude/indented"]);
+  });
+
   it("starts nothing once the Operator app that launched it is gone", () => {
     const a = repo();
     const tree = landedWorktree(a, "orphan");
