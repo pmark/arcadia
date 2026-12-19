@@ -25,6 +25,7 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
+import { FocusPeriod } from "./FocusPeriod.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -42,9 +43,10 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
+  const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
-  useSeen();
+  useSeen(periodStep === null);
 
   // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
   if (step === null) remembered.focus = focus;
@@ -121,7 +123,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       </header>
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
-      <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
+      {!periodStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
 
       {empty ? (
         <EmptyBoard projects={b.projects.length} />
@@ -130,6 +132,12 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
+
+      {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
+        <button className="btn" onClick={() => setPeriodStep(stage.step)}>{samples ? "Rehearse a focus period" : "Protect this focus"}</button>
+      )}
+      {periodStep && <FocusPeriod step={periodStep} board={full} people={people.data ?? []} cards={allOpen}
+        cardsKnown={cardsKnown} rehearsal={samples} onClose={() => setPeriodStep(null)} />}
 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
@@ -345,10 +353,10 @@ function Arrival({ digest, settled, calm, calmSaid }: { digest: Digest | null; s
 /** Seen marks: Focus visible for 10 seconds tells the host the operator is looking, then every 5 minutes while it stays visible. */
 const SEEN_AFTER_MS = 10_000;
 const SEEN_EVERY_MS = 5 * 60_000;
-export function useSeen() {
+export function useSeen(enabled = true) {
   const source = useSource();
   useEffect(() => {
-    if (!source.seen) return;
+    if (!enabled || !source.seen) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = (delay: number) => {
       clearTimeout(timer);
@@ -365,7 +373,7 @@ export function useSeen() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [source]);
+  }, [enabled, source]);
 }
 
 const DIGEST_WORD: Record<"needYou" | "stuck" | "merged", string> = { needYou: "Needs you", stuck: "Stuck", merged: "Merged" };
