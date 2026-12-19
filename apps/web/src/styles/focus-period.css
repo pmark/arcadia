@@ -1,0 +1,21 @@
+.focus-period {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  color: var(--color-ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.focus-period::backdrop {
+  background: var(--color-surface-sunken);
+}
+
+.focus-tracks {
+  overflow-x: auto;
+}
+
+.focus-tracks table {
+  border-spacing: .65rem;
+  min-width: 33rem;
+  text-align: start;
+}
