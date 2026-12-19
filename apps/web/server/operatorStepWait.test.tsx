@@ -1,14 +1,16 @@
 import "../src/a11y/dom.ts";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { raiseCard } from "../../../src/loop/cards.ts";
 import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { SourceProvider } from "../src/client/data.tsx";
 import { ROUTES } from "../src/contract/routes.ts";
 import { StepSheet } from "../src/views/StepSheet.tsx";
+import { zenAskView } from "../src/views/zen.ts";
 import { createLoopSource } from "./loopSource.ts";
 
 it("shows verified and unknown MIDI Operator waits through the Focus board read without writing", async () => {
@@ -83,6 +85,63 @@ it("shows verified and unknown MIDI Operator waits through the Focus board read 
     expect(wake).toHaveBeenCalledTimes(2);
     expect(observe).not.toHaveBeenCalled();
     expect(setUp).toHaveBeenCalledTimes(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each(["start", "interval end"] as const)("keeps Focus and Zen readable with an unrepresentable stored %s", async (field) => {
+  const dir = mkdtempSync(join(tmpdir(), "damaged-operator-wait-"));
+  try {
+    const slug = "midi";
+    let now = new Date("2026-12-19T12:00:00Z");
+    const api = new LoopApi(dir, {}, () => now);
+    api.registerProject({ slug, title: "MIDI Opener", repoPath: dir });
+    const addCheck = (title: string) => {
+      const plan = api.addPlan(slug, { title, outcome: "Device checked" });
+      const task = api.addTask(slug, {
+        planId: plan.id, title, owner: "operator", instructions: [{ text: title }], acceptance: ["Checked"]
+      });
+      api.setPlanStatus(slug, plan.id, "approved");
+      return task;
+    };
+    const check = addCheck("Play a note");
+    const other = addCheck("Read the device name");
+    api.store.updateCards((file) => raiseCard(file, {
+      project: slug, taskId: null, kind: "needs-you", questionKey: "device", title: "Use this device?", body: "",
+      options: [{ id: "yes", label: "Yes", consequence: "Use it" }, { id: "no", label: "No", consequence: "Leave it" }]
+    }, now));
+    api.board();
+    api.observeRequestWaits();
+    now = new Date(+now + 30_000);
+    api.observeRequestWaits();
+    const work = () => api.workSnapshot().projects[0].items.find((item) => item.id === `task:${slug}:${check.id}`)?.wait;
+    const wait = work()!;
+    expect(wait).toMatchObject({ eligibleMs: 30_000, assistanceTimingReady: true });
+    const file = join(dir, "request-waits.json");
+    const rows = JSON.parse(readFileSync(file, "utf8")) as Record<string, { start: number; intervals: [number, number][] }>;
+    if (field === "start") rows[wait.id].start = Number.MIN_SAFE_INTEGER;
+    else rows[wait.id].intervals[0][1] = Number.MAX_SAFE_INTEGER;
+    const damaged = JSON.stringify(rows);
+    writeFileSync(file, damaged);
+
+    const source = createLoopSource(api, { conversationsDir: join(dir, "conversations") });
+    const board = await ROUTES.board.call(source);
+    expect(board.steps.find((step) => step.planTask === check.id)?.wait).toEqual({ elapsedMs: null, eligibleMs: null });
+    expect(board.steps.find((step) => step.planTask === other.id)?.title).toBe("Read the device name");
+    const html = renderToStaticMarkup(
+      <SourceProvider source={source}>
+        <StepSheet code={operatorStepCode(check.id)} board={board} brand={null} people={[]} cards={[]} portfolio={null} />
+      </SourceProvider>
+    );
+    expect(html).toContain("<dt>Time waiting</dt><dd>Unknown</dd>");
+    expect(html).toContain("<dt>Time eligible for help</dt><dd>Unknown</dd>");
+    const [card] = await source.cards({ open: true });
+    expect(card.title).toBe("Use this device?");
+    expect(zenAskView(card).facts).toContainEqual({ term: "Time waiting", value: "Unknown" });
+    expect(work()).toMatchObject({ startedAt: null, eligibleMs: null, assistanceTimingReady: false });
+    expect(() => api.observeRequestWaits()).toThrow("Invalid request wait history");
+    expect(readFileSync(file, "utf8")).toBe(damaged);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

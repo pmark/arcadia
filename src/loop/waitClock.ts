@@ -4,6 +4,12 @@ import { withFileLock, writeJsonAtomic } from "./store.js";
 
 export const WAIT_SAMPLE_MS = 30_000;
 const MAX_GAP_MS = WAIT_SAMPLE_MS * 2;
+// ECMAScript Date supports time values within 100 million days of the epoch.
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+function isDateTimestamp(value: number): boolean {
+  return Number.isSafeInteger(value) && Math.abs(value) <= MAX_DATE_MS;
+}
 
 export interface WaitTiming {
   id: string;
@@ -52,8 +58,8 @@ export class WaitClock {
     }
     const ledger = JSON.parse(raw) as Ledger;
     if (!ledger || typeof ledger !== "object" || Array.isArray(ledger) || Object.values(ledger).some((record) =>
-      !record || !Number.isSafeInteger(record.start) || !Array.isArray(record.intervals) ||
-      record.intervals.some(([from, to], index) => !Number.isSafeInteger(from) || !Number.isSafeInteger(to) ||
+      !record || !isDateTimestamp(record.start) || !Array.isArray(record.intervals) ||
+      record.intervals.some(([from, to], index) => !isDateTimestamp(from) || !isDateTimestamp(to) ||
         from < (record.intervals[index - 1]?.[1] ?? record.start) || to <= from))) {
       throw new Error("Invalid request wait history");
     }
