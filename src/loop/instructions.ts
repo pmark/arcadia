@@ -11,7 +11,7 @@ export const MAX_INSTRUCTIONS = 100;
 /** The most minutes one instruction may claim: a working day. */
 const MAX_MINUTES = 480;
 
-/** Checks instructions someone wrote: each a string, or { text, command?, link?, minutes?, check?, undo? } with an https link. */
+/** Checks instructions someone wrote: each a string, or { text, command?, link?, minutes?, check?, undo?, materials? } with an https link. */
 export function parseStepInstructions(value: unknown, what: string): StepInstruction[] {
   if (value !== undefined && value !== null && !Array.isArray(value)) throw new Error(`${what} instructions must be a list.`);
   const list = Array.isArray(value) ? value : [];
@@ -37,8 +37,45 @@ export function parseStepInstructions(value: unknown, what: string): StepInstruc
     const undo = optText(entry.undo, `${label} undo`, 500);
     if (check) out.check = check;
     if (undo) out.undo = undo;
+    const materials = materialList(entry.materials, `${label} materials`);
+    if (materials.length > 0) out.materials = materials;
     return out;
   });
+}
+
+/** The stamp for a change to a step's ticks: now, or just after the last stamp when the clock hasn't moved past it. */
+export function nextCheckedAt(step: { checkedAt?: string }, now: Date): string {
+  const last = step.checkedAt ? Date.parse(step.checkedAt) : Number.NaN;
+  const at = Number.isNaN(last) || now.getTime() > last ? now.getTime() : last + 1;
+  return new Date(at).toISOString();
+}
+
+/** The most materials one instruction may list. */
+const MAX_MATERIALS = 12;
+
+function materialList(value: unknown, what: string): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error(`${what} must be a list.`);
+  if (value.length > MAX_MATERIALS) throw new Error(`${what} has more than ${MAX_MATERIALS} items.`);
+  return value.map((item, n) => text(item, `${what} ${n + 1}`, 200));
+}
+
+/**
+ * The ticks that still stand after a step's instructions are rewritten. A tick
+ * answered "this line is done" for the words it saw, and later lines build on
+ * earlier ones, so every tick from the first changed line on must be checked
+ * again. Ticks on the unchanged lines before it are kept.
+ */
+export function ticksAfterRewrite(before: readonly StepInstruction[], after: readonly StepInstruction[], checked: readonly number[]): number[] {
+  let same = 0;
+  while (same < before.length && same < after.length && sameInstruction(before[same], after[same])) same++;
+  return [...new Set(checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < same).sort((a, b) => a - b);
+}
+
+function sameInstruction(a: StepInstruction, b: StepInstruction): boolean {
+  const norm = (line: StepInstruction) =>
+    JSON.stringify([line.text, line.command ?? null, line.link ?? null, line.minutes ?? null, line.check ?? null, line.undo ?? null, line.materials ?? []]);
+  return norm(a) === norm(b);
 }
 
 /** The rough minutes a set of instructions adds up to, or undefined when none says. */

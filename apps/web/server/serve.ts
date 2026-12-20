@@ -28,6 +28,7 @@ import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
@@ -74,7 +75,7 @@ export interface RefreshDeps {
 
 /** The slice of LoopApi that launching and watching workers needs. */
 export interface LaunchApiLike {
-  launchBoardStep(code: string, deps: LaunchDeps): Promise<unknown>;
+  launchBoardStep(code: string, deps: LaunchDeps, expectedRevision?: string, requestKey?: string): Promise<unknown>;
   pollWorkers(deps: LaunchDeps): Promise<unknown>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
@@ -209,7 +210,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (launchApi && (typeof launchApi.launchBoardStep !== "function" || typeof launchApi.pollWorkers !== "function")) {
     throw new Error("This loop can't launch board steps; update the Arcadia checkout.");
   }
-  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }) : undefined;
+  const launch = opts.launch && launchApi ? (code: string, expectedRevision?: string, requestKey?: string) =>
+    launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }, expectedRevision, requestKey) : undefined;
   const sessions = env[TASK_SESSIONS_ENV] === "1";
   const resume =
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
@@ -420,6 +422,19 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     process.exitCode = RESTART_EXIT_CODE;
     setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
   };
+  if (opts.api.observeRequestWaits) {
+    const observe = () => {
+      try {
+        opts.api.observeRequestWaits?.();
+      } catch (error) {
+        log(`Observing request waits failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    const timer = setInterval(observe, WAIT_SAMPLE_MS);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+    observe();
+  }
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.

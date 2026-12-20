@@ -1,4 +1,5 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
+import { Compass } from "../components/Compass.tsx";
 import { activeTasks } from "../design/activeTasks.ts";
 import { useEffect, useRef, useState } from "react";
 import { isOpenCard, type Brand, type LoopProject, type Persona } from "../contract/operator.ts";
@@ -132,6 +133,8 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
           {p.settings.paused ? PAUSED_EFFECT : PAUSE_EFFECT}
         </p>
       </header>
+      {/* Where this project is heading, how it is going, why it stalls and what to do next (design/compass.ts). */}
+      <Compass key={`compass:${slug}`} project={p} cards={cards.data ?? []} people={crew} />
       <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single waiting={waiting} />
       {pauseError && <Failed error={pauseError} />}
 

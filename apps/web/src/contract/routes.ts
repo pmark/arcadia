@@ -287,8 +287,9 @@ export const ROUTES = {
   answerCard: {
     method: "POST",
     path: "/cards/:id/answer",
-    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000) })
+    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
+  workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {
     method: "POST",
@@ -537,7 +538,9 @@ export const ROUTES = {
       if (!s.seen) throw new OperatorError("unavailable", DIGEST_OFF);
       const ack = (b as Record<string, unknown> | null)?.ack;
       if (ack !== undefined && typeof ack !== "boolean") throw new OperatorError("invalid", "ack must be true or false");
-      return s.seen({ ack: ack === true });
+      const through = (b as Record<string, unknown> | null)?.through;
+      if (through !== undefined && (typeof through !== "string" || Number.isNaN(Date.parse(through)))) throw new OperatorError("invalid", "through must be a time");
+      return s.seen({ ack: ack === true, ...(typeof through === "string" ? { through } : {}) });
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
@@ -592,7 +595,10 @@ export const ROUTES = {
       return s.setLoop(on);
     }
   },
-  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
+  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr, _q, b) => {
+    const key = optStr(b, "requestKey", 64);
+    return key === undefined ? s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) : s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64), key);
+  } },
   setUpProject: {
     method: "POST",
     path: "/board/projects/:slug/set-up",
@@ -608,6 +614,7 @@ export const ROUTES = {
     call: (s, pr, _q, b) => {
       const body = (b ?? {}) as Record<string, unknown>;
       const patch: StepPatch = {};
+      if (body.expectedRevision !== undefined) patch.expectedRevision = optStr(body, "expectedRevision", 64);
       if (body.park !== undefined) {
         if (body.park === null) patch.park = null;
         else {
@@ -636,7 +643,15 @@ export const ROUTES = {
         }
         patch.checked = body.checked as number[];
       }
-      if (patch.done === undefined && patch.checked === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
+      if (body.tick !== undefined && body.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both");
+      if (body.tick !== undefined) {
+        const tick = body.tick as Record<string, unknown> | null;
+        if (!tick || typeof tick !== "object" || !Number.isInteger(tick.index) || (tick.index as number) < 0 || (tick.index as number) >= 100 || typeof tick.checked !== "boolean") {
+          throw new OperatorError("invalid", "tick must be { index, checked }");
+        }
+        patch.tick = { index: tick.index as number, checked: tick.checked };
+      }
+      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
       return s.markStep(p(pr, "code"), patch);
     }
   },

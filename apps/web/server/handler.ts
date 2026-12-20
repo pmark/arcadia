@@ -4,9 +4,11 @@
  * table is the only place the HTTP shape of OperatorSource is written; the
  * browser client in src/client/http.ts reads the same table.
  */
-import { cachedHostHealth } from "./hostHealth.ts";
-import { HEALTH_PATH } from "../src/contract/health.ts";
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { gzipSync } from "node:zlib";
+import { HEALTH_PATH } from "../src/contract/health.ts";
+import { cachedHostHealth } from "./hostHealth.ts";
 import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
@@ -399,7 +401,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (res.headersSent) return void res.end();
       if (error instanceof OperatorError) {
         const status = { not_found: 404, invalid: 400, conflict: 409, unavailable: 503 }[error.code];
-        return send(res, status, { error: error.code, message: error.message });
+        return send(res, status, { error: error.code, message: error.message, ...(error.launch ? { launch: error.launch } : {}) });
       }
       send(res, 500, { error: "internal", message: error instanceof Error ? error.message : String(error) });
     }
@@ -468,11 +470,59 @@ function sendAsset(res: ServerResponse, assets: AssetReader | undefined, project
   res.end(found.bytes);
 }
 
+/** Bodies at least this big go gzipped to a client that takes it: a Project's record is over a megabyte of JSON. */
+export const GZIP_MIN_BYTES = 8 * 1024;
+
+/**
+ * A JSON answer. A read (GET 200) carries an ETag, the hash of its body, and
+ * answers 304 with no body when the app already holds that exact body
+ * (If-None-Match): the app polls every read every 15 seconds, and most of
+ * the time nothing changed. A big body is gzipped. `no-store` stays: the
+ * app keeps its own copy (client/http.ts), so nothing lands in a browser cache.
+ */
 function send(res: ServerResponse, status: number, value: unknown): void {
+  const req = (res as ServerResponse & { req?: IncomingMessage }).req;
+  const text = JSON.stringify(value);
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
   res.setHeader("cache-control", "no-store");
-  res.end(JSON.stringify(value));
+  if (status === 200 && req?.method === "GET") {
+    const tag = `"${createHash("sha1").update(text).digest("base64url")}"`;
+    res.setHeader("etag", tag);
+    res.setHeader("vary", "accept-encoding");
+    if (matchesTag(req.headers["if-none-match"], tag)) {
+      res.statusCode = 304;
+      res.removeHeader("content-type");
+      res.end();
+      return;
+    }
+  }
+  if (Buffer.byteLength(text) >= GZIP_MIN_BYTES && takesGzip(req?.headers["accept-encoding"])) {
+    res.setHeader("content-encoding", "gzip");
+    res.end(gzipSync(text, { level: 1 }));
+    return;
+  }
+  res.end(text);
+}
+
+/** If-None-Match holds this tag (one of a list, or *). Weak tags compare by their value; a comma inside quotes is part of a tag. */
+export function matchesTag(header: string | string[] | undefined, tag: string): boolean {
+  if (!header) return false;
+  const list = (Array.isArray(header) ? header.join(",") : header).match(/(?:W\/)?"[^"]*"|\*/g) ?? [];
+  return list.some((t) => t === "*" || t.replace(/^W\//, "") === tag);
+}
+
+/** Accept-Encoding takes gzip (or any coding), unless it is refused with q=0. */
+export function takesGzip(header: string | string[] | undefined): boolean {
+  const codings = String(header ?? "").split(",").map((c) => c.trim().toLowerCase().split(/\s*;\s*/));
+  const quality = (name: string) => {
+    const found = codings.find(([n]) => n === name);
+    if (!found) return null;
+    const q = found.slice(1).find((p) => p.startsWith("q="));
+    return q ? Number(q.slice(2)) : 1;
+  };
+  const q = quality("gzip") ?? quality("*");
+  return q !== null && q > 0;
 }
 
 async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {

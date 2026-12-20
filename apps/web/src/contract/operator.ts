@@ -371,6 +371,10 @@ export interface TaskAttempt {
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
   launchedBy?: "loop" | "operator";
+  /** The operator app's key for the press that claimed this attempt (src/loop/types.ts). */
+  requestKey?: string;
+  /** A shared-host release the loop drives without a worker session (src/loop/types.ts). */
+  hostDeploy?: { phase: "waiting" | "executing" | "checking-app" };
   /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
   sessionId?: string | null;
   /** The attempt whose session this one continued (the operator's Resume). */
@@ -463,6 +467,8 @@ export interface LoopTask {
   ask?: string;
   /** Where the loop made it from ("places:detect" is Detect services; src/loop/types.ts). */
   sourceId?: string | null;
+  /** The Focus Board step it came from (src/loop/types.ts); a DEPLOY- step is launched by the operator, never by the loop. */
+  boardCode?: string | null;
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
   /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */
@@ -561,6 +567,15 @@ export interface CardIcon {
 }
 
 export interface DecisionCard {
+  /** The host's material request revision, used when submitting a reviewed choice. */
+  selectionRevision?: string;
+  wait?: {
+    id: string;
+    startedAt: string | null;
+    elapsedMs: number | null;
+    eligibleMs: number | null;
+    assistanceTimingReady: boolean;
+  };
   id: string;
   project: string;
   taskId: string | null;
@@ -630,6 +645,8 @@ export interface BoardInstruction {
   check?: string;
   /** How to undo it. */
   undo?: string;
+  /** What to have to hand before starting it. */
+  materials?: string[];
 }
 
 /** A pull request as the board's last refresh read it. */
@@ -657,6 +674,7 @@ export interface BoardTaskState {
 }
 
 export interface BoardStep {
+  selectionRevision?: string;
   code: string;
   project: string;
   group: string;
@@ -667,12 +685,18 @@ export interface BoardStep {
   acceptance?: string[];
   persona?: PersonaId;
   allowTools?: string[];
+  /** Agent steps: the operator step in the same project this one prepares, as its own separately launched step. */
+  prepares?: string;
   instructions?: BoardInstruction[];
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
   planTask?: string | null;
+  /** Verified elapsed and eligible time for a cardless Operator plan step. */
+  wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   doneAt?: string | null;
   checked?: number[];
+  /** When the host last changed `checked` (absent from older hosts). */
+  checkedAt?: string;
   /** Pull request URLs this step is about. */
   prs?: string[];
   /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
@@ -692,6 +716,15 @@ export interface BoardStep {
   revisions?: { at: string; by: string; why: string; title: string; detail: string; instructions?: BoardInstruction[] }[];
   /** The launched task, read live from the loop; null until launched. */
   task: BoardTaskState | null;
+  /** On a launch's answer only: the attempt this very press claimed, or recovered by its key. Never the newest attempt by inference. */
+  launchReceipt?: LaunchReceipt;
+}
+
+/** The host's receipt for one press: the task and attempt it claimed, and whether a repeat recovered it. */
+export interface LaunchReceipt {
+  taskId: string;
+  attemptId: string;
+  recovered: boolean;
 }
 
 /** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
@@ -705,8 +738,12 @@ import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/
  * it comes back (null brings it back); `letGo` moves it to Done as "let go".
  */
 export interface StepPatch {
+  expectedRevision?: string;
   done?: boolean;
+  /** The whole list of ticked parts (older callers). Prefer `tick`: it can't undo another device's ticks. */
   checked?: number[];
+  /** One part ticked or unticked, applied to the host's latest ticks. */
+  tick?: { index: number; checked: boolean };
   /** `group` parks the step's open group mates too, all or none. */
   park?: { wake: ParkWake; why?: string; group?: boolean } | null;
   letGo?: { why?: string };
@@ -746,6 +783,7 @@ export interface Board {
   refreshedAt: string | null;
   /** Why the last refresh couldn't read GitHub at all, if it couldn't. */
   refreshError: string | null;
+  unavailable?: string;
   /** Whether this host refreshes the board (ARCADIA_BOARD_REFRESH=1), how often, and why not. */
   refresh: { on: boolean; reason: string | null; everyMinutes: number | null };
   projects: BoardProject[];
@@ -1000,6 +1038,7 @@ export interface ProjectSummary {
   summary: string;
   /** A wait must stay readable in full, including on compact tiles. */
   summaryIsWait?: boolean;
+  unavailable?: string;
   health: Status;
   openCards: number;
   counts: Record<TaskStatus, number>;
@@ -1169,6 +1208,8 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
  */
 export interface Digest {
   since: string | null;
+  /** When the host composed it: what its "Got it" acknowledges through. Absent from older hosts. */
+  at?: string;
   merged: DigestRow[];
   stuck: DigestRow[];
   needYou: DigestRow[];
@@ -1210,6 +1251,8 @@ export interface VisitMarks {
   lastSeenAt: string | null;
   /** The frozen start of this return's digest; null when there is none or it was folded away. */
   digestSince: string | null;
+  /** The last "Got it" acknowledged the recap composed at this time; rows at or before it are read. */
+  ackedThrough?: string | null;
 }
 
 /** The personas that take work from the conversation. */
@@ -1251,13 +1294,17 @@ export interface CardAnswerInput {
   /** null acknowledges an informational card that has no options. */
   optionId: string | null;
   note?: string;
+  expectedRevision?: string;
 }
+
+export type { RankedWork, WorkPriority } from "../../../../src/loop/workPriority.ts";
 
 /**
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
+  workPriority?(): Promise<import("../../../../src/loop/workPriority.ts").WorkPriority | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;
@@ -1366,8 +1413,11 @@ export interface OperatorSource {
 
   /** The Focus Board, joined with the live tasks. */
   board(): Promise<Board>;
-  /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
-  launchStep(code: string): Promise<BoardStep>;
+  /**
+   * Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason.
+   * `requestKey` names one deliberate press: a repeat of it gets back the attempt the host already has, never a second start.
+   */
+  launchStep(code: string, expectedRevision?: string, requestKey?: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
   /**
@@ -1442,8 +1492,11 @@ export interface OperatorSource {
    * `timeZone` is the operator's device's IANA zone, so the greeting and clock times are theirs, not the host's.
    */
   brief?(opts?: { timeZone?: string }): Promise<Brief>;
-  /** The operator is looking (Focus in the foreground); `ack` folds the digest away ("Got it"). */
-  seen?(input?: { ack?: boolean }): Promise<VisitMarks>;
+  /**
+   * A deliberate look. `ack` is "Got it": it acknowledges the shown recap through `through`
+   * (its Digest.at), never what arrived later. Nothing in the app calls this passively.
+   */
+  seen?(input?: { ack?: boolean; through?: string }): Promise<VisitMarks>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
@@ -1491,7 +1544,14 @@ export interface StandingAllow {
 export class OperatorError extends Error {
   constructor(
     readonly code: "not_found" | "invalid" | "conflict" | "unavailable",
-    message: string
+    message: string,
+    /** False when no host answer was read (an unreadable or proxy reply): what happened is unknown. */
+    readonly hostAnswered: boolean = true,
+    /**
+     * A launch that is no plain refusal: "claimed" (its attempt is on record, then its worker failed or its
+     * start is unknown; `receipt` names it) or "busy" (the launch lock was held, perhaps by this same press).
+     */
+    readonly launch?: { outcome: "claimed" | "busy"; receipt?: LaunchReceipt }
   ) {
     super(message);
     this.name = "OperatorError";

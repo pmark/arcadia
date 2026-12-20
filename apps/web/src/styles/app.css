@@ -4879,6 +4879,91 @@ button.crew-persona {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* The sheet's own scroll never drags the room behind it (client/chatScroll.ts keeps it at the newest line). */
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+.thread-scroll > .stack {
+  flex: none;
+}
+.thread-end {
+  height: 0;
+  flex: none;
+}
+.jump-end-thread {
+  position: sticky;
+  bottom: var(--space-gap-related);
+  align-self: center;
+  flex: none;
+  margin-top: calc(-1 * var(--size-target-min));
+}
+.tmsg-doing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  color: var(--color-ink-secondary);
+}
+/* Work handed into a task's thread (ThreadView forwardedIn): the words that started it, quoted, and where they came from. */
+.tmsg[data-speaker="forwarded"] {
+  grid-template-columns: minmax(0, 1fr);
+  align-self: flex-end;
+  width: min(100%, var(--space-measure));
+}
+.tmsg-forward {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.tmsg-forward-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border: 1.5px dashed var(--color-line-strong);
+  border-radius: var(--radius-card);
+  color: var(--color-ink-secondary);
+}
+.tmsg-forward-who {
+  font-weight: var(--type-heading-weight);
+  color: var(--color-ink-secondary);
+}
+.tmsg-forward-words {
+  margin: 0;
+  font-style: italic;
+  white-space: pre-line;
+}
+.tmsg-forward-from {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  padding-inline-end: var(--space-inset-card);
+  color: var(--color-ink-secondary);
+}
+.tmsg-forward-curve {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  transform: translateY(-0.35rem);
+}
+/* A line that arrives on its own rises in, calmly: a short ease-out, no overshoot (client/chatScroll.ts useArrivals). */
+@media (prefers-reduced-motion: no-preference) {
+  .tmsg-enter {
+    animation: tmsg-rise var(--motion-duration-quick) cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+@keyframes tmsg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .thread-earlier {
   gap: var(--space-gap-tight);
@@ -6950,4 +7035,67 @@ details.activity-item[open] > .activity-item-line .step-line {
   .focus .focus-header .as-of-short {
     display: inline;
   }
+}
+
+/* ---------- The Project page's compass (components/Compass.tsx) ---------- */
+.compass {
+  gap: var(--space-gap-group);
+}
+.compass[data-you] {
+  border-color: var(--color-brand-accent);
+}
+.compass-kicker {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.compass-plan {
+  margin: 0;
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+.compass-outcome {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.compass-bar {
+  display: block;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+}
+.compass-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--color-brand-accent);
+  border-radius: inherit;
+}
+.compass-sentence {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compass-why {
+  margin: 0;
+  padding-inline-start: 1.1em;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
+.compass-wonder {
+  margin: 0;
+  font-style: italic;
+}
+.compass-wonder::before {
+  content: "Wondering: ";
+  font-style: normal;
+  color: var(--color-ink-secondary);
+}
+.compass-moves .option {
+  text-decoration: none;
+  color: inherit;
+}
+.compass-also {
+  margin: 0;
+  padding-inline-start: 1.1em;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
 }

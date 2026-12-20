@@ -203,13 +203,28 @@ async function talk(words: string): Promise<string> {
   return spoken.slice(before).join(" ");
 }
 
+/** Every write the mounted app sends that could mark something read, answered, done or launched. */
+const appWrites: string[] = [];
+function counted() {
+  const source = createFixtureSource();
+  for (const verb of ["seen", "answerCard", "markStep", "startTask", "resumeTask", "launchStep"]) {
+    const real = (source as unknown as Record<string, unknown>)[verb];
+    if (typeof real !== "function") continue;
+    (source as unknown as Record<string, unknown>)[verb] = (...args: unknown[]) => {
+      appWrites.push(`${verb} ${JSON.stringify(args)}`);
+      return (real as (...a: unknown[]) => unknown).apply(source, args);
+    };
+  }
+  return source;
+}
+
 async function mount(hash: string) {
   window.location.hash = hash;
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById("root")!);
   await act(async () =>
     root!.render(
-      <SourceProvider source={createFixtureSource()} pollMs={60_000}>
+      <SourceProvider source={counted()} pollMs={60_000}>
         <App />
       </SourceProvider>
     )
@@ -266,6 +281,46 @@ describe("show on big screen, and bring to phone", () => {
     expect(laptop.follows()[1]).toMatchObject({ follow: true, held: true, focus: { hash: "#/p/ppn" } });
     await until(() => window.location.hash === "#/p/ppn", "the view on the phone");
     expect(spoken.join(" | ")).toMatch(/Private Practice Now, on your phone\./);
+    laptop.close();
+  }, 60_000);
+
+  it("a step's detail goes to the big screen, the phone keeps a way back, ambient viewing writes nothing, and Bring to phone restores the step (zen-handoffs)", async () => {
+    appWrites.length = 0;
+    const laptop = await phonePairedTo("mac-zen");
+    window.location.hash = "#/board/MO-2";
+    // The sheet covers the app's bar on a phone, so the move is inside the dialog itself.
+    const inSheet = () => [...(document.querySelector("[role=dialog]")?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.textContent?.trim() === "Show on big screen ↑");
+    await until(() => !!inSheet(), "the sheet's own Show on big screen");
+    await act(async () => inSheet()!.click());
+    await until(() => laptop.follows().length === 1, "the laptop to be sent the step");
+    expect(laptop.follows()[0]).toMatchObject({ follow: true, focus: { hash: "#/board/MO-2" } });
+    await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
+    // The phone keeps its path back while the detail is on the big screen.
+    const back = [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (Zen|Focus)$/.test(a.textContent ?? ""));
+    expect(back?.getAttribute("href")).toBe("#/");
+
+    // The big screen shows it, again and again: ambient viewing, with no write from the phone.
+    for (let i = 0; i < 3; i++) await laptop.focus("#/board/MO-2", "Ten-minute test on your phone", false);
+    await until(() => !!document.querySelector(".remote-status")?.textContent?.includes("On the big screen: Ten-minute test on your phone"), "the remote's status line");
+    await wait(300);
+    expect(appWrites).toEqual([]);
+
+    // The explicit return brings back the step the phone had in focus.
+    await click("Bring to phone ↓");
+    await until(() => window.location.hash === "#/board/MO-2", "the step back on the phone");
+    await until(() => document.querySelector("[role=dialog]")?.textContent?.includes("Ten-minute test on your phone") ?? false, "the step's sheet");
+    expect(appWrites).toEqual([]);
+
+    // Sent again, the phone's way back goes home, and still writes nothing.
+    await until(() => !!inSheet(), "the sheet's own Show on big screen, again");
+    await act(async () => inSheet()!.click());
+    const backLink = () => [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (Zen|Focus)$/.test(a.textContent ?? ""));
+    await until(() => window.location.hash === "#/remote" && !!backLink(), "the remote again, with its way back");
+    const home = backLink()!;
+    await act(async () => home.click());
+    await until(() => window.location.hash === "#/", "the phone home");
+    await wait(200);
+    expect(appWrites).toEqual([]);
     laptop.close();
   }, 60_000);
 

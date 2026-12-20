@@ -95,6 +95,8 @@ export interface LoopPlan {
 }
 
 export interface TaskAttempt {
+  /** This completed attempt verified every check on explicitly requested work. */
+  verifiedPreparationAt?: string;
   /** A hand-launched shared-host release is driven by the loop, without a worker session. */
   hostDeploy?: {
     cardId: string;
@@ -119,6 +121,8 @@ export interface TaskAttempt {
    * button or `arcadia loop launch`). Absent: the loop.
    */
   launchedBy?: "loop" | "operator";
+  /** The operator app's key for the one deliberate press that claimed this attempt; a repeat of that key recovers it. */
+  requestKey?: string;
   /**
    * The coding agent's own session id (a Claude Code session UUID), so the
    * operator app can read the worker's transcript and resume it. Absent for
@@ -250,6 +254,8 @@ export interface StepInstruction {
   check?: string;
   /** How to undo it. */
   undo?: string;
+  /** What to have to hand before starting it, e.g. "USB cable". */
+  materials?: string[];
 }
 
 export interface LoopTask {
@@ -264,6 +270,12 @@ export interface LoopTask {
    * marks it done. Later steps in its plan wait for it. Absent means an agent's.
    */
   owner?: TaskOwner;
+  /** This operator step was created with host wait observation available. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
+  /** Host revision of this task's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** An operator step's instructions, in order. */
   instructions?: StepInstruction[];
   persona: PersonaId;
@@ -306,6 +318,8 @@ export interface LoopTask {
    * finished done without one. Absent on older tasks and unfinished ones.
    */
   mergedAt?: string | null;
+  /** Confirmed manual completion, written only when this operator task becomes done. */
+  operatorCompletedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -633,6 +647,10 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** Requests raised with host wait observation available. Older cards have no such proof. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;
@@ -654,6 +672,8 @@ export interface CardAnswer {
    * couldn't be approved (src/loop/momentum.ts). The plans stay drafts.
    */
   refused?: string[];
+  /** The host confirmed that this Start answer approved at least one plan. */
+  startApplied?: true;
 }
 
 export interface CardBatch {

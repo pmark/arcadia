@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DecisionCard, ProjectSummary } from "../contract/operator.ts";
+import type { DecisionCard, ProjectSummary, RankedWork } from "../contract/operator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { href } from "../client/router.ts";
@@ -21,12 +21,25 @@ import {
   zenProjectName,
   zenResult,
   zenState,
+  zenWords,
   type ZenChoice
 } from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { useKeptText } from "../client/keptWords.ts";
+import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
 type Screen = "home" | "asks" | "start";
+type SelectedRequest = Pick<DecisionCard, "id" | "selectionRevision">;
+const SELECTED_REQUEST = "arcadia.zen.selected-request";
+
+function lastSelectedRequest(): SelectedRequest | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(SELECTED_REQUEST) ?? "null") as SelectedRequest | null;
+    return typeof value?.id === "string" && typeof value.selectionRevision === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Zen Mode (docs/design/zen/README.md): every screen is one plain sentence,
@@ -39,7 +52,18 @@ type Screen = "home" | "asks" | "start";
 export function Zen() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
-  const [screen, setScreen] = useState<Screen>("home");
+  const priority = useWorkPriority();
+  const [selected, setSelected] = useState<SelectedRequest | null>(lastSelectedRequest);
+  const [screen, setScreen] = useState<Screen>(selected ? "asks" : "home");
+  const select = (card: SelectedRequest | null) => {
+    setSelected(card);
+    try {
+      if (card?.selectionRevision) sessionStorage.setItem(SELECTED_REQUEST, JSON.stringify({ id: card.id, selectionRevision: card.selectionRevision }));
+      else sessionStorage.removeItem(SELECTED_REQUEST);
+    } catch {
+      // A disabled tab store still keeps the selection while the view is open.
+    }
+  };
   const [back, setBack] = useState(false);
   // A Start the host refused: kept here, because the answered card leaves the open list (and ZenAsk with it).
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
@@ -47,13 +71,13 @@ export function Zen() {
   const left = cards.data ? cards.data.filter(needsYouNow).length : 0;
   // Back to calm by itself once the last ask is answered, so a later ask waits for "Show me" again.
   useEffect(() => {
-    if (screen === "asks" && cards.data && left === 0) {
+    if (screen === "asks" && !selected && cards.data && left === 0) {
       setScreen("home");
       setBack(true);
     }
-  }, [screen, cards.data, left]);
+  }, [screen, selected, cards.data, left]);
   // Never "All calm" before the asks are read: not knowing isn't calm.
-  if (!p || !cards.data) {
+  if (!p || !cards.data || priority.state === "reading") {
     const failed = portfolio.state === "error" || cards.state === "error";
     return (
       <section className="zen" aria-busy="true">
@@ -63,37 +87,69 @@ export function Zen() {
       </section>
     );
   }
-  const state = zenState(p, cards.data ?? []);
+  const currentPriority = priority.state === "ready" ? priority.data : null;
+  const recommendation = currentPriority?.ranked[0];
+  const { eligible, held } = priorityRequests(cards.data, currentPriority);
+  const state = zenState(p, cards.data, currentPriority ? eligible : undefined);
+  const heldLine = heldRequestsLine(held.length);
   const projectOf = (slug: string) => p.projects.find((project) => project.slug === slug) ?? null;
   const home = () => {
+    select(null);
     setScreen("home");
     setBack(true);
   };
   if (refused) {
     return <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={p.projects} onDone={() => setRefused(null)} />;
   }
-  if (screen === "asks" && state.asks.length > 0) {
+  if (screen === "asks" && (selected || state.asks.length > 0)) {
+    const current = selected ? state.asks.find((card) => card.id === selected.id) : state.asks[0];
+    if (selected && (!current || current.selectionRevision !== selected.selectionRevision)) {
+      return <section className="zen"><div className="panel zen-panel stack" role="status">
+        <h1 className="t-title">{held.some(({ id }) => id === selected.id) ? heldRequestsLine(1) : "This request changed."}</h1>
+        {current && <button type="button" className="btn" onClick={() => {
+          if (undoAnswer(current.id)) select(current);
+        }}>Review this request again</button>}
+        <button type="button" className="btn" onClick={home}>Back to calm</button>
+      </div></section>;
+    }
+    if (!current) return null;
     return (
       <ZenAsk
-        card={state.asks[0]}
-        left={state.asks.length - 1}
-        project={projectOf(state.asks[0].project)}
+        key={`${current.id}:${current.selectionRevision ?? ""}`}
+        card={current}
+        left={Math.max(0, state.asks.length - 1)}
+        project={projectOf(current.project)}
         projects={p.projects}
         onBack={home}
         onRefused={(card, choice) => setRefused({ card, choice })}
+        onSent={selected ? home : undefined}
       />
     );
   }
   if (screen === "start") return <ZenStart projects={p.projects} onDone={home} />;
+  const awaiting = held.length > 0 && state.sentence === "All calm.";
+  const first = state.asks[0];
+  const showHref = recommendation && (recommendation.target.kind !== "card" || !first || first.kind === "fix-it") ? priorityHref(recommendation) :
+    first?.kind === "fix-it" ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
   return (
     <ZenHome
-      sentence={state.sentence}
-      line={state.line}
+      sentence={recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
+      line={recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
+      heldLine={awaiting && !recommendation ? "" : heldLine}
+      priorityNotice={currentPriority ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE}
       asks={state.asks}
       projects={p.projects}
-      onShow={() => setScreen("asks")}
+      onShow={() => {
+        if (recommendation && !state.asks[0]) return;
+        if (currentPriority || state.asks[0]?.selectionRevision) select(state.asks[0]);
+        setScreen("asks");
+      }}
       onStart={() => setScreen("start")}
       backHome={back}
+      recommendation={recommendation}
+      showHref={showHref}
+      revision={priority.data?.revision}
+      rotationAvailable={priority.data?.rotationAvailable}
     />
   );
 }
@@ -105,7 +161,13 @@ function ZenHome({
   projects,
   onShow,
   onStart,
-  backHome
+  backHome,
+  heldLine,
+  priorityNotice,
+  recommendation,
+  showHref,
+  revision,
+  rotationAvailable
 }: {
   sentence: string;
   line: string;
@@ -114,6 +176,12 @@ function ZenHome({
   onShow: () => void;
   onStart: () => void;
   backHome: boolean;
+  heldLine: string;
+  priorityNotice: string;
+  recommendation?: RankedWork;
+  showHref: string | null;
+  revision?: string;
+  rotationAvailable?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -128,12 +196,13 @@ function ZenHome({
   const shown = open ? projects.find((project) => project.slug === open) : undefined;
   const canSpeak = speechAvailable();
   const tell = () => {
-    const words = tellMe({ sentence, line }, finished);
+    const words = tellMe({ sentence, line: [line, heldLine].filter(Boolean).join(" ") }, finished);
     setSaid(words);
+    // Reading aloud acknowledges nothing: only an explicit "Got it" does (Zen launchpad plan, zen-handoffs).
     void speak(words);
   };
   return (
-    <section className="zen" aria-labelledby="zen-sentence">
+    <section className="zen" aria-labelledby="zen-sentence" data-work-revision={revision}>
       <div className="panel zen-panel stack">
         <h1 id="zen-sentence" className="t-display zen-sentence" ref={heading} tabIndex={-1}>
           {asks.length > 0 && (
@@ -144,19 +213,25 @@ function ZenHome({
           {sentence}
         </h1>
         {line && <p className="zen-line">{line}</p>}
+        {heldLine && <p className="t-small">{heldLine}</p>}
+        {priorityNotice && <p className="t-small">{priorityNotice}</p>}
+        {recommendation && <p className="t-small">{recommendation.explanation}</p>}
+        {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <div className="stack zen-choices">
-          {asks.length > 0 && (
+          {showHref ? (
+            <a className="btn btn-primary btn-large zen-show" href={showHref}>Show me</a>
+          ) : asks.length > 0 && (
             <button type="button" className="btn btn-primary btn-large zen-show" onClick={onShow}>
               Show me
             </button>
           )}
-          <button type="button" className={`btn btn-large zen-start${asks.length > 0 ? "" : " btn-primary"}`} onClick={onStart}>
+          <button type="button" className={`btn btn-large zen-start${asks.length > 0 || recommendation ? "" : " btn-primary"}`} onClick={onStart}>
             Start something
           </button>
           {/* Never more than two big buttons: with "Show me" present, "Tell me" is a quiet link. */}
           {canSpeak && (
-            <button type="button" className={asks.length > 0 ? "btn btn-quiet zen-tell" : "btn btn-large zen-tell"} onClick={tell}>
+            <button type="button" className={asks.length > 0 || recommendation ? "btn btn-quiet zen-tell" : "btn btn-large zen-tell"} onClick={tell}>
               Tell me
             </button>
           )}
@@ -247,7 +322,8 @@ function ZenAsk({
   project,
   projects,
   onBack,
-  onRefused
+  onRefused,
+  onSent
 }: {
   card: DecisionCard;
   left: number;
@@ -256,6 +332,7 @@ function ZenAsk({
   onBack: () => void;
   /** A Start the host refused (answer.refused): Zen holds it on its own screen until the operator has heard it. */
   onRefused: (answered: DecisionCard, choice: ZenChoice) => void;
+  onSent?: () => void;
 }) {
   const source = useSource();
   const bump = useBump();
@@ -281,19 +358,14 @@ function ZenAsk({
   const send = (choice: ZenChoice) => {
     setAsking(null);
     setChosen(choice);
-    if (choice.optionId === null) {
-      answerSoon({ cardId: card.id, optionId: "", label: choice.label, consequence: "" }, async () => {
-        await source.answerCard(card.id, { optionId: null });
-        bump();
-        notifyWrote();
-      });
-      return;
-    }
     const optionId = choice.optionId;
-    answerSoon({ cardId: card.id, optionId, label: choice.label, consequence: choice.consequence }, async () => {
-      const answered = await source.answerCard(card.id, { optionId, note: "Answered in Zen" });
+    answerSoon({ cardId: card.id, optionId: optionId ?? "", label: choice.label, consequence: choice.consequence }, async () => {
+      const answered = await source.answerCard(card.id, {
+        optionId, note: optionId === null ? undefined : "Answered in Zen", expectedRevision: card.selectionRevision
+      });
       // Raised before the refetch, so the refusal is on screen before the card leaves the open list.
       if ((answered.answer?.refused?.length ?? 0) > 0) onRefused(answered, choice);
+      onSent?.();
       bump();
       notifyWrote();
     });
