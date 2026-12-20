@@ -119,7 +119,9 @@ export function ThreadView({
   const rest = open ? new Map([...cards].filter(([id]) => id !== open.id)) : cards;
   // Work handed in from another thread: its "Started from" line folds into the forwarded card, so it never takes a line (or the head) of its own.
   const forward = forwardedIn(messages, t, project);
-  const fold = threadFold(forward?.pill ? messages.filter((m) => m.id !== forward.pill) : messages, earlier);
+  // The forwarded card heads the thread (only Arcadia's notes can stand before it), so it is never folded away.
+  const headed = forward ? [...messages.filter((m) => m.id === forward.said), ...messages.filter((m) => m.id !== forward.said && m.id !== forward.pill)] : messages;
+  const fold = threadFold(headed, earlier);
   const who: PersonaId = t.who ?? coordinator;
   const coordinatorName = nameOf(coordinator, people);
   const age = ageWords(t.lastAt, now);
@@ -221,10 +223,10 @@ export function forwardedIn(messages: ConversationMessage[], t: Pick<ThreadSumma
   // The task's ask is a verbatim quote of the words that asked for it: words typed here later are not forwarded.
   const said = squash(messages[i].parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" "));
   if (!said.includes(squash(task.ask))) return null;
-  const before = i > 0 ? messages[i - 1] : null;
-  const words = before?.parts.find((p) => p.kind === "text")?.text ?? "";
-  const started = before && before.from.kind === "system" && STARTED_FROM.test(words) ? words.replace(STARTED_FROM, "") : null;
-  return { said: messages[i].id, pill: started !== null ? before!.id : null, from: started ?? `[General](#/p/${project.slug}/thread/${encodeURIComponent(GENERAL_KEY)})` };
+  const textOf = (m: ConversationMessage) => m.parts.find((p) => p.kind === "text")?.text ?? "";
+  const pill = [...messages.slice(0, i)].reverse().find((m) => STARTED_FROM.test(textOf(m))) ?? null;
+  const from = pill ? textOf(pill).replace(STARTED_FROM, "") : `[General](#/p/${project.slug}/thread/${encodeURIComponent(GENERAL_KEY)})`;
+  return { said: messages[i].id, pill: pill?.id ?? null, from };
 }
 
 const STARTED_FROM = /^Started from /;

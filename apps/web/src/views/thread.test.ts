@@ -494,6 +494,24 @@ describe("calm and quick (pmark, 2026-12-20)", () => {
     expect(html).toContain(`aria-label="Show 3 earlier messages"`);
   });
 
+  it("finds the Started-from line among Arcadia's notes, and heads the thread with the card even when a note came first", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Fix the intake email" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const note = msg({ kind: "system" }, "Task started", { thread });
+    const pill = msg({ kind: "system" }, "Started from [Intake](#/p/ppn/thread/topic%3Aintake)", { thread });
+    const queued = msg({ kind: "system" }, "Queued", { thread });
+    const said = msg({ kind: "operator" }, "Fix the intake email", { thread });
+    const more = Array.from({ length: THREAD_NEWEST + 3 }, (_, i) => ({ ...by("ellis", `Step ${i + 1}`), thread }));
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    expect(forwardedIn([note, pill, queued, said], t, project)).toMatchObject({ said: said.id, pill: pill.id, from: "[Intake](#/p/ppn/thread/topic%3Aintake)" });
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [note, pill, queued, said, ...more], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html.indexOf('data-speaker="forwarded"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-speaker="forwarded"')).toBeLessThan(html.indexOf("thread-earlier"));
+    expect(visible(html)).not.toContain("Started from");
+  });
+
   it("says General when the work was asked for there (a turn in General leaves no line), and nothing for a task not asked for in words", async () => {
     const s = await setting();
     const task = s.project.tasks[0];
