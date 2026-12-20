@@ -202,7 +202,7 @@ export interface HelpAdvance {
   project: string;
   requestId: string;
   stage: PreparingStage;
-  action: "dispatched" | "recorded" | "blocked" | "proposal" | "refused";
+  action: "dispatched" | "recorded" | "blocked" | "proposal" | "deferred";
   attemptId: string | null;
   reason: string | null;
 }
@@ -378,7 +378,6 @@ export class LoopApi {
   private async advanceOne(deps: TickDeps, help: HelpProjection, authorities: readonly HelpAuthority[]): Promise<HelpAdvance | null> {
     const stage = help.stage;
     const preparing = isPreparingStage(stage) ? stage : null;
-    const base = { key: preparing ? helpClaimKey(help.project, help.requestId, preparing) : "", project: help.project, requestId: help.requestId, stage: preparing ?? "smaller-test" as const };
     let project: LoopProject | null;
     let claims: HelpClaim[];
     try {
@@ -392,13 +391,18 @@ export class LoopApi {
       claims = this.helpClaims.read().filter((row) => row.project === help.project && row.requestId === help.requestId);
     } catch (error) {
       // Unreadable evidence fails closed for this request only: nothing dispatches, pending claims stay as they are.
-      return preparing && !help.suppressed ? { ...base, action: "blocked", attemptId: null, reason: `Its records can't be read, so nothing starts: ${(error as Error).message}` } : null;
+      if (!preparing || help.suppressed) return null;
+      return { key: helpClaimKey(help.project, help.requestId, preparing), project: help.project, requestId: help.requestId, stage: preparing,
+        action: "blocked", attemptId: null, reason: `Its records can't be read, so nothing starts: ${(error as Error).message}` };
     }
+    // No preparing stage, or a suppressed request: nothing to report and nothing starts.
     if (!preparing || help.suppressed) return null;
-    const key = base.key;
+    const key = helpClaimKey(help.project, help.requestId, preparing);
+    const base = { key, project: help.project, requestId: help.requestId, stage: preparing };
     const recorded = claims.find((row) => row.key === key);
-    if (recorded) return { ...base, action: "recorded", attemptId: claimedAttempt(project, recorded)?.id ?? recorded.attemptId, reason: recorded.reason ?? null };
-    const unknownResult = claims.find((row) => row.result === "unknown" || (row.result === "started" && !claimedAttempt(project, row)));
+    // A deferred claim saved no attempt: the same key is reconsidered below with every check fresh. Anything else is final.
+    if (recorded && recorded.result !== "deferred") return { ...base, action: "recorded", attemptId: claimedAttempt(project, recorded)?.id ?? recorded.attemptId, reason: recorded.reason ?? null };
+    const unknownResult = claims.find((row) => row.result === "unknown" || row.result === "pending" || (row.result === "started" && !claimedAttempt(project, row)));
     if (unknownResult) return { ...base, action: "blocked", attemptId: null, reason: "An earlier help attempt's result is unknown, so nothing more starts for this request." };
     const proposal = help.proposals[0];
     const now = this.clock();
@@ -409,16 +413,21 @@ export class LoopApi {
     const refusal = !authority ? help.checks.authorization.detail : failed ? failed.detail : gate.state !== "on" ? `Automatic starts are off: ${gate.reason}` : null;
     if (refusal || !authority) return { ...base, action: "proposal", attemptId: null, reason: refusal };
     const requestKey = helpRequestKey(key);
-    let claimed: { row: HelpClaim; created: boolean };
+    // A reconsidered key keeps its original task: one durable claim per key, never re-targeted.
+    if (recorded && recorded.taskId !== authority.taskId) return { ...base, action: "proposal", attemptId: null, reason: "The authority names another task than this key's claim." };
     try {
-      claimed = this.helpClaims.claim({
-        key, project: help.project, requestId: help.requestId, scopeRevision: scopeRevisionOf(help.requestId), stage: preparing,
-        taskId: authority.taskId, requestKey, claimedAt: now.toISOString(), attemptId: null, result: "pending"
-      });
+      if (recorded) {
+        if (!this.helpClaims.reclaim(key, now.toISOString())) return { ...base, action: "recorded", attemptId: null, reason: null };
+      } else {
+        const claimed = this.helpClaims.claim({
+          key, project: help.project, requestId: help.requestId, scopeRevision: scopeRevisionOf(help.requestId), stage: preparing,
+          taskId: authority.taskId, requestKey, claimedAt: now.toISOString(), attemptId: null, result: "pending"
+        });
+        if (!claimed.created) return { ...base, action: "recorded", attemptId: claimed.row.attemptId, reason: null };
+      }
     } catch (error) {
       return { ...base, action: "blocked", attemptId: null, reason: `The help claims record can't be written, so nothing starts: ${(error as Error).message}` };
     }
-    if (!claimed.created) return { ...base, action: "recorded", attemptId: claimed.row.attemptId, reason: null };
     // At the attempt's claim, after every await, at one time `at`: the same request, stage and inputs, the target
     // still able to go ahead (plan approved and not parked, no conflicting module, dependencies done), capacity,
     // the grant's allowance and the gate, or nothing starts.
@@ -451,9 +460,23 @@ export class LoopApi {
       attemptId = (await launchTaskLocked(deps, help.project, authority.taskId, "help", requestKey, recheck, hold)).attemptId;
     } catch (error) {
       if (!(error instanceof LaunchClaimedError)) {
-        // Refused before any attempt was claimed: known, and this key is never tried again.
-        this.helpClaims.settle(key, { result: "refused", reason: (error as Error).message });
-        return { ...base, action: "refused", attemptId: null, reason: (error as Error).message };
+        // Proof, not the message, decides: only a readable project with no attempt carrying this key shows that
+        // nothing was saved, and then the same key may be reconsidered on a later verified pass. Without that proof the
+        // result is unknown, which blocks every further attempt for the request.
+        let saved: boolean | null;
+        try {
+          const after = readWorkProject(this.store, help.project);
+          saved = after ? after.tasks.some((task) => task.attempts.some((attempt) => attempt.requestKey === requestKey)) : null;
+        } catch {
+          saved = null;
+        }
+        const message = (error as Error).message;
+        if (saved === false) {
+          this.helpClaims.settle(key, { result: "deferred", reason: message });
+          return { ...base, action: "deferred", attemptId: null, reason: message };
+        }
+        this.helpClaims.settle(key, { result: "unknown", reason: message });
+        return { ...base, action: "blocked", attemptId: null, reason: message };
       }
       attemptId = error.claimed.attemptId;
       reason = error.message;

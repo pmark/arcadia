@@ -986,6 +986,8 @@ async function startTask(
   }
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
+  // `stamp` is the time the project write records; help moves it to its post-lock time before the write.
+  const stamp = new Date(at.getTime());
   try {
     (hold ?? ((fn) => fn()))(() => deps.store.updateProject(slug, (fresh) => {
       // A hand launch rechecks its rails on the state it claims, after every await above (the previous worker's poll).
@@ -995,11 +997,14 @@ async function startTask(
       }
       // Help's one time, taken inside every lock after every await: its final checks, the attempt's start and the
       // day it counts against all use it. Other callers keep their own time.
-      if (launchedBy === "help") at = (deps.now ?? (() => new Date()))();
+      if (launchedBy === "help") {
+        at = (deps.now ?? (() => new Date()))();
+        stamp.setTime(at.getTime());
+      }
       // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
       recheck?.(fresh, at);
       claim(fresh, task.id, attemptId, at, launchedBy, requestKey);
-    }, at));
+    }, stamp));
   } catch (error) {
     report.skipped = (error as Error).message;
     return null;

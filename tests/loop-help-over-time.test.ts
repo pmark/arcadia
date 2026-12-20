@@ -461,9 +461,15 @@ describe("proposal only by default; preparation only under an exact verified aut
     h.api.markBoardStep(h.step().code, { done: true });
     hold.release();
     const [result] = await advancing;
-    expect(result).toMatchObject({ action: "refused", reason: expect.stringContaining("closed") });
+    expect(result).toMatchObject({ action: "deferred", reason: expect.stringContaining("closed") });
     expect(h.launcher.starts).toHaveLength(0);
     expect(h.attempts().map((attempt) => attempt.id)).toEqual(["att_prior"]);
+    // The closed request stays ineligible on every later verified pass.
+    for (const minute of [1, 2, 3]) {
+      h.walkTo(48 * HOUR_MS + minute * 60_000);
+      expect(await h.api.advanceHelp(h.deps, [grant])).toEqual([]);
+    }
+    expect(h.launcher.starts).toHaveLength(0);
   });
 
   it("a reconnected host revalidates only the highest useful stage, without a burst of missed jobs", async () => {
@@ -557,7 +563,7 @@ describe("CodeRabbit review of d51cca4: plan conflicts, live target rails, one t
     busy.run();
     hold.release();
     const [outcome] = await advancing;
-    expect(outcome, JSON.stringify(outcome)).toMatchObject({ action: "refused", reason: expect.stringContaining("runs in the same module") });
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ action: "deferred", reason: expect.stringContaining("runs in the same module") });
     expect(h.launcher.starts).toHaveLength(0);
   });
 
@@ -572,7 +578,7 @@ describe("CodeRabbit review of d51cca4: plan conflicts, live target rails, one t
     await hold.inside;
     h.api.parkPlan("midi", h.prep!.planId, { wake: { kind: "someday" }, why: "Later" });
     hold.release();
-    expect((await advancing)[0]).toMatchObject({ action: "refused", reason: expect.stringContaining("back burner") });
+    expect((await advancing)[0]).toMatchObject({ action: "deferred", reason: expect.stringContaining("back burner") });
     expect(h.launcher.starts).toHaveLength(0);
   });
 
@@ -593,7 +599,7 @@ describe("CodeRabbit review of d51cca4: plan conflicts, live target rails, one t
       project.tasks.find((task) => task.id === "task_record")!.status = "ready";
     });
     hold.release();
-    expect((await advancing)[0]).toMatchObject({ action: "refused", reason: expect.stringContaining('waits for "Record the clip"') });
+    expect((await advancing)[0]).toMatchObject({ action: "deferred", reason: expect.stringContaining('waits for "Record the clip"') });
     expect(h.launcher.starts).toHaveLength(0);
   });
 
@@ -752,5 +758,158 @@ describe("CodeRabbit review of d51cca4: plan conflicts, live target rails, one t
     expect(await h.api.advanceHelp(h.deps, [grant])).toEqual([]);
     expect(h.launcher.starts).toHaveLength(0);
     expect(readFileSync(path.join(h.dir, "help-claims.json"), "utf8")).toBe("{ not json");
+  });
+});
+
+describe("Sage's review of 889bc22: a proven pre-claim refusal is reconsidered, anything unproven is final", () => {
+  const priorWorker = (h: ReturnType<typeof host>, taskId: string) => h.api.store.updateProject("midi", (project) => {
+    project.tasks.find((task) => task.id === taskId)!.attempts.push({
+      id: "att_prior", persona: "ellis", workerId: "worker-prior", startedAt: new Date(h.start).toISOString(), endedAt: new Date(h.start + 1000).toISOString(),
+      outcome: "failed", summary: "Retry", links: []
+    });
+  });
+  const helpAttempts = (h: ReturnType<typeof host>) => h.attempts().filter((attempt) => attempt.launchedBy === "help");
+
+  /** A rail flips during the prior worker's poll; the pass refuses before any attempt is saved. */
+  async function flipDuringPoll(h: ReturnType<typeof host>, grant: HelpAuthority, flip: () => void) {
+    const hold = h.launcher.holdPoll();
+    const advancing = h.api.advanceHelp(h.deps, [grant]);
+    await hold.inside;
+    flip();
+    hold.release();
+    return (await advancing)[0];
+  }
+
+  for (const rail of ["pause", "capacity"] as const) {
+    it(`${rail} flipping during the poll defers; once it clears the same key starts once and later passes stay one`, async () => {
+      const h = host({ authorized: true });
+      h.walkTo(48 * HOUR_MS);
+      priorWorker(h, h.independent!.id);
+      const grant = h.authority(h.help(), h.independent!.id);
+      const key = helpClaimKey("midi", h.help().requestId, "alternative");
+      const flip = rail === "pause" ? () => h.api.updateSettings("midi", { paused: true }) : () => h.api.updateSettings("midi", { maxConcurrent: 0 });
+      const restore = rail === "pause" ? () => h.api.updateSettings("midi", { paused: false }) : () => h.api.updateSettings("midi", { maxConcurrent: 1 });
+      if (rail === "capacity") {
+        // Capacity runs out during the poll: another plan's task starts running.
+        const plan = h.api.addPlan("midi", { title: "Busy", outcome: "Busy" });
+        const busy = h.api.addTask("midi", { planId: plan.id, title: "Busy work", acceptance: ["Done"] });
+        h.api.store.updateProject("midi", (project) => {
+          project.tasks.find((task) => task.id === busy.id)!.status = "failed";
+        });
+        const setBusy = (status: "running" | "failed") => h.api.store.updateProject("midi", (project) => {
+          project.tasks.find((task) => task.id === busy.id)!.status = status;
+        });
+        const first = await flipDuringPoll(h, grant, () => setBusy("running"));
+        expect(first).toMatchObject({ action: "deferred", key, reason: expect.stringContaining("No remaining capacity") });
+        expect(h.launcher.starts).toHaveLength(0);
+        expect(helpAttempts(h)).toHaveLength(0);
+        // Still full: the next pass shows the proposal and starts nothing.
+        h.walkTo(48 * HOUR_MS + 60_000);
+        expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "proposal" });
+        expect(h.launcher.starts).toHaveLength(0);
+        setBusy("failed");
+      } else {
+        const first = await flipDuringPoll(h, grant, flip);
+        expect(first).toMatchObject({ action: "deferred", key, reason: expect.stringContaining("paused") });
+        expect(h.launcher.starts).toHaveLength(0);
+        expect(helpAttempts(h)).toHaveLength(0);
+        h.walkTo(48 * HOUR_MS + 60_000);
+        expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "proposal" });
+        expect(h.launcher.starts).toHaveLength(0);
+        restore();
+      }
+      expect(new HelpClaims(h.dir).read()).toEqual([expect.objectContaining({ key, result: "deferred", attemptId: null })]);
+      // Cleared: the host samples the live request again, then the same key starts exactly once.
+      h.walkTo(48 * HOUR_MS + 2 * 60_000);
+      h.walkTo(48 * HOUR_MS + 3 * 60_000);
+      expect(h.help().checks.allowance.ok).toBe(true);
+      expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "dispatched", key });
+      for (const minute of [4, 5]) {
+        h.walkTo(48 * HOUR_MS + minute * 60_000);
+        expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "recorded", key });
+      }
+      expect(h.launcher.starts).toHaveLength(1);
+      const claims = new HelpClaims(h.dir).read();
+      expect(claims).toHaveLength(1);
+      expect(helpAttempts(h)).toEqual([expect.objectContaining({ requestKey: claims[0].requestKey, id: claims[0].attemptId })]);
+    });
+  }
+
+  it("an unproven refusal (the project can't be read after it) is unknown and never re-dispatches", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    priorWorker(h, h.independent!.id);
+    const grant = h.authority(h.help(), h.independent!.id);
+    const read = h.api.store.readProject.bind(h.api.store);
+    let broken = false;
+    vi.spyOn(h.api.store, "readProject").mockImplementation((slug: string) => {
+      if (broken && slug === "midi") throw new SyntaxError("Unexpected end of JSON input");
+      return read(slug);
+    });
+    const first = await flipDuringPoll(h, grant, () => {
+      broken = true;
+    });
+    expect(first).toMatchObject({ action: "blocked" });
+    broken = false;
+    expect(new HelpClaims(h.dir).read()).toEqual([expect.objectContaining({ result: "unknown" })]);
+    for (const minute of [1, 2, 3]) {
+      h.walkTo(48 * HOUR_MS + minute * 60_000);
+      const [again] = await h.api.advanceHelp(h.deps, [grant]);
+      expect(again.action).not.toBe("dispatched");
+    }
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(helpAttempts(h)).toHaveLength(0);
+  });
+
+  it("a deferred key is never reused once the request changed or was withdrawn", async () => {
+    for (const change of ["changed", "withdrawn"] as const) {
+      const h = host({ authorized: true });
+      h.walkTo(48 * HOUR_MS);
+      priorWorker(h, h.independent!.id);
+      const grant = h.authority(h.help(), h.independent!.id);
+      expect((await flipDuringPoll(h, grant, () => h.api.updateSettings("midi", { paused: true })))[ "action"]).toBe("deferred");
+      h.api.updateSettings("midi", { paused: false });
+      if (change === "changed") h.api.reviseBoardStep(h.step().code, { instructions: [{ text: "Play two notes and listen" }], why: "Clearer", by: "rowan" });
+      else h.api.store.updateProject("midi", (project) => {
+        project.tasks.find((task) => task.id === h.human.id)!.withdrawn = true;
+      });
+      for (const minute of [1, 2, 3]) {
+        h.walkTo(48 * HOUR_MS + minute * 60_000);
+        await h.api.advanceHelp(h.deps, [grant]);
+      }
+      expect(h.launcher.starts, change).toHaveLength(0);
+      expect(new HelpClaims(h.dir).read(), change).toEqual([expect.objectContaining({ result: "deferred" })]);
+    }
+  });
+
+  it("reports nothing, with no made-up stage or key, for a request with no preparing stage", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(6 * HOUR_MS);
+    expect(await h.api.advanceHelp(h.deps, [h.authority({ ...h.help(), stage: "alternative", proposals: [{ revision: "x" } as never] }, h.independent!.id)])).toEqual([]);
+  });
+
+  it("the project's updatedAt is help's post-lock claim time", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    priorWorker(h, h.independent!.id);
+    const grant = h.authority(h.help(), h.independent!.id);
+    // The project's updatedAt as written by the claim's own update.
+    const written: string[] = [];
+    const update = h.api.store.updateProject.bind(h.api.store);
+    vi.spyOn(h.api.store, "updateProject").mockImplementation(((slug: string, mutate: (project: never) => unknown, at?: Date) => {
+      const result = update(slug, mutate, at);
+      const saved = h.api.getProject("midi");
+      if (saved.tasks.some((task) => task.attempts.some((a) => a.launchedBy === "help")) && written.length === 0) written.push(saved.updatedAt);
+      return result;
+    }));
+    const hold = h.launcher.holdPoll();
+    const advancing = h.api.advanceHelp(h.deps, [grant]);
+    await hold.inside;
+    h.setNow(48 * HOUR_MS + 30_000);
+    hold.release();
+    expect((await advancing)[0]).toMatchObject({ action: "dispatched" });
+    const after = new Date(h.start + 48 * HOUR_MS + 30_000).toISOString();
+    expect(helpAttempts(h)[0].startedAt).toBe(after);
+    expect(written).toEqual([after]);
   });
 });

@@ -8,6 +8,7 @@ const ATTEMPT_WORDS: Record<HelpProjection["attempts"][number]["state"], string>
   done: "Done.",
   failed: "Didn't finish.",
   refused: "Not started: the host refused it.",
+  deferred: "Not started yet: a check didn't pass. It is checked again later.",
   unknown: "Result unknown, so nothing more starts for this step."
 };
 

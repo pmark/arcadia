@@ -87,7 +87,7 @@ export interface HelpProposal {
   revision: string;
 }
 
-export type HelpAttemptState = "started" | "running" | "done" | "failed" | "refused" | "unknown";
+export type HelpAttemptState = "started" | "running" | "done" | "failed" | "refused" | "deferred" | "unknown";
 
 export interface HelpAttempt {
   key: string;
@@ -164,7 +164,13 @@ export interface HelpClaim {
   requestKey: string;
   claimedAt: string;
   attemptId: string | null;
-  result: "pending" | "started" | "refused" | "unknown";
+  /**
+   * pending: claimed, dispatch not yet settled. started: help's attempt is on record.
+   * deferred: the launch refused before any attempt was saved, proven by the project record carrying no attempt
+   * with this key; a later verified pass may reconsider the same key. unknown: no proof either way, which blocks
+   * every further attempt for the request. refused: an earlier release's terminal refusal.
+   */
+  result: "pending" | "started" | "deferred" | "refused" | "unknown";
   reason?: string;
 }
 
@@ -230,6 +236,20 @@ export class HelpClaims {
     });
   }
 
+  /** Takes a deferred claim back to pending for one more dispatch under the same key; false when it isn't deferred any more. */
+  reclaim(key: string, claimedAt: string): boolean {
+    return withFileLock(this.file, () => {
+      const rows = this.read();
+      const row = rows.find((item) => item.key === key);
+      if (row?.result !== "deferred") return false;
+      row.result = "pending";
+      row.claimedAt = claimedAt;
+      delete row.reason;
+      writeJsonAtomic(this.file, rows, 0o600);
+      return true;
+    });
+  }
+
   /** Records a dispatch's receipt (or its known refusal) on the claim. */
   settle(key: string, patch: Pick<HelpClaim, "result"> & Partial<Pick<HelpClaim, "attemptId" | "reason">>): HelpClaim | null {
     return withFileLock(this.file, () => {
@@ -255,7 +275,7 @@ function attemptOf(project: LoopProject | null, claim: HelpClaim): HelpAttempt {
   const attempt = claimedAttempt(project, claim);
   const state: HelpAttemptState = attempt
     ? attempt.outcome === "done" ? "done" : attempt.outcome ? "failed" : attempt.endedAt ? "failed" : attempt.workerId ? "running" : "started"
-    : claim.result === "refused" ? "refused" : "unknown";
+    : claim.result === "refused" ? "refused" : claim.result === "deferred" ? "deferred" : "unknown";
   return { key: claim.key, stage: claim.stage, taskId: claim.taskId, attemptId: attempt?.id ?? claim.attemptId, state, summary: attempt?.summary ?? claim.reason ?? null };
 }
 
