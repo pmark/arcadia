@@ -279,6 +279,21 @@ interface GithubTool {
   value: (value: unknown) => boolean;
   /** Other keys the tool may also be given, each with its own check. */
   more?: Record<string, (value: unknown) => boolean>;
+  /** Without the repository key, the query may name the repository itself, once, as repo:owner/name. */
+  queryRepo?: boolean;
+}
+
+/** A search term that only narrows within a repository: plain words, or is:, state:, in:, label:, author: with a plain value. */
+const NARROWING = /^(?:[^:\s]+|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w.\/-]{1,100})$/;
+
+/** The one repo:owner/name a query names, when every other term only narrows; else null. */
+function queryRepoName(query: unknown): string | null {
+  if (typeof query !== "string" || query.length === 0 || query.length > 300) return null;
+  const terms = query.split(/\s+/).filter(Boolean);
+  const repos = terms.filter((term) => /^repo:/i.test(term));
+  if (repos.length !== 1) return null;
+  if (!terms.every((term) => /^repo:/i.test(term) || NARROWING.test(term))) return null;
+  return repos[0].slice(5);
 }
 
 const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -301,16 +316,27 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.
-  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":"), more: { topn: whole } }
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":"), more: { topn: whole }, queryRepo: true }
 };
 
 function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
   const keys = Object.keys(input).sort();
-  const repo = input[spec.repoKey];
   const more = spec.more ?? {};
   const optional = Object.keys(more);
+  // "repo:pmark/arcadia walk-away": the query names the repository, with no repository key beside it.
+  const named = spec.queryRepo && !keys.includes(spec.repoKey) ? queryRepoName(input[spec.key]) : null;
+  if (named !== null) {
+    if (!keys.every((key) => key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
+    return githubRepoRow(named, context);
+  }
+  const repo = input[spec.repoKey];
   if (!keys.includes(spec.repoKey) || !keys.includes(spec.key) || typeof repo !== "string" || !spec.value(input[spec.key])) return unknown();
   if (!keys.every((key) => key === spec.repoKey || key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
+  return githubRepoRow(repo, context);
+}
+
+/** A GitHub read of `repo`: routine for the project's own repository, a check otherwise. */
+function githubRepoRow(repo: string, context: PlainContext): PlainAsk {
   const row = githubReadRow(context);
   if (!context.repo) return { ...row, tier: "check", safe: DONT_ALLOW, risk: "Medium: it only reads, but Arcadia can't confirm it stays within the project's own repository", why: "Arcadia doesn't know this project's GitHub repository, so it can't confirm the tool reads only that." };
   if (ghRepoName(repo) !== context.repo.toLowerCase()) {
