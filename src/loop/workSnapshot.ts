@@ -5,7 +5,7 @@ import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHol
 import { isMomentumCard } from "./momentum.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
-import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
+import type { CardAnswer, DecisionCard, LoopPlan, LoopProject, LoopTask } from "./types.js";
 import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
 import { cardTaskReady, cardWaitScope, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
 import { readWorkBoard, readWorkProject } from "./workInputs.js";
@@ -248,6 +248,31 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   ];
   const unfinished = tasks.some((t) => !t.withdrawn && !isSettled(t) && t.status !== "skipped") || items.some((entry) => entry.move === "wait");
   const startsPaused = Boolean(startRefusal || project?.settings.paused);
+  // Facts for the shared status line (workStatus.ts). Bookkeeping plans (board, PR flow, conversation) are never a milestone.
+  const title = (id: string) => tasksById.get(id)?.title ?? id;
+  const open = (task: LoopTask) => !task.withdrawn && task.status !== "skipped" && !isSettled(task);
+  const inMotion = (project?.plans ?? []).filter((plan) => plan.status === "approved" && !plan.parked &&
+    !HAND_LAUNCHED.has(plan.source?.kind ?? "") && tasks.some((task) => task.planId === plan.id && open(task)))
+    .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "") || (a.id < b.id ? -1 : 1));
+  const lead = (eligible && inMotion.find((plan) => plan.id === tasksById.get(eligible)?.planId)) ||
+    inMotion.find((plan) => tasks.some((task) => task.planId === plan.id && task.status === "running")) || inMotion[0];
+  const milestone = (plan: LoopPlan) => {
+    const counted = tasks.filter((task) => task.planId === plan.id && !task.withdrawn && task.status !== "skipped");
+    return { planId: plan.id, title: plan.title, done: counted.filter(isSettled).length, total: counted.length, taskIds: counted.map((task) => task.id) };
+  };
+  const status = {
+    title: project?.title ?? slug,
+    paused: project?.settings.paused === true,
+    killed: killed.state === "fresh" && killed.value === true,
+    capacity: project && !project.settings.paused && cap?.ok === false ? cap.reason : null,
+    startsOff: startRefusal ?? null,
+    /** In motion, the lead first: the eligible task's plan, else a running one, else by plan priority. */
+    milestones: lead ? [lead, ...inMotion.filter((plan) => plan !== lead)].map(milestone) : [],
+    finished: inMotion.length === 0 && (project?.plans ?? []).some((plan) => plan.status === "done" && !HAND_LAUNCHED.has(plan.source?.kind ?? "")),
+    nextTask: eligible ? { id: eligible, title: title(eligible) } : null,
+    moving: activity.map((entry) => ({ taskId: entry.taskId, title: title(entry.taskId) })),
+    failed: tasks.filter((task) => task.status === "failed" && !task.withdrawn).map((task) => ({ taskId: task.id, title: task.title }))
+  };
   const state: ProjectState = uncertain ? "uncertain" : needsOperator ? "operator-due" : startsPaused && unfinished ? "starts-paused" :
     activity.length ? "running" : eligible && !launchRefusal ? "eligible-idle" : waits.length ? "external-wait" : unfinished ? "waiting" : "complete";
   const served: ServedOutcome[] = [];
@@ -285,7 +310,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     }
   }
   return {
-    slug, evidence: [p, c, b, gate, killed].map(evidence), items, activity, needsOperator, uncertain, state,
+    slug, evidence: [p, c, b, gate, killed].map(evidence), items, activity, needsOperator, uncertain, state, status,
     served, historyReadable,
     eligibleTaskId: uncertain || startsPaused || launchRefusal ? null : eligible,
     startRefusal: startRefusal ?? launchRefusal,

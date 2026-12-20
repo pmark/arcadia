@@ -1,0 +1,89 @@
+/**
+ * The words of the shared next step that Project and Focus both draw
+ * (components/SharedNext.tsx, docs/design/zen-work-snapshot.md "Project and
+ * Focus"). Pure: the same host read and clock always give the same words.
+ */
+import type { ProjectWorkStatus, RankedWork, WorkCause, WorkPriority } from "../contract/operator.ts";
+
+/** "45 minutes", "7 hours", "3 days". */
+export function span(ms: number): string {
+  const min = Math.max(1, Math.round(Math.abs(ms) / 60_000));
+  if (min < 60) return `${min} ${min === 1 ? "minute" : "minutes"}`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} ${h === 1 ? "hour" : "hours"}`;
+  const d = Math.round(h / 24);
+  return `${d} ${d === 1 ? "day" : "days"}`;
+}
+
+/** How long it has waited for the operator, from the host's wait clock. */
+export function waitWords(work: RankedWork, now: number): string {
+  if (!work.actionableAt) return "Unknown";
+  return `Ready for ${span(now - Date.parse(work.actionableAt))}`;
+}
+
+export function effortWords(work: RankedWork): string {
+  return work.effortMinutes === null ? "Unknown" : `About ${span(work.effortMinutes * 60_000)}`;
+}
+
+/** What delay costs, when the record says when. */
+export function consequenceWords(work: RankedWork, now: number): string {
+  if (!work.consequenceAt) return "No deadline recorded";
+  const at = Date.parse(work.consequenceAt);
+  return at <= now ? `Consequence passed ${span(now - at)} ago` : `Consequence in ${span(at - now)}`;
+}
+
+/** What the primary control does. */
+export function controlWords(work: RankedWork): string {
+  if (work.target.kind === "card") return "Opens the request. Nothing is answered until you choose.";
+  if (work.target.kind === "step") return "Opens the step. Nothing is marked until you do it.";
+  return "Opens the step. Nothing starts until you press its button.";
+}
+
+const RULE = "Arcadia puts first the work that unblocks the most, then the earliest consequence, then what has been ready longest, then the shortest, then work you can do now. Projects take turns on a tie.";
+
+/** "Why first?": the rule, this item's facts, and the first rule that put it before the next one. */
+export function whyFirst(first: RankedWork, second: RankedWork | undefined): string[] {
+  const lines = [RULE, first.explanation];
+  if (!second) return [...lines, "Nothing else is ready to compare it with."];
+  const t = (at: string | null) => at === null ? Infinity : Date.parse(at);
+  const name = `“${second.title}”`;
+  const reason = (first.impact ?? 0) !== (second.impact ?? 0) ? `it unblocks more work than ${name}` :
+    t(first.consequenceAt) !== t(second.consequenceAt) ? `its consequence is due sooner than ${name}'s` :
+    t(first.actionableAt) !== t(second.actionableAt) ? `it has been ready longer than ${name}` :
+    (first.effortMinutes ?? Infinity) !== (second.effortMinutes ?? Infinity) ? `it is shorter than ${name}` :
+    `it ties with ${name} on those, and comes first on readiness or the projects' turns`;
+  return [...lines, `It comes before ${name} because ${reason}.`];
+}
+
+/** Which cause leads when Focus speaks for the whole portfolio and nothing is ranked. */
+const LEAD: WorkCause[] = ["stale", "failed", "action", "paused", "off", "capacity", "starts-off", "eligible-idle", "moving", "external", "waiting", "no-plan", "complete"];
+
+export interface SharedView {
+  revision: string;
+  top: RankedWork | null;
+  /** Up to three more ranked steps after the top one, in order. */
+  batch: RankedWork[];
+  /** A higher-impact step in another project (Project scope only). */
+  elsewhere: RankedWork | null;
+  status: ProjectWorkStatus | null;
+  moving: { project: string; taskId: string; title: string }[];
+  /** Project scope: what runs in other projects. */
+  movingElsewhere: { project: string; taskId: string; title: string }[];
+  rotationAvailable: boolean;
+}
+
+/** One project's slice of the shared order, or the whole portfolio's (`scope` null). */
+export function sharedView(priority: WorkPriority, scope: string | null): SharedView {
+  const statuses = priority.statuses ?? [];
+  const ranked = scope ? priority.ranked.filter((item) => item.project === scope) : priority.ranked;
+  const top = ranked[0] ?? null;
+  const status = scope ? statuses.find((s) => s.project === scope) ?? null :
+    (top && statuses.find((s) => s.project === top.project)) ||
+    [...statuses].sort((a, b) => LEAD.indexOf(a.cause) - LEAD.indexOf(b.cause))[0] || null;
+  const elsewhere = scope ? priority.ranked.find((item) => item.project !== scope && (item.impact ?? 0) > (top?.impact ?? 0)) ?? null : null;
+  const movingIn = (here: boolean) => statuses.filter((s) => !scope || (s.project === scope) === here).flatMap((s) => s.moving.map((m) => ({ project: s.title, ...m })));
+  return {
+    revision: priority.revision, top, batch: ranked.slice(1, 4), elsewhere, status, moving: movingIn(true),
+    movingElsewhere: scope ? movingIn(false) : [], rotationAvailable: priority.rotationAvailable
+  };
+}

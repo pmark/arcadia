@@ -7,7 +7,8 @@ import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
-import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
+import { heldRequestsLine, priorityRequests, projectPriority, useWorkPriority } from "./WorkPriority.tsx";
+import { SharedNext } from "./SharedNext.tsx";
 
 /** What an ask says while it goes, with the coordinator's shown name. */
 const askedWords = (state: "sending" | "sent" | "failed"): string => {
@@ -30,6 +31,8 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   const priority = useWorkPriority();
   const currentPriority = priority.state === "ready" ? priority.data : null;
   const ranked = currentPriority ? projectPriority(currentPriority, project.slug) : null;
+  // With the host's shared status, its milestone and primary control lead; the compass adds its read and menu.
+  const shared = !!currentPriority?.statuses;
   const heldLine = heldRequestsLine(priorityRequests(cards, currentPriority).held.length);
   const { run, busy, error } = useWrite();
   const talk = useTalk();
@@ -95,7 +98,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
 
   return (
     <section className="compass panel stack" aria-labelledby={`compass-read-${slug}`} data-state={compass.state} data-you={compass.operatorHolds ? "" : undefined}>
-      {heading && (
+      {heading && !shared && (
         <div className="compass-heading stack">
           <p className="t-label compass-kicker">Heading toward</p>
           <p className="compass-plan">{heading.title}</p>
@@ -164,14 +167,10 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
         </div>
       )}
       {ranked && priority.data && (
-        <div className="stack" data-work-revision={priority.data.revision}>
+        <div className="stack">
           {heldLine && <p className="t-small">{heldLine}</p>}
-          {ranked.here && <>
-            <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
-            <p className="t-small">{ranked.here.explanation}</p>
-          </>}
-          {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{ranked.elsewhere.title}</a></p>}
-          {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+          {/* The same next step Focus shows, scoped to this project (components/SharedNext.tsx). Pause lives in the header. */}
+          <SharedNext project={slug} pause={false} />
         </div>
       )}
       {compass.moves.length > 0 && (

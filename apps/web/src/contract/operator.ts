@@ -1317,14 +1317,15 @@ export interface CardAnswerInput {
   expectedRevision?: string;
 }
 
-export type { RankedWork, WorkPriority } from "../../../../src/loop/workPriority.ts";
+export type { RankedWork } from "../../../../src/loop/workPriority.ts";
+export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 
 /**
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
-  workPriority?(): Promise<import("../../../../src/loop/workPriority.ts").WorkPriority | null>;
+  workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;

@@ -129,6 +129,20 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 **Finding the next step.** Zen and Focus show the same suggestion from the host. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
 
+Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
+
+When nothing needs you, the panel says why, and its one button is a move you may make or a check:
+
+- **Ready work isn't starting**: the loop starts it on its next pass. **See the ready step** opens it.
+- **You paused the project**: **Resume**.
+- **No plan is in motion**: **See plans**.
+- **Waiting for a pull request to merge**: **Open the pull request**. Arcadia merges nothing.
+- **At capacity** (the daily cap, or every worker slot in use): **Check again**. It starts when capacity frees.
+- **A worker failed**: the failed step is the top action. Open it to start it again or set it aside. Nothing restarts by itself.
+- **Arcadia couldn't verify the host's records**, or the last refresh failed: **Check again** only reads again. Nothing starts or restarts on old evidence.
+
+What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts`): an import is running, and a release test is waiting on a phone check due in seven hours. The phone check comes before a store wording choice due in three days, on Focus and the Project page at 360 and 1280 pixels. **I can't do this now** › **Tomorrow** puts the phone check off, and both screens move to the wording choice. Marking that done updates the other screen within one refresh, without a reload. Neither screen moves on until the host has saved the completion.
+
 **Keeping projects on the latest Arcadia Way.** With the PR flow on, the app does this by itself: one pull request per project that has fallen behind, which you merge. Settings › Arcadia Way lists every project and any that isn't getting updates.
 
 **Updating the app.** Run `loop serve` with `ARCADIA_APP_SELF_RESTART=1` and the header shows **Update: 3 changes** (an arrow and how many merged changes it would bring) whenever newer merged code changes the app (on a phone: the More menu, marked by a dot). One press pulls, builds and restarts once no review, sweep or coordinator reply is running; open pages then reload onto the new version. Running workers carry on. Details: [apps/web/README.md](apps/web/README.md).

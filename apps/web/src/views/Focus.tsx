@@ -26,7 +26,8 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
-import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { SharedNext } from "../components/SharedNext.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
@@ -141,13 +142,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {heldLine && <p className="panel t-small">{heldLine}</p>}
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
-      {!chosen && priority.state === "reading" ? <Reading what="the next step" /> : !chosen && recommended ? (
-        <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
-          <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
-          <p className="t-small">{recommended.explanation}</p>
-          {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
-        </section>
-      ) : !chosen && heldLine ? null : empty ? (
+      {/* The same next step the Project page shows (components/SharedNext.tsx), or the precise reason nothing is next. */}
+      {!chosen && <SharedNext />}
+      {!chosen && (priority.state === "reading" || recommended) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
