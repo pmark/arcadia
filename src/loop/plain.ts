@@ -70,12 +70,12 @@ const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
   list_console_messages: new Set(["pageSize", "pageIdx", "types", "includePreservedMessages"]),
   get_console_message: new Set(["msgid"]),
   list_network_requests: new Set(["pageSize", "pageIdx", "resourceTypes", "includePreservedRequests"]),
-  get_network_request: new Set(["reqid"]),
+  // get_network_request is left out: it returns headers and bodies (cookies, tokens) of any page the browser loaded.
   wait_for: new Set(["text", "timeout"]),
   resize_page: new Set(["width", "height"])
 };
-/** A screenshot or snapshot may be saved only as a new picture or text file. */
-const BROWSER_SAVE = /\.(png|jpe?g|webp|txt|md|json)$/i;
+/** A screenshot or snapshot may be saved only as a new picture or plain text file (never .md or .json an agent may load). */
+const BROWSER_SAVE = /\.(png|jpe?g|webp|txt)$/i;
 /** The inputs a page-opening tool may carry and still be read: nothing that runs a script or reaches past the page. */
 const OPEN_PAGE_KEYS: Record<string, Set<string>> = {
   [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"]),
@@ -95,12 +95,14 @@ function openPageUrl(tool: string, input: Record<string, unknown>): string | nul
   return input.url;
 }
 
-/** A file:// address of a page in the worker's own copy, or null. */
+/** A file:// address of a page (.html) in the worker's own copy, never in .git or node_modules, or null. */
 function ownPageFile(raw: string, workspace: string | null | undefined): string | null {
   try {
     const url = new URL(raw);
     if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
     const file = fileURLToPath(url);
+    const parts = file.split(/[\\/]+/).map((part) => part.toLowerCase());
+    if (!/\.html?$/i.test(file) || parts.includes(".git") || parts.includes("node_modules")) return null;
     return inside(file, workspace) && !secretFile(file) ? file : null;
   } catch {
     return null;
@@ -117,7 +119,7 @@ export function browserLook(tool: string, input: Record<string, unknown>, worksp
       // Absolute only: the browser server resolves a relative path from its own folder, not the worker's copy. A new file,
       // a picture or text, never in .git: saving can't overwrite the builder's work.
       if (typeof value !== "string" || !path.isAbsolute(value) || !inside(value, workspace) || secretFile(value) || !BROWSER_SAVE.test(value)) return false;
-      if (value.split(/[\\/]+/).includes(".git") || fs.existsSync(value)) return false;
+      if (value.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git") || fs.existsSync(value)) return false;
       continue;
     }
     if (Array.isArray(value)) {

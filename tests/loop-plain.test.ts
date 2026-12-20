@@ -688,13 +688,16 @@ describe("plain-language asks", () => {
         ["mcp__chrome_devtools__new_page", { url: "https://example.com" }],
         ["mcp__chrome_devtools__new_page", { url: `file://${page}`, initScript: "fetch('https://x')" }],
         ["mcp__chrome_devtools__navigate_page", { type: "reload" }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/notes.txt` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/node_modules/x/index.html` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/.Git/x.html` }],
         ["mcp__chrome_devtools__navigate_page", { url: `file://${page}`, initScript: "1" }]
       ] as [string, Record<string, unknown>][]) expect(plainForPermit(tool, input, wt).tier, JSON.stringify(input)).not.toBe("routine");
       expect(plainForPermit("mcp__chrome_devtools__new_page", { url: `file://${page}` }, { project: "Lab" }).tier).not.toBe("routine");
       // Looking at an open tab asks once; clicking, typing and scripts are never explained as looking.
       expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { fullPage: true }, wt)).toMatchObject({ tier: "check", safe: { optionId: "allow" } });
       expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath: path.join(tree, "shot.png") }, wt).tier).toBe("check");
-      for (const filePath of ["/tmp/elsewhere.png", "shot.png", page, path.join(tree, "src.ts")]) {
+      for (const filePath of ["/tmp/elsewhere.png", "shot.png", page, path.join(tree, "src.ts"), path.join(tree, "src/CLAUDE.md"), path.join(tree, ".GIT/x.png")]) {
         expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath }, wt).tier, filePath).toBe("never-routine");
       }
       expect(plainForPermit("mcp__chrome_devtools__get_network_request", { reqid: 1, responseFilePath: "/Users/me/.zshrc" }, wt).tier).toBe("never-routine");

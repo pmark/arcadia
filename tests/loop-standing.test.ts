@@ -78,7 +78,9 @@ describe("Always allow requests like this", () => {
       expect(standingMatch([shot], "mcp__chrome_devtools__take_screenshot", { filePath }, context), filePath).toBeNull();
     }
     expect(standingMatch([shot], "mcp__chrome_devtools__take_screenshot", { fullPage: true, savePath: "/x" }, context)).toBeNull();
-    expect(standingMatch([rule("mcp__chrome_devtools__get_network_request", { reqid: 1 })], "mcp__chrome_devtools__get_network_request", { reqid: 1, responseFilePath: "/Users/me/.zshrc" }, context)).toBeNull();
+    // A request's headers and bodies may hold another Project's tokens: never a standing rule.
+    expect(offer("mcp__chrome_devtools__get_network_request", { reqid: 1 })).toBeNull();
+    expect(standingMatch([rule("mcp__chrome_devtools__list_network_requests", {})], "mcp__chrome_devtools__list_network_requests", { pageSize: 5, responseFilePath: "/Users/me/.zshrc" }, context)).toBeNull();
     // A page on this computer's ports may be any service, in any Project: it asks each time.
     expect(offer("mcp__chrome_devtools__new_page", { url: "http://127.0.0.1:5173/" })).toBeNull();
     for (const tool of ["mcp__chrome_devtools__click", "mcp__chrome_devtools__evaluate_script", "mcp__chrome_devtools__fill", "mcp__chrome_devtools__close_page"]) {
