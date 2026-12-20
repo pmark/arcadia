@@ -28,6 +28,7 @@ import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
@@ -420,6 +421,19 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     process.exitCode = RESTART_EXIT_CODE;
     setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
   };
+  if (opts.api.observeRequestWaits) {
+    const observe = () => {
+      try {
+        opts.api.observeRequestWaits?.();
+      } catch (error) {
+        log(`Observing request waits failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    const timer = setInterval(observe, WAIT_SAMPLE_MS);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+    observe();
+  }
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.

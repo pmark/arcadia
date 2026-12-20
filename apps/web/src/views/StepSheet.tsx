@@ -22,6 +22,7 @@ import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { ParkPanel } from "../components/BackBurner.tsx";
+import { waitFacts } from "../design/waitFacts.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -142,6 +143,13 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
           {step.title}
         </h2>
         {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
+        {step.planTask && !step.doneAt && (
+          <dl className="plain-facts t-small">
+            {waitFacts(step.wait).map(({ term, value }) => (
+              <div className="plain-fact" key={term}><dt>{term}</dt><dd>{value}</dd></div>
+            ))}
+          </dl>
+        )}
         <p className="t-small" style={{ margin: 0 }}>
           {step.minutes ? `About ${step.minutes} min · ` : ""}
           {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}

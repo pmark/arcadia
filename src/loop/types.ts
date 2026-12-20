@@ -264,6 +264,12 @@ export interface LoopTask {
    * marks it done. Later steps in its plan wait for it. Absent means an agent's.
    */
   owner?: TaskOwner;
+  /** This operator step was created with host wait observation available. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
+  /** Host revision of this task's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** An operator step's instructions, in order. */
   instructions?: StepInstruction[];
   persona: PersonaId;
@@ -633,6 +639,10 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** Requests raised with host wait observation available. Older cards have no such proof. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;

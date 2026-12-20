@@ -70,8 +70,9 @@ export function tileStatusWord(project: Pick<ProjectSummary, "health" | "paused"
 }
 
 /** The tile's whole spoken name: title, status line, tasks, summary. */
-export function tileLabel(project: Pick<ProjectSummary, "title" | "health" | "paused" | "openCards" | "counts" | "summary">): string {
+export function tileLabel(project: Pick<ProjectSummary, "title" | "health" | "paused" | "openCards" | "counts" | "summary" | "unavailable">): string {
   const status = tileStatusWord(project).replace(" · ", ", ");
+  if (project.unavailable) return `${project.title}: ${status}. ${project.unavailable}`;
   const tasks = barSentence(barParts(project.counts));
   return `${project.title}: ${status}. Tasks: ${tasks}.${project.summary ? ` ${project.summary}` : ""}`;
 }

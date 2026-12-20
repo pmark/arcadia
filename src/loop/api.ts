@@ -3,7 +3,9 @@
  * touches the store directly. Every method returns plain JSON-safe data.
  */
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
-import { readWorkSnapshot } from "./workSnapshot.js";
+import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
+import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
+import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
@@ -70,7 +72,7 @@ import {
   type PrReader
 } from "./board.js";
 import { foldDeploySteps } from "./deployStep.js";
-import { syncOperatorSteps } from "./operatorSteps.js";
+import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
@@ -127,6 +129,7 @@ export interface ProjectSummary {
   next: { planId: string; taskId: string; title: string; persona: string } | null;
   /** Why the loop would not start work here right now, or null if it would. */
   blockedBy: string | null;
+  unavailable?: string;
 }
 
 export interface LoopStatus {
@@ -185,11 +188,13 @@ function recoverCheckpointVision(stateDir: string, env: NodeJS.ProcessEnv): Visi
 
 export class LoopApi {
   readonly store: LoopStore;
+  private readonly waits: WaitClock;
   /** How Arcadia Local runs programs; tests swap in fakes so the real proxy is never touched. */
   localDeps: LocalDeps = realLocalDeps;
 
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date(), recoverVision = () => recoverCheckpointVision(stateDir, env)) {
     this.store = new LoopStore(stateDir);
+    this.waits = new WaitClock(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
     this.visionLedger = new VisionLedger(this.store.stateDir, () => this.visions.portfolio(), (slug) => this.store.readProject(slug) !== null, clock);
@@ -258,8 +263,31 @@ export class LoopApi {
 
   // ---- reading ----
 
-  workSnapshot(): ReturnType<typeof readWorkSnapshot> {
-    return readWorkSnapshot(this.store, this.env, this.clock());
+  workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
+    const now = this.clock();
+    return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
+  }
+
+  observeRequestWaits(): void {
+    const now = this.clock();
+    try {
+      withWaitTiming(readWorkSnapshot(this.store, this.env, now), this.waits, now, true);
+    } catch (error) {
+      this.waits.invalidate();
+      throw error;
+    }
+  }
+
+  cardsWithWaitTiming(query: CardQuery = {}): (DecisionCard & { wait?: WaitTiming })[] {
+    const cards = this.listCards(query);
+    if (cards.length === 0) return cards;
+    const timings = new Map(this.workSnapshot(cards.map((card) => card.project)).projects.flatMap((project) => project.items.flatMap((item) =>
+      item.wait ? [[item.wait.id, item.wait] as const] : []
+    )));
+    return cards.map((card) => {
+      const wait = timings.get(requestWaitId(card, cardItemId(card)));
+      return wait ? { ...card, wait } : card;
+    });
   }
 
   status(): LoopStatus {
@@ -272,8 +300,42 @@ export class LoopApi {
     return this.status().projects;
   }
 
+  /** The app can show verified projects even while one source cannot be read. */
+  readableProjects(): ProjectSummary[] {
+    const cards = this.store.readCards().cards;
+    const { board, damagedProjects } = readWorkBoard(this.store.stateDir);
+    return this.store.listProjectSlugs().map((slug) => {
+      let title = board?.projects.find((project) => project.slug === slug)?.title ?? slug;
+      try {
+        const project = readWorkProject(this.store, slug);
+        if (project) {
+          title = project.title;
+          if (!damagedProjects.has(slug)) return this.summarize(project, cards);
+        }
+      } catch {
+        // Registration and saved cards are independent of the damaged project file.
+      }
+      return {
+        slug, title, counts: { ...EMPTY_COUNTS }, approvedPlans: 0, openProposals: 0,
+        openCards: cards.filter((card) => card.project === slug && isOpen(card)).length,
+        next: null, blockedBy: PROJECT_UNAVAILABLE, unavailable: PROJECT_UNAVAILABLE
+      };
+    });
+  }
+
   getProject(slug: string): LoopProject {
     return this.store.requireProject(slug);
+  }
+
+  readableProject(slug: string): LoopProject {
+    let project: LoopProject | null;
+    try {
+      project = readWorkProject(this.store, slug);
+    } catch {
+      throw new Error(PROJECT_UNAVAILABLE);
+    }
+    if (!project) throw new Error(`No registered loop project "${slug}".`);
+    return project;
   }
 
   personas(): Persona[] {
@@ -1046,15 +1108,53 @@ export class LoopApi {
 
   // ---- the Focus Board ----
 
+  private focusProjects() {
+    const projects = new Map<string, LoopProject>();
+    const damaged = new Set<string>();
+    for (const slug of this.store.listProjectSlugs()) {
+      try {
+        const project = readWorkProject(this.store, slug);
+        if (project) projects.set(slug, project);
+        else damaged.add(slug);
+      } catch {
+        damaged.add(slug);
+      }
+    }
+    return { projects, damaged };
+  }
+
   board(): BoardView {
-    this.wakeBoard();
-    this.syncOperatorSteps();
-    return boardView(readBoard(this.store.stateDir), (slug) => this.store.readProject(slug), this.store.isKilled());
+    const { projects, damaged } = this.focusProjects();
+    let read = readWorkBoard(this.store.stateDir);
+    if (!read.unknown) {
+      const now = this.clock();
+      updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
+        const parked = board.steps.filter((step) => step.parked).length;
+        this.wakeVerifiedBoard(board, reserved);
+        const woke = board.steps.filter((step) => step.parked).length !== parked;
+        const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
+        return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
+      });
+      read = readWorkBoard(this.store.stateDir);
+    }
+    const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
+    if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
+    for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
+    const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
+    if (steps.length === 0) return view;
+    const snapshot = this.workSnapshot(steps.map((step) => step.project));
+    const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
+    for (const step of steps) {
+      const item = items.get(`task:${step.project}:${step.planTask}`);
+      const timing = item?.freshness === "fresh" && item.steps.some(({ code }) => code === step.code) ? item.wait : null;
+      step.wait = { elapsedMs: timing?.elapsedMs ?? null, eligibleMs: timing?.eligibleMs ?? null };
+    }
+    return view;
   }
 
   /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */
-  syncOperatorSteps(): { added: string[]; closed: string[] } {
-    return syncOperatorSteps(this.store.stateDir, this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug)), this.clock());
+  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
+    return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }
 
   /**
@@ -1119,9 +1219,9 @@ export class LoopApi {
   }
 
   /** Whether a board step counts as done for the back burner: marked done, or its task finished with nothing left to merge. */
-  private boardStepDone(step: BoardStep): boolean {
+  private boardStepDone(step: BoardStep, taskOf = (step: BoardStep) => this.boardTaskOf(step)): boolean {
     if (step.doneAt) return true;
-    const task = this.boardTaskOf(step);
+    const task = taskOf(step);
     return task?.status === "done" && (task.pendingMerges ?? []).length === 0;
   }
 
@@ -1130,13 +1230,16 @@ export class LoopApi {
    * every read of the board and every refresh, so a date or a finished step
    * needs nobody to remember it. Writes only when something came back.
    */
-  wakeBoard(board: BoardFile | null = readBoard(this.store.stateDir), write = true): string[] {
+  wakeBoard(
+    board: BoardFile | null = readBoard(this.store.stateDir), write = true,
+    canWake?: (step: BoardStep) => boolean, taskOf = (step: BoardStep) => this.boardTaskOf(step)
+  ): string[] {
     if (!board || !board.steps.some((step) => step.parked)) return [];
     const parkedBefore = board.steps.filter((step) => step.parked).length;
-    const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step), (step) => {
-      const status = this.boardTaskOf(step)?.status;
+    const woke = wakeParked(board.steps, this.clock(), (step) => this.boardStepDone(step, taskOf), (step) => {
+      const status = taskOf(step)?.status;
       return status === "running" || status === "needs-you";
-    });
+    }, canWake);
     // A parked step that got done also leaves the shelf, without a "came back".
     const changed = board.steps.filter((step) => step.parked).length !== parkedBefore;
     if (changed && write) {
@@ -1144,6 +1247,19 @@ export class LoopApi {
       writeBoard(this.store.stateDir, board);
     }
     return woke;
+  }
+
+  private wakeVerifiedBoard(
+    board: BoardFile, reserved: { codes: ReadonlySet<string>; unknownCode: boolean },
+    taskOf?: (step: BoardStep) => LoopTask | undefined
+  ): string[] {
+    return this.wakeBoard(board, false, (step) => {
+      const wake = step.parked?.wake;
+      if (wake?.kind !== "after") return true;
+      const code = wake.step.toUpperCase();
+      return !reserved.codes.has(code) &&
+        (!reserved.unknownCode || board.steps.some((target) => target.code.toUpperCase() === code));
+    }, taskOf);
   }
 
   /** Replaces the board's text from a board object (see board.ts parseBoard), keeping launches and progress. */
@@ -1186,12 +1302,19 @@ export class LoopApi {
 
   /** Sets up every unregistered board project whose checkout is the only one found. The rest are left for the operator's "Set up". */
   autoSetUpBoard(): SetUpResult[] {
-    const board = readBoard(this.store.stateDir);
+    const { board, unknown, damagedProjects } = readWorkBoard(this.store.stateDir);
     const out: SetUpResult[] = [];
+    if (unknown) return out;
+    // Folder ownership needs registrations, independent of plan and task summaries.
+    const registrations = {
+      listProjects: () => this.store.listProjectSlugs().map((slug) => ({ slug })),
+      getProject: (slug: string) => this.store.requireProject(slug),
+      registerProject: (input: NewProjectInput) => this.registerProject(input)
+    };
     for (const entry of board?.projects ?? []) {
-      if (this.store.readProject(entry.slug) || !entry.repo) continue;
       try {
-        out.push(setUpBoardProject(entry, this, { env: this.env, cached: true }));
+        if (damagedProjects.has(entry.slug) || this.store.readProject(entry.slug) || !entry.repo) continue;
+        out.push(setUpBoardProject(entry, registrations, { env: this.env, cached: true }));
       } catch {
         // One project that can't be set up never keeps the others from it.
       }
@@ -1213,7 +1336,22 @@ export class LoopApi {
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
   markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string } }): BoardStep {
-    const board = readBoard(this.store.stateDir);
+    const { projects, damaged } = this.focusProjects();
+    const now = this.clock();
+    return updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
+      if (reserved.codes.has(code.trim().toUpperCase()) ||
+        (reserved.unknownCode && !board.steps.some((step) => step.code.toUpperCase() === code.trim().toUpperCase()))) {
+        throw new Error(PROJECT_UNAVAILABLE);
+      }
+      const step = this.applyBoardMark(board, code, patch);
+      // An operator mark can bring the plan's next step onto the board.
+      if (step.planTask) applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug))
+        .map((project) => project.slug === step.project ? this.store.requireProject(project.slug) : project), now, reserved);
+      return { changed: true, result: step };
+    });
+  }
+
+  private applyBoardMark(board: BoardFile, code: string, patch: Parameters<LoopApi["markBoardStep"]>[1]): BoardStep {
     const step = findStep(board, code);
     const at = this.clock().toISOString();
     const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
@@ -1223,7 +1361,7 @@ export class LoopApi {
         const status = this.boardTaskOf(s)?.status;
         return status === "running" || status === "needs-you";
       };
-      const plan = planPark(step, patch.park.wake, patch.park.group === true, board!.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
+      const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
       if ("refusal" in plan) throw new Error(plan.refusal);
       // One write for the whole group: every step passed before any is parked.
       for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", at);
@@ -1268,10 +1406,6 @@ export class LoopApi {
       step.doneBy = null;
       delete step.letGo;
     }
-    board!.updatedAt = at;
-    writeBoard(this.store.stateDir, board!);
-    // A plan operator step done (or let go) can bring the plan's next one onto the board.
-    if (planTask) this.syncOperatorSteps();
     return step;
   }
 
@@ -1292,20 +1426,30 @@ export class LoopApi {
    * requests all merged is marked done. Never starts or changes any work.
    */
   async refreshBoard(reader: PrReader): Promise<BoardRefreshReport> {
-    const taskOf = (step: BoardStep) => (step.taskId ? this.store.readProject(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined);
-    const first = readBoard(this.store.stateDir);
-    if (!first) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
-    const read = await readPrs(first.steps.flatMap((step) => trackedPrs(step, taskOf(step))), reader);
-    // Read the board again after the slow part, so a press made meanwhile (a tick, a launch, an import) isn't lost.
-    const board = readBoard(this.store.stateDir);
-    if (!board) throw new Error("The Focus Board was removed while it was being refreshed.");
-    const report = applyRefresh(board, read, taskOf, this.clock());
-    // Boards written before deploys were folded had one step per task; fold them on the next refresh.
-    foldDeploySteps(board);
-    // A step that merged just now can bring back what was parked after it.
-    this.wakeBoard(board, false);
-    writeBoard(this.store.stateDir, board);
-    return report;
+    const first = readWorkBoard(this.store.stateDir);
+    if (first.unknown) throw new Error(FOCUS_UNAVAILABLE);
+    if (!first.board) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
+    let facts = this.focusProjects();
+    const taskOf = (step: BoardStep) => step.taskId
+      ? facts.projects.get(step.project)?.tasks.find((task) => task.id === step.taskId)
+      : undefined;
+    const steps = first.board.steps.filter((step) => !facts.damaged.has(step.project) && !first.damagedProjects.has(step.project));
+    const urlsOf = (rows: BoardStep[]) => rows.flatMap((step) => trackedPrs(step, taskOf(step)));
+    const read = await readPrs(urlsOf(steps), reader);
+    const now = this.clock();
+    // Recheck the board and its registered projects under the lock after GitHub returns.
+    return updateWorkBoard(this.store.stateDir, now, () => {
+      facts = this.focusProjects();
+      return facts.damaged;
+    }, (board, _excluded, reserved, exists) => {
+      if (!exists) throw new Error("The Focus Board was removed while it was being refreshed.");
+      const urls = new Set(urlsOf(board.steps));
+      const current = new Map([...read].filter(([url]) => urls.has(url)));
+      const report = applyRefresh(board, current, taskOf, now);
+      foldDeploySteps(board);
+      this.wakeVerifiedBoard(board, reserved, taskOf);
+      return { changed: true, result: report };
+    });
   }
 
   /**

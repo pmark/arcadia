@@ -563,6 +563,13 @@ export interface CardIcon {
 }
 
 export interface DecisionCard {
+  wait?: {
+    id: string;
+    startedAt: string | null;
+    elapsedMs: number | null;
+    eligibleMs: number | null;
+    assistanceTimingReady: boolean;
+  };
   id: string;
   project: string;
   taskId: string | null;
@@ -673,6 +680,8 @@ export interface BoardStep {
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
   planTask?: string | null;
+  /** Verified elapsed and eligible time for a cardless Operator plan step. */
+  wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   doneAt?: string | null;
   checked?: number[];
   /** Pull request URLs this step is about. */
@@ -748,6 +757,7 @@ export interface Board {
   refreshedAt: string | null;
   /** Why the last refresh couldn't read GitHub at all, if it couldn't. */
   refreshError: string | null;
+  unavailable?: string;
   /** Whether this host refreshes the board (ARCADIA_BOARD_REFRESH=1), how often, and why not. */
   refresh: { on: boolean; reason: string | null; everyMinutes: number | null };
   projects: BoardProject[];
@@ -1002,6 +1012,7 @@ export interface ProjectSummary {
   summary: string;
   /** A wait must stay readable in full, including on compact tiles. */
   summaryIsWait?: boolean;
+  unavailable?: string;
   health: Status;
   openCards: number;
   counts: Record<TaskStatus, number>;

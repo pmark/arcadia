@@ -10,13 +10,15 @@
  * An agent step becomes a loop task only when the operator presses Launch.
  * Its status is then the task's status, read live; nothing is copied.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
 import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
+import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
+import { trackBoardWaitContinuity } from "./waitContinuity.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId, StepInstruction, TaskAttempt, TaskStatus } from "./types.js";
 
 export const BOARD_SCHEMA = "arcadia-board-v1" as const;
@@ -29,6 +31,10 @@ export const BOARD_STEP_KINDS: readonly BoardStepKind[] = ["agent", "agent-mac",
 export type BoardInstruction = StepInstruction;
 
 export interface BoardStep {
+  /** Host revision of edits to a linked Operator step's displayed request. */
+  waitScopeRevision?: string;
+  /** Host revision of this step's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** Short stable code, e.g. PPN-3. */
   code: string;
   /** The loop project slug this step belongs to. */
@@ -203,6 +209,7 @@ export interface BoardTaskState {
 
 export interface BoardStepView extends BoardStep {
   task: BoardTaskState | null;
+  wait?: Pick<import("./waitClock.js").WaitTiming, "elapsedMs" | "eligibleMs">;
 }
 
 export interface BoardView {
@@ -211,6 +218,7 @@ export interface BoardView {
   updatedAt: string | null;
   refreshedAt: string | null;
   refreshError: string | null;
+  unavailable?: string;
   projects: (BoardProject & { registered: boolean })[];
   steps: BoardStepView[];
   /** The loop's OFF switch: when set, nothing new starts, hand launches included. */
@@ -229,10 +237,15 @@ export function readBoard(stateDir: string): BoardFile | null {
 
 export function writeBoard(stateDir: string, board: BoardFile): void {
   const file = boardFile(stateDir);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(board, null, 2)}\n`, "utf8");
-  renameSync(temp, file);
+  withFileLock(file, () => {
+    const prior = readPriorJsonForReplacement<BoardFile>(file);
+    const hasPriorEvidence = prior?.schema === BOARD_SCHEMA && Array.isArray(prior.projects) &&
+      Array.isArray(prior.steps) && prior.steps.every((step) =>
+        step && typeof step.project === "string" && typeof step.code === "string" &&
+        (step.waitRevision === undefined || typeof step.waitRevision === "string"));
+    trackBoardWaitContinuity(hasPriorEvidence ? prior.steps : [], board.steps);
+    writeJsonAtomic(file, board);
+  });
 }
 
 export { MAX_INSTRUCTIONS };

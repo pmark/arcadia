@@ -799,9 +799,9 @@ function AsOf({ board }: { board: Board }) {
           </button>
         )}
       </span>
-      {error ? (
+      {error || board.unavailable ? (
         <p className="t-small" role="alert" style={{ margin: 0 }}>
-          <StatusGlyph status="failed" size="sm" /> {error.message}
+          <StatusGlyph status="failed" size="sm" /> {error?.message ?? board.unavailable}
         </p>
       ) : board.refreshError ? (
         <p className="t-small" style={{ margin: 0 }}>

@@ -391,7 +391,7 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     // Absent when unsized, so older readers and saved tasks look the same.
     ...(size ? { size } : {}),
     // Absent on an agent's step, likewise.
-    ...(instructions ? { owner: "operator" as const, instructions } : {}),
+    ...(instructions ? { owner: "operator" as const, instructions, observeWait: true as const } : {}),
     createdAt: stamp,
     updatedAt: stamp
   };

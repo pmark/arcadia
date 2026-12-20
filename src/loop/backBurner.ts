@@ -185,12 +185,15 @@ export function wakeReason<S extends ParkableStep>(step: S, steps: S[], now: Dat
  * Brings back every parked step whose time came. Mutates the steps; returns
  * the codes that came back. Run on each board refresh.
  */
-export function wakeParked<S extends ParkableStep>(steps: S[], now: Date, done: (s: S) => boolean, running: (s: S) => boolean): string[] {
+export function wakeParked<S extends ParkableStep>(
+  steps: S[], now: Date, done: (s: S) => boolean, running: (s: S) => boolean,
+  canWake: (step: S) => boolean = () => true
+): string[] {
   const at = now.toISOString();
   // Decide from one picture of the board, so the order of the steps doesn't change who wakes.
   // A parked step that got done meanwhile (its pull request merged) just leaves the shelf: it's in Done now.
   for (const step of steps) if (step.parked && done(step)) delete step.parked;
-  const due = steps.map((step) => [step, wakeReason(step, steps, now, done, running)] as const).filter(([, why]) => why !== null);
+  const due = steps.filter(canWake).map((step) => [step, wakeReason(step, steps, now, done, running)] as const).filter(([, why]) => why !== null);
   for (const [step, why] of due) {
     delete step.parked;
     step.cameBack = { at, why: why! };
