@@ -7,6 +7,8 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
+import { HEALTH_PATH } from "../src/contract/health.ts";
+import { cachedHostHealth } from "./hostHealth.ts";
 import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
@@ -139,6 +141,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
     if (refusal) return send(res, 403, { error: "forbidden", message: refusal });
     const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
     try {
+      if (req.method === "GET" && path === HEALTH_PATH) return send(res, 200, await cachedHostHealth());
       if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
         const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
         return send(res, 200, status.live ? { ...status, ...(opts.pictures ? { pictures: true } : {}), ...(opts.askRouter ? { route: true } : {}) } : status);
