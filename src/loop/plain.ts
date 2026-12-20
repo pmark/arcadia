@@ -55,16 +55,27 @@ export const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or
 /** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
 export const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
 export const BROWSER_LOOK_SENTENCE = "The builder wants to look at a page open in its test browser";
-export const LOOPBACK_PAGE_SENTENCE = "The builder wants to open a page served on this computer.";
+const LOOPBACK_PAGE_SENTENCE = "The builder wants to open a page served on this computer.";
 const BROWSER = "mcp__chrome_devtools__";
 /**
- * Chrome DevTools tools that only look at what the test browser has open (or pick which tab to look at, or its size). They
- * change nothing, but Arcadia can't tell which page is open, so each asks once and offers "Always allow requests like this".
+ * Chrome DevTools tools that only look at what the test browser has open (or pick which tab to look at, or its size), each
+ * with the only inputs it may carry. They change nothing, but Arcadia can't tell which page is open, so each asks once and
+ * offers "Always allow requests like this". An input not listed here makes the request one Arcadia can't explain.
  */
-const BROWSER_LOOK_TOOLS = new Set([
-  "list_pages", "select_page", "take_screenshot", "take_snapshot", "list_console_messages", "get_console_message",
-  "list_network_requests", "get_network_request", "wait_for", "resize_page"
-]);
+const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
+  list_pages: new Set(),
+  select_page: new Set(["pageId", "bringToFront"]),
+  take_screenshot: new Set(["format", "quality", "fullPage", "uid", "filePath"]),
+  take_snapshot: new Set(["verbose", "filePath"]),
+  list_console_messages: new Set(["pageSize", "pageIdx", "types", "includePreservedMessages"]),
+  get_console_message: new Set(["msgid"]),
+  list_network_requests: new Set(["pageSize", "pageIdx", "resourceTypes", "includePreservedRequests"]),
+  get_network_request: new Set(["reqid"]),
+  wait_for: new Set(["text", "timeout"]),
+  resize_page: new Set(["width", "height"])
+};
+/** A screenshot or snapshot may be saved only as a new picture or text file. */
+const BROWSER_SAVE = /\.(png|jpe?g|webp|txt|md|json)$/i;
 /** The inputs a page-opening tool may carry and still be read: nothing that runs a script or reaches past the page. */
 const OPEN_PAGE_KEYS: Record<string, Set<string>> = {
   [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"]),
@@ -98,11 +109,15 @@ function ownPageFile(raw: string, workspace: string | null | undefined): string 
 
 /** A browser tool that only looks, with inputs that only name a tab, a filter, or a file in its own copy to save to. */
 export function browserLook(tool: string, input: Record<string, unknown>, workspace: string | null | undefined): boolean {
-  if (!tool.startsWith(BROWSER) || !BROWSER_LOOK_TOOLS.has(tool.slice(BROWSER.length))) return false;
+  const keys = tool.startsWith(BROWSER) && Object.hasOwn(BROWSER_LOOK_TOOLS, tool.slice(BROWSER.length)) ? BROWSER_LOOK_TOOLS[tool.slice(BROWSER.length)] : null;
+  if (!keys) return false;
   for (const [key, value] of Object.entries(input)) {
-    if (/url|script|function|code|eval|init/i.test(key)) return false;
+    if (!keys.has(key)) return false;
     if (key === "filePath") {
-      if (typeof value !== "string" || !inside(value, workspace) || secretFile(value)) return false;
+      // Absolute only: the browser server resolves a relative path from its own folder, not the worker's copy. A new file,
+      // a picture or text, never in .git: saving can't overwrite the builder's work.
+      if (typeof value !== "string" || !path.isAbsolute(value) || !inside(value, workspace) || secretFile(value) || !BROWSER_SAVE.test(value)) return false;
+      if (value.split(/[\\/]+/).includes(".git") || fs.existsSync(value)) return false;
       continue;
     }
     if (Array.isArray(value)) {
@@ -113,12 +128,6 @@ export function browserLook(tool: string, input: Record<string, unknown>, worksp
     if (typeof value === "string" && value.length > 500) return false;
   }
   return true;
-}
-
-/** The loopback port a page-opening request asks for, when its inputs are readable; else null. */
-export function browserLoopbackPort(tool: string, input: Record<string, unknown>): string | null {
-  const url = openPageUrl(tool, input);
-  return url === null ? null : loopbackPort(url);
 }
 /**
  * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
@@ -279,10 +288,10 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     if (ownPageFile(url, context.workspace)) {
       return {
         sentence: `The builder wants to open a page from its own copy in its test browser${on(context)}.`,
-        happens: "It opens a browser tab showing its own work",
+        happens: "It opens a browser tab and runs its own page there, as it already runs its own code",
         undo: "The tab can be closed",
         cost: "Free",
-        seenBy: "Nobody",
+        seenBy: "Whatever its own page talks to, as with any code it runs",
         tier: "routine",
         safe: ALLOW_ONCE
       };

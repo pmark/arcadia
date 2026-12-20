@@ -678,7 +678,7 @@ describe("plain-language asks", () => {
       const wt = { project: "Lab", workspace: tree };
       // The card from 2026-12-20: Ellis opening the Lab experiment it was building.
       const open = { url: `file://${page}`, background: true, isolatedContext: "Lab Portland directory", timeout: 8000 };
-      expect(plainForPermit("mcp__chrome_devtools__new_page", open, wt)).toMatchObject({ tier: "routine", seenBy: "Nobody" });
+      expect(plainForPermit("mcp__chrome_devtools__new_page", open, wt).tier).toBe("routine");
       expect(plainForPermit("mcp__chrome_devtools__navigate_page", { type: "url", url: `file://${page}#top` }, wt).tier).toBe("routine");
       for (const [tool, input] of [
         ["mcp__chrome_devtools__new_page", { url: "file:///etc/passwd" }],
@@ -694,7 +694,10 @@ describe("plain-language asks", () => {
       // Looking at an open tab asks once; clicking, typing and scripts are never explained as looking.
       expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { fullPage: true }, wt)).toMatchObject({ tier: "check", safe: { optionId: "allow" } });
       expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath: path.join(tree, "shot.png") }, wt).tier).toBe("check");
-      expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath: "/tmp/elsewhere.png" }, wt).tier).toBe("never-routine");
+      for (const filePath of ["/tmp/elsewhere.png", "shot.png", page, path.join(tree, "src.ts")]) {
+        expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath }, wt).tier, filePath).toBe("never-routine");
+      }
+      expect(plainForPermit("mcp__chrome_devtools__get_network_request", { reqid: 1, responseFilePath: "/Users/me/.zshrc" }, wt).tier).toBe("never-routine");
       for (const tool of ["click", "fill", "evaluate_script", "press_key", "upload_file", "close_page"]) expect(plainForPermit(`mcp__chrome_devtools__${tool}`, { uid: "1" }, wt).tier, tool).toBe("never-routine");
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
