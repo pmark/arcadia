@@ -722,7 +722,7 @@ export function isVisionBoardProof(slug: string, planTitle: string | undefined, 
   return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s*·/.test(task.title);
 }
 
-export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport): boolean {
+export function allTaskChecksPassed(task: LoopTask, report?: WorkReport): boolean {
   return task.acceptance.length > 0 && checksFor(task.acceptance, reportedChecks(report))
     .every((check) => check.met === "yes" && check.evidence.trim().length > 0);
 }
@@ -730,7 +730,7 @@ export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport):
 export function verifiedVisionProofAt(task: LoopTask): string | null {
   const attempt = task.attempts.at(-1);
   const verified = !task.withdrawn && isSettled(task) && attempt?.outcome === "done"
-    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allVisionProofChecksPassed(task, attempt.report);
+    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allTaskChecksPassed(task, attempt.report);
   return verified ? attempt.endedAt : null;
 }
 

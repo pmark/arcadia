@@ -6,6 +6,7 @@ import { useTalk } from "../client/talk.tsx";
 import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
+import { priorityHref, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
 const ASKED_WORDS = {
   sending: "Asking Rowan…",
@@ -21,6 +22,8 @@ const ASKED_WORDS = {
  */
 export function Compass({ project, cards, people }: { project: LoopProject; cards: readonly DecisionCard[]; people: readonly Persona[] }) {
   const compass = projectCompass({ project, cards, people });
+  const priority = useWorkPriority();
+  const ranked = priority.data ? projectPriority(priority.data, project.slug) : null;
   const { run, busy, error } = useWrite();
   const talk = useTalk();
   const source = useSource();
@@ -129,9 +132,19 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           )}
         </div>
       )}
+      {ranked && priority.data && (
+        <div className="stack" data-work-revision={priority.data.revision}>
+          {ranked.here && <>
+            <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
+            <p className="t-small">{ranked.here.explanation}</p>
+          </>}
+          {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{ranked.elsewhere.title}</a></p>}
+          {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+        </div>
+      )}
       {compass.moves.length > 0 && (
         <div className="options compass-moves" role="group" aria-label="Next moves">
-          {compass.moves.map((m) =>
+          {compass.moves.filter((move) => !ranked || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
             m.action.kind === "open-link" ? (
               <a key={m.id} className="option option-tap" href={m.action.url} target="_blank" rel="noreferrer" data-quiet="">
                 <span className="option-label">{m.label}</span>
@@ -142,13 +155,13 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                 key={m.id}
                 type="button"
                 className="option option-tap"
-                data-recommended={m.recommended ? "" : undefined}
+                data-recommended={m.recommended && !ranked ? "" : undefined}
                 disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
                 onClick={() => act(m)}
               >
                 <span className="row">
                   <span className="option-label grow">{m.label}</span>
-                  {m.recommended && (
+                  {m.recommended && !ranked && (
                     <span className="t-label recommend">
                       <span aria-hidden="true">★ </span>Best next move
                     </span>

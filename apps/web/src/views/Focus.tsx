@@ -1,7 +1,7 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
+import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
 import { useRead, useSource, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
@@ -25,6 +25,7 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
+import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -42,6 +43,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
+  const priority = useWorkPriority();
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
   useSeen();
@@ -80,12 +82,13 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const live = b.steps.filter((s) => !isStepDone(s));
-  const pick = boardPick(b);
+  const recommended = priority.data?.ranked[0];
+  const pick = priority.data ? null : boardPick(b);
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
   const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
-  const stage = stageFor(chosen, b, allOpen, pick, cardsKnown);
+  const stage = stageFor(chosen, b, priority.data && !chosen ? [] : allOpen, pick, cardsKnown);
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -124,12 +127,21 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
 
-      {empty ? (
+      {!chosen && priority.state === "reading" ? <Reading what="the next step" /> : !chosen && recommended ? (
+        <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
+          <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
+          <p className="t-small">{recommended.explanation}</p>
+          {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+        </section>
+      ) : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
+      )}
+      {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
+        <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
       )}
 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
@@ -150,7 +162,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         </a>
       </div>}
 
-      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} />
+      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} ranked={priority.data?.ranked} />
 
       {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
     </div>
@@ -241,7 +253,7 @@ export function focusOrder(board: Board, cards: DecisionCard[]): BoardFocus[] {
 }
 
 /** "n" puts the next thing on the stage, Escape hands the stage back to the board. Typing in a field, or a sheet open, wins. */
-function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: DecisionCard[]; stage: StageState; chosen: boolean }) {
+function FocusKeys({ board, cards, stage, chosen, ranked }: { board: Board; cards: DecisionCard[]; stage: StageState; chosen: boolean; ranked?: RankedWork[] }) {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -249,6 +261,17 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       if (document.querySelector("dialog[open], [role='dialog']")) return;
       if (e.key === "n") {
+        if (ranked) {
+          if (ranked.length === 0) return;
+          const id = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.step.code : null;
+          const at = chosen ? ranked.findIndex(({ target }) => target.id === id && target.kind === stage.kind) : -1;
+          const next = ranked[(at + 1) % ranked.length];
+          if (next && ranked[at] !== next) {
+            e.preventDefault();
+            window.location.hash = priorityHref(next);
+          }
+          return;
+        }
         const order = focusOrder(board, cards);
         if (order.length === 0) return;
         const onStage = (f: BoardFocus) => (stage.kind === "card" ? f.kind === "card" && f.id === stage.card.id : stage.kind === "step" && f.kind === "step" && f.id === stage.step.code);
@@ -265,7 +288,7 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [board, cards, stage, chosen]);
+  }, [board, cards, stage, chosen, ranked]);
   return null;
 }
 
@@ -512,6 +535,12 @@ function Stage({
   pick: BoardStep | null;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
+  const selectedStep = selectedStepId && stage.kind === "step" ? stage.step : null;
+  const [reviewedStep, setReviewedStep] = useState<{ id: string; revision?: string } | null>(null);
+  if (selectedStepId !== reviewedStep?.id) {
+    setReviewedStep(selectedStepId ? { id: selectedStepId, revision: selectedStep?.selectionRevision } : null);
+  }
   // Only the operator's own move takes the reader to the stage: a refresh that changes the board's pick never pulls focus away.
   const key = chosen ? `${chosen.kind}:${chosen.id}` : "pick";
   const shown = useRef(key);
@@ -541,6 +570,14 @@ function Stage({
   );
 
   if (stage.kind === "calm") return <CalmStage portfolio={portfolio} board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
+
+  if (selectedStep && reviewedStep?.revision !== selectedStep.selectionRevision) {
+    return <section className="panel next-up stack" aria-labelledby="stage-title">
+      <h2 id="stage-title" ref={heading} tabIndex={-1}>This step changed.</h2>
+      <button type="button" className="btn" onClick={() => setReviewedStep({ id: selectedStep.code, revision: selectedStep.selectionRevision })}>Review this step again</button>
+      {foot}
+    </section>;
+  }
 
   if (stage.kind === "empty" || stage.kind === "gone") {
     return (
@@ -1069,7 +1106,7 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
         disabled={busy || why !== null}
         title={why ?? undefined}
         aria-describedby={why ? `why-${step.code}` : undefined}
-        onClick={() => void run((s) => s.launchStep(step.code))}
+        onClick={() => void run((s) => s.launchStep(step.code, step.selectionRevision))}
       >
         {busy ? "Launching…" : step.task && step.task.attempts > 0 ? "Launch again" : "Launch"}
         {why && (

@@ -563,6 +563,8 @@ export interface CardIcon {
 }
 
 export interface DecisionCard {
+  /** The host's material request revision, used when submitting a reviewed choice. */
+  selectionRevision?: string;
   wait?: {
     id: string;
     startedAt: string | null;
@@ -666,6 +668,7 @@ export interface BoardTaskState {
 }
 
 export interface BoardStep {
+  selectionRevision?: string;
   code: string;
   project: string;
   group: string;
@@ -716,6 +719,7 @@ import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/
  * it comes back (null brings it back); `letGo` moves it to Done as "let go".
  */
 export interface StepPatch {
+  expectedRevision?: string;
   done?: boolean;
   checked?: number[];
   /** `group` parks the step's open group mates too, all or none. */
@@ -1264,13 +1268,17 @@ export interface CardAnswerInput {
   /** null acknowledges an informational card that has no options. */
   optionId: string | null;
   note?: string;
+  expectedRevision?: string;
 }
+
+export type { RankedWork, WorkPriority } from "../../../../src/loop/workPriority.ts";
 
 /**
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
+  workPriority?(): Promise<import("../../../../src/loop/workPriority.ts").WorkPriority | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;
@@ -1380,7 +1388,7 @@ export interface OperatorSource {
   /** The Focus Board, joined with the live tasks. */
   board(): Promise<Board>;
   /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
-  launchStep(code: string): Promise<BoardStep>;
+  launchStep(code: string, expectedRevision?: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
   /**

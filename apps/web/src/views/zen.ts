@@ -38,8 +38,8 @@ export interface ZenState {
   asks: DecisionCard[];
 }
 
-export function zenState(portfolio: Portfolio, open: readonly DecisionCard[]): ZenState {
-  const asks = zenAsks(open);
+export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[]): ZenState {
+  const asks = ranked ?? zenAsks(open);
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";
   const unavailable = portfolio.projects.filter((project) => project.unavailable).length;

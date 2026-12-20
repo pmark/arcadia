@@ -287,8 +287,9 @@ export const ROUTES = {
   answerCard: {
     method: "POST",
     path: "/cards/:id/answer",
-    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000) })
+    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
+  workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {
     method: "POST",
@@ -592,7 +593,7 @@ export const ROUTES = {
       return s.setLoop(on);
     }
   },
-  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
+  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr, _q, b) => s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) },
   setUpProject: {
     method: "POST",
     path: "/board/projects/:slug/set-up",
@@ -608,6 +609,7 @@ export const ROUTES = {
     call: (s, pr, _q, b) => {
       const body = (b ?? {}) as Record<string, unknown>;
       const patch: StepPatch = {};
+      if (body.expectedRevision !== undefined) patch.expectedRevision = optStr(body, "expectedRevision", 64);
       if (body.park !== undefined) {
         if (body.park === null) patch.park = null;
         else {

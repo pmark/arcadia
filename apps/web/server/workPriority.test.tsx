@@ -1,0 +1,266 @@
+import "../src/a11y/dom.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { LoopApi } from "../../../src/loop/api.ts";
+import { readBoard } from "../../../src/loop/board.ts";
+import { raiseCard } from "../../../src/loop/cards.ts";
+import { nextReadyTask, planQueue } from "../../../src/loop/model.ts";
+import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
+import { applyOutcome } from "../../../src/loop/tick.ts";
+import { SourceProvider, useBump } from "../src/client/data.tsx";
+import { TalkProvider } from "../src/client/talk.tsx";
+import { sendNow } from "../src/client/answerSoon.ts";
+import { ROUTES } from "../src/contract/routes.ts";
+import { Focus } from "../src/views/Focus.tsx";
+import { Project } from "../src/views/Project.tsx";
+import { Zen } from "../src/views/Zen.tsx";
+import { createLoopSource } from "./loopSource.ts";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanups.splice(0).reverse().forEach((clean) => clean());
+  sessionStorage.clear();
+});
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-priority-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  let at = new Date("2026-12-19T00:00:00.000Z");
+  const env = { ARCADIA_LOOP: "1" };
+  const restart = () => new LoopApi(dir, env, () => at);
+  const api = restart();
+  api.setEnabled(true);
+  for (const slug of ["a", "b"]) api.registerProject({ slug, title: `Project ${slug.toUpperCase()}`, repoPath: dir });
+  api.importBoard({ title: "Focus", projects: [{ slug: "a", title: "Project A" }, { slug: "b", title: "Project B" }], steps: [
+    { code: "START", project: "a", title: "Start a worker", kind: "agent", group: "Later" },
+    { code: "READ", project: "a", title: "Check the display", kind: "you", group: "Checks", instructions: ["Read the first line"] }
+  ] });
+  const question = (slug: string, title: string, taskId: string | null = null) => api.store.updateCards((file) => raiseCard(file, {
+    kind: "needs-you", project: slug, taskId, questionKey: title, title, body: "Review the change.",
+    options: [{ id: "yes", label: "Keep it", consequence: "Keep the current design" }, { id: "no", label: "Change it", consequence: "Revise the design" }]
+  }, at).card);
+  const a = question("a", "Review Alpha");
+  const b = question("b", "Review Beta");
+  return { api, env, dir, restart, a, b, question, now: () => at, advance: () => { at = new Date(+at + 30_000); } };
+}
+
+async function client(host: ReturnType<typeof fixture>, node: ReactNode) {
+  const source = createLoopSource(host.restart(), { conversationsDir: join(host.dir, "conversations") });
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const close = () => { act(() => root.unmount()); el.remove(); };
+  cleanups.push(close);
+  const Refresh = () => {
+    const bump = useBump();
+    return <button onClick={bump}>Refresh test client</button>;
+  };
+  await act(async () => root.render(<SourceProvider source={source} pollMs={0}><TalkProvider><Refresh />{node}</TalkProvider></SourceProvider>));
+  const click = async (label: string) => {
+    const button = [...el.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === label);
+    expect(button, label).toBeDefined();
+    await act(async () => button!.click());
+  };
+  const refresh = () => click("Refresh test client");
+  const restart = async () => {
+    cleanups.splice(cleanups.indexOf(close), 1);
+    close();
+    return client(host, node);
+  };
+  return { el, source, click, refresh, restart };
+}
+
+it("applies the same host revision in Zen, Focus and Project, while holding an open choice for review", async () => {
+  const host = fixture();
+  const zen = await client(host, <Zen />);
+  const focus = await client(host, <Focus step={null} />);
+  const project = await client(host, <Project slug="a" tab="map" sheet={null} />);
+  await zen.click("Show me");
+  expect(zen.el.textContent).toContain("Review Alpha");
+  const plan = host.api.addPlan("b", { title: "Release", outcome: "Release ships" });
+  const blocker = host.api.addTask("b", { planId: plan.id, title: "Confirm the build", acceptance: ["Build chosen"] });
+  const release = host.api.addTask("b", { planId: plan.id, title: "Ship the release", acceptance: ["Ships"], dependsOn: [blocker.id] });
+  host.api.setPlanStatus("b", plan.id, "approved");
+  const critical = host.question("b", "Choose the release build", blocker.id);
+  host.api.store.updateProject("b", (p) => Object.assign(p.tasks.find((task) => task.id === blocker.id)!, { openCardId: critical.id, status: "needs-you" }), host.now());
+  await zen.refresh();
+  await focus.refresh();
+  await project.refresh();
+  expect(zen.el.querySelector("h1")?.textContent).toContain("Review Alpha");
+  const scope = (el: HTMLElement) => el.querySelector<HTMLElement>("[data-work-revision]")!;
+  expect(scope(focus.el).textContent).toContain(critical.title);
+  expect(scope(project.el).textContent).toContain("Review Alpha");
+  expect(scope(project.el).textContent).toContain(`Unblock more work elsewhere · ${critical.title}`);
+  expect(scope(project.el).dataset.workRevision).toBe(scope(focus.el).dataset.workRevision);
+  expect((await ROUTES.workPriority.call(zen.source))?.ranked.some((item) => item.target.id === release.id)).toBe(false);
+
+  // Change the meaning of the same option id before the selected client's next read.
+  const reviewed = (await zen.source.cards()).find(({ id }) => id === host.a.id)!;
+  await zen.click("Keep it");
+  host.api.store.updateCards((file) => { file.cards.find(({ id }) => id === host.a.id)!.options[0].consequence = "Replace the current design"; });
+  await act(async () => { await sendNow(host.a.id); });
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+  await expect(zen.source.answerCard(host.a.id, { optionId: "yes", expectedRevision: reviewed.selectionRevision })).rejects.toThrow("review it again");
+  await zen.refresh();
+  expect(zen.el.querySelector("h1")?.textContent).toBe("This request changed.");
+  await zen.click("Review this request again");
+  await zen.click("‹ Back");
+  expect(scope(zen.el).dataset.workRevision).toBe(scope(focus.el).dataset.workRevision);
+  expect(scope(zen.el).textContent).toContain(critical.title);
+  await expect(zen.source.answerCard(host.a.id, { optionId: "yes", expectedRevision: (await zen.source.cards()).find(({ id }) => id === host.a.id)?.selectionRevision })).resolves.toMatchObject({ answer: { optionId: "yes", by: "operator" } });
+  expect(host.api.workSnapshot().projects.find(({ slug }) => slug === "a")?.served).toHaveLength(1);
+});
+
+it("keeps the selected Focus step through incoming work and requires review after instructions, ownership or availability change", async () => {
+  const host = fixture();
+  const focus = await client(host, <Focus step="READ" />);
+  const sheet = () => focus.el.querySelector("[role=dialog]");
+  const current = async () => (await focus.source.board()).steps.find(({ code }) => code === "READ")!;
+  const initial = await current();
+  expect((await ROUTES.workPriority.call(focus.source))?.ranked[0].project).toBe("a");
+  host.question("b", "New question in Beta");
+  host.api.answerCard(host.a.id, { optionId: "yes" });
+  await focus.refresh();
+  expect((await ROUTES.workPriority.call(focus.source))?.ranked[0].project).toBe("b");
+  expect(sheet()?.textContent).toContain("Read the first line");
+  expect(sheet()?.textContent).not.toContain("This step changed");
+  await focus.source.markStep("READ", { checked: [0], expectedRevision: initial.selectionRevision });
+  host.api.reviseBoardStep("READ", { instructions: [{ text: "Read the second line" }], why: "The display changed", by: "operator" });
+  await expect(focus.source.markStep("READ", { done: true, expectedRevision: initial.selectionRevision })).rejects.toThrow("review it again");
+  await focus.refresh();
+  expect(sheet()?.textContent).toContain("This step changed");
+  expect(sheet()?.textContent).not.toContain("Mark READ done");
+  await focus.click("Review this step again");
+  expect(sheet()?.textContent).toContain("Read the second line");
+  const revised = await current();
+  host.api.markBoardStep("READ", { park: { wake: { kind: "someday" } } });
+  await expect(focus.source.markStep("READ", { checked: [], expectedRevision: revised.selectionRevision })).rejects.toThrow("review it again");
+  await focus.refresh();
+  expect(sheet()?.textContent).toContain("This step changed");
+  await focus.click("Review this step again");
+  const parked = await current();
+  host.api.importBoard({ title: "Focus", projects: [{ slug: "a", title: "Project A" }], steps: [
+    { code: "READ", project: "a", title: "Check the display", kind: "agent", group: "Checks", acceptance: ["Display read"] }
+  ] });
+  await expect(focus.source.markStep("READ", { park: null, expectedRevision: parked.selectionRevision })).rejects.toThrow("review it again");
+  await focus.refresh();
+  expect(sheet()?.textContent).toContain("This step changed");
+  await focus.click("Review this step again");
+  const reviewed = await current();
+  await expect(focus.source.markStep("READ", { done: true, expectedRevision: reviewed.selectionRevision })).resolves.toMatchObject({ doneBy: "operator" });
+});
+
+it("credits a verified requested preparation once across worker, merge and card records", async () => {
+  const { api, now, advance, dir, restart } = fixture();
+  const plan = api.addPlan("a", { title: "Prepare a test build", outcome: "Review build" });
+  const task = api.addTask("a", { planId: plan.id, title: "Prepare a build", acceptance: ["Build verified"] });
+  api.store.updateProject("a", (p) => {
+    const t = p.tasks.find(({ id }) => id === task.id)!;
+    t.ask = "Please prepare a verified build.";
+    t.status = "running";
+    t.attempts.push({ id: "build", persona: "ellis", workerId: "build", startedAt: now().toISOString(), endedAt: null, outcome: null, summary: null, links: [] });
+  }, now());
+  const done = {
+    kind: "done" as const, summary: "Build verified", links: ["https://github.com/example/repo/pull/1"],
+    report: { checks: [{ criterion: "Build verified", met: "yes" as const, evidence: "Build and smoke check passed" }] }
+  };
+  const turns = () => restart().workSnapshot().projects.flatMap(({ served }) => served);
+  expect(turns()).toEqual([]);
+  advance();
+  applyOutcome(api.store, "a", task.id, done, now(), {});
+  const initial = turns();
+  expect(initial).toEqual([{ project: "a", id: JSON.stringify(["a", `attempt:${task.id}:build`]), confirmedAt: now().toISOString() }]);
+  advance();
+  applyOutcome(api.store, "a", task.id, done, now(), {});
+  const notice = api.listCards().find((card) => card.taskId === task.id && card.kind === "done")!;
+  api.answerCard(notice.id, { optionId: null });
+  api.store.updateProject("a", (p) => {
+    const t = p.tasks.find(({ id }) => id === task.id)!;
+    t.pendingMerges = [];
+    t.mergedAt = now().toISOString();
+  }, now());
+  expect(turns()).toEqual(initial);
+  expect(await ROUTES.workPriority.call(createLoopSource(restart(), { conversationsDir: join(dir, "conversations") }))).toMatchObject({ rotationAvailable: true });
+});
+
+it("rotates two restarted clients once per confirmed completion through duplicate marks and metadata edits", async () => {
+  const host = fixture();
+  const { api } = host;
+  const add = (slug: string, operator: boolean, title: string) => {
+    const plan = api.addPlan(slug, { title, outcome: title });
+    const task = api.addTask(slug, { planId: plan.id, title, acceptance: ["Verified"], ...(operator ? { owner: "operator" as const, instructions: [{ text: "Check the result" }] } : {}) });
+    api.setPlanStatus(slug, plan.id, "approved");
+    return task;
+  };
+  const oldOperator = add("a", true, "Historical operator check");
+  const oldWorker = add("b", false, "Historical worker result");
+  api.store.updateProject("a", (p) => { p.tasks.find(({ id }) => id === oldOperator.id)!.status = "done"; }, host.now());
+  api.store.updateProject("b", (p) => {
+    const task = p.tasks.find(({ id }) => id === oldWorker.id)!;
+    task.status = "done";
+    task.attempts.push({ id: "old", persona: "ellis", workerId: "old", startedAt: host.now().toISOString(), endedAt: host.now().toISOString(), outcome: "done", summary: "Done", links: [] });
+  }, host.now());
+  const a = add("a", true, "Finish Alpha");
+  const b = add("b", true, "Finish Beta");
+  const queued = add("a", false, "Queued work");
+  api.addTask("a", { planId: queued.planId, dependsOn: [queued.id], title: "Dependent work", acceptance: ["Ready"] });
+  api.syncOperatorSteps();
+  let zen = await client(host, <Zen />);
+  // Explicit selection is durable in Focus's route, even when the host changes its recommendation.
+  let focus = await client(host, <Focus step={null} focus={{ kind: "card", id: host.a.id }} />);
+  const priority = () => ROUTES.workPriority.call(zen.source);
+  const turns = () => api.workSnapshot().projects.flatMap((project) => project.served);
+  const topCard = async () => (await priority())?.ranked.find((item) => item.target.kind === "card")?.title;
+  expect(await topCard()).toBe("Review Alpha");
+  expect((await priority())?.rotationAvailable).toBe(false);
+  expect(zen.el.textContent).toContain("Project rotation is unavailable");
+  await zen.click("Show me");
+  host.advance();
+  api.markBoardStep(operatorStepCode(a.id), { done: true });
+  const first = turns();
+  const firstBoardTime = readBoard(host.dir)?.steps.find(({ planTask }) => planTask === a.id)?.doneAt;
+  host.advance();
+  api.markBoardStep(operatorStepCode(a.id), { done: true });
+  expect(readBoard(host.dir)?.steps.find(({ planTask }) => planTask === a.id)?.doneAt).not.toBe(firstBoardTime);
+  expect(turns()).toEqual(first);
+  expect(turns()).toHaveLength(1);
+  await zen.refresh();
+  await focus.refresh();
+  expect(zen.el.querySelector("h1")?.textContent).toContain("Review Alpha");
+  expect(focus.el.querySelector(".next-up")?.textContent).toContain("Review Alpha");
+  zen = await zen.restart();
+  focus = await focus.restart();
+  expect(zen.el.querySelector("h1")?.textContent).toContain("Review Alpha");
+  expect(focus.el.querySelector("[data-work-revision]")?.textContent).toContain("Review Beta");
+  await zen.click("‹ Back");
+  expect(zen.el.querySelector("[data-work-revision]")?.textContent).toContain("Review Beta");
+  expect((await ROUTES.workPriority.call(focus.source))?.revision).toBe((await priority())?.revision);
+  expect(focus.el.querySelector(".next-up")?.textContent).toContain("Review Alpha");
+
+  host.advance();
+  api.markBoardStep(operatorStepCode(b.id), { done: true });
+  host.advance();
+  api.updateTask("a", a.id, { title: "Metadata edit after Beta finished" });
+  api.markBoardStep(operatorStepCode(a.id), { done: true });
+  expect(turns().find((turn) => turn.project === "a")).toEqual(first[0]);
+  expect(turns()).toHaveLength(2);
+  expect(await topCard()).toBe("Review Alpha");
+
+  api.updateSettings("a", { paused: true });
+  const state = () => ({ board: readBoard(host.dir), projects: ["a", "b"].map((slug) => {
+    const p = api.store.requireProject(slug);
+    return { p, next: nextReadyTask(p, host.env), queue: planQueue(p).map(({ id, priority }) => [id, priority]) };
+  }), turns: turns(), cards: api.listCards() });
+  const before = state();
+  const launch = vi.fn();
+  await expect(api.launchBoardStep("START", { launcher: { launch } as never, provider: "fixture" })).rejects.toThrow(/pause|off/i);
+  await zen.refresh();
+  await focus.refresh();
+  await zen.click("Show me");
+  expect(launch).not.toHaveBeenCalled();
+  expect(state()).toEqual(before);
+});

@@ -8,6 +8,8 @@
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
 import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
+import { cardSelectionRevision } from "../../../src/loop/cards.ts";
+import { rankReadyWork } from "../../../src/loop/workPriority.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -104,7 +106,8 @@ export interface LoopApiLike {
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   observeRequestWaits?(): void;
-  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
+  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard;
+  workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
@@ -191,7 +194,7 @@ export interface SessionNotes {
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
  * launcher). Present only when the host turned launching on.
  */
-export type BoardLauncher = (code: string) => Promise<unknown>;
+export type BoardLauncher = (code: string, expectedRevision?: string) => Promise<unknown>;
 
 /** Starts work asked for in the conversation (LoopApi.startConversationTask with the host's launcher). Present only when launching is on. */
 export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
@@ -530,10 +533,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
+    workPriority: () => Promise.resolve().then(() => {
+      const snapshot = api.workSnapshot?.();
+      if (!snapshot) return null;
+      const { projects, historyReadable } = snapshot;
+      const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
+      return rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable);
+    }),
+
     cards: (o) => Promise.resolve().then(() => {
       const query = { project: o?.project, open: o?.open === true ? true : undefined };
       const cards = api.cardsWithWaitTiming?.(query) ?? api.listCards(query);
-      return cards.filter((card) => o?.open !== false || !!card.answer);
+      return cards.filter((card) => o?.open !== false || !!card.answer).map((card) => ({ ...card, selectionRevision: cardSelectionRevision(card) }));
     }),
 
     answerCard: (cardId, input: CardAnswerInput) =>
@@ -541,10 +552,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const card = api.listCards().find((c) => c.id === cardId);
         if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
         if (card.answer) throw new OperatorError("conflict", "Card already answered");
+        if (input.expectedRevision !== undefined && input.expectedRevision !== cardSelectionRevision(card)) {
+          throw new OperatorError("conflict", "This request changed. You can't submit until you review it again.");
+        }
         if (card.kind === "fix-it") {
           // Its two answers: "It's fixed" (checked again at once) and "This check is wrong" (quiet until it next passes).
           if (input.optionId !== "fixed" && input.optionId !== "check-wrong") throw new OperatorError("invalid", "A fix-it card takes fixed or check-wrong");
-          const answered = guard(() => api.answerCard(cardId, { optionId: input.optionId, note: input.note ?? null }));
+          const answered = guard(() => api.answerCard(cardId, { ...input, note: input.note ?? null }));
           if (input.optionId !== "fixed" || !api.recheckSetup) return answered;
           return api.recheckSetup().then(
             () => answered,
@@ -553,7 +567,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }
         const optionId = card.options.length ? input.optionId : null;
         if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
-        return guard(() => api.answerCard(cardId, { optionId, note: input.note ?? null }));
+        return guard(() => api.answerCard(cardId, { ...input, optionId, note: input.note ?? null }));
       }),
 
     raiseCard: (slug, input) =>
@@ -730,12 +744,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     board: () => Promise.resolve().then(readBoard),
 
-    launchStep: async (code) => {
+    launchStep: async (code, expectedRevision) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
       stepOf(code);
       let launched: { step?: Omit<BoardStep, "task"> } | undefined;
       try {
-        launched = (await opts.launch(code)) as typeof launched;
+        launched = (await (expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
       } catch (error) {
         if (error instanceof OperatorError) throw error;
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.

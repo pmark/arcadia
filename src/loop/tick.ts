@@ -17,7 +17,7 @@ import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp,
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { allVisionProofChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
+import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
@@ -614,7 +614,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   if (!task || task.status !== "running") return;
   const plan = requirePlan(project, task.planId);
   if (isVisionBoardProof(slug, plan.title, task)) {
-    if (outcome.kind === "done" && !allVisionProofChecksPassed(task, outcome.report)) {
+    if (outcome.kind === "done" && !allTaskChecksPassed(task, outcome.report)) {
       outcome = { ...outcome, kind: "failed", cause: "blocked",
         summary: `M0.6 needs a passing structured report with evidence for every approved check. ${outcome.summary}` };
     } else if (outcome.kind === "failed" && outcome.cause === "code" && !outcome.usageLimited) {
@@ -710,6 +710,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const target = fresh.tasks.find((item) => item.id === taskId);
     if (!target) return;
     const attempt = target.attempts.at(-1);
+    if (target.status !== "running" || attempt?.id !== task.attempts.at(-1)?.id) return;
     if (attempt) closeAttempt(attempt, outcome, at);
     // A task withdrawn from its plan document is never re-queued automatically.
     target.status = target.withdrawn && nextStatus === "ready" ? "skipped" : nextStatus;
@@ -717,6 +718,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {
+      if (attempt && target.ask?.trim() && allTaskChecksPassed(target, outcome.report)) attempt.verifiedPreparationAt = at.toISOString();
       // A resumed session often pushes to the PR it already opened without naming it again: keep the earlier ones.
       target.pendingMerges = attempt?.resumedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
       // Velocity: work done without a pull request lands now; with one, when it merges (resolveMerges).

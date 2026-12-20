@@ -30,22 +30,30 @@ import { waitFacts } from "../design/waitFacts.ts";
  * in focus at a time; an agent's step shows what done means, its latest
  * news, its card if it has one, and Launch.
  */
-export function StepSheet({
-  code,
-  board,
-  brand,
-  people,
-  cards,
-  portfolio
-}: {
+export function StepSheet(props: StepSheetProps) {
+  return <SelectedStepSheet key={props.code} {...props} />;
+}
+
+type StepSheetProps = {
   code: string;
   board: Board;
   brand: Brand | null;
   people: Persona[];
   cards: DecisionCard[];
   portfolio: Portfolio | null;
-}) {
+};
+
+function SelectedStepSheet({
+  code,
+  board,
+  brand,
+  people,
+  cards,
+  portfolio
+}: StepSheetProps) {
   const step = board.steps.find((s) => s.code === code);
+  const [reviewed, setReviewed] = useState(step?.selectionRevision);
+  const stale = !!step && step.selectionRevision !== reviewed;
   // Closing returns to the board as it was, with whatever the operator had on the stage.
   const close = () => go({ name: "board", step: null, focus: remembered.focus });
   const ref = useRef<HTMLDivElement>(null);
@@ -82,13 +90,18 @@ export function StepSheet({
           </div>
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
+          ) : stale ? (
+            <div className="stack" role="status">
+              <h2 id="step-title">This step changed.</h2>
+              <button type="button" className="btn" onClick={() => setReviewed(step.selectionRevision)}>Review this step again</button>
+            </div>
           ) : step.kind === "you" ? (
-            <Instructions key={step.code} step={step} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
+            <Instructions key={reviewed} step={step} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
-          {step && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
+          {step && !stale && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
         </div>
       </Scope>
     </>
@@ -121,7 +134,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
   const toggle = (i: number) => {
     // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
     const fromDone = document.activeElement?.classList.contains("instruction-next") ?? false;
-    void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i) })).then((updated) => {
+    void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i), expectedRevision: step.selectionRevision })).then((updated) => {
       if (!updated) return;
       setTicks(ticksFromSave(updated.checked ?? []));
       if (fromDone)
@@ -179,7 +192,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
               <StatusGlyph status="done" size="lg" />
               <span>Done {ago(step.doneAt)}.</span>
             </span>
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false }))}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false, expectedRevision: step.selectionRevision }))}>
               Not done after all
             </button>
           </>
@@ -191,7 +204,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
               className={`btn ${allDone ? "btn-primary btn-large" : ""}`}
               disabled={busy}
               onClick={() =>
-                void run((s) => s.markStep(step.code, { done: true })).then((updated) => {
+                void run((s) => s.markStep(step.code, { done: true, expectedRevision: step.selectionRevision })).then((updated) => {
                   // Close only once it's saved; a failure stays on screen with its reason.
                   if (updated) go({ name: "board", step: null });
                 })
@@ -359,12 +372,12 @@ function AgentStep({ step, board, people, cards, portfolio, ask }: { step: Board
             </a>
           )}
           {step.doneAt ? (
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false }))}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false, expectedRevision: step.selectionRevision }))}>
               Not done after all
             </button>
           ) : (
             task?.status !== "running" && (
-              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: true }))}>
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: true, expectedRevision: step.selectionRevision }))}>
                 Already done
               </button>
             )

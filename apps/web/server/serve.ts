@@ -75,7 +75,7 @@ export interface RefreshDeps {
 
 /** The slice of LoopApi that launching and watching workers needs. */
 export interface LaunchApiLike {
-  launchBoardStep(code: string, deps: LaunchDeps): Promise<unknown>;
+  launchBoardStep(code: string, deps: LaunchDeps, expectedRevision?: string): Promise<unknown>;
   pollWorkers(deps: LaunchDeps): Promise<unknown>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
@@ -210,7 +210,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (launchApi && (typeof launchApi.launchBoardStep !== "function" || typeof launchApi.pollWorkers !== "function")) {
     throw new Error("This loop can't launch board steps; update the Arcadia checkout.");
   }
-  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }) : undefined;
+  const launch = opts.launch && launchApi ? (code: string, expectedRevision?: string) =>
+    launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }, expectedRevision) : undefined;
   const sessions = env[TASK_SESSIONS_ENV] === "1";
   const resume =
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"

@@ -11,6 +11,7 @@
  * Its status is then the task's status, read live; nothing is copied.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
@@ -18,7 +19,7 @@ import { inferPersona } from "./personas.js";
 import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
 import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
-import { trackBoardWaitContinuity } from "./waitContinuity.js";
+import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId, StepInstruction, TaskAttempt, TaskStatus } from "./types.js";
 
 export const BOARD_SCHEMA = "arcadia-board-v1" as const;
@@ -64,6 +65,10 @@ export interface BoardStep {
   planTask?: string | null;
   /** Set when the operator marks the step done by hand. */
   doneAt?: string | null;
+  /** First confirmed manual completion of a standalone step. */
+  operatorCompletedAt?: string;
+  /** Explicit time of a known consequence for delaying this step. */
+  consequenceAt?: string;
   /** You steps: indexes of instructions ticked off. */
   checked?: number[];
 
@@ -208,8 +213,21 @@ export interface BoardTaskState {
 }
 
 export interface BoardStepView extends BoardStep {
+  selectionRevision?: string;
   task: BoardTaskState | null;
   wait?: Pick<import("./waitClock.js").WaitTiming, "elapsedMs" | "eligibleMs">;
+}
+
+export function stepSelectionRevision(step: BoardStep, project: LoopProject | null, killed: boolean): string {
+  const task = project?.tasks.find(({ id, boardCode }) => id === (step.planTask ?? step.taskId) || (!step.planTask && !step.taskId && boardCode === step.code));
+  const plan = task && project?.plans.find(({ id }) => id === task.planId);
+  const ready = task && project && cardTaskReady(task, plan, new Map(project.tasks.map((entry) => [entry.id, entry])));
+  return createHash("sha256").update(JSON.stringify([
+    step.code, step.project, step.kind, step.title, step.detail, step.instructions, step.acceptance, step.persona, step.allowTools,
+    step.waitScopeRevision, step.waitRevision, step.revisions, step.parked, step.parkedTimes, Boolean(step.doneAt), step.planTask, step.taskId,
+    task?.waitScopeRevision, task?.waitRevision, task?.title, task?.status, task?.owner, task?.instructions, task?.dependsOn, task?.openCardId,
+    ready, step.kind === "you" ? null : [killed, project?.settings.paused]
+  ])).digest("hex");
 }
 
 export interface BoardView {
@@ -351,6 +369,9 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       detail: optText(item.detail, `Step ${code} detail`) ?? ""
     };
     if (typeof item.minutes === "number" && Number.isFinite(item.minutes) && item.minutes > 0) step.minutes = Math.round(item.minutes);
+    if (typeof item.consequenceAt === "string" && Number.isFinite(Date.parse(item.consequenceAt))) {
+      step.consequenceAt = new Date(item.consequenceAt).toISOString();
+    }
     const prs = stepPrs(item.prs, step.title, repoOf.get(project), code);
     if (prs.length > 0) step.prs = prs;
     if (kind === "you") {
@@ -410,6 +431,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.doneAt) {
       kept.doneAt = old.doneAt;
       if (old.doneBy) kept.doneBy = old.doneBy;
+      if (old.operatorCompletedAt) kept.operatorCompletedAt = old.operatorCompletedAt;
     }
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;
