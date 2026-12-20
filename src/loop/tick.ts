@@ -403,12 +403,22 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
 }
 
 /**
- * Whoever asks (the permit server, the Codex guard hook) touches the question file every minute while it waits
- * (loop-permit-server.mjs askOperator). A question untouched for this long has nobody waiting on it.
+ * Whoever asks (the permit server, the Codex guard hook) writes its process id into the question and touches the file
+ * every minute while it waits (loop-permit-server.mjs askOperator). A question whose process has ended has nobody
+ * waiting on it; a live process is waiting, however long the computer slept. A question with no process id (an older
+ * asker) counts as abandoned once untouched for this long.
  */
 export const ASK_WAITER_GONE_MS = 10 * 60_000;
 
 function waiterGone(dir: string, ask: PermitAsk): boolean {
+  if (ask.pid !== undefined) {
+    try {
+      process.kill(ask.pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  }
   try {
     return Date.now() - statSync(path.join(dir, `${ask.id}.json`)).mtimeMs > ASK_WAITER_GONE_MS;
   } catch {

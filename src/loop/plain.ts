@@ -801,9 +801,9 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
     case "delete":
       if (classified.every((piece) => piece.kind !== "delete" || piece.tidy) && pieces.every((words, index) => classified[index].kind === "delete" || classified[index].routine || routineTemplate(words))) {
         return {
-          sentence: `The builder wants to tidy away files it made in its own copy${on(context)}.`,
-          happens: "Those files go; folders, Git's own files and the rules stay",
-          undo: "Yes for anything it saved: Git keeps it",
+          sentence: `The builder wants to tidy away leftovers it made (archives, logs, pictures, empty folders, scratch files)${on(context)}.`,
+          happens: "Only those leftovers go; its code, Git's own files and the rules stay",
+          undo: "Yes for anything saved in Git; scratch files are meant to be thrown away",
           cost: "Free",
           seenBy: "Nobody",
           tier: "routine",
@@ -1403,7 +1403,6 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   // printenv with names prints only those settings. Only names known to hold no secret pass (a database or webhook address can carry one); printing them all still asks.
-  if (name === "printenv" && args.length > 0 && args.every((arg) => HARMLESS_SETTINGS.has(arg) || (/^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(arg) && !SECRET_SETTING.test(arg)))) return { kind: "look", routine: true };
   if (name === "printenv" && args.length > 0 && args.every(namedSetting)) return { kind: "look", routine: true };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
   // "set -o pipefail", "set -euo pipefail": shell options for the rest of the command, nothing else.
@@ -1417,8 +1416,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
-    // Its own files, one by one (no folder trees, no Git or rules files): it made them, and Git still has any it saved.
-    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => tidyTarget(target, where) || scratchPlace(target))) {
+    // Its own copy: only what it plainly made and threw away (archives, logs, pictures) or an empty folder, since any other file may hold edits not yet saved in Git.
+    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => scratchPlace(target) || tidyTarget(target, where) && (name === "rmdir" || LEFTOVER_FILE.test(target)))) {
       return { kind: "delete", own: true, tidy: true, targets: targets.map((target) => nameOf(target)) };
     }
     // rm takes a link away and never follows it, so a link in its own copy is its own even when it points elsewhere.
@@ -1429,9 +1428,11 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
+    // A flag can name a place of its own ("cp -t /etc", "--target-directory=…"), so only flags that name nothing pass as routine.
+    const plainFlags = name !== "ln" && args.every((arg) => !arg.startsWith("-") || arg === "--" || FILE_FLAGS[name].test(arg));
     // Its scratch folder (/tmp): new folders and copies there, or moves within it, touch nothing of anyone else's.
     const moving = name === "cp" || name === "mv";
-    if (name !== "ln" && targets.every((target) => scratchPlace(target) || (moving && tidyTarget(target, where))) && (!moving || scratchPlace(targets.at(-1)!))) {
+    if (plainFlags && targets.every((target) => scratchPlace(target) || (moving && tidyTarget(target, where))) && (!moving || scratchPlace(targets.at(-1)!))) {
       return { kind: "files", routine: true };
     }
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
@@ -1440,7 +1441,9 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (places.some((place) => secretFile(place))) return { kind: "keys" };
     if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
     // A link can point anywhere; anything else stays in its own copy, where Git keeps what it saved.
-    return { kind: "files", routine: name !== "ln" && places.every((place) => !buildFile(place)) };
+    // A copy or move must land on a new name: over an existing file it would wipe edits Git hasn't saved.
+    const landsNew = !moving || targets.length >= 2 && landsOnNew(targets.slice(0, -1), targets.at(-1)!, where);
+    return { kind: "files", routine: plainFlags && landsNew && places.every((place) => !buildFile(place)) };
   }
   if (name === "rg") return rgPiece(args, where);
   if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
@@ -1581,9 +1584,10 @@ function arcadiaRead(args: string[], where: Where): boolean {
     return true;
   }
   if (args[0] === "loop" && args[1] === "draft") {
-    const shown = args[2] === "show" ? args.slice(3) : args.slice(2);
-    // "loop draft show <slug>": its own Project, named.
-    const rest = shown[0] !== undefined && !shown[0].startsWith("-") && shown[0] === where.slug ? shown.slice(1) : shown;
+    const showing = args[2] === "show";
+    const shown = showing ? args.slice(3) : args.slice(2);
+    // "loop draft show <slug>": its own Project, named. A bare word after "draft" is a verb that may change the draft.
+    const rest = showing && shown[0] !== undefined && !shown[0].startsWith("-") && shown[0] === where.slug ? shown.slice(1) : shown;
     for (let index = 0; index < rest.length; index += 1) {
       if (rest[index] === "--json") continue;
       if (rest[index] === "--project" && Boolean(where.slug) && rest[index + 1] === where.slug) { index += 1; continue; }
@@ -1990,6 +1994,7 @@ function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): 
   if (!where.repo) return null;
   let repo: string | null = null;
   let addressed: string | null = null;
+  let head = false;
   let target = 0;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -2008,6 +2013,7 @@ function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): 
       index += 1;
     } else if (verb === "create" && (arg === "--head" || arg === "-H")) {
       if (!gitRef(value) || !OWN_BRANCH.test(value)) return null;
+      head = true;
       index += 1;
     } else if (verb === "create" && arg === "--draft") {
       continue;
@@ -2020,6 +2026,8 @@ function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): 
     }
   }
   if (verb === "edit" && target !== 1) return null;
+  // Without --head, gh opens one for whatever branch is checked out, or asks to push one: only its own loop branch, named, is certain.
+  if (verb === "create" && !head) return null;
   // A pull request's address names its repository: --repo, if given too, must name the same one.
   if (addressed !== null) {
     if (repo !== null && ghRepoName(repo) !== ghRepoName(addressed)) return null;
@@ -2720,7 +2728,8 @@ function systemProgram(program: string): string {
 function namedSetting(name: string): boolean {
   if (HARMLESS_SETTINGS.has(name) || /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name)) return true;
   if (SECRET_SETTING.test(name) || /URL|URI|DSN|HOOK|CONN/.test(name)) return false;
-  return /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name) ;
+  // Arcadia's own folders and names (ARCADIA_ARTIFACTS_DIR, ARCADIA_PROJECT): places, never keys.
+  return /^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(name);
 }
 
 /** Programs that may write into the scratch folder. */
@@ -2774,6 +2783,39 @@ function tarPiece(args: string[], where: Where): Piece {
   if (listing) return into === null ? { kind: "look", routine: true } : { kind: "unknown" };
   // Into the scratch folder only: an archive's contents (links, hooks, rules) never land in its own copy without a card.
   return into !== null && scratchPlace(into) ? { kind: "files", routine: true } : { kind: "unknown" };
+}
+
+/** Flags that only change how cp, mv, mkdir or touch work, never where. */
+const FILE_FLAGS: Record<string, RegExp> = {
+  cp: /^-[pnfvrRaL]{1,5}$/,
+  mv: /^-[nfv]{1,3}$/,
+  mkdir: /^-[pv]{1,2}$/,
+  touch: /^-[acm]{1,3}$/,
+};
+
+/** Files a worker plainly made and threw away: archives, logs, pictures, temporary files. */
+const LEFTOVER_FILE = /\.(tar|tgz|tar\.gz|zip|log|png|jpe?g|webp|tmp)$/i;
+
+/** Every copied or moved file lands on a name nothing has yet: the destination itself, or each source's name inside a folder that's already there. */
+function landsOnNew(sources: string[], destination: string, where: Where): boolean {
+  if (!where.root) return false;
+  const places = resolveAll(destination, where);
+  if (!places || places.length === 0) return false;
+  return places.every((place) => {
+    const full = path.join(where.root!, place);
+    let folder = false;
+    try {
+      folder = fs.lstatSync(full).isDirectory();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+    }
+    if (!folder) return !destination.endsWith("/") && sources.length === 1 && newFile(full);
+    return sources.every((source) => {
+      const base = path.posix.basename(source);
+      return base !== "" && base !== "." && base !== ".." && newFile(path.join(full, base));
+    });
+  });
 }
 
 /** Nothing is there yet (an unreadable place counts as taken). */

@@ -917,7 +917,7 @@ describe("plain-language asks", () => {
         `mktemp -d ${scratch}/x.XXXXXX`, `mkdir -p ${scratch}/base`, `cp src/main.ts ${scratch}/main.ts`, `mv notes.tar ${scratch}/notes.tar`,
         `tar -tf ${scratch}/a.tar`, `tar -xf notes.tar -C ${scratch}/base`, `git archive HEAD -- src | tar -x -C ${scratch}/base`,
         `curl -fsSL --create-dirs --max-time 25 -o ${scratch}/cdn/phaser.js https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/phaser.esm.min.js`,
-        "rm notes.tar", "rm -f notes.tar src/main.ts", "rmdir src", "mkdir -p out/new", "cp src/main.ts src/copy.ts",
+        "rm notes.tar", `rm -f notes.tar ${scratch}/a.tar`, "rmdir src", "mkdir -p out/new", "cp src/main.ts src/copy.ts", "mv -n notes.tar src/old.tar",
         `gh pr create --base main --head loop/task_1-att_2 --title Fix --body-file ${scratch}/pr.md`,
         `gh pr edit 3709 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
         `gh api --method PATCH repos/pmark/arcadia/pulls/3709 -F body=@${scratch}/pr.md --jq .html_url`
@@ -936,6 +936,10 @@ describe("plain-language asks", () => {
         "curl -fsSL -o src/main.ts https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js", "git remote -v",
         `gh pr edit https://github.com/someone/else/pull/1 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
         "printenv ARCADIA_SECRETISH_VALUE",
+        // A flag can name its own destination; any own file may hold edits Git hasn't saved, so overwriting or deleting one asks.
+        `cp -t /etc ${scratch}/a`, `cp --target-directory=/etc ${scratch}/a`, `mv -t /etc ${scratch}/a`, `mkdir -m 777 ${scratch}/m`,
+        "rm src/main.ts", "rm -f notes.tar src/main.ts", "mv notes.tar src/main.ts", "cp notes.tar .", "cp src/main.ts notes.tar",
+        "arcadia loop draft arcadia", "gh pr create --title x --body y",
         "gh pr create --fill", "gh pr create --head main --title x", "gh pr edit 1 --add-label x", "gh pr edit 1 --body x --repo someone/else",
         `gh pr edit 1 --body-file /etc/passwd`, "gh api --method PATCH repos/pmark/arcadia/pulls/1 -F state=closed",
         "gh api --method PATCH repos/someone/else/pulls/1 -F body=x", "gh pr comment 1 --body hi"

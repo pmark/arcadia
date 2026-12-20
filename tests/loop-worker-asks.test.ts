@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -305,6 +305,20 @@ describe("the loop and a worker's questions", () => {
     expect(api.listCards({ project: "ppn" }).some((item) => item.questionKey === "permit:w1:ask_b")).toBe(false);
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
     expect(api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
+
+    // A waiter that names its process is judged by it, not by the clock: a laptop that slept leaves an old time on a live waiter.
+    const withPid = (id: string, command: string, pid: number) =>
+      writeFileSync(path.join(asks, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command }, at: new Date().toISOString(), pid }));
+    withPid("ask_c", "wrangler deploy --env c", process.pid);
+    stale("ask_c");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_c")?.answer).toBeNull();
+    expect(readAsks(asks).find((item) => item.id === "ask_c")?.answer).toBeNull();
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+    withPid("ask_d", "wrangler deploy --env d", Number(dead.stdout));
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).some((item) => item.questionKey === "permit:w1:ask_d")).toBe(false);
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {

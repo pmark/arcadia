@@ -47,6 +47,8 @@ export interface PermitAsk {
   at: string;
   /** The card raised for it, once the loop has raised one. */
   cardId: string | null;
+  /** The process waiting for the answer (the permit server or the guard hook), when it said. */
+  pid?: number;
   /** The answer, once there is one (from the operator, or the server's own timeout). */
   answer: PermitAnswer | null;
 }
@@ -128,7 +130,8 @@ export function readAsks(asksDir: string): PermitAsk[] {
     const input = typeof question.input === "object" && question.input !== null && !Array.isArray(question.input) ? question.input as Record<string, unknown> : {};
     const cardFile = path.join(asksDir, `${id}.card`);
     const cardId = existsSync(cardFile) ? readFileSync(cardFile, "utf8").trim() || null : null;
-    asks.push({ id, tool: question.tool, input, at: typeof question.at === "string" ? question.at : "", cardId, answer: readAnswer(asksDir, id) });
+    const pid = typeof question.pid === "number" && Number.isSafeInteger(question.pid) && question.pid > 1 ? question.pid : undefined;
+    asks.push({ id, tool: question.tool, input, at: typeof question.at === "string" ? question.at : "", cardId, answer: readAnswer(asksDir, id), ...(pid ? { pid } : {}) });
   }
   return asks.sort((a, b) => a.at.localeCompare(b.at));
 }
