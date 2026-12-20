@@ -989,8 +989,9 @@ async function startTask(
       if (launchedBy === "operator") {
         if (deps.store.isKilled()) throw new Error("The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.");
         handLaunchHeld(fresh, task.id, at);
-        recheck?.(fresh);
       }
+      // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
+      recheck?.(fresh);
       claim(fresh, task.id, attemptId, at, launchedBy, requestKey);
     }, at);
   } catch (error) {

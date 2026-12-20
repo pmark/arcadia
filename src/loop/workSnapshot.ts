@@ -89,6 +89,12 @@ export function requestWaitId(card: DecisionCard, itemId: string): string {
   return waitId(card.project, itemId, cardWaitScope(card), [card.waitScopeRevision]);
 }
 
+/** An operator plan step's request key: project, item and its material scope revision (task and linked board steps). */
+export function operatorRequestWaitId(slug: string, task: LoopTask, board: readonly BoardStep[]): string {
+  const boardScopes = board.flatMap((step) => step.waitScopeRevision ? [step.waitScopeRevision] : []).sort();
+  return waitId(slug, `task:${slug}:${task.id}`, operatorWaitScope(task), [task.waitScopeRevision, ...boardScopes]);
+}
+
 export function cardItemId(card: DecisionCard): string {
   return card.kind === "needs-you" ? `question:${questionScope(card.project, card.questionKey)}` : `card:${card.project}:${card.id}`;
 }
@@ -101,7 +107,7 @@ function actionable(card: DecisionCard): boolean {
   return card.answer === null && requiresAction(card);
 }
 
-function stepLinks(task: LoopTask, step: BoardStep): boolean {
+export function stepLinks(task: LoopTask, step: BoardStep): boolean {
   const linked = step.planTask ?? step.taskId;
   return linked ? linked === task.id : task.boardCode === step.code;
 }
@@ -217,7 +223,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     if (task.owner === "operator") {
       const boardScopes = board.flatMap((step) => step.waitScopeRevision ? [step.waitScopeRevision] : []).sort();
       entry.request = {
-        id: waitId(slug, id, operatorWaitScope(task), [task.waitScopeRevision, ...boardScopes]),
+        id: operatorRequestWaitId(slug, task, board),
         newRequest: task.observeWait === true || boardScopes.length > 0,
         eligible: entry.move === "do-step",
         continuity: waitContinuity([task], board),

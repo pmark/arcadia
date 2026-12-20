@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { HelpOverTime } from "./HelpOverTime.tsx";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { isDeliberate } from "../design/deliberate.ts";
@@ -125,6 +126,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
         </h3>
       </div>
       {!sealed && <DecisionScope card={card} />}
+      {!sealed && !compact && <HelpOverTime help={card.help} />}
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
       {card.body && !recordOnly && !plain && (permit ? sealed : !compact) && <Markdown text={card.body} compact className="t-small" />}
 

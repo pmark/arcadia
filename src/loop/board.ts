@@ -234,6 +234,8 @@ export interface BoardStepView extends BoardStep {
   selectionRevision?: string;
   task: BoardTaskState | null;
   wait?: Pick<import("./waitClock.js").WaitTiming, "elapsedMs" | "eligibleMs">;
+  /** Help over time for this waiting step (helpOverTime.ts): a read-only projection. */
+  help?: import("./helpOverTime.js").HelpProjection;
 }
 
 export function stepSelectionRevision(step: BoardStep, project: LoopProject | null, killed: boolean): string {

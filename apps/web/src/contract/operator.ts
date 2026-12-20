@@ -576,6 +576,8 @@ export interface DecisionCard {
     eligibleMs: number | null;
     assistanceTimingReady: boolean;
   };
+  /** Help over time while this request waits (REQ-06). Read-only. */
+  help?: HelpProjection;
   id: string;
   project: string;
   taskId: string | null;
@@ -693,6 +695,8 @@ export interface BoardStep {
   planTask?: string | null;
   /** Verified elapsed and eligible time for a cardless Operator plan step. */
   wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
+  /** Help over time while this step waits (REQ-06): completed work, proposals and what is still the operator's. Read-only. */
+  help?: HelpProjection;
   doneAt?: string | null;
   checked?: number[];
   /** When the host last changed `checked` (absent from older hosts). */
@@ -1298,6 +1302,8 @@ export interface CardAnswerInput {
 }
 
 export type { RankedWork, WorkPriority } from "../../../../src/loop/workPriority.ts";
+export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
+import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 
 /**
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
