@@ -11,6 +11,9 @@ import { cardTaskReady, cardWaitScope, operatorWaitScope, waitContinuity } from 
 import { readWorkBoard, readWorkProject } from "./workInputs.js";
 import type { ServedOutcome } from "./workPriority.js";
 
+/** Plan sources whose work the operator launches by hand from a deliberately paused plan (api.ts HAND_LAUNCHED_SOURCES). */
+const HAND_LAUNCHED: ReadonlySet<string> = new Set(["board", "pr-flow", "conversation"]);
+
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
 type Evidence = Omit<Read<unknown>, "value">;
@@ -158,8 +161,9 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const consequence = primary?.consequenceAt;
     const readyForReview = linked.every((task) => {
       const plan = plansById.get(task.planId);
-      // Hand-launched work lives in deliberately paused plans. Its open request can still be answered.
-      const manual = plan?.status === "paused" && (plan.source?.kind === "board" || plan.source?.kind === "conversation");
+      // Hand-launched work (board, PR flow's fix tasks, conversation) lives in deliberately paused plans.
+      // Its open request can still be answered; dependencies, withdrawal and parking still hold it.
+      const manual = plan?.status === "paused" && !!plan.source && HAND_LAUNCHED.has(plan.source.kind);
       return cardTaskReady(task, manual ? { ...plan, status: "approved" } : plan, tasksById);
     }) && !orderedSteps.some((step) => step.parked);
     const actionableMove = move === "answer" || move === "check-setup" || move === "do-step" || move === "review-task" ||
@@ -273,6 +277,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   for (const step of steps) {
     // Linked Board mirrors can change on a retry. The linked task owns the turn.
     if (step.planTask || step.taskId || tasks.some((task) => stepLinks(task, step))) continue;
+    // A done step an import moved here was completed elsewhere: it supplies no turn while it is here.
+    if (step.completedProject !== undefined && step.completedProject !== slug) continue;
     if (step.doneBy === "operator" && step.doneAt) confirm(`step:${step.code}`, step.operatorCompletedAt);
     if (step.doneBy === "merged" && step.doneAt && step.live?.prs.some((pr) => pr.mergedAt === step.doneAt)) {
       confirm(`step:${step.code}`, step.doneAt);

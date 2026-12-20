@@ -11,6 +11,7 @@ import { raiseCard } from "../../../src/loop/cards.ts";
 import { syncFixIts } from "../../../src/loop/fixIt.ts";
 import { nextReadyTask, planQueue } from "../../../src/loop/model.ts";
 import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
+import { prepareFixTask } from "../../../src/loop/prFlow.ts";
 import { applyOutcome } from "../../../src/loop/tick.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
@@ -518,4 +519,97 @@ it("keeps a Project compass answer's status on the chosen request when another r
   await act(async () => { await sendNow(next.id); });
   expect(host.api.listCards().find(({ id }) => id === next.id)?.answer).toMatchObject({ by: "operator", optionId: "yes" });
   expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+});
+
+it("ranks and answers a PR flow fix worker's open request, while ordinary paused plans and unmet dependencies stay held", async () => {
+  const host = fixture();
+  const pr = {
+    repo: "pmark/demo", headRepo: "pmark/demo", number: 432, title: "Repair the check", headRef: "fix/check", baseRef: "main",
+    headSha: "abc1234def", url: "https://github.com/pmark/demo/pull/432", checks: "failing", why: "A check is failing."
+  } as unknown as Parameters<typeof prepareFixTask>[1];
+  const fixId = host.api.store.updateProject("a", (p) => prepareFixTask(p, pr, host.now()), host.now());
+  const flowPlan = host.api.getProject("a").plans.find((plan) => plan.source?.kind === "pr-flow")!;
+  expect(flowPlan.status).toBe("paused");
+  // An ordinary paused plan and a PR flow task with an unfinished dependency keep their requests held.
+  const quiet = host.api.addPlan("a", { title: "Quiet plan", outcome: "Later" });
+  const quietTask = host.api.addTask("a", { planId: quiet.id, title: "Paused work", acceptance: ["Done"] });
+  host.api.setPlanStatus("a", quiet.id, "paused");
+  const waitingFix = host.api.store.updateProject("a", (p) => {
+    const added = prepareFixTask(p, { ...pr, number: 433, headRef: "fix/other", headSha: "fff9999aaa" }, host.now());
+    const task = p.tasks.find(({ id }) => id === added)!;
+    task.dependsOn = [quietTask.id];
+    return task.id;
+  }, host.now());
+  const open = (taskId: string, title: string) => {
+    const card = host.question("a", title, taskId);
+    host.api.store.updateProject("a", (p) => Object.assign(p.tasks.find(({ id }) => id === taskId)!, { status: "needs-you", openCardId: card.id }), host.now());
+    return card;
+  };
+  const fixCard = open(fixId, "Pick the fix for #432");
+  const quietCard = open(quietTask.id, "Paused plan question");
+  const waitingCard = open(waitingFix, "Fix #433 after its dependency");
+
+  const focus = await client(host, <Focus step={null} focus={{ kind: "card", id: fixCard.id }} />);
+  const ranked = JSON.stringify((await ROUTES.workPriority.call(focus.source))?.ranked ?? []);
+  expect(ranked).toContain(fixCard.id);
+  expect(ranked).not.toContain(quietCard.id);
+  expect(ranked).not.toContain(waitingCard.id);
+  expect(focus.el.textContent).toContain("Pick the fix for #432");
+  const keep = [...focus.el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith("Keep it") && b.closest(`[id], section, article`)?.textContent?.includes("Pick the fix for #432"));
+  expect(keep).toBeDefined();
+  expect(keep!.disabled).toBe(false);
+  await act(async () => keep!.click());
+  await act(async () => { await sendNow(fixCard.id); });
+  expect(host.api.listCards().find(({ id }) => id === fixCard.id)?.answer).toMatchObject({ by: "operator", optionId: "yes" });
+  for (const held of [quietCard, waitingCard]) expect(host.api.listCards().find(({ id }) => id === held.id)?.answer).toBeNull();
+  // Ranking it changes no scheduling: the paused plans stay paused and no worker becomes ready.
+  const project = host.api.getProject("a");
+  expect(project.plans.find(({ id }) => id === flowPlan.id)?.status).toBe("paused");
+  expect(project.plans.find(({ id }) => id === quiet.id)?.status).toBe("paused");
+  expect(nextReadyTask(project)).toBeNull();
+});
+
+it("keeps a standalone step's confirmed turn with the project it was completed in when an import moves it", async () => {
+  const host = fixture();
+  const served = (api: LoopApi, slug: string) => api.workSnapshot().projects.find((p) => p.slug === slug)?.served ?? [];
+  const projects = [{ slug: "a", title: "Project A" }, { slug: "b", title: "Project B" }];
+  const read = { code: "READ", project: "a", title: "Check the display", kind: "you" as const, group: "Checks", instructions: ["Read the first line"] };
+  host.api.markBoardStep("READ", { done: true });
+  expect(served(host.api, "a").map(({ id }) => id)).toEqual([JSON.stringify(["a", "step:READ"])]);
+  // Reimporting it in the same project still counts exactly one confirmed turn.
+  host.api.importBoard({ title: "Focus", projects, steps: [read] });
+  expect(served(host.restart(), "a")).toHaveLength(1);
+  // Moved to B, its completion never credits B, even after a restart, and it still shows done.
+  host.api.importBoard({ title: "Focus", projects, steps: [{ ...read, project: "b", title: "Check the other display" }] });
+  for (const api of [host.api, host.restart()]) {
+    expect(served(api, "b")).toEqual([]);
+    expect(api.board()?.steps.find(({ code }) => code === "READ")).toMatchObject({ project: "b", doneBy: "operator", completedProject: "a" });
+  }
+  // Moving it back returns the one turn to A; reopening and finishing it in B then earns B its own.
+  host.api.importBoard({ title: "Focus", projects, steps: [read] });
+  expect(served(host.restart(), "a")).toHaveLength(1);
+  host.api.importBoard({ title: "Focus", projects, steps: [{ ...read, project: "b" }] });
+  host.api.markBoardStep("READ", { done: false });
+  host.api.markBoardStep("READ", { done: true });
+  expect(served(host.restart(), "b").map(({ id }) => id)).toEqual([JSON.stringify(["b", "step:READ"])]);
+});
+
+it("asks for review instead of Try again when a Project compass send failed and the request then changed", async () => {
+  const host = fixture();
+  const project = await client(host, <Project slug="a" tab="map" sheet={null} />, () => Promise.reject(new Error("Priority host unavailable")));
+  const compass = () => project.el.querySelector<HTMLElement>("section.compass")!;
+  const button = [...compass().querySelectorAll<HTMLButtonElement>("button.option")].find((b) => b.querySelector(".option-label")?.textContent === "Keep it")!;
+  const writes = vi.spyOn(project.source, "answerCard").mockRejectedValueOnce(new Error("Network unreachable"));
+  await act(async () => button.click());
+  await act(async () => { await sendNow(host.a.id); });
+  expect(compass().textContent).toContain("Try again");
+  host.api.store.updateCards((file) => { file.cards.find(({ id }) => id === host.a.id)!.options[0].consequence = "Replace the current design"; });
+  await project.refresh();
+  expect(compass().textContent).toContain("You can't submit until you review it again.");
+  expect(compass().textContent).not.toContain("Try again");
+  // The host still refuses the stale revision if it is ever submitted.
+  await expect(project.source.answerCard(host.a.id, { optionId: "yes", expectedRevision: writes.mock.calls[0][1].expectedRevision })).rejects.toThrow("review it again");
+  await project.click("Review current choices");
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+  expect(compass().textContent).toContain("Replace the current design");
 });

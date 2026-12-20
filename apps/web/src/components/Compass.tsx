@@ -46,7 +46,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   if (reviewed && !pending) setReviewed(null); // sent, undone or reviewed again: the action is over
   const pendingCard = pending ? cards.find((card) => card.id === pending.pending.cardId) : undefined;
   const stale = !!pending && ((pending.kind === "failed" && STALE.test(pending.error.message)) ||
-    (pending.kind === "waiting" && reviewed?.cardId === pending.pending.cardId && !!pendingCard && !pendingCard.answer && pendingCard.selectionRevision !== reviewed.revision));
+    (pending.kind !== "sending" && reviewed?.cardId === pending.pending.cardId && !!pendingCard && !pendingCard.answer && pendingCard.selectionRevision !== reviewed.revision));
   const slug = project.slug;
   const { heading } = compass;
   const pct = heading && heading.total > 0 ? Math.round((heading.done / heading.total) * 100) : 0;

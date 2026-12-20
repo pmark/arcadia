@@ -67,6 +67,13 @@ export interface BoardStep {
   doneAt?: string | null;
   /** First confirmed manual completion of a standalone step. */
   operatorCompletedAt?: string;
+  /**
+   * The project a done step was completed in, recorded when an import moves the done step to another
+   * project. Only provenance: while the step sits elsewhere it supplies no served turn to anyone (the
+   * project it now belongs to never gets credit, and the one that earned it no longer holds the row).
+   * Moving it back restores that project's one turn; reopening it clears this, so finishing it again earns a new turn.
+   */
+  completedProject?: string;
   /** Explicit time of a known consequence for delaying this step. */
   consequenceAt?: string;
   /** You steps: indexes of instructions ticked off. */
@@ -432,6 +439,8 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
       kept.doneAt = old.doneAt;
       if (old.doneBy) kept.doneBy = old.doneBy;
       if (old.operatorCompletedAt) kept.operatorCompletedAt = old.operatorCompletedAt;
+      const completedIn = old.completedProject ?? old.project;
+      if (completedIn !== step.project) kept.completedProject = completedIn;
     }
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;

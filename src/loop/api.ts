@@ -1412,6 +1412,7 @@ export class LoopApi {
       step.doneAt = null;
       step.doneBy = null;
       delete step.operatorCompletedAt;
+      delete step.completedProject;
       delete step.letGo;
     }
     return step;
