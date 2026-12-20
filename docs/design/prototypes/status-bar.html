@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Status bar: sketch</title>
+<!-- Throwaway UX sketch of docs/design/status-bar/README.md. Sample data only; it calls nothing in Arcadia, stores nothing, and is not production code. It uses the app's generated tokens, so open it from a checkout. The sky is the plain canvas, not the real renderer. Times are sample times in the operator's zone. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary);
+  font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.screens { display: flex; flex-wrap: wrap; gap: var(--space-gap-section); justify-content: center; padding: var(--space-gap-group) var(--space-gap-related); }
+.frame { flex: none; }
+.caption { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); margin: 0 0 var(--space-gap-related); }
+.screen { border: 1px solid var(--color-line-strong); overflow: hidden; background: var(--color-surface-canvas); display: grid; align-content: start; }
+.desk { width: 1280px; min-height: 420px; border-radius: var(--radius-card); }
+.tablet { width: 820px; min-height: 420px; border-radius: 28px; }
+.phone { width: 360px; min-height: 640px; border-radius: 36px; }
+.body { padding: var(--space-gap-group) var(--space-inset-card); display: grid; gap: var(--space-gap-related); align-content: start; }
+.phone .body { padding: var(--space-gap-related); }
+.panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-control); }
+.featured { background: var(--color-surface-featured); }
+.row { display: flex; align-items: center; gap: var(--space-gap-related); min-width: 0; }
+.grow { flex: 1; min-width: 0; }
+.small { font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.muted { color: var(--color-ink-muted); }
+.sec { color: var(--color-ink-secondary); }
+.title { margin: 0; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.label { font: var(--type-label-weight) var(--type-label-size)/var(--type-label-line-height) var(--type-label-family); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--color-ink-muted); }
+.btn { min-height: var(--size-target-min); min-width: var(--size-target-min); padding: 0 var(--space-inset-control); border-radius: var(--radius-round); border: 1px solid var(--color-line-strong); background: var(--color-surface-raised); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-gap-tight); text-decoration: none; cursor: pointer; white-space: nowrap; flex: none; }
+.btn-primary { background: var(--color-intent-primary); color: var(--color-ink-inverse); border-color: transparent; }
+.btn-quiet { border-color: transparent; background: none; color: var(--color-ink-secondary); }
+.btn-icon { padding: 0; width: var(--size-target-min); }
+:is(a, button):focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.g { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: middle; }
+
+/* Header (as today) */
+.chrome { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); padding: var(--space-gap-related) var(--space-inset-card); background: var(--color-surface-panel); border-bottom: 1px solid var(--color-line-subtle); }
+.phone .chrome { padding-inline: var(--space-gap-related); gap: var(--space-gap-tight); }
+.chrome.docked { border-bottom-color: transparent; }
+.home { display: inline-flex; align-items: center; gap: var(--space-gap-tight); font-family: var(--type-display-family); font-weight: 600; letter-spacing: -0.02em; }
+.dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--color-ink-primary); display: inline-grid; place-items: center; }
+.dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--color-brand-accent); }
+.seg { display: inline-flex; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-round); overflow: hidden; }
+.seg a { min-height: 40px; padding: 0 var(--space-inset-control); display: inline-flex; align-items: center; gap: var(--space-gap-tight); color: var(--color-ink-primary); text-decoration: none; font-size: var(--type-small-size); }
+.phone .seg a { padding: 0 var(--space-gap-related); }
+.seg a[aria-current] { background: var(--color-surface-raised); font-weight: 600; }
+.badge { min-width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--color-status-attention); color: var(--color-ink-inverse); font: 600 12px/20px var(--font-mono); text-align: center; padding: 0 6px; }
+.badge.held { background: none; color: var(--color-ink-secondary); border: 1.5px solid var(--color-status-waiting); line-height: 17px; }
+
+/* The status bar */
+.bar { display: flex; align-items: center; gap: var(--space-gap-related); min-height: var(--size-target-min); padding: 4px var(--space-inset-card); font-size: var(--type-small-size); line-height: var(--type-small-line-height); }
+.bar.docked { background: var(--color-surface-panel); border-top: 1px solid var(--color-line-subtle); border-bottom: 1px solid var(--color-line-subtle); }
+.bar.undocked { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding-inline: var(--space-inset-control); }
+.phone .bar { padding-inline: var(--space-gap-tight); gap: var(--space-gap-tight); }
+.zone { display: flex; align-items: center; gap: var(--space-gap-tight); min-width: 0; }
+.zone + .zone { border-left: 1px solid var(--color-line-subtle); padding-left: var(--space-gap-related); }
+.phone .zone + .zone { border-left: none; padding-left: 0; }
+.part { min-height: var(--size-target-min); display: inline-flex; align-items: center; gap: var(--space-gap-tight); padding: 0 var(--space-gap-related); border-radius: var(--radius-round); color: var(--color-ink-secondary); background: none; border: 0; font: inherit; min-width: 0; cursor: pointer; }
+.phone .part { padding: 0 6px; }
+.part:hover { background: var(--color-surface-sunken); }
+.part b { color: var(--color-ink-primary); font-weight: 600; }
+.mood-emoji { font-size: 18px; line-height: 1; }
+.moon { font-size: 16px; line-height: 1; color: var(--color-ink-secondary); }
+.chev { color: var(--color-ink-muted); }
+.held-word { color: var(--color-ink-secondary); }
+
+/* Page content behind */
+.stub { height: 56px; }
+.stub.tall { height: 120px; }
+
+/* Mood sheet */
+.sheet { margin-top: auto; background: var(--color-surface-raised); border-top-left-radius: var(--radius-sheet); border-top-right-radius: var(--radius-sheet); border: 1px solid var(--color-line-subtle); padding: var(--space-inset-control) var(--space-gap-related) var(--space-gap-group); display: grid; gap: var(--space-gap-related); box-shadow: var(--elevation-overlay-shadow); }
+.scrim { position: relative; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-gap-tight); }
+.chip { min-height: var(--size-target-min); padding: 0 var(--space-gap-related); border-radius: var(--radius-round); border: 1px solid var(--color-line-subtle); background: var(--color-surface-sunken); color: var(--color-ink-primary); font: inherit; font-size: var(--type-small-size); display: inline-flex; align-items: center; gap: 6px; }
+.chip[aria-pressed="true"] { border-color: var(--color-line-focus); border-width: 2px; font-weight: 600; }
+.box { border: 1px solid var(--color-line-subtle); border-radius: var(--radius-control); padding: var(--space-gap-related); display: grid; gap: var(--space-gap-tight); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="done" viewBox="0 0 16 16"><circle style="fill:var(--color-status-done)" cx="8" cy="8" r="6.5"/></symbol>
+  <symbol id="att" viewBox="0 0 16 16"><path style="fill:var(--color-status-attention)" d="M8 1.5 15 14H1z"/></symbol>
+  <symbol id="work" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-working);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="26 12"/></symbol>
+  <symbol id="held" viewBox="0 0 16 16"><circle style="stroke:var(--color-status-waiting);fill:none;stroke-width:2.2" cx="8" cy="8" r="6" stroke-dasharray="32 6"/></symbol>
+  <symbol id="person" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-muted);fill:none;stroke-width:1.5"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14.5c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/></g></symbol>
+  <symbol id="undock" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.6;stroke-linecap:round"><path d="M2 3h12"/><rect x="3" y="7" width="10" height="6" rx="2"/></g></symbol>
+  <symbol id="dock" viewBox="0 0 16 16"><g style="stroke:var(--color-ink-secondary);fill:none;stroke-width:1.6;stroke-linecap:round"><rect x="2" y="2.5" width="12" height="5" rx="1"/><path d="M8 14V10m-2.5 2L8 9.5l2.5 2.5"/></g></symbol>
+</svg>
+
+<h1 class="sheet-title">Status bar: sketch</h1>
+<div class="screens">
+
+  <!-- 1. Desk, docked, two need you -->
+  <section class="frame">
+    <p class="caption">1 · Desk 1280 · docked · two need you</p>
+    <div class="screen desk" id="desk-needs">
+      <header class="chrome docked">
+        <span class="home"><span class="dot" aria-hidden="true"></span>arcadia</span>
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 2 need you">Focus <span class="badge" aria-hidden="true">2</span></a><a href="#">Activity</a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <a class="btn btn-quiet" href="#"><span aria-hidden="true">🧪</span>Lab</a>
+        <a class="btn btn-quiet" href="#"><span aria-hidden="true">📱</span>Pair a phone</a>
+        <span class="btn btn-quiet">◐ Auto</span>
+      </header>
+      <section class="bar docked" role="region" aria-label="Status bar">
+        <div class="zone grow" style="flex:1">
+          <button class="part" aria-label="Arcadia: 3 working on 2 projects. Show reasons."><svg class="g" aria-hidden="true"><use href="#work"/></svg><span class="ellip">3 working on 2 projects</span><span class="chev" aria-hidden="true">›</span></button>
+        </div>
+        <div class="zone">
+          <button class="part" aria-label="Your mood, only on this screen: content. Change."><span class="mood-emoji" aria-hidden="true">🙂</span>Content</button>
+          <button class="part" aria-label="Heads down. Holds pings and notices."><span class="moon" aria-hidden="true">☾</span>Heads down</button>
+        </div>
+        <div class="zone grow" style="flex:1.6; justify-content:flex-end">
+          <span class="row" style="gap:var(--space-gap-tight);min-width:0"><svg class="g" aria-hidden="true"><use href="#att"/></svg><b style="white-space:nowrap">2 need you</b><span class="sec ellip">· Number Trek: add a sound library? +1</span></span>
+          <button class="btn" aria-label="2 need you. First: Number Trek, add a sound library? Show me.">Show me</button>
+          <button class="btn btn-quiet btn-icon" aria-label="Undock the status bar" title="Undock"><svg class="g" aria-hidden="true"><use href="#undock"/></svg></button>
+        </div>
+      </section>
+      <div class="body">
+        <div class="panel row small"><span class="sec">Autopilot on</span><span class="grow"></span><span class="muted">Today's brief › · as of 9:41 AM</span></div>
+        <section class="panel featured" style="border-left:4px solid var(--color-status-attention)">
+          <p class="label">Number Trek</p>
+          <p class="title">The builder wants to add a sound library.</p>
+          <p class="small sec" style="margin:4px 0 0">Adds one package. Easy to undo. Costs nothing.</p>
+        </section>
+        <div class="panel stub"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Desk, docked, calm -->
+  <section class="frame">
+    <p class="caption">2 · Desk 1280 · docked · nothing needs you</p>
+    <div class="screen desk" id="desk-calm">
+      <header class="chrome docked">
+        <span class="home"><span class="dot" aria-hidden="true"></span>arcadia</span>
+        <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Activity</a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <a class="btn btn-quiet" href="#"><span aria-hidden="true">🧪</span>Lab</a>
+        <a class="btn btn-quiet" href="#"><span aria-hidden="true">📱</span>Pair a phone</a>
+        <span class="btn btn-quiet">◐ Auto</span>
+      </header>
+      <section class="bar docked" role="region" aria-label="Status bar">
+        <div class="zone" style="flex:1">
+          <button class="part" aria-label="Arcadia: all clear. Show reasons."><svg class="g" aria-hidden="true"><use href="#done"/></svg><span>All clear</span><span class="chev" aria-hidden="true">›</span></button>
+        </div>
+        <div class="zone">
+          <button class="part" aria-label="Your mood, only on this screen: content. Change."><span class="mood-emoji" aria-hidden="true">🙂</span>Content</button>
+          <button class="part" aria-label="Heads down. Holds pings and notices."><span class="moon" aria-hidden="true">☾</span>Heads down</button>
+        </div>
+        <div class="zone" style="flex:1.6; justify-content:flex-end">
+          <button class="part" aria-label="3 merged since 7:02 AM. Show each."><svg class="g" aria-hidden="true"><use href="#done"/></svg>3 merged since 7:02 AM<span class="chev" aria-hidden="true">›</span></button>
+          <span class="muted" style="padding-inline:var(--space-gap-related)">Nothing needs you</span>
+          <button class="btn btn-quiet btn-icon" aria-label="Undock the status bar" title="Undock"><svg class="g" aria-hidden="true"><use href="#undock"/></svg></button>
+        </div>
+      </section>
+      <div class="body">
+        <section class="panel featured row" style="align-items:flex-start">
+          <svg class="g" style="width:28px;height:28px" aria-hidden="true"><use href="#done"/></svg>
+          <div class="grow"><p class="title">Nothing needs you.</p><p class="small sec" style="margin:4px 0 0">3 working on 2 projects. Next up: Number Trek's sound.</p></div>
+        </section>
+        <div class="panel stub"></div>
+        <div class="panel stub"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Desk, Heads down, undocked -->
+  <section class="frame">
+    <p class="caption">3 · Desk 1280 · undocked · Heads down, two held</p>
+    <div class="screen desk" id="desk-heads">
+      <header class="chrome">
+        <span class="home"><span class="dot" aria-hidden="true"></span>arcadia</span>
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 2 held until 11:30 AM">Focus <span class="badge held" aria-hidden="true">2</span></a><a href="#">Activity</a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <a class="btn btn-quiet" href="#"><span aria-hidden="true">🧪</span>Lab</a>
+        <a class="btn btn-quiet" href="#"><span aria-hidden="true">📱</span>Pair a phone</a>
+        <span class="btn btn-quiet">◐ Auto</span>
+      </header>
+      <div class="body">
+        <section class="bar undocked" role="region" aria-label="Status bar">
+          <div class="zone" style="flex:1">
+            <button class="part" aria-label="Arcadia: 3 working on 2 projects. Show reasons."><svg class="g" aria-hidden="true"><use href="#work"/></svg><span class="ellip">3 working on 2 projects</span><span class="chev" aria-hidden="true">›</span></button>
+          </div>
+          <div class="zone">
+            <button class="part" aria-label="Your mood, only on this screen: focused. Change."><span class="mood-emoji" aria-hidden="true">🎯</span>Focused</button>
+            <span class="part" style="cursor:default"><span class="moon" aria-hidden="true">☾</span><b>Heads down until 11:30 AM</b></span>
+            <button class="btn" aria-label="Heads down until 11:30 AM. I'm back.">I'm back</button>
+          </div>
+          <div class="zone" style="flex:1.6; justify-content:flex-end">
+            <button class="part" aria-label="2 held until 11:30 AM. Show anyway."><svg class="g" aria-hidden="true"><use href="#held"/></svg><span class="held-word">2 held</span></button>
+            <button class="btn btn-quiet btn-icon" aria-label="Dock the status bar" title="Dock"><svg class="g" aria-hidden="true"><use href="#dock"/></svg></button>
+          </div>
+        </section>
+        <section class="panel featured row" style="align-items:flex-start">
+          <div class="grow"><p class="title">Heads down.</p><p class="small sec" style="margin:4px 0 0">2 held until 11:30 AM. Arcadia keeps working.</p></div>
+        </section>
+        <div class="panel stub"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Tablet, docked, two need you -->
+  <section class="frame">
+    <p class="caption">4 · Tablet 820 · docked · two need you</p>
+    <div class="screen tablet" id="tablet-needs">
+      <header class="chrome docked">
+        <span class="home"><span class="dot" aria-hidden="true"></span>arcadia</span>
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 2 need you">Focus <span class="badge" aria-hidden="true">2</span></a><a href="#">Activity</a><a href="#">Projects</a></span>
+        <span class="grow"></span>
+        <a class="btn btn-quiet btn-icon" href="#" aria-label="Lab"><span aria-hidden="true">🧪</span></a>
+        <span class="btn btn-quiet btn-icon">◐</span>
+      </header>
+      <section class="bar docked" role="region" aria-label="Status bar">
+        <div class="zone" style="flex:1">
+          <button class="part" aria-label="Arcadia: 3 working on 2 projects. Show reasons."><svg class="g" aria-hidden="true"><use href="#work"/></svg>3 working<span class="chev" aria-hidden="true">›</span></button>
+        </div>
+        <div class="zone">
+          <button class="part" aria-label="Your mood, only on this screen: content. Change."><span class="mood-emoji" aria-hidden="true">🙂</span>Content</button>
+          <button class="part btn-icon" style="justify-content:center;padding:0" aria-label="Heads down. Holds pings and notices."><span class="moon" aria-hidden="true">☾</span></button>
+        </div>
+        <div class="zone" style="justify-content:flex-end">
+          <svg class="g" aria-hidden="true"><use href="#att"/></svg><b style="white-space:nowrap">2 need you</b>
+          <button class="btn" aria-label="2 need you. First: Number Trek, add a sound library? Show me.">Show me</button>
+          <button class="btn btn-quiet btn-icon" aria-label="Undock the status bar" title="Undock"><svg class="g" aria-hidden="true"><use href="#undock"/></svg></button>
+        </div>
+      </section>
+      <div class="body">
+        <section class="panel featured" style="border-left:4px solid var(--color-status-attention)">
+          <p class="label">Number Trek</p>
+          <p class="title">The builder wants to add a sound library.</p>
+        </section>
+        <div class="panel stub tall"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Phone, undocked (default), two need you -->
+  <section class="frame">
+    <p class="caption">5 · Phone 360 · undocked (default) · two need you</p>
+    <div class="screen phone" id="phone-needs">
+      <header class="chrome">
+        <span class="home"><span class="dot" aria-hidden="true"></span></span>
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 2 need you">Focus <span class="badge" aria-hidden="true">2</span></a><a href="#">Activity</a></span>
+        <span class="grow"></span>
+        <span class="btn btn-quiet btn-icon" aria-label="More">⋯</span>
+      </header>
+      <div class="body">
+        <section class="bar undocked" role="region" aria-label="Status bar">
+          <button class="part" aria-label="Arcadia: 3 working on 2 projects. Show reasons."><svg class="g" aria-hidden="true"><use href="#work"/></svg>3 working</button>
+          <button class="part" aria-label="Your mood, only on this screen: content. Change."><span class="mood-emoji" aria-hidden="true">🙂</span></button>
+          <span class="grow"></span>
+          <svg class="g" aria-hidden="true"><use href="#att"/></svg><b>2</b>
+          <button class="btn" style="padding:0 var(--space-gap-related)" aria-label="2 need you. First: Number Trek, add a sound library? Show me.">Show me</button>
+          <button class="btn btn-quiet btn-icon" aria-label="Dock the status bar"><svg class="g" aria-hidden="true"><use href="#dock"/></svg></button>
+        </section>
+        <section class="panel featured" style="border-left:4px solid var(--color-status-attention)">
+          <p class="label">Number Trek</p>
+          <p class="title">The builder wants to add a sound library.</p>
+          <p class="small sec" style="margin:4px 0 0">Adds one package. Easy to undo.</p>
+        </section>
+        <div class="panel stub tall"></div>
+        <div class="panel stub"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. Phone, Heads down -->
+  <section class="frame">
+    <p class="caption">6 · Phone 360 · Heads down · two held</p>
+    <div class="screen phone" id="phone-heads">
+      <header class="chrome">
+        <span class="home"><span class="dot" aria-hidden="true"></span></span>
+        <span class="seg"><a aria-current="page" href="#" aria-label="Focus, 2 held until 11:30 AM">Focus <span class="badge held" aria-hidden="true">2</span></a><a href="#">Activity</a></span>
+        <span class="grow"></span>
+        <span class="btn btn-quiet btn-icon" aria-label="More">⋯</span>
+      </header>
+      <div class="body">
+        <section class="bar undocked" role="region" aria-label="Status bar">
+          <button class="part" aria-label="Arcadia: 3 working on 2 projects. Show reasons."><svg class="g" aria-hidden="true"><use href="#work"/></svg>3</button>
+          <span class="part" style="cursor:default"><span class="moon" aria-hidden="true">☾</span><b>11:30</b></span>
+          <button class="btn" style="padding:0 var(--space-gap-related)" aria-label="Heads down until 11:30 AM. I'm back.">I'm back</button>
+          <span class="grow"></span>
+          <button class="part" aria-label="2 held until 11:30 AM. Show anyway."><svg class="g" aria-hidden="true"><use href="#held"/></svg><span class="held-word">2</span></button>
+          <button class="btn btn-quiet btn-icon" aria-label="Dock the status bar"><svg class="g" aria-hidden="true"><use href="#dock"/></svg></button>
+        </section>
+        <section class="panel featured">
+          <p class="title">Heads down.</p>
+          <p class="small sec" style="margin:4px 0 0">2 held until 11:30 AM. No pings until then.</p>
+        </section>
+        <div class="panel stub tall"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. Phone, mood sheet -->
+  <section class="frame">
+    <p class="caption">7 · Phone 360 · mood sheet</p>
+    <div class="screen phone" id="phone-mood" style="display:flex;flex-direction:column">
+      <header class="chrome">
+        <span class="home"><span class="dot" aria-hidden="true"></span></span>
+        <span class="seg"><a aria-current="page" href="#">Focus</a><a href="#">Activity</a></span>
+        <span class="grow"></span>
+        <span class="btn btn-quiet btn-icon" aria-label="More">⋯</span>
+      </header>
+      <div class="body" style="opacity:.45">
+        <section class="bar undocked"><span class="part"><svg class="g" aria-hidden="true"><use href="#work"/></svg>3 working</span><span class="part"><span class="mood-emoji" aria-hidden="true">🙂</span></span></section>
+        <div class="panel stub"></div>
+      </div>
+      <section class="sheet" role="dialog" aria-label="How are you?">
+        <div class="row"><p class="title grow" style="font-size:var(--type-heading-size, 18px)">How are you?</p><button class="btn btn-quiet btn-icon" aria-label="Close">✕</button></div>
+        <div class="box">
+          <p class="label" style="margin:0"><span aria-hidden="true">☾ </span>Heads down</p>
+          <div class="chips"><button class="chip">25 min</button><button class="chip">50 min</button><button class="chip">90 min</button><button class="chip">Until I'm back</button></div>
+          <p class="small muted" style="margin:0">Holds pings and notices. Arcadia keeps working.</p>
+        </div>
+        <p class="label" style="margin:0">Overall</p>
+        <div class="chips">
+          <button class="chip"><span aria-hidden="true">😌</span>Calm</button><button class="chip" aria-pressed="true"><span aria-hidden="true">🙂</span>Content</button><button class="chip"><span aria-hidden="true">🎯</span>Focused</button>
+          <button class="chip"><span aria-hidden="true">🤩</span>Stoked</button><button class="chip"><span aria-hidden="true">🥱</span>Tired</button><button class="chip"><span aria-hidden="true">😣</span>Stressed</button>
+          <button class="chip"><span aria-hidden="true">😔</span>Low</button><button class="chip"><span aria-hidden="true">😜</span>Playful</button>
+        </div>
+        <p class="label" style="margin:0">Right now · fades in 5 min</p>
+        <div class="chips"><button class="chip"><span aria-hidden="true">💭</span>Thinking</button><button class="chip"><span aria-hidden="true">⌨️</span>Typing</button><button class="chip"><span aria-hidden="true">🚶</span>Stepped away</button><button class="chip">＋ Own</button></div>
+        <div class="row"><span class="small muted grow">Only on this screen.</span><button class="btn">Clear</button></div>
+      </section>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
