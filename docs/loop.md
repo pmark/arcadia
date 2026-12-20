@@ -124,12 +124,15 @@ In the chat: plain words or a memo go to Rowan; `/projects` lists Projects, `/us
 
 The Focus Board is the operator's launchpad across every project: a short, ordered list of steps per project, kept in `<state>/board.json` (`arcadia loop board import <file>` loads one; `src/loop/board.ts` has the format). A step is an **agent** step (a worker can do it), an **agent-mac** step (a worker on the Mac, with the Mac's own tools) or a **you** step (numbered instructions the operator ticks off).
 
-Pressing **Launch** on an agent step (in the operator app, or `arcadia loop launch <code>`) turns it into a task in the project's **Focus Board** plan and starts that one task now:
+Pressing **Launch agent** on an agent step (in the operator app, or `arcadia loop launch <code>`) turns it into a task in the project's **Focus Board** plan and starts that one task now. A you step offers **Do it myself** instead:
 
 - It needs no `ARCADIA_LOOP` flag or `loop enable`: the press is the operator's own act. Every other rail holds: the OFF switch, the project's pause, `maxConcurrent`, the daily cap and the spend guard. A refusal comes back with its reason and changes nothing.
 - The Focus Board plan stays **paused**, so the loop's own ticks never start its tasks. Only a press does.
-- The attempt is marked `launchedBy: "operator"`. After **Try again**, press **Launch** to start another hand-launched worker.
+- The attempt is marked `launchedBy: "operator"`. After **Try again**, press **Launch again** to start another hand-launched worker.
+- A hand launch never jumps its own plan (`samePlanBarrier` in `src/loop/model.ts`): a task waits for unfinished dependencies and for any earlier operator step still to do in its plan. The refusal names them and proposes finishing them first or restructuring the plan. Work on other plans still starts.
+- A running task whose attempt has no saved worker handle is an ambiguous start. A press is refused with "Checking start", naming that task and attempt. The next poll finds the worker by its attempt, or marks it failed so the step can launch again.
 - A step can carry `allowTools` (Claude Code `--allowedTools` rules, e.g. `Bash(xcodebuild:*)`) that its worker gets on top of the default list.
+- An agent step can carry `prepares: "<code>"`, naming a you step in the same project. The you step's sheet then offers that agent step as independent preparation. The agent step opens on its own sheet and launches under its own rails. A you step with no such agent step offers no preparation.
 
 In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds so results land on the board while the loop is off. Polling starts no new work; its one start is the single restart of a worker that went quiet (see the stall check), under the same rails.
 

@@ -1,0 +1,481 @@
+/**
+ * Show the right way to act and recheck it at launch (Zen launchpad plan,
+ * step zen-safe-handoff, REQ-05): the app in jsdom over the real host's
+ * records, with a fake worker launcher. A deliberate Launch goes
+ * Focus → OperatorSource.launchStep (createLoopSource) → LoopApi.launchBoardStep,
+ * and every start is counted at the launcher.
+ */
+import "../src/a11y/dom.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentRouter } from "../../../src/loop/agents.ts";
+import { LoopApi } from "../../../src/loop/api.ts";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
+import { SourceProvider, useBump } from "../src/client/data.tsx";
+import { launchBaseline, launchProgress, mayRequestLaunch, resetPendingLaunchesForTests, setPendingLaunch } from "../src/client/launchProgress.ts";
+import { TalkProvider } from "../src/client/talk.tsx";
+import { OperatorError, type BoardStep, type OperatorSource } from "../src/contract/operator.ts";
+import { Focus } from "../src/views/Focus.tsx";
+import { createCoordinatorActions } from "./coordinatorActions.ts";
+import { createLoopSource } from "./loopSource.ts";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanups.splice(0).reverse().forEach((clean) => clean());
+  resetPendingLaunchesForTests();
+  sessionStorage.clear();
+  localStorage.clear();
+  window.location.hash = "";
+});
+
+/** A launcher that counts every start; a start can be held open, and a worker finished by hand. */
+class CountingLauncher implements WorkerLauncher {
+  readonly name = "fake";
+  agents?: AgentRouter;
+  starts: WorkerStartRequest[] = [];
+  outcomes = new Map<string, WorkerOutcome | null>();
+  /** Set to hold the next start open until release() is called. */
+  hold: { release: () => void } | null = null;
+  /** Workers the launcher can find by attempt after the host lost their handle. */
+  byAttempt = new Map<string, WorkerHandle>();
+  async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    this.starts.push(request);
+    const id = `worker-${this.starts.length}`;
+    this.outcomes.set(id, null);
+    if (this.hold) await new Promise<void>((resolve) => (this.hold!.release = resolve));
+    return { id };
+  }
+  async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    return this.outcomes.get(handle.id) ?? null;
+  }
+  findByAttempt(attemptId: string): WorkerHandle | null {
+    return this.byAttempt.get(attemptId) ?? null;
+  }
+}
+
+function host(opts: { launch?: boolean; prepares?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-zen-safe-handoff-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const at = new Date("2026-12-19T12:00:00.000Z");
+  const api = new LoopApi(dir, {}, () => at);
+  api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir });
+  api.importBoard({
+    title: "Focus",
+    asOf: at.toISOString(),
+    projects: [{ slug: "midi", title: "MIDI Opener", goal: "Verify an input", stand: [] }],
+    steps: [
+      { code: "PREP", project: "midi", group: "Now", kind: "agent", title: "Prepare the input notes", detail: "Review the notes only", acceptance: ["The input notes are ready"], ...(opts.prepares ? { prepares: "INPUT" } : {}) },
+      { code: "NOTES", project: "midi", group: "Now", kind: "agent", title: "Draft the release notes", detail: "Two lines", acceptance: ["Notes drafted"] },
+      { code: "INPUT", project: "midi", group: "Now", kind: "you", title: "Check one key on the MIDI keyboard", detail: "On your own keyboard", instructions: ["Press one key"] }
+    ]
+  });
+  const launcher = new CountingLauncher();
+  let spend: { ok: true } | { ok: false; reason: string } = { ok: true };
+  const deps = { launcher, provider: "claude", spendCheck: () => spend };
+  const calls: { layer: string; args: unknown[] }[] = [];
+  const realLaunch = api.launchBoardStep.bind(api);
+  api.launchBoardStep = (...args: Parameters<LoopApi["launchBoardStep"]>) => {
+    calls.push({ layer: "LoopApi.launchBoardStep", args: [args[0], args[2]] });
+    return realLaunch(...args);
+  };
+  const source = (): OperatorSource => {
+    const made = createLoopSource(api, {
+      conversationsDir: join(dir, "conversations"),
+      visitsFile: join(dir, "visits.json"),
+      now: () => at,
+      ...(opts.launch === false ? {} : { launch: (code: string, revision?: string) => api.launchBoardStep(code, deps, revision) })
+    });
+    const real = made.launchStep.bind(made);
+    made.launchStep = (code, revision) => {
+      calls.push({ layer: "OperatorSource.launchStep", args: [code, revision] });
+      return real(code, revision);
+    };
+    return made;
+  };
+  const step = (code: string) => api.board().steps.find((s) => s.code === code)!;
+  return { dir, api, launcher, deps, source, calls, step, setSpend: (value: typeof spend) => (spend = value) };
+}
+
+async function settle(rounds = 6) {
+  for (let i = 0; i < rounds; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 15))));
+}
+
+/** One device: the app over its own source, with its launch presses counted. */
+async function device(source: OperatorSource, node: ReactNode) {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  cleanups.push(() => {
+    act(() => root.unmount());
+    el.remove();
+  });
+  const Refresh = () => {
+    const bump = useBump();
+    return <button type="button" className="test-refresh" onClick={bump}>Refresh test client</button>;
+  };
+  await act(async () => root.render(<SourceProvider source={source} pollMs={0}><TalkProvider><Refresh />{node}</TalkProvider></SourceProvider>));
+  await settle();
+  const sheet = () => el.querySelector<HTMLElement>("[role=dialog]");
+  const buttons = (where: ParentNode = sheet() ?? el) => [...where.querySelectorAll<HTMLElement>("button, a")].map((b) => b.textContent?.trim() ?? "");
+  const press = async (label: string, where: ParentNode = sheet() ?? el) => {
+    const button = [...where.querySelectorAll<HTMLElement>("button, a")].find((b) => b.textContent?.trim() === label);
+    expect(button, label).toBeDefined();
+    await act(async () => button!.click());
+    await settle(4);
+  };
+  const refresh = async () => {
+    await act(async () => el.querySelector<HTMLButtonElement>(".test-refresh")!.click());
+    await settle();
+  };
+  const row = (code: string) => {
+    const found = [...el.querySelectorAll<HTMLElement>("li.step-row")].find((li) => li.querySelector(`a.step-main[aria-label^="Focus ${code},"]`) && !li.closest("[role=dialog]"));
+    expect(found, `row ${code}`).toBeDefined();
+    return found!;
+  };
+  return { el, sheet, buttons, press, refresh, row };
+}
+
+const stageWords = (where: ParentNode) =>
+  [...where.querySelectorAll<HTMLElement>('[aria-label="Launch progress"] li')].map((li) => `${li.dataset.stage}:${li.hasAttribute("data-reached") ? "yes" : "no"}`);
+
+describe("the right way to act", () => {
+  it("offers Do it myself for the operator's step and Launch agent for an eligible agent step", async () => {
+    const h = host();
+    const focus = await device(h.source(), <Focus step={null} />);
+    expect(focus.buttons(focus.row("INPUT"))).toContain("Do it myself");
+    expect(focus.buttons(focus.row("PREP"))).toContain("Launch agent");
+    expect(focus.buttons(focus.row("INPUT"))).not.toContain("Launch agent");
+    expect(focus.buttons(focus.row("PREP"))).not.toContain("Do it myself");
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+
+  it("an operator-only device check offers independent preparation only where a separate agent step is authorized for it", async () => {
+    const without = host();
+    const plain = await device(without.source(), <Focus step="INPUT" />);
+    expect(plain.sheet()!.textContent).toContain("Press one key");
+    expect(plain.sheet()!.querySelector('[aria-label="Independent preparation"]')).toBeNull();
+    expect(plain.buttons()).not.toContain("Open the preparation");
+    expect(plain.buttons()).not.toContain("Launch agent");
+
+    const withPrep = host({ prepares: true });
+    const offered = await device(withPrep.source(), <Focus step="INPUT" />);
+    const section = offered.sheet()!.querySelector('[aria-label="Independent preparation"]')!;
+    expect(section.textContent).toContain("Prepare the input notes");
+    // It opens the preparation's own step; nothing launches from the operator's checklist.
+    expect(section.querySelector("a")!.getAttribute("href")).toMatch(/\/board\/PREP$/);
+    expect(offered.buttons()).not.toContain("Launch agent");
+    expect(withPrep.launcher.starts).toHaveLength(0);
+
+    // A board can't name a preparation for anything but an operator step in the same project.
+    expect(() => withPrep.api.importBoard({
+      title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener", goal: "x", stand: [] }],
+      steps: [
+        { code: "A", project: "midi", kind: "agent", title: "A", acceptance: ["a"], prepares: "B" },
+        { code: "B", project: "midi", kind: "agent", title: "B", acceptance: ["b"] }
+      ]
+    })).toThrow(/isn't one of your steps/);
+  });
+
+  it("the absence of a permitted path yields a proposal only", async () => {
+    const h = host({ launch: false });
+    const focus = await device(h.source(), <Focus step="PREP" />);
+    const sheet = focus.sheet()!;
+    expect(focus.buttons()).not.toContain("Launch agent");
+    expect(sheet.querySelector(".step-proposal")!.textContent).toMatch(/Proposal: start the app with launching on/);
+    expect(h.calls).toEqual([]);
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+});
+
+describe("plan barriers", () => {
+  it("explains a same-plan barrier with a proposal and never skips it; another plan's eligible work still starts", async () => {
+    const h = host();
+    const blocked = h.api.addPlan("midi", { title: "Ship 5.8", outcome: "Released" });
+    // The operator's own step comes first; the agent's step after it lists no dependency: plan order still holds it.
+    h.api.addTask("midi", { planId: blocked.id, title: "Plug in the keyboard", acceptance: ["Plugged in"], owner: "operator", instructions: ["Plug it in"] });
+    const later = h.api.addTask("midi", { planId: blocked.id, title: "Record the demo", acceptance: ["Demo recorded"] });
+    const listed = h.api.addTask("midi", { planId: blocked.id, title: "Mix the demo", acceptance: ["Mixed"], dependsOn: [later.id] });
+    const other = h.api.addPlan("midi", { title: "Docs", outcome: "Docs updated" });
+    const free = h.api.addTask("midi", { planId: other.id, title: "Update the README", acceptance: ["README updated"] });
+
+    await expect(h.api.launchTask("midi", later.id, h.deps)).rejects.toThrow(
+      /"Record the demo" waits for "Plug in the keyboard" in the same plan, so it doesn't start ahead of it\. Proposal: finish "Plug in the keyboard" first, or restructure the plan/);
+    await expect(h.api.launchTask("midi", listed.id, h.deps)).rejects.toThrow(/waits for "Record the demo" and "Plug in the keyboard" in the same plan.*Proposal:.*restructure/);
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(h.api.getProject("midi").tasks.find((t) => t.id === later.id)).toMatchObject({ status: "ready", attempts: [] });
+
+    const started = await h.api.launchTask("midi", free.id, h.deps);
+    expect(started.taskId).toBe(free.id);
+    expect(h.launcher.starts.map((s) => s.task.id)).toEqual([free.id]);
+  });
+
+  it("refuses a board relaunch held by its own plan before changing the step's task", async () => {
+    const h = host();
+    const s = h.source();
+    await s.launchStep("PREP");
+    h.launcher.outcomes.set("worker-1", { kind: "failed", summary: "The notes were missing", retryable: true });
+    await h.api.pollWorkers(h.deps);
+    const taskId = h.step("PREP").taskId!;
+    // The operator takes the failure card's Try again, so the step may launch again.
+    const failure = h.api.listCards({ open: true }).find((c) => c.taskId === taskId)!;
+    h.api.answerCard(failure.id, { optionId: "retry" });
+    // A dependency added to the step's own plan after the failure.
+    const planId = h.api.getProject("midi").tasks.find((t) => t.id === taskId)!.planId;
+    const first = h.api.addTask("midi", { planId, title: "Collect the notes", acceptance: ["Collected"] });
+    h.api.store.updateProject("midi", (p) => void (p.tasks.find((t) => t.id === taskId)!.dependsOn = [first.id]));
+    const before = h.api.getProject("midi").tasks.find((t) => t.id === taskId)!;
+    await expect(s.launchStep("PREP")).rejects.toThrow(/waits for "Collect the notes" in the same plan.*Proposal:/);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(h.api.getProject("midi").tasks.find((t) => t.id === taskId)).toEqual(before);
+  });
+});
+
+describe("rechecked at launch", () => {
+  it("each refusal names its reason and starts no worker; a duplicate request starts at most one", async () => {
+    const h = host();
+    const s = h.source();
+    const reviewed = (await s.board()).steps.find((step) => step.code === "PREP")!.selectionRevision;
+    const refusals: [string, () => void, RegExp, () => void][] = [
+      ["stale permission", () => h.api.reviseBoardStep("PREP", { detail: "Review and rewrite the notes", why: "Scope grew", by: "rowan" }), /review it again/, () => {}],
+      ["pause", () => h.api.updateSettings("midi", { paused: true }), /project is paused/, () => h.api.updateSettings("midi", { paused: false })],
+      ["OFF switch", () => h.api.store.kill("Stopped for the night"), /OFF switch is set/, () => h.api.store.unkill()],
+      ["exhausted budget", () => h.setSpend({ ok: false, reason: "Spend guard: this month's budget is exhausted." }), /budget is exhausted/, () => h.setSpend({ ok: true })],
+      ["absent agent", () => (h.launcher.agents = new AgentRouter(h.api.store, { env: {}, preflight: () => "Claude Code isn't installed on this host." })), /isn't installed/, () => (h.launcher.agents = undefined)]
+    ];
+    for (const [what, set, reason, clear] of refusals) {
+      set();
+      // The stale race sends the revision the operator reviewed; every other press sends the one it sees now.
+      const revision = what === "stale permission" ? reviewed : (await s.board()).steps.find((step) => step.code === "PREP")!.selectionRevision;
+      await expect(s.launchStep("PREP", revision), what).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(reason) });
+      clear();
+      expect(h.launcher.starts, what).toHaveLength(0);
+      expect(h.step("PREP").task, what).toBeNull();
+    }
+
+    // Capacity: one worker at a time, and NOTES holds it.
+    h.api.updateSettings("midi", { maxConcurrent: 1 });
+    await s.launchStep("NOTES");
+    await expect(s.launchStep("PREP")).rejects.toThrow(/can't start another worker: 1 of 1 workers running/);
+    expect(h.launcher.starts.map((r) => r.task.title)).toEqual(["NOTES: Draft the release notes"]);
+    h.api.updateSettings("midi", { maxConcurrent: 3 });
+
+    // A double tap: two requests at once start one worker; the other names why.
+    const results = await Promise.allSettled([s.launchStep("PREP"), s.launchStep("PREP")]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: expect.objectContaining({ message: expect.stringMatching(/already running/) }) });
+    expect(h.launcher.starts).toHaveLength(2);
+    // Every gate held: the hand launch is the operator's, and the step's own words and criteria went to the worker.
+    const attempt = h.step("PREP").task!.last!;
+    expect(attempt.launchedBy).toBe("operator");
+    expect(h.launcher.starts[1].task.acceptance).toEqual(["The input notes are ready"]);
+  });
+
+  it("a press goes through OperatorSource.launchStep to LoopApi.launchBoardStep, with the host's live checks, not the page's", async () => {
+    const h = host();
+    const focus = await device(h.source(), <Focus step="PREP" />);
+    // The page still offers Launch agent, but the host's spend guard now refuses.
+    h.setSpend({ ok: false, reason: "Spend guard: this month's budget is exhausted." });
+    await focus.press("Launch agent");
+    const reviewed = (await h.source().board()).steps.find((s) => s.code === "PREP")!.selectionRevision;
+    expect(h.calls).toEqual([
+      { layer: "OperatorSource.launchStep", args: ["PREP", reviewed] },
+      { layer: "LoopApi.launchBoardStep", args: ["PREP", reviewed] }
+    ]);
+    expect(focus.sheet()!.querySelector("[role=alert]")!.textContent).toMatch(/budget is exhausted/);
+    expect(h.launcher.starts).toHaveLength(0);
+    h.setSpend({ ok: true });
+
+    // The host set its OFF switch after the page read it: the live check refuses the press the page offered.
+    h.api.store.kill("Stopped for the night");
+    await focus.press("Launch agent");
+    expect(h.calls).toHaveLength(4);
+    expect(focus.sheet()!.querySelector("[role=alert]")!.textContent).toMatch(/review it again/);
+    expect(h.launcher.starts).toHaveLength(0);
+    // Reviewed, the sheet has no permitted path: a proposal, no button.
+    await focus.press("Review this step again");
+    expect(focus.buttons()).not.toContain("Launch agent");
+    expect(focus.sheet()!.querySelector(".step-proposal")!.textContent).toMatch(/OFF switch is set\. Proposal: clear the OFF switch/);
+
+    h.api.store.unkill();
+    await focus.refresh();
+    await focus.press("Review this step again");
+    await focus.press("Launch agent");
+    expect(h.calls.at(-1)!.layer).toBe("LoopApi.launchBoardStep");
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("distinguishes manual from unattended authority", async () => {
+    const h = host();
+    const s = h.source();
+    // The loop's own ticks are off, yet the operator's deliberate press starts the step.
+    expect(h.api.switches().enabled).toBe(false);
+    await s.launchStep("PREP");
+    expect(h.step("PREP").task!.last!.launchedBy).toBe("operator");
+    // Unattended, the loop never starts a Focus Board step: its plan stays paused for hand launches.
+    h.api.setLoopOn(true);
+    await h.api.tick({ ...h.deps });
+    expect(h.launcher.starts.map((r) => r.task.title)).toEqual(["PREP: Prepare the input notes"]);
+    expect(h.step("NOTES").task).toBeNull();
+  });
+
+  it("recovers an ambiguous start by its linked task and attempt before considering a retry", async () => {
+    const h = host();
+    const s = h.source();
+    // The host stopped between claiming the attempt and saving the worker's handle.
+    h.launcher.hold = { release: () => {} };
+    const lost = s.launchStep("PREP");
+    await vi.waitFor(() => expect(h.launcher.starts).toHaveLength(1));
+    const claimed = h.step("PREP").task!;
+    expect(claimed).toMatchObject({ status: "running", attempts: 1 });
+    expect(claimed.last!.workerId).toBeNull();
+    h.launcher.hold.release();
+    await lost;
+    h.api.store.updateProject("midi", (p) => void (p.tasks.find((t) => t.id === claimed.id)!.attempts.at(-1)!.workerId = null));
+
+    // Another press is refused with the attempt it is checking; no second worker.
+    await expect(s.launchStep("PREP")).rejects.toThrow(new RegExp(`^Checking start: PREP already has attempt ${claimed.last!.id} on task ${claimed.id}`));
+    expect(h.launcher.starts).toHaveLength(1);
+
+    // The poll finds the worker by that attempt and adopts it, rather than failing or retrying.
+    h.launcher.byAttempt.set(claimed.last!.id, { id: "worker-1" });
+    await h.api.pollWorkers(h.deps);
+    expect(h.step("PREP").task).toMatchObject({ id: claimed.id, status: "running", attempts: 1, last: { id: claimed.last!.id, workerId: "worker-1" } });
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+});
+
+describe("telling a launch only from evidence", () => {
+  it("shows Requested, then Accepted and Running from the attempt; a failure keeps the request and offers a permitted recovery", async () => {
+    const h = host();
+    const focus = await device(h.source(), <Focus step="PREP" />);
+    h.launcher.hold = { release: () => {} };
+    await focus.press("Launch agent");
+    // Sent, but the host hasn't answered: Requested only, and no way to press again.
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Requested");
+    expect(stageWords(focus.sheet()!)).toEqual(["Requested:yes", "Accepted:no", "Running:no", "Finished:no"]);
+    expect(focus.buttons()).not.toContain("Launch agent");
+
+    h.launcher.hold.release();
+    await settle();
+    await focus.refresh();
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+    expect(stageWords(focus.sheet()!)).toEqual(["Requested:yes", "Accepted:yes", "Running:yes", "Finished:no"]);
+
+    h.launcher.outcomes.set("worker-1", { kind: "failed", summary: "The notes folder was missing", retryable: true });
+    await h.api.pollWorkers(h.deps);
+    await focus.refresh();
+    // The original request is kept, word for word, with its failed attempt.
+    const step = h.step("PREP");
+    expect(step).toMatchObject({ title: "Prepare the input notes", detail: "Review the notes only", acceptance: ["The input notes are ready"] });
+    expect(step.task).toMatchObject({ attempts: 1, last: { outcome: "failed", summary: "The notes folder was missing" } });
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Failed");
+    expect(focus.sheet()!.textContent).toContain("The worker failed: The notes folder was missing Your request is kept as it was.");
+    expect(stageWords(focus.sheet()!)).toEqual(["Requested:yes", "Accepted:yes", "Running:yes", "Finished:yes"]);
+    // The permitted recovery is the failure card's own Try again, then Launch again.
+    await focus.press("Review this step again");
+    const card = h.api.listCards({ open: true }).find((c) => c.taskId === step.task!.id)!;
+    expect(card.options.map((o) => o.id)).toContain("retry");
+    expect(focus.sheet()!.textContent).toContain(card.title);
+    expect(h.launcher.starts).toHaveLength(1);
+    h.api.answerCard(card.id, { optionId: "retry" });
+    await focus.refresh();
+    await focus.press("Review this step again");
+    await focus.press("Launch again");
+    expect(h.launcher.starts).toHaveLength(2);
+    expect(h.step("PREP").task).toMatchObject({ id: step.task!.id, attempts: 2 });
+  });
+
+  it("an agent cannot record an answer on behalf of the person", async () => {
+    const h = host();
+    const source = h.source();
+    await source.launchStep("PREP");
+    h.launcher.outcomes.set("worker-1", { kind: "needs-you", summary: "Which keyboard?", question: "Which keyboard should I use?", questionKey: "keyboard", options: [{ id: "a", label: "The red one", consequence: "Uses red" }, { id: "b", label: "The blue one", consequence: "Uses blue" }] });
+    await h.api.pollWorkers(h.deps);
+    const card = h.api.listCards({ open: true }).find((c) => c.questionKey === "keyboard")!;
+    // The worker's own outcome asks; it never answers.
+    expect(card.answer).toBeNull();
+    // The coordinator (an agent) can answer only with the operator's own words, quoted from their latest message.
+    const verbs = createCoordinatorActions({
+      source, log: { append: () => {} }, pulls: {} as never, reviews: {} as never, allowedRepos: async () => [],
+      logFile: join(h.dir, "coordinator-actions.jsonl"), settleMs: 0
+    })({ slug: "midi", operatorWords: "How is the input step going?" });
+    const answer = verbs.find((v) => v.name === "answer_card")!;
+    expect(await answer.run({ cardId: card.id, optionId: "a", quote: "use the red one" })).toMatch(/^Not done\./);
+    expect(h.api.listCards({ open: false }).find((c) => c.id === card.id)!.answer).toBeNull();
+    // A launch is no answer either.
+    await expect(source.launchStep("PREP")).rejects.toThrow(/waiting on your answer/);
+    expect(h.api.listCards({ open: false }).find((c) => c.id === card.id)!.answer).toBeNull();
+  });
+
+  it("a lost answer shows Checking start in the step's sheet, sends no second launch, and shows the matching attempt once the host does", async () => {
+    const h = host();
+    const source = h.source();
+    const real = source.launchStep.bind(source);
+    let posts = 0;
+    // The host starts the worker and answers 200; the response is lost on the way back.
+    source.launchStep = async (code, revision) => {
+      posts += 1;
+      await real(code, revision);
+      throw new TypeError("Failed to fetch");
+    };
+    const focus = await device(source, <Focus step="PREP" />);
+    const second = await device(h.source(), <Focus step={null} />);
+    await focus.press("Launch agent");
+    await focus.refresh();
+    const sheet = focus.sheet()!;
+    expect(posts).toBe(1);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(sheet.textContent).not.toMatch(/failed to fetch/i);
+    expect(sheet.querySelector("[role=alert]")).toBeNull();
+    // The sheet reconciled the read by the linked task and the new attempt: running, shown read-only.
+    expect(sheet.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+    expect(stageWords(sheet)).toEqual(["Requested:yes", "Accepted:yes", "Running:yes", "Finished:no"]);
+    expect(focus.buttons()).not.toContain("Launch agent");
+    expect(focus.buttons()).not.toContain("Launch again");
+    // The other view of the step, mounted before the press, offers no launch either.
+    await second.refresh();
+    expect(second.buttons(second.row("PREP"))).not.toContain("Launch agent");
+    expect(posts).toBe(1);
+  });
+
+  it("with no evidence at all it keeps checking, never resends, and Check again only reads", async () => {
+    const h = host();
+    const source = h.source();
+    let posts = 0;
+    // The request never reached the host.
+    source.launchStep = async () => {
+      posts += 1;
+      throw new TypeError("Failed to fetch");
+    };
+    const focus = await device(source, <Focus step="PREP" />);
+    await focus.press("Launch agent");
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    expect(focus.sheet()!.textContent).toContain("Checking start. The host hasn't shown this launch yet");
+    expect(focus.buttons()).not.toContain("Launch agent");
+    await focus.press("Check again");
+    await focus.press("Check again");
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    expect(posts).toBe(1);
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+
+  it("an unreadable or proxy reply is unknown, not a refusal; a host refusal clears the request", () => {
+    expect(new OperatorError("unavailable", "Unreadable reply from /board/:code/launch", false).hostAnswered).toBe(false);
+    const step = { code: "PREP", kind: "agent", task: null } as unknown as BoardStep;
+    const baseline = launchBaseline(step);
+    setPendingLaunch("PREP", { baseline, phase: "unknown" });
+    expect(mayRequestLaunch(step)).toBe(false);
+    expect(launchProgress(step, { baseline, phase: "unknown" })!.word).toBe("Checking start");
+    // An attempt on another task is no evidence for this press.
+    const elsewhere = { ...step, task: { id: "other", status: "running", attempts: 1, last: { id: "a1", workerId: "w", endedAt: null } } } as unknown as BoardStep;
+    expect(launchProgress(elsewhere, { baseline: { taskId: "mine", attemptId: null, attempts: 0 }, phase: "unknown" })!.word).toBe("Checking start");
+    // Once the matching attempt has ended, a new deliberate press is allowed.
+    const ended = { ...step, task: { id: "t1", status: "failed", attempts: 1, last: { id: "a1", workerId: "w", endedAt: "2026-12-19T12:05:00.000Z", outcome: "failed", summary: null } } } as unknown as BoardStep;
+    expect(mayRequestLaunch(ended)).toBe(true);
+    expect(launchProgress(ended, { baseline, phase: "unknown" })!.word).toBe("Failed");
+  });
+});

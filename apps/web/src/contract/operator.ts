@@ -371,6 +371,8 @@ export interface TaskAttempt {
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
   launchedBy?: "loop" | "operator";
+  /** A shared-host release the loop drives without a worker session (src/loop/types.ts). */
+  hostDeploy?: { phase: "waiting" | "executing" | "checking-app" };
   /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
   sessionId?: string | null;
   /** The attempt whose session this one continued (the operator's Resume). */
@@ -681,6 +683,8 @@ export interface BoardStep {
   acceptance?: string[];
   persona?: PersonaId;
   allowTools?: string[];
+  /** Agent steps: the operator step in the same project this one prepares, as its own separately launched step. */
+  prepares?: string;
   instructions?: BoardInstruction[];
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
@@ -1526,7 +1530,9 @@ export interface StandingAllow {
 export class OperatorError extends Error {
   constructor(
     readonly code: "not_found" | "invalid" | "conflict" | "unavailable",
-    message: string
+    message: string,
+    /** False when no host answer was read (an unreadable or proxy reply): what happened is unknown. */
+    readonly hostAnswered: boolean = true
   ) {
     super(message);
     this.name = "OperatorError";

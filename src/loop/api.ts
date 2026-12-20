@@ -29,6 +29,7 @@ import {
   movePlan,
   pausePlan,
   planQueue,
+  samePlanBarrier,
   settlePlanIfComplete,
   taskSize,
   isOperatorTask,
@@ -1515,7 +1516,8 @@ export class LoopApi {
       }
       if (step.doneAt) throw new Error(`${step.code} is marked done. Mark it not done first to run it again.`);
       // Refuse before creating anything, so a refused press leaves the board as it was.
-      const refusal = stepBusyReason(project, step) ?? launchRefusal(full, project, this.clock());
+      const linked = step.taskId ? project.tasks.find((task) => task.id === step.taskId) : undefined;
+      const refusal = stepBusyReason(project, step) ?? (linked ? samePlanBarrier(project, linked) : null) ?? launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
       const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
       const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));

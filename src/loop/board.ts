@@ -53,6 +53,13 @@ export interface BoardStep {
   persona?: PersonaId;
   /** Agent steps: extra worker permissions (Claude Code --allowedTools rules). */
   allowTools?: string[];
+  /**
+   * Agent steps: the code of the operator ("you") step in the same project
+   * this step prepares. The board lists it as that step's independent
+   * preparation; it launches only as its own step, under every launch rail.
+   * An operator step with no such agent step offers no preparation.
+   */
+  prepares?: string;
   /** You steps: the instructions, one per line, in order. */
   instructions?: BoardInstruction[];
 
@@ -397,9 +404,19 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       }
       const allow = cleanAllowTools(strings(item.allowTools, `Step ${code} allowTools`));
       if (allow.length > 0) step.allowTools = allow;
+      const prepares = optText(item.prepares, `Step ${code} prepares`, 24);
+      if (prepares) step.prepares = prepares;
     }
     return step;
   });
+  for (const step of steps) {
+    if (!step.prepares) continue;
+    const target = steps.find((other) => other.code.toUpperCase() === step.prepares!.toUpperCase());
+    if (!target || target.project !== step.project || target.kind !== "you") {
+      throw new Error(`Step ${step.code} prepares "${step.prepares}", which isn't one of your steps in ${step.project}.`);
+    }
+    step.prepares = target.code;
+  }
   return {
     schema: BOARD_SCHEMA,
     title: optText(raw.title, "Board title", 120) ?? "Focus Board",
@@ -551,8 +568,14 @@ export function ensureBoardPlan(project: LoopProject, goal: string, now: Date): 
 export function stepBusyReason(project: LoopProject, step: BoardStep): string | null {
   const existing = step.taskId ? project.tasks.find((task) => task.id === step.taskId) : undefined;
   switch (existing?.status) {
-    case "running":
+    case "running": {
+      // A start whose worker handle was never saved is ambiguous: recover it by its task and attempt, never start a second.
+      const attempt = existing.attempts.at(-1);
+      if (attempt && !attempt.workerId && !attempt.endedAt && !attempt.hostDeploy) {
+        return `Checking start: ${step.code} already has attempt ${attempt.id} on task ${existing.id}, with no confirmed worker yet, so nothing new starts. The next check finds its worker by that attempt, or marks it failed so you can launch again.`;
+      }
       return `${step.code} is already running.`;
+    }
     case "needs-you":
       return `${step.code} is waiting on your answer to its card.`;
     case "done":
