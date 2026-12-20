@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { HelpOverTime } from "../components/HelpOverTime.tsx";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
 import { go, href } from "../client/router.ts";
@@ -237,6 +238,8 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
       )}
 
       {!step.doneAt && board && <Preparation step={step} board={board} />}
+
+      {!step.doneAt && <HelpOverTime help={step.help} />}
 
       {!step.doneAt && board && <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} />}
 

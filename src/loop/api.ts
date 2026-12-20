@@ -6,6 +6,7 @@ import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
+import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
@@ -71,7 +72,8 @@ import {
   type BoardRefreshReport,
   type BoardStep,
   type BoardView,
-  type PrReader
+  type PrReader,
+  boardFile
 } from "./board.js";
 import { nextCheckedAt } from "./instructions.js";
 import { foldDeploySteps } from "./deployStep.js";
@@ -82,7 +84,7 @@ import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from
 import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
-import { LoopStore } from "./store.js";
+import { LoopStore, withFileLock } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { DeclaredVisions } from "./visions.js";
 import { portfolioTrace, suggestSynthesis, traceIntentions, VisionLedger, type IntentionTraceView, type LedgerInput, type LedgerReceipt, type PortfolioTraceView, type SynthesisView } from "./visionTrace.js";
@@ -94,7 +96,7 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
-import { changeTaskNote, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -194,12 +196,25 @@ function boardStepScope(step: BoardStep): string {
   return JSON.stringify([step.code, step.project, step.kind, step.title, step.detail, step.acceptance, step.persona, step.allowTools, step.parked ?? null, Boolean(step.doneAt), step.taskId ?? null]);
 }
 
+/** What one help pass did for a request's highest stage (LoopApi.advanceHelp). */
+export interface HelpAdvance {
+  key: string;
+  project: string;
+  requestId: string;
+  stage: PreparingStage;
+  action: "dispatched" | "recorded" | "blocked" | "proposal" | "deferred";
+  attemptId: string | null;
+  reason: string | null;
+}
+
 /** A deliberate press's key from the operator app (LoopApi.launchBoardStep). */
 const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
 export class LoopApi {
   readonly store: LoopStore;
   private readonly waits: WaitClock;
+  /** Help over time's durable claims (helpOverTime.ts), one per project, request, scope revision and stage. */
+  readonly helpClaims: HelpClaims;
   /** How Arcadia Local runs programs; tests swap in fakes so the real proxy is never touched. */
   localDeps: LocalDeps = realLocalDeps;
 
@@ -208,6 +223,7 @@ export class LoopApi {
     // Every name this process shows or writes follows this host's Settings (personas.ts personaName).
     setPersonaNameSource(() => this.store.readConfig().personaNames ?? {});
     this.waits = new WaitClock(stateDir);
+    this.helpClaims = new HelpClaims(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
     this.visionLedger = new VisionLedger(this.store.stateDir, () => this.visions.portfolio(), (slug) => this.store.readProject(slug) !== null, clock);
@@ -291,15 +307,201 @@ export class LoopApi {
     }
   }
 
-  cardsWithWaitTiming(query: CardQuery = {}): (DecisionCard & { wait?: WaitTiming })[] {
+  /**
+   * Help over time (helpOverTime.ts, REQ-06) for every waiting operator request: read-only.
+   * It starts nothing, calls no model, sends nothing and asks for no permission.
+   */
+  helpOverTime(scope?: readonly string[], authorities: readonly HelpAuthority[] = []): HelpProjection[] {
+    return this.helpAt(this.clock(), scope, authorities);
+  }
+
+  /** helpOverTime at one given time, optionally over a snapshot the caller already read at that time. */
+  private helpAt(now: Date, scope?: readonly string[], authorities: readonly HelpAuthority[] = [], read?: ReturnType<typeof readWorkSnapshot>): HelpProjection[] {
+    const snapshot = read ?? withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
+    let claims: HelpClaim[] = [];
+    let claimsReadable = true;
+    try {
+      claims = this.helpClaims.read();
+    } catch {
+      claimsReadable = false;
+    }
+    const { board, unknown } = readWorkBoard(this.store.stateDir);
+    let cards: DecisionCard[] = [];
+    try {
+      cards = this.store.readCards().cards;
+    } catch {
+      cards = [];
+    }
+    const killed = this.store.isKilled();
+    return snapshot.projects.flatMap((entry) => {
+      let project: LoopProject | null = null;
+      try {
+        project = readWorkProject(this.store, entry.slug);
+      } catch {
+        project = null;
+      }
+      const steps = unknown ? [] : board?.steps.filter((step) => step.project === entry.slug) ?? [];
+      return entry.items.flatMap((item) => {
+        let help: HelpProjection | null;
+        try {
+          help = projectHelp({ item, project, board: steps, cards: cards.filter((card) => card.project === entry.slug), now, killed, claims, authorities, env: this.env });
+        } catch {
+          // A damaged nested record offers no help; the snapshot already shows the item as needing a refresh.
+          help = null;
+        }
+        if (!help) return [];
+        // An unreadable claims ledger hides earlier results: treat them as unknown, which blocks further work.
+        return claimsReadable ? [help] : [{ ...help, stage: null, proposals: [], gathered: null, candidate: null, candidateNote: null, mode: "proposal-only" as const,
+          suppressed: { cause: "unverified" as const, reason: "The record of earlier help is unreadable, so no stage runs." } }];
+      });
+    });
+  }
+
+  /**
+   * Prepares work for the highest stage each waiting request has reached, only where a separately verified
+   * authority covers it exactly (helpOverTime.ts HelpAuthority). With none, nothing is read twice and nothing
+   * starts: the stages stay proposals. A durable claim keyed by project, request, scope revision and stage is
+   * written before the existing launch operation runs; a key is attempted at most once, and a claim whose result
+   * is unknown blocks every further attempt for its request. Lower stages a host missed while away never run.
+   */
+  async advanceHelp(deps: Omit<TickDeps, "store" | "env" | "now">, authorities: readonly HelpAuthority[]): Promise<HelpAdvance[]> {
+    if (authorities.length === 0) return [];
+    const full: TickDeps = { ...deps, store: this.store, env: this.env, now: this.clock };
+    return withLaunchLock(full, async () => {
+      const results: HelpAdvance[] = [];
+      for (const help of this.helpOverTime(undefined, authorities)) {
+        const result = await this.advanceOne(full, help, authorities);
+        if (result) results.push(result);
+      }
+      return results;
+    });
+  }
+
+  private async advanceOne(deps: TickDeps, help: HelpProjection, authorities: readonly HelpAuthority[]): Promise<HelpAdvance | null> {
+    const stage = help.stage;
+    const preparing = isPreparingStage(stage) ? stage : null;
+    let project: LoopProject | null;
+    let claims: HelpClaim[];
+    try {
+      project = readWorkProject(this.store, help.project);
+      if (!project) throw new Error("The project is missing.");
+      // Recover each earlier dispatch of this request by its key before anything else: help's own receipt, or unknown.
+      for (const claim of this.helpClaims.read().filter((row) => row.project === help.project && row.requestId === help.requestId && row.result === "pending")) {
+        const attempt = claimedAttempt(project, claim);
+        this.helpClaims.settle(claim.key, attempt ? { result: "started", attemptId: attempt.id } : { result: "unknown", reason: "The dispatch has no receipt and no attempt help claimed carries its key." });
+      }
+      claims = this.helpClaims.read().filter((row) => row.project === help.project && row.requestId === help.requestId);
+    } catch (error) {
+      // Unreadable evidence fails closed for this request only: nothing dispatches, pending claims stay as they are.
+      if (!preparing || help.suppressed) return null;
+      return { key: helpClaimKey(help.project, help.requestId, preparing), project: help.project, requestId: help.requestId, stage: preparing,
+        action: "blocked", attemptId: null, reason: `Its records can't be read, so nothing starts: ${(error as Error).message}` };
+    }
+    // No preparing stage, or a suppressed request: nothing to report and nothing starts.
+    if (!preparing || help.suppressed) return null;
+    const key = helpClaimKey(help.project, help.requestId, preparing);
+    const base = { key, project: help.project, requestId: help.requestId, stage: preparing };
+    const recorded = claims.find((row) => row.key === key);
+    // A deferred claim saved no attempt: the same key is reconsidered below with every check fresh. Anything else is final.
+    if (recorded && recorded.result !== "deferred") return { ...base, action: "recorded", attemptId: claimedAttempt(project, recorded)?.id ?? recorded.attemptId, reason: recorded.reason ?? null };
+    const unknownResult = claims.find((row) => row.result === "unknown" || row.result === "pending" || (row.result === "started" && !claimedAttempt(project, row)));
+    if (unknownResult) return { ...base, action: "blocked", attemptId: null, reason: "An earlier help attempt's result is unknown, so nothing more starts for this request." };
+    const proposal = help.proposals[0];
+    const now = this.clock();
+    const authority = help.mode === "authorized" ? authorities.find((grant) => coversExactly(grant, project, help.project, help.requestId, preparing, proposal, now) &&
+      independentRefusal(project, project.tasks.find((task) => task.id === grant.taskId), project.tasks.filter((task) => help.blockerTaskIds.includes(task.id)), new Set(help.heldTaskIds), this.env) === null) : undefined;
+    const failed = Object.values(help.checks).find((check, index) => index < 4 && !check.ok);
+    const gate = loopGate(this.store, this.env);
+    const refusal = !authority ? help.checks.authorization.detail : failed ? failed.detail : gate.state !== "on" ? `Automatic starts are off: ${gate.reason}` : null;
+    if (refusal || !authority) return { ...base, action: "proposal", attemptId: null, reason: refusal };
+    const requestKey = helpRequestKey(key);
+    // A reconsidered key keeps its original task: one durable claim per key, never re-targeted.
+    if (recorded && recorded.taskId !== authority.taskId) return { ...base, action: "proposal", attemptId: null, reason: "The authority names another task than this key's claim." };
+    try {
+      if (recorded) {
+        if (!this.helpClaims.reclaim(key, now.toISOString())) return { ...base, action: "recorded", attemptId: null, reason: null };
+      } else {
+        const claimed = this.helpClaims.claim({
+          key, project: help.project, requestId: help.requestId, scopeRevision: scopeRevisionOf(help.requestId), stage: preparing,
+          taskId: authority.taskId, requestKey, claimedAt: now.toISOString(), attemptId: null, result: "pending"
+        });
+        if (!claimed.created) return { ...base, action: "recorded", attemptId: claimed.row.attemptId, reason: null };
+      }
+    } catch (error) {
+      return { ...base, action: "blocked", attemptId: null, reason: `The help claims record can't be written, so nothing starts: ${(error as Error).message}` };
+    }
+    // At the attempt's claim, after every await, at one time `at`: the same request, stage and inputs, the target
+    // still able to go ahead (plan approved and not parked, no conflicting module, dependencies done), capacity,
+    // the grant's allowance and the gate, or nothing starts.
+    const recheck = (fresh: LoopProject, at: Date) => {
+      const live = this.helpAt(at, [help.project], [authority]).find((entry) => entry.itemId === help.itemId);
+      if (!live || live.requestId !== help.requestId) throw new Error("The request changed before the start, so nothing started.");
+      if (live.suppressed) throw new Error(`${live.suppressed.reason} Nothing started.`);
+      if (live.stage !== preparing) throw new Error("The help stage changed before the start, so nothing started.");
+      const changed = Object.values(live.checks).find((check, index) => index < 4 && !check.ok);
+      if (changed) throw new Error(`${changed.detail} Nothing started.`);
+      const target = independentRefusal(fresh, fresh.tasks.find((task) => task.id === authority.taskId), fresh.tasks.filter((task) => live.blockerTaskIds.includes(task.id)), new Set(live.heldTaskIds), this.env);
+      if (target) throw new Error(`${target} Nothing started.`);
+      const cap = projectCap(fresh, at);
+      if (!cap.ok) throw new Error(`No remaining capacity: ${cap.reason}. Nothing started.`);
+      if (live.mode !== "authorized" || !coversExactly(authority, fresh, help.project, help.requestId, preparing, live.proposals[0], at)) {
+        throw new Error("The authority no longer covers this exact task, inputs and allowance, so nothing started.");
+      }
+      const liveGate = loopGate(this.store, this.env);
+      if (liveGate.state !== "on") throw new Error(`Automatic starts are off: ${liveGate.reason} Nothing started.`);
+      const earlier = this.helpClaims.read().find((other) => other.key !== key && other.project === help.project && other.requestId === help.requestId &&
+        (other.result === "pending" || other.result === "unknown" || (other.result === "started" && !claimedAttempt(fresh, other))));
+      if (earlier) throw new Error("An earlier help attempt's result is unknown, so nothing more starts for this request.");
+    };
+    // The cards journal and the board are held from the final check to the attempt's commit: an answer, a mark or a
+    // park can't land in between. (The project file is already held by the claim's own update.)
+    const hold: CommitHold = (fn) => withFileLock(path.join(this.store.stateDir, "cards.json"), () => withFileLock(boardFile(this.store.stateDir), fn));
+    let attemptId: string;
+    let reason: string | null = null;
+    try {
+      attemptId = (await launchTaskLocked(deps, help.project, authority.taskId, "help", requestKey, recheck, hold)).attemptId;
+    } catch (error) {
+      if (!(error instanceof LaunchClaimedError)) {
+        // Proof, not the message, decides: only a readable project with no attempt carrying this key shows that
+        // nothing was saved, and then the same key may be reconsidered on a later verified pass. Without that proof the
+        // result is unknown, which blocks every further attempt for the request.
+        let saved: boolean | null;
+        try {
+          const after = readWorkProject(this.store, help.project);
+          saved = after ? after.tasks.some((task) => task.attempts.some((attempt) => attempt.requestKey === requestKey)) : null;
+        } catch {
+          saved = null;
+        }
+        const message = (error as Error).message;
+        if (saved === false) {
+          this.helpClaims.settle(key, { result: "deferred", reason: message });
+          return { ...base, action: "deferred", attemptId: null, reason: message };
+        }
+        this.helpClaims.settle(key, { result: "unknown", reason: message });
+        return { ...base, action: "blocked", attemptId: null, reason: message };
+      }
+      attemptId = error.claimed.attemptId;
+      reason = error.message;
+    }
+    // The receipt. If the host stops before this, the claim stays pending and the next pass recovers the attempt by its key.
+    this.helpClaims.settle(key, { result: "started", attemptId, ...(reason ? { reason } : {}) });
+    return { ...base, action: "dispatched", attemptId, reason };
+  }
+
+  cardsWithWaitTiming(query: CardQuery = {}): (DecisionCard & { wait?: WaitTiming; help?: HelpProjection })[] {
     const cards = this.listCards(query);
     if (cards.length === 0) return cards;
-    const timings = new Map(this.workSnapshot(cards.map((card) => card.project)).projects.flatMap((project) => project.items.flatMap((item) =>
+    const snapshot = this.workSnapshot(cards.map((card) => card.project));
+    const timings = new Map(snapshot.projects.flatMap((project) => project.items.flatMap((item) =>
       item.wait ? [[item.wait.id, item.wait] as const] : []
     )));
+    const help = new Map(this.helpAt(new Date(snapshot.observedAt), undefined, [], snapshot).flatMap((entry) =>
+      entry.target?.kind === "card" ? [[entry.target.id, entry] as const] : []));
     return cards.map((card) => {
       const wait = timings.get(requestWaitId(card, cardItemId(card)));
-      return wait ? { ...card, wait } : card;
+      const shown = wait ? { ...card, wait } : card;
+      const entry = help.get(card.id);
+      return entry ? { ...shown, help: entry } : shown;
     });
   }
 
@@ -1179,6 +1381,13 @@ export class LoopApi {
       const timing = item?.freshness === "fresh" && item.steps.some(({ code }) => code === step.code) ? item.wait : null;
       step.wait = { elapsedMs: timing?.elapsedMs ?? null, eligibleMs: timing?.eligibleMs ?? null };
     }
+    // Help over time for each open operator step: a read-only projection, shown beside the step.
+    const help = new Map(this.helpAt(new Date(snapshot.observedAt), undefined, [], snapshot).flatMap((entry) =>
+      entry.target?.kind === "step" ? [[`${entry.project}:${entry.target.code}`, entry] as const] : []));
+    for (const step of steps) {
+      const entry = help.get(`${step.project}:${step.code}`);
+      if (entry) step.help = entry;
+    }
     return view;
   }
 
@@ -1526,6 +1735,8 @@ export class LoopApi {
   async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">, expectedRevision?: string, requestKey?: string): Promise<{ step: BoardStep; launch: LaunchResult; recovered?: true }> {
     const full = this.workerDeps(deps);
     if (requestKey !== undefined && !REQUEST_KEY.test(requestKey)) throw new Error("A launch's request key is 8 to 64 letters, digits, dashes or underscores.");
+    // "help_" keys belong to help over time's own claims (helpOverTime.ts helpRequestKey), never to a press.
+    if (requestKey?.startsWith("help_")) throw new Error("A launch's request key can't start with help_, which help over time keeps for its own attempts.");
     // One hold of the tick lock covers the read, the checks, the task, the link and the start.
     return withLaunchLock(full, async () => {
       const board = readBoard(this.store.stateDir);
@@ -1576,7 +1787,8 @@ export class LoopApi {
   private attemptForRequest(step: BoardStep, requestKey: string): LaunchResult | null {
     if (!step.taskId) return null;
     const task = this.store.readProject(step.project)?.tasks.find((item) => item.id === step.taskId);
-    const attempt = task?.attempts.find((item) => item.requestKey === requestKey);
+    // Only an attempt a deliberate press claimed: help over time's attempt is never a press's receipt.
+    const attempt = task?.attempts.find((item) => item.requestKey === requestKey && item.launchedBy === "operator");
     return task && attempt ? { taskId: task.id, attemptId: attempt.id, persona: attempt.persona } : null;
   }
 

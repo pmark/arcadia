@@ -512,6 +512,8 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   const task = project.tasks.find((item) => item.id === taskId);
   const stalled = task?.attempts.find((item) => item.id === stalledAttemptId);
   if (!task || !stalled || task.status !== "running") return { ok: false, reason: "the task changed meanwhile." };
+  // Help over time's grant covers exactly one attempt; a replacement would need its own authority.
+  if (stalled.launchedBy === "help") return { ok: false, reason: "it was help over time's one authorized attempt, which is never restarted." };
   if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
   if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
   if (project.settings.paused) return { ok: false, reason: "the project is paused." };
@@ -631,6 +633,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   let cardId: string | null = null;
   const capReached = task.attempts.filter((attempt) => !attempt.usageLimited).length - (usageLimited ? 1 : 0) >= totalCap;
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
+  // Help over time's grant covers one attempt: its end never puts the task back for an unprompted retry.
+  const byHelp = task.attempts.at(-1)?.launchedBy === "help";
+  const helpEnded = " (This was help over time's one authorized attempt, so it isn't retried by itself; the next step is yours.)";
   // Pictures the worker saved go on the card it raises, and only on a new one.
   const showArtifacts = (cardId: string): void => {
     if (!outcome.artifacts || outcome.artifacts.length === 0) return;
@@ -685,10 +690,10 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     }, at));
     if (raised.kind === "already-answered") {
       // Answered before: hand the stored answer to the next worker instead of asking again.
-      if (capReached) {
+      if (capReached || byHelp) {
         nextStatus = "needs-you";
         cardId = failureCard(store, slug, task, {
-          summary: `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
+          summary: byHelp ? `${outcome.summary}${helpEnded}` : `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
         }, at).id;
       } else {
         nextStatus = "ready";
@@ -698,11 +703,11 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       cardId = raised.card.id;
       if (raised.kind === "raised") showArtifacts(cardId);
     }
-  } else if (task.withdrawn || (usageLimited && !byOperator && !capReached)) {
+  } else if (task.withdrawn || (usageLimited && !byOperator && !byHelp && !capReached)) {
     nextStatus = "ready";
   } else {
     nextStatus = "needs-you";
-    cardId = failureCard(store, slug, task, outcome, at).id;
+    cardId = failureCard(store, slug, task, byHelp && usageLimited ? { ...outcome, summary: `${outcome.summary}${helpEnded}` } : outcome, at).id;
     showArtifacts(cardId);
   }
 
@@ -942,12 +947,13 @@ async function startTask(
   slug: string,
   planId: string,
   taskId: string,
-  launchedBy: "loop" | "operator",
+  launchedBy: LaunchOrigin,
   at: Date,
   report: { skipped: string | null; claimedAttemptId?: string },
   agent?: string,
   requestKey?: string,
-  recheck?: (fresh: LoopProject) => void
+  recheck?: (fresh: LoopProject, at: Date) => void,
+  hold?: CommitHold
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
@@ -983,16 +989,25 @@ async function startTask(
   }
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
+  // `stamp` is the time the project write records; help moves it to its post-lock time before the write.
+  const stamp = new Date(at.getTime());
   try {
-    deps.store.updateProject(slug, (fresh) => {
+    (hold ?? ((fn) => fn()))(() => deps.store.updateProject(slug, (fresh) => {
       // A hand launch rechecks its rails on the state it claims, after every await above (the previous worker's poll).
       if (launchedBy === "operator") {
         if (deps.store.isKilled()) throw new Error("The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.");
         handLaunchHeld(fresh, task.id, at);
-        recheck?.(fresh);
       }
+      // Help's one time, taken inside every lock after every await: its final checks, the attempt's start and the
+      // day it counts against all use it. Other callers keep their own time.
+      if (launchedBy === "help") {
+        at = (deps.now ?? (() => new Date()))();
+        stamp.setTime(at.getTime());
+      }
+      // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
+      recheck?.(fresh, at);
       claim(fresh, task.id, attemptId, at, launchedBy, requestKey);
-    }, at);
+    }, stamp));
   } catch (error) {
     report.skipped = (error as Error).message;
     return null;
@@ -1105,7 +1120,12 @@ export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, f
 }
 
 /** launchTask's body, for a caller that already holds the lock. */
-export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator", requestKey?: string, recheck?: (fresh: LoopProject) => void): Promise<LaunchResult> {
+/** Who asked for an attempt. "help" is help over time's one authorized attempt (helpOverTime.ts): it is never restarted. */
+export type LaunchOrigin = "loop" | "operator" | "help";
+/** Holds other records' locks around the attempt's claim, so nothing they guard can change between the final check and the commit. */
+export type CommitHold = <T>(fn: () => T) => T;
+
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: LaunchOrigin = "operator", requestKey?: string, recheck?: (fresh: LoopProject, at: Date) => void, hold?: CommitHold): Promise<LaunchResult> {
   const now = deps.now ?? (() => new Date());
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -1127,7 +1147,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const claimed = () => ({ taskId: task.id, attemptId: report.claimedAttemptId!, persona: task.persona });
   let started: Awaited<ReturnType<typeof startTask>>;
   try {
-    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck);
+    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck, hold);
   } catch (error) {
     // Thrown after the claim (saving the worker's handle, say): the attempt is on record, and its start is unknown.
     if (report.claimedAttemptId) throw new LaunchClaimedError((error as Error).message, claimed());
@@ -1443,11 +1463,11 @@ function handLaunchHeld(project: LoopProject, taskId: string, at: Date): void {
   if (!cap.ok) throw new Error(`${project.title} can't start another worker: ${cap.reason}.`);
 }
 
-function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop", requestKey?: string): void {
+function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: LaunchOrigin = "loop", requestKey?: string): void {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task || task.status !== "ready") throw new Error(`Task ${taskId} is no longer ready.`);
   task.status = "running";
-  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
+  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
   task.updatedAt = at.toISOString();
   const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };
