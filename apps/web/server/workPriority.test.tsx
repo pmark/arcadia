@@ -434,3 +434,88 @@ it("rotates two restarted clients once per confirmed completion through duplicat
   expect(launch).not.toHaveBeenCalled();
   expect(state()).toEqual(before);
 });
+
+it("binds the reviewed revision to a Project compass answer when only shared priority is unavailable", async () => {
+  const host = fixture();
+  const read = () => Promise.reject(new Error("Priority host unavailable"));
+  const project = await client(host, <Project slug="a" tab="map" sheet={null} />, read);
+  const compass = () => project.el.querySelector<HTMLElement>("section.compass")!;
+  const choose = async (label: string) => {
+    const button = [...compass().querySelectorAll<HTMLButtonElement>("button.option")].find((b) => b.querySelector(".option-label")?.textContent === label);
+    expect(button, label).toBeDefined();
+    expect(button!.disabled).toBe(false);
+    await act(async () => button!.click());
+  };
+  const answer = () => host.api.listCards().find(({ id }) => id === host.a.id)?.answer ?? null;
+  const writes = vi.spyOn(project.source, "answerCard");
+  expect(compass().textContent).toContain("Keep the current design");
+  const reviewed = (await project.source.cards()).find(({ id }) => id === host.a.id)!.selectionRevision;
+
+  // The same option changes meaning on the host during the Undo window.
+  await choose("Keep it");
+  host.api.store.updateCards((file) => { file.cards.find(({ id }) => id === host.a.id)!.options[0].consequence = "Replace the current design"; });
+  await act(async () => { await sendNow(host.a.id); });
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(writes.mock.calls[0][1]).toMatchObject({ optionId: "yes", expectedRevision: reviewed });
+  expect(answer()).toBeNull();
+  expect(compass().textContent).toContain("This request changed. You can't submit until you review it again.");
+  expect(compass().textContent).not.toContain("Try again");
+
+  // Re-reviewing drops the stale answer without resending it and shows the current choices.
+  await project.click("Review current choices");
+  await act(async () => { await sendNow(host.a.id); });
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(answer()).toBeNull();
+  expect(compass().textContent).toContain("Replace the current design");
+  expect(compass().textContent).not.toContain("review it again");
+
+  // The ordinary current answer still goes through with its own reviewed revision, once.
+  await choose("Keep it");
+  const current = (await project.source.cards()).find(({ id }) => id === host.a.id)!.selectionRevision;
+  expect(current).not.toBe(reviewed);
+  await act(async () => { await sendNow(host.a.id); });
+  await act(async () => { await sendNow(host.a.id); });
+  expect(writes).toHaveBeenCalledTimes(2);
+  expect(writes.mock.calls[1][1]).toMatchObject({ optionId: "yes", expectedRevision: current });
+  expect(answer()).toMatchObject({ by: "operator", optionId: "yes", note: "Answered from the Project compass" });
+});
+
+it("refuses a Project compass answer the client already sees as changed, until it is reviewed again", async () => {
+  const host = fixture();
+  const project = await client(host, <Project slug="a" tab="map" sheet={null} />, () => Promise.reject(new Error("Priority host unavailable")));
+  const compass = () => project.el.querySelector<HTMLElement>("section.compass")!;
+  const button = [...compass().querySelectorAll<HTMLButtonElement>("button.option")].find((b) => b.querySelector(".option-label")?.textContent === "Keep it")!;
+  await act(async () => button.click());
+  host.api.store.updateCards((file) => { file.cards.find(({ id }) => id === host.a.id)!.options[0].consequence = "Replace the current design"; });
+  await project.refresh();
+  expect(compass().textContent).toContain("You can't submit until you review it again.");
+  expect(compass().textContent).not.toContain("Undo");
+  await project.click("Review current choices");
+  await act(async () => { await sendNow(host.a.id); });
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+  expect(compass().textContent).toContain("Replace the current design");
+});
+
+it("keeps a Project compass answer's status on the chosen request when another request takes its slot", async () => {
+  const host = fixture();
+  const project = await client(host, <Project slug="a" tab="map" sheet={null} />, () => Promise.reject(new Error("Priority host unavailable")));
+  const compass = () => project.el.querySelector<HTMLElement>("section.compass")!;
+  const options = () => [...compass().querySelectorAll<HTMLButtonElement>("button.option")].filter((b) => b.querySelector(".option-label")?.textContent === "Keep it");
+  await act(async () => options()[0].click());
+  // The chosen request loses its options and a fresh request now leads the compass.
+  host.api.store.updateCards((file) => { file.cards.find(({ id }) => id === host.a.id)!.options = []; });
+  const next = host.question("a", "Review Gamma");
+  await project.refresh();
+  expect(compass().textContent).toContain("You can't submit until you review it again.");
+  expect(options().every((b) => b.disabled)).toBe(true);
+  await act(async () => { await sendNow(host.a.id); });
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+  expect(compass().textContent).toContain("You can't submit until you review it again.");
+  await project.click("Review current choices");
+  expect(compass().textContent).not.toContain("review it again");
+  expect(options().some((b) => !b.disabled)).toBe(true);
+  await act(async () => options()[0].click());
+  await act(async () => { await sendNow(next.id); });
+  expect(host.api.listCards().find(({ id }) => id === next.id)?.answer).toMatchObject({ by: "operator", optionId: "yes" });
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+});
