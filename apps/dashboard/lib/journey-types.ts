@@ -80,6 +80,10 @@ export interface PlanJourneyAction {
   id: string;
   title: string;
   status: string;
+  /** Recorded responsibility for this Action. Older CLI versions may omit it. */
+  responsibility?: string;
+  /** Evidence behind the current phase, when a Session or gate supplies it. */
+  detail?: string;
   current: boolean;
   journey: {
     activity: { phase: JourneyPhase; headline: string; since: string | null; yourMove: string | null };

@@ -14,7 +14,7 @@ const journey: PlanJourney = {
   plan: { slug: "demo-plan", milestone: "M1", active: true },
   context: { project: { name: "Arcadia", goal: "Goal", outcome: null, milestone: "M1" }, plan: { slug: "demo-plan", milestone: "M1", active: true, position: null, total: 3, done: 1 }, action: null },
   northStar: null,
-  actions: [action("a", "arrived", "Done"), action("b", "in-review", "In review", { current: true }, "Merge PR 5"), action("c", "parked", "Parked")],
+  actions: [action("a", "arrived", "Done"), action("b", "in-review", "In review", { current: true }, "Merge PR 5"), action("c", "parked", "Parked", { responsibility: "agent" })],
   warnings: []
 };
 
@@ -23,6 +23,7 @@ describe("PlanJourneyList", () => {
     const html = renderToStaticMarkup(<PlanJourneyList journey={{ ...journey, progress: undefined, warnings: ["Progress unavailable: stale Session schema"] }} formatTime={(iso) => iso} />);
     expect(html).toContain('aria-label="Journey warnings"');
     expect(html).toContain("Progress unavailable: stale Session schema");
+    expect(html.indexOf("Plan stops")).toBeLessThan(html.indexOf("Evidence warnings"));
     expect(html).toContain('href="/journey/arcadia/b#now"');
     expect(html).not.toContain("Travel recorded along the way");
   });
@@ -33,9 +34,12 @@ describe("PlanJourneyList", () => {
     expect(html).toContain('href="/journey/arcadia/b#now"');
     expect(html).toContain('aria-current="step"');
     expect(html).toContain("Your move: </span>Merge PR 5");
+    expect(html).toContain("Next in Plan");
+    expect(html).toContain("Title c</strong> · Agent");
+    expect(html).toContain("<details open");
     expect(html).toContain('data-phase="arrived"');
-    expect(html).toContain("since 15:00");
+    expect(html).toContain('since <time dateTime="2026-10-19T15:00:00.000Z">15:00');
     expect(html).toContain("1 of 3 Actions done");
-    expect(html.indexOf("Title a")).toBeLessThan(html.indexOf("Title c"));
+    expect(html.indexOf("for Title a")).toBeLessThan(html.indexOf("for Title c"));
   });
 });

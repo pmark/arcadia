@@ -32,6 +32,7 @@ import { ExtLink } from "../components/ExtLink.tsx";
 import { ActivityItem, ProjectMark } from "../components/ActivityItem.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
+import { ActivityHistoryChart, historyBuckets } from "./ActivityHistoryChart.tsx";
 import { ActivitySessions } from "./ActivitySessions.tsx";
 import { OUTCOME_WORDS, activityAttention, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords, glanceSpan, type ActivityCounts } from "../design/activity.ts";
 import { withNames } from "../contract/personaNames.ts";
@@ -57,7 +58,8 @@ export function ActivityPage() {
   const people = useRead("personas", (s) => s.personas());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const [query, setQuery] = useState<ActivityQuery>({ hours: 24 });
-  const history = useRead(`activity:${JSON.stringify(query)}`, (s) => s.activity?.(query) ?? Promise.resolve(null));
+  const historyKey = `activity:${JSON.stringify(query)}`;
+  const history = useRead(historyKey, (s) => s.activity?.(query) ?? Promise.resolve(null));
   const now = useNow();
   const projects = portfolio.data?.projects ?? [];
   const { blockers, stalls } = activityAttention(projects, cards.data ?? []);
@@ -158,7 +160,7 @@ export function ActivityPage() {
           )}
           <ActivityBody projects={projects} people={people.data ?? []} now={now} query={query} showOverview={false} showRecent={history.data === null || (history.state === "error" && !history.data)} />
           <ActivitySessions projects={projects} query={query} now={now} />
-          <History read={history} projects={projects} now={now} />
+          <History key={historyKey} read={history} projects={projects} now={now} hours={query.hours} />
           <a className="panel row needs-row" href={href({ name: "velocity" })}>
             <span className="t-heading grow">Velocity</span>
             <span className="t-small muted">Delivery over time</span>
@@ -338,14 +340,17 @@ export function dayWords(iso: string, now: number): string {
 
 const clockWords = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-function History({ read, projects, now }: {
+function History({ read, projects, now, hours }: {
   read: Read<ActivityHistory | null>;
   projects: ProjectSummary[];
   now: number;
+  hours: ActivityQuery["hours"];
 }) {
   const [all, setAll] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
   const data = read.data;
-  const events = data?.events ?? [];
+  const buckets = data ? historyBuckets(data, hours) : [];
+  const events = selected === null ? data?.events ?? [] : buckets[selected]?.events ?? [];
   const shown = all ? events : events.slice(0, HISTORY_FIRST);
   const days: { label: string; events: ActivityEvent[] }[] = [];
   for (const event of shown) {
@@ -359,9 +364,9 @@ function History({ read, projects, now }: {
       <SectionHead id="activity-history" title="History">
         {data && (
           <span className="t-small muted">
-            Checked{" "}
-            <time dateTime={data.asOf} title={new Date(data.asOf).toLocaleString()}>
-              {clockWords(data.asOf)}
+            Last updated{" "}
+            <time dateTime={data.asOf}>
+              {new Date(data.asOf).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })}
             </time>
           </span>
         )}
@@ -369,7 +374,8 @@ function History({ read, projects, now }: {
       <Stale read={read} />
       {data ? (
         <>
-          {data.truncated && <p className="t-small muted">Some history is outside this result. Narrow the filters to see more.</p>}
+          {data.truncated && <p className="t-small muted">This result covers part of the history. Counts include only returned events.</p>}
+          <ActivityHistoryChart buckets={buckets} hours={hours} truncated={data.truncated} selected={selected} onSelect={(index) => { setSelected(index); setAll(false); }} />
           {events.length ? (
             <>
               {days.map((day, i) => (
@@ -388,7 +394,7 @@ function History({ read, projects, now }: {
                 </button>
               )}
             </>
-          ) : <p className="t-small muted">No recorded changes match these filters.</p>}
+          ) : <p className="t-small muted">No recorded changes match the selected time and filters.</p>}
         </>
       ) : read.state === "error" ? <Failed error={read.error} /> : read.state === "ready" ? (
         <p className="t-small muted">This host doesn't report Activity history.</p>

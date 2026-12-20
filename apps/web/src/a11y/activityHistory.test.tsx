@@ -25,6 +25,7 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
   const card: DecisionCard = { id: "permission", project: project.slug, title: "Approve the intake copy", taskId: null, createdAt: "2026-12-17T07:05:00Z", kind: "needs-you", questionKey: "intake-copy", body: "", links: [], options: [{ id: "yes", label: "Yes", consequence: "Use the copy" }], answer: null, recommended: null, batchId: null };
   let open: DecisionCard[] = [];
   let historyReads = 0;
+  let historyError = false;
   let stalled = false;
   let moved = false;
   source.portfolio = async () => {
@@ -34,6 +35,7 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
   source.cards = async () => open;
   source.activity = async (query) => {
     historyReads++;
+    if (historyError) throw new Error("History temporarily unavailable");
     const at = "2026-12-17T07:00:00Z";
     const match = query.hours > 1 && (!query.project || query.project === project.slug) && (!query.agent || query.agent === "Codex");
     return { asOf: at, truncated: false, agents: ["Codex"], events: moved && match ? [{ id: "step", at, kind: "progress", project: project.slug, taskId: task.id, title: task.title, agent: "Codex" }] : [] };
@@ -83,6 +85,23 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
     expect(div.textContent).not.toContain("Worker step recorded");
     await change("History period", "24");
     expect(div.textContent).toContain("Worker step recorded");
+
+    const history = div.querySelector('section[aria-labelledby="activity-history"]')!;
+    const buckets = history.querySelectorAll<HTMLButtonElement>(".activity-history-bucket");
+    await act(async () => { buckets[0]?.click(); });
+    expect(history.textContent).not.toContain("Worker step recorded");
+    await act(async () => { buckets[5]?.click(); });
+    expect(history.textContent).toContain("Worker step recorded");
+    const stamp = history.querySelector("header time, .row time")?.getAttribute("datetime");
+    expect(stamp).toBe("2026-12-17T07:00:00Z");
+    historyError = true;
+    await reconnect();
+    expect(history.textContent).toContain("Not refreshed");
+    expect(history.textContent).toContain("Worker step recorded");
+    expect(history.querySelector("header time, .row time")?.getAttribute("datetime")).toBe(stamp);
+    historyError = false;
+    await reconnect();
+    expect(history.textContent).not.toContain("Not refreshed");
 
     open = [card];
     stalled = true;

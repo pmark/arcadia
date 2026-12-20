@@ -104,6 +104,8 @@ export function derivePlanJourney(db: Database.Database, documents: ProjectDocum
       id: doc.id,
       title: doc.title,
       status: doc.status,
+      responsibility: doc.responsibility,
+      detail: journey?.activity.detail,
       current: doc.id === pointer,
       journey: { activity, destination: { reached: done || (journey?.destination.reached ?? false) }, counts }
     };

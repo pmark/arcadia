@@ -7099,3 +7099,76 @@ details.activity-item[open] > .activity-item-line .step-line {
   color: var(--color-ink-secondary);
   overflow-wrap: anywhere;
 }
+
+/* History buckets select the events in the existing Activity feed. */
+.activity-history-chart {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(44px, 1fr);
+  gap: var(--space-gap-tight);
+  overflow-x: auto;
+  padding: 4px;
+}
+
+.activity-history-bucket {
+  position: relative;
+  display: flex;
+  min-block-size: 8rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+  padding: 6px 2px;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: 8px;
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-primary);
+  cursor: pointer;
+}
+
+.activity-history-bucket[aria-pressed="true"] {
+  border-color: var(--color-line-focus);
+  box-shadow: inset 0 0 0 1px var(--color-line-focus);
+}
+
+.activity-history-bucket .t-label {
+  letter-spacing: 0;
+  white-space: normal;
+}
+
+.activity-history-column {
+  display: flex;
+  flex-direction: column-reverse;
+  inline-size: 62%;
+  max-block-size: 4.5rem;
+  min-block-size: 2px;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+  background: var(--color-line-subtle);
+}
+
+.activity-history-series.done { background: var(--color-status-done); }
+.activity-history-series.working { background: var(--color-status-working); }
+.activity-history-series.waiting { background: var(--color-status-waiting); }
+
+.activity-history-legend {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  list-style: none;
+  font-size: var(--type-label-size);
+}
+
+.activity-history-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.activity-history-legend .activity-history-series {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 2px;
+}
