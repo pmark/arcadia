@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GlobalStrip, QueueSection, SessionsSection } from "../../components/production-console";
+import { QueueOrientation } from "../../components/queue-orientation";
 import { Sidebar } from "../../components/sidebar";
 import { parseLaunchParam } from "../../lib/launch-link";
-import { assembleQueue, type ConsoleCoreData, type ConsoleQueuePart } from "../../lib/production-console";
+import { assembleQueue, type ConsoleCoreData, type ConsoleQueueData, type ConsoleQueuePart } from "../../lib/production-console";
 
 /** Sessions and production state: fast while anything is live. */
 const CORE_POLL_LIVE_MS = 4_000;
@@ -39,6 +40,7 @@ function ProductionPageBody() {
   const [core, setCore] = useState<ConsoleCoreData | null>(null);
   const [coreError, setCoreError] = useState<string | null>(null);
   const [queuePart, setQueuePart] = useState<ConsoleQueuePart | null>(null);
+  const [queueSnapshot, setQueueSnapshot] = useState<{ queue: ConsoleQueueData; generatedAt: string } | null>(null);
   const [queueFetchError, setQueueFetchError] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [refreshing, setRefreshing] = useState(false);
@@ -80,10 +82,20 @@ function ProductionPageBody() {
       if (sequence !== queueSeq.current) return;
       if (!response.ok) throw new Error(body.error ?? "Could not read the queue.");
       setQueuePart(body);
-      setQueueFresh(fresh);
-      setQueueFetchError(null);
+      if (body.queue && !body.queueError) {
+        setQueueSnapshot({ queue: body.queue, generatedAt: body.queueGeneratedAt ?? body.generatedAt });
+        setQueueFresh(fresh);
+        setQueueFetchError(null);
+      } else {
+        setQueueFresh(false);
+        setQueueFetchError(body.queueError ?? "The queue could not be read.");
+      }
     } catch (cause) {
-      if (sequence === queueSeq.current) setQueueFetchError(cause instanceof Error ? cause.message : String(cause));
+      if (sequence === queueSeq.current) {
+        setQueuePart(null);
+        setQueueFresh(false);
+        setQueueFetchError(cause instanceof Error ? cause.message : String(cause));
+      }
     }
   }, []);
 
@@ -160,6 +172,7 @@ function ProductionPageBody() {
         </div>
       </header>
       <main className="mx-auto grid w-full min-w-0 max-w-6xl gap-6 px-4 pb-16 pt-4">
+        <QueueOrientation snapshot={queueSnapshot} error={queueFetchError} />
         <GlobalStrip core={core} error={coreError} now={now} onChanged={() => void loadCore(true)} />
         <div className="grid min-w-0 content-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <SessionsSection core={core} now={now} />
