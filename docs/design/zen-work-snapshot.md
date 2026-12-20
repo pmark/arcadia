@@ -45,3 +45,5 @@ Legacy rows with only editable timestamps or missing landing evidence are omitte
 Selected Zen requests retain their identity and material revision in the current tab. Focus retains the selected card or step in its route. Changes to the selected request or step require review before writing. Submissions carry the reviewed revision so a change between the last poll and the write is refused. The revision for a Focus step covers instructions, ownership, and availability, and excludes checklist progress and changes elsewhere on the board.
 
 An open request held by prerequisites or missing verification appears as waiting in Zen and Focus. Its choices become available when the host includes it in the ready order.
+
+If the priority read fails or an older host cannot provide it, Zen and Focus say so and keep the open-request workflow available. The host still checks the reviewed answer revision. A setup recheck can update timestamps and diagnostics during review. A change to the cause, action, or meaning of the request requires another review.

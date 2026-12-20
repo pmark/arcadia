@@ -1419,7 +1419,13 @@ export class LoopApi {
 
   private assertStepSelection(step: BoardStep, expectedRevision: string | undefined): void {
     if (expectedRevision === undefined) return;
-    const revision = stepSelectionRevision(step, this.store.readProject(step.project), this.store.isKilled());
+    let project: LoopProject | null;
+    try {
+      project = readWorkProject(this.store, step.project);
+    } catch {
+      throw new Error(PROJECT_UNAVAILABLE);
+    }
+    const revision = stepSelectionRevision(step, project, this.store.isKilled());
     if (expectedRevision !== revision) throw new Error("This step changed. You can't submit until you review it again.");
   }
 

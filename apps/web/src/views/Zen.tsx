@@ -26,7 +26,7 @@ import {
 } from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { useKeptText } from "../client/keptWords.ts";
-import { heldRequestsLine, priorityHref, priorityRequests, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
 type Screen = "home" | "asks" | "start";
 type SelectedRequest = Pick<DecisionCard, "id" | "selectionRevision">;
@@ -87,9 +87,10 @@ export function Zen() {
       </section>
     );
   }
-  const recommendation = priority.state === "ready" ? priority.data?.ranked[0] : undefined;
-  const { eligible, held } = priorityRequests(cards.data, priority.data, priority.state === "ready");
-  const state = zenState(p, cards.data, priority.data || priority.state === "error" ? eligible : undefined);
+  const currentPriority = priority.state === "ready" ? priority.data : null;
+  const recommendation = currentPriority?.ranked[0];
+  const { eligible, held } = priorityRequests(cards.data, currentPriority);
+  const state = zenState(p, cards.data, currentPriority ? eligible : undefined);
   const heldLine = heldRequestsLine(held.length);
   const projectOf = (slug: string) => p.projects.find((project) => project.slug === slug) ?? null;
   const home = () => {
@@ -127,22 +128,26 @@ export function Zen() {
   }
   if (screen === "start") return <ZenStart projects={p.projects} onDone={home} />;
   const awaiting = held.length > 0 && state.sentence === "All calm.";
+  const first = state.asks[0];
+  const showHref = recommendation && (recommendation.target.kind !== "card" || !first || first.kind === "fix-it") ? priorityHref(recommendation) :
+    first?.kind === "fix-it" ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
   return (
     <ZenHome
       sentence={recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
       line={recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
+      priorityNotice={currentPriority ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE}
       asks={state.asks}
       projects={p.projects}
       onShow={() => {
         if (recommendation && !state.asks[0]) return;
-        if (priority.data) select(state.asks[0]);
+        if (currentPriority || state.asks[0]?.selectionRevision) select(state.asks[0]);
         setScreen("asks");
       }}
       onStart={() => setScreen("start")}
       backHome={back}
       recommendation={recommendation}
-      reviewInFocus={recommendation?.target.kind === "card" && state.asks[0]?.kind === "fix-it"}
+      showHref={showHref}
       revision={priority.data?.revision}
       rotationAvailable={priority.data?.rotationAvailable}
     />
@@ -158,8 +163,9 @@ function ZenHome({
   onStart,
   backHome,
   heldLine,
+  priorityNotice,
   recommendation,
-  reviewInFocus,
+  showHref,
   revision,
   rotationAvailable
 }: {
@@ -171,8 +177,9 @@ function ZenHome({
   onStart: () => void;
   backHome: boolean;
   heldLine: string;
+  priorityNotice: string;
   recommendation?: RankedWork;
-  reviewInFocus?: boolean;
+  showHref: string | null;
   revision?: string;
   rotationAvailable?: boolean;
 }) {
@@ -206,12 +213,13 @@ function ZenHome({
         </h1>
         {line && <p className="zen-line">{line}</p>}
         {heldLine && <p className="t-small">{heldLine}</p>}
+        {priorityNotice && <p className="t-small">{priorityNotice}</p>}
         {recommendation && <p className="t-small">{recommendation.explanation}</p>}
         {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <div className="stack zen-choices">
-          {recommendation && (recommendation.target.kind !== "card" || asks.length === 0 || reviewInFocus) ? (
-            <a className="btn btn-primary btn-large zen-show" href={priorityHref(recommendation)}>Show me</a>
+          {showHref ? (
+            <a className="btn btn-primary btn-large zen-show" href={showHref}>Show me</a>
           ) : asks.length > 0 && (
             <button type="button" className="btn btn-primary btn-large zen-show" onClick={onShow}>
               Show me

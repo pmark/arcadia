@@ -89,9 +89,12 @@ export const FIX_IT_FIXED = "fixed";
 export const FIX_IT_CHECK_WRONG = "check-wrong";
 
 export function cardSelectionRevision(card: DecisionCard): string {
+  const fix = card.fixIt;
+  // Rechecks update diagnostics and timestamps while the request itself stays the same.
+  const fixScope = fix && [fix.check, fix.cause, fix.blocks, fix.action, fix.closesWhen, fix.command];
   return createHash("sha256").update(JSON.stringify([
     card.id, card.project, card.taskId, card.questionKey, card.kind, card.title, card.body,
-    card.options, card.recommended, card.plain, card.fixIt, card.links, card.artifacts, card.waitScopeRevision
+    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision
   ])).digest("hex");
 }
 

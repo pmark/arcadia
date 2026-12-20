@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { readBoard } from "../../../src/loop/board.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
+import { syncFixIts } from "../../../src/loop/fixIt.ts";
 import { nextReadyTask, planQueue } from "../../../src/loop/model.ts";
 import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { applyOutcome } from "../../../src/loop/tick.ts";
@@ -15,6 +16,7 @@ import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { sendNow } from "../src/client/answerSoon.ts";
 import { ROUTES } from "../src/contract/routes.ts";
+import type { OperatorSource } from "../src/contract/operator.ts";
 import { Focus } from "../src/views/Focus.tsx";
 import { Project } from "../src/views/Project.tsx";
 import { Zen } from "../src/views/Zen.tsx";
@@ -48,8 +50,9 @@ function fixture() {
   return { api, env, dir, restart, a, b, question, now: () => at, advance: () => { at = new Date(+at + 30_000); } };
 }
 
-async function client(host: ReturnType<typeof fixture>, node: ReactNode) {
+async function client(host: ReturnType<typeof fixture>, node: ReactNode, readPriority?: OperatorSource["workPriority"]) {
   const source = createLoopSource(host.restart(), { conversationsDir: join(host.dir, "conversations") });
+  if (readPriority) source.workPriority = readPriority;
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -69,7 +72,7 @@ async function client(host: ReturnType<typeof fixture>, node: ReactNode) {
   const restart = async () => {
     cleanups.splice(cleanups.indexOf(close), 1);
     close();
-    return client(host, node);
+    return client(host, node, readPriority);
   };
   return { el, source, click, refresh, restart };
 }
@@ -113,6 +116,66 @@ it("applies the same host revision in Zen, Focus and Project, while holding an o
   expect(scope(zen.el).textContent).toContain(critical.title);
   await expect(zen.source.answerCard(host.a.id, { optionId: "yes", expectedRevision: (await zen.source.cards()).find(({ id }) => id === host.a.id)?.selectionRevision })).resolves.toMatchObject({ answer: { optionId: "yes", by: "operator" } });
   expect(host.api.workSnapshot().projects.find(({ slug }) => slug === "a")?.served).toHaveLength(1);
+});
+
+it.each(["absent", "failed"])("preserves the established Zen and Focus answer workflow when priority is %s", async (mode) => {
+  const host = fixture();
+  const read = () => mode === "absent" ? Promise.resolve(null) : Promise.reject(new Error("Priority host unavailable"));
+  const zen = await client(host, <Zen />, read);
+  const focus = await client(host, <Focus step={null} focus={{ kind: "card", id: host.a.id }} />, read);
+  for (const view of [zen, focus]) expect(view.el.textContent).toContain("Shared priority is unavailable.");
+  expect(focus.el.textContent).toContain("Keep it");
+  await zen.click("Show me");
+  await zen.click("Keep it");
+  host.api.store.updateCards((file) => { file.cards.find(({ id }) => id === host.a.id)!.options[0].consequence = "Replace the design"; });
+  await act(async () => { await sendNow(host.a.id); });
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toBeNull();
+  await zen.refresh();
+  await zen.click("Review this request again");
+  await zen.click("Keep it");
+  await act(async () => { await sendNow(host.a.id); });
+  expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toMatchObject({ by: "operator", optionId: "yes" });
+});
+
+it.each(["fixed", "check-wrong"])("keeps the fix-it %s answer usable through benign rechecks", async (option) => {
+  const host = fixture();
+  const refreshFix = (output: string) => host.api.store.updateCards((file) => syncFixIts(file, "a", [{ check: "tailnet", ok: false, cause: "stopped", output }], host.now()));
+  refreshFix("First diagnostic");
+  const id = host.api.listCards().find((card) => card.kind === "fix-it")!.id;
+  const focus = await client(host, <Focus step={null} focus={{ kind: "card", id }} />);
+  const initial = (await focus.source.cards()).find((card) => card.id === id)!;
+  if (option === "check-wrong") await focus.click("This check is wrong");
+  host.advance();
+  refreshFix("Different diagnostic");
+  host.api.store.updateCards((file) => {
+    const fix = file.cards.find((card) => card.id === id)!.fixIt!;
+    fix.saidFixedAt = host.now().toISOString();
+    fix.passedAt = host.now().toISOString();
+  });
+  const current = (await focus.source.cards()).find((card) => card.id === id)!;
+  expect(current.fixIt).not.toEqual(initial.fixIt);
+  expect(current.selectionRevision).toBe(initial.selectionRevision);
+  await focus.refresh();
+  expect(focus.el.textContent).not.toContain("This request changed.");
+  await focus.click(option === "fixed" ? "It's fixed" : "Stop this warning");
+  expect(host.api.listCards().find((card) => card.id === id)?.answer).toMatchObject({ optionId: option, by: "operator" });
+});
+
+it("requires review when the fix-it cause and action change", async () => {
+  const host = fixture();
+  const check = (cause: string) => host.api.store.updateCards((file) => syncFixIts(file, "a", [{ check: "tailnet", ok: false, cause, output: "Fixture diagnostic" }], host.now()));
+  check("stopped");
+  const id = host.api.listCards().find((card) => card.kind === "fix-it")!.id;
+  const focus = await client(host, <Focus step={null} focus={{ kind: "card", id }} />);
+  const original = (await focus.source.cards()).find((card) => card.id === id)!;
+  check("https-off");
+  await expect(focus.source.answerCard(id, { optionId: "fixed", expectedRevision: original.selectionRevision })).rejects.toThrow("review it again");
+  await focus.refresh();
+  expect(focus.el.textContent).toContain("This request changed.");
+  expect(focus.el.querySelector(".fix-it-answers")).toBeNull();
+  await focus.click("Review this request again");
+  await focus.click("It's fixed");
+  expect(host.api.listCards().find((card) => card.id === id)?.answer).toMatchObject({ optionId: "fixed", by: "operator" });
 });
 
 it("shows a blocked open request without recommending or offering its answer, then shows the one eligible request", async () => {

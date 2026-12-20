@@ -335,7 +335,7 @@ export function ReplyTiming({ deliberate }: { deliberate: boolean }) {
  * to its Settings row, or an outside link) and a footer naming the check that
  * will close it. Sealed by Arcadia, it shows the green circle and "Fixed: …".
  */
-export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: FixIt; project?: Pick<ProjectSummary, "title" | "brand"> | null }) {
+function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: FixIt; project?: Pick<ProjectSummary, "title" | "brand"> | null }) {
   const qid = `card-q-${card.id}`;
   const sealed = !!card.answer;
   const { run, busy, error } = useWrite();

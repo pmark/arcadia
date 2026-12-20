@@ -25,7 +25,7 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
-import { heldRequestsLine, priorityHref, priorityRequests, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -52,8 +52,11 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   if (step === null) remembered.focus = focus;
   const chosen = step === null ? focus : remembered.focus;
 
-  const { eligible: allOpen, held } = priorityRequests(cards.data ?? [], priority.data, priority.state === "ready");
+  const currentPriority = priority.state === "ready" ? priority.data : null;
+  const { eligible, held } = priorityRequests(cards.data ?? [], currentPriority);
+  const allOpen = priority.state === "reading" ? [] : eligible;
   const heldLine = heldRequestsLine(held.length);
+  const priorityNotice = priority.state === "reading" || currentPriority ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
@@ -74,6 +77,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         </section>
         {cards.state === "error" && <Failed error={new Error("Requests couldn't refresh. " + cards.error.message)} />}
         {heldLine && <p className="panel t-small">{heldLine}</p>}
+        {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
         {selected && <section className="panel next-up"><DecisionCardView key={selected.id} card={selected} /></section>}
         {remaining.length > 0 && <WaitingCards cards={remaining} portfolio={portfolio.data ?? null} />}
       </div>
@@ -84,16 +88,16 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const live = b.steps.filter((s) => !isStepDone(s));
-  const ranked = priority.state === "ready" ? priority.data?.ranked : undefined;
+  const ranked = currentPriority?.ranked;
   const recommended = ranked?.[0];
-  const pick = priority.state === "ready" && !priority.data ? boardPick(b) : null;
+  const pick = priority.state !== "reading" && !currentPriority ? boardPick(b) : null;
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
   const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
   const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
   const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
-    stageFor(chosen, b, priority.data && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state === "ready");
+    stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -132,6 +136,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
       {heldLine && <p className="panel t-small">{heldLine}</p>}
+      {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
       {!chosen && priority.state === "reading" ? <Reading what="the next step" /> : !chosen && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
@@ -544,8 +549,10 @@ function Stage({
   const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
   const selectedStep = selectedStepId && stage.kind === "step" ? stage.step : null;
   const [reviewedStep, setReviewedStep] = useState<{ id: string; revision?: string } | null>(null);
-  if (selectedStepId !== reviewedStep?.id) {
-    setReviewedStep(selectedStepId ? { id: selectedStepId, revision: selectedStep?.selectionRevision } : null);
+  if (selectedStep && selectedStepId !== reviewedStep?.id) {
+    setReviewedStep({ id: selectedStep.code, revision: selectedStep.selectionRevision });
+  } else if (reviewedStep && selectedStepId !== reviewedStep.id) {
+    setReviewedStep(null);
   }
   // Only the operator's own move takes the reader to the stage: a refresh that changes the board's pick never pulls focus away.
   const key = chosen ? `${chosen.kind}:${chosen.id}` : "pick";

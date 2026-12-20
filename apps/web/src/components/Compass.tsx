@@ -6,7 +6,7 @@ import { useTalk } from "../client/talk.tsx";
 import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
-import { priorityHref, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
 const ASKED_WORDS = {
   sending: "Asking Rowan…",
@@ -23,7 +23,9 @@ const ASKED_WORDS = {
 export function Compass({ project, cards, people }: { project: LoopProject; cards: readonly DecisionCard[]; people: readonly Persona[] }) {
   const compass = projectCompass({ project, cards, people });
   const priority = useWorkPriority();
-  const ranked = priority.data ? projectPriority(priority.data, project.slug) : null;
+  const currentPriority = priority.state === "ready" ? priority.data : null;
+  const ranked = currentPriority ? projectPriority(currentPriority, project.slug) : null;
+  const heldLine = heldRequestsLine(priorityRequests(cards, currentPriority).held.length);
   const { run, busy, error } = useWrite();
   const talk = useTalk();
   const source = useSource();
@@ -134,6 +136,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
       )}
       {ranked && priority.data && (
         <div className="stack" data-work-revision={priority.data.revision}>
+          {heldLine && <p className="t-small">{heldLine}</p>}
           {ranked.here && <>
             <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
             <p className="t-small">{ranked.here.explanation}</p>

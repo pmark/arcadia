@@ -710,7 +710,6 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const target = fresh.tasks.find((item) => item.id === taskId);
     if (!target) return;
     const attempt = target.attempts.at(-1);
-    if (target.status !== "running" || attempt?.id !== task.attempts.at(-1)?.id) return;
     if (attempt) closeAttempt(attempt, outcome, at);
     // A task withdrawn from its plan document is never re-queued automatically.
     target.status = target.withdrawn && nextStatus === "ready" ? "skipped" : nextStatus;
@@ -718,7 +717,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {
-      if (attempt && target.ask?.trim() && allTaskChecksPassed(target, outcome.report)) attempt.verifiedPreparationAt = at.toISOString();
+      if (attempt && target.ask?.trim() && allTaskChecksPassed(target, outcome.report)) attempt.verifiedPreparationAt ??= at.toISOString();
       // A resumed session often pushes to the PR it already opened without naming it again: keep the earlier ones.
       target.pendingMerges = attempt?.resumedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
       // Velocity: work done without a pull request lands now; with one, when it merges (resolveMerges).

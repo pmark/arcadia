@@ -19,16 +19,16 @@ export function projectPriority(priority: WorkPriority, slug: string) {
   return { here, elsewhere };
 }
 
-export function priorityRequests(cards: readonly DecisionCard[], priority: WorkPriority | null | undefined, verified: boolean) {
+export function priorityRequests(cards: readonly DecisionCard[], priority: WorkPriority | null | undefined) {
   const open = cards.filter(needsYouNow);
-  if (verified && !priority) return { eligible: open, held: [] };
+  if (!priority) return { eligible: open, held: [] };
   const byId = new Map(open.map((card) => [card.id, card]));
-  const eligible = verified ? (priority?.ranked ?? []).flatMap(({ target }) => {
+  const eligible = priority.ranked.flatMap(({ target }) => {
     const card = target.kind === "card" ? byId.get(target.id) : undefined;
     if (!card) return [];
     byId.delete(card.id);
     return [card];
-  }) : [];
+  });
   return { eligible, held: [...byId.values()] };
 }
 
@@ -38,3 +38,5 @@ export function heldRequestsLine(count: number): string {
 }
 
 export const ROTATION_UNAVAILABLE = "Project rotation is unavailable.";
+export const PRIORITY_UNAVAILABLE = "Shared priority is unavailable. Open requests are still here.";
+export const PRIORITY_STALE = "Shared priority couldn't refresh. Open requests are still here.";
