@@ -523,7 +523,7 @@ function pullRequestRow(context: PlainContext): PlainAsk {
 function pullRequestTextRow(context: PlainContext): PlainAsk {
   return {
     sentence: `The builder wants to update the description of a pull request${on(context)}.`,
-    happens: "A pull request's title or description changes; nothing merges or goes live, and nobody is notified",
+    happens: "A pull request's title or description changes; nothing merges or goes live, though anyone it names may hear",
     undo: "Yes: GitHub keeps every earlier version",
     cost: "Free",
     seenBy: "People who can see the project on GitHub",
@@ -1449,7 +1449,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
     // Its scratch folder (/tmp): new folders and copies there, or moves within it, touch nothing of anyone else's.
     const moving = name === "cp" || name === "mv";
-    if (name !== "ln" && targets.every((target) => scratchPlace(target) || (moving && ownPath(target, where) && !rulesFile(target))) && (!moving || scratchPlace(targets.at(-1)!))) {
+    if (name !== "ln" && targets.every((target) => scratchPlace(target) || (moving && tidyTarget(target, where))) && (!moving || scratchPlace(targets.at(-1)!))) {
       return { kind: "files", routine: true };
     }
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
@@ -1614,8 +1614,8 @@ function arcadiaRead(args: string[], where: Where): boolean {
   const ownScope = (rest: string[]) => rest.length >= 2 && rest[0] === "--scope" && Boolean(where.slug) && rest[1] === `project:${where.slug}` && json(rest.slice(2));
   if (args[0] === "learn" && args[1] === "search") return args.length >= 5 && !args[2].startsWith("-") && ownScope(args.slice(3));
   if (args[0] === "learn" && args[1] === "show") return args.length >= 3 && /^lesson_[0-9a-f]{6,40}$/.test(args[2]) && json(args.slice(3));
-  // Capturing a lesson for its own Project is how every agent records what it learned (AGENTS.md): evidence, never authority.
-  if (args[0] === "learn" && args.length >= 4 && !args[1].startsWith("-") && !/^(search|show|list|harvest|promote|delete|remove|edit)$/.test(args[1])) {
+  // Capturing a lesson (a sentence, never a one-word subcommand) for its own Project is how every agent records what it learned (AGENTS.md): evidence, never authority.
+  if (args[0] === "learn" && args.length >= 4 && !args[1].startsWith("-") && /\s/.test(args[1].trim())) {
     const rest = args.slice(2);
     for (let index = 0; index < rest.length; index += 1) {
       const value = rest[index + 1];
@@ -1790,7 +1790,7 @@ function gitPiece(args: string[]): Piece {
     case "remote":
       // "update" and "prune" reach the network and rewrite remote-tracking refs: catching up, not looking.
       if ((rest[0] === "update" || rest[0] === "prune") && rest.slice(1).every((arg) => /^[\w.-]+$/.test(arg))) return { kind: "catchup" };
-      return rest.length === 0 || (rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1])) ? { kind: "look", routine: true } : { kind: "unknown" };
+      return rest.length === 0 || (rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1])) ? { kind: "look" } : { kind: "unknown" };
     case "fetch":
       // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
       return remoteNamed(rest) ? { kind: "catchup" } : { kind: "unknown" };
@@ -2007,6 +2007,7 @@ function ghRepoName(value: string): string | null {
 function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): "open" | "text" | null {
   if (!where.repo) return null;
   let repo: string | null = null;
+  let addressed: string | null = null;
   let target = 0;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -2031,12 +2032,17 @@ function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): 
     } else if (verb === "edit" && target === 0 && (/^\d{1,7}$/.test(arg) || /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d{1,7}$/i.test(arg))) {
       target += 1;
       const address = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\//i.exec(arg);
-      if (address) repo = repo ?? address[1];
+      if (address) addressed = address[1];
     } else {
       return null;
     }
   }
   if (verb === "edit" && target !== 1) return null;
+  // A pull request's address names its repository: --repo, if given too, must name the same one.
+  if (addressed !== null) {
+    if (repo !== null && ghRepoName(repo) !== ghRepoName(addressed)) return null;
+    repo = addressed;
+  }
   if (repo !== null) return ghRepoName(repo) === where.repo.toLowerCase() ? (verb === "create" ? "open" : "text") : null;
   // Without --repo, gh uses the repository of the folder it runs in: only the top of its own copy is certain.
   return where.confirmedCwd && where.cwds.every((cwd) => cwd === "") ? (verb === "create" ? "open" : "text") : null;
@@ -2247,7 +2253,8 @@ function cdnDownload(args: string[], where: Where): boolean {
     const arg = args[index];
     if (arg === "-o" || arg === "--output") {
       const file = args[++index];
-      if (file === undefined || !(scratchPlace(file) || ownPath(file, where)) || secretFile(file) || rulesFile(file) || buildFile(file)) return false;
+      // The scratch folder, or a new file of its own: a download never replaces a file in its copy.
+      if (file === undefined || !(scratchPlace(file) || (ownPath(file, where) && newFile(path.resolve(where.root!, file)) && tidyTarget(file, where))) || secretFile(file)) return false;
       outputs += 1;
     } else if (arg === "--max-time" || arg === "-m") {
       if (!/^\d{1,4}$/.test(args[++index] ?? "")) return false;
@@ -2731,7 +2738,7 @@ function systemProgram(program: string): string {
 function namedSetting(name: string): boolean {
   if (HARMLESS_SETTINGS.has(name) || /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name)) return true;
   if (SECRET_SETTING.test(name) || /URL|URI|DSN|HOOK|CONN/.test(name)) return false;
-  return /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name) || /^(ARCADIA|CODEX|CLAUDE)_[A-Z0-9_]{1,60}$/.test(name);
+  return /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name) ;
 }
 
 /** Programs that may write into the scratch folder. */
@@ -2792,6 +2799,15 @@ function tarPiece(args: string[], where: Where): Piece {
   // No -f (or -f -): what comes in, which bashRow lets through only from its own git archive (git archive … | tar -x -C /tmp/…).
   if (archive !== null && archive !== "-") return { kind: "unknown" };
   return into !== null && scratchPlace(into) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
+}
+
+/** Nothing is there yet (an unreadable place counts as taken). */
+function newFile(place: string): boolean {
+  try {
+    return !present(place);
+  } catch {
+    return false;
+  }
 }
 
 /** A file in its run's artifacts folder, beside its own copy (ARCADIA_ARTIFACTS_DIR, "../artifacts/…"). */

@@ -406,7 +406,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
  * Whoever asks (the permit server, the Codex guard hook) touches the question file every minute while it waits
  * (loop-permit-server.mjs askOperator). A question untouched for this long has nobody waiting on it.
  */
-export const ASK_WAITER_GONE_MS = 5 * 60_000;
+export const ASK_WAITER_GONE_MS = 10 * 60_000;
 
 function waiterGone(dir: string, ask: PermitAsk): boolean {
   try {

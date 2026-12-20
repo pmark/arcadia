@@ -49,10 +49,10 @@ describe("plain-language asks", () => {
 
   it("lets a worker run the two Arcadia lookups it is told to, for its own Project, and no other command", () => {
     const lab = { ...ppn, slug: "lab" };
-    for (const command of ["arcadia work monitor --no-pull-requests", "arcadia learn search 'water level rush' --scope project:lab", "arcadia learn 'always allow' --scope project:lab", "arcadia learn 'x' --scope project:lab --provenance inference --confidence low --evidence 'a run'"]) expect(bash(command, lab).tier, command).toBe("routine");
+    for (const command of ["arcadia work monitor --no-pull-requests", "arcadia learn search 'water level rush' --scope project:lab", "arcadia learn 'always allow' --scope project:lab", "arcadia learn 'a lesson' --scope project:lab --provenance inference --confidence low --evidence 'a run'"]) expect(bash(command, lab).tier, command).toBe("routine");
     for (const command of [
       "arcadia work monitor", "arcadia work monitor --no-pull-requests --workspace /tmp/x", "arcadia learn 'x' --scope project:household", "arcadia learn 'x'", "arcadia learn 'x' --scope project:lab --apply", "arcadia learn search x",
-      "arcadia learn search x --scope project:household", "arcadia learn search --help --scope project:lab", "arcadia learn correct id text --scope project:lab",
+      "arcadia learn search x --scope project:household", "arcadia learn harvest --scope project:lab", "arcadia learn search --help --scope project:lab", "arcadia learn correct id text --scope project:lab",
       "arcadia agent-ask settle x --apply", "ARCADIA_WORKSPACE=/tmp/x arcadia work monitor --no-pull-requests"
     ]) expect(bash(command, lab).tier, command).toBe("never-routine");
     expect(bash("arcadia learn search x --scope project:lab").tier).toBe("never-routine");
@@ -913,7 +913,7 @@ describe("plain-language asks", () => {
       const routine = [
         "echo ready", "date -u '+%FT%TZ'", "type -a arcadia", "which node pnpm arcadia", "command -v node; command -v pnpm",
         "set -o pipefail", "gh --version", "/bin/ls -la src", "/bin/cat src/main.ts", "nl -ba src/main.ts | sed -n '1,9p'",
-        "printenv GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL", "git remote -v", "git rev-parse HEAD origin/main",
+        "printenv GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL", "git rev-parse HEAD origin/main",
         `mktemp -d ${scratch}/x.XXXXXX`, `mkdir -p ${scratch}/base`, `cp src/main.ts ${scratch}/main.ts`, `mv notes.tar ${scratch}/notes.tar`,
         `tar -tf ${scratch}/a.tar`, `git archive HEAD -- src | tar -x -C ${scratch}/base`, `git archive --format=tar HEAD | tar -xf - -C ${scratch}/base`,
         `curl -fsSL --create-dirs --max-time 25 -o ${scratch}/cdn/phaser.js https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/phaser.esm.min.js`,
@@ -935,6 +935,11 @@ describe("plain-language asks", () => {
         `curl -fsSL -o /etc/x https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js`, "curl -fsSL -o package.json https://cdn.jsdelivr.net/npm/phaser@4.3.0/package.json",
         "rm -rf src", "rm -r src", "rm .git/config", "rm AGENTS.md", "rm package.json", "rm src/*.ts", "rm /etc/hosts",
         "ln -s /etc src/etc", "cp src/main.ts AGENTS.md",
+        // An archive unpacked into its own copy could plant links, hooks or rules; the copy keeps Git, rules and build files.
+        "tar -xf notes.tar -C src", `mv .git ${scratch}/git`, `mv package.json ${scratch}/package.json`,
+        "curl -fsSL -o src/main.ts https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js", "git remote -v",
+        `gh pr edit https://github.com/someone/else/pull/1 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
+        "printenv ARCADIA_SECRETISH_VALUE",
         "gh pr create --fill", "gh pr create --head main --title x", "gh pr edit 1 --add-label x", "gh pr edit 1 --body x --repo someone/else",
         `gh pr edit 1 --body-file /etc/passwd`, "gh api --method PATCH repos/pmark/arcadia/pulls/1 -F state=closed",
         "gh api --method PATCH repos/someone/else/pulls/1 -F body=x", "gh pr comment 1 --body hi"
