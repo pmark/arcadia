@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { notYours } from "../src/loop/notYours.js";
 import { failedForYou, boardStepStatus } from "../apps/web/src/design/status.ts";
 
-const failed = (summary: string) => ({ outcome: "failed" as const, summary });
+const failed = (summary: string) => ({ outcome: "failed" as const, summary, cause: "blocked" as const });
 
 describe("failures that aren't the operator's", () => {
   it("reads sandbox denials, stand-downs and accepted proofs from the worker's words", () => {
@@ -17,6 +17,10 @@ describe("failures that aren't the operator's", () => {
   it("leaves real failures, and anything not failed, to the operator", () => {
     expect(notYours(failed("Tests failed twice on the same assertion."))).toBeNull();
     expect(notYours(failed("The Cloudflare token is missing; add CLOUDFLARE_API_TOKEN to the repo secrets."))).toBeNull();
+    expect(notYours(failed("launchctl: Operation not permitted (EPERM); grant Full Disk Access to Terminal."))).toBeNull();
+    expect(notYours(failed("Standing down: I need the operator's credentials."))).toBeNull();
+    expect(notYours(failed("The operator accepted the plan but tests fail."))).toBeNull();
+    expect(notYours({ ...failed("sandbox denied creation of index.lock"), cause: "code" })).toBeNull();
     expect(notYours({ outcome: "done", summary: "sandbox" })).toBeNull();
     expect(notYours(null)).toBeNull();
   });

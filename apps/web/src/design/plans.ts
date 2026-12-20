@@ -5,6 +5,7 @@
  * step Start launches come from here too, so the list, the sheet, the voice
  * caption (voice/sentences.ts planWord) and the loop agree.
  */
+import { notYours } from "../../../../src/loop/notYours.ts";
 import type { LoopPlan, LoopTask } from "../contract/operator.ts";
 import { coordinatorName } from "../contract/personaNames.ts";
 
@@ -88,7 +89,8 @@ export function planState(plan: LoopPlan, tasks: readonly LoopTask[]): PlanState
   const mine = tasks.filter((t) => t.planId === plan.id && live(t));
   if (plan.status === "done") return "done";
   if (mine.some((t) => t.status === "needs-you")) return "needs-you";
-  if (mine.some((t) => t.status === "failed")) return "stuck";
+  // A failure Arcadia's sandbox caused, or one stood down or accepted, doesn't make the plan stuck on the operator (notYours.ts).
+  if (mine.some((t) => t.status === "failed" && !notYours(t.attempts.at(-1)))) return "stuck";
   // Every step finished and merged: done, even if the plan was paused on the way.
   // A step whose PRs still wait to merge isn't settled yet (src/loop/model.ts).
   if (mine.length > 0 && mine.every((t) => (t.status === "done" && (t.pendingMerges ?? []).length === 0) || t.status === "skipped")) return "done";

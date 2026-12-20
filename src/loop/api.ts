@@ -1702,7 +1702,9 @@ export class LoopApi {
   /**
    * Reads every step's pull requests from GitHub (read-only) and writes what
    * it found onto the board, with the time it read them. A step whose pull
-   * requests all merged is marked done. Never starts or changes any work.
+   * requests all merged is marked done, and a deploy step whose deploy already
+   * happened closes (deployStep.ts closeLiveDeploys). Report cards unread for a
+   * week are filed. Never starts or changes any work.
    */
   async refreshBoard(reader: PrReader, app?: RunningApp): Promise<BoardRefreshReport> {
     const first = readWorkBoard(this.store.stateDir);
@@ -1720,12 +1722,12 @@ export class LoopApi {
       .flatMap((step) => stepDeploys(step).filter((change) => appOnlyRelease(change.ship, this.env)).flatMap((change) => change.prs)) : [];
     const read = await readPrs([...urlsOf(steps), ...deployUrls], reader);
     const running = new Set<string>();
-    for (const commit of new Set([...read.values()].flatMap((pr) => (pr.mergeCommit ? [pr.mergeCommit] : [])))) {
+    for (const commit of new Set(deployUrls.flatMap((url) => { const pr = read.get(url); return pr?.mergeCommit ? [pr.mergeCommit] : []; }))) {
       if (app && await app.contains(commit).catch(() => false)) running.add(commit);
     }
     const now = this.clock();
-    // Old report cards nobody read are filed, so they stop piling up as unanswered.
-    this.store.updateCards((file) => fileOldReports(file, now));
+    // Old report cards nobody read are filed, so they stop piling up as unanswered (written only when one is due).
+    if (fileOldReports(structuredClone(this.store.readCards()), now) > 0) this.store.updateCards((file) => fileOldReports(file, now));
     // Recheck the board and its registered projects under the lock after GitHub returns.
     return updateWorkBoard(this.store.stateDir, now, () => {
       facts = this.focusProjects();

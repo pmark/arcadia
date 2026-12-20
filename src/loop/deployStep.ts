@@ -237,7 +237,8 @@ export interface LiveDeployFacts {
 
 /** Whether one change is in the operator app that is running now. */
 export function changeIsLive(slug: string, change: BoardDeploy, facts: LiveDeployFacts): boolean {
-  return facts.isSelf(slug) && change.prs.length > 0 && appOnlyRelease(change.ship, facts.env) &&
+  // Only an app that pulls, builds and restarts itself onto merged main is proof: its running revision is what it built.
+  return selfUpdatingApp(facts.env) && facts.isSelf(slug) && change.prs.length > 0 && appOnlyRelease(change.ship, facts.env) &&
     change.prs.every((url) => {
       const pr = facts.prs.get(url);
       return pr?.state === "merged" && !!pr.mergeCommit && facts.running.has(pr.mergeCommit);
@@ -277,7 +278,8 @@ export function closeLiveDeploys(board: BoardFile, facts: LiveDeployFacts, now: 
       step.doneAt = at;
       step.doneBy = "deployed";
       report.closed.push(step.code);
-    } else if (waiting.length < changes.length && !step.revisions?.length) {
+    } else if (waiting.length < changes.length && !step.revisions?.length && task?.status !== "done") {
+      // A launch reads the step as it reads now (board.ts prepareStepTask), so trimming a ready or failed one is safe.
       Object.assign(step, deployWords(waiting), { deploys: waiting });
       report.trimmed.push({ code: step.code, live: changes.length - waiting.length });
     }

@@ -42,7 +42,7 @@ function facts(running: number[], tasks: Record<string, Partial<LoopTask>> = {},
     isSelf: (slug) => slug === "arcadia",
     prs: new Map(prs.map((n) => [U(n), merged(n)])),
     running: new Set(running.map(sha)),
-    env: {}
+    env: SELF
   };
 }
 
@@ -51,6 +51,8 @@ function board(steps: BoardStep[]): BoardFile {
 }
 
 const NOW = new Date("2026-12-20T20:00:00Z");
+/** The operator app pulls merged main and restarts itself (deployStep.ts selfUpdatingApp). */
+const SELF = { ARCADIA_APP_SELF_RESTART: "1", ARCADIA_PR_FLOW: "1" };
 
 describe("which ship notes the running app proves", () => {
   it("accepts the app's own rebuild and restart, however it is worded", () => {
@@ -120,7 +122,7 @@ describe("deploy steps close once they happened", () => {
 
   it("a step taken back to not done stays open on the next refresh", async () => {
     const state = tempDir();
-    const api = new LoopApi(state, {}, () => NOW);
+    const api = new LoopApi(state, SELF, () => NOW);
     writeFileSync(boardFile(state), JSON.stringify(board([deployStep("DEPLOY-A", [{ n: 1, ship: APP }])])));
     const app = { contains: async (commit: string) => commit === sha(1) };
     const reader = async () => merged(1);
@@ -132,10 +134,17 @@ describe("deploy steps close once they happened", () => {
     expect(readBoard(state)!.steps[0].doneAt).toBeNull();
   });
 
-  it("without the running app a refresh closes nothing by merge alone", async () => {
-    const state = tempDir();
-    const api = new LoopApi(state, {}, () => NOW);
-    writeFileSync(boardFile(state), JSON.stringify(board([deployStep("DEPLOY-A", [{ n: 1, ship: APP }])])));
-    expect((await api.refreshBoard(async () => merged(1))).deployed).toEqual([]);
+  it("without the running app, or an app that doesn't update itself, a refresh closes nothing by merge alone", async () => {
+    for (const [env, app] of [[SELF, undefined], [{}, { contains: async () => true }]] as const) {
+      const state = tempDir();
+      const api = new LoopApi(state, env, () => NOW);
+      writeFileSync(boardFile(state), JSON.stringify(board([deployStep("DEPLOY-A", [{ n: 1, ship: APP }])])));
+      expect((await api.refreshBoard(async () => merged(1), app)).deployed).toEqual([]);
+    }
+  });
+
+  it("leaves a launched step whose task is done but still waits to merge as it is", () => {
+    const b = board([deployStep("DEPLOY-A", [{ n: 1, ship: APP }, { n: 2, ship: "pnpm arcadia go-broker install" }], { taskId: "task_t" })]);
+    expect(closeLiveDeploys(b, facts([1, 2], { task_t: { status: "done", pendingMerges: [U(9)] } }), NOW)).toEqual({ closed: [], trimmed: [] });
   });
 });

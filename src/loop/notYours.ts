@@ -12,13 +12,22 @@ import type { TaskAttempt } from "./types.js";
 /** Why a failure isn't the operator's: Arcadia's sandbox stopped it, it was stood down, or he already accepted it. */
 export type NotYours = "sandbox" | "stood-down" | "accepted";
 
-const SANDBOX = /\bsandbox\b|operation not permitted|(?:filesystem|file system) denied|read-only (?:file ?system|database)|readonly database|attempt to write a readonly|index\.lock|\bEPERM\b|\bEROFS\b/i;
-const STOOD_DOWN = /\bstood down\b|\bstand(?:ing)? down\b/i;
-const ACCEPTED = /\boperator accepted\b|\baccepted (?:the |a )?partial proof\b/i;
+// Only the coding agent's own sandbox refusing a write: the word "sandbox" beside a refusal, or Git's lock file it couldn't create.
+const SANDBOX = /\bsandbox\b[^.\n]{0,80}\b(?:read-only|denied|refused|blocked)\b|\b(?:read-only|denied|refused|blocked)\b[^.\n]{0,80}\bsandbox\b|\bcould not create\b[^.\n]{0,80}\bindex\.lock\b/i;
+// A deliberate stand-down, said as one: "stood down on Rowan's order", "stood down by the coordinator".
+const STOOD_DOWN = /\bstood down (?:on|by|at) /i;
+// The operator's own acceptance of a partial result.
+const ACCEPTED = /\bthe operator accepted (?:the |a )?partial (?:proof|result)\b/i;
 
-/** Whether the last attempt's failure is one the operator can't act on, and why. Reads only the attempt's own words. */
-export function notYours(attempt: Pick<TaskAttempt, "outcome" | "summary"> | null | undefined): NotYours | null {
-  if (attempt?.outcome !== "failed") return null;
+/**
+ * Whether the last attempt's failure is one the operator can't act on, and
+ * why. Only a failure filed as "blocked" counts, and only in the narrow words
+ * these failures use: anything else, a permission he must grant included,
+ * stays his. A failure still asking on an open card is "needs-you", not
+ * "failed", so it never gets here.
+ */
+export function notYours(attempt: Pick<TaskAttempt, "outcome" | "summary" | "cause"> | null | undefined): NotYours | null {
+  if (attempt?.outcome !== "failed" || attempt.cause !== "blocked") return null;
   const summary = attempt.summary ?? "";
   if (ACCEPTED.test(summary)) return "accepted";
   if (STOOD_DOWN.test(summary)) return "stood-down";

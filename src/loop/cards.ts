@@ -185,7 +185,7 @@ export function fileOldReports(file: CardsFile, now: Date, days = REPORT_CARD_DA
   const cutoff = now.getTime() - days * 86_400_000;
   let filed = 0;
   for (const card of file.cards) {
-    if (card.answer !== null || card.options.length > 0 || (card.kind !== "done" && card.kind !== "failed")) continue;
+    if (card.answer !== null || card.options.length > 0 || card.kind !== "done") continue;
     const at = Date.parse(card.createdAt);
     if (!Number.isFinite(at) || at > cutoff) continue;
     card.answer = { optionId: null, note: `Filed after ${days} days unread.`, answeredAt: now.toISOString(), by: "arcadia" };

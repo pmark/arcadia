@@ -365,7 +365,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const channelUpdate = started?.ok
     ? createChannelUpdate({ root: appRoot, channel: env[CHANNEL_ENV]!, waitingOn, running: started.out, badUpdateFile: env[BAD_UPDATE_ENV], exit: () => closeForRestart(), log })
     : undefined;
-  const appRevision = selfRestart?.running ?? (started?.ok ? started.out : null);
+  // Only the supervised app that pulls, builds and restarts itself: the commit it started on is the code it built.
+  const appRevision = selfRestart?.running ?? null;
   if (appRevision && /^[0-9a-f]{40}$/i.test(appRevision)) appRunning = { root: appRoot, revision: appRevision };
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
