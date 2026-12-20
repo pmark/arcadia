@@ -28,6 +28,10 @@ export interface Pending {
   tool: string | null;
   /** The stored reply, held until the refetched thread carries it. */
   reply: ConversationMessage | null;
+  /** The operator's words as sent, drawn at once in the thread they were sent in (before the host hands them back). */
+  words?: string;
+  /** What they were sent about: the thread they were sent in. */
+  about?: About;
 }
 
 /** What the host did with a message, from its own answer. */
@@ -137,7 +141,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       const abort = new AbortController();
       turns.current.get(slug)?.abort();
       turns.current.set(slug, abort);
-      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null } }));
+      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null, words: t, ...(extra.about ? { about: extra.about } : {}) } }));
       let said: ConversationMessage | null = null;
       let stored: ConversationMessage | null = null;
       await run(async () => {

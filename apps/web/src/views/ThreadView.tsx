@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId } from "../contract/operator.ts";
-import type { ThreadSummary } from "../contract/threads.ts";
+import { GENERAL_KEY, threadKey, type ThreadSummary } from "../contract/threads.ts";
 import { AskBox } from "../components/AskBox.tsx";
 import { PictureStrip, picturesOf } from "../components/AskParts.tsx";
 import { Insignia } from "../components/Insignia.tsx";
@@ -16,6 +16,11 @@ import type { FullProject } from "./Project.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { ReceiptLine } from "../components/Receipt.tsx";
 import type { Receipt } from "../design/receipt.ts";
+import { useTalk, type Pending } from "../client/talk.tsx";
+import { useArrivals, useChatScroll } from "../client/chatScroll.ts";
+import { JumpToEnd } from "../components/JumpToEnd.tsx";
+import { Clamp } from "../components/Clamp.tsx";
+import { TOOL_WORDS } from "./Conversation.tsx";
 
 /**
  * One thread, opened over the room: the whole phone as a sheet, the right
@@ -70,6 +75,25 @@ export function ThreadView({
     };
   }, [t.key]);
 
+  // The words just sent here, and the reply as it streams, drawn at once (client/talk.tsx), until the thread carries them.
+  const turn = turnIn(useTalk().pending[project.slug], t);
+  const ids = new Set(messages.map((m) => m.id));
+  const showSaid = !!turn?.words && !(turn.said && ids.has(turn.said.id));
+  const showReply = !!turn && !(turn.reply && ids.has(turn.reply.id));
+
+  // Opens at the newest line and stays there as lines arrive, unless the operator has scrolled up to read (client/chatScroll.ts).
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const { toEnd } = useChatScroll(scroller, content, t.key);
+  useArrivals(content, t.key, [turn?.said?.id, turn?.reply?.id]);
+  // Sending here takes the operator to the end, wherever they were.
+  const sentAt = useRef<Pending | undefined>(undefined);
+  useEffect(() => {
+    if (turn && turn !== sentAt.current && !sentAt.current) toEnd();
+    sentAt.current = turn;
+  }, [turn, toEnd]);
+
   // The question still open in it heads the thread, drawn once: not again where it was raised.
   const open = t.openCardId ? cards.get(t.openCardId) : undefined;
   const rest = open ? new Map([...cards].filter(([id]) => id !== open.id)) : cards;
@@ -78,7 +102,12 @@ export function ThreadView({
   const coordinatorName = nameOf(coordinator, people);
   const age = ageWords(t.lastAt, now);
   const glyph = threadGlyph(t);
-  const line = (m: ConversationMessage) => <ThreadLine key={m.id} message={m} coordinator={coordinator} project={project} people={people} cards={rest} receipt={receipts?.get(m.id) ?? null} />;
+  const forward = forwardedIn(messages, t, project);
+  const line = (m: ConversationMessage): ReactNode => {
+    if (forward?.pill === m.id) return null;
+    if (forward?.said === m.id) return <ForwardedLine key={m.id} message={m} from={forward.from} />;
+    return <ThreadLine key={m.id} message={m} coordinator={coordinator} project={project} people={people} cards={rest} receipt={receipts?.get(m.id) ?? null} here={t.key} />;
+  };
 
   return (
     <>
@@ -102,11 +131,12 @@ export function ThreadView({
           </button>
         </div>
 
-        <div className="thread-scroll stack">
+        <div className="thread-scroll" ref={scroller}>
+          <div className="stack" ref={content}>
           {open && <ThreadCard card={open} asker={(open.taskId ? project.tasks.find((x) => x.id === open.taskId)?.persona : undefined) ?? who} people={people} />}
-          {fold.first && (
+          {(fold.first || turn) && (
             <ol className="tmsgs" role="list" aria-label="Messages">
-              {line(fold.first)}
+              {fold.first && line(fold.first)}
               {fold.folded > 0 && (
                 <li className="tmsg-fold">
                   <button type="button" className="btn btn-quiet thread-earlier" aria-expanded={false} onClick={() => setEarlier(true)} aria-label={`Show ${fold.folded} earlier messages`}>
@@ -116,8 +146,15 @@ export function ThreadView({
                 </li>
               )}
               {fold.rest.map(line)}
+              {turn && showSaid && (
+                <ThreadLine key="turn:said" message={{ id: "turn:said", project: project.slug, at: turnAt(turn), from: { kind: "operator" }, parts: [{ kind: "text", text: turn.words! }] }} coordinator={coordinator} project={project} people={people} cards={rest} />
+              )}
+              {turn && showReply && (turn.reply ? <ThreadLine key="turn:reply" message={turn.reply} coordinator={coordinator} project={project} people={people} cards={rest} /> : <ThreadStreaming key="turn:reply" turn={turn} persona={coordinator} people={people} />)}
             </ol>
           )}
+          <div ref={end} className="thread-end" />
+          </div>
+          <JumpToEnd end={end} root={scroller} className="jump-end-thread" />
         </div>
 
         <div className="thread-composer" data-composer="thread" data-slug={project.slug}>
@@ -132,6 +169,94 @@ export function ThreadView({
   );
 }
 
+/** The turn in flight, when it was sent in this thread. */
+export function turnIn(turn: Pending | undefined, t: Pick<ThreadSummary, "key">): Pending | undefined {
+  if (!turn?.words) return undefined;
+  const key = turn.said?.thread?.key ?? (turn.about ? threadKey(turn.about) : GENERAL_KEY);
+  return key === t.key ? turn : undefined;
+}
+
+/** When the words in flight were said: the host's time once it has them, else now. */
+const turnAt = (turn: Pending) => turn.said?.at ?? new Date().toISOString();
+
+/**
+ * Work handed into a task's thread: the operator's words that started it,
+ * moved here from the thread they were said in (server/coordinator.ts
+ * moveInto). Drawn as one forwarded card, as Claude Projects draws a message
+ * forwarded from the project chat: the words, quoted, and where they came
+ * from under them. The "Started from" line it replaces is folded into the card.
+ *
+ * The words are the task's first message from the operator, when it holds
+ * the words the task was asked for with (task.ask, quoted verbatim). Where they came from is the
+ * "Started from" line just before them, or General when there is none (a
+ * turn in General leaves no line).
+ */
+export function forwardedIn(messages: ConversationMessage[], t: Pick<ThreadSummary, "about">, project: Pick<FullProject, "tasks" | "slug">): { said: string; pill: string | null; from: string } | null {
+  if (t.about.kind !== "task") return null;
+  const taskId = t.about.id;
+  const task = project.tasks.find((x) => x.id === taskId);
+  if (!task?.ask) return null;
+  const i = messages.findIndex((m) => m.from.kind === "operator");
+  if (i < 0 || messages.slice(0, i).some((m) => m.from.kind !== "system")) return null;
+  // The task's ask is a verbatim quote of the words that asked for it: words typed here later are not forwarded.
+  const said = squash(messages[i].parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" "));
+  if (!said.includes(squash(task.ask))) return null;
+  const before = i > 0 ? messages[i - 1] : null;
+  const words = before?.parts.find((p) => p.kind === "text")?.text ?? "";
+  const started = before && before.from.kind === "system" && STARTED_FROM.test(words) ? words.replace(STARTED_FROM, "") : null;
+  return { said: messages[i].id, pill: started !== null ? before!.id : null, from: started ?? `[General](#/p/${project.slug}/thread/${encodeURIComponent(GENERAL_KEY)})` };
+}
+
+const STARTED_FROM = /^Started from /;
+const squash = (words: string) => words.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** The forwarded card: who said it, the words quoted (folded past four lines), and where they came from. */
+function ForwardedLine({ message, from }: { message: ConversationMessage; from: string }) {
+  const text = message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n");
+  return (
+    <li className="tmsg" data-speaker="forwarded" data-id={message.id}>
+      <figure className="tmsg-forward">
+        <blockquote className="tmsg-forward-card">
+          <span className="tmsg-forward-who t-small">You</span>
+          <Clamp lines={4}>
+            <p className="bubble-plain tmsg-forward-words">{text}</p>
+          </Clamp>
+          <PictureStrip pictures={picturesOf(message.parts)} />
+        </blockquote>
+        <figcaption className="tmsg-forward-from t-small">
+          <span>Forwarded from {inline(from)}</span>
+          <svg className="tmsg-forward-curve" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 14 C9 14 13 10 13 2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </figcaption>
+      </figure>
+    </li>
+  );
+}
+
+/** The coordinator's reply while it is being written, drawn like its finished reply. */
+function ThreadStreaming({ turn, persona, people }: { turn: Pending; persona: PersonaId; people: Persona[] }) {
+  const doing = turn.tool ? (TOOL_WORDS[turn.tool] ?? "Working") : turn.text ? null : "Thinking";
+  return (
+    <li className="tmsg" data-speaker="coordinator" data-id="turn:reply" aria-busy="true">
+      <Insignia persona={persona} size="lg" plate people={people} />
+      <div className="stack-tight tmsg-body">
+        {turn.text && (
+          <div className="tmsg-bubble" data-streaming="true">
+            <Markdown text={turn.text} compact />
+          </div>
+        )}
+        {doing && (
+          <span className="t-label tmsg-doing">
+            <StatusGlyph status="working" size="md" />
+            {doing}
+          </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
 const nameOf = (id: PersonaId, people: Persona[]) => people.find((p) => p.id === id)?.name ?? id[0].toUpperCase() + id.slice(1);
 
 /** One message in its thread, drawn by who said it (design/thread.ts speakerOf). */
@@ -141,7 +266,8 @@ export function ThreadLine({
   project,
   people,
   cards,
-  receipt = null
+  receipt = null,
+  here = null
 }: {
   message: ConversationMessage;
   coordinator: PersonaId;
@@ -149,10 +275,12 @@ export function ThreadLine({
   people: Persona[];
   cards: Map<string, DecisionCard>;
   receipt?: Receipt | null;
+  /** The thread it is drawn in: an "About" chip naming this same thread says nothing here. */
+  here?: string | null;
 }) {
   const speaker = speakerOf(message, coordinator);
   const text = message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : []));
-  const parts = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture");
+  const parts = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture" && !(p.kind === "about" && here !== null && threadKey(p.about) === here));
   const at = new Date(message.at);
   const time = (
     <time className="t-label tmsg-time" dateTime={message.at} title={at.toLocaleString()}>
@@ -170,7 +298,7 @@ export function ThreadLine({
 
   if (speaker.kind === "arcadia") {
     return (
-      <li className="tmsg" data-speaker="arcadia">
+      <li className="tmsg" data-speaker="arcadia" data-id={message.id}>
         {text.length > 0 && (
           <p className="tmsg-pill t-small">
             <span className="sr-only">Arcadia: </span>
@@ -198,7 +326,7 @@ export function ThreadLine({
   );
   if (speaker.kind === "operator") {
     return (
-      <li className="tmsg" data-speaker="operator">
+      <li className="tmsg" data-speaker="operator" data-id={message.id}>
         <div className="stack-tight tmsg-body">
           {bubble}
           {extras}
@@ -209,7 +337,7 @@ export function ThreadLine({
     );
   }
   return (
-    <li className="tmsg" data-speaker={speaker.kind}>
+    <li className="tmsg" data-speaker={speaker.kind} data-id={message.id}>
       {speaker.kind === "coordinator" ? <Insignia persona={speaker.persona} size="lg" plate people={people} /> : <Insignia persona={speaker.persona} size="lg" people={people} />}
       <div className="stack-tight tmsg-body">
         {speaker.kind === "worker" && <span className="tmsg-name t-small">{nameOf(speaker.persona, people)}</span>}
