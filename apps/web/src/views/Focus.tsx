@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, OperatorSource, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
 import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
-import { hostRefused, launchBaseline, launchProgress, mayRequestLaunch, setLaunchRefusal, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
+import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, setLaunchRefusal, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
@@ -1123,6 +1123,36 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
   const pending = usePendingLaunch(step.code);
   const refusal = useLaunchRefusal(step.code);
   const keep = (value: PendingLaunch | null) => setPendingLaunch(step.code, value);
+  /** One deliberate press, new or asked again with its own key and reviewed revision. */
+  const dispatch = async (entry: PendingLaunch) => {
+    if (pendingLaunch(step.code)?.phase === "requested") return;
+    setLaunchRefusal(step.code, null);
+    keep({ ...entry, phase: "requested" });
+    let saved: BoardStep;
+    try {
+      saved = await source.launchStep(step.code, entry.revision, entry.requestKey);
+    } catch (error) {
+      if (hostRefused(error)) {
+        // The host refused it with its reason, under its lock: nothing started for this key.
+        keep(null);
+        setLaunchRefusal(step.code, (error as Error).message);
+      } else {
+        keep({ ...entry, phase: "unknown" });
+      }
+      refresh();
+      return;
+    }
+    // The host answered: what this page does with the answer afterwards can't make it unknown again.
+    keep({ ...entry, phase: "answered" });
+    try {
+      onSaved?.(saved);
+      notifyWrote();
+    } catch {
+      // A view or the shared session failing to take the answer leaves the receipt as it is; the next read shows it.
+    } finally {
+      refresh();
+    }
+  };
   const progress = launchProgress(step, pending);
   // A lost answer is checked by reading the board again, never by a second launch.
   const checking = progress?.word === "Checking start";
@@ -1142,12 +1172,20 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
       );
     }
   } else if (!mayRequestLaunch(step)) {
-    // Requested, or its answer is unknown: no way to press again until the host shows what happened.
+    // Requested, or its answer is unknown: no new press until the host shows what happened.
     if (checking) {
+      const again = mayAskAgain(step, pending) ? pending : null;
       action = (
-        <button type="button" className="btn" onClick={refresh}>
-          Check again
-        </button>
+        <span className="row-tight">
+          <button type="button" className="btn" onClick={refresh}>
+            Check again
+          </button>
+          {again && (
+            <button type="button" className="btn" onClick={() => void dispatch(again)} title="Sends this same request once more. If the host already has it, nothing new starts.">
+              Ask the host again
+            </button>
+          )}
+        </span>
       );
     }
   } else if (launchable(step)) {
@@ -1155,31 +1193,13 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
       // No permitted path: a proposal only, never a button that can't work.
       proposal = `${blocked.why} ${blocked.proposal}`;
     } else {
-      const launch = async () => {
+      const launch = () => {
         // The click boundary: another view of this step may have sent one already.
         if (!mayRequestLaunch(step)) return;
-        const baseline = launchBaseline(step);
-        setLaunchRefusal(step.code, null);
-        keep({ baseline, phase: "requested" });
-        try {
-          const saved = await source.launchStep(step.code, step.selectionRevision);
-          keep({ baseline, phase: "answered" });
-          onSaved?.(saved);
-          notifyWrote();
-        } catch (error) {
-          if (hostRefused(error)) {
-            // The host refused it with its reason: nothing started.
-            keep(null);
-            setLaunchRefusal(step.code, (error as Error).message);
-          } else {
-            keep({ baseline, phase: "unknown" });
-          }
-        } finally {
-          refresh();
-        }
+        void dispatch({ baseline: launchBaseline(step), phase: "requested", requestKey: newRequestKey(), ...(step.selectionRevision ? { revision: step.selectionRevision } : {}) });
       };
       action = (
-        <button type="button" className={`btn${size}`} onClick={() => void launch()}>
+        <button type="button" className={`btn${size}`} onClick={launch}>
           {step.task && step.task.attempts > 0 ? "Launch again" : "Launch agent"}
         </button>
       );

@@ -622,8 +622,9 @@ export function samePlanBarrier(project: LoopProject, task: LoopTask): string | 
     if (!dep) return [`a step that is no longer in the plan (${id})`];
     return [named(dep)];
   });
-  // nextReadyTaskIn's order rule: every step after an operator step still to do waits for it, listed or not.
-  for (const earlier of project.tasks.filter((item) => item.planId === task.planId && item.id !== task.id && item.order < task.order && isOperatorTask(item) && operatorStepOpen(item))) {
+  // nextReadyTaskIn's order rule, inside an actual plan only: every step after an operator step still to do waits for it.
+  const inPlan = Boolean(task.planId) && project.plans.some((plan) => plan.id === task.planId);
+  for (const earlier of project.tasks.filter((item) => inPlan && item.planId === task.planId && item.id !== task.id && item.order < task.order && isOperatorTask(item) && operatorStepOpen(item))) {
     const words = named(earlier);
     if (!waiting.includes(words)) waiting.push(words);
   }

@@ -204,7 +204,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     seen: (input) => call("seen", {}, {}, input ?? {}),
     board: () => call("board"),
     refreshBoard: () => call("refreshBoard"),
-    launchStep: (code, expectedRevision) => call("launchStep", { code }, {}, expectedRevision ? { expectedRevision } : undefined),
+    launchStep: (code, expectedRevision, requestKey) =>
+      call("launchStep", { code }, {}, expectedRevision || requestKey ? { ...(expectedRevision ? { expectedRevision } : {}), ...(requestKey ? { requestKey } : {}) } : undefined),
     markStep: (code, patch) => call("markStep", { code }, {}, patch),
     setUpProject: (slug, folder) => call("setUpProject", { slug }, {}, { folder: folder ?? null }),
     artifactUrl: (cardId, file) => `${base}${artifactPath(cardId, file)}`,

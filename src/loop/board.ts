@@ -404,18 +404,16 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       }
       const allow = cleanAllowTools(strings(item.allowTools, `Step ${code} allowTools`));
       if (allow.length > 0) step.allowTools = allow;
-      const prepares = optText(item.prepares, `Step ${code} prepares`, 24);
-      if (prepares) step.prepares = prepares;
+      // Kept only as given: an over-long or non-text value is ignored whole, never cut down to some other step's code.
+      if (typeof item.prepares === "string" && item.prepares.trim() && item.prepares.trim().length <= 24) step.prepares = item.prepares.trim();
     }
     return step;
   });
+  // A link that names no operator step of the same project is dropped, never the board or the step.
   for (const step of steps) {
-    if (!step.prepares) continue;
-    const target = steps.find((other) => other.code.toUpperCase() === step.prepares!.toUpperCase());
-    if (!target || target.project !== step.project || target.kind !== "you") {
-      throw new Error(`Step ${step.code} prepares "${step.prepares}", which isn't one of your steps in ${step.project}.`);
-    }
-    step.prepares = target.code;
+    const target = preparesTarget(steps, step);
+    if (target) step.prepares = target;
+    else delete step.prepares;
   }
   return {
     schema: BOARD_SCHEMA,
@@ -517,6 +515,18 @@ function taskState(task: LoopTask | undefined): BoardTaskState | null {
 }
 
 /** The board joined with the live tasks. Projects the loop doesn't know are marked unregistered. */
+/**
+ * The operator step an agent step validly prepares: a "you" step of the same
+ * project, by code. Null for anything else (a wrong kind, another project, a
+ * step not on the board), so an import drops the link and keeps the step.
+ */
+function preparesTarget(steps: readonly BoardStep[], step: BoardStep): string | null {
+  const named: unknown = step.prepares;
+  if (typeof named !== "string" || !named || step.kind === "you") return null;
+  const target = steps.find((other) => typeof other.code === "string" && other.code.toUpperCase() === named.toUpperCase());
+  return target && target.kind === "you" && target.project === step.project ? target.code : null;
+}
+
 export function boardView(board: BoardFile | null, projectOf: (slug: string) => LoopProject | null, killed: boolean): BoardView {
   const cache = new Map<string, LoopProject | null>();
   const project = (slug: string) => {

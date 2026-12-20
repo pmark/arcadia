@@ -189,6 +189,9 @@ function recoverCheckpointVision(stateDir: string, env: NodeJS.ProcessEnv): Visi
   }
 }
 
+/** A deliberate press's key from the operator app (LoopApi.launchBoardStep). */
+const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
+
 export class LoopApi {
   readonly store: LoopStore;
   private readonly waits: WaitClock;
@@ -1498,12 +1501,16 @@ export class LoopApi {
    * Launches an agent step: on first launch it becomes a task in the
    * project's paused "Focus Board" plan, then that one task starts now.
    */
-  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">, expectedRevision?: string): Promise<{ step: BoardStep; launch: LaunchResult }> {
+  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">, expectedRevision?: string, requestKey?: string): Promise<{ step: BoardStep; launch: LaunchResult; recovered?: true }> {
     const full = this.workerDeps(deps);
+    if (requestKey !== undefined && !REQUEST_KEY.test(requestKey)) throw new Error("A launch's request key is 8 to 64 letters, digits, dashes or underscores.");
     // One hold of the tick lock covers the read, the checks, the task, the link and the start.
     return withLaunchLock(full, async () => {
       const board = readBoard(this.store.stateDir);
       const step = findStep(board, code);
+      // A repeat of a press the host already has (late, duplicate or asked again) gets that attempt back, whatever it became: never a second start.
+      const recovered = requestKey ? this.attemptForRequest(step, requestKey) : null;
+      if (recovered) return { step, launch: recovered, recovered: true as const };
       this.assertStepSelection(step, expectedRevision);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
       if (step.parked) throw new Error(`${step.code} is on the back burner. Bring it back first to launch it.`);
@@ -1527,9 +1534,17 @@ export class LoopApi {
         step.taskId = taskId;
         writeBoard(this.store.stateDir, board!);
       }
-      const launch = await launchTaskLocked(full, step.project, taskId);
+      const launch = await launchTaskLocked(full, step.project, taskId, "operator", requestKey);
       return { step, launch };
     });
+  }
+
+  /** The attempt a deliberate press with this key claimed on the step's linked task, if the host has it. */
+  private attemptForRequest(step: BoardStep, requestKey: string): LaunchResult | null {
+    if (!step.taskId) return null;
+    const task = this.store.readProject(step.project)?.tasks.find((item) => item.id === step.taskId);
+    const attempt = task?.attempts.find((item) => item.requestKey === requestKey);
+    return task && attempt ? { taskId: task.id, attemptId: attempt.id, persona: attempt.persona } : null;
   }
 
 

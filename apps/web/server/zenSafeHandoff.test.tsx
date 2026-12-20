@@ -16,6 +16,8 @@ import { AgentRouter } from "../../../src/loop/agents.ts";
 import { LoopApi } from "../../../src/loop/api.ts";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
+import { readFileSync, writeFileSync } from "node:fs";
+import { samePlanBarrier } from "../../../src/loop/model.ts";
 import { PENDING_LAUNCHES_KEY, launchBaseline, launchProgress, mayRequestLaunch, resetPendingLaunchesForTests, setPendingLaunch } from "../src/client/launchProgress.ts";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { OperatorError, type BoardStep, type OperatorSource } from "../src/contract/operator.ts";
@@ -87,12 +89,12 @@ function host(opts: { launch?: boolean; prepares?: boolean } = {}) {
       conversationsDir: join(dir, "conversations"),
       visitsFile: join(dir, "visits.json"),
       now: () => at,
-      ...(opts.launch === false ? {} : { launch: (code: string, revision?: string) => api.launchBoardStep(code, deps, revision) })
+      ...(opts.launch === false ? {} : { launch: (code: string, revision?: string, key?: string) => api.launchBoardStep(code, deps, revision, key) })
     });
     const real = made.launchStep.bind(made);
-    made.launchStep = (code, revision) => {
+    made.launchStep = (code, revision, key) => {
       calls.push({ layer: "OperatorSource.launchStep", args: [code, revision] });
-      return real(code, revision);
+      return key === undefined ? real(code, revision) : real(code, revision, key);
     };
     return made;
   };
@@ -174,14 +176,6 @@ describe("the right way to act", () => {
     expect(offered.buttons()).not.toContain("Launch agent");
     expect(withPrep.launcher.starts).toHaveLength(0);
 
-    // A board can't name a preparation for anything but an operator step in the same project.
-    expect(() => withPrep.api.importBoard({
-      title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener", goal: "x", stand: [] }],
-      steps: [
-        { code: "A", project: "midi", kind: "agent", title: "A", acceptance: ["a"], prepares: "B" },
-        { code: "B", project: "midi", kind: "agent", title: "B", acceptance: ["b"] }
-      ]
-    })).toThrow(/isn't one of your steps/);
   });
 
   it("the absence of a permitted path yields a proposal only", async () => {
@@ -421,9 +415,9 @@ describe("telling a launch only from evidence", () => {
     const real = source.launchStep.bind(source);
     let posts = 0;
     // The host starts the worker and answers 200; the response is lost on the way back.
-    source.launchStep = async (code, revision) => {
+    source.launchStep = async (code, revision, key) => {
       posts += 1;
-      await real(code, revision);
+      await real(code, revision, key);
       throw new TypeError("Failed to fetch");
     };
     const focus = await device(source, <Focus step="PREP" />);
@@ -543,8 +537,8 @@ describe("an unresolved launch across a reload (#3732)", () => {
     const h = host();
     const source = h.source();
     const real = source.launchStep.bind(source);
-    source.launchStep = async (code, revision) => {
-      await real(code, revision);
+    source.launchStep = async (code, revision, key) => {
+      await real(code, revision, key);
       throw new TypeError("Failed to fetch");
     };
     const before = await device(source, <Focus step="PREP" />);
@@ -593,5 +587,218 @@ describe("an unresolved launch across a reload (#3732)", () => {
     expect(launchWrites(setItem) + launchWrites(removeItem)).toBe(0);
     expect(sessionStorage.getItem(PENDING_LAUNCHES_KEY)).toBe(stored);
     expect(h.calls).toEqual([]);
+  });
+});
+
+describe("asking the host again about one press (#3732)", () => {
+  const KEY = "press-0123456789abcdef";
+
+  it("a repeat of a recorded press gets back the same task and attempt, pending, active or finished, with no second worker", async () => {
+    const h = host();
+    const reviewed = (await h.source().board()).steps.find((s) => s.code === "PREP")!.selectionRevision;
+    const first = await h.api.launchBoardStep("PREP", h.deps, reviewed, KEY);
+    expect(first.recovered).toBeUndefined();
+    const { taskId, attemptId } = first.launch;
+    expect(h.api.getProject("midi").tasks.find((t) => t.id === taskId)!.attempts[0].requestKey).toBe(KEY);
+    const same = async () => {
+      // The step's revision has moved on since; the press's own key still finds its attempt first.
+      const again = await h.api.launchBoardStep("PREP", h.deps, reviewed, KEY);
+      expect(again).toMatchObject({ recovered: true, launch: { taskId, attemptId } });
+    };
+    // Pending: the claim without a saved handle.
+    h.api.store.updateProject("midi", (p) => void (p.tasks.find((t) => t.id === taskId)!.attempts[0].workerId = null));
+    await same();
+    // Active.
+    h.api.store.updateProject("midi", (p) => void (p.tasks.find((t) => t.id === taskId)!.attempts[0].workerId = "worker-1"));
+    await same();
+    // Finished.
+    h.launcher.outcomes.set("worker-1", { kind: "done", summary: "Notes ready" });
+    await h.api.pollWorkers(h.deps);
+    expect(h.step("PREP").task!.last).toMatchObject({ id: attemptId, outcome: "done" });
+    await same();
+    expect(h.launcher.starts).toHaveLength(1);
+    // A malformed key is refused before anything is read.
+    await expect(h.api.launchBoardStep("PREP", h.deps, reviewed, "no spaces allowed")).rejects.toThrow(/request key/);
+  });
+
+  it("a duplicate or a late original with the same key starts one worker; a genuinely new key still meets every rail", async () => {
+    const h = host();
+    const s = h.source();
+    const results = await Promise.all([s.launchStep("PREP", undefined, KEY), s.launchStep("PREP", undefined, KEY)]);
+    expect(results.map((r) => r.task!.last!.id)).toEqual([results[0].task!.last!.id, results[0].task!.last!.id]);
+    expect(h.launcher.starts).toHaveLength(1);
+    // Only the first press is noted in the Project's conversation.
+    const notes = (await s.conversation("midi")).filter((m) => m.parts.some((part) => part.kind === "text" && part.text.startsWith("Launched from the Focus Board")));
+    expect(notes).toHaveLength(1);
+    // A different key on another step still has to pass the OFF switch.
+    h.api.store.kill("Stopped for the night");
+    await expect(s.launchStep("NOTES", undefined, "press-fedcba9876543210")).rejects.toThrow(/OFF switch is set/);
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("a press that never reached the host: after a reload, Ask the host again starts it once with its own key, and a late original starts nothing more", async () => {
+    const h = host();
+    let posts = 0;
+    const source = h.source();
+    const real = source.launchStep.bind(source);
+    let reach = false;
+    source.launchStep = async (code, revision, key) => {
+      posts += 1;
+      if (!reach) throw new TypeError("Failed to fetch");
+      return real(code, revision, key);
+    };
+    const before = await device(source, <Focus step="PREP" />);
+    await before.press("Launch agent");
+    const stored = JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { requestKey: string; revision: string }>;
+    const { requestKey, revision } = stored.PREP;
+    expect(requestKey).toMatch(/^press-[0-9a-f]{32}$/);
+    const after = await reload(before, source, <Focus step="PREP" />);
+    await after.press("Check again");
+    // Reload and Check again send nothing.
+    expect(posts).toBe(1);
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    reach = true;
+    await after.press("Ask the host again");
+    await after.refresh();
+    expect(posts).toBe(2);
+    expect(h.launcher.starts).toHaveLength(1);
+    const attempt = h.step("PREP").task!.last!;
+    expect(h.api.getProject("midi").tasks.find((t) => t.id === h.step("PREP").task!.id)!.attempts.at(-1)!.requestKey).toBe(requestKey);
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+    expect(after.buttons()).not.toContain("Ask the host again");
+    // The original request finally arrives: the host already has its key.
+    await expect(real("PREP", revision, requestKey)).resolves.toMatchObject({ task: { last: { id: attempt.id } } });
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("another device's start is never this press's receipt: a distinct key shows Checking start, and asking again starts nothing", async () => {
+    const h = host();
+    const phoneSource = h.source();
+    const real = phoneSource.launchStep.bind(phoneSource);
+    let reach = false;
+    phoneSource.launchStep = async (code, revision, key) => {
+      if (!reach) throw new TypeError("Failed to fetch");
+      return real(code, revision, key);
+    };
+    const phone = await device(phoneSource, <Focus step="PREP" />);
+    await phone.press("Launch agent");
+    const phoneKey = (JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { requestKey: string }>).PREP.requestKey;
+    // The desk, its own browser, starts the same step with its own key.
+    await h.source().launchStep("PREP", undefined, "press-desk0000000000000001");
+    expect(h.launcher.starts).toHaveLength(1);
+    const after = await reload(phone, phoneSource, <Focus step="PREP" />);
+    expect(h.step("PREP").task!.last!.requestKey).toBe("press-desk0000000000000001");
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    expect(stageWords(after.sheet()!)).toEqual(["Requested:yes", "Accepted:no", "Running:no", "Finished:no"]);
+    reach = true;
+    await after.press("Ask the host again");
+    // The host has no attempt for the phone's key, and the step moved on since the phone reviewed it: refused, nothing more starts.
+    expect(after.sheet()!.querySelector("[role=alert]")!.textContent).toMatch(/review it again/);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(h.api.getProject("midi").tasks.flatMap((t) => t.attempts).some((x) => x.requestKey === phoneKey)).toBe(false);
+  });
+
+  it("a host refusal of the asked-again press clears it with the reason; a changed step still needs review", async () => {
+    const h = host();
+    const source = h.source();
+    const real = source.launchStep.bind(source);
+    let reach = false;
+    source.launchStep = async (code, revision, key) => {
+      if (!reach) throw new TypeError("Failed to fetch");
+      return real(code, revision, key);
+    };
+    const focus = await device(source, <Focus step="PREP" />);
+    await focus.press("Launch agent");
+    h.api.reviseBoardStep("PREP", { detail: "Review and rewrite the notes", why: "Scope grew", by: "rowan" });
+    reach = true;
+    await focus.press("Ask the host again");
+    expect(focus.sheet()!.querySelector("[role=alert]")!.textContent).toMatch(/review it again/);
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(sessionStorage.getItem(PENDING_LAUNCHES_KEY)).toBeNull();
+  });
+
+  it("a view that fails to take the host's answer leaves it answered, not unknown", async () => {
+    const h = host();
+    const focus = await device(h.source(), <Focus step="PREP" />);
+    const dispatch = vi.spyOn(window, "dispatchEvent").mockImplementationOnce(() => {
+      throw new Error("shared session is gone");
+    });
+    cleanups.push(() => dispatch.mockRestore());
+    await focus.press("Launch agent");
+    expect((JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { phase: string }>).PREP.phase).toBe("answered");
+    expect(focus.buttons()).not.toContain("Ask the host again");
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("restores each well-formed stored row and skips a malformed one", async () => {
+    const h = host();
+    sessionStorage.setItem(PENDING_LAUNCHES_KEY, JSON.stringify({
+      NOTES: { baseline: "broken", phase: "unknown" },
+      PREP: { baseline: { taskId: null, attemptId: null, attempts: 0 }, phase: "unknown", requestKey: KEY }
+    }));
+    resetPendingLaunchesForTests();
+    const focus = await device(h.source(), <Focus step={null} />);
+    expect(focus.buttons(focus.row("PREP"))).not.toContain("Launch agent");
+    expect(focus.buttons(focus.row("NOTES"))).toContain("Launch agent");
+  });
+});
+
+describe("preparation links on the board (#3733)", () => {
+  const board = (steps: Record<string, unknown>[]) => ({
+    title: "Focus",
+    projects: [{ slug: "midi", title: "MIDI Opener", goal: "x", stand: [] }, { slug: "ppn", title: "PPN", goal: "y", stand: [] }],
+    steps: [
+      { code: "INPUT", project: "midi", kind: "you", title: "Check one key", instructions: ["Press one key"] },
+      { code: "OTHER", project: "ppn", kind: "you", title: "Elsewhere", instructions: ["Look"] },
+      { code: "AGENT", project: "midi", kind: "agent", title: "An agent step", acceptance: ["a"] },
+      ...steps
+    ]
+  });
+
+  it("an import keeps every step and drops a link to a missing, wrong-kind, other-project or over-long target", () => {
+    const h = host();
+    const report = h.api.importBoard(board([
+      { code: "P1", project: "midi", kind: "agent", title: "Missing", acceptance: ["a"], prepares: "GONE" },
+      { code: "P2", project: "midi", kind: "agent", title: "Wrong kind", acceptance: ["a"], prepares: "AGENT" },
+      { code: "P3", project: "midi", kind: "agent", title: "Other project", acceptance: ["a"], prepares: "OTHER" },
+      { code: "P4", project: "midi", kind: "agent", title: "Over-long", acceptance: ["a"], prepares: `INPUT${" ".repeat(0)}${"X".repeat(30)}` },
+      { code: "P5", project: "midi", kind: "agent", title: "Not text", acceptance: ["a"], prepares: 7 },
+      { code: "P6", project: "midi", kind: "agent", title: "Valid", acceptance: ["a"], prepares: "input" }
+    ]));
+    expect([...report.added, ...report.updated]).toEqual(expect.arrayContaining(["P1", "P2", "P3", "P4", "P5", "P6", "INPUT", "OTHER", "AGENT"]));
+    const steps = h.api.board().steps;
+    expect(steps.map((s) => s.code)).toEqual(["INPUT", "OTHER", "AGENT", "P1", "P2", "P3", "P4", "P5", "P6"]);
+    expect(steps.filter((s) => s.prepares).map((s) => [s.code, s.prepares])).toEqual([["P6", "INPUT"]]);
+  });
+
+  it("a historical link in the saved board shows no preparation, keeps the other steps, and reading changes nothing", async () => {
+    const h = host();
+    const file = join(h.dir, "board.json");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { steps: Record<string, unknown>[] };
+    for (const step of saved.steps) if (step.code === "PREP") step.prepares = "NOTES";
+    for (const step of saved.steps) if (step.code === "NOTES") step.prepares = 42;
+    writeFileSync(file, JSON.stringify(saved));
+    const before = readFileSync(file, "utf8");
+    const focus = await device(h.source(), <Focus step="INPUT" />);
+    expect(focus.sheet()!.textContent).toContain("Press one key");
+    expect(focus.sheet()!.querySelector('[aria-label="Independent preparation"]')).toBeNull();
+    expect(focus.buttons()).not.toContain("Open the preparation");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+});
+
+describe("the barrier outside a plan", () => {
+  it("planless work stays available: implicit order applies only inside an actual plan; explicit dependencies still hold", () => {
+    const h = host();
+    const project = h.api.getProject("midi");
+    const base = { acceptance: ["x"], persona: "ellis", attempts: [], openCardId: null, askedKeys: [], pendingMerges: [], sourceId: null, createdAt: "", updatedAt: "" };
+    const earlier = { ...base, id: "t-op", planId: "", title: "Some operator step", status: "ready", dependsOn: [], order: 1, owner: "operator", instructions: [{ text: "x" }] };
+    const later = { ...base, id: "t-agent", planId: "", title: "Planless agent work", status: "ready", dependsOn: [], order: 2 };
+    const listed = { ...later, id: "t-listed", title: "Listed", dependsOn: ["t-op"], order: 3 };
+    const tasks = [earlier, later, listed] as unknown as typeof project.tasks;
+    const planless = { ...project, tasks: [...project.tasks, ...tasks] };
+    expect(samePlanBarrier(planless, tasks[1])).toBeNull();
+    expect(samePlanBarrier(planless, tasks[2])).toMatch(/waits for "Some operator step"/);
   });
 });

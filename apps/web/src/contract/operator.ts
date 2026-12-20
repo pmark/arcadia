@@ -371,6 +371,8 @@ export interface TaskAttempt {
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
   launchedBy?: "loop" | "operator";
+  /** The operator app's key for the press that claimed this attempt (src/loop/types.ts). */
+  requestKey?: string;
   /** A shared-host release the loop drives without a worker session (src/loop/types.ts). */
   hostDeploy?: { phase: "waiting" | "executing" | "checking-app" };
   /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
@@ -1402,8 +1404,11 @@ export interface OperatorSource {
 
   /** The Focus Board, joined with the live tasks. */
   board(): Promise<Board>;
-  /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
-  launchStep(code: string, expectedRevision?: string): Promise<BoardStep>;
+  /**
+   * Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason.
+   * `requestKey` names one deliberate press: a repeat of it gets back the attempt the host already has, never a second start.
+   */
+  launchStep(code: string, expectedRevision?: string, requestKey?: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
   /**

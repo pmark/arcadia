@@ -194,7 +194,7 @@ export interface SessionNotes {
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
  * launcher). Present only when the host turned launching on.
  */
-export type BoardLauncher = (code: string, expectedRevision?: string) => Promise<unknown>;
+export type BoardLauncher = (code: string, expectedRevision?: string, requestKey?: string) => Promise<unknown>;
 
 /** Starts work asked for in the conversation (LoopApi.startConversationTask with the host's launcher). Present only when launching is on. */
 export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
@@ -744,12 +744,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     board: () => Promise.resolve().then(readBoard),
 
-    launchStep: async (code, expectedRevision) => {
+    launchStep: async (code, expectedRevision, requestKey) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
       stepOf(code);
-      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
+      let launched: { step?: Omit<BoardStep, "task">; recovered?: true } | undefined;
       try {
-        launched = (await (expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
+        launched = (await (requestKey !== undefined ? opts.launch(code, expectedRevision, requestKey) : expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
       } catch (error) {
         if (error instanceof OperatorError) throw error;
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
@@ -765,7 +765,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       })();
       const step = view ?? launched?.step;
       const taskId = view?.task?.id ?? launched?.step?.taskId ?? null;
-      if (step) {
+      // A recovered press (the host already had it) was noted when it first started.
+      if (step && !launched?.recovered) {
         try {
           conversations.append({
             id: `board-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,

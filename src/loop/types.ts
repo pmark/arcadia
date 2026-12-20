@@ -121,6 +121,8 @@ export interface TaskAttempt {
    * button or `arcadia loop launch`). Absent: the loop.
    */
   launchedBy?: "loop" | "operator";
+  /** The operator app's key for the one deliberate press that claimed this attempt; a repeat of that key recovers it. */
+  requestKey?: string;
   /**
    * The coding agent's own session id (a Claude Code session UUID), so the
    * operator app can read the worker's transcript and resume it. Absent for

@@ -29,6 +29,27 @@ export type LaunchPhase = "requested" | "answered" | "unknown";
 export interface PendingLaunch {
   baseline: LaunchBaseline;
   phase: LaunchPhase;
+  /** This press's key: the host records it on the attempt it claims, so asking again with it can't start a second worker. */
+  requestKey?: string;
+  /** The step revision the operator reviewed when pressing; asking again sends the same one. */
+  revision?: string;
+}
+
+/** A fresh key for one deliberate press. */
+export function newRequestKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return `press-${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * May this device ask the host again about a press whose answer it never got?
+ * Only a deliberate tap, only while the result is unknown and no matching
+ * attempt shows, and only with the press's own key: the host then returns
+ * the attempt it already has, or, having none, runs every rail as for a new press.
+ */
+export function mayAskAgain(step: BoardStep, entry: PendingLaunch | null): entry is PendingLaunch & { requestKey: string } {
+  return Boolean(entry && entry.phase === "unknown" && entry.requestKey && !launchedAttempt(step, entry));
 }
 
 export type LaunchWord = "Requested" | "Checking start" | "Running" | "Finished" | "Failed";
@@ -47,14 +68,36 @@ export function launchBaseline(step: BoardStep): LaunchBaseline {
   return { taskId: step.task?.id ?? step.taskId ?? null, attemptId: step.task?.last?.id ?? null, attempts: step.task?.attempts ?? 0 };
 }
 
-/** The attempt a press made, only on positive matching evidence: the linked task, a newer attempt than the baseline. */
-export function launchedAttempt(step: BoardStep, baseline: LaunchBaseline): TaskAttempt | null {
+/**
+ * The attempt a press made, only on positive matching evidence: the linked
+ * task, a newer attempt than the baseline and, for a keyed press, the same
+ * request key. Another device's attempt is never this press's receipt.
+ */
+export function launchedAttempt(step: BoardStep, entry: Pick<PendingLaunch, "baseline" | "requestKey">): TaskAttempt | null {
+  const { baseline } = entry;
   const task = step.task;
   const last = task?.last;
   if (!task || !last) return null;
   if (baseline.taskId !== null && task.id !== baseline.taskId) return null;
   if (last.id === baseline.attemptId || task.attempts <= baseline.attempts) return null;
+  if (entry.requestKey && last.requestKey !== entry.requestKey) return null;
   return last;
+}
+
+/**
+ * The host answered this keyed press, yet a newer attempt with another key is
+ * now the latest: the press is settled (its own attempt is older), so the step
+ * reads as it is, not as this press.
+ */
+function superseded(step: BoardStep, entry: PendingLaunch): boolean {
+  const last = step.task?.last;
+  return entry.phase === "answered" && Boolean(entry.requestKey) && Boolean(last) && (step.task?.attempts ?? 0) > entry.baseline.attempts &&
+    last!.id !== entry.baseline.attemptId && last!.requestKey !== entry.requestKey;
+}
+
+/** This step's pending press, unless the host's records show it settled behind a later attempt. */
+export function livePending(step: BoardStep, entry: PendingLaunch | null): PendingLaunch | null {
+  return entry && !superseded(step, entry) ? entry : null;
 }
 
 /**
@@ -67,10 +110,11 @@ export function hostRefused(error: unknown): boolean {
 }
 
 /** Where this step's launch stands, or null when there is nothing to tell. */
-export function launchProgress(step: BoardStep, pending: PendingLaunch | null): LaunchProgress | null {
+export function launchProgress(step: BoardStep, entry: PendingLaunch | null): LaunchProgress | null {
   if (step.kind === "you") return null;
+  const pending = livePending(step, entry);
   const task = step.task;
-  const attempt = pending ? launchedAttempt(step, pending.baseline) : task?.last ?? null;
+  const attempt = pending ? launchedAttempt(step, pending) : task?.last ?? null;
   if (!pending && !attempt) return null;
   const working = attempt && !attempt.endedAt && task?.status === "running" && (attempt.workerId || attempt.hostDeploy) ? attempt : null;
   const stages: LaunchProgress["stages"] = [
@@ -119,25 +163,36 @@ function hydrate(): void {
     return;
   }
   if (!raw) return;
+  let stored: unknown;
   try {
-    const stored = JSON.parse(raw) as Record<string, unknown>;
-    for (const [code, value] of Object.entries(stored)) {
-      const entry = parsePending(value);
-      // The page that was waiting for the answer is gone: an in-flight request is now unknown.
-      if (entry) pending.set(code, entry.phase === "requested" ? { ...entry, phase: "unknown" } : entry);
-    }
+    stored = JSON.parse(raw);
   } catch {
-    // Unreadable: keep nothing rather than guess, and leave the stored text as it is.
+    // Unreadable: nothing is restored. Reading changes nothing; the next deliberate press rewrites the record.
+    return;
+  }
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return;
+  for (const [code, value] of Object.entries(stored)) {
+    // Each row on its own: a malformed one is skipped and the others still come back.
+    const entry = parsePending(value);
+    // The page that was waiting for the answer is gone: an in-flight request is now unknown.
+    if (entry) pending.set(code, entry.phase === "requested" ? { ...entry, phase: "unknown" } : entry);
   }
 }
 
 function parsePending(value: unknown): PendingLaunch | null {
-  const v = value as { baseline?: Partial<LaunchBaseline>; phase?: unknown } | null;
-  const b = v?.baseline;
-  if (!b || (v.phase !== "requested" && v.phase !== "answered" && v.phase !== "unknown")) return null;
-  const id = (x: unknown) => x === null || typeof x === "string";
+  if (!value || typeof value !== "object") return null;
+  const v = value as { baseline?: unknown; phase?: unknown; requestKey?: unknown; revision?: unknown };
+  if (!v.baseline || typeof v.baseline !== "object") return null;
+  const b = v.baseline as Partial<Record<keyof LaunchBaseline, unknown>>;
+  if (v.phase !== "requested" && v.phase !== "answered" && v.phase !== "unknown") return null;
+  const id = (x: unknown): x is string | null => x === null || typeof x === "string";
   if (!id(b.taskId) || !id(b.attemptId) || typeof b.attempts !== "number" || !Number.isFinite(b.attempts)) return null;
-  return { baseline: { taskId: b.taskId ?? null, attemptId: b.attemptId ?? null, attempts: b.attempts }, phase: v.phase };
+  return {
+    baseline: { taskId: b.taskId, attemptId: b.attemptId, attempts: b.attempts },
+    phase: v.phase,
+    ...(typeof v.requestKey === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v.requestKey) ? { requestKey: v.requestKey } : {}),
+    ...(typeof v.revision === "string" ? { revision: v.revision } : {})
+  };
 }
 
 function persist(): void {
@@ -198,10 +253,11 @@ export function usePendingLaunch(code: string): PendingLaunch | null {
  * (the record is gone) or the matching attempt has ended.
  */
 export function mayRequestLaunch(step: BoardStep): boolean {
-  const current = pendingLaunch(step.code);
+  const stored = pendingLaunch(step.code);
+  if (stored?.phase === "requested") return false;
+  const current = livePending(step, stored);
   if (!current) return true;
-  if (current.phase === "requested") return false;
-  return Boolean(launchedAttempt(step, current.baseline)?.endedAt);
+  return Boolean(launchedAttempt(step, current)?.endedAt);
 }
 
 /** For tests. */

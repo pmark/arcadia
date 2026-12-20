@@ -945,7 +945,8 @@ async function startTask(
   launchedBy: "loop" | "operator",
   at: Date,
   report: { skipped: string | null },
-  agent?: string
+  agent?: string,
+  requestKey?: string
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
@@ -982,7 +983,7 @@ async function startTask(
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   try {
-    deps.store.updateProject(slug, (fresh) => claim(fresh, task.id, attemptId, at, launchedBy), at);
+    deps.store.updateProject(slug, (fresh) => claim(fresh, task.id, attemptId, at, launchedBy, requestKey), at);
   } catch (error) {
     report.skipped = (error as Error).message;
     return null;
@@ -1078,7 +1079,7 @@ export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, f
 }
 
 /** launchTask's body, for a caller that already holds the lock. */
-export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator"): Promise<LaunchResult> {
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator", requestKey?: string): Promise<LaunchResult> {
   const now = deps.now ?? (() => new Date());
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -1097,7 +1098,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const ready = launchReady(deps, project, at);
   if (!ready.ok) throw new Error(ready.reason);
   const report = { skipped: null as string | null };
-  const started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent);
+  const started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey);
   if (!started) throw new Error(report.skipped ?? "The worker did not start.");
   return started;
 }
@@ -1393,11 +1394,11 @@ export function changeTaskNote(deps: Pick<TickDeps, "store" | "launcher">, slug:
   return taskNotes(deps, slug, taskId);
 }
 
-function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop"): void {
+function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop", requestKey?: string): void {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task || task.status !== "ready") throw new Error(`Task ${taskId} is no longer ready.`);
   task.status = "running";
-  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}) });
+  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
   task.updatedAt = at.toISOString();
   const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };
