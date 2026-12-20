@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BoardStep } from "./board.js";
-import { isOperatorTask, isSettled, samePlanBarrier, waitsForVisionProof } from "./model.js";
+import { isHostDeployTask, isOperatorTask, isSettled, planInTheWay, samePlanBarrier, waitsForVisionProof } from "./model.js";
 import { localDay, projectCap } from "./rails.js";
 import { withFileLock, writeJsonAtomic } from "./store.js";
 import type { DecisionCard, LoopProject, LoopTask, StepInstruction } from "./types.js";
@@ -122,6 +122,11 @@ export interface HelpProjection {
   candidate: HelpCandidate | null;
   /** Why no candidate is shown at six hours and above. */
   candidateNote: string | null;
+  /** At 48 hours with no route or split to offer: why nothing can go ahead. */
+  routeNote: string | null;
+  /** The request's own linked tasks, and the steps it holds, as read. */
+  blockerTaskIds: string[];
+  heldTaskIds: string[];
   /** "authorized" only while a verified authority covers the highest stage exactly. */
   mode: "proposal-only" | "authorized";
 }
@@ -241,7 +246,9 @@ export class HelpClaims {
 /** The attempt a claim dispatched: its receipt, or failing that the attempt carrying its key. */
 export function claimedAttempt(project: LoopProject | null, claim: HelpClaim) {
   const task = project?.tasks.find((item) => item.id === claim.taskId);
-  return task?.attempts.find((attempt) => (claim.attemptId !== null && attempt.id === claim.attemptId) || attempt.requestKey === claim.requestKey) ?? null;
+  // Only an attempt help itself claimed: a hand launch with a coinciding key is never help's receipt.
+  return task?.attempts.find((attempt) => attempt.launchedBy === "help" &&
+    ((claim.attemptId !== null && attempt.id === claim.attemptId) || attempt.requestKey === claim.requestKey)) ?? null;
 }
 
 function attemptOf(project: LoopProject | null, claim: HelpClaim): HelpAttempt {
@@ -261,6 +268,7 @@ export interface HelpInput {
   killed: boolean;
   claims: readonly HelpClaim[];
   authorities?: readonly HelpAuthority[];
+  env?: NodeJS.ProcessEnv;
 }
 
 const unique = (values: (string | undefined | null)[]) => [...new Set(values.filter((value): value is string => typeof value === "string" && value.trim() !== ""))];
@@ -274,31 +282,44 @@ function planOrder(project: LoopProject) {
   };
 }
 
-/** Agent steps the loop could start without this request: ready, checked, not held by it, and clear of their own plan's barriers. */
-function independentCandidate(project: LoopProject, blockers: readonly LoopTask[], held: ReadonlySet<string>): { candidate: HelpCandidate | null; note: string | null } {
-  const blockerIds = new Set(blockers.map((task) => task.id));
-  const plans = new Map(project.plans.map((plan) => [plan.id, plan]));
-  const open = project.tasks.filter((task) => !isOperatorTask(task) && !task.withdrawn && task.status === "ready" && task.acceptance.length > 0 && !blockerIds.has(task.id))
-    .sort(planOrder(project));
+/**
+ * Why an agent step can't go ahead without this request, by the loop's own rules (model.ts): ready with checks,
+ * in an approved plan that isn't parked or in the way of running work in its module (planInTheWay), not held
+ * by the request, and clear of its plan's barriers (samePlanBarrier). Null when it can go ahead.
+ */
+export function independentRefusal(project: LoopProject, task: LoopTask | undefined, blockers: readonly LoopTask[], held: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!task) return "The granted step is no longer in the project.";
+  if (isOperatorTask(task)) return `"${task.title}" is the operator's own step.`;
+  if (blockers.some((blocker) => blocker.id === task.id)) return `"${task.title}" is the waiting request itself.`;
+  if (task.withdrawn || task.status !== "ready" || task.acceptance.length === 0) return `"${task.title}" isn't ready to start.`;
+  const plan = project.plans.find((item) => item.id === task.planId);
+  if (!plan || plan.status !== "approved") return `"${task.title}" isn't in an approved plan.`;
+  if (plan.parked) return `"${plan.title}" is on the back burner.`;
+  if (isHostDeployTask(project, task, env)) return `"${task.title}" is a deploy, which waits for a hand launch.`;
+  const conflict = planInTheWay(project, plan);
+  if (conflict) return `"${plan.title}" waits while "${conflict.title}" runs in the same module.`;
+  if (held.has(task.id)) return samePlanBarrier(project, task) ?? `"${task.title}" waits for this request.`;
+  if (waitsForVisionProof(project, task, plan.title)) return `"${task.title}" waits for verified vision proof.`;
+  return samePlanBarrier(project, task);
+}
+
+/** At most one agent step that can go ahead without this request (independentRefusal), with its reason. */
+function independentCandidate(project: LoopProject, blockers: readonly LoopTask[], held: ReadonlySet<string>, env: NodeJS.ProcessEnv): { candidate: HelpCandidate | null; note: string | null } {
+  const open = project.tasks.filter((task) => !isOperatorTask(task) && !task.withdrawn && task.status === "ready" && task.acceptance.length > 0 &&
+    !blockers.some((blocker) => blocker.id === task.id)).sort(planOrder(project));
   let barrier: string | null = null;
   for (const task of open) {
-    const plan = plans.get(task.planId);
-    if (plan?.status !== "approved" || plan.parked) continue;
-    if (held.has(task.id)) {
-      barrier ??= samePlanBarrier(project, task);
+    const refusal = independentRefusal(project, task, blockers, held, env);
+    if (refusal) {
+      barrier ??= refusal;
       continue;
     }
-    if (waitsForVisionProof(project, task, plan.title)) continue;
-    const blocked = samePlanBarrier(project, task);
-    if (blocked) {
-      barrier ??= blocked;
-      continue;
-    }
+    const plan = project.plans.find((item) => item.id === task.planId)!;
     const waitsFor = blockers.map((t) => `"${t.title}"`).join(" and ");
     return {
       candidate: {
         taskId: task.id, title: task.title,
-        reason: `"${task.title}" doesn't wait for ${waitsFor || "this request"}, and nothing in its plan ("${plan.title}") holds it.`
+        reason: `"${task.title}" doesn't wait for ${waitsFor || "this request"}, and nothing in its plan ("${plan.title}") or its module holds it.`
       },
       note: null
     };
@@ -399,9 +420,10 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
     checks: unique([...lines.map((line) => line.check), ...acceptance])
   } : null;
 
-  const independent = at("candidate") && project ? independentCandidate(project, linked, new Set(heldIds ?? [])) : { candidate: null, note: null };
+  const independent = at("candidate") && project ? independentCandidate(project, linked, new Set(heldIds ?? []), input.env ?? process.env) : { candidate: null, note: null };
 
   const proposals: HelpProposal[] = [];
+  let routeNote: string | null = null;
   // Every remaining human instruction stays the operator's: setup lines as well as the actual check.
   const retained = unique([...acceptance, ...humanSteps.map((line) => `Still yours: ${line}`)]);
   if (stage === "smaller-test") {
@@ -429,19 +451,27 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
       const plan = plans.get(linked[0].planId);
       const heldTasks = tasks.filter((task) => heldIds?.includes(task.id)).sort((a, b) => a.order - b.order);
       const loose = heldTasks.filter((task) => !needsResult(task, linked, tasks));
-      const moving = (loose.length ? loose : heldTasks).map((task) => `"${task.title}"`).join(", ");
-      const made = {
-        stage: "alternative" as const, kind: "plan-split" as const, taskId: null,
-        text: loose.length
-          ? `Split "${plan?.title ?? "this plan"}": ${moving} ${loose.length === 1 ? "doesn't" : "don't"} use this step's result through any recorded dependency, so ${loose.length === 1 ? "it" : "they"} could move to a plan of ${loose.length === 1 ? "its" : "their"} own, keeping every other dependency, and stop waiting for "${linked[0].title}".`
-          : `Split "${plan?.title ?? "this plan"}": put ${moving} in their own plan that waits for "${linked[0].title}", so the rest of the plan isn't held by it.`,
-        retains: retained
-      };
-      proposals.push({ ...made, revision: proposalRevision(request.id, made) });
+      const waiting = heldTasks.filter((task) => !loose.includes(task)).map((task) => `"${task.title}"`).join(", ");
+      if (loose.length) {
+        const moving = loose.map((task) => `"${task.title}"`).join(", ");
+        const one = loose.length === 1;
+        const made = {
+          stage: "alternative" as const, kind: "plan-split" as const, taskId: null,
+          text: `Split "${plan?.title ?? "this plan"}": ${moving} ${one ? "doesn't" : "don't"} use this step's result through any recorded dependency, so ${one ? "it" : "they"} could move to a plan of ${one ? "its" : "their"} own, keeping every other dependency, and stop waiting for "${linked[0].title}".` +
+            (waiting ? ` ${waiting} still ${heldTasks.length - loose.length === 1 ? "needs" : "need"} this step's result and keep waiting for it.` : ""),
+          retains: retained
+        };
+        proposals.push({ ...made, revision: proposalRevision(request.id, made) });
+      } else {
+        // Every held step uses the result, directly or through another step: no split frees anything.
+        routeNote = `No verified alternative route or split: ${waiting || "the held steps"} ${heldTasks.length === 1 ? "uses" : "use"} this step's result, so ${heldTasks.length === 1 ? "it waits" : "they wait"} for it.`;
+      }
     }
   }
 
-  const authority = isPreparingStage(stage) ? (input.authorities ?? []).find((grant) => coversExactly(grant, project, item.project, request.id, stage, proposals[0], now)) : undefined;
+  const held = new Set(heldIds ?? []);
+  const authority = isPreparingStage(stage) && project ? (input.authorities ?? []).find((grant) => coversExactly(grant, project, item.project, request.id, stage, proposals[0], now) &&
+    independentRefusal(project, project.tasks.find((task) => task.id === grant.taskId), linked, held, input.env ?? process.env) === null) : undefined;
   if (authority) checks.authorization = { ok: true, detail: `Covered by a separately verified host operation (${authority.verifiedBy}).` };
   const attempts = claims.filter((claim) => claim.requestId === request.id && claim.project === item.project).map((claim) => attemptOf(project, claim));
   return {
@@ -450,7 +480,8 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
     eligibleMs, stage, suppressed, checks,
     completed: attempts.filter((attempt) => attempt.state === "done"),
     attempts, proposals, humanSteps, gathered,
-    candidate: independent.candidate, candidateNote: independent.note,
+    candidate: independent.candidate, candidateNote: independent.note, routeNote,
+    blockerTaskIds: linked.map((task) => task.id), heldTaskIds: heldIds ?? [],
     mode: authority ? "authorized" : "proposal-only"
   };
 }
@@ -459,6 +490,8 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
 export function coversExactly(grant: HelpAuthority, project: LoopProject | null, slug: string, requestId: string, stage: PreparingStage, proposal: HelpProposal | undefined, now: Date): boolean {
   if (!project || !proposal || grant.operation !== "launch-task" || typeof grant.verifiedBy !== "string" || !grant.verifiedBy.trim()) return false;
   if (grant.project !== slug || grant.requestId !== requestId || grant.stage !== stage || grant.inputs !== proposal.revision) return false;
+  // A plan split changes the plan, which only the operator does: no grant prepares one.
+  if (proposal.kind === "plan-split") return false;
   if (proposal.taskId !== null && proposal.taskId !== grant.taskId) return false;
   // The grant's daily allowance is counted the way projectCap counts the project's: today's starts, in the project's zone.
   const daily = grant.allowance?.maxStartsPerDay;

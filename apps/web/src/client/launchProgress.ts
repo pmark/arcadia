@@ -97,6 +97,8 @@ export function launchedAttempt(step: BoardStep, entry: Pick<PendingLaunch, "bas
   if (last.id === baseline.attemptId || task.attempts <= baseline.attempts) return null;
   if (entry.receipt) return task.id === entry.receipt.taskId && last.id === entry.receipt.attemptId ? last : null;
   if (entry.requestKey && last.requestKey !== entry.requestKey) return null;
+  // Help over time's own attempt is never this press's receipt, even with a coinciding key.
+  if (last.launchedBy === "help") return null;
   return last;
 }
 

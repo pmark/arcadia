@@ -120,7 +120,7 @@ export interface TaskAttempt {
    * Who started it. "operator": a hand launch (the Focus Board's Launch
    * button or `arcadia loop launch`). Absent: the loop.
    */
-  launchedBy?: "loop" | "operator";
+  launchedBy?: "loop" | "operator" | "help";
   /** The operator app's key for the one deliberate press that claimed this attempt; a repeat of that key recovers it. */
   requestKey?: string;
   /**

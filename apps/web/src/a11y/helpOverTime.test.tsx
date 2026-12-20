@@ -17,8 +17,8 @@ const base: HelpProjection = {
   completed: [], attempts: [],
   proposals: [{ stage: "alternative", kind: "independent-route", text: 'Another route: "Check the manual" can go ahead while this waits.', retains: [], taskId: "t2", revision: "p1" }],
   humanSteps: ["Play one note and listen"],
-  gathered: { instructions: [{ text: "Play one note and listen", check: "You hear the note" }], links: ["https://example.com/manual", "javascript:alert(1)"], checks: ["You hear the note"] },
-  candidate: null, candidateNote: null, mode: "proposal-only"
+  gathered: { instructions: [{ text: "Play one note and listen", check: "You hear the note" }, { text: "Open the synth", command: "open -a Synth", materials: ["Headphones"] }], links: ["https://example.com/manual", "javascript:alert(1)"], checks: ["You hear the note"] },
+  candidate: null, candidateNote: null, routeNote: null, blockerTaskIds: ["t1"], heldTaskIds: ["t4"], mode: "proposal-only"
 };
 
 function sections(html: string) {
@@ -58,6 +58,20 @@ describe("While this waits", () => {
     expect(done).toContain("Prepared a one-note clip");
     expect(done).toContain("Result unknown, so nothing more starts for this step.");
     expect(proposals).not.toContain("Prepared a one-note clip");
+  });
+
+  it("gathers each instruction's command and materials", () => {
+    const { doc } = sections(renderToStaticMarkup(<HelpOverTime help={base} />));
+    const gathered = doc.querySelector("details")!.textContent;
+    expect(gathered).toContain("Have to hand: Headphones");
+    expect(doc.querySelector("details code")?.textContent).toBe("open -a Synth");
+  });
+
+  it("says plainly when no route or split is verified", () => {
+    const note = 'No verified alternative route or split: "Use the result" uses this step\'s result, so it waits for it.';
+    const { proposals } = sections(renderToStaticMarkup(<HelpOverTime help={{ ...base, proposals: [], routeNote: note }} />));
+    expect(proposals).toContain(note);
+    expect(proposals).not.toContain("can go ahead");
   });
 
   it("shows nothing below two hours or for a suppressed request", () => {

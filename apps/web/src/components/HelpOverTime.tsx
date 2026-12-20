@@ -1,4 +1,5 @@
 import type { HelpProjection } from "../contract/operator.ts";
+import { CopyBlock } from "./CopyBlock.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 
 const ATTEMPT_WORDS: Record<HelpProjection["attempts"][number]["state"], string> = {
@@ -54,7 +55,7 @@ export function HelpOverTime({ help }: { help: HelpProjection | undefined }) {
             {help.proposals.map((proposal) => <li key={proposal.revision}>{proposal.text}</li>)}
           </ul>
         ) : (
-          <p className="t-small" style={{ margin: 0 }}>{help.candidateNote ?? "None yet."}</p>
+          <p className="t-small" style={{ margin: 0 }}>{help.routeNote ?? help.candidateNote ?? "None yet."}</p>
         )}
       </div>
 
@@ -69,7 +70,14 @@ export function HelpOverTime({ help }: { help: HelpProjection | undefined }) {
         <details>
           <summary className="t-small">Everything for this step in one place</summary>
           <ul className="t-small">
-            {help.gathered.instructions.map((line, index) => <li key={`i${index}`}>{line.text}{line.check ? ` (check: ${line.check})` : ""}</li>)}
+            {help.gathered.instructions.map((line, index) => (
+              <li key={`i${index}`}>
+                {line.text}
+                {line.check ? ` (check: ${line.check})` : ""}
+                {line.materials?.length ? <span className="t-small"> · Have to hand: {line.materials.join(", ")}</span> : null}
+                {line.command ? <CopyBlock text={line.command} /> : null}
+              </li>
+            ))}
             {help.gathered.links.map((link) => <li key={link}><ExtLink url={link} /></li>)}
             {help.gathered.checks.map((check) => <li key={`c${check}`}>Check: {check}</li>)}
           </ul>

@@ -512,6 +512,8 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   const task = project.tasks.find((item) => item.id === taskId);
   const stalled = task?.attempts.find((item) => item.id === stalledAttemptId);
   if (!task || !stalled || task.status !== "running") return { ok: false, reason: "the task changed meanwhile." };
+  // Help over time's grant covers exactly one attempt; a replacement would need its own authority.
+  if (stalled.launchedBy === "help") return { ok: false, reason: "it was help over time's one authorized attempt, which is never restarted." };
   if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
   if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
   if (project.settings.paused) return { ok: false, reason: "the project is paused." };
@@ -942,12 +944,13 @@ async function startTask(
   slug: string,
   planId: string,
   taskId: string,
-  launchedBy: "loop" | "operator",
+  launchedBy: LaunchOrigin,
   at: Date,
   report: { skipped: string | null; claimedAttemptId?: string },
   agent?: string,
   requestKey?: string,
-  recheck?: (fresh: LoopProject) => void
+  recheck?: (fresh: LoopProject, at: Date) => void,
+  hold?: CommitHold
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
@@ -984,16 +987,19 @@ async function startTask(
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   try {
-    deps.store.updateProject(slug, (fresh) => {
+    (hold ?? ((fn) => fn()))(() => deps.store.updateProject(slug, (fresh) => {
       // A hand launch rechecks its rails on the state it claims, after every await above (the previous worker's poll).
       if (launchedBy === "operator") {
         if (deps.store.isKilled()) throw new Error("The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.");
         handLaunchHeld(fresh, task.id, at);
       }
+      // Help's one time, taken inside every lock after every await: its final checks, the attempt's start and the
+      // day it counts against all use it. Other callers keep their own time.
+      if (launchedBy === "help") at = (deps.now ?? (() => new Date()))();
       // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
-      recheck?.(fresh);
+      recheck?.(fresh, at);
       claim(fresh, task.id, attemptId, at, launchedBy, requestKey);
-    }, at);
+    }, at));
   } catch (error) {
     report.skipped = (error as Error).message;
     return null;
@@ -1106,7 +1112,12 @@ export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, f
 }
 
 /** launchTask's body, for a caller that already holds the lock. */
-export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator", requestKey?: string, recheck?: (fresh: LoopProject) => void): Promise<LaunchResult> {
+/** Who asked for an attempt. "help" is help over time's one authorized attempt (helpOverTime.ts): it is never restarted. */
+export type LaunchOrigin = "loop" | "operator" | "help";
+/** Holds other records' locks around the attempt's claim, so nothing they guard can change between the final check and the commit. */
+export type CommitHold = <T>(fn: () => T) => T;
+
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: LaunchOrigin = "operator", requestKey?: string, recheck?: (fresh: LoopProject, at: Date) => void, hold?: CommitHold): Promise<LaunchResult> {
   const now = deps.now ?? (() => new Date());
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -1128,7 +1139,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const claimed = () => ({ taskId: task.id, attemptId: report.claimedAttemptId!, persona: task.persona });
   let started: Awaited<ReturnType<typeof startTask>>;
   try {
-    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck);
+    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck, hold);
   } catch (error) {
     // Thrown after the claim (saving the worker's handle, say): the attempt is on record, and its start is unknown.
     if (report.claimedAttemptId) throw new LaunchClaimedError((error as Error).message, claimed());
@@ -1444,11 +1455,11 @@ function handLaunchHeld(project: LoopProject, taskId: string, at: Date): void {
   if (!cap.ok) throw new Error(`${project.title} can't start another worker: ${cap.reason}.`);
 }
 
-function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop", requestKey?: string): void {
+function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: LaunchOrigin = "loop", requestKey?: string): void {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task || task.status !== "ready") throw new Error(`Task ${taskId} is no longer ready.`);
   task.status = "running";
-  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
+  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
   task.updatedAt = at.toISOString();
   const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };

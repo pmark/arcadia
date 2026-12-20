@@ -5,12 +5,13 @@
  * same state folder. The fixture is the MIDI Opener walk-away shape: one
  * operator listening step holding one dependent, plus independent work.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { HelpClaims, helpClaimKey, helpTaskRevision, HOUR_MS, reachedStage, type HelpAuthority, type HelpProjection } from "../src/loop/helpOverTime.js";
+import { launchedAttempt } from "../apps/web/src/client/launchProgress.js";
+import { HelpClaims, helpClaimKey, helpRequestKey, helpTaskRevision, HOUR_MS, reachedStage, type HelpAuthority, type HelpProjection } from "../src/loop/helpOverTime.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -19,7 +20,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const START = Date.parse("2026-12-19T12:00:00Z");
+const DEFAULT_START = Date.parse("2026-12-19T12:00:00Z");
+const START = DEFAULT_START;
 const LISTEN = "Listen to one MIDI note";
 const INSTRUCTIONS = [
   { text: "Plug the keyboard in", materials: ["USB cable"], check: "The keyboard's light is on" },
@@ -30,19 +32,33 @@ const INSTRUCTIONS = [
 class CountingLauncher implements WorkerLauncher {
   readonly name = "fake";
   starts: WorkerStartRequest[] = [];
+  /** Workers that keep running silently (a stall) until stopped. */
+  quiet = new Set<string>();
+  quietSince = new Date(START);
   private held: { entered: () => void; gate: Promise<void> } | null = null;
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
     this.starts.push(request);
-    return { id: `worker-${this.starts.length}` };
+    const id = `worker-${this.starts.length}`;
+    if (this.quietByDefault) this.quiet.add(id);
+    return { id };
   }
-  async poll(): Promise<WorkerOutcome | null> {
+  quietByDefault = false;
+  async poll(handle?: WorkerHandle): Promise<WorkerOutcome | null> {
     const held = this.held;
     if (held) {
       this.held = null;
       held.entered();
       await held.gate;
     }
+    if (handle && this.quiet.has(handle.id)) return null;
     return { kind: "failed", summary: "", retryable: true };
+  }
+  lastActivity(handle: WorkerHandle): Date | null {
+    return this.quiet.has(handle.id) ? this.quietSince : null;
+  }
+  async stop(handle: WorkerHandle): Promise<boolean> {
+    this.quiet.delete(handle.id);
+    return true;
   }
   holdPoll(): { inside: Promise<void>; release: () => void } {
     let release!: () => void;
@@ -53,9 +69,10 @@ class CountingLauncher implements WorkerLauncher {
   }
 }
 
-function host(opts: { independent?: boolean; authorized?: boolean; split?: boolean; prep?: boolean } = {}) {
+function host(opts: { independent?: boolean; authorized?: boolean; split?: boolean; prep?: boolean; start?: number; modules?: boolean } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "arcadia-help-over-time-"));
   temporary.push(dir);
+  const START = opts.start ?? DEFAULT_START;
   let now = START;
   const env: NodeJS.ProcessEnv = opts.authorized ? { ARCADIA_LOOP: "1" } : {};
   const open = () => new LoopApi(dir, env, () => new Date(now));
@@ -71,13 +88,17 @@ function host(opts: { independent?: boolean; authorized?: boolean; split?: boole
   api.setPlanStatus("midi", plan.id, "approved");
   let independent = null;
   let prep = null;
+  if (opts.modules) {
+    api.addModule("midi", "manual");
+    api.addModule("midi", "audio");
+  }
   if (opts.independent !== false) {
-    const other = api.addPlan("midi", { title: "Independent docs", outcome: "Update documentation" });
+    const other = api.addPlan("midi", { title: "Independent docs", outcome: "Update documentation", ...(opts.modules ? { module: "manual" } : {}) });
     independent = api.addTask("midi", { planId: other.id, title: "Check the manual", acceptance: ["Review the draft"] });
     api.setPlanStatus("midi", other.id, "approved");
   }
   if (opts.prep) {
-    const third = api.addPlan("midi", { title: "Short test clip", outcome: "A one-note clip to listen to" });
+    const third = api.addPlan("midi", { title: "Short test clip", outcome: "A one-note clip to listen to", ...(opts.modules ? { module: "audio" } : {}) });
     prep = api.addTask("midi", { planId: third.id, title: "Prepare a one-note test clip", acceptance: ["The clip plays one note"] });
     api.setPlanStatus("midi", third.id, "approved");
   }
@@ -115,7 +136,7 @@ function host(opts: { independent?: boolean; authorized?: boolean; split?: boole
   };
   return {
     dir, api, open, human, held, independent, prep, extra, cosmetic, launcher, deps, walkTo, help, step, attempts, authority,
-    setNow: (ms: number) => (now = START + ms), at: () => now - START
+    setNow: (ms: number) => (now = START + ms), at: () => now - START, start: START
   };
 }
 
@@ -199,7 +220,7 @@ describe("what each stage shows", () => {
     const [title, plan] = eligible.get(help.candidate!.taskId)!;
     expect(help.candidate).toEqual({
       taskId: help.candidate!.taskId, title,
-      reason: `"${title}" doesn't wait for "${LISTEN}", and nothing in its plan ("${plan}") holds it.`
+      reason: `"${title}" doesn't wait for "${LISTEN}", and nothing in its plan ("${plan}") or its module holds it.`
     });
     expect(help.candidate!.taskId).not.toBe(h.held.id);
     expect(h.help().candidate).toEqual(help.candidate);
@@ -243,9 +264,12 @@ describe("what each stage shows", () => {
     h.walkTo(48 * HOUR_MS);
     const [proposal] = h.help().proposals;
     expect(proposal.kind).toBe("plan-split");
-    // "Draft notes" depends on the held step, so only the order-held step may move.
-    expect(proposal.text).toContain('"Tidy the changelog"');
-    expect(proposal.text).not.toContain("Draft notes from the result");
+    // H -> B -> C: "Draft notes" depends on the held step, so only the order-held step may move; C is named only as still waiting.
+    const [moves, waits] = proposal.text.split(`stop waiting for "${LISTEN}".`);
+    expect(moves).toContain('"Tidy the changelog" doesn\'t use this step\'s result');
+    expect(moves).not.toContain("Draft notes from the result");
+    expect(waits).toContain('"Draft notes from the result"');
+    expect(waits).toContain("keep waiting for it");
     expect(proposal.retains).toContain("Still yours: Play one note and listen");
   });
 
@@ -475,4 +499,258 @@ describe("proposal only by default; preparation only under an exact verified aut
     expect(help.completed).toEqual([]);
     expect(h.launcher.starts).toHaveLength(0);
   }, 120_000);
+});
+
+describe("CodeRabbit review of d51cca4: plan conflicts, live target rails, one time, provenance, damage", () => {
+  const runIn = (h: ReturnType<typeof host>, title: string, module: string) => {
+    const plan = h.api.addPlan("midi", { title, outcome: "Busy", module });
+    const task = h.api.addTask("midi", { planId: plan.id, title: `${title} work`, acceptance: ["Done"] });
+    h.api.setPlanStatus("midi", plan.id, "approved");
+    // Not ready until it runs, so it is never itself the candidate.
+    h.api.store.updateProject("midi", (project) => {
+      project.tasks.find((entry) => entry.id === task.id)!.status = "failed";
+    });
+    return { plan, task, run: () => h.api.store.updateProject("midi", (project) => {
+      project.tasks.find((entry) => entry.id === task.id)!.status = "running";
+    }) };
+  };
+  const priorWorker = (h: ReturnType<typeof host>, taskId: string) => h.api.store.updateProject("midi", (project) => {
+    project.tasks.find((task) => task.id === taskId)!.attempts.push({
+      id: "att_prior", persona: "ellis", workerId: "worker-prior", startedAt: new Date(h.start).toISOString(), endedAt: new Date(h.start + 1000).toISOString(),
+      outcome: "failed", summary: "Retry", links: []
+    });
+  });
+
+  it("never offers a step whose plan waits for running work in its module; another module stays eligible", () => {
+    const h = host({ modules: true, prep: true });
+    runIn(h, "Manual rewrite", "manual").run();
+    h.walkTo(48 * HOUR_MS);
+    const help = h.help();
+    expect(help.candidate?.taskId).toBe(h.prep!.id);
+    expect(help.proposals[0]).toMatchObject({ kind: "independent-route", taskId: h.prep!.id });
+    const alone = host({ modules: true });
+    runIn(alone, "Manual rewrite", "manual").run();
+    alone.walkTo(6 * HOUR_MS);
+    expect(alone.help().candidate).toBeNull();
+    expect(alone.help().candidateNote).toContain('"Independent docs" waits while "Manual rewrite" runs in the same module.');
+  });
+
+  it("48 h with every held step using the result says no verified split, and offers none", () => {
+    const h = host({ independent: false });
+    h.walkTo(48 * HOUR_MS);
+    const help = h.help();
+    expect(help.proposals).toEqual([]);
+    expect(help.routeNote).toBe('No verified alternative route or split: "Verify the release from the test note" uses this step\'s result, so it waits for it.');
+  });
+
+  it("refuses at the claim when the target's module gets running work during the prior worker's poll", async () => {
+    const h = host({ authorized: true, modules: true });
+    const busy = runIn(h, "Manual rewrite", "manual");
+    // Room for another worker, so the module conflict is what refuses it.
+    h.api.updateSettings("midi", { maxConcurrent: 3 });
+    h.walkTo(48 * HOUR_MS);
+    priorWorker(h, h.independent!.id);
+    const grant = h.authority(h.help(), h.independent!.id);
+    const hold = h.launcher.holdPoll();
+    const advancing = h.api.advanceHelp(h.deps, [grant]);
+    await hold.inside;
+    busy.run();
+    hold.release();
+    const [outcome] = await advancing;
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ action: "refused", reason: expect.stringContaining("runs in the same module") });
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+
+  it("refuses at the claim when the 24 h target plan is parked during the prior worker's poll", async () => {
+    const h = host({ authorized: true, prep: true });
+    h.walkTo(24 * HOUR_MS);
+    priorWorker(h, h.prep!.id);
+    const grant = h.authority(h.help(), h.prep!.id);
+    expect(h.api.helpOverTime(["midi"], [grant]).find((entry) => entry.title === LISTEN)!.mode).toBe("authorized");
+    const hold = h.launcher.holdPoll();
+    const advancing = h.api.advanceHelp(h.deps, [grant]);
+    await hold.inside;
+    h.api.parkPlan("midi", h.prep!.planId, { wake: { kind: "someday" }, why: "Later" });
+    hold.release();
+    expect((await advancing)[0]).toMatchObject({ action: "refused", reason: expect.stringContaining("back burner") });
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+
+  it("refuses at the claim when the target's dependency reopens during the prior worker's poll", async () => {
+    const h = host({ authorized: true, prep: true });
+    h.api.store.updateProject("midi", (project) => {
+      const prep = project.tasks.find((task) => task.id === h.prep!.id)!;
+      project.tasks.push({ ...prep, id: "task_record", title: "Record the clip", status: "done", order: prep.order - 1, attempts: [], dependsOn: [] });
+      prep.dependsOn = ["task_record"];
+    });
+    h.walkTo(24 * HOUR_MS);
+    priorWorker(h, h.prep!.id);
+    const grant = h.authority(h.help(), h.prep!.id);
+    const hold = h.launcher.holdPoll();
+    const advancing = h.api.advanceHelp(h.deps, [grant]);
+    await hold.inside;
+    h.api.store.updateProject("midi", (project) => {
+      project.tasks.find((task) => task.id === "task_record")!.status = "ready";
+    });
+    hold.release();
+    expect((await advancing)[0]).toMatchObject({ action: "refused", reason: expect.stringContaining('waits for "Record the clip"') });
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+
+  it("uses one time after the await for the final allowance, the attempt's start and its day", async () => {
+    // 48 h lands at 23:59:30 in Los Angeles; the prior worker's poll ends after midnight.
+    const h = host({ authorized: true, start: Date.parse("2026-12-19T07:59:30Z") });
+    h.walkTo(48 * HOUR_MS);
+    priorWorker(h, h.independent!.id);
+    const grant = h.authority(h.help(), h.independent!.id, { allowance: { attempts: 1, maxStartsPerDay: 1 } });
+    const hold = h.launcher.holdPoll();
+    const advancing = h.api.advanceHelp(h.deps, [grant]);
+    await hold.inside;
+    h.setNow(48 * HOUR_MS + 60_000);
+    hold.release();
+    expect((await advancing)[0]).toMatchObject({ action: "dispatched" });
+    const attempt = h.attempts().find((entry) => entry.launchedBy === "help")!;
+    expect(attempt.startedAt).toBe("2026-12-21T08:00:30.000Z");
+    expect(h.api.getProject("midi").startsByDay).toEqual({ "2026-12-21": 1 });
+  });
+
+  it("holds the cards journal and the board from the final check to the attempt's commit", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    const grant = h.authority(h.help(), h.independent!.id);
+    const locks: boolean[] = [];
+    const update = h.api.store.updateProject.bind(h.api.store);
+    vi.spyOn(h.api.store, "updateProject").mockImplementation(((slug: string, mutate: (project: never) => unknown, at?: Date) => update(slug, (project: never) => {
+      const result = mutate(project);
+      if ((project as { tasks: { attempts: { launchedBy?: string; endedAt: string | null }[] }[] }).tasks.some((task) => task.attempts.some((a) => a.launchedBy === "help" && !a.endedAt))) {
+        locks.push(existsSync(path.join(h.dir, "cards.json.lock")) && existsSync(path.join(h.dir, "board.json.lock")));
+      }
+      return result;
+    }, at)));
+    expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "dispatched" });
+    expect(locks[0]).toBe(true);
+  });
+
+  it("never restarts help's one attempt after a stall, while an ordinary launch still restarts", async () => {
+    const h = host({ authorized: true });
+    h.launcher.quietByDefault = true;
+    h.walkTo(48 * HOUR_MS);
+    const grant = h.authority(h.help(), h.independent!.id);
+    expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "dispatched" });
+    h.launcher.quietSince = new Date(h.start + 48 * HOUR_MS);
+    for (let minute = 0; minute <= 120; minute += 5) {
+      h.setNow(48 * HOUR_MS + minute * 60_000);
+      await h.api.pollWorkers(h.deps);
+    }
+    expect(h.launcher.starts).toHaveLength(1);
+    const task = h.api.getProject("midi").tasks.find((entry) => entry.id === h.independent!.id)!;
+    expect(task.attempts).toHaveLength(1);
+    expect(task.attempts[0]).toMatchObject({ launchedBy: "help", outcome: "failed" });
+    expect(task.attempts[0].summary).toContain("never restarted");
+    expect(h.help().attempts).toEqual([expect.objectContaining({ state: "failed" })]);
+
+    // Control: the same stall on an ordinary launch restarts once.
+    const c = host({ authorized: true });
+    c.launcher.quietByDefault = true;
+    await c.api.launchTask("midi", c.independent!.id, c.deps);
+    c.launcher.quietSince = new Date(c.start);
+    for (let minute = 0; minute <= 120; minute += 5) {
+      c.setNow(minute * 60_000);
+      await c.api.pollWorkers(c.deps);
+    }
+    expect(c.launcher.starts).toHaveLength(2);
+  });
+
+  it("keeps adopting help's original worker after a lost handle, with no second start", async () => {
+    const h = host({ authorized: true });
+    h.launcher.quietByDefault = true;
+    h.walkTo(48 * HOUR_MS);
+    const grant = h.authority(h.help(), h.independent!.id);
+    const [dispatched] = await h.api.advanceHelp(h.deps, [grant]);
+    // The host lost the handle after starting the worker; the launcher still knows it by attempt.
+    h.api.store.updateProject("midi", (project) => {
+      project.tasks.find((task) => task.id === h.independent!.id)!.attempts[0].workerId = null;
+    });
+    const launcher = h.launcher as CountingLauncher & { findByAttempt?: (id: string) => WorkerHandle | null };
+    launcher.findByAttempt = (id) => (id === dispatched.attemptId ? { id: "worker-1" } : null);
+    await h.api.pollWorkers(h.deps);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(h.attempts()).toEqual([expect.objectContaining({ id: dispatched.attemptId, workerId: "worker-1", launchedBy: "help" })]);
+    expect(h.help().attempts).toEqual([expect.objectContaining({ attemptId: dispatched.attemptId, state: "running" })]);
+  });
+
+  it("help and a deliberate press never take each other's attempt as a receipt", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    const help = h.help();
+    const key = helpClaimKey("midi", help.requestId, "alternative");
+    const claims = new HelpClaims(h.dir);
+    const { row } = claims.claim({ key, project: "midi", requestId: help.requestId, scopeRevision: "r", stage: "alternative", taskId: h.independent!.id,
+      requestKey: helpRequestKey(key), claimedAt: new Date().toISOString(), attemptId: null, result: "pending" });
+    // A hand launch's attempt carrying the same key is not help's receipt: the claim's result stays unknown.
+    h.api.store.updateProject("midi", (project) => {
+      project.tasks.find((task) => task.id === h.independent!.id)!.attempts.push({
+        id: "att_hand", persona: "ellis", workerId: "worker-hand", startedAt: new Date().toISOString(), endedAt: null, outcome: null, summary: null, links: [],
+        launchedBy: "operator", requestKey: row.requestKey
+      });
+    });
+    expect(h.help().attempts).toEqual([expect.objectContaining({ state: "unknown", attemptId: null })]);
+    const grant = h.authority(h.help(), h.independent!.id);
+    await h.api.advanceHelp(h.deps, [grant]);
+    expect(claims.read()[0]).toMatchObject({ result: "unknown", attemptId: null });
+    // A press can't use help's key space, and a help attempt is never a press's receipt in the app.
+    await expect(h.api.launchBoardStep("ANY", h.deps, undefined, row.requestKey)).rejects.toThrow("help_");
+    const step = { task: { id: "t", attempts: 1, last: { id: "a1", launchedBy: "help", requestKey: "press-0000000000000001" } } } as unknown as Parameters<typeof launchedAttempt>[0];
+    expect(launchedAttempt(step, { baseline: { taskId: null, attemptId: null, attempts: 0 }, requestKey: "press-0000000000000001" })).toBeNull();
+    expect(launchedAttempt({ task: { ...step.task!, last: { ...step.task!.last!, launchedBy: "operator" } } } as typeof step,
+      { baseline: { taskId: null, attemptId: null, attempts: 0 }, requestKey: "press-0000000000000001" })).not.toBeNull();
+  });
+
+  it("a damaged project fails closed for its own request, keeps its pending claim, and the pass continues", async () => {
+    const h = host({ authorized: true });
+    // A second project, processed first, with its own waiting request and a pending dispatch.
+    h.api.registerProject({ slug: "aaa", title: "Another", repoPath: h.dir });
+    const plan = h.api.addPlan("aaa", { title: "Check", outcome: "Checked" });
+    const human = h.api.addTask("aaa", { planId: plan.id, owner: "operator", title: "Listen to the other note", instructions: ["Listen"], acceptance: ["Heard"] });
+    h.api.addTask("aaa", { planId: plan.id, title: "Use the result", dependsOn: [human.id], acceptance: ["Used"] });
+    h.api.setPlanStatus("aaa", plan.id, "approved");
+    h.api.syncOperatorSteps();
+    h.walkTo(48 * HOUR_MS);
+    const other = h.api.helpOverTime().find((entry) => entry.title === "Listen to the other note")!;
+    const otherStage = other.stage as "smaller-test" | "alternative";
+    expect(["smaller-test", "alternative"]).toContain(otherStage);
+    const claims = new HelpClaims(h.dir);
+    const otherKey = helpClaimKey("aaa", other.requestId, otherStage);
+    claims.claim({ key: otherKey, project: "aaa", requestId: other.requestId, scopeRevision: "r", stage: otherStage, taskId: "task_x",
+      requestKey: helpRequestKey(otherKey), claimedAt: new Date().toISOString(), attemptId: null, result: "pending" });
+    const grant = h.authority(h.help(), h.independent!.id);
+    // The project file becomes unreadable after the projection was read.
+    const real = h.api.helpOverTime.bind(h.api);
+    let damaged = false;
+    vi.spyOn(h.api, "helpOverTime").mockImplementation((...args) => {
+      const out = real(...args);
+      damaged = true;
+      return out;
+    });
+    const read = h.api.store.readProject.bind(h.api.store);
+    vi.spyOn(h.api.store, "readProject").mockImplementation((slug: string) => {
+      if (damaged && slug === "aaa") throw new SyntaxError("Unexpected token in JSON");
+      return read(slug);
+    });
+    const results = await h.api.advanceHelp(h.deps, [grant]);
+    expect(results.map((result) => `${result.project}:${result.action}`)).toEqual(["aaa:blocked", "midi:dispatched"]);
+    expect(claims.read().find((row) => row.key === otherKey)).toMatchObject({ result: "pending" });
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("an unreadable claims ledger fails closed: no stage, no start", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    const grant = h.authority(h.help(), h.independent!.id);
+    writeFileSync(path.join(h.dir, "help-claims.json"), "{ not json");
+    expect(h.help().suppressed?.cause).toBe("unverified");
+    expect(await h.api.advanceHelp(h.deps, [grant])).toEqual([]);
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(readFileSync(path.join(h.dir, "help-claims.json"), "utf8")).toBe("{ not json");
+  });
 });

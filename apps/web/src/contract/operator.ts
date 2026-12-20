@@ -370,7 +370,7 @@ export interface TaskAttempt {
   summary: string | null;
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
-  launchedBy?: "loop" | "operator";
+  launchedBy?: "loop" | "operator" | "help";
   /** The operator app's key for the press that claimed this attempt (src/loop/types.ts). */
   requestKey?: string;
   /** A shared-host release the loop drives without a worker session (src/loop/types.ts). */
@@ -985,7 +985,7 @@ export interface ActiveTask {
   /** The worker's last written words, one line (a host fact); absent when unknown. */
   lastOutput?: string;
   /** Who started it: the loop, or the operator's own launch. */
-  launchedBy?: "loop" | "operator";
+  launchedBy?: "loop" | "operator" | "help";
   attemptId?: string;
 }
 
@@ -1027,7 +1027,7 @@ export interface RecentTask {
   links: string[];
   session: boolean;
   agent?: string | null;
-  launchedBy?: "loop" | "operator";
+  launchedBy?: "loop" | "operator" | "help";
 }
 
 /** Derived, cheap to list. The app never computes status from raw records. */
