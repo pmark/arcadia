@@ -55,6 +55,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Learned";
     case "lab":
       return place.experiment ? `Lab experiment ${place.experiment}` : "Lab";
+    case "health":
+      return "Health & Status";
     case "velocity":
       return "Velocity";
     case "voice-menu":
