@@ -15,7 +15,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered, shownCode } from "./Focus.tsx";
-import { ticksFromBoard, ticksFromSave, type Ticks } from "./ticks.ts";
+import { ticksAfterSave, ticksFromBoard, type Ticks } from "./ticks.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
@@ -152,9 +152,12 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
-  const serverTicks = JSON.stringify(step.checked ?? []);
-  const [ticks, setTicks] = useState<Ticks>(() => ticksFromBoard(null, step.checked ?? []));
-  useEffect(() => setTicks((prev) => ticksFromBoard(prev, JSON.parse(serverTicks) as number[])), [serverTicks]);
+  const serverTicks = JSON.stringify([step.checked ?? [], step.checkedAt ?? null]);
+  const [ticks, setTicks] = useState<Ticks>(() => ticksFromBoard(null, step.checked ?? [], step.checkedAt));
+  useEffect(() => {
+    const [fromBoard, at] = JSON.parse(serverTicks) as [number[], string | null];
+    setTicks((prev) => ticksFromBoard(prev, fromBoard, at));
+  }, [serverTicks]);
   const checked = new Set(ticks.ticks);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
@@ -165,7 +168,7 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
     // One part's tick, applied on the host to its latest ticks: another device's ticks are never undone from here.
     void run((s) => mark(s, { tick: { index: i, checked: !checked.has(i) } })).then((updated) => {
       if (!updated) return;
-      setTicks(ticksFromSave(updated.checked ?? []));
+      setTicks((prev) => ticksAfterSave(prev, updated.checked ?? [], updated.checkedAt));
       if (fromDone)
         requestAnimationFrame(() => {
           const el = list.current;

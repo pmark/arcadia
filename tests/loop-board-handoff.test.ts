@@ -113,6 +113,20 @@ describe("one checklist on phone and desk", () => {
     expect(() => phone.markBoardStep("INPUT", { tick: { index: 0, checked: true }, checked: [0] })).toThrow(/not both/);
   });
 
+  it("stamps every tick change, strictly later each time, so an open sheet can tell a newer read from an older one", () => {
+    const { open } = host();
+    const phone = open();
+    const first = phone.markBoardStep("INPUT", { tick: { index: 0, checked: true } }).checkedAt!;
+    const second = open().markBoardStep("INPUT", { tick: { index: 1, checked: true } }).checkedAt!;
+    const third = phone.markBoardStep("INPUT", { tick: { index: 0, checked: false } }).checkedAt!;
+    expect(Date.parse(second)).toBeGreaterThan(Date.parse(first));
+    expect(Date.parse(third)).toBeGreaterThan(Date.parse(second));
+    expect(step(open()).checkedAt).toBe(third);
+    // Marking done or parking doesn't touch the tick stamp.
+    phone.markBoardStep("INPUT", { done: true });
+    expect(step(open()).checkedAt).toBe(third);
+  });
+
   it("closing, refreshing and reopening both devices keeps partly checked instructions", () => {
     const { open, dir } = host();
     open().markBoardStep("INPUT", { tick: { index: 0, checked: true } });

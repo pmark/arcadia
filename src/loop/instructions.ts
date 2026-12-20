@@ -43,6 +43,13 @@ export function parseStepInstructions(value: unknown, what: string): StepInstruc
   });
 }
 
+/** The stamp for a change to a step's ticks: now, or just after the last stamp when the clock hasn't moved past it. */
+export function nextCheckedAt(step: { checkedAt?: string }, now: Date): string {
+  const last = step.checkedAt ? Date.parse(step.checkedAt) : Number.NaN;
+  const at = Number.isNaN(last) || now.getTime() > last ? now.getTime() : last + 1;
+  return new Date(at).toISOString();
+}
+
 /** The most materials one instruction may list. */
 const MAX_MATERIALS = 12;
 

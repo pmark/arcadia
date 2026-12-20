@@ -640,6 +640,7 @@ export const ROUTES = {
         }
         patch.checked = body.checked as number[];
       }
+      if (body.tick !== undefined && body.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both");
       if (body.tick !== undefined) {
         const tick = body.tick as Record<string, unknown> | null;
         if (!tick || typeof tick !== "object" || !Number.isInteger(tick.index) || (tick.index as number) < 0 || (tick.index as number) >= 100 || typeof tick.checked !== "boolean") {

@@ -47,7 +47,7 @@ import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { bringBack, letGo, park, planPark, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
-import { ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
+import { nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -1117,7 +1117,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
         const count = step.instructions?.length ?? 0;
         step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
+        step.checkedAt = nextCheckedAt(step, new Date(now()));
       }
+      if (patch.tick !== undefined && patch.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both.");
       if (patch.tick !== undefined) {
         if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
         if (patch.tick.index < 0 || patch.tick.index >= (step.instructions?.length ?? 0)) throw new OperatorError("invalid", `${step.code} has no part ${patch.tick.index + 1}.`);
@@ -1125,6 +1127,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         if (patch.tick.checked) ticks.add(patch.tick.index);
         else ticks.delete(patch.tick.index);
         step.checked = [...ticks].sort((a, b) => a - b);
+        step.checkedAt = nextCheckedAt(step, new Date(now()));
       }
       if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined, letGo: undefined });
       else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null, letGo: undefined });
@@ -1140,6 +1143,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (revision.detail !== undefined) step.detail = revision.detail;
       if (revision.instructions !== undefined) {
         step.checked = ticksAfterRewrite(step.instructions ?? [], revision.instructions, step.checked ?? []);
+        step.checkedAt = nextCheckedAt(step, new Date(now()));
         step.instructions = revision.instructions;
       }
       return wait(stepView(step));

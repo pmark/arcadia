@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
-import { SourceProvider } from "../src/client/data.tsx";
+import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { lastLooked, resetLookedForTests } from "../src/client/zen.ts";
 import type { OperatorSource } from "../src/contract/operator.ts";
@@ -82,7 +82,11 @@ async function device(source: OperatorSource, node: ReactNode) {
     el.remove();
   };
   cleanups.push(close);
-  await act(async () => root.render(<SourceProvider source={source} pollMs={0}><TalkProvider>{node}</TalkProvider></SourceProvider>));
+  const Refresh = () => {
+    const bump = useBump();
+    return <button type="button" className="test-refresh" onClick={bump}>Refresh test client</button>;
+  };
+  await act(async () => root.render(<SourceProvider source={source} pollMs={0}><TalkProvider><Refresh />{node}</TalkProvider></SourceProvider>));
   for (let i = 0; i < 6; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 15))));
   const sheet = () => el.querySelector<HTMLElement>("[role=dialog]");
   const press = async (label: string | RegExp, where: ParentNode = sheet() ?? el) => {
@@ -92,7 +96,12 @@ async function device(source: OperatorSource, node: ReactNode) {
     await act(async () => button!.click());
     for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 15))));
   };
-  return { el, sheet, press, writes, close };
+  /** A board re-read, as the poll or another device's "changed" event brings. */
+  const refresh = async () => {
+    await act(async () => el.querySelector<HTMLButtonElement>(".test-refresh")!.click());
+    for (let i = 0; i < 6; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 15))));
+  };
+  return { el, sheet, press, refresh, writes, close };
 }
 
 describe("the phone checklist", () => {
@@ -125,6 +134,40 @@ describe("the phone checklist", () => {
     expect(desk.writes).toEqual([]);
     await desk.press(/^Done, next part/);
     expect(h.open().board().steps.find((s) => s.code === "INPUT")!.checked).toEqual([0, 1]);
+  });
+
+  it("both open sheets follow each other: after a local save, the other device's check and uncheck show with the first sheet still mounted", async () => {
+    const h = host();
+    const phone = await device(h.source(), <Focus step="INPUT" />);
+    const desk = await device(h.source(), <Focus step="INPUT" />);
+    await phone.press(/^Done, next part/);
+    expect(phone.sheet()!.textContent).toContain("Part 2 of 3");
+    await desk.refresh();
+    expect(desk.sheet()!.textContent).toContain("Part 2 of 3");
+
+    // The desk checks part 2; the phone's mounted sheet takes it on its next read.
+    await desk.press(/^Done, next part/);
+    const tick = (where: { sheet: () => HTMLElement | null }, n: number) => where.sheet()!.querySelector<HTMLElement>(`.tick[aria-label^="Part ${n}:"]`)!;
+    tick(phone, 1).focus();
+    await phone.refresh();
+    expect(phone.sheet()!.textContent).toContain("Part 3 of 3");
+    expect(tick(phone, 2).getAttribute("aria-checked")).toBe("true");
+    // Focus stays where the operator left it.
+    expect(document.activeElement).toBe(tick(phone, 1));
+
+    // The desk unticks part 1 on purpose: the phone shows that too, and the phone's own ticks aren't re-sent.
+    await act(async () => tick(desk, 1).click());
+    for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 15))));
+    await phone.refresh();
+    expect(tick(phone, 1).getAttribute("aria-checked")).toBe("false");
+    expect(phone.sheet()!.textContent).toContain("Part 1 of 3");
+    expect(phone.writes).toHaveLength(1);
+    expect(h.open().board().steps.find((s) => s.code === "INPUT")!.checked).toEqual([1]);
+
+    // Next on the phone builds on the host's latest row: part 1 again, part 2 kept.
+    await phone.press(/^Done, next part/);
+    expect(h.open().board().steps.find((s) => s.code === "INPUT")!.checked).toEqual([0, 1]);
+    expect(h.open().board().steps.find((s) => s.code === "INPUT")!.doneAt ?? null).toBeNull();
   });
 
   it("I can't do this now: a safe alternative and an explicit way back, then one park that keeps everything", async () => {
@@ -165,6 +208,18 @@ describe("the phone checklist", () => {
       again.close();
     }
     expect(h.board()).toBe(saved);
+  });
+});
+
+describe("the tick route", () => {
+  it("refuses checked and tick together before the source sees either", async () => {
+    const { ROUTES } = await import("../src/contract/routes.ts");
+    const h = host();
+    const source = h.source();
+    const calls: unknown[] = [];
+    const counted = { ...source, markStep: (...args: unknown[]) => (calls.push(args), source.markStep(...(args as Parameters<OperatorSource["markStep"]>))) } as OperatorSource;
+    await expect(Promise.resolve().then(() => ROUTES.markStep.call(counted, { code: "INPUT" }, new URLSearchParams(), { checked: [0], tick: { index: 1, checked: true } }))).rejects.toThrow(/not both/);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -219,6 +274,8 @@ describe("looking changes nothing", () => {
     expect(focus.writes).toEqual([`seen [{"ack":true,"through":"${shown.at}"}]`]);
     expect(JSON.parse(readFileSync(h.visitsFile, "utf8")).ackedThrough).toBe(shown.at);
     expect(localStorage.getItem("arcadia.zen.seen")).toBe(shown.at);
+    // The same document's Zen and voice read the new cutoff at once, without a reload.
+    expect(lastLooked(new Date("2026-12-19T12:00:00.000Z")).toISOString()).toBe(shown.at);
     // It answered nothing: the request is still open.
     expect(h.cards().every((c) => !c.answer)).toBe(true);
   });

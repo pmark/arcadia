@@ -73,12 +73,14 @@ export function lastLooked(now: Date = new Date()): Date {
 export function markLooked(through: Date, now: Date = new Date()): void {
   const at = Math.min(through.getTime(), now.getTime());
   if (Number.isNaN(at)) return;
+  // This page's read follows the explicit acknowledgement too, never backwards.
+  if (!since || since.getTime() < at) since = new Date(at);
   const prior = storedLook();
   if (prior && prior.getTime() >= at) return;
   try {
     localStorage.setItem(SEEN_KEY, new Date(at).toISOString());
   } catch {
-    /* storage off: nothing kept */
+    /* storage off: this page's read still moved */
   }
 }
 

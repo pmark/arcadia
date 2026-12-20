@@ -72,6 +72,7 @@ import {
   type BoardView,
   type PrReader
 } from "./board.js";
+import { nextCheckedAt } from "./instructions.js";
 import { foldDeploySteps } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -1397,6 +1398,7 @@ export class LoopApi {
       if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
       const count = step.instructions?.length ?? 0;
       step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
+      step.checkedAt = nextCheckedAt(step, this.clock());
     }
     if (patch.tick !== undefined) {
       // One part's tick, applied to the host's latest row: a device that hasn't seen another's ticks can't undo them.
@@ -1408,6 +1410,7 @@ export class LoopApi {
       if (checked) ticks.add(index);
       else ticks.delete(index);
       step.checked = [...ticks].sort((a, b) => a - b);
+      step.checkedAt = nextCheckedAt(step, this.clock());
     }
     if (patch.done === true) {
       if (!planTask && !step.taskId && !step.doneAt) step.operatorCompletedAt = at;

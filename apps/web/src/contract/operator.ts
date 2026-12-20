@@ -689,6 +689,8 @@ export interface BoardStep {
   wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   doneAt?: string | null;
   checked?: number[];
+  /** When the host last changed `checked` (absent from older hosts). */
+  checkedAt?: string;
   /** Pull request URLs this step is about. */
   prs?: string[];
   /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */

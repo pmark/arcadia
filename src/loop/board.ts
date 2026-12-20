@@ -16,7 +16,7 @@ import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { MAX_INSTRUCTIONS, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
+import { MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
 import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
 import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
@@ -78,6 +78,8 @@ export interface BoardStep {
   consequenceAt?: string;
   /** You steps: indexes of instructions ticked off. */
   checked?: number[];
+  /** When the host last changed `checked`, strictly increasing per step: a device keeps a read only when it isn't older than its own save. */
+  checkedAt?: string;
 
   /**
    * Pull requests this step is about, as full GitHub URLs. Written as
@@ -156,6 +158,7 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
   if (detail !== undefined) step.detail = detail;
   if (instructions !== undefined) {
     step.checked = ticksAfterRewrite(step.instructions ?? [], instructions, step.checked ?? []);
+    step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
   }
   return step;
@@ -455,6 +458,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).
     if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], step.instructions ?? [], old.checked);
+    if (old.checkedAt) kept.checkedAt = old.checkedAt;
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.
