@@ -17,16 +17,20 @@ import { fixtureCards, fixtureProjects } from "../src/fixtures/data.ts";
 import { needsYouNow } from "../src/design/attention.ts";
 import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
 
-/** The read side of a LoopApi over the fixtures, with one task merged at a known time. */
-function fakeLoop(mergedAt: string): LoopApiLike {
-  const projects = fixtureProjects();
-  projects[0].tasks[0] = { ...projects[0].tasks[0], status: "done", mergedAt };
-  const cards = fixtureCards();
+/** The read side of a LoopApi over these projects and cards; both stay live, so a test can add to them. */
+function loopOver(projects: ReturnType<typeof fixtureProjects>, cards: ReturnType<typeof fixtureCards>): LoopApiLike {
   return {
     listProjects: () => projects.map((p) => ({ slug: p.slug, title: p.title, counts: {} as never, openCards: 0, blockedBy: null })),
     getProject: (slug: string) => projects.find((p) => p.slug === slug)!,
     listCards: (q: { open?: boolean } = {}) => cards.filter((c) => !q.open || !c.answer)
   } as unknown as LoopApiLike;
+}
+
+/** The fixtures, with one task merged at a known time. */
+function fakeLoop(mergedAt: string): LoopApiLike {
+  const projects = fixtureProjects();
+  projects[0].tasks[0] = { ...projects[0].tasks[0], status: "done", mergedAt };
+  return loopOver(projects, fixtureCards());
 }
 
 describe("the visit store", () => {
@@ -89,17 +93,15 @@ describe("the digest over HTTP", () => {
 });
 
 describe("Got it and newer arrivals over HTTP (Zen launchpad plan, zen-handoffs)", () => {
-  it("a fresh host shows its first recap without seeding a mark; Got it on the phone leaves a newer arrival unread on the desk", async () => {
+  it("a fresh host shows its first recap and brief without seeding a mark; Got it on the phone leaves a newer arrival unread on the desk, and the brief starts at that snapshot", async () => {
     const dir = mkdtempSync(join(tmpdir(), "arcadia-visits-"));
     const file = visitsPath(join(dir, "operators"));
     let clock = new Date("2026-12-14T12:40:00.000Z");
     const projects = fixtureProjects();
+    // One task merged before the 12:40 snapshot; another merges only after it.
+    projects[0].tasks[0] = { ...projects[0].tasks[0], id: "merged-before", status: "done", mergedAt: "2026-12-14T12:30:00.000Z" };
     const cards = fixtureCards().filter(needsYouNow).map((c) => ({ ...c, createdAt: "2026-12-14T12:00:00.000Z" }));
-    const loop = {
-      listProjects: () => projects.map((p) => ({ slug: p.slug, title: p.title, counts: {} as never, openCards: 0, blockedBy: null })),
-      getProject: (slug: string) => projects.find((p) => p.slug === slug)!,
-      listCards: (q: { open?: boolean } = {}) => cards.filter((c) => !q.open || !c.answer)
-    } as unknown as LoopApiLike;
+    const loop = loopOver(projects, cards);
     const handle = createOperatorHandler(createLoopSource(loop, { conversationsDir: join(dir, "conversations"), visitsFile: file, now: () => clock }));
     const server = createServer((req, res) => void handle(req, res));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -110,17 +112,32 @@ describe("Got it and newer arrivals over HTTP (Zen launchpad plan, zen-handoffs)
       const first = await phone.digest!();
       expect(first.since).not.toBeNull();
       expect(first.needYou).toHaveLength(cards.length);
-      // Reading wrote nothing.
+      // With no marks the brief takes its overnight fallback. Reading the recap and the brief, on either device, wrote nothing.
+      for (const device of [phone, desk, phone]) expect((await device.brief!()).since).toBe("2026-12-14T00:40:00.000Z");
       expect(existsSync(file)).toBe(false);
 
       // A new request arrives at 12:42, after the phone's displayed 12:40 recap.
       clock = new Date("2026-12-14T12:43:00.000Z");
       cards.push({ ...cards[0], id: "card-newer", questionKey: "newer", title: "A newer question", createdAt: "2026-12-14T12:42:00.000Z" });
+      projects[0].tasks[1] = { ...projects[0].tasks[1], id: "merged-after", status: "done", mergedAt: "2026-12-14T12:41:00.000Z" };
       await phone.seen!({ ack: true, through: first.at });
+      const acked = readFileSync(file, "utf8");
       const deskView = await desk.digest!();
       expect(deskView.needYou.map((r) => r.id)).toEqual(["card-newer"]);
+      expect(deskView.merged.map((r) => r.id)).toEqual(["merged-after"]);
       expect((await phone.digest!()).needYou.map((r) => r.id)).toEqual(["card-newer"]);
-      // Neither the read nor Got it answered anything.
+      // The brief starts at the snapshot on both devices, now and beyond 30 minutes: the later merge is in, the earlier one isn't.
+      for (const at of ["2026-12-14T12:43:00.000Z", "2026-12-14T13:30:00.000Z"]) {
+        clock = new Date(at);
+        for (const device of [desk, phone]) {
+          const brief = await device.brief!();
+          expect(brief.since, at).toBe("2026-12-14T12:40:00.000Z");
+          expect(brief.merged.map((r) => r.id), at).toEqual(["merged-after"]);
+          expect(brief.needYou, at).toHaveLength(cards.length);
+        }
+      }
+      // Neither the reads nor Got it answered anything or moved the marks again.
+      expect(readFileSync(file, "utf8")).toBe(acked);
       expect(cards.every((c) => !c.answer)).toBe(true);
 
       // The desk acknowledges its own recap: now folded on both.
@@ -157,6 +174,11 @@ describe("the morning brief over HTTP", () => {
       expect(brief.spoken).toBe([brief.headline, ...brief.lines].join(" "));
       // Reading it changes nothing: the last look is the host's, moved only by seen.
       expect(new VisitStore(file).read().lastSeenAt).toBe("2026-12-14T06:30:00.000Z");
+      // An older stored mark from under 30 minutes ago gives no start, so the brief keeps its overnight fallback; still no write.
+      new VisitStore(file).write({ lastSeenAt: "2026-12-14T15:10:00.000Z", digestSince: null });
+      const recent = readFileSync(file, "utf8");
+      expect((await phone.brief!()).since).toBe("2026-12-14T03:30:00.000Z");
+      expect(readFileSync(file, "utf8")).toBe(recent);
     } finally {
       server.close();
     }

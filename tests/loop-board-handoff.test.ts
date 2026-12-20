@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { parseBoard } from "../src/loop/board.js";
 import { ticksAfterRewrite } from "../src/loop/instructions.js";
+import { MIDI_INSTRUCTIONS } from "./fixtures/midiChecklist.js";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -19,12 +20,6 @@ afterEach(() => {
 
 const NOW = new Date("2026-12-19T12:00:00Z");
 
-/** The three-step phone fixture: one instruction per part, with materials, a check, minutes and undo. */
-export const MIDI_INSTRUCTIONS = [
-  { text: "Connect the MIDI keyboard cable", materials: ["MIDI keyboard", "USB cable"], minutes: 2, check: "The keyboard powers on", undo: "Disconnect the cable" },
-  { text: "Select the verified input", materials: ["MIDI Opener"], minutes: 3, check: "The input appears", undo: "Restore the previous input" },
-  { text: "Listen to one test note", materials: ["Headphones"], minutes: 1, check: "The test note sounds", undo: "Stop playback" }
-];
 
 function boardFile(instructions: unknown[] = MIDI_INSTRUCTIONS) {
   return {

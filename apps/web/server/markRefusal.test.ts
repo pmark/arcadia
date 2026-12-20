@@ -11,6 +11,12 @@ import { LoopApi } from "../../../src/loop/api.ts";
 import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { ROUTES } from "../src/contract/routes.ts";
 import { createLoopSource } from "./loopSource.ts";
+import { createOperatorHandler } from "./handler.ts";
+import { createHttpSource } from "../src/client/http.ts";
+import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { MIDI_INSTRUCTIONS } from "../../../tests/fixtures/midiChecklist.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -24,7 +30,7 @@ function finalOperatorStep() {
   const api = new LoopApi(dir, {}, () => now);
   api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir });
   const plan = api.addPlan("midi", { title: "Check the MIDI input", outcome: "Listen to one note" });
-  const task = api.addTask("midi", { planId: plan.id, title: "Check the input", owner: "operator", acceptance: ["Note confirmed"], instructions: ["Connect cable", "Select input", "Listen"] });
+  const task = api.addTask("midi", { planId: plan.id, title: "Check the input", owner: "operator", acceptance: ["Note confirmed"], instructions: MIDI_INSTRUCTIONS });
   api.setPlanStatus("midi", plan.id, "approved");
   api.syncOperatorSteps();
   const code = operatorStepCode(task.id);
@@ -36,7 +42,7 @@ function finalOperatorStep() {
     return { task: project.tasks.find((t) => t.id === task.id)!.status, plan: project.plans.find((p) => p.id === plan.id)!.status, doneAt: step.doneAt ?? null, checked: step.checked ?? [] };
   };
   const mark = (body: unknown) => Promise.resolve().then(() => ROUTES.markStep.call(source, { code }, new URLSearchParams(), body));
-  return { api, code, now, files, state, mark };
+  return { api, dir, code, now, files, state, mark };
 }
 
 describe("a refused mark on a plan's last operator step", () => {
@@ -73,5 +79,45 @@ describe("a refused mark on a plan's last operator step", () => {
     expect(step.checked).toEqual([2]);
     expect(step.doneAt).toBe(h.now.toISOString());
     expect(h.state()).toEqual({ task: "done", plan: "done", doneAt: h.now.toISOString(), checked: [2] });
+  });
+});
+
+/**
+ * Operator QA, runnable: a disposable host whose approved plan ends in the operator's three-part MIDI
+ * checklist, served over the real HTTP route, with a phone and a desk client.
+ *   pnpm exec vitest run apps/web/server/markRefusal.test.ts -t "over HTTP"
+ */
+describe("over HTTP: the disposable QA host", () => {
+  it("serves the three-part step to phone and desk, refuses a bad mark with nothing changed, and completes the plan on a valid one", async () => {
+    const h = finalOperatorStep();
+    const dir = h.dir;
+    const handle = createOperatorHandler(createLoopSource(h.api, { conversationsDir: join(dir, "conversations"), now: () => h.now, visitsFile: join(dir, "visits.json") }));
+    const server = createServer((req, res) => void handle(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const phone = createHttpSource(base);
+      const desk = createHttpSource(base);
+      const step = async (device: typeof phone) => (await device.board()).steps.find((s) => s.code === h.code)!;
+
+      expect((await step(phone)).instructions?.[0]).toMatchObject({ materials: ["MIDI keyboard", "USB cable"], minutes: 2, check: "The keyboard powers on", undo: "Disconnect the cable" });
+      await phone.markStep(h.code, { tick: { index: 0, checked: true } });
+      expect((await step(desk)).checked).toEqual([0]);
+      await desk.markStep(h.code, { tick: { index: 1, checked: true } });
+      expect((await step(phone)).checked).toEqual([0, 1]);
+
+      // The plan's last operator step: a bad mark over the route is a 400 and changes nothing.
+      const before = h.files();
+      const bad = await fetch(`${base}${OPERATOR_API_PREFIX}/board/${h.code}/mark`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ done: true, tick: { index: 99, checked: true } }) });
+      expect(bad.status).toBe(400);
+      expect(h.files()).toEqual(before);
+      expect(h.state()).toEqual({ task: "ready", plan: "approved", doneAt: null, checked: [0, 1] });
+
+      const done = await desk.markStep(h.code, { done: true, tick: { index: 2, checked: true } });
+      expect(done.checked).toEqual([0, 1, 2]);
+      expect(h.state()).toEqual({ task: "done", plan: "done", doneAt: h.now.toISOString(), checked: [0, 1, 2] });
+    } finally {
+      server.close();
+    }
   });
 });

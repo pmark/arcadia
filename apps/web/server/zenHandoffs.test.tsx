@@ -21,6 +21,7 @@ import { Focus } from "../src/views/Focus.tsx";
 import { BriefView } from "../src/views/Brief.tsx";
 import { Zen } from "../src/views/Zen.tsx";
 import { createLoopSource } from "./loopSource.ts";
+import { MIDI_INSTRUCTIONS as INSTRUCTIONS } from "../../../tests/fixtures/midiChecklist.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -32,11 +33,6 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-const INSTRUCTIONS = [
-  { text: "Connect the MIDI keyboard cable", materials: ["MIDI keyboard", "USB cable"], minutes: 2, check: "The keyboard powers on", undo: "Disconnect the cable" },
-  { text: "Select the verified input", materials: ["MIDI Opener"], minutes: 3, check: "The input appears", undo: "Restore the previous input" },
-  { text: "Listen to one test note", materials: ["Headphones"], minutes: 1, check: "The test note sounds", undo: "Stop playback" }
-];
 
 function host() {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-zen-handoffs-"));

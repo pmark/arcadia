@@ -81,15 +81,16 @@ The glyph is the green `done` circle, standing for *your queue is clear*. The st
 |---|---|---|
 | A. Per device (Zen §5.4) | rejected | Phone and big screen are one session (UX-VISION §5); a look on the phone must count on the laptop |
 | B. Since the last ping | rejected | Pings are rare by design; it would show days |
-| C. **On the host, per operator: `lastSeenAt` moves while any device shows Focus, Zen or the brief in the foreground** | **chosen** | One answer everywhere; the brief and the digest share it |
+| C. **On the host, per operator: the marks move only when the operator presses "Got it" on a recap, on any device** (revised by the Zen launchpad plan, step zen-handoffs; it first moved while a device showed Focus, Zen or the brief) | **chosen** | One answer everywhere; the brief and the digest share it, and looking never moves it |
 
 - **Seen:** only a deliberate act moves `lastSeenAt`. Revised by the Zen launchpad plan (step zen-handoffs): a page being open, visible, focused, paired, woken, hovered, scrolled or left on a timer records nothing, and opening the brief records nothing. The 10-second and 5-minute seen timers are gone.
 - **Got it:** acknowledges the recap that was shown, through the time the host composed it (`Digest.at`). A row that arrived after that stays unread on every device. "Got it" resolves no request: only a confirmed answer or completion does.
-- **Return:** a look that starts 30 or more minutes after `lastSeenAt`. On return the host freezes `digestSince = lastSeenAt`.
-- **The line stays** for that visit until the operator presses "Got it" (or answers by voice "got it"), or until the next return replaces it. Moving `lastSeenAt` while he reads never makes it vanish.
-- Under 30 minutes away there is no line: nothing is "since" anything.
+- **What Got it records:** `lastSeenAt`, `digestSince` and `ackedThrough` all become the shown recap's `Digest.at` (never later than now, never earlier than an earlier Got it). An older client that sends no snapshot acknowledges through now.
+- **The recap after Got it** starts at `ackedThrough` and lists only rows that arrived after it. With none, the line folds away. As soon as something newer arrives, the line comes back with just that row, at once, on every device. There is no 30-minute wait.
+- **A host where nothing was ever acknowledged** (no marks at all) shows a read-only first recap over the last 12 hours. Reading it writes no mark.
+- **Older stored marks** (a `lastSeenAt` written by the old passive look, with no `ackedThrough`) keep their old reading: 30 or more minutes after `lastSeenAt` the recap starts there, and under 30 minutes it follows the frozen `digestSince`, or shows no line when there is none. The first Got it replaces them.
 
-This supersedes Zen §5.4's "kept per device"; Zen's "Since this morning" line reads the same `digestSince`.
+This supersedes Zen §5.4's "kept per device". Zen's "what finished" line keeps its own cutoff on each device (`arcadia.zen.seen`). Only an explicit Got it moves it, through the same snapshot; rendering and reading aloud do not. With no cutoff, it starts at the beginning of today.
 
 ### 3.4 What the three numbers count
 
@@ -134,9 +135,9 @@ This supersedes Zen §5.4's "kept per device"; Zen's "Since this morning" line r
 | B. The digest pushed at a time | rejected alone | It says what changed, not what today holds |
 | C. **A composed brief: the need-you headline, the digest line, up to two highlights, and what is next; one function feeds the ping, the screen and the voice** | **chosen** | One set of words wherever it is read or heard; the voice says exactly what the screen shows (Zen §3.5) |
 
-- **When:** daily at `brief.at`, default **7:30 AM in `operator.timeZone`**, changeable, with an Off switch. Its "since" is `lastSeenAt`, usually the evening before.
+- **When:** daily at `brief.at`, default **7:30 AM in `operator.timeZone`**, changeable, with an Off switch. Its "since" is the recap's start: the last Got it's snapshot (`ackedThrough`). With no marks, or with older stored marks whose under-30-minutes reading gives no start, it covers the last 12 hours (the overnight fallback). Opening, reading or hearing the brief writes no mark and resolves no request.
 - **Where:** a phone ping through the configured push backends (ntfy, Pushover; no new channel and no new messaging authority: it is the loop's existing ping, one more kind), and the **Brief** view at `#/brief`, reachable from the ping, from the digest line ("Today's brief") and by voice. With no push set up, the brief waits in the app and Settings says how to get it on the phone.
-- **Not pinged** when the operator was seen in the 30 minutes before `brief.at` (he is already looking); it is still in the app.
+- **Not pinged** when the operator pressed Got it in the 30 minutes before `brief.at`. A page left open is no longer taken as looking. Not built yet; the brief is always in the app.
 - **Read aloud when voice is on:** with the `readBack` setting on, opening the brief speaks it once. With VoiceOver on, Arcadia's voice stays off and the brief is the live region's text, as eyes-free §6 sets. "Brief me" or "morning brief" speaks it at any time. Reading changes nothing, so it never waits for "yes"; it ends with "Say show me to answer the first." when something needs him.
 - **Limits:** at most 5 lines and 70 words, about 25 seconds spoken. Every string passes `zenWords` (no ids, slugs, paths or persona names).
 
@@ -267,20 +268,20 @@ Numbers are words, times are spoken in the operator's zone, and the text is the 
 | # | Walk | The operator sees or hears | Underneath |
 |---|---|---|---|
 | 1 | Nothing needs him | No badge, no ▲. "Nothing needs you." and what is moving | `cards({open})` filtered by `needsYouNow`; board counts. Reads only |
-| 2 | Back after two hours | "Since 7:02 AM: 4 merged, 1 stuck, 0 need you"; one tap opens the rows; "Got it" folds it away | `seen` (new write: stamps `lastSeenAt`); `digest()` (new read); "Got it" stamps `digestAckAt`. Nothing about work changes |
+| 2 | Back after two hours | "Since 7:02 AM: 4 merged, 1 stuck, 0 need you"; one tap opens the rows; "Got it" folds it away | `digest()` (a read; its `at` is the snapshot); "Got it" calls `seen({ ack: true, through: at })`, which stamps `lastSeenAt`, `digestSince` and `ackedThrough`. Looking writes nothing. Nothing about work changes |
 | 3 | A card arrives | One amber pulse on the badge and the weather; the Card's amber edge; the digest's ▲ count | existing card raise and ping |
 | 4 | 7:30 AM | Ping on the phone; tap; with voice on, "Hear it" plays the brief | `brief()` (new read); the existing push backends with a `brief` kind and the existing 30-minute dedup |
 | 5 | Voice | "brief me", "what changed?" speak the brief or the digest line; "show me" opens the first card; "got it" folds the digest | voice grammar: three read-only phrases and one acknowledgement (no yes needed: it changes no work) |
 
 ## 6. API
 
-Two reads and one small write, all on the host, all deterministic:
+Two reads and one small write, all on the host, all deterministic. The write happens only on Got it:
 
 | Call | Returns | Notes |
 |---|---|---|
-| `digest()` | `{ since, merged: Row[], stuck: Row[], needYou: Row[], timeZone }` | `since` is `digestSince`, or null when the operator hasn't been away 30 minutes |
-| `brief(date?)` | `{ at, headline, lines[], spoken[], needYou, since, timeZone }` | Today's brief, composed on demand; the ping sends the same object |
-| `seen({ ack? })` | `{ lastSeenAt, digestSince }` | Debounced by the client; `ack` folds the digest |
+| `digest()` | `{ since, merged: Row[], stuck: Row[], needYou: Row[], at }` | Reads only. `since` is where the recap starts (see §3.3), or null when there is nothing unread since the last Got it. `at` is when the host composed it |
+| `brief(date?)` | `{ at, headline, lines[], spoken[], needYou, since, timeZone }` | Reads only. Today's brief, composed on demand; `since` follows §3.6. The ping sends the same object |
+| `seen({ ack?, through? })` | `{ lastSeenAt, digestSince, ackedThrough? }` | Called only on Got it, never on a timer or a look. `ack` with `through` (the shown `Digest.at`) acknowledges that recap and nothing newer. A `through` that isn't a time is refused |
 
 `Row = { kind: "card" \| "step" \| "task", id, project, title, status, at, new }`. Settings gain `operator.timeZone` and `brief: { on, at }`. No new authority: the brief ping is one more message on a channel the operator already configured, under the same dedup and quiet rules.
 
