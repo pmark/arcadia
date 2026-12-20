@@ -90,10 +90,11 @@ I read these at `86c57d7b1` before drawing anything.
 | B. Hidden completely until the end | rejected | DESIGN.md §6.3: every status on screen is real. A count that lies breaks trust, and the operator can't choose to look |
 | C. **Held: counted, still and grey. "○ 2 held" in `status.waiting`, with no pulse, no earcon, no announcement and no ping. At the end of Heads down they arrive together, once (F06 batch at natural breaks)** | **chosen** | Honest and silent. Amber is the operator's "needs you now", and during Heads down the operator has said not now |
 
-- **One number, with two readings.** The Focus badge, the bar, the weather glyph and Zen still read `cards.filter(needsYouNow).length`. During Heads down every surface draws that number as held: grey ring, no amber. Calm's rule 2 (two surfaces never show two counts) holds.
+- **One number, with two readings.** The Focus badge, the bar's Notifications part and Zen still read `cards.filter(needsYouNow).length`. During Heads down every surface draws that number as held: grey ring, no amber. Calm's rule 2 (two surfaces never show two counts) holds.
 - **Cards that were amber before Heads down started** go held too. Pressing Heads down says "not now" to all of them, and the operator can see the number.
 - **What still breaks through:** only the interrupt level (DESIGN.md §6.5): Stop and urgent banners in `elevation.alert`. They never come through the bar. Nothing at the interrupt level is pinged today besides Stop, so this design adds no new kind.
 - **The end:** at the chosen time, or "I'm back", Heads down ends. The bar changes once: "▲ 2 need you" arrives with a single arrival pulse, and one polite announcement says "Heads down is over. 2 need you, 3 merged." The host sends one ping, "Heads down is over: 2 need you", through the existing push and only when N > 0.
+- **Who ends it, and where the numbers come from.** The host ends Heads down, never a screen. Whether it ends by the timer or by "I'm back", the host makes the same single transition, freezes the batch (how many need you and how many merged during it) into a `lastEnded` record, and sends the one ping from that record. Every screen reads that record, so a phone that was asleep at the end and the desk agree on the numbers, and each screen announces the end once (§9.1).
 
 ### 3.5 What stays quiet when nothing needs the operator
 
@@ -215,7 +216,7 @@ On a phone, Heads down lives at the top of the mood sheet (§5.7), so the row ke
  ╰────────────────────────────────╯
 ```
 
-While Heads down is on, its time and I'm back take the mood emoji's place, and the status line shortens to its count.
+While Heads down is on, its time and I'm back take the mood emoji's place, and the status line shortens to its count. The time stays a button: tapping "☾ 11:30" opens the mood sheet, whose Heads down box then reads "Heads down until 11:30 AM" with [+25 min], [Change end time] and [I'm back], and the mood choices below it. So the operator can extend Heads down, change its end or set a mood without ending it and releasing the batch.
 
 ### 5.7 Phone, the mood sheet
 
@@ -298,7 +299,8 @@ The vision says: "To keep the operator in a flow state by reducing context switc
 | Status, unknown | "Can't reach Arcadia. Last read 9:12 AM. Show reasons." |
 | Mood chip | "Your mood, only on this screen: content. Change." / "Set your mood." |
 | Heads down | "Heads down. Holds pings and notices." |
-| While on | "Heads down until 11:30 AM. I'm back." |
+| While on, the time | "Heads down until 11:30 AM. Change or extend." |
+| While on, I'm back | "Heads down until 11:30 AM. I'm back." |
 | Show me | "2 need you. First: Number Trek, add a sound library? Show me." |
 | Held | "2 held until 11:30 AM. Show anyway." |
 | Quiet news | "3 merged since 7:02 AM. Show each." |
@@ -315,8 +317,8 @@ All announcements go through the one polite live region (`client/announcer.tsx`)
 | Status line changes (working → all clear) | Not announced: it is ambient |
 | Weather turns failed or blocked | Not announced by the bar. A failure that needs the operator arrives as a card |
 | The operator's own mood change | Confirmed once: "Mood set: tired. Only on this screen." |
-| Heads down starts | "Heads down until 11:30 AM. Pings and notices held. Undo?" |
-| Heads down ends | "Heads down is over. 2 need you, 3 merged." Once |
+| Heads down starts | "Heads down until 11:30 AM. Pings and notices held. Say or press I'm back to undo." The I'm back control is in the bar at once, so undo never depends on a toast's timing |
+| Heads down ends (by the timer or I'm back) | "Heads down is over. 2 need you, 3 merged." Once per screen, from the host's `lastEnded` record (§9.1) |
 | Dock or undock | "Status bar docked." / "Status bar undocked; it scrolls with the page." |
 | Merged count grows | Not announced |
 
@@ -324,7 +326,7 @@ Focus never moves on its own. An arrival never steals focus.
 
 ### 8.3 Keyboard
 
-- **Alt+B** (Option+B on a Mac, matched by `e.code` like Alt+V for voice) moves focus to the bar's first control from anywhere, and the screen reader says "Status bar, toolbar".
+- **Alt+B** (Option+B on a Mac, matched by `e.code` like Alt+V for voice; ignored when AltGr is held or focus is in a text field, so it never eats a typed character or a browser menu key) moves focus to the bar's first control from anywhere, and the screen reader says "Status bar, toolbar".
 - Enter or Space acts; Escape closes the reasons sheet, mood sheet or Heads down choice and returns focus to the control that opened it.
 - The app has no skip links today. The bar needs none: it is the first region after the header, a landmark the rotor lists, and Alt+B reaches it.
 - The focus ring is `line.focus` at 2 px with a 2 px offset, and it is never clipped by the docked bar's edges (the bar keeps 4 px of inner padding, as `.places` does on a phone).
@@ -336,7 +338,7 @@ Push-to-talk, using the grammar in `voice/grammar.ts`. Each command is read back
 | Say | Does | Read back |
 |---|---|---|
 | "How's it going" / "what needs me" (existing) | Speaks the bar's facts in **spoken order**: what needs you first, then status, then Heads down if on. Mood is never spoken unless asked | "2 need you. First, Number Trek wants to add a sound library. Arcadia: 3 working on 2 projects." |
-| "Heads down", "heads down for 50 minutes", "heads down until 11" | Starts Heads down | "Heads down until 11:30. I'll hold pings and notices. Say I'm back to end it." |
+| "Heads down", "heads down for 50 minutes", "heads down until 11" | Starts Heads down. A clock time means its next occurrence in the device's own zone, so DST is the device's; the client sends the exact instant. A time already past, or more than 12 hours away, is not guessed: "That time has passed. For how long?" | "Heads down until 11:30. I'll hold pings and notices. Say I'm back to end it." |
 | "I'm back", "end heads down" | Ends it and gives the batch | "Welcome back. 2 need you, 3 merged." |
 | "What's held" | Speaks the held count and the first sentence, without ending Heads down | "2 held. First, Number Trek wants to add a sound library." |
 | "I'm feeling tired", "set my mood to tired", "clear my mood" | Sets mood on this device | "Mood set: tired. Only on this screen." |
@@ -354,15 +356,31 @@ The web app needs one new read and two writes, all on the host. No new channel, 
 
 ```ts
 // contract/operator.ts
-export interface HeadsDown { until: string | null; /* ISO, or null when off */ indefinite: boolean; since: string | null; heldCount: number; }
-headsDown(): Promise<HeadsDown>;                              // GET  /heads-down
-setHeadsDown(o: { minutes: number | null }): Promise<HeadsDown>; // POST /heads-down   (null = until I'm back)
-endHeadsDown(): Promise<HeadsDown & { batch: { needYou: number; merged: number } }>; // DELETE /heads-down
+export interface HeadsDownOn { id: string; since: string; until: string | null; /* ISO; null = until I'm back */ }
+export interface HeadsDownEnd {
+  id: string;               // the same id as the HeadsDownOn it ends
+  since: string; endedAt: string;
+  endedBy: "timer" | "back";
+  needYou: number;          // needsYouNow(open cards) at endedAt
+  merged: number;           // tasks with since <= mergedAt < endedAt
+}
+export interface HeadsDown { current: HeadsDownOn | null; lastEnded: HeadsDownEnd | null; heldCount: number; }
+headsDown(): Promise<HeadsDown>;                                                 // GET    /heads-down
+setHeadsDown(o: { minutes: number } | { until: string } | { indefinite: true }): Promise<HeadsDown>; // POST   /heads-down
+endHeadsDown(): Promise<HeadsDown>;                                              // DELETE /heads-down
 ```
 
-- `notify.ts`: while `until > now` (or indefinite), no pings. On the end, one ping when `needYou > 0`, with the existing dedup.
-- `needsYouNow` is unchanged. A new `held(cards, headsDown)` view decides how to draw it, so the one number stays one number.
+- **Start and extend.** POST with Heads down off starts one with a new `id`. POST while it is on changes only `until` (extend, change the end, or make it indefinite) and keeps `id` and `since`, so nothing is released.
+- **Holding.** `notify.ts`: while `current` is set, no pings. `heldCount` is `needsYouNow(open cards)` while on, 0 when off. `needsYouNow` is unchanged; a new `held(cards, headsDown)` view decides how to draw it, so the one number stays one number.
 - Mood stays in local storage, `arcadia.presence`, in operator-presence.md's shape. No API.
+
+### 9.1 The end, exactly once
+
+- **One transition, on the host.** `endHeadsDown(id, endedBy)` moves `current` to `lastEnded` only if `current.id` still equals `id` (compare and set in the same write). The loop tick calls it with `"timer"` when `until <= now`; DELETE calls it with `"back"`. Whichever comes first wins; the other finds `current` gone and does nothing, and DELETE then simply returns the record that won. A screen never ends Heads down by its own clock: past `until`, it keeps drawing "held" until the host's next read shows `lastEnded`, at most one tick later.
+- **The batch is frozen at the end.** In that same write the host counts `needYou` with `needsYouNow` over the open cards, and `merged` over the tasks whose `mergedAt` (the field the digest's merged count already reads) falls in `[since, endedAt)`. The numbers never change afterwards, so the ping, the announcement and "Welcome back" all say the same thing on every device.
+- **One ping.** The transition queues the ping "Heads down is over: N need you" only when `needYou > 0`, through the existing outbox with the dedup key `heads-down-end:<id>`. A retried tick or a crash after queueing cannot send a second one.
+- **One announcement per screen.** A screen announces `lastEnded` once, then stores its `id` in local storage (`arcadia.headsDown.announced`); tabs on one device share it, so they announce once together. The screen that pressed I'm back announces from the DELETE response. A screen announces a `lastEnded` only if it read this Heads down as `current` while open, or `endedAt` is under 15 minutes old; a screen first opened later shows the bar as it is, with no announcement and no arrival pulse.
+- The host keeps only the latest `lastEnded`; the next start replaces it.
 
 ## 10. Seams, so the bar could ship as an extension
 
@@ -390,7 +408,7 @@ Design only: no app code changed here. Build in this order. Each slice ships on 
 | 2 | **Status segment** from `weather()` and the loop switch, with reasons sheet and unknown/stale; remove the desk `Weather` from `ChromeTools` | **S** | Health is drawn once on a desk; the line passes `zenWords`; the reasons open by tap and key |
 | 3 | **Notifications segment:** the `needsYouNow` count, first sentence, Show me, quiet merged count from the digest | **S** | The bar and the Focus badge show the same number in every fixture; no amber at zero (the literals test extended) |
 | 4 | **Mood segment and sheet,** on this device only, operator-presence.md's shape and fade | **M** | Never sent to the host (a network test); no status colour used (lint); sheet keyboard and Escape |
-| 5 | **Heads down:** the host endpoints and `notify.ts` hold (§9); the held reading on the badge, the bar, the weather glyph and Zen; the announcer and earcon hold; one batch at the end | **L** | During Heads down, a new card makes no ping, no earcon, no announcement and no amber on any surface; at the end, exactly one announcement and one ping |
+| 5 | **Heads down:** the host endpoints and `notify.ts` hold (§9); the held reading on the badge, the bar and Zen; the announcer and earcon hold; the single end transition and frozen `lastEnded` batch (§9.1) | **L** | During Heads down, a new card makes no ping, no earcon, no announcement and no amber on any surface. Tests end it by the timer, by I'm back, and by both racing: each gives exactly one `lastEnded`, one ping (none when `needYou` is 0) and one announcement per screen, with `needYou` and `merged` from the frozen batch; extending keeps the `id` and releases nothing |
 | 6 | **Voice and VoiceOver:** the grammar lines in §8.4, custom actions | **S** | `voice.test.ts` covers each phrase; read-backs match §8.4 |
 | 7 | **Segment seams** (§10) kept as plain modules, `design/bar/*.ts` pure summaries with tests | **S** | Each summary is pure and tested without React |
 

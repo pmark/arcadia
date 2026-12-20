@@ -190,7 +190,7 @@ h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: v
           </div>
           <div class="zone">
             <button class="part" aria-label="Your mood, only on this screen: focused. Change."><span class="mood-emoji" aria-hidden="true">🎯</span>Focused</button>
-            <span class="part" style="cursor:default"><span class="moon" aria-hidden="true">☾</span><b>Heads down until 11:30 AM</b></span>
+            <button class="part" aria-label="Heads down until 11:30 AM. Change or extend."><span class="moon" aria-hidden="true">☾</span><b>Heads down until 11:30 AM</b></button>
             <button class="btn" aria-label="Heads down until 11:30 AM. I'm back.">I'm back</button>
           </div>
           <div class="zone" style="flex:1.6; justify-content:flex-end">
@@ -284,7 +284,7 @@ h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: v
       <div class="body">
         <section class="bar undocked" role="region" aria-label="Status bar">
           <button class="part" aria-label="Arcadia: 3 working on 2 projects. Show reasons."><svg class="g" aria-hidden="true"><use href="#work"/></svg>3</button>
-          <span class="part" style="cursor:default"><span class="moon" aria-hidden="true">☾</span><b>11:30</b></span>
+          <button class="part" aria-label="Heads down until 11:30 AM. Change or extend."><span class="moon" aria-hidden="true">☾</span><b>11:30</b></button>
           <button class="btn" style="padding:0 var(--space-gap-related)" aria-label="Heads down until 11:30 AM. I'm back.">I'm back</button>
           <span class="grow"></span>
           <button class="part" aria-label="2 held until 11:30 AM. Show anyway."><svg class="g" aria-hidden="true"><use href="#held"/></svg><span class="held-word">2</span></button>
@@ -313,7 +313,7 @@ h1.sheet-title { text-align: center; margin: var(--space-gap-group) 0 0; font: v
         <section class="bar undocked"><span class="part"><svg class="g" aria-hidden="true"><use href="#work"/></svg>3 working</span><span class="part"><span class="mood-emoji" aria-hidden="true">🙂</span></span></section>
         <div class="panel stub"></div>
       </div>
-      <section class="sheet" role="dialog" aria-label="How are you?">
+      <section class="sheet" role="dialog" aria-modal="true" aria-label="How are you?">
         <div class="row"><p class="title grow" style="font-size:var(--type-heading-size, 18px)">How are you?</p><button class="btn btn-quiet btn-icon" aria-label="Close">✕</button></div>
         <div class="box">
           <p class="label" style="margin:0"><span aria-hidden="true">☾ </span>Heads down</p>
