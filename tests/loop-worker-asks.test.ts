@@ -214,6 +214,10 @@ class AskingLauncher implements WorkerLauncher {
   shellStartsInWorktree(): boolean {
     return this.worktree !== null;
   }
+  private = false;
+  isolatedBrowser(): boolean {
+    return this.private;
+  }
 }
 
 function ask(dir: string, id: string, command: string, workdir?: string) {
@@ -434,6 +438,43 @@ describe("the loop and a worker's questions", () => {
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "later")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
     expect(readAsks(asks).find((item) => item.id === "outside")?.answer).toBeNull();
+  });
+
+  it("opens the builder's own page with no card, and lets the operator always allow looking at the test browser", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const worktree = tempDir();
+    mkdirSync(path.join(worktree, "experiments/portlandtherapydirectory"), { recursive: true });
+    const page = path.join(worktree, "experiments/portlandtherapydirectory/index.html");
+    writeFileSync(page, "<h1>x</h1>");
+    const api = new LoopApi(state, {}, () => new Date("2026-12-20T08:00:00Z"));
+    api.registerProject({ slug: "lab", title: "Lab", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("lab", "Build the PortlandTherapyDirectory experiment -- It opens");
+    const launcher = new AskingLauncher(asks, worktree);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("lab", task.id, deps);
+    const toolAsk = (id: string, tool: string, input: Record<string, unknown>) => writeFileSync(path.join(asks, `${id}.json`), JSON.stringify({ id, tool, input, at: new Date().toISOString() }));
+    toolAsk("open", "mcp__chrome_devtools__new_page", { url: `file://${page}`, background: true, isolatedContext: "Lab Portland directory", timeout: 8000 });
+    toolAsk("shot", "mcp__chrome_devtools__take_screenshot", { fullPage: true });
+    toolAsk("click", "mcp__chrome_devtools__click", { uid: "1_2" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "open")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
+    const card = api.listCards({ project: "lab" }).find((item) => item.questionKey === "permit:w1:shot");
+    expect(card?.options.map((option) => option.id)).toEqual(["allow", "standing", "deny"]);
+    expect(card?.options[1].consequence).toContain("Browser: take screenshot in its test browser");
+    api.answerCard(card!.id, { optionId: "standing" });
+    await api.pollWorkers(deps);
+    toolAsk("shot2", "mcp__chrome_devtools__take_screenshot", { format: "png" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "shot2")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
+    // Clicking is never looking: it is turned down once with another way, and never offered a standing rule.
+    expect(readAsks(asks).find((item) => item.id === "click")?.answer).toMatchObject({ behavior: "deny", by: "auto" });
+    // A worker with its own private browser looks with no card at all.
+    launcher.private = true;
+    toolAsk("snap", "mcp__chrome_devtools__take_snapshot", {});
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "snap")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
   });
 
   it("auto mode is on unless the project or the host turns it off", () => {

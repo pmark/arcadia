@@ -299,7 +299,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           slug,
           workspace: worktreeFor(deps, workerId),
           shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
-          repo: projectRepo(deps, slug)
+          repo: projectRepo(deps, slug),
+          isolatedBrowser: isolatedBrowserFor(deps, workerId)
         }, options));
         // A rule the operator saved with "Always allow requests like this" answers it, in any Project, auto mode or not,
         // unless the request now reads as always-ask or its card would offer no allow.
@@ -426,6 +427,14 @@ function projectRepo(deps: TickDeps, slug: string): string | null {
 }
 
 /** The worker's own copy, when its launcher knows it. */
+function isolatedBrowserFor(deps: TickDeps, workerId: string): boolean {
+  try {
+    return deps.launcher.isolatedBrowser?.(workerId) === true;
+  } catch {
+    return false;
+  }
+}
+
 function worktreeFor(deps: TickDeps, workerId: string): string | null {
   try {
     return deps.launcher.worktreeOf?.(workerId) ?? null;
