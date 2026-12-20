@@ -14,6 +14,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
 
 /**
@@ -53,6 +54,72 @@ export const LOOK_SENTENCE = "The builder wants to look through its files";
 export const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
 /** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
 export const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
+export const BROWSER_LOOK_SENTENCE = "The builder wants to look at a page open in its test browser";
+export const LOOPBACK_PAGE_SENTENCE = "The builder wants to open a page served on this computer.";
+const BROWSER = "mcp__chrome_devtools__";
+/**
+ * Chrome DevTools tools that only look at what the test browser has open (or pick which tab to look at, or its size). They
+ * change nothing, but Arcadia can't tell which page is open, so each asks once and offers "Always allow requests like this".
+ */
+const BROWSER_LOOK_TOOLS = new Set([
+  "list_pages", "select_page", "take_screenshot", "take_snapshot", "list_console_messages", "get_console_message",
+  "list_network_requests", "get_network_request", "wait_for", "resize_page"
+]);
+/** The inputs a page-opening tool may carry and still be read: nothing that runs a script or reaches past the page. */
+const OPEN_PAGE_KEYS: Record<string, Set<string>> = {
+  [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"]),
+  [`${BROWSER}navigate_page`]: new Set(["url", "type", "ignoreCache", "timeout", "handleBeforeUnload"])
+};
+
+/** Whether a page-opening request (new_page, navigate_page) has only inputs Arcadia can read; null when it isn't one. */
+function openPageUrl(tool: string, input: Record<string, unknown>): string | null {
+  const keys = OPEN_PAGE_KEYS[tool];
+  if (!keys || typeof input.url !== "string") return null;
+  for (const [key, value] of Object.entries(input)) {
+    if (!keys.has(key)) return null;
+    if (value !== null && typeof value === "object") return null;
+    if (typeof value === "string" && value.length > 2000) return null;
+  }
+  if (input.type !== undefined && input.type !== "url") return null;
+  return input.url;
+}
+
+/** A file:// address of a page in the worker's own copy, or null. */
+function ownPageFile(raw: string, workspace: string | null | undefined): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
+    const file = fileURLToPath(url);
+    return inside(file, workspace) && !secretFile(file) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A browser tool that only looks, with inputs that only name a tab, a filter, or a file in its own copy to save to. */
+export function browserLook(tool: string, input: Record<string, unknown>, workspace: string | null | undefined): boolean {
+  if (!tool.startsWith(BROWSER) || !BROWSER_LOOK_TOOLS.has(tool.slice(BROWSER.length))) return false;
+  for (const [key, value] of Object.entries(input)) {
+    if (/url|script|function|code|eval|init/i.test(key)) return false;
+    if (key === "filePath") {
+      if (typeof value !== "string" || !inside(value, workspace) || secretFile(value)) return false;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      if (value.length > 50 || !value.every((item) => typeof item === "string" && item.length <= 100)) return false;
+      continue;
+    }
+    if (value !== null && typeof value === "object") return false;
+    if (typeof value === "string" && value.length > 500) return false;
+  }
+  return true;
+}
+
+/** The loopback port a page-opening request asks for, when its inputs are readable; else null. */
+export function browserLoopbackPort(tool: string, input: Record<string, unknown>): string | null {
+  const url = openPageUrl(tool, input);
+  return url === null ? null : loopbackPort(url);
+}
 /**
  * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
  * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
@@ -205,9 +272,35 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
   }
-  if (tool === "mcp__chrome_devtools__new_page") {
-    const port = loopbackPort(text("url"));
+  if (Object.hasOwn(OPEN_PAGE_KEYS, tool)) {
+    const url = openPageUrl(tool, input);
+    if (url === null) return unknown();
+    // A page from its own copy (the Lab's index.html): it only shows the builder's own work.
+    if (ownPageFile(url, context.workspace)) {
+      return {
+        sentence: `The builder wants to open a page from its own copy in its test browser${on(context)}.`,
+        happens: "It opens a browser tab showing its own work",
+        undo: "The tab can be closed",
+        cost: "Free",
+        seenBy: "Nobody",
+        tier: "routine",
+        safe: ALLOW_ONCE
+      };
+    }
+    const port = loopbackPort(url);
     return port === null ? unknown() : loopbackRow(port, true);
+  }
+  if (browserLook(tool, input, context.workspace)) {
+    return {
+      sentence: `${BROWSER_LOOK_SENTENCE}${on(context)}.`,
+      happens: "It looks at a tab and changes nothing",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "Nobody",
+      tier: "check",
+      safe: ALLOW_ONCE,
+      why: "Arcadia can't tell which page the test browser has open, so it asks once. \"Always allow requests like this\" stops it asking again."
+    };
   }
   if (tool === "WebSearch") {
     return {
@@ -374,7 +467,7 @@ function loopbackPort(raw: string): string | null {
 
 function loopbackRow(port: string, browser: boolean): PlainAsk {
   return {
-    sentence: browser ? "The builder wants to open a page served on this computer." : "The builder wants to read a web address served on this computer.",
+    sentence: browser ? LOOPBACK_PAGE_SENTENCE : "The builder wants to read a web address served on this computer.",
     happens: browser ? "It opens a browser tab and loads the requested page" : "It asks the local service for a response",
     undo: browser ? "The tab can be closed" : "The request has already been sent once it runs",
     cost: "Unknown until the service is identified",

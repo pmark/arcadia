@@ -70,7 +70,9 @@ describe("plain-language asks", () => {
       "pytest", "cargo test"
     ]) expect(other(command), command).toBe(false);
     const tool = (name: string, input: Record<string, unknown>) => worthAnotherWay(name, input, plainForPermit(name, input, ppn));
-    expect(tool("mcp__chrome_devtools__list_pages", {})).toBe(true);
+    expect(tool("mcp__chrome_devtools__click", { uid: "1_2" })).toBe(true);
+    // Looking at the test browser goes straight to a card that offers "Always allow requests like this".
+    expect(tool("mcp__chrome_devtools__list_pages", {})).toBe(false);
     for (const name of ["mcp__gmail__send_email", "WebSearch", "WebFetch", "Read", "AskUserQuestion"]) expect(tool(name, { query: "x", url: "https://example.com", file_path: "/x" }), name).toBe(false);
   });
 
@@ -664,6 +666,39 @@ describe("plain-language asks", () => {
       sentence: "The builder wants to read a web address served on this computer.",
       tier: "never-routine"
     });
+  });
+
+  it("opens a page from the builder's own copy with no card, and asks for anything else in the browser", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "plain-page-"));
+    try {
+      const tree = path.join(base, "worktree");
+      fs.mkdirSync(path.join(tree, "experiments/portlandtherapydirectory"), { recursive: true });
+      const page = path.join(tree, "experiments/portlandtherapydirectory/index.html");
+      fs.writeFileSync(page, "<h1>x</h1>");
+      const wt = { project: "Lab", workspace: tree };
+      // The card from 2026-12-20: Ellis opening the Lab experiment it was building.
+      const open = { url: `file://${page}`, background: true, isolatedContext: "Lab Portland directory", timeout: 8000 };
+      expect(plainForPermit("mcp__chrome_devtools__new_page", open, wt)).toMatchObject({ tier: "routine", seenBy: "Nobody" });
+      expect(plainForPermit("mcp__chrome_devtools__navigate_page", { type: "url", url: `file://${page}#top` }, wt).tier).toBe("routine");
+      for (const [tool, input] of [
+        ["mcp__chrome_devtools__new_page", { url: "file:///etc/passwd" }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/../secret.html` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/.env` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://evil.example${page}` }],
+        ["mcp__chrome_devtools__new_page", { url: "https://example.com" }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${page}`, initScript: "fetch('https://x')" }],
+        ["mcp__chrome_devtools__navigate_page", { type: "reload" }],
+        ["mcp__chrome_devtools__navigate_page", { url: `file://${page}`, initScript: "1" }]
+      ] as [string, Record<string, unknown>][]) expect(plainForPermit(tool, input, wt).tier, JSON.stringify(input)).not.toBe("routine");
+      expect(plainForPermit("mcp__chrome_devtools__new_page", { url: `file://${page}` }, { project: "Lab" }).tier).not.toBe("routine");
+      // Looking at an open tab asks once; clicking, typing and scripts are never explained as looking.
+      expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { fullPage: true }, wt)).toMatchObject({ tier: "check", safe: { optionId: "allow" } });
+      expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath: path.join(tree, "shot.png") }, wt).tier).toBe("check");
+      expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath: "/tmp/elsewhere.png" }, wt).tier).toBe("never-routine");
+      for (const tool of ["click", "fill", "evaluate_script", "press_key", "upload_file", "close_page"]) expect(plainForPermit(`mcp__chrome_devtools__${tool}`, { uid: "1" }, wt).tier, tool).toBe("never-routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it("explains a short script and a removed link, with a risk and a reason (the Number Trek card)", () => {

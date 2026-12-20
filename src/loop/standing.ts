@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { GITHUB_READ_SENTENCE, LOCAL_TOOLS, LOOK_SENTENCE, UNKNOWN_SENTENCE, insideWord, soundsDangerous, splitCommand, type PlainAsk } from "./plain.js";
+import { BROWSER_LOOK_SENTENCE, GITHUB_READ_SENTENCE, LOCAL_TOOLS, LOOK_SENTENCE, LOOPBACK_PAGE_SENTENCE, UNKNOWN_SENTENCE, browserLook, browserLoopbackPort, insideWord, soundsDangerous, splitCommand, type PlainAsk } from "./plain.js";
 import { writeJsonAtomic } from "./store.js";
 
 export const STANDING_FILE = "standing-allows.json";
@@ -70,6 +70,8 @@ const ELSEWHERE = /\b(repo|org|user|owner):/i;
 /** The rule a card would save for this request, or null when it can't be offered one. */
 export function standingShape(tool: string, input: Record<string, unknown>, plain: Pick<PlainAsk, "sentence" | "tier"> | undefined, context: StandingContext = {}): Omit<StandingRule, "id" | "createdAt" | "from"> | null {
   if (!plain || plain.tier === "always-ask") return null;
+  const browser = browserShape(tool, input, context);
+  if (browser && (plain.sentence.startsWith(BROWSER_LOOK_SENTENCE) || plain.sentence === LOOPBACK_PAGE_SENTENCE)) return browser;
   if (!(plain.sentence === UNKNOWN_SENTENCE || plain.sentence.startsWith(LOOK_SENTENCE) || plain.sentence.startsWith(GITHUB_READ_SENTENCE))) return null;
   if (tool === "Bash") {
     const command = typeof input.command === "string" ? input.command : "";
@@ -90,9 +92,24 @@ export function standingMatch(rules: readonly StandingRule[], tool: string, inpu
     if (!shape || !inOwnCopy(input, context)) return null;
     return rules.find((rule) => rule.tool === "Bash" && fits(rule.shape, shape)) ?? null;
   }
+  const browser = browserShape(tool, input, context);
+  if (browser) return rules.find((item) => item.tool === tool && JSON.stringify(item.shape) === JSON.stringify(browser.shape)) ?? null;
   const rule = rules.find((item) => item.tool === tool);
   if (!rule || !READ_TOOL.test(tool) || !ownRepository(input, context)) return null;
   return rule;
+}
+
+/**
+ * The test browser (Chrome DevTools): a tool that only looks at its open tabs, by tool name; or opening pages served on this
+ * computer, by tool and port. A port's rule covers whatever answers there, which the card says. Nothing that clicks, types,
+ * runs a script or opens a page elsewhere ever gets one; the operator's own Chrome (claude-in-chrome) never does.
+ */
+function browserShape(tool: string, input: Record<string, unknown>, context: StandingContext): Omit<StandingRule, "id" | "createdAt" | "from"> | null {
+  const name = tool.slice(tool.lastIndexOf("__") + 2).replace(/_/g, " ");
+  if (browserLook(tool, input, context.workspace)) return { tool, shape: [], ownRepo: false, label: `Browser: ${name} in its test browser` };
+  const port = browserLoopbackPort(tool, input);
+  if (port !== null) return { tool, shape: [["port", port]], ownRepo: false, label: `Browser: ${name === "new page" ? "open" : "load"} pages served on this computer at port ${port}` };
+  return null;
 }
 
 /** A command's shape: per piece, the program, up to two subcommand words and every flag exactly; "*" for the rest. Null when unsafe. */

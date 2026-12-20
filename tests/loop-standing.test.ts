@@ -67,6 +67,25 @@ describe("Always allow requests like this", () => {
     expect(standingMatch([github], "mcp__codex_apps__github__fetch_file", { owner: "victim", path: ".env" }, context)).toBeNull();
   });
 
+  it("offers the test browser's looks by tool, and pages on this computer by port", () => {
+    const shot = rule("mcp__chrome_devtools__take_screenshot", { fullPage: true });
+    expect(shot.label).toBe("Browser: take screenshot in its test browser");
+    expect(standingMatch([shot], "mcp__chrome_devtools__take_screenshot", { format: "png" }, context)).toBe(shot);
+    expect(standingMatch([shot], "mcp__chrome_devtools__take_screenshot", { filePath: "/elsewhere/x.png" }, context)).toBeNull();
+    expect(standingMatch([shot], "mcp__chrome_devtools__list_pages", {}, context)).toBeNull();
+    const port = rule("mcp__chrome_devtools__new_page", { url: "http://127.0.0.1:5173/" });
+    expect(port.label).toBe("Browser: open pages served on this computer at port 5173");
+    expect(standingMatch([port], "mcp__chrome_devtools__new_page", { url: "http://127.0.0.1:5173/lab/x?y=1", background: true }, context)).toBe(port);
+    for (const input of [{ url: "http://127.0.0.1:8787/" }, { url: "https://example.com/" }, { url: "http://127.0.0.1:5173/", initScript: "1" }]) {
+      expect(standingMatch([port], "mcp__chrome_devtools__new_page", input, context), JSON.stringify(input)).toBeNull();
+    }
+    for (const tool of ["mcp__chrome_devtools__click", "mcp__chrome_devtools__evaluate_script", "mcp__chrome_devtools__fill", "mcp__chrome_devtools__close_page"]) {
+      expect(offer(tool, { uid: "1", function: "() => 1" }), tool).toBeNull();
+      expect(standingMatch([{ ...shot, tool }], tool, { uid: "1" }, context), tool).toBeNull();
+    }
+    expect(offer("mcp__chrome_devtools__new_page", { url: "https://example.com" })).toBeNull();
+  });
+
   it("saves each shape once, and can be removed", () => {
     const state = mkdtempSync(path.join(tmpdir(), "arcadia-standing-"));
     temporary.push(state);
