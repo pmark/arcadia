@@ -33,7 +33,18 @@ export interface Inventory {
   expanded: string[];
 }
 export function parseCss(text: string, file: string): ParsedSheet;
-export function loadCascade(): { entry: string[]; sheets: ParsedSheet[] };
+export type Reader = (relativeToWeb: string) => string | null;
+export interface Cascade {
+  entry: string[];
+  sheets: ParsedSheet[];
+}
+export function loadCascade(read?: Reader): Cascade;
+export function atRevision(rev: string): Reader;
+export function compareCascades(
+  before: Cascade,
+  after: Cascade,
+  limit?: number,
+): { equal: boolean; rules: { before: number; after: number }; diffs: { index: number; before: string | null; after: string | null }[] };
 export function expandRule(r: CssRule, options?: { withSource?: boolean }): string;
 export function inventory(): Inventory;
 export function summary(inv: Inventory): string;

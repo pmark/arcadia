@@ -47,6 +47,15 @@ describe("preservation self-check", () => {
     expect(run(root).status).toBe(0);
   });
 
+  it("does not read a CSS @import inside a source string as a module import", () => {
+    const root = fixture();
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src/sheet.test.ts"), 'const css = \'@import "./absent.css";\';\n');
+    const result = run(root);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   it("fails on invalid JSON, conflict markers, a missing required file, and an unresolved import", () => {
     const invalidJson = fixture();
     writeFileSync(path.join(invalidJson, "broken.json"), "{ not json");

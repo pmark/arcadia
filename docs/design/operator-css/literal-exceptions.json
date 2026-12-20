@@ -1,0 +1,829 @@
+{
+  "$comment": "Raw values already in the operator stylesheets at the extraction (baseline bbb00ea6). Each is scoped to its file, conditions, selector list and property. Remove an entry when its rule moves to a token (node apps/web/scripts/css-literals.mjs --prune). Adding one needs a reason in the PR; see docs/design/operator-css/README.md.",
+  "src/styles/app/020-base.css": {
+    "- › :focus-visible › outline": [
+      "2px"
+    ],
+    "- › :focus-visible › outline-offset": [
+      "2px"
+    ]
+  },
+  "src/styles/app/030-type-roles.css": {
+    "- › .t-display, .t-title, .t-heading › letter-spacing": [
+      "-0.01em"
+    ]
+  },
+  "src/styles/app/040-shell.css": {
+    "- › .chrome[data-branded] › box-shadow": [
+      "-2px"
+    ],
+    "- › .wordmark › letter-spacing": [
+      "-0.02em"
+    ],
+    "- › .main › max-width": [
+      "1440px"
+    ]
+  },
+  "src/styles/app/060-controls.css": {
+    "- › .switch .switch-track › inline-size": [
+      "3.5rem"
+    ],
+    "- › .switch .switch-track › block-size": [
+      "1.75rem"
+    ],
+    "- › .switch .switch-track › padding": [
+      "2px"
+    ],
+    "- › .switch .switch-word › inline-size": [
+      "1.9rem"
+    ],
+    "- › .switch .switch-word › font-size": [
+      "0.75rem"
+    ],
+    "- › .select › padding-inline": [
+      "0.5em"
+    ],
+    "- › .select › background-position": [
+      "0.3em"
+    ],
+    "- › .select › background-size": [
+      "0.3em",
+      "0.3em"
+    ],
+    "- › .select:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .select:focus-visible › outline-offset": [
+      "2px"
+    ],
+    "- › .seg › padding": [
+      "2px"
+    ],
+    "- › .seg button, .seg .seg-item › min-height": [
+      "6px"
+    ]
+  },
+  "src/styles/app/070-status-glyph.css": {
+    "@keyframes glyph-arrive › 0% › filter": [
+      "6px"
+    ]
+  },
+  "src/styles/app/080-brand-mark.css": {
+    "- › .arcadia-mark-ping path › transform-origin": [
+      "152px",
+      "256px"
+    ],
+    "- › .net-ping › inset-block-start": [
+      "-0.2rem"
+    ],
+    "- › .net-ping › inset-inline-start": [
+      "0.35rem"
+    ],
+    "- › .net-ping › inline-size": [
+      "0.9rem"
+    ],
+    "- › .net-ping › block-size": [
+      "0.9rem"
+    ]
+  },
+  "src/styles/app/090-route.css": {
+    "- › .route-leg › height": [
+      "2px"
+    ]
+  },
+  "src/styles/app/100-badges.css": {
+    "- › .count › min-width": [
+      "2px"
+    ],
+    "- › .count › height": [
+      "2px"
+    ]
+  },
+  "src/styles/app/110-portfolio.css": {
+    "- › .portfolio-grid › grid-template-columns": [
+      "320px"
+    ],
+    "- › .tile › border-top": [
+      "3px"
+    ],
+    "- › .tile:hover › transform": [
+      "-2px"
+    ]
+  },
+  "src/styles/app/120-decision-card.css": {
+    "- › .card › border-left": [
+      "4px"
+    ],
+    "- › .option-dot › margin-top": [
+      "2px"
+    ],
+    "- › .option-dot › border": [
+      "2px"
+    ],
+    "- › .plain-facts › grid-template-columns": [
+      "8.5rem"
+    ]
+  },
+  "src/styles/app/140-project.css": {
+    "- › .project › grid-template-columns": [
+      "320px",
+      "440px"
+    ]
+  },
+  "src/styles/app/150-conversation.css": {
+    "- › .composer:focus-within › outline": [
+      "2px"
+    ],
+    "- › .composer:focus-within › outline-offset": [
+      "2px"
+    ]
+  },
+  "src/styles/app/170-sheet.css": {
+    "- › .sheet › width": [
+      "560px"
+    ]
+  },
+  "src/styles/app/180-crew.css": {
+    "- › .crew › grid-template-columns": [
+      "180px"
+    ]
+  },
+  "src/styles/app/190-loading-empty-error.css": {
+    "- › .error › border-left": [
+      "4px"
+    ],
+    "@media (prefers-reduced-motion: reduce) › *, *::before, *::after › animation-duration": [
+      "1ms"
+    ],
+    "@media (prefers-reduced-motion: reduce) › *, *::before, *::after › transition-duration": [
+      "1ms"
+    ]
+  },
+  "src/styles/app/200-sizes.css": {
+    "- › .taskbar › gap": [
+      "2px"
+    ],
+    "- › .taskbar-seg[data-status=\"waiting\"] › background": [
+      "4px",
+      "4px",
+      "6px"
+    ],
+    "- › .pane-map-head .tabs[data-more=\"end\"] › mask-image": [
+      "#000",
+      "2.5rem"
+    ],
+    "- › .pane-map-head .tabs[data-more=\"start\"] › mask-image": [
+      "#000",
+      "2.5rem"
+    ],
+    "- › .pane-map-head .tabs[data-more=\"both\"] › mask-image": [
+      "#000",
+      "#000",
+      "2.5rem",
+      "2.5rem"
+    ],
+    "- › .md-quote › border-left": [
+      "3px"
+    ],
+    "- › .md-table-wrap:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .md-table-wrap:focus-visible › outline-offset": [
+      "2px"
+    ]
+  },
+  "src/styles/app/210-focus-board.css": {
+    "- › .next-up › border-width": [
+      "2px"
+    ],
+    "- › .sheet-wide › width": [
+      "720px"
+    ],
+    "- › .instruction[data-state=\"current\"] › border": [
+      "2px"
+    ],
+    "- › .tick › border": [
+      "2px"
+    ]
+  },
+  "src/styles/app/220-voice-preview.css": {
+    "- › .mic[data-state=\"listening\"] › box-shadow": [
+      "2px"
+    ],
+    "- › .switch-item[aria-selected=\"true\"] › box-shadow": [
+      "3px"
+    ],
+    "- › .talk-big[data-state=\"listening\"] › box-shadow": [
+      "3px"
+    ],
+    "- › .pair-code › letter-spacing": [
+      "0.3em"
+    ],
+    "- › .pair-input › letter-spacing": [
+      "0.4em"
+    ]
+  },
+  "src/styles/app/230-pr-flow.css": {
+    "- › .merge-fab › max-width": [
+      "22rem"
+    ],
+    "- › .merge-fab › transform": [
+      "1rem"
+    ],
+    "- › .merge-fab:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .merge-fab:focus-visible › outline-offset": [
+      "3px"
+    ],
+    "- › .merge-fab[data-loud] › border": [
+      "3px"
+    ],
+    "- › .merge-row[data-stage=\"ready\"]:not([data-owner=\"arcadia\"]), .merge-row[data-stage=\"stale\"] › border-left": [
+      "4px"
+    ],
+    "- › .merge-said › border-left": [
+      "4px"
+    ]
+  },
+  "src/styles/app/240-focus-compact-index.css": {
+    "- › .project-toggle › grid-template-columns": [
+      "4rem"
+    ],
+    "- › .chevron › width": [
+      "0.6em"
+    ],
+    "- › .chevron › height": [
+      "0.6em"
+    ],
+    "- › .chevron › border-right": [
+      "2px"
+    ],
+    "- › .chevron › border-bottom": [
+      "2px"
+    ],
+    "- › .step-row[aria-current=\"true\"] › box-shadow": [
+      "3px"
+    ],
+    "- › .task-row-text › flex": [
+      "14rem"
+    ]
+  },
+  "src/styles/app/250-companion.css": {
+    "- › .companion-fab:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .companion-fab:focus-visible › outline-offset": [
+      "3px"
+    ],
+    "- › .companion-fab[data-urgent]:not([data-open]) › border": [
+      "3px"
+    ],
+    "- › .companion-badge › border": [
+      "2px"
+    ],
+    "- › .companion-peek › max-width": [
+      "20rem"
+    ],
+    "@keyframes companion-peek › 0% › transform": [
+      "0.5rem"
+    ],
+    "- › .companion-panel › width": [
+      "26rem"
+    ],
+    "@keyframes companion-open › from › transform": [
+      "0.5rem"
+    ],
+    "- › .companion-to select › max-width": [
+      "14rem"
+    ],
+    "- › .companion-to select:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .companion-to select:focus-visible › outline-offset": [
+      "2px"
+    ],
+    "- › .companion-composer:focus-within › outline": [
+      "2px"
+    ],
+    "- › .companion-composer:focus-within › outline-offset": [
+      "2px"
+    ]
+  },
+  "src/styles/app/260-ask-box.css": {
+    "- › .ask-pic › width": [
+      "4.5rem"
+    ],
+    "- › .ask-pic › height": [
+      "4.5rem"
+    ],
+    "- › .ask-strip li › width": [
+      "7rem"
+    ],
+    "- › .ask-strip li › height": [
+      "5rem"
+    ],
+    "- › .ask-strip[data-size=\"sm\"] li › width": [
+      "4.5rem"
+    ],
+    "- › .ask-strip[data-size=\"sm\"] li › height": [
+      "3.25rem"
+    ]
+  },
+  "src/styles/app/270-pass-polish-every-width.css": {
+    "@media (max-width: 700px) › .focus-header > .grow › flex": [
+      "8rem"
+    ]
+  },
+  "src/styles/app/280-new-project.css": {
+    "- › .new-project › max-width": [
+      "760px"
+    ],
+    "- › .new-project-discard › max-width": [
+      "28rem"
+    ],
+    "- › .folder-head > .glyph › margin-top": [
+      "1em",
+      "2px"
+    ],
+    "- › .check-row > input › margin-top": [
+      "1em"
+    ],
+    "- › .folder-list › max-height": [
+      "520px"
+    ],
+    "- › .swatch › min-width": [
+      "12px"
+    ],
+    "- › .swatch-dot › box-shadow": [
+      "rgb(0 0 0 / 0.15)"
+    ],
+    "- › .swatch input:checked + .swatch-dot › box-shadow": [
+      "3px",
+      "5px"
+    ],
+    "- › .swatch input:focus-visible + .swatch-dot, .mark-choice:has(input:focus-visible) › outline": [
+      "2px"
+    ],
+    "- › .swatch input:focus-visible + .swatch-dot, .mark-choice:has(input:focus-visible) › outline-offset": [
+      "4px"
+    ],
+    "- › .mark-choice › width": [
+      "4px"
+    ],
+    "- › .mark-choice › height": [
+      "4px"
+    ],
+    "- › .mark-choice › font-size": [
+      "1.4rem"
+    ],
+    "- › .mark-choice:has(input:checked) › border": [
+      "2px"
+    ],
+    "- › .mark-own › width": [
+      "5em"
+    ],
+    "- › .mark-own › height": [
+      "4px"
+    ],
+    "- › .mark-own › font-size": [
+      "1.2rem"
+    ],
+    "- › .summary-row dt › min-width": [
+      "4.5em"
+    ],
+    "- › .will-do › padding-left": [
+      "1.4em"
+    ],
+    "- › .did-list .row-tight > :first-child › margin-top": [
+      "10px"
+    ]
+  },
+  "src/styles/app/290-pass-minimal.css": {
+    "- › .nav-badge › min-inline-size": [
+      "1.25rem"
+    ],
+    "- › .nav-badge › block-size": [
+      "1.25rem"
+    ],
+    "- › .update-dot › inline-size": [
+      "0.5rem"
+    ],
+    "- › .update-dot › block-size": [
+      "0.5rem"
+    ]
+  },
+  "src/styles/app/300-pass-minimal-2.css": {
+    "- › .project-toggle .project-route › flex": [
+      "4rem"
+    ],
+    "@media (max-width: 700px) › .tile › border-left": [
+      "3px"
+    ]
+  },
+  "src/styles/app/330-learned.css": {
+    "- › .learned-ask .glyph › vertical-align": [
+      "-2px"
+    ],
+    "- › .learned-count › gap": [
+      "2px"
+    ],
+    "- › .learned-kindline .glyph, .learned-use .glyph › vertical-align": [
+      "-2px"
+    ],
+    "- › .learned-week > span › gap": [
+      "2px"
+    ],
+    "- › .plan-row[data-need] › box-shadow": [
+      "3px"
+    ],
+    "- › .closeout-checks .glyph › margin-top": [
+      "0.2em"
+    ]
+  },
+  "src/styles/app/340-crew-busy-rows.css": {
+    "- › .crew-graph › max-inline-size": [
+      "28rem"
+    ],
+    "- › .crew-persona › gap": [
+      "2px"
+    ],
+    "- › .crew-persona[aria-expanded=\"true\"] .insignia-plate › box-shadow": [
+      "2px"
+    ],
+    "- › .crew-count › inset-block-start": [
+      "-4px"
+    ],
+    "- › .crew-count › inset-inline-end": [
+      "-8px"
+    ],
+    "- › .crew-count › min-inline-size": [
+      "1.25rem"
+    ],
+    "- › .crew-count › block-size": [
+      "1.25rem"
+    ],
+    "- › .crew-count › padding-inline": [
+      "4px"
+    ]
+  },
+  "src/styles/app/360-zen.css": {
+    "- › .zen › max-width": [
+      "36rem"
+    ],
+    "- › .zen-mark › min-width": [
+      "44px"
+    ],
+    "- › .zen-mark › min-height": [
+      "44px"
+    ],
+    "- › .zen-mark › padding": [
+      "6px"
+    ],
+    "- › .zen-mark-glyph › right": [
+      "-2px"
+    ],
+    "- › .zen-mark-glyph › bottom": [
+      "-2px"
+    ],
+    "- › .checklist-bar › max-width": [
+      "12rem"
+    ],
+    "- › .checklist-bar › height": [
+      "4px"
+    ],
+    "- › .checklist-mark › width": [
+      "1.25em"
+    ]
+  },
+  "src/styles/app/370-session-spring-in.css": {
+    "@keyframes msg-spring › from › transform": [
+      "1.5rem"
+    ],
+    "- › .answer-soon-bar › height": [
+      "3px"
+    ]
+  },
+  "src/styles/app/380-room.css": {
+    "- › .thread-open:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .thread-open:focus-visible › outline-offset": [
+      "-2px"
+    ]
+  },
+  "src/styles/app/390-thread.css": {
+    "- › .tmsg-forward-card › border": [
+      "1.5px"
+    ],
+    "- › .tmsg-forward-curve › width": [
+      "1rem"
+    ],
+    "- › .tmsg-forward-curve › height": [
+      "1rem"
+    ],
+    "- › .tmsg-forward-curve › transform": [
+      "-0.35rem"
+    ],
+    "@keyframes tmsg-rise › from › transform": [
+      "0.5rem"
+    ]
+  },
+  "src/styles/app/400-thread-mark.css": {
+    "- › .thread-mark › margin-bottom": [
+      "3px"
+    ],
+    "- › .thread-mark › font-size": [
+      "13px"
+    ],
+    "- › .thread-mark:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .thread-mark:focus-visible › outline-offset": [
+      "2px"
+    ],
+    "- › .thread-mark-arc › width": [
+      "32px"
+    ],
+    "- › .thread-mark-arc › height": [
+      "16px"
+    ],
+    "- › .thread-mark-name, .thread-mark-ask › margin-top": [
+      "-4px"
+    ]
+  },
+  "src/styles/app/410-back-lab-velocity.css": {
+    "- › .lab-did › padding-left": [
+      "1.25em"
+    ],
+    "- › .lab-replies › padding-left": [
+      "1.25em"
+    ],
+    "- › .velocity-swatch › width": [
+      "0.75em"
+    ],
+    "- › .velocity-swatch › height": [
+      "0.75em"
+    ],
+    "- › .velocity-swatch › border-radius": [
+      "2px"
+    ],
+    "- › .velocity-swatch[data-kind=\"planned\"] › border": [
+      "1.5px"
+    ],
+    "- › .velocity-axis › font-size": [
+      "10px"
+    ],
+    "- › .velocity-readout › min-height": [
+      "1.5em"
+    ],
+    "- › .velocity-facts dt › flex": [
+      "9.5em"
+    ]
+  },
+  "src/styles/app/450-arcadia-way.css": {
+    "- › .way-item > :first-child › margin-top": [
+      "3px"
+    ]
+  },
+  "src/styles/app/460-settings.css": {
+    "- › .settings-number .field › width": [
+      "7em"
+    ],
+    "- › .look-preview › border-inline-start": [
+      "4px"
+    ]
+  },
+  "src/styles/app/470-pass-phone-header-focus-line.css": {
+    "@media (max-width: 700px) › .places › padding": [
+      "4px"
+    ],
+    "@media (max-width: 700px) › .places › margin": [
+      "-4px"
+    ]
+  },
+  "src/styles/app/480-shared-draft.css": {
+    "- › .draft-item › border-inline-start": [
+      "2px"
+    ],
+    "- › .draft-add .field.grow, .draft-edit .field.grow › min-inline-size": [
+      "10rem"
+    ],
+    "- › .draft-quote › border-inline-start": [
+      "2px"
+    ]
+  },
+  "src/styles/app/490-back-burner.css": {
+    "- › .stir-chip › padding": [
+      "2px"
+    ],
+    "- › .back-mark › gap": [
+      "3px"
+    ],
+    "- › .back-mark › padding": [
+      "2px"
+    ],
+    "- › .park-chip[aria-checked=\"true\"], .park-chip[data-checked] › border": [
+      "2px"
+    ],
+    "- › .park-chip input, .park-chip select › min-height": [
+      "4px"
+    ],
+    "- › .park-whole input › width": [
+      "20px"
+    ],
+    "- › .park-whole input › height": [
+      "20px"
+    ]
+  },
+  "src/styles/app/520-activity.css": {
+    "- › .activity-filters › grid-template-columns": [
+      "7rem"
+    ],
+    "- › .activity-gaps › padding-inline-start": [
+      "1.1em"
+    ],
+    "- › .idea-setting › max-width": [
+      "22rem"
+    ],
+    "- › .idea-add[data-dragging] › outline": [
+      "2px"
+    ],
+    "- › .idea-add[data-dragging] › outline-offset": [
+      "4px"
+    ],
+    "- › .zen-composer-inner › max-width": [
+      "46rem"
+    ],
+    "- › .zen-composer-page:focus-visible › box-shadow": [
+      "-2px"
+    ],
+    "- › .zen-composer-heard › min-height": [
+      "1.5em"
+    ],
+    "- › .zen-composer-reply › border-left": [
+      "3px"
+    ]
+  },
+  "src/styles/app/530-catch-me-up.css": {
+    "- › .catchup › max-width": [
+      "20rem"
+    ],
+    "- › .catchup-fab:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .catchup-fab:focus-visible › outline-offset": [
+      "3px"
+    ],
+    "- › .catchup-fab[data-phase=\"playing\"] › border": [
+      "3px"
+    ],
+    "- › .catchup-mark › min-width": [
+      "1.5em"
+    ],
+    "- › .catchup-spin › width": [
+      "1em"
+    ],
+    "- › .catchup-spin › height": [
+      "1em"
+    ],
+    "- › .catchup-spin › border": [
+      "2px"
+    ],
+    "- › .catchup-spin › animation": [
+      "1s"
+    ]
+  },
+  "src/styles/app/540-voice-menu.css": {
+    "- › .voice-menu-listen › border": [
+      "2px"
+    ],
+    "- › .voice-menu-listen:focus-visible, .voice-menu-item:focus-visible, .voice-menu-more:focus-visible › outline": [
+      "2px"
+    ],
+    "- › .voice-menu-listen:focus-visible, .voice-menu-item:focus-visible, .voice-menu-more:focus-visible › outline-offset": [
+      "2px"
+    ]
+  },
+  "src/styles/app/550-pass-focus-board-phone.css": {
+    "- › .activation-done > .glyph › margin-top": [
+      "2px"
+    ],
+    "- › .active-work > summary::before › width": [
+      "0.45em"
+    ],
+    "- › .active-work > summary::before › height": [
+      "0.45em"
+    ],
+    "- › .active-work > summary::before › margin-inline": [
+      "0.1em",
+      "0.2em"
+    ],
+    "- › .active-work > summary::before › border-right": [
+      "2px"
+    ],
+    "- › .active-work > summary::before › border-bottom": [
+      "2px"
+    ],
+    "@media (max-width: 700px) › .places[data-busy]:has(.seg) .seg-item:first-child::before › inset-block-start": [
+      "2px"
+    ],
+    "@media (max-width: 700px) › .places[data-busy]:has(.seg) .seg-item:first-child::before › inset-inline-start": [
+      "4px"
+    ],
+    "@media (max-width: 700px) › .places[data-busy]:has(.seg) .seg-item:first-child::before › inline-size": [
+      "0.5rem"
+    ],
+    "@media (max-width: 700px) › .places[data-busy]:has(.seg) .seg-item:first-child::before › block-size": [
+      "0.5rem"
+    ],
+    "@media (max-width: 700px) › .places .seg .seg-item › padding-inline": [
+      "2px"
+    ],
+    "@media (max-width: 370px) › .places .seg .seg-item:first-child:has(.nav-badge) › padding-inline-end": [
+      "0.5rem"
+    ],
+    "@media (max-width: 370px) › .places .seg .nav-badge › inset-block-start": [
+      "-4px"
+    ],
+    "@media (max-width: 370px) › .places .seg .nav-badge › inset-inline-end": [
+      "-6px"
+    ]
+  },
+  "src/styles/app/560-compass.css": {
+    "- › .compass-bar › height": [
+      "6px"
+    ],
+    "- › .compass-why › padding-inline-start": [
+      "1.1em"
+    ],
+    "- › .compass-also › padding-inline-start": [
+      "1.1em"
+    ]
+  },
+  "src/styles/vision.css": {
+    "- › .vision-page › max-inline-size": [
+      "74rem"
+    ],
+    "- › .vision-landmarks › grid-template-columns": [
+      "8.5rem"
+    ],
+    "- › .vision-landmarks › background": [
+      "#393955",
+      "#768bab",
+      "#a9cee0",
+      "#e9ae8a",
+      "#ece2ce",
+      "#ffdb9a"
+    ],
+    "- › .vision-landmarks::before › background": [
+      "#292640",
+      "#426b72",
+      "#8b635a"
+    ],
+    "- › .vision-page .btn › min-block-size": [
+      "44px"
+    ],
+    "- › .vision-landmarks .btn › background": [
+      "#f8f0df"
+    ],
+    "- › .vision-landmarks .btn › color": [
+      "#282035"
+    ],
+    "- › .vision-stop › inline-size": [
+      ".75rem"
+    ],
+    "- › .vision-stop › block-size": [
+      ".75rem"
+    ],
+    "- › .vision-stop › border": [
+      "2px"
+    ],
+    "- › .vision-page [aria-current=\"location\"] › outline": [
+      "2px"
+    ],
+    "- › .vision-page [aria-current=\"location\"] › outline-offset": [
+      "-3px"
+    ],
+    "- › .vision-page :is(a, button, textarea, input):focus-visible › outline": [
+      "3px"
+    ],
+    "- › .vision-page :is(a, button, textarea, input):focus-visible › outline-offset": [
+      "2px"
+    ],
+    "- › .vision-page textarea › inline-size": [
+      "40rem"
+    ],
+    "- › .vision-checkbox › min-block-size": [
+      "44px"
+    ]
+  },
+  "src/styles/app/570-shared-next.css": {
+    "- › .shared-top .shared-facts › grid-template-columns": [
+      "8rem"
+    ],
+    "- › .shared-why ul, .shared-batch › padding-inline-start": [
+      "1.1em"
+    ]
+  }
+}

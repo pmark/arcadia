@@ -1,0 +1,34 @@
+/* ---------- Project ---------- */
+.project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+  gap: var(--space-gap-group);
+  align-items: start;
+}
+.project > .stale,
+.project > .error,
+.project-head {
+  grid-column: 1 / -1;
+}
+.side {
+  position: sticky;
+  top: calc(var(--size-target-min) + var(--space-gap-group));
+  max-height: calc(100vh - var(--size-target-min) - var(--space-gap-section));
+  overflow: auto;
+}
+.tabs {
+  display: flex;
+  gap: var(--space-gap-tight);
+}
+@media (max-width: 900px) {
+  .project {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    position: static;
+    max-height: none;
+  }
+  .main {
+    padding-inline: var(--space-gap-related);
+  }
+}
