@@ -279,6 +279,25 @@ interface GithubTool {
   value: (value: unknown) => boolean;
   /** Other keys the tool may also be given, each with its own check. */
   more?: Record<string, (value: unknown) => boolean>;
+  /** Without the repository key, the query may name the repository itself, once, as repo:owner/name. */
+  queryRepo?: boolean;
+}
+
+/** A search term that only narrows within a repository: plain words, or is:, state:, in:, label:, author: with a plain value. */
+const NARROWING = /^(?:"[\w.-]{1,100}"|[\w.-]{1,100}|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w./-]{1,100})$/;
+/** Boolean words widen a search past the repository ("repo:x OR is:open" is every repository's open issues). */
+const SEARCH_BOOLEAN = /^"?(or|and|not)"?$/i;
+
+/** The one repo:owner/name a query names, when every other term only narrows; else null. */
+function queryRepoName(query: unknown): string | null {
+  if (typeof query !== "string" || query.length === 0 || query.length > 300) return null;
+  const terms = query.split(/\s+/).filter(Boolean);
+  // Quotes only around a whole word: an open quote could hold repo: as plain text and search everywhere.
+  if ((query.match(/"/g) ?? []).length % 2 !== 0) return null;
+  const repos = terms.filter((term) => /^repo:/i.test(term));
+  if (repos.length !== 1 || !/^repo:[\w.-]+\/[\w.-]+$/i.test(repos[0])) return null;
+  if (!terms.every((term) => /^repo:/i.test(term) || (NARROWING.test(term) && !SEARCH_BOOLEAN.test(term)))) return null;
+  return repos[0].slice(5);
 }
 
 const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -294,23 +313,34 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__search_prs: {
     repoKey: "repository_full_name",
     key: "query",
-    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && value.split(/\s+/).every((term) => !term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term)),
+    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !/[()]/.test(value) && value.split(/\s+/).every((term) => !SEARCH_BOOLEAN.test(term) && (!term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term))),
     more: { state: (value) => value === "open" || value === "closed" || value === "merged" || value === "all", topn: whole }
   },
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.
-  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":"), more: { topn: whole } }
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":") && !/[()]/.test(value) && (value.match(/"/g) ?? []).length % 2 === 0 && !value.split(/\s+/).some((term) => SEARCH_BOOLEAN.test(term)), more: { topn: whole }, queryRepo: true }
 };
 
 function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
   const keys = Object.keys(input).sort();
-  const repo = input[spec.repoKey];
   const more = spec.more ?? {};
   const optional = Object.keys(more);
+  // "repo:pmark/arcadia walk-away": the query names the repository, with no repository key beside it.
+  const named = spec.queryRepo && !keys.includes(spec.repoKey) ? queryRepoName(input[spec.key]) : null;
+  if (named !== null) {
+    if (!keys.every((key) => key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
+    return githubRepoRow(named, context);
+  }
+  const repo = input[spec.repoKey];
   if (!keys.includes(spec.repoKey) || !keys.includes(spec.key) || typeof repo !== "string" || !spec.value(input[spec.key])) return unknown();
   if (!keys.every((key) => key === spec.repoKey || key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
+  return githubRepoRow(repo, context);
+}
+
+/** A GitHub read of `repo`: routine for the project's own repository, a check otherwise. */
+function githubRepoRow(repo: string, context: PlainContext): PlainAsk {
   const row = githubReadRow(context);
   if (!context.repo) return { ...row, tier: "check", safe: DONT_ALLOW, risk: "Medium: it only reads, but Arcadia can't confirm it stays within the project's own repository", why: "Arcadia doesn't know this project's GitHub repository, so it can't confirm the tool reads only that." };
   if (ghRepoName(repo) !== context.repo.toLowerCase()) {
@@ -1535,7 +1565,7 @@ function pushPiece(rest: string[]): Piece {
   return { kind: "share" };
 }
 
-const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks or list, gh run view, watch or list) on the project's own repository.";
+const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks, list or diff, gh issue view or list, gh run view, watch or list) on the project's own repository.";
 
 function ghPiece(args: string[], where: Where): Piece {
   const [group, verb, ...rest] = args;
@@ -1598,7 +1628,7 @@ const GH_COUNT = /^\d{1,4}$/;
 /** A branch, label, login or workflow file: plain letters, no spaces, nothing that reads as a flag or an address. */
 const GH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 /** A jq filter, but never one that can print the environment, where keys live. */
-const GH_JQ = /^(?![\s\S]*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
+const GH_JQ = /^(?![\s\S]*(\benv\b|\$\s*ENV))[^\r\n]{1,300}$/;
 /** --json fields, and a jq filter or Go template gh applies to the answer on this computer. */
 const GH_FORMAT: Record<string, RegExp> = {
   "--json": /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,40}$/,
@@ -1638,6 +1668,17 @@ const GH_READS: Record<string, GhRead> = {
       "--state": /^(open|closed|merged|all)$/, "-s": /^(open|closed|merged|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
       "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--base": GH_NAME, "-B": GH_NAME,
       "--head": GH_NAME, "-H": GH_NAME, "--label": GH_NAME, "-l": GH_NAME, ...GH_FORMAT
+    },
+    target: null
+  },
+  "pr diff": { flags: /^(--name-only|--patch)$/, valued: { "--color": /^(always|never|auto)$/ }, target: GH_NAME, prAddress: true },
+  "issue view": { flags: /^(--comments|-c)$/, valued: { ...GH_FORMAT }, target: /^#?\d{1,7}$/ },
+  "issue list": {
+    flags: /^$/,
+    valued: {
+      "--state": /^(open|closed|all)$/, "-s": /^(open|closed|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
+      "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--label": GH_NAME, "-l": GH_NAME,
+      "--milestone": GH_NAME, "-m": GH_NAME, ...GH_FORMAT
     },
     target: null
   }

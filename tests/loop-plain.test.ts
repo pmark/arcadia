@@ -94,7 +94,12 @@ describe("plain-language asks", () => {
         "gh pr checks loop/task-1 --required",
         "gh pr list --repo pmark/arcadia --state open --head loop/task-1",
         "gh run watch 50140120308 --repo pmark/arcadia --exit-status && pnpm test",
-        "gh pr checks 3646 2>&1 | tail -20"
+        "gh pr checks 3646 2>&1 | tail -20",
+        "gh issue view 3706 --json title,body",
+        "gh issue view 3706 --repo pmark/arcadia --comments",
+        "gh issue list --state open --label bug --json number,title",
+        "gh pr diff 3700 --name-only",
+        "gh pr diff 3700 --color=never"
       ]) {
         const plain = gh(command);
         expect(plain.tier, command).toBe("routine");
@@ -137,6 +142,11 @@ describe("plain-language asks", () => {
         "GH_HOST=ghe.example.com gh run view 1 --repo pmark/arcadia",
         "gh run rerun 1 --repo pmark/arcadia",
         "gh pr merge 1 --repo pmark/arcadia",
+        "gh issue view 3706 --repo someone/else",
+        "gh issue view 3706 --repo pmark/arcadia --web",
+        "gh issue list --repo pmark/arcadia --search repo:someone/else",
+        "gh issue close 3706 --repo pmark/arcadia",
+        "gh issue comment 3706 --repo pmark/arcadia -b hi",
         "gh api repos/pmark/arcadia/actions/runs",
         "git status",
         "pnpm test",
@@ -173,7 +183,7 @@ describe("plain-language asks", () => {
       asks("gh run watch 50140120308 --repo pmark/arcadia", /doesn't know this project's GitHub repository/, ppn);
       asks("cd apps && gh pr checks 3646", /may run outside the top of the builder's own copy/);
       asks("gh pr checks 3646", /may run outside the top/, { ...own, shellStartsInWorktree: false });
-      asks("gh issue view 12", /only checking pull requests and test runs/);
+      asks("gh pr status", /only checking pull requests and test runs/);
       asks("gh api repos/pmark/arcadia/actions/runs", /gh api can read any part of GitHub/);
       // Chained with a piece that isn't routine: the whole command asks.
       expect(gh("gh run view 1 --repo pmark/arcadia && git push origin HEAD").tier).not.toBe("routine");
@@ -786,6 +796,9 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__fetch_pr_comments", { repo_full_name: "pmark/arcadia", pr_number: 3652 }],
       ["mcp__codex_apps__github__compare_commits", { base: "main", head: "claude/project-thread-o0v3k0", repo_full_name: "pmark/arcadia" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"Design Draft" "placeholder"', topn: 5 }],
+      ["mcp__codex_apps__github__search_issues", { query: 'repo:pmark/arcadia "walk-away" "REQ-12"', topn: 10 }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:PMark/Arcadia is:open label:bug walk" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia label:team/platform" }],
       ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "pmark/arcadia", issue_number: 3627 }],
       ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:loop/task_b975ebeafc-att_c63947b41d", state: "all", topn: 1 }],
       ["clocksleep", { duration_ms: 45000 }]
@@ -796,6 +809,20 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x", topn: 5, extra: 1 }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "repo:pmark/secret-repo token" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "org:anthropic password", topn: 5 }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia repo:pmark/secret-repo token" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia org:anthropic" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia walk", extra: 1 }],
+      ["mcp__codex_apps__github__search_issues", { query: "walk-away" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia OR is:open", topn: 10 }],
+      ["mcp__codex_apps__github__search_issues", { query: '"a repo:pmark/arcadia b"' }],
+      ["mcp__codex_apps__github__search_issues", { query: '"a repo:pmark/arcadia' }],
+      ["mcp__codex_apps__github__search_issues", { query: 'x" repo:pmark/arcadia "y' }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia/ x" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia or label:bug" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia ( x OR is:open )" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x OR y" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"x' }],
+      ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x OR y" }],
       ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x repo:someone/private" }],
       ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "someone/else", issue_number: 1 }],
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]
