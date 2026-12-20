@@ -398,7 +398,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (res.headersSent) return void res.end();
       if (error instanceof OperatorError) {
         const status = { not_found: 404, invalid: 400, conflict: 409, unavailable: 503 }[error.code];
-        return send(res, status, { error: error.code, message: error.message });
+        return send(res, status, { error: error.code, message: error.message, ...(error.launch ? { launch: error.launch } : {}) });
       }
       send(res, 500, { error: "internal", message: error instanceof Error ? error.message : String(error) });
     }

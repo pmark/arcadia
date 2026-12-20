@@ -17,7 +17,7 @@ import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp,
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
+import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
@@ -944,8 +944,10 @@ async function startTask(
   taskId: string,
   launchedBy: "loop" | "operator",
   at: Date,
-  report: { skipped: string | null },
-  agent?: string
+  report: { skipped: string | null; claimedAttemptId?: string },
+  agent?: string,
+  requestKey?: string,
+  recheck?: (fresh: LoopProject) => void
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
@@ -982,11 +984,20 @@ async function startTask(
 
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   try {
-    deps.store.updateProject(slug, (fresh) => claim(fresh, task.id, attemptId, at, launchedBy), at);
+    deps.store.updateProject(slug, (fresh) => {
+      // A hand launch rechecks its rails on the state it claims, after every await above (the previous worker's poll).
+      if (launchedBy === "operator") {
+        if (deps.store.isKilled()) throw new Error("The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.");
+        handLaunchHeld(fresh, task.id, at);
+        recheck?.(fresh);
+      }
+      claim(fresh, task.id, attemptId, at, launchedBy, requestKey);
+    }, at);
   } catch (error) {
     report.skipped = (error as Error).message;
     return null;
   }
+  report.claimedAttemptId = attemptId;
   let handle: { id: string; sessionId?: string | null };
   let preparingRelease = true;
   try {
@@ -1049,6 +1060,22 @@ export interface LaunchResult {
   persona: string;
 }
 
+/** The launch claimed its attempt, then its worker did not start (or its start is unknown): the attempt is the receipt. */
+export class LaunchClaimedError extends Error {
+  constructor(message: string, readonly claimed: LaunchResult) {
+    super(message);
+    this.name = "LaunchClaimedError";
+  }
+}
+
+/** The launch lock was held (a tick, or another launch, perhaps this same press): nothing was read or changed for this request. */
+export class LaunchBusyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LaunchBusyError";
+  }
+}
+
 /**
  * The operator's hand launch of one ready task, now, outside the tick's
  * queue order. It does not need the loop's flag or config switch (the press
@@ -1069,7 +1096,7 @@ export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, f
     await new Promise((resolve) => setTimeout(resolve, 250));
     release = deps.store.acquireTickLock(now());
   }
-  if (!release) throw new Error("A loop tick or another launch is running right now. Try again in a minute.");
+  if (!release) throw new LaunchBusyError("A loop tick or another launch is running right now. Try again in a minute.");
   try {
     return await fn();
   } finally {
@@ -1078,7 +1105,7 @@ export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, f
 }
 
 /** launchTask's body, for a caller that already holds the lock. */
-export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator"): Promise<LaunchResult> {
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: "loop" | "operator" = "operator", requestKey?: string, recheck?: (fresh: LoopProject) => void): Promise<LaunchResult> {
   const now = deps.now ?? (() => new Date());
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -1090,12 +1117,25 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
   if (waitsForVisionProof(project, task)) throw new Error(`"${task.title}" waits for verified M0.6 fresh-session proof.`);
   if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
+  // A hand launch never jumps its own plan's order: explained, with a proposal, before anything starts.
+  const barrier = samePlanBarrier(project, task);
+  if (barrier) throw new Error(barrier);
   const at = now();
   const ready = launchReady(deps, project, at);
   if (!ready.ok) throw new Error(ready.reason);
-  const report = { skipped: null as string | null };
-  const started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent);
-  if (!started) throw new Error(report.skipped ?? "The worker did not start.");
+  const report: { skipped: string | null; claimedAttemptId?: string } = { skipped: null };
+  const claimed = () => ({ taskId: task.id, attemptId: report.claimedAttemptId!, persona: task.persona });
+  let started: Awaited<ReturnType<typeof startTask>>;
+  try {
+    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck);
+  } catch (error) {
+    // Thrown after the claim (saving the worker's handle, say): the attempt is on record, and its start is unknown.
+    if (report.claimedAttemptId) throw new LaunchClaimedError((error as Error).message, claimed());
+    throw error;
+  }
+  const why = report.skipped ?? "The worker did not start.";
+  // After the claim the press was accepted: its attempt is on record (failed, or not yet known), never a plain refusal.
+  if (!started) throw report.claimedAttemptId ? new LaunchClaimedError(why, claimed()) : new Error(why);
   return started;
 }
 
@@ -1390,11 +1430,24 @@ export function changeTaskNote(deps: Pick<TickDeps, "store" | "launcher">, slug:
   return taskNotes(deps, slug, taskId);
 }
 
-function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop"): void {
+/** A hand launch's rails on the project it is about to claim in: refusing throws, before anything is written. */
+function handLaunchHeld(project: LoopProject, taskId: string, at: Date): void {
+  const task = project.tasks.find((item) => item.id === taskId);
+  if (!task) throw new Error(`Task ${taskId} is gone.`);
+  if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);
+  const parked = project.plans.find((item) => item.id === task.planId && item.parked);
+  if (parked) throw new Error(`"${parked.title}" is on the back burner. Bring it back first to launch its steps.`);
+  const barrier = samePlanBarrier(project, task);
+  if (barrier) throw new Error(barrier);
+  const cap = projectCap(project, at);
+  if (!cap.ok) throw new Error(`${project.title} can't start another worker: ${cap.reason}.`);
+}
+
+function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: "loop" | "operator" = "loop", requestKey?: string): void {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task || task.status !== "ready") throw new Error(`Task ${taskId} is no longer ready.`);
   task.status = "running";
-  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}) });
+  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy === "operator" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
   task.updatedAt = at.toISOString();
   const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };

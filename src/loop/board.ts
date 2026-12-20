@@ -53,6 +53,13 @@ export interface BoardStep {
   persona?: PersonaId;
   /** Agent steps: extra worker permissions (Claude Code --allowedTools rules). */
   allowTools?: string[];
+  /**
+   * Agent steps: the code of the operator ("you") step in the same project
+   * this step prepares. The board lists it as that step's independent
+   * preparation; it launches only as its own step, under every launch rail.
+   * An operator step with no such agent step offers no preparation.
+   */
+  prepares?: string;
   /** You steps: the instructions, one per line, in order. */
   instructions?: BoardInstruction[];
 
@@ -397,6 +404,8 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       }
       const allow = cleanAllowTools(strings(item.allowTools, `Step ${code} allowTools`));
       if (allow.length > 0) step.allowTools = allow;
+      // Kept only as given: an over-long or non-text value is ignored whole, never cut down to some other step's code.
+      if (typeof item.prepares === "string" && item.prepares.trim() && item.prepares.trim().length <= 24) step.prepares = item.prepares.trim();
     }
     return step;
   });
@@ -468,6 +477,13 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     before.delete(key);
   }
   report.removed = [...before.values()].map((step) => step.code);
+  // Checked against the board as it will be (a preserved plan operator step included): a link that names no
+  // operator step of the same project is dropped, never the board or the step.
+  for (const step of steps) {
+    const target = preparesTarget(steps, step);
+    if (target) step.prepares = target;
+    else delete step.prepares;
+  }
   // A name given in Arcadia (rename_project, the app's settings) outlives a re-import of the board file.
   const renamed = new Map((existing?.projects ?? []).filter((project) => project.renamedAt).map((project) => [project.slug, project]));
   const projects = incoming.projects.map((project) => {
@@ -500,6 +516,18 @@ function taskState(task: LoopTask | undefined): BoardTaskState | null {
 }
 
 /** The board joined with the live tasks. Projects the loop doesn't know are marked unregistered. */
+/**
+ * The operator step an agent step validly prepares: a "you" step of the same
+ * project, by code. Null for anything else (a wrong kind, another project, a
+ * step not on the board), so an import drops the link and keeps the step.
+ */
+function preparesTarget(steps: readonly BoardStep[], step: BoardStep): string | null {
+  const named: unknown = step.prepares;
+  if (typeof named !== "string" || !named || step.kind === "you") return null;
+  const target = steps.find((other) => typeof other.code === "string" && other.code.toUpperCase() === named.toUpperCase());
+  return target && target.kind === "you" && target.project === step.project ? target.code : null;
+}
+
 export function boardView(board: BoardFile | null, projectOf: (slug: string) => LoopProject | null, killed: boolean): BoardView {
   const cache = new Map<string, LoopProject | null>();
   const project = (slug: string) => {
@@ -551,8 +579,14 @@ export function ensureBoardPlan(project: LoopProject, goal: string, now: Date): 
 export function stepBusyReason(project: LoopProject, step: BoardStep): string | null {
   const existing = step.taskId ? project.tasks.find((task) => task.id === step.taskId) : undefined;
   switch (existing?.status) {
-    case "running":
+    case "running": {
+      // A start whose worker handle was never saved is ambiguous: recover it by its task and attempt, never start a second.
+      const attempt = existing.attempts.at(-1);
+      if (attempt && !attempt.workerId && !attempt.endedAt && !attempt.hostDeploy) {
+        return `Checking start: ${step.code} already has attempt ${attempt.id} on task ${existing.id}, with no confirmed worker yet, so nothing new starts. The next check finds its worker by that attempt, or marks it failed so you can launch again.`;
+      }
       return `${step.code} is already running.`;
+    }
     case "needs-you":
       return `${step.code} is waiting on your answer to its card.`;
     case "done":

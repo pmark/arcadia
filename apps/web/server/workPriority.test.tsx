@@ -16,6 +16,7 @@ import { applyOutcome } from "../../../src/loop/tick.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { sendNow } from "../src/client/answerSoon.ts";
+import { resetPendingLaunchesForTests } from "../src/client/launchProgress.ts";
 import { ROUTES } from "../src/contract/routes.ts";
 import type { OperatorSource } from "../src/contract/operator.ts";
 import { Focus } from "../src/views/Focus.tsx";
@@ -27,6 +28,8 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups.splice(0).reverse().forEach((clean) => clean());
   sessionStorage.clear();
+  // A page's launch records are shared by its views; each test is a new page.
+  resetPendingLaunchesForTests();
 });
 
 function fixture() {
@@ -318,7 +321,7 @@ it.each(["sheet", "stage"])("adopts the normal Launch receipt on the selected Fo
     await focus.click("Not done after all");
     expect(focus.el.textContent).not.toContain("This step changed.");
   }
-  await focus.click("Launch");
+  await focus.click("Launch agent");
   expect(start).toHaveBeenCalledTimes(1);
   expect((await focus.source.board()).steps.find(({ code }) => code === "START")?.task?.status).toBe("running");
   expect(focus.el.textContent).not.toContain("This step changed.");

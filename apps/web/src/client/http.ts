@@ -143,7 +143,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       json = (await res.json()) as { error?: string; message?: string };
     } catch {
       // A success with an unreadable body is a failure, never an empty answer.
-      if (res.ok) throw new OperatorError("unavailable", `Unreadable reply from ${def.path}`);
+      if (res.ok) throw new OperatorError("unavailable", `Unreadable reply from ${def.path}`, false);
       json = {};
     }
     if (!res.ok) throw failure(res, json);
@@ -204,7 +204,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     seen: (input) => call("seen", {}, {}, input ?? {}),
     board: () => call("board"),
     refreshBoard: () => call("refreshBoard"),
-    launchStep: (code, expectedRevision) => call("launchStep", { code }, {}, expectedRevision ? { expectedRevision } : undefined),
+    launchStep: (code, expectedRevision, requestKey) =>
+      call("launchStep", { code }, {}, expectedRevision || requestKey ? { ...(expectedRevision ? { expectedRevision } : {}), ...(requestKey ? { requestKey } : {}) } : undefined),
     markStep: (code, patch) => call("markStep", { code }, {}, patch),
     setUpProject: (slug, folder) => call("setUpProject", { slug }, {}, { folder: folder ?? null }),
     artifactUrl: (cardId, file) => `${base}${artifactPath(cardId, file)}`,
@@ -232,7 +233,9 @@ function parse(text: string): unknown {
 }
 
 function failure(res: Response, json: unknown): OperatorError {
-  const body = (json && typeof json === "object" ? json : {}) as { error?: string; message?: string };
-  const code = (["not_found", "invalid", "conflict", "unavailable"] as const).find((c) => c === body.error) ?? "unavailable";
-  return new OperatorError(code, body.message ?? res.statusText);
+  const body = (json && typeof json === "object" ? json : {}) as { error?: string; message?: string; launch?: OperatorError["launch"] };
+  const code = (["not_found", "invalid", "conflict", "unavailable"] as const).find((c) => c === body.error);
+  const launch = body.launch && (body.launch.outcome === "claimed" || body.launch.outcome === "busy") ? body.launch : undefined;
+  // No error the host names (a proxy's 502, say): the host's answer was never read.
+  return new OperatorError(code ?? "unavailable", body.message ?? res.statusText, code !== undefined, launch);
 }
