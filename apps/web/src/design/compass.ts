@@ -8,6 +8,7 @@
  * reads the records the page already holds and never starts, merges or
  * answers anything itself; every move is the operator's tap.
  */
+import { notYours } from "../../../../src/loop/notYours.ts";
 import { isOpenCard, type DecisionCard, type LoopPlan, type LoopProject, type LoopTask, type Persona } from "../contract/operator.ts";
 import { stuckFor } from "./work.ts";
 import { isDeliberate } from "./deliberate.ts";
@@ -293,7 +294,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
   }
 
   // A step failed and the plan stopped there.
-  const f = tasks.find((t) => t.status === "failed");
+  const f = tasks.find((t) => t.status === "failed" && !notYours(t.attempts.at(-1)));
   if (f) {
     const last = f.attempts.at(-1);
     const age = longAge(last?.endedAt, now);
@@ -409,7 +410,7 @@ export function projectCompass({ project, cards, people = [], now = Date.now() }
   }
 
   // 4. A recent failure outside any plan in motion (a PR fix, a conversation ask).
-  const recentFailure = loose.filter((t) => t.status === "failed" && lastEnd(t) !== null && now - Date.parse(lastEnd(t) as string) < 86_400_000);
+  const recentFailure = loose.filter((t) => t.status === "failed" && !notYours(t.attempts.at(-1)) && lastEnd(t) !== null && now - Date.parse(lastEnd(t) as string) < 86_400_000);
   const failedRead = readPlan(project, null, recentFailure, people, now);
   if (failedRead) {
     const { plan: _plan, rank: _rank, brief: _brief, ...read } = failedRead;

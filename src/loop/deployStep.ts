@@ -8,6 +8,7 @@
  * finding out later that nothing shipped.
  */
 import { BOARD_SCHEMA, readBoard, writeBoard, type BoardDeploy, type BoardFile, type BoardStep } from "./board.js";
+import type { BoardPrState } from "./board.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
 const DEPLOY_NOTE = /merging (?:doesn['’]t|does not) deploy (?:this|it)[^:\n]*?;?\s*to ship it:\s*([^\n]+)/i;
@@ -190,4 +191,98 @@ export function addDeployStep(stateDir: string, project: LoopProject, task: Loop
   board.updatedAt = at;
   writeBoard(stateDir, board);
   return { step, added: true };
+}
+
+// The operator app, in any of the words ship notes use for it.
+const MENTIONS_APP = /operator (?:web )?app|arcadia-web|apps\/web|loop serve|arcadia-app|\/api\/v1\/app\/update/i;
+// Anything a running app can't prove happened: another service, script, machine, channel, setting or store.
+const NOT_THE_APP = /go-broker|services\.sh|restart-arcadia-services|recover-arcadia|promote-beta|walk-install|install\.sh|migrat|publish|wrangler|vercel|cloudflare|docker|fastlane|testflight|app store|litellm|discord|settings?\b|\bbeta\b|pilot|production|staging|remote|another (?:mac|machine|host)|other (?:mac|machine|host)s?|every|each|\$\(|`/i;
+
+/**
+ * Whether a change ships by the operator app running merged main, and by
+ * nothing else: no broker install, no services restart, no beta channel, no
+ * setting, no other machine, no new environment or command-line flag. Only
+ * such a change is live once the running app contains its merge commit,
+ * which closeLiveDeploys checks; the words alone never close anything.
+ */
+export function appOnlyRelease(ship: string, env: NodeJS.ProcessEnv): boolean {
+  if (!ship.trim() || ship.length >= 500) return false;
+  if (appOnlyShip(ship, env)) return true;
+  if (!MENTIONS_APP.test(ship) || NOT_THE_APP.test(ship)) return false;
+  // A flag the app must be started with is a change the self-restart doesn't make.
+  if ((ship.match(/(?<![\w-])--[\w-]+/g) ?? []).some((flag) => flag !== "--frozen-lockfile" && flag !== "--filter" && flag !== "--dir")) return false;
+  // The app restarts with the same environment: only a flag it already runs with is no change.
+  for (const assignment of ship.matchAll(/([\w.-]+)=([^\s,;)]*)/g)) {
+    if (!/^ARCADIA_\w+$/.test(assignment[1]) || assignment[2] !== "1" || env[assignment[1]] !== "1") return false;
+  }
+  return true;
+}
+
+/** A deploy step, by its code: launched, reworded or reopened ones included. */
+export function isDeployStep(step: BoardStep): boolean {
+  return step.code.toUpperCase().startsWith("DEPLOY-");
+}
+
+export interface LiveDeployFacts {
+  /** The step's launched deploy task, if it has one. */
+  taskOf: (step: BoardStep) => LoopTask | undefined;
+  /** Whether this step's project is the one the operator app runs from. */
+  isSelf: (slug: string) => boolean;
+  /** What GitHub said about each pull request this refresh. */
+  prs: ReadonlyMap<string, BoardPrState>;
+  /** Merge commits the running operator app contains. */
+  running: ReadonlySet<string>;
+  env: NodeJS.ProcessEnv;
+}
+
+/** Whether one change is in the operator app that is running now. */
+export function changeIsLive(slug: string, change: BoardDeploy, facts: LiveDeployFacts): boolean {
+  // Only an app that pulls, builds and restarts itself onto merged main is proof: its running revision is what it built.
+  return selfUpdatingApp(facts.env) && facts.isSelf(slug) && change.prs.length > 0 && appOnlyRelease(change.ship, facts.env) &&
+    change.prs.every((url) => {
+      const pr = facts.prs.get(url);
+      return pr?.state === "merged" && !!pr.mergeCommit && facts.running.has(pr.mergeCommit);
+    });
+}
+
+export interface LiveDeployReport {
+  /** Steps closed: their deploy ran, or everything they ship is live. */
+  closed: string[];
+  /** Steps that now list only the changes still waiting, with how many live ones left them. */
+  trimmed: { code: string; live: number }[];
+}
+
+/**
+ * Deploy steps that already happened leave the board by themselves: their
+ * launched deploy finished, or (for the operator app's own project) every
+ * change they ship is in the app that is running now, because the app pulls
+ * merged main and restarts itself. A step that still waits on some changes
+ * keeps only those, in fresh words, so it says what is really left. A step
+ * the operator reopened stays as it is, and so does one whose deploy is at
+ * work or waiting on a card; one the coordinator reworded keeps its words.
+ * Mutates the board.
+ */
+export function closeLiveDeploys(board: BoardFile, facts: LiveDeployFacts, now: Date): LiveDeployReport {
+  const at = now.toISOString();
+  const report: LiveDeployReport = { closed: [], trimmed: [] };
+  for (const step of board.steps) {
+    if (!isDeployStep(step) || step.doneAt || step.keepOpen) continue;
+    const task = facts.taskOf(step);
+    if (task?.status === "running" || task?.status === "needs-you") continue;
+    const ran = task?.status === "done" && (task.pendingMerges ?? []).length === 0;
+    const changes = stepDeploys(step);
+    const waiting = changes.filter((change) => !changeIsLive(step.project, change, facts));
+    if (ran || (changes.length > 0 && waiting.length === 0)) {
+      delete step.parked;
+      delete step.cameBack;
+      step.doneAt = at;
+      step.doneBy = "deployed";
+      report.closed.push(step.code);
+    } else if (waiting.length < changes.length && !step.revisions?.length && task?.status !== "done") {
+      // A launch reads the step as it reads now (board.ts prepareStepTask), so trimming a ready or failed one is safe.
+      Object.assign(step, deployWords(waiting), { deploys: waiting });
+      report.trimmed.push({ code: step.code, live: changes.length - waiting.length });
+    }
+  }
+  return report;
 }

@@ -10,6 +10,7 @@
  * An agent step becomes a loop task only when the operator presses Launch.
  * Its status is then the task's status, read live; nothing is copied.
  */
+import { notYours, type NotYours } from "./notYours.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { BoardCameBack, BoardParked } from "./backBurner.js";
@@ -95,8 +96,8 @@ export interface BoardStep {
    * one merged) a refresh marks the step done.
    */
   prs?: string[];
-  /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
-  doneBy?: "operator" | "merged" | "let-go" | null;
+  /** Who marked it done: the operator, a refresh that saw its pull requests merge, a refresh that saw its deploy live (deployStep.ts), or the operator letting it go. */
+  doneBy?: "operator" | "merged" | "deployed" | "let-go" | null;
   /** The operator took a merge-marked step back to not done: refreshes leave it open. */
   keepOpen?: boolean;
   /** What the last refresh read about this step's pull requests (its own and its task's). */
@@ -184,6 +185,8 @@ export interface BoardPrState {
   /** Whether GitHub says it merges cleanly, for open pull requests. */
   mergeable: "clean" | "conflicts" | "unknown";
   mergedAt: string | null;
+  /** The commit a merged pull request landed as on its base branch. */
+  mergeCommit?: string | null;
   /** Why it couldn't be read, when state is unknown. */
   error?: string;
 }
@@ -228,6 +231,8 @@ export interface BoardTaskState {
   openCardId: string | null;
   attempts: number;
   last: TaskAttempt | null;
+  /** A failure that isn't the operator's to unblock (notYours.ts): the board shows it quietly. */
+  notYours?: NotYours | null;
 }
 
 export interface BoardStepView extends BoardStep {
@@ -513,7 +518,8 @@ function taskState(task: LoopTask | undefined): BoardTaskState | null {
     pendingMerges: task.pendingMerges ?? [],
     openCardId: task.openCardId,
     attempts: task.attempts.length,
-    last: task.attempts.at(-1) ?? null
+    last: task.attempts.at(-1) ?? null,
+    ...(task.status === "failed" ? { notYours: notYours(task.attempts.at(-1)) } : {})
   };
 }
 
@@ -665,6 +671,15 @@ export interface BoardRefreshReport {
   merged: string[];
   /** Pull requests that couldn't be read, with why. */
   unreadable: { url: string; error: string }[];
+  /** Deploy steps this refresh closed because their deploy already happened (deployStep.ts closeLiveDeploys). */
+  deployed?: string[];
+  /** Deploy steps cut down to the changes still waiting, with how many live ones left them. */
+  trimmed?: { code: string; live: number }[];
+}
+
+/** The operator app this loop runs in: whether the code it is running contains a commit. */
+export interface RunningApp {
+  contains(commit: string): Promise<boolean>;
 }
 
 /**

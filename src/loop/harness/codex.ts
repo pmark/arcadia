@@ -77,6 +77,18 @@ function gitCommonDir(cwd: string): string | null {
   return dir ? dir : null;
 }
 
+/**
+ * The worktree's own Git folder (<common>/worktrees/<name>), where its index
+ * and index.lock live. On 2026-12-20 two fix workers' sandboxes refused to
+ * create index.lock there although the shared folder above it was writable,
+ * so it is named as a writable folder of its own too.
+ */
+function gitWorktreeDir(cwd: string, common: string | null): string | null {
+  const result = spawnSync("git", ["-C", cwd, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
+  const dir = result.status === 0 ? result.stdout.trim() : "";
+  return dir && dir !== common ? dir : null;
+}
+
 const preflightCache = new Map<string, null>();
 
 /** The requirements file that sets allow_managed_hooks_only = true, or null. Checked on every launch: it can change. */
@@ -320,6 +332,7 @@ export const codexHarness: HarnessAdapter = {
 
     const sandboxOff = context.env[CODEX_SANDBOX_ENV] === "off";
     const commonDir = sandboxOff ? null : gitCommonDir(context.cwd);
+    const worktreeDir = sandboxOff ? null : gitWorktreeDir(context.cwd, commonDir);
     const argv = [
       "codex",
       "exec",
@@ -328,7 +341,7 @@ export const codexHarness: HarnessAdapter = {
       path.join(context.runDir, CODEX_LAST_MESSAGE),
       ...(sandboxOff
         ? ["--dangerously-bypass-approvals-and-sandbox"]
-        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
+        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(worktreeDir ? ["--add-dir", worktreeDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
       // Hooks on, whatever the operator's config says: the guard is one of them.
       "-c",
       "features.hooks=true",

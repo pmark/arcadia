@@ -7,7 +7,8 @@ import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLau
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
-import { boardStepStatus, isStepDone } from "../design/status.ts";
+import { boardStepStatus, failedForYou, isStepDone } from "../design/status.ts";
+import { notYoursLine } from "../../../../src/loop/notYours.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { queueLine } from "../design/plans.ts";
 import { needsYouNow } from "../design/attention.ts";
@@ -248,7 +249,7 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const live = board.steps.filter((s) => !isStepDone(s));
   const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   const running = live.filter((s) => s.task?.status === "running");
-  const stuck = live.filter((s) => s.task?.status === "failed");
+  const stuck = live.filter(failedForYou);
   const parts: string[] = [];
   const counts = portfolio?.projects.map((p) => p.activeTasks?.filter((t) => t.state === "working").length ?? p.counts.running);
   const count = counts?.reduce((sum, n) => sum + n, 0) ?? running.length;
@@ -264,7 +265,7 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const pending = active.filter((t) => t.state === "review").length;
   if (pending) parts.push(`${pending} awaiting merge.`);
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
-  if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
+  if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };
 }
 
@@ -895,7 +896,7 @@ function EmptyBoard({ projects }: { projects: number }) {
 export function attentionWords(steps: BoardStep[]): string[] {
   const live = steps.filter((s) => !isStepDone(s));
   const needs = live.filter((s) => s.task?.status === "needs-you").length;
-  const failed = live.filter((s) => s.task?.status === "failed").length;
+  const failed = live.filter(failedForYou).length;
   const running = live.filter((s) => s.task?.status === "running").length;
   return [needs ? `${needs} needs you` : "", failed ? `${failed} failed` : "", running ? `${running} working` : ""].filter(Boolean);
 }
@@ -913,7 +914,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards), else what runs.
   // Amber only when a card needs him now (a needs-you step always holds one); failed steps alone stay quiet.
   const needsYou = live.some((s) => s.task?.status === "needs-you") || cards > 0;
-  const asking = live.filter((s) => s.task?.status === "needs-you" || s.task?.status === "failed").length + cards;
+  const asking = live.filter((s) => s.task?.status === "needs-you" || failedForYou(s)).length + cards;
   const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
   return (
     <Scope kind="project" brand={brand}>
@@ -1013,7 +1014,7 @@ export const GROUP_SHOWN = 3;
 function StepGroup({ group, steps, board, people, focused }: { group: string; steps: BoardStep[]; board: Board; people: Persona[]; focused: string | null }) {
   const [all, setAll] = useState(false);
   // The step in focus, or one that needs the operator, is never folded away.
-  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || s.task?.status === "failed" || s.task?.status === "running";
+  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || failedForYou(s) || s.task?.status === "running";
   const shown = all || steps.length <= GROUP_SHOWN + 1 ? steps : steps.filter((s, i) => i < GROUP_SHOWN || loud(s));
   const hidden = steps.length - shown.length;
   return (
@@ -1046,7 +1047,7 @@ function StepGroup({ group, steps, board, people, focused }: { group: string; st
 /** One step on one line: choosing the row puts it on the stage; its button still acts directly. */
 function StepRow({ step, board, people, focused }: { step: BoardStep; board: Board; people: Persona[]; focused: boolean }) {
   const { status, word } = boardStepStatus(step);
-  const loud = step.task?.status === "needs-you" || step.task?.status === "failed";
+  const loud = step.task?.status === "needs-you" || failedForYou(step);
   return (
     <li className="step-row compact" aria-current={focused ? "true" : undefined}>
       <StepGlyph step={step} size="md" />
@@ -1270,6 +1271,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
       const merged = (step.live?.prs ?? []).filter((pr) => pr.state === "merged").map((pr) => `#${pr.number}`);
       return `Done: ${merged.length > 0 ? merged.join(", ") : "its pull request"} merged ${ago(step.doneAt)}.`;
     }
+    if (step.doneBy === "deployed") return `Done: live ${ago(step.doneAt)}.`;
     return `Marked done ${ago(step.doneAt)}.`;
   }
   const task = step.task;
@@ -1281,6 +1283,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
     if (project && !project.registered) return "Register this project with Arcadia to launch it.";
     return step.kind === "agent-mac" ? "Runs on your Mac when you launch it." : "Ready when you are.";
   }
+  if (task.status === "failed" && task.notYours) return notYoursLine(task.notYours);
   const name = people.find((p) => p.id === task.persona)?.name ?? task.persona;
   if (task.status === "running") return `${name} started ${task.last ? ago(task.last.startedAt) : "just now"}.`;
   if (task.status === "ready") return task.last?.summary ? `Last try: ${task.last.summary}` : "Ready when you are.";

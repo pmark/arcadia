@@ -9,7 +9,7 @@ import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { answerCard as answerCardInFile, answersForTask, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
+import { answerCard as answerCardInFile, answersForTask, fileOldReports, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
@@ -34,6 +34,7 @@ import {
   settlePlanIfComplete,
   taskSize,
   isOperatorTask,
+  isSelfProject,
   operatorStepsDue,
   operatorWaitReason,
   type NewProjectInput,
@@ -73,10 +74,11 @@ import {
   type BoardStep,
   type BoardView,
   type PrReader,
+  type RunningApp,
   boardFile
 } from "./board.js";
 import { nextCheckedAt } from "./instructions.js";
-import { foldDeploySteps } from "./deployStep.js";
+import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
@@ -1663,7 +1665,8 @@ export class LoopApi {
       // Taken back by hand: a refresh won't mark it done again from the same merged pull requests.
       // That holds for a let-go step too, when its pull requests had already landed.
       const landed = !!step.live?.prs.length && prsLanded(step.live.prs);
-      if (step.doneBy === "merged" || (step.doneBy === "let-go" && landed)) step.keepOpen = true;
+      // A deploy the refresh saw live would be closed again the same way.
+      if (step.doneBy === "merged" || step.doneBy === "deployed" || (step.doneBy === "let-go" && landed)) step.keepOpen = true;
       step.doneAt = null;
       step.doneBy = null;
       delete step.operatorCompletedAt;
@@ -1699,9 +1702,11 @@ export class LoopApi {
   /**
    * Reads every step's pull requests from GitHub (read-only) and writes what
    * it found onto the board, with the time it read them. A step whose pull
-   * requests all merged is marked done. Never starts or changes any work.
+   * requests all merged is marked done, and a deploy step whose deploy already
+   * happened closes (deployStep.ts closeLiveDeploys). Report cards unread for a
+   * week are filed. Never starts or changes any work.
    */
-  async refreshBoard(reader: PrReader): Promise<BoardRefreshReport> {
+  async refreshBoard(reader: PrReader, app?: RunningApp): Promise<BoardRefreshReport> {
     const first = readWorkBoard(this.store.stateDir);
     if (first.unknown) throw new Error(FOCUS_UNAVAILABLE);
     if (!first.board) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
@@ -1711,8 +1716,18 @@ export class LoopApi {
       : undefined;
     const steps = first.board.steps.filter((step) => !facts.damaged.has(step.project) && !first.damagedProjects.has(step.project));
     const urlsOf = (rows: BoardStep[]) => rows.flatMap((step) => trackedPrs(step, taskOf(step)));
-    const read = await readPrs(urlsOf(steps), reader);
+    // An open deploy step of the app's own project: its changes' pull requests say whether the running app has them.
+    const isSelf = (slug: string) => isSelfProject({ slug }, this.env);
+    const deployUrls = app ? steps.filter((step) => isDeployStep(step) && !step.doneAt && !step.keepOpen && isSelf(step.project))
+      .flatMap((step) => stepDeploys(step).filter((change) => appOnlyRelease(change.ship, this.env)).flatMap((change) => change.prs)) : [];
+    const read = await readPrs([...urlsOf(steps), ...deployUrls], reader);
+    const running = new Set<string>();
+    for (const commit of new Set(deployUrls.flatMap((url) => { const pr = read.get(url); return pr?.mergeCommit ? [pr.mergeCommit] : []; }))) {
+      if (app && await app.contains(commit).catch(() => false)) running.add(commit);
+    }
     const now = this.clock();
+    // Old report cards nobody read are filed, so they stop piling up as unanswered (written only when one is due).
+    if (fileOldReports(structuredClone(this.store.readCards()), now) > 0) this.store.updateCards((file) => fileOldReports(file, now));
     // Recheck the board and its registered projects under the lock after GitHub returns.
     return updateWorkBoard(this.store.stateDir, now, () => {
       facts = this.focusProjects();
@@ -1722,6 +1737,9 @@ export class LoopApi {
       const urls = new Set(urlsOf(board.steps));
       const current = new Map([...read].filter(([url]) => urls.has(url)));
       const report = applyRefresh(board, current, taskOf, now);
+      const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, env: this.env }, now);
+      report.deployed = live.closed;
+      report.trimmed = live.trimmed;
       foldDeploySteps(board);
       this.wakeVerifiedBoard(board, reserved, taskOf);
       return { changed: true, result: report };

@@ -64,7 +64,7 @@ export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
 
 /** The slice of LoopApi that refreshing the board needs. */
 export interface RefreshApiLike {
-  refreshBoard(reader: RefreshDeps["reader"]): Promise<unknown>;
+  refreshBoard(reader: RefreshDeps["reader"], app?: { contains(commit: string): Promise<boolean> }): Promise<unknown>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_REFRESH=1. */
@@ -245,10 +245,19 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   // One refresh at a time: a press while the timer's is running shares it.
   let inFlight: Promise<unknown> | null = null;
+  // The commit this app runs, once known (set below): a refresh closes deploy steps whose changes it already contains.
+  let appRunning: { root: string; revision: string } | null = null;
+  const runningApp = {
+    contains: async (commit: string) => {
+      const at = appRunning;
+      if (!at || !/^[0-9a-f]{40}$/i.test(commit)) return false;
+      return (await runGit(["merge-base", "--is-ancestor", commit, at.revision], at.root)).ok;
+    }
+  };
   const refresh =
     opts.refresh && refreshApi
       ? () => {
-          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader).finally(() => {
+          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader, runningApp).finally(() => {
             inFlight = null;
           });
           return inFlight;
@@ -356,6 +365,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const channelUpdate = started?.ok
     ? createChannelUpdate({ root: appRoot, channel: env[CHANNEL_ENV]!, waitingOn, running: started.out, badUpdateFile: env[BAD_UPDATE_ENV], exit: () => closeForRestart(), log })
     : undefined;
+  // Only the supervised app that pulls, builds and restarts itself: the commit it started on is the code it built.
+  const appRevision = selfRestart?.running ?? null;
+  if (appRevision && /^[0-9a-f]{40}$/i.test(appRevision)) appRunning = { root: appRoot, revision: appRevision };
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({

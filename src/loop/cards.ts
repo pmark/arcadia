@@ -170,3 +170,26 @@ export function answersForTask(file: CardsFile, project: string, taskId: string,
       return `Operator answered "${card.title}": ${option ? option.label : "no option"}.${note}`;
     });
 }
+
+/** How long a report card (a "Done" or "Ready to merge" note with nothing to choose) stays unread before Arcadia files it. */
+export const REPORT_CARD_DAYS = 7;
+
+/**
+ * Files report cards nobody read within REPORT_CARD_DAYS: Arcadia marks them
+ * read, by time. They ask nothing (no options), so this answers no question
+ * and changes no task; it only stops old reports piling up as unanswered
+ * (273 on the operator's Mac, 2026-12-20). Cards that ask something, and
+ * fix-it cards, are never touched. Mutates the file; returns how many it filed.
+ */
+export function fileOldReports(file: CardsFile, now: Date, days = REPORT_CARD_DAYS): number {
+  const cutoff = now.getTime() - days * 86_400_000;
+  let filed = 0;
+  for (const card of file.cards) {
+    if (card.answer !== null || card.options.length > 0 || card.kind !== "done") continue;
+    const at = Date.parse(card.createdAt);
+    if (!Number.isFinite(at) || at > cutoff) continue;
+    card.answer = { optionId: null, note: `Filed after ${days} days unread.`, answeredAt: now.toISOString(), by: "arcadia" };
+    filed += 1;
+  }
+  return filed;
+}
