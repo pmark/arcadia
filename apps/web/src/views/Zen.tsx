@@ -357,17 +357,11 @@ function ZenAsk({
   const send = (choice: ZenChoice) => {
     setAsking(null);
     setChosen(choice);
-    if (choice.optionId === null) {
-      answerSoon({ cardId: card.id, optionId: "", label: choice.label, consequence: "" }, async () => {
-        await source.answerCard(card.id, { optionId: null, expectedRevision: card.selectionRevision });
-        bump();
-        notifyWrote();
-      });
-      return;
-    }
     const optionId = choice.optionId;
-    answerSoon({ cardId: card.id, optionId, label: choice.label, consequence: choice.consequence }, async () => {
-      const answered = await source.answerCard(card.id, { optionId, note: "Answered in Zen", expectedRevision: card.selectionRevision });
+    answerSoon({ cardId: card.id, optionId: optionId ?? "", label: choice.label, consequence: choice.consequence }, async () => {
+      const answered = await source.answerCard(card.id, {
+        optionId, note: optionId === null ? undefined : "Answered in Zen", expectedRevision: card.selectionRevision
+      });
       // Raised before the refetch, so the refusal is on screen before the card leaves the open list.
       if ((answered.answer?.refused?.length ?? 0) > 0) onRefused(answered, choice);
       onSent?.();

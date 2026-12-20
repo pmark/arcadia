@@ -137,6 +137,40 @@ it.each(["absent", "failed"])("preserves the established Zen and Focus answer wo
   await zen.click("Keep it");
   await act(async () => { await sendNow(host.a.id); });
   expect(host.api.listCards().find(({ id }) => id === host.a.id)?.answer).toMatchObject({ by: "operator", optionId: "yes" });
+  expect(zen.el.querySelector("h1")?.textContent).toContain("One thing needs you.");
+  expect(zen.el.textContent).toContain("Review Beta");
+});
+
+it("keeps informational notices passive, including when a selected Zen request becomes a notice", async () => {
+  const host = fixture();
+  host.api.importBoard({ title: "Focus", projects: [], steps: [] });
+  const notice = host.api.store.updateCards((file) => {
+    file.cards = [];
+    return raiseCard(file, { project: "a", taskId: null, kind: "done", questionKey: "notice", title: "The check is complete", body: "The result is ready." }, host.now()).card;
+  });
+  const zen = await client(host, <Zen />);
+  await zen.refresh();
+  expect(zen.el.querySelector("h1")?.textContent).toBe("All calm.");
+  expect(zen.el.textContent).not.toMatch(/Show me|Got it/);
+  expect(host.api.listCards().find(({ id }) => id === notice.id)?.answer).toBeNull();
+  expect((await ROUTES.workPriority.call(zen.source))?.ranked).toEqual([]);
+
+  const request = host.question("a", "Review the change");
+  await zen.refresh();
+  await zen.click("Show me");
+  expect(sessionStorage.getItem("arcadia.zen.selected-request")).toContain(request.id);
+  host.api.store.updateCards((file) => {
+    const stored = file.cards.find(({ id }) => id === request.id)!;
+    stored.kind = "failed";
+    stored.options = [];
+  });
+  await zen.refresh();
+  expect(zen.el.querySelector("h1")?.textContent).toBe("This request changed.");
+  expect(zen.el.textContent).not.toMatch(/Got it|Keep it/);
+  await zen.click("Back to calm");
+  expect(zen.el.querySelector("h1")?.textContent).toBe("All calm.");
+  expect(sessionStorage.getItem("arcadia.zen.selected-request")).toBeNull();
+  expect(host.api.listCards().every((card) => card.answer === null)).toBe(true);
 });
 
 it.each(["fixed", "check-wrong"])("keeps the fix-it %s answer usable through benign rechecks", async (option) => {
