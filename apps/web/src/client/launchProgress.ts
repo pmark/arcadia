@@ -101,13 +101,66 @@ export function launchProgress(step: BoardStep, pending: PendingLaunch | null): 
 const pending = new Map<string, PendingLaunch>();
 const listeners = new Set<() => void>();
 
+/**
+ * Unresolved launches survive a normal reload in the same browser session
+ * (#3732): this tab's sessionStorage, read when the page first asks, written
+ * only when a deliberate press is sent or answered. Reading writes nothing.
+ */
+export const PENDING_LAUNCHES_KEY = "arcadia:pending-launches";
+let hydrated = false;
+
+function hydrate(): void {
+  if (hydrated) return;
+  hydrated = true;
+  let raw: string | null;
+  try {
+    raw = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(PENDING_LAUNCHES_KEY);
+  } catch {
+    return;
+  }
+  if (!raw) return;
+  try {
+    const stored = JSON.parse(raw) as Record<string, unknown>;
+    for (const [code, value] of Object.entries(stored)) {
+      const entry = parsePending(value);
+      // The page that was waiting for the answer is gone: an in-flight request is now unknown.
+      if (entry) pending.set(code, entry.phase === "requested" ? { ...entry, phase: "unknown" } : entry);
+    }
+  } catch {
+    // Unreadable: keep nothing rather than guess, and leave the stored text as it is.
+  }
+}
+
+function parsePending(value: unknown): PendingLaunch | null {
+  const v = value as { baseline?: Partial<LaunchBaseline>; phase?: unknown } | null;
+  const b = v?.baseline;
+  if (!b || (v.phase !== "requested" && v.phase !== "answered" && v.phase !== "unknown")) return null;
+  const id = (x: unknown) => x === null || typeof x === "string";
+  if (!id(b.taskId) || !id(b.attemptId) || typeof b.attempts !== "number" || !Number.isFinite(b.attempts)) return null;
+  return { baseline: { taskId: b.taskId ?? null, attemptId: b.attemptId ?? null, attempts: b.attempts }, phase: v.phase };
+}
+
+function persist(): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (pending.size === 0) sessionStorage.removeItem(PENDING_LAUNCHES_KEY);
+    else sessionStorage.setItem(PENDING_LAUNCHES_KEY, JSON.stringify(Object.fromEntries(pending)));
+  } catch {
+    // Storage full or blocked: this page still holds the record in memory.
+  }
+}
+
 export function pendingLaunch(code: string): PendingLaunch | null {
+  hydrate();
   return pending.get(code) ?? null;
 }
 
+/** Called only from a deliberate press: when it is sent, answered, refused or its answer is lost. */
 export function setPendingLaunch(code: string, value: PendingLaunch | null): void {
+  hydrate();
   if (value) pending.set(code, value);
   else pending.delete(code);
+  persist();
   for (const listener of [...listeners]) listener();
 }
 
@@ -155,5 +208,7 @@ export function mayRequestLaunch(step: BoardStep): boolean {
 export function resetPendingLaunchesForTests(): void {
   pending.clear();
   refusals.clear();
+  // The next read hydrates from this tab's storage again, as a reloaded page would.
+  hydrated = false;
   for (const listener of [...listeners]) listener();
 }

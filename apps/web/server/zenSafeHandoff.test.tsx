@@ -16,7 +16,7 @@ import { AgentRouter } from "../../../src/loop/agents.ts";
 import { LoopApi } from "../../../src/loop/api.ts";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
-import { launchBaseline, launchProgress, mayRequestLaunch, resetPendingLaunchesForTests, setPendingLaunch } from "../src/client/launchProgress.ts";
+import { PENDING_LAUNCHES_KEY, launchBaseline, launchProgress, mayRequestLaunch, resetPendingLaunchesForTests, setPendingLaunch } from "../src/client/launchProgress.ts";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { OperatorError, type BoardStep, type OperatorSource } from "../src/contract/operator.ts";
 import { Focus } from "../src/views/Focus.tsx";
@@ -109,10 +109,14 @@ async function device(source: OperatorSource, node: ReactNode) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  cleanups.push(() => {
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false;
     act(() => root.unmount());
     el.remove();
-  });
+  };
+  cleanups.push(close);
   const Refresh = () => {
     const bump = useBump();
     return <button type="button" className="test-refresh" onClick={bump}>Refresh test client</button>;
@@ -136,7 +140,7 @@ async function device(source: OperatorSource, node: ReactNode) {
     expect(found, `row ${code}`).toBeDefined();
     return found!;
   };
-  return { el, sheet, buttons, press, refresh, row };
+  return { el, sheet, buttons, press, refresh, row, close };
 }
 
 const stageWords = (where: ParentNode) =>
@@ -477,5 +481,117 @@ describe("telling a launch only from evidence", () => {
     const ended = { ...step, task: { id: "t1", status: "failed", attempts: 1, last: { id: "a1", workerId: "w", endedAt: "2026-12-19T12:05:00.000Z", outcome: "failed", summary: null } } } as unknown as BoardStep;
     expect(mayRequestLaunch(ended)).toBe(true);
     expect(launchProgress(ended, { baseline, phase: "unknown" })!.word).toBe("Failed");
+  });
+});
+
+/** A normal reload in the same browser session: the page and its memory go, this tab's sessionStorage stays. */
+async function reload(gone: { close: () => void }, source: OperatorSource, node: ReactNode) {
+  gone.close();
+  resetPendingLaunchesForTests();
+  return device(source, node);
+}
+
+const launchWrites = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([key]) => key === PENDING_LAUNCHES_KEY).length;
+
+describe("an unresolved launch across a reload (#3732)", () => {
+  it("lost before the host saw it: after a reload it still says Checking start, offers no launch and sends nothing", async () => {
+    const h = host();
+    let posts = 0;
+    const lossy = () => {
+      const source = h.source();
+      source.launchStep = async () => {
+        posts += 1;
+        throw new TypeError("Failed to fetch");
+      };
+      return source;
+    };
+    const before = await device(lossy(), <Focus step="PREP" />);
+    await before.press("Launch agent");
+    expect(before.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    const after = await reload(before, lossy(), <Focus step="PREP" />);
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    expect(after.buttons()).not.toContain("Launch agent");
+    expect(after.buttons()).not.toContain("Launch again");
+    expect(after.buttons(after.row("PREP"))).not.toContain("Launch agent");
+    await after.press("Check again");
+    expect(posts).toBe(1);
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(h.step("PREP").task).toBeNull();
+  });
+
+  it("a request still in flight at the reload comes back as unknown, never as launchable", async () => {
+    const h = host();
+    let posts = 0;
+    const source = h.source();
+    // The request never answers before the page goes.
+    source.launchStep = () => {
+      posts += 1;
+      return new Promise<BoardStep>(() => {});
+    };
+    const before = await device(source, <Focus step="PREP" />);
+    await before.press("Launch agent");
+    expect(before.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Requested");
+    const after = await reload(before, h.source(), <Focus step="PREP" />);
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    expect(after.buttons()).not.toContain("Launch agent");
+    expect(posts).toBe(1);
+    expect(h.calls).toEqual([]);
+    expect(h.launcher.starts).toHaveLength(0);
+  });
+
+  it("with the linked attempt on the host, a reload shows it running from that evidence; a later change stays read-only", async () => {
+    const h = host();
+    const source = h.source();
+    const real = source.launchStep.bind(source);
+    source.launchStep = async (code, revision) => {
+      await real(code, revision);
+      throw new TypeError("Failed to fetch");
+    };
+    const before = await device(source, <Focus step="PREP" />);
+    await before.press("Launch agent");
+    expect(h.launcher.starts).toHaveLength(1);
+    const after = await reload(before, h.source(), <Focus step="PREP" />);
+    const attempt = h.step("PREP").task!.last!;
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+    expect(stageWords(after.sheet()!)).toEqual(["Requested:yes", "Accepted:yes", "Running:yes", "Finished:no"]);
+    expect(after.sheet()!.querySelector('[data-stage="Accepted"]')!.getAttribute("title")).toBe(`Attempt ${attempt.id} on task ${h.step("PREP").task!.id}`);
+    expect(after.buttons()).not.toContain("Launch agent");
+
+    // The step's words change on the host: the sheet asks for review and still shows the launch only read-only.
+    h.api.reviseBoardStep("PREP", { detail: "Review and rewrite the notes", why: "Scope grew", by: "rowan" });
+    await after.refresh();
+    expect(after.sheet()!.textContent).toContain("Review this step again");
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+    expect(after.buttons()).not.toContain("Launch agent");
+    expect(after.buttons()).not.toContain("Launch again");
+    expect(h.calls.filter((c) => c.layer === "LoopApi.launchBoardStep")).toHaveLength(1);
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("looking writes nothing: render, refresh and reload hydration leave the launch record untouched", async () => {
+    const h = host();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const removeItem = vi.spyOn(Storage.prototype, "removeItem");
+    cleanups.push(() => {
+      setItem.mockRestore();
+      removeItem.mockRestore();
+    });
+    const look = await device(h.source(), <Focus step="PREP" />);
+    await look.refresh();
+    const again = await reload(look, h.source(), <Focus step={null} />);
+    await again.refresh();
+    expect(launchWrites(setItem) + launchWrites(removeItem)).toBe(0);
+    expect(sessionStorage.getItem(PENDING_LAUNCHES_KEY)).toBeNull();
+
+    // A stored unresolved launch is read on reload, not rewritten (not even its in-flight phase).
+    const stored = JSON.stringify({ PREP: { baseline: { taskId: null, attemptId: null, attempts: 0 }, phase: "requested" } });
+    sessionStorage.setItem(PENDING_LAUNCHES_KEY, stored);
+    setItem.mockClear();
+    const reloaded = await reload(again, h.source(), <Focus step="PREP" />);
+    await reloaded.refresh();
+    expect(reloaded.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Checking start");
+    expect(launchWrites(setItem) + launchWrites(removeItem)).toBe(0);
+    expect(sessionStorage.getItem(PENDING_LAUNCHES_KEY)).toBe(stored);
+    expect(h.calls).toEqual([]);
   });
 });
