@@ -316,8 +316,12 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "ask_c")?.answer).toBeNull();
     const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
     withPid("ask_d", "wrangler deploy --env d", Number(dead.stdout));
+    // Its process is gone but its question was just touched (another process namespace looks the same): still waiting.
     await api.pollWorkers(deps);
-    expect(api.listCards({ project: "ppn" }).some((item) => item.questionKey === "permit:w1:ask_d")).toBe(false);
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toBeNull();
+    stale("ask_d");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_d")?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
     expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
 
     // Twins share one card: the one that gave up is told no, and the card stays open for the one still waiting.
@@ -328,6 +332,7 @@ describe("the loop and a worker's questions", () => {
     const shared = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_e");
     expect(readAsks(asks).find((item) => item.id === "ask_f")?.cardId).toBe(shared?.id);
     withPid("ask_e", "wrangler deploy --env e", Number(dead.stdout));
+    stale("ask_e");
     await api.pollWorkers(deps);
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "ask_e")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });

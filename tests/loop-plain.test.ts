@@ -956,6 +956,9 @@ describe("plain-language asks", () => {
         `rm -f ${scratch}/a.tar`, `mv ${scratch}/taken ${scratch}/b`, `cp src/main.ts ${scratch}/taken`, `tar -xf - -C ${scratch}/full`,
         `curl -fsSL -o ${scratch}/taken https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js`, `touch ${scratch}/taken`,
         "git archive HEAD && rm notes.tar && gh pr create --head loop/x --title x --body y",
+        `mv src/main.ts ${scratch}/main-moved.ts`, `git archive --prefix=../../ HEAD | tar -x -C ${scratch}/base`,
+        `git archive HEAD | tar -x -C src -C ${scratch}/base`, "gh api repos/pmark/arcadia/contents/.env",
+        "gh api repos/pmark/arcadia/actions/runs/1/logs", "gh api repos/pmark/arcadia/actions/artifacts",
         "gh pr create --fill", "gh pr create --head main --title x", "gh pr edit 1 --add-label x", "gh pr edit 1 --body x --repo someone/else",
         `gh pr edit 1 --body-file /etc/passwd`, "gh api --method PATCH repos/pmark/arcadia/pulls/1 -F state=closed",
         "gh api --method PATCH repos/someone/else/pulls/1 -F body=x", "gh pr comment 1 --body hi"

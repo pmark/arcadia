@@ -1452,11 +1452,11 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     // A flag can name a place of its own ("cp -t /etc", "--target-directory=…"), so only flags that name nothing pass as routine.
     const plainFlags = name !== "ln" && args.every((arg) => !arg.startsWith("-") || arg === "--" || FILE_FLAGS[name].test(arg));
     // Its scratch folder (/tmp) is shared: new folders there, or a copy onto a new name, touch nothing of anyone else's. A move
-    // takes only its own files out of its copy; a scratch file may be someone else's.
+    // takes only its own leftovers out of its copy (any other file may hold unsaved edits); a scratch file may be someone else's.
     const moving = name === "cp" || name === "mv";
     if (plainFlags && !moving && name !== "touch" && targets.every((target) => scratchPlace(target, where))) return { kind: "files", routine: true };
     if (plainFlags && moving && targets.length >= 2 && scratchPlace(targets.at(-1)!, where) && newScratch(targets.slice(0, -1), targets.at(-1)!)
-      && targets.slice(0, -1).every((target) => tidyTarget(target, where) || (name === "cp" && scratchPlace(target, where)))) {
+      && targets.slice(0, -1).every((target) => name === "cp" ? tidyTarget(target, where) || scratchPlace(target, where) : tidyTarget(target, where) && LEFTOVER_FILE.test(target))) {
       return { kind: "files", routine: true };
     }
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
@@ -1791,7 +1791,7 @@ function gitPiece(args: string[]): Piece {
       return { kind: "look", routine: ["rev-parse", "ls-files", "describe", "merge-base"].includes(verb) && rest.every((arg) => !arg.includes(":")) };
     case "archive":
       // To its output, for a tar beside it to unpack: no --output, --remote or --exec.
-      return rest.every((arg) => /^--(format=(tar|zip)|prefix=[\w.-]{1,60}\/?)$/.test(arg) || arg === "--" || (!arg.startsWith("-") && !arg.includes(":") && !/[$`]/.test(arg)))
+      return rest.every((arg) => (/^--(format=(tar|zip)|prefix=[\w-][\w.-]{0,59}\/?)$/.test(arg) && !arg.includes("..")) || arg === "--" || (!arg.startsWith("-") && !arg.includes(":") && !/[$`]/.test(arg)))
         ? { kind: "look", routine: true, ownArchive: true }
         : { kind: "unknown" };
     case "branch":
@@ -2076,7 +2076,9 @@ function ownRepoRead(args: string[], where: Where): boolean {
     else return false;
   }
   const own = `repos/${where.repo.toLowerCase()}/`;
-  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !address.includes("..") && !/\/(graphql|secrets|keys|hooks|invitations)(\/|$)/i.test(address);
+  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !address.includes("..") && !/\/(graphql|secrets|keys|hooks|invitations|logs|artifacts|environments|variables)(\/|$)/i.test(address)
+    // A file's contents through the API is still that file: never a key.
+    && !(/\/contents\//i.test(address) && secretFile(address.slice(address.toLowerCase().indexOf("/contents/") + "/contents/".length)));
 }
 
 /** "gh api --method PATCH repos/<own>/pulls/<n> -F body=@file": rewords a pull request and nothing else. */
@@ -2791,6 +2793,8 @@ function tarPiece(args: string[], where: Where): Piece {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "-C") {
+      // One -C only: tar changes folder at each one, so an earlier one could decide where members land.
+      if (into !== null) return { kind: "unknown" };
       into = args[++index] ?? null;
       continue;
     }

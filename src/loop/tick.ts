@@ -412,21 +412,27 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
  * asker) counts as abandoned once untouched for this long.
  */
 export const ASK_WAITER_GONE_MS = 10 * 60_000;
+/** The asker touches its question every minute; two missed touches with its process gone means nobody waits. */
+export const ASK_TOUCH_GONE_MS = 2.5 * 60_000;
 
 function waiterGone(dir: string, ask: PermitAsk): boolean {
+  let age: number;
+  try {
+    age = Date.now() - statSync(path.join(dir, `${ask.id}.json`)).mtimeMs;
+  } catch {
+    return false;
+  }
   if (ask.pid !== undefined) {
+    // A live process is waiting, however long the computer slept. A missing one is gone only if it also stopped touching
+    // its question: an asker seen through another process namespace looks missing but keeps touching.
     try {
       process.kill(ask.pid, 0);
       return false;
     } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ESRCH";
+      return (error as NodeJS.ErrnoException).code === "ESRCH" && age > ASK_TOUCH_GONE_MS;
     }
   }
-  try {
-    return Date.now() - statSync(path.join(dir, `${ask.id}.json`)).mtimeMs > ASK_WAITER_GONE_MS;
-  } catch {
-    return false;
-  }
+  return age > ASK_WAITER_GONE_MS;
 }
 
 /** What a worker hears when a request is turned down before the operator is asked. */
