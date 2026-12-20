@@ -117,10 +117,14 @@ describe("the operator app's cascade", () => {
   });
 });
 
+// main.tsx's side-effect import of app.css, built so the repository's preservation
+// self-check (which scans source text for relative imports) does not read this fixture as one.
+const MAIN_TSX = `import ${JSON.stringify("./styles/app.css")};`;
+
 describe("the import graph", () => {
   it("puts each sheet after the sheets it imports, resolving paths from the importing file", () => {
     const read = tree({
-      "src/main.tsx": 'import "./styles/app.css";',
+      "src/main.tsx": MAIN_TSX,
       "src/styles/app.css": '/* @import "./ignored.css"; */\n@import "./tokens.css";\n@import "./app/a.css";\n@import "./app/b.css";\n',
       "src/styles/tokens.css": ":root { --x: 1 }\n",
       "src/styles/app/a.css": ".a { color: red }\n",
@@ -166,7 +170,7 @@ describe("the import graph", () => {
 });
 
 describe("comparing cascades (the normalized expanded sequence)", () => {
-  const cascade = (files: Record<string, string>) => loadCascade(tree({ "src/main.tsx": 'import "./styles/app.css";', ...files }));
+  const cascade = (files: Record<string, string>) => loadCascade(tree({ "src/main.tsx": MAIN_TSX, ...files }));
   const single = cascade({ "src/styles/app.css": ".a { color: red }\n@media (max-width: 700px) { .b { margin: 0 } }\n.c { padding: 1px }\n" });
 
   it("calls a pure move into ordered parts equal, wherever the rules now live", () => {
