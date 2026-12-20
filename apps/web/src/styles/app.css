@@ -7099,3 +7099,33 @@ details.activity-item[open] > .activity-item-line .step-line {
   color: var(--color-ink-secondary);
   overflow-wrap: anywhere;
 }
+
+/* The shared next step on Project and Focus (components/SharedNext.tsx). */
+.shared-facts {
+  margin: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.shared-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.shared-top .shared-facts {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+.shared-why ul,
+.shared-batch {
+  margin: 0;
+  padding-inline-start: 1.1em;
+  overflow-wrap: anywhere;
+}
+.shared-why summary {
+  cursor: pointer;
+}
+.shared-cause {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.shared-also {
+  flex-wrap: wrap;
+}
