@@ -1,10 +1,11 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { ASK_WAITER_GONE_MS } from "../src/loop/tick.js";
 import { pathToFileURL } from "node:url";
 import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
 import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY } from "../src/loop/workers.js";
@@ -270,6 +271,73 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
     // Permission answers never reach a later brief as standing permission.
     expect(card.questionKey.startsWith("permit:")).toBe(true);
+  });
+
+  it("closes a card nobody waits for any more, and raises none for a question already abandoned", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    const stale = (id: string) => {
+      const old = new Date(Date.now() - ASK_WAITER_GONE_MS - 60_000);
+      utimesSync(path.join(asks, `${id}.json`), old, old);
+    };
+
+    ask(asks, "ask_a", "wrangler deploy");
+    await api.pollWorkers(deps);
+    const card = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_a");
+    expect(card?.answer).toBeNull();
+    // The asker stopped touching its question (its hook timed out) while the worker carried on.
+    stale("ask_a");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.id === card?.id)?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_a")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+
+    // Found already abandoned: no card at all.
+    ask(asks, "ask_b", "wrangler deploy --env staging");
+    stale("ask_b");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).some((item) => item.questionKey === "permit:w1:ask_b")).toBe(false);
+    expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
+
+    // A waiter that names its process is judged by it, not by the clock: a laptop that slept leaves an old time on a live waiter.
+    const withPid = (id: string, command: string, pid: number) =>
+      writeFileSync(path.join(asks, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command }, at: new Date().toISOString(), pid }));
+    withPid("ask_c", "wrangler deploy --env c", process.pid);
+    stale("ask_c");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_c")?.answer).toBeNull();
+    expect(readAsks(asks).find((item) => item.id === "ask_c")?.answer).toBeNull();
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+    withPid("ask_d", "wrangler deploy --env d", Number(dead.stdout));
+    // Its process is gone but its question was just touched (another process namespace looks the same): still waiting.
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toBeNull();
+    stale("ask_d");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_d")?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+
+    // Twins share one card: the one that gave up is told no, and the card stays open for the one still waiting.
+    withPid("ask_e", "wrangler deploy --env e", process.pid);
+    await api.pollWorkers(deps);
+    withPid("ask_f", "wrangler deploy --env e", process.pid);
+    await api.pollWorkers(deps);
+    const shared = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_e");
+    expect(readAsks(asks).find((item) => item.id === "ask_f")?.cardId).toBe(shared?.id);
+    withPid("ask_e", "wrangler deploy --env e", Number(dead.stdout));
+    stale("ask_e");
+    await api.pollWorkers(deps);
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_e")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_f")?.answer).toBeNull();
+    expect(api.listCards({ project: "ppn" }).find((item) => item.id === shared?.id)?.answer).toBeNull();
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {

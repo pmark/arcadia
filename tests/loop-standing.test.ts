@@ -91,6 +91,22 @@ describe("Always allow requests like this", () => {
     expect(offer("mcp__chrome_devtools__new_page", { url: "https://example.com" })).toBeNull();
   });
 
+  it("offers one rule for every web search, in either tool, and none for opening pages", () => {
+    const search = { search_query: [{ q: "Portland therapists directory" }], response_length: "short" };
+    const plain = plainForPermit("webrun", search, {});
+    expect(plain.tier).toBe("check");
+    const shape = standingShape("webrun", search, plain, {});
+    expect(shape).toMatchObject({ tool: "WebSearch", label: "Web: search the web" });
+    const rule = { ...shape!, id: "r1", createdAt: "2026-12-20T00:00:00Z", from: "card" } as StandingRule;
+    expect(standingMatch([rule], "WebSearch", { query: "phaser 4 docs" }, {})).toBe(rule);
+    expect(standingMatch([rule], "webrun", { search_query: [{ q: "x" }, { q: "y" }] }, {})).toBe(rule);
+    const open = { open: [{ ref_id: "https://www.therapyden.com/therapists/us/or/portland" }], response_length: "short" };
+    expect(plainForPermit("webrun", open, {}).sentence).toBe("The builder wants to read pages on www.therapyden.com.");
+    expect(standingShape("webrun", open, plainForPermit("webrun", open, {}), {})).toBeNull();
+    expect(standingMatch([rule], "webrun", open, {})).toBeNull();
+    expect(standingMatch([rule], "webrun", { search_query: [{ q: "x" }], open: [] }, {})).toBeNull();
+  });
+
   it("saves each shape once, and can be removed", () => {
     const state = mkdtempSync(path.join(tmpdir(), "arcadia-standing-"));
     temporary.push(state);

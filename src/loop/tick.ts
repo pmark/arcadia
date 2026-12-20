@@ -9,6 +9,8 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
+import { statSync } from "node:fs";
+import path from "node:path";
 import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
@@ -283,6 +285,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     try {
       if (ask.answer === null && ask.cardId === null) {
         if (ended) continue;
+        // Nobody waits for it any more: no card.
+        if (waiterGone(dir, ask)) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" });
+          continue;
+        }
         // The worker asked again for what an open card already asks: this ask shares that card and its answer.
         const twin = asks.find((other) => other !== ask && other.cardId !== null && other.answer === null && sameAsk(other, ask)
           && deps.store.readCards().cards.some((card) => card.id === other.cardId && card.answer === null));
@@ -351,6 +358,16 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       if (ask.cardId === null) continue;
       const card = deps.store.readCards().cards.find((item) => item.id === ask.cardId);
       if (!card) continue;
+      if (ask.answer === null && !ended && waiterGone(dir, ask)) {
+        // Nobody is waiting for this answer any more (the hook or server that asked timed out or ended, and the worker
+        // carried on without it): the card would only be noise, so it closes now instead of when the run ends.
+        writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" });
+        ask.answer = { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" };
+        // A twin that shares this card and is still waiting keeps it open: the operator's answer still reaches that one.
+        const waiting = asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !waiterGone(dir, other));
+        if (!waiting) closeAskCard(deps.store, card.id, "The worker stopped waiting for this answer and carried on without it, so nothing was allowed.", at);
+        continue;
+      }
       if (ask.answer === null) {
         // A rule saved since this card went up answers it too: the card closes and says so.
         const standing = card.answer || card.plain?.tier === "always-ask" || !card.options.some((option) => option.id === "allow") ? null : standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId));
@@ -374,7 +391,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
           closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
         }
-      } else if (!card.answer) {
+      } else if (!card.answer && !asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !ended && !waiterGone(dir, other))) {
         const why = ask.answer.by === "timeout"
           ? "Nobody answered in time, so the worker was told no."
           : ask.answer.message === "The worker stopped waiting."
@@ -386,6 +403,36 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       // One bad question never stops the poll; the next poll tries again.
     }
   }
+}
+
+/**
+ * Whoever asks (the permit server, the Codex guard hook) writes its process id into the question and touches the file
+ * every minute while it waits (loop-permit-server.mjs askOperator). A question whose process has ended has nobody
+ * waiting on it; a live process is waiting, however long the computer slept. A question with no process id (an older
+ * asker) counts as abandoned once untouched for this long.
+ */
+export const ASK_WAITER_GONE_MS = 10 * 60_000;
+/** The asker touches its question every minute; two missed touches with its process gone means nobody waits. */
+export const ASK_TOUCH_GONE_MS = 2.5 * 60_000;
+
+function waiterGone(dir: string, ask: PermitAsk): boolean {
+  let age: number;
+  try {
+    age = Date.now() - statSync(path.join(dir, `${ask.id}.json`)).mtimeMs;
+  } catch {
+    return false;
+  }
+  if (ask.pid !== undefined) {
+    // A live process is waiting, however long the computer slept. A missing one is gone only if it also stopped touching
+    // its question: an asker seen through another process namespace looks missing but keeps touching.
+    try {
+      process.kill(ask.pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH" && age > ASK_TOUCH_GONE_MS;
+    }
+  }
+  return age > ASK_WAITER_GONE_MS;
 }
 
 /** What a worker hears when a request is turned down before the operator is asked. */

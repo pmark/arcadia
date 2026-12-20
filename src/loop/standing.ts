@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { BROWSER_LOOK_SENTENCE, GITHUB_READ_SENTENCE, LOCAL_TOOLS, LOOK_SENTENCE, UNKNOWN_SENTENCE, browserLook, insideWord, soundsDangerous, splitCommand, type PlainAsk } from "./plain.js";
+import { BROWSER_LOOK_SENTENCE, GITHUB_READ_SENTENCE, LOCAL_TOOLS, LOOK_SENTENCE, UNKNOWN_SENTENCE, WEB_SEARCH_SENTENCE, browserLook, insideWord, soundsDangerous, splitCommand, webSearch, type PlainAsk } from "./plain.js";
 import { writeJsonAtomic } from "./store.js";
 
 export const STANDING_FILE = "standing-allows.json";
@@ -72,6 +72,8 @@ export function standingShape(tool: string, input: Record<string, unknown>, plai
   if (!plain || plain.tier === "always-ask") return null;
   const browser = browserShape(tool, input, context);
   if (browser && plain.sentence.startsWith(BROWSER_LOOK_SENTENCE)) return browser;
+  // Searching the web reads results and changes nothing: one rule covers every search, in either tool.
+  if (webSearch(tool, input) && plain.sentence === WEB_SEARCH_SENTENCE) return { tool: "WebSearch", shape: [], ownRepo: false, label: "Web: search the web" };
   if (!(plain.sentence === UNKNOWN_SENTENCE || plain.sentence.startsWith(LOOK_SENTENCE) || plain.sentence.startsWith(GITHUB_READ_SENTENCE))) return null;
   if (tool === "Bash") {
     const command = typeof input.command === "string" ? input.command : "";
@@ -92,6 +94,7 @@ export function standingMatch(rules: readonly StandingRule[], tool: string, inpu
     if (!shape || !inOwnCopy(input, context)) return null;
     return rules.find((rule) => rule.tool === "Bash" && fits(rule.shape, shape)) ?? null;
   }
+  if (webSearch(tool, input)) return rules.find((item) => item.tool === "WebSearch") ?? null;
   const browser = browserShape(tool, input, context);
   if (browser) return rules.find((item) => item.tool === tool && JSON.stringify(item.shape) === JSON.stringify(browser.shape)) ?? null;
   const rule = rules.find((item) => item.tool === tool);
