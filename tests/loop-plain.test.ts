@@ -798,6 +798,7 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"Design Draft" "placeholder"', topn: 5 }],
       ["mcp__codex_apps__github__search_issues", { query: 'repo:pmark/arcadia "walk-away" "REQ-12"', topn: 10 }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:PMark/Arcadia is:open label:bug walk" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia label:team/platform" }],
       ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "pmark/arcadia", issue_number: 3627 }],
       ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:loop/task_b975ebeafc-att_c63947b41d", state: "all", topn: 1 }],
       ["clocksleep", { duration_ms: 45000 }]

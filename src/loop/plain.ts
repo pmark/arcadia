@@ -284,7 +284,7 @@ interface GithubTool {
 }
 
 /** A search term that only narrows within a repository: plain words, or is:, state:, in:, label:, author: with a plain value. */
-const NARROWING = /^(?:"[\w.-]{1,100}"|[\w.-]{1,100}|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w.\/-]{1,100})$/;
+const NARROWING = /^(?:"[\w.-]{1,100}"|[\w.-]{1,100}|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w./-]{1,100})$/;
 /** Boolean words widen a search past the repository ("repo:x OR is:open" is every repository's open issues). */
 const SEARCH_BOOLEAN = /^"?(or|and|not)"?$/i;
 
