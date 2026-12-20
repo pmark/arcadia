@@ -28,6 +28,8 @@ export interface ReadCache {
 
 /** One read as it was last seen: its tag, or (from a host that sends none) its text, and the object made from it. */
 export interface ReadEntry {
+  /** Which read put it here (they count up), so a slow older read never replaces a newer one. */
+  seq?: number;
   tag: string | null;
   text: string | null;
   value: unknown;
@@ -75,6 +77,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
   const reading = new Map<string, { run: Promise<unknown>; at: number }>();
   /** Moves on as each write starts and ends: a read begun before a write never answers one asked after it. */
   let writes = 0;
+  /** Counts reads asked (ReadEntry.seq). */
+  let asked = 0;
 
   /** A GET: shared while in flight, conditional on the tag held, the same object when nothing changed. */
   function read<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -84,6 +88,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     // Only reads asked together share (one refresh drawing several views): a read asked later may follow a change
     // made outside this source (a coordinator turn), so it goes to the host itself.
     if (going && Date.now() - going.at < SHARE_MS) return going.run as Promise<T>;
+    const mine = ++asked;
     const run = (async () => {
       const held = cache.get(url);
       const res = await fetch(url, { method: "GET", headers: held?.tag ? { "if-none-match": held.tag } : undefined, signal, cache: "no-store" });
@@ -96,7 +101,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       if (value === undefined) throw new OperatorError("unavailable", `Unreadable reply from ${url}`);
       const tag = res.headers.get("etag");
       // With a tag the host says what changed; the text (megabytes for a Project) is kept only where there is none.
-      cache.set(url, { tag, text: tag ? null : text, value: DEV ? deepFreeze(value) : value });
+      const newest = cache.get(url);
+      if (!newest || (newest.seq ?? 0) < mine) cache.set(url, { seq: mine, tag, text: tag ? null : text, value: DEV ? deepFreeze(value) : value });
       return value as T;
     })();
     if (shared) {

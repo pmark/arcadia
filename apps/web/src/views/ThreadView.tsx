@@ -104,7 +104,10 @@ export function ThreadView({
   // The words just sent here, and the reply as it streams, drawn at once (client/talk.tsx), until the thread carries them.
   const turn = turnIn(useTalk().pending[project.slug], t);
   const ids = new Set(messages.map((m) => m.id));
-  const showSaid = !!turn?.words && !(turn.said && ids.has(turn.said.id));
+  // Already in the thread: by its id once the host said so, or (a refresh can land first) by its words since it was sent.
+  const stored = (m: ConversationMessage) =>
+    turn?.said ? m.id === turn.said.id : m.from.kind === "operator" && m.parts.some((p) => p.kind === "text" && p.text === turn?.words) && (!turn?.sentAt || Date.parse(m.at) >= Date.parse(turn.sentAt) - 60_000);
+  const showSaid = !!turn?.words && !messages.some(stored);
   const showReply = !!turn && !(turn.reply && ids.has(turn.reply.id));
 
   useArrivals(content, t.key, [turn?.said?.id, turn?.reply?.id]);
@@ -169,7 +172,7 @@ export function ThreadView({
               )}
               {fold.rest.map(line)}
               {turn && showSaid && (
-                <ThreadLine key="turn:said" message={{ id: "turn:said", project: project.slug, at: turnAt(turn), from: { kind: "operator" }, parts: [{ kind: "text", text: turn.words! }] }} coordinator={coordinator} project={project} people={people} cards={rest} />
+                <ThreadLine key="turn:said" message={turn.said ?? { id: "turn:said", project: project.slug, at: turnAt(turn), from: { kind: "operator" }, parts: [{ kind: "text", text: turn.words! }] }} coordinator={coordinator} project={project} people={people} cards={rest} here={t.key} />
               )}
               {turn && showReply && (turn.reply ? <ThreadLine key="turn:reply" message={turn.reply} coordinator={coordinator} project={project} people={people} cards={rest} /> : <ThreadStreaming key="turn:reply" turn={turn} persona={coordinator} people={people} />)}
             </ol>
@@ -194,7 +197,8 @@ export function ThreadView({
 /** The turn in flight, when it was sent in this thread. */
 export function turnIn(turn: Pending | undefined, t: Pick<ThreadSummary, "key">): Pending | undefined {
   if (!turn?.words) return undefined;
-  const key = turn.said?.thread?.key ?? (turn.about ? threadKey(turn.about) : GENERAL_KEY);
+  const about = turn.said?.about ?? turn.about;
+  const key = turn.said?.thread?.key ?? (about ? threadKey(about) : GENERAL_KEY);
   return key === t.key ? turn : undefined;
 }
 
@@ -302,7 +306,7 @@ export function ThreadLine({
 }) {
   const speaker = speakerOf(message, coordinator);
   const text = message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : []));
-  const parts = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture" && !(p.kind === "about" && here !== null && threadKey(p.about) === here));
+  const parts = message.parts.filter((p) => p.kind !== "text" && p.kind !== "picture" && !(p.kind === "about" && here !== null && threadKey(p.about) === here && !(p.about.kind === "step" && p.about.at !== undefined)));
   const at = new Date(message.at);
   const time = (
     <time className="t-label tmsg-time" dateTime={message.at} title={at.toLocaleString()}>

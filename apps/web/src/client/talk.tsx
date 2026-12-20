@@ -34,6 +34,8 @@ export interface Pending {
   about?: About;
   /** Which send this is: a new number for each message sent, so a view can tell a second send from a turn that grew. */
   sent?: number;
+  /** When it was sent (this device's clock). */
+  sentAt?: string;
 }
 
 /** What the host did with a message, from its own answer. */
@@ -145,7 +147,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       const abort = new AbortController();
       turns.current.get(slug)?.abort();
       turns.current.set(slug, abort);
-      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null, words: t, sent: ++sends, ...(extra.about ? { about: extra.about } : {}) } }));
+      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null, words: t, sent: ++sends, sentAt: new Date().toISOString(), ...(extra.about ? { about: extra.about } : {}) } }));
       let said: ConversationMessage | null = null;
       let stored: ConversationMessage | null = null;
       await run(async () => {
@@ -173,9 +175,11 @@ export function TalkProvider({ children }: { children: ReactNode }) {
         }
         return true;
       });
-      if (turns.current.get(slug) === abort) turns.current.delete(slug);
+      const owns = turns.current.get(slug) === abort;
+      if (owns) turns.current.delete(slug);
       // Keep the turn on screen until the refetched thread carries the reply, so nothing blinks out.
-      if (!stored) settle(slug);
+      // A send that a newer one replaced leaves the newer one's turn alone.
+      if (!stored && owns) settle(slug);
       return said ? { said, storedOnly: false, reply: stored } : false;
     },
     [overHttp, coordinator.known, coordinator.live, run, patch, settle, announceReply, announcer]
