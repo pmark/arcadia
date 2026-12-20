@@ -30,9 +30,10 @@ export function nearEnd(box: { scrollTop: number; scrollHeight: number; clientHe
 /**
  * Keeps `box` (the scrolling element) at its end while the operator is there.
  * `content` is what grows inside it. `open` names what is shown (the thread):
- * a new one opens at its end. Returns `toEnd`, for a send.
+ * a new one opens at its end. Returns `toEnd`, for a send, and `stay`, for
+ * a press that opens something above (earlier lines), which stays in view.
  */
-export function useChatScroll(box: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, open: string): { toEnd: () => void } {
+export function useChatScroll(box: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, open: string): { toEnd: () => void; stay: () => void } {
   /** Following the end: true until the operator scrolls away from it. */
   const follow = useRef(true);
 
@@ -47,8 +48,14 @@ export function useChatScroll(box: RefObject<HTMLElement | null>, content: RefOb
     const el = box.current;
     const inner = content.current;
     if (!el) return;
+    // Only the operator scrolls up: the pins below only ever scroll down. So following stops when the box moved up
+    // away from the end, and starts again at the end; a scroll event that lands after more content grew in never stops it.
+    let last = el.scrollTop;
     const onScroll = () => {
-      follow.current = nearEnd(el);
+      const top = el.scrollTop;
+      if (nearEnd(el)) follow.current = true;
+      else if (top < last) follow.current = false;
+      last = top;
     };
     // Grown (a line, a streamed word, a picture loading) or the box itself resized (a keyboard): back to the end if following.
     const pin = () => {
@@ -69,7 +76,11 @@ export function useChatScroll(box: RefObject<HTMLElement | null>, content: RefOb
     follow.current = true;
     if (el) el.scrollTop = el.scrollHeight;
   }, [box]);
-  return { toEnd };
+  /** The operator asked for something above (earlier lines): stay where they are, not at the end. */
+  const stay = useCallback(() => {
+    follow.current = false;
+  }, []);
+  return { toEnd, stay };
 }
 
 /**

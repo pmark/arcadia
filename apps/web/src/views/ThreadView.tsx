@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey, type ThreadSummary } from "../contract/threads.ts";
 import { AskBox } from "../components/AskBox.tsx";
@@ -63,17 +63,43 @@ export function ThreadView({
   closeRef.current = onClose;
   // Focus the thread when it opens; give focus back when it closes.
   useSheetFocus(ref, t.key);
+  // Opens at the newest line and stays there as lines arrive, unless the operator has scrolled up to read (client/chatScroll.ts).
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const { toEnd, stay } = useChatScroll(scroller, content, t.key);
+  // Earlier lines open where the ⌃ N button was, reading down from it: the box keeps its place, with no pin to the end
+  // and no scroll anchoring pushing them up out of view.
+  const keptTop = useRef<number | null>(null);
+  const showEarlier = useCallback(() => {
+    keptTop.current = scroller.current?.scrollTop ?? null;
+    stay();
+    setEarlier(true);
+  }, [stay]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const keep = keptTop.current;
+    if (!earlier || !el || keep === null) return;
+    keptTop.current = null;
+    const put = () => {
+      el.scrollTop = keep;
+    };
+    put();
+    // The press's button is gone, so the browser may move focus (and the box) a beat later: put it back once more.
+    const frame = requestAnimationFrame(put);
+    return () => cancelAnimationFrame(frame);
+  }, [earlier]);
   useEffect(() => {
     setEarlier(false);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && closeRef.current();
-    const onEarlier = () => setEarlier(true);
+    const onEarlier = showEarlier;
     window.addEventListener("keydown", onKey);
     window.addEventListener(EARLIER_EVENT, onEarlier);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener(EARLIER_EVENT, onEarlier);
     };
-  }, [t.key]);
+  }, [t.key, showEarlier]);
 
   // The words just sent here, and the reply as it streams, drawn at once (client/talk.tsx), until the thread carries them.
   const turn = turnIn(useTalk().pending[project.slug], t);
@@ -81,11 +107,6 @@ export function ThreadView({
   const showSaid = !!turn?.words && !(turn.said && ids.has(turn.said.id));
   const showReply = !!turn && !(turn.reply && ids.has(turn.reply.id));
 
-  // Opens at the newest line and stays there as lines arrive, unless the operator has scrolled up to read (client/chatScroll.ts).
-  const scroller = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const end = useRef<HTMLDivElement>(null);
-  const { toEnd } = useChatScroll(scroller, content, t.key);
   useArrivals(content, t.key, [turn?.said?.id, turn?.reply?.id]);
   // Sending here takes the operator to the end, wherever they were.
   const sent = turn?.sent;
@@ -138,7 +159,7 @@ export function ThreadView({
               {fold.first && line(fold.first)}
               {fold.folded > 0 && (
                 <li className="tmsg-fold">
-                  <button type="button" className="btn btn-quiet thread-earlier" aria-expanded={false} onClick={() => setEarlier(true)} aria-label={`Show ${fold.folded} earlier messages`}>
+                  <button type="button" className="btn btn-quiet thread-earlier" aria-expanded={false} onClick={showEarlier} aria-label={`Show ${fold.folded} earlier messages`}>
                     <UpGlyph />
                     <span>{fold.folded}</span>
                   </button>

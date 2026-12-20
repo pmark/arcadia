@@ -22,13 +22,20 @@ function deviceTimeZone(): string | undefined {
  * views want the portfolio) goes over the wire once.
  */
 export interface ReadCache {
-  get(url: string): { tag: string | null; text: string; value: unknown } | undefined;
-  set(url: string, entry: { tag: string | null; text: string; value: unknown }): void;
+  get(url: string): ReadEntry | undefined;
+  set(url: string, entry: ReadEntry): void;
+}
+
+/** One read as it was last seen: its tag, or (from a host that sends none) its text, and the object made from it. */
+export interface ReadEntry {
+  tag: string | null;
+  text: string | null;
+  value: unknown;
 }
 
 /** A small store of the newest reads, least recently used out first. */
-export function readCache(max = 64): ReadCache {
-  const entries = new Map<string, { tag: string | null; text: string; value: unknown }>();
+export function readCache(max = 32): ReadCache {
+  const entries = new Map<string, ReadEntry>();
   return {
     get(url) {
       const e = entries.get(url);
@@ -44,6 +51,20 @@ export function readCache(max = 64): ReadCache {
       while (entries.size > max) entries.delete(entries.keys().next().value!);
     }
   };
+}
+
+/**
+ * Views share what a read hands back, so none may change it in place. In
+ * development and tests it is frozen, so a view that tries fails at once.
+ */
+const DEV = !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV;
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) deepFreeze(v);
+  }
+  return value;
 }
 
 /** Reads of one address asked within this long of each other go over the wire once. */
@@ -69,11 +90,13 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       if (res.status === 304 && held) return held.value as T;
       const text = await res.text();
       if (!res.ok) throw failure(res, parse(text));
-      if (held && held.text === text) return held.value as T;
+      if (held && held.text !== null && held.text === text) return held.value as T;
       const value = parse(text);
       // A success with an unreadable body is a failure, never an empty answer.
       if (value === undefined) throw new OperatorError("unavailable", `Unreadable reply from ${url}`);
-      cache.set(url, { tag: res.headers.get("etag"), text, value });
+      const tag = res.headers.get("etag");
+      // With a tag the host says what changed; the text (megabytes for a Project) is kept only where there is none.
+      cache.set(url, { tag, text: tag ? null : text, value: DEV ? deepFreeze(value) : value });
       return value as T;
     })();
     if (shared) {
