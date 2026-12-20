@@ -9,6 +9,8 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
+import { statSync } from "node:fs";
+import path from "node:path";
 import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
@@ -283,6 +285,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     try {
       if (ask.answer === null && ask.cardId === null) {
         if (ended) continue;
+        // Nobody waits for it any more: no card.
+        if (waiterGone(dir, ask)) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" });
+          continue;
+        }
         // The worker asked again for what an open card already asks: this ask shares that card and its answer.
         const twin = asks.find((other) => other !== ask && other.cardId !== null && other.answer === null && sameAsk(other, ask)
           && deps.store.readCards().cards.some((card) => card.id === other.cardId && card.answer === null));
@@ -351,6 +358,13 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       if (ask.cardId === null) continue;
       const card = deps.store.readCards().cards.find((item) => item.id === ask.cardId);
       if (!card) continue;
+      if (ask.answer === null && !ended && waiterGone(dir, ask)) {
+        // Nobody is waiting for this answer any more (the hook or server that asked timed out or ended, and the worker
+        // carried on without it): the card would only be noise, so it closes now instead of when the run ends.
+        writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" });
+        closeAskCard(deps.store, card.id, "The worker stopped waiting for this answer and carried on without it, so nothing was allowed.", at);
+        continue;
+      }
       if (ask.answer === null) {
         // A rule saved since this card went up answers it too: the card closes and says so.
         const standing = card.answer || card.plain?.tier === "always-ask" || !card.options.some((option) => option.id === "allow") ? null : standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId));
@@ -385,6 +399,20 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     } catch {
       // One bad question never stops the poll; the next poll tries again.
     }
+  }
+}
+
+/**
+ * Whoever asks (the permit server, the Codex guard hook) touches the question file every minute while it waits
+ * (loop-permit-server.mjs askOperator). A question untouched for this long has nobody waiting on it.
+ */
+export const ASK_WAITER_GONE_MS = 5 * 60_000;
+
+function waiterGone(dir: string, ask: PermitAsk): boolean {
+  try {
+    return Date.now() - statSync(path.join(dir, `${ask.id}.json`)).mtimeMs > ASK_WAITER_GONE_MS;
+  } catch {
+    return false;
   }
 }
 
