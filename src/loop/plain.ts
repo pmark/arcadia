@@ -689,6 +689,10 @@ interface Piece {
   pullRequest?: "open" | "text";
   /** For "github": what changes there, in a few words. */
   change?: string;
+  /** git archive of its own copy: what it writes out is only files the copy already tracks. */
+  ownArchive?: boolean;
+  /** tar unpacking what comes in: routine only when its own git archive is piped straight into it. */
+  needsOwnArchive?: boolean;
 }
 
 const ROUTINE_KINDS = new Set<Kind>(["look", "edit", "test", "check", "build", "setup", "catchup", "save"]);
@@ -765,6 +769,10 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     };
   }
   const classified = pieces.map((words) => classify(words, where));
+  // tar unpacks whatever comes in: only its own git archive, piped straight in, is known not to plant hooks, rules or links.
+  classified.forEach((piece, index) => {
+    if (piece.needsOwnArchive && !(index > 0 && read.joins[index - 1] === "|" && classified[index - 1].ownArchive)) classified[index] = { kind: "unknown" };
+  });
   const { composed, ...row } = bashRowFor(pieces, classified, context);
   if (pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
   const kinds = classified.map(({ kind }) => kind);
@@ -1057,7 +1065,7 @@ const SCRIPT_MARK = "\u0000script:";
  * here-document whose end word isn't quoted lets the shell expand $ and `
  * inside it, so one with either is left in place (and so unreadable).
  */
-function readCommand(command: string): { pieces: string[][] | null; scripts: InlineScript[] } | null {
+function readCommand(command: string): { pieces: string[][] | null; joins: string[]; scripts: InlineScript[] } | null {
   const scripts: InlineScript[] = [];
   // The end word must stand alone on its line, as the shell needs it (only <<- lets tabs lead it); a carriage return is never read.
   const heredoc = /(^|[\s;&|])(python3?|node|ruby|perl)[ \t]+-[ \t]*<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\4[ \t]*\n([\s\S]*?)\n(\t*)\5(?=\n|$)/g;
@@ -1069,7 +1077,8 @@ function readCommand(command: string): { pieces: string[][] | null; scripts: Inl
     return `${before}${SCRIPT_MARK}${scripts.length - 1}`;
   });
   if (lifted.includes(SCRIPT_MARK) && command.includes(SCRIPT_MARK)) return null;
-  return { pieces: splitCommand(lifted), scripts };
+  const joins: string[] = [];
+  return { pieces: splitCommand(lifted, joins), joins, scripts };
 }
 
 /** True when a place in a command is outside any quotes and any comment, read from the start. Any backslash fails closed. */
@@ -1194,8 +1203,13 @@ function expandBraceWord(item: string): string[] | null {
   return words.length > BRACE_WORDS ? null : words;
 }
 
-export function splitCommand(command: string): string[][] | null {
+/**
+ * `joins`, when given, gets what joins each piece to the next: "|", ";", "&&",
+ * "||" or a newline, and "?" when more than one stands between them.
+ */
+export function splitCommand(command: string, joins?: string[]): string[][] | null {
   const pieces: string[][] = [];
+  const marks: string[] = [];
   let words: string[] = [];
   let word = "";
   let quoted = false;
@@ -1209,9 +1223,12 @@ export function splitCommand(command: string): string[][] | null {
     quoted = false;
     heads = null;
   };
-  const endPiece = () => {
+  const endPiece = (join = "") => {
     endWord();
-    if (words.length > 0) pieces.push(words);
+    if (words.length > 0) {
+      pieces.push(words);
+      marks.push(join);
+    } else if (join && marks.length > 0) marks[marks.length - 1] = "?";
     words = [];
   };
   for (let index = 0; index < command.length; index += 1) {
@@ -1241,18 +1258,18 @@ export function splitCommand(command: string): string[][] | null {
     }
     if (/[$`\\(){}*?[\]]/.test(char)) return null;
     if (char === "&" && next === "&") {
-      endPiece();
+      endPiece("&&");
       index += 1;
       continue;
     }
     if (char === "|" && next === "|") {
-      endPiece();
+      endPiece("||");
       index += 1;
       continue;
     }
     if (char === "\r") return null;
     if (char === ";" || char === "|" || char === "\n") {
-      endPiece();
+      endPiece(char);
       continue;
     }
     // A lone & runs a job in the background (2>&1 is read with the redirects below).
@@ -1277,6 +1294,7 @@ export function splitCommand(command: string): string[][] | null {
   }
   if (quote) return null;
   endPiece();
+  joins?.push(...marks);
   return pieces;
 }
 
@@ -1764,7 +1782,7 @@ function gitPiece(args: string[]): Piece {
     case "archive":
       // To its output, for a tar beside it to unpack: no --output, --remote or --exec.
       return rest.every((arg) => /^--(format=(tar|zip)|prefix=[\w.-]{1,60}\/?)$/.test(arg) || arg === "--" || (!arg.startsWith("-") && !arg.includes(":") && !/[$`]/.test(arg)))
-        ? { kind: "look", routine: true }
+        ? { kind: "look", routine: true, ownArchive: true }
         : { kind: "unknown" };
     case "branch":
       // Only listing is looking: a name, -u or any other flag writes refs or config.
@@ -2734,7 +2752,12 @@ function mktempPiece(args: string[]): Piece {
   return { kind: "files", routine: true };
 }
 
-/** tar that lists an archive, or unpacks one into the scratch folder. Its own copy's or the scratch folder's archives only. */
+/**
+ * tar that lists an archive (its own copy's or the scratch folder's), or unpacks
+ * its own git archive, piped in, into the scratch folder. An archive file can
+ * hold anything (.git/hooks, .claude, build files, links out), so unpacking one
+ * always asks, and nothing is ever unpacked into its own copy.
+ */
 function tarPiece(args: string[], where: Where): Piece {
   let mode = "";
   let archive: string | null = null;
@@ -2762,11 +2785,13 @@ function tarPiece(args: string[], where: Where): Piece {
   const listing = mode.includes("t") && !mode.includes("x");
   const unpacking = mode.includes("x") && !mode.includes("t");
   if (!listing && !unpacking) return { kind: "unknown" };
-  // No -f: what comes in (git archive … | tar -x -C …).
-  if (archive !== null && archive !== "-" && !scratchPlace(archive) && !ownPath(archive, where)) return { kind: "unknown" };
-  if (listing) return into === null ? { kind: "look", routine: true } : { kind: "unknown" };
-  // Into the scratch folder, or a folder of its own below the top of its copy (never Git's own files or the rules).
-  return into !== null && (scratchPlace(into) || (tidyTarget(into, where) && !/^\.?\/?$/.test(into))) ? { kind: "files", routine: true } : { kind: "unknown" };
+  if (listing) {
+    if (archive !== null && archive !== "-" && !scratchPlace(archive) && !ownPath(archive, where)) return { kind: "unknown" };
+    return into === null ? { kind: "look", routine: true } : { kind: "unknown" };
+  }
+  // No -f (or -f -): what comes in, which bashRow lets through only from its own git archive (git archive … | tar -x -C /tmp/…).
+  if (archive !== null && archive !== "-") return { kind: "unknown" };
+  return into !== null && scratchPlace(into) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
 }
 
 /** A file in its run's artifacts folder, beside its own copy (ARCADIA_ARTIFACTS_DIR, "../artifacts/…"). */
