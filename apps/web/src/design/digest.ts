@@ -17,6 +17,7 @@
  *   things stand now (need you is the badge's number), with rows that
  *   arrived after `since` marked new.
  */
+import { notYours } from "../../../../src/loop/notYours.ts";
 import type { DecisionCard, Digest, DigestRow, LoopProject, Status, VisitMarks } from "../contract/operator.ts";
 import { needsYouNow } from "./attention.ts";
 
@@ -110,7 +111,8 @@ export function composeDigest(projects: Pick<LoopProject, "slug" | "tasks">[], c
     for (const t of p.tasks) {
       if (t.mergedAt && after(t.mergedAt, from)) merged.push({ kind: "task", id: t.id, project: p.slug, title: t.title, status: "done", at: t.mergedAt, new: true });
       // A task that gave up and raised a card is counted once, under need you.
-      if (t.status === "failed" && !t.withdrawn && !(t.openCardId && askingIds.has(t.openCardId))) {
+      // A failure Arcadia's sandbox caused, or one stood down or already accepted, isn't stuck on the operator (notYours.ts).
+      if (t.status === "failed" && !t.withdrawn && !notYours(t.attempts.at(-1)) && !(t.openCardId && askingIds.has(t.openCardId))) {
         const at = t.attempts.at(-1)?.endedAt ?? t.updatedAt ?? null;
         stuck.push({ kind: "task", id: t.id, project: p.slug, title: t.title, status: "failed", at, new: after(at, from) });
       }

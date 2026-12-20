@@ -102,6 +102,7 @@ export const githubPrReader: PrReader = async (url) => {
       draft?: boolean;
       merged?: boolean;
       merged_at?: string | null;
+      merge_commit_sha?: string | null;
       mergeable?: boolean | null;
       mergeable_state?: string;
       head?: { sha?: string };
@@ -117,6 +118,7 @@ export const githubPrReader: PrReader = async (url) => {
       mergeable: "unknown",
       mergedAt: pr.merged_at ?? null
     };
+    if (state === "merged" && typeof pr.merge_commit_sha === "string" && /^[0-9a-f]{40}$/i.test(pr.merge_commit_sha)) out.mergeCommit = pr.merge_commit_sha.toLowerCase();
     if (state === "open" || state === "draft") {
       out.mergeable = pr.mergeable_state === "dirty" || pr.mergeable === false ? "conflicts" : pr.mergeable === true ? "clean" : "unknown";
       const sha = pr.head?.sha;

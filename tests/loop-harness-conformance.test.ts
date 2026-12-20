@@ -215,6 +215,17 @@ describe("Codex adapter", () => {
     expect(argv).not.toContain("--dangerously-bypass-approvals-and-sandbox");
   });
 
+  it("lets a worker in a worktree write its own Git folder, where index.lock lives", () => {
+    const repo = gitRepo();
+    const tree = path.join(tempDir(), "worktree");
+    expect(spawnSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", tree], { encoding: "utf8" }).status).toBe(0);
+    const { argv } = codexHarness.launch(context(tempDir(), tree));
+    const dirs = argv.flatMap((arg, index) => (arg === "--add-dir" ? [argv[index + 1]] : []));
+    const own = spawnSync("git", ["-C", tree, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).stdout.trim();
+    expect(own).toContain(path.join(".git", "worktrees"));
+    expect(dirs).toContain(own);
+  });
+
   it("puts resume after the options, and runs unsandboxed only when asked", () => {
     const { argv } = codexHarness.launch(context(tempDir(), gitRepo(), { ARCADIA_CODEX_SANDBOX: "off" }, { id: SESSION, resume: true }));
     expect(argv.slice(-3)).toEqual(["resume", SESSION, "-"]);

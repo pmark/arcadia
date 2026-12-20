@@ -690,6 +690,8 @@ export interface BoardTaskState {
   openCardId: string | null;
   attempts: number;
   last: TaskAttempt | null;
+  /** A failure that isn't the operator's to unblock (src/loop/notYours.ts): Arcadia's sandbox stopped it, it was stood down, or he accepted it. */
+  notYours?: "sandbox" | "stood-down" | "accepted" | null;
 }
 
 export interface BoardStep {
@@ -721,7 +723,7 @@ export interface BoardStep {
   /** Pull request URLs this step is about. */
   prs?: string[];
   /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
-  doneBy?: "operator" | "merged" | "let-go" | null;
+  doneBy?: "operator" | "merged" | "deployed" | "let-go" | null;
   keepOpen?: boolean;
   /** What the last refresh read about the step's pull requests (its own and its task's). */
   live?: { prs: BoardPrState[]; readAt: string } | null;
