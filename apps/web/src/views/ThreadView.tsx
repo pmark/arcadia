@@ -88,23 +88,22 @@ export function ThreadView({
   const { toEnd } = useChatScroll(scroller, content, t.key);
   useArrivals(content, t.key, [turn?.said?.id, turn?.reply?.id]);
   // Sending here takes the operator to the end, wherever they were.
-  const sentAt = useRef<Pending | undefined>(undefined);
+  const sent = turn?.sent;
   useEffect(() => {
-    if (turn && turn !== sentAt.current && !sentAt.current) toEnd();
-    sentAt.current = turn;
-  }, [turn, toEnd]);
+    if (sent !== undefined) toEnd();
+  }, [sent, toEnd]);
 
   // The question still open in it heads the thread, drawn once: not again where it was raised.
   const open = t.openCardId ? cards.get(t.openCardId) : undefined;
   const rest = open ? new Map([...cards].filter(([id]) => id !== open.id)) : cards;
-  const fold = threadFold(messages, earlier);
+  // Work handed in from another thread: its "Started from" line folds into the forwarded card, so it never takes a line (or the head) of its own.
+  const forward = forwardedIn(messages, t, project);
+  const fold = threadFold(forward?.pill ? messages.filter((m) => m.id !== forward.pill) : messages, earlier);
   const who: PersonaId = t.who ?? coordinator;
   const coordinatorName = nameOf(coordinator, people);
   const age = ageWords(t.lastAt, now);
   const glyph = threadGlyph(t);
-  const forward = forwardedIn(messages, t, project);
   const line = (m: ConversationMessage): ReactNode => {
-    if (forward?.pill === m.id) return null;
     if (forward?.said === m.id) return <ForwardedLine key={m.id} message={m} from={forward.from} />;
     return <ThreadLine key={m.id} message={m} coordinator={coordinator} project={project} people={people} cards={rest} receipt={receipts?.get(m.id) ?? null} here={t.key} />;
   };

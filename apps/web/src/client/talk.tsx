@@ -32,6 +32,8 @@ export interface Pending {
   words?: string;
   /** What they were sent about: the thread they were sent in. */
   about?: About;
+  /** Which send this is: a new number for each message sent, so a view can tell a second send from a turn that grew. */
+  sent?: number;
 }
 
 /** What the host did with a message, from its own answer. */
@@ -61,6 +63,8 @@ interface TalkCtx {
 }
 
 const Ctx = createContext<TalkCtx | null>(null);
+/** Counts messages sent (Pending.sent). */
+let sends = 0;
 
 export function TalkProvider({ children }: { children: ReactNode }) {
   const { run, busy, error } = useWrite();
@@ -141,7 +145,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       const abort = new AbortController();
       turns.current.get(slug)?.abort();
       turns.current.set(slug, abort);
-      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null, words: t, ...(extra.about ? { about: extra.about } : {}) } }));
+      setPending((all) => ({ ...all, [slug]: { said: null, text: "", tool: null, reply: null, words: t, sent: ++sends, ...(extra.about ? { about: extra.about } : {}) } }));
       let said: ConversationMessage | null = null;
       let stored: ConversationMessage | null = null;
       await run(async () => {

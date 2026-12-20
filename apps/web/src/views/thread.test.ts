@@ -479,6 +479,21 @@ describe("calm and quick (pmark, 2026-12-20)", () => {
     expect(rule(".tmsg-forward-card")).toContain("dashed");
   });
 
+  it("keeps the forwarded card at the head of a long thread, out of the fold, and the folded count leaves the pill out", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Fix the intake email" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const pill = msg({ kind: "system" }, "Started from [Intake](#/p/ppn/thread/topic%3Aintake)", { thread });
+    const said = msg({ kind: "operator" }, "Fix the intake email", { thread });
+    const more = Array.from({ length: THREAD_NEWEST + 3 }, (_, i) => ({ ...by("ellis", `Step ${i + 1}`), thread }));
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [pill, said, ...more], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html.indexOf('data-speaker="forwarded"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-speaker="forwarded"')).toBeLessThan(html.indexOf("thread-earlier"));
+    expect(html).toContain(`aria-label="Show 3 earlier messages"`);
+  });
+
   it("says General when the work was asked for there (a turn in General leaves no line), and nothing for a task not asked for in words", async () => {
     const s = await setting();
     const task = s.project.tasks[0];
