@@ -33,6 +33,14 @@ describe("instruction ticks", () => {
     expect(ticksAfterSave(state, [1, 2], "2026-12-19T12:00:10.000Z")).toMatchObject({ ticks: [1, 2], savedHere: true });
   });
 
+  it("keeps ticks it showed from a newer read against a later-arriving older read, stamped or not", () => {
+    let state = ticksFromSave([0], "2026-12-19T12:00:01.000Z");
+    state = ticksFromBoard(state, [0], "2026-12-19T12:00:01.000Z");
+    expect(state.savedHere).toBe(false);
+    expect(ticksFromBoard(state, [], null).ticks).toEqual([0]);
+    expect(ticksFromBoard(state, [], "2026-12-19T12:00:00.000Z").ticks).toEqual([0]);
+  });
+
   it("with no stamp from an older host, keeps its own save in charge", () => {
     expect(ticksFromBoard(ticksFromSave([0, 1]), [0]).ticks).toEqual([0, 1]);
   });

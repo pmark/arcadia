@@ -38,11 +38,15 @@ export interface CantDoNow {
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
-/** What "I can't do this now" offers for this step, or null when it can't be deferred (done, running, waiting on a card). */
-export function cantDoNow(step: BoardStep, board: Board, now: Date): CantDoNow | null {
+/**
+ * What "I can't do this now" offers for this step, or null when it can't be deferred (done, running, waiting on a card).
+ * `ticks` are the ticks the sheet shows (views/ticks.ts), so the blocked part is the one on screen even while an
+ * older board read is still arriving; the board's own ticks when absent.
+ */
+export function cantDoNow(step: BoardStep, board: Board, now: Date, ticks: readonly number[] = step.checked ?? []): CantDoNow | null {
   if (step.kind !== "you" || step.parked || cantPark(step)) return null;
   const lines = step.instructions ?? [];
-  const ticked = new Set(step.checked ?? []);
+  const ticked = new Set(ticks);
   const saved = lines.map((_, i) => i).filter((i) => ticked.has(i)).map((i) => i + 1);
   const remaining = lines.map((_, i) => i).filter((i) => !ticked.has(i)).map((i) => i + 1);
   const part = remaining[0] ?? null;

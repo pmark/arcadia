@@ -13,12 +13,12 @@ export type Ticks = { ticks: number[]; savedHere: boolean; at?: string | null };
 const ms = (at: string | null | undefined) => (at ? Date.parse(at) : Number.NaN);
 
 export const ticksFromBoard = (prev: Ticks | null, fromBoard: number[], at?: string | null): Ticks => {
-  if (prev?.savedHere) {
-    const mine = ms(prev.at);
-    const theirs = ms(at);
-    // No stamp on either side: nothing tells which is newer, so the save stays in charge.
-    if (Number.isNaN(mine) || Number.isNaN(theirs) || theirs < mine) return prev;
-  }
+  const mine = ms(prev?.at);
+  const theirs = ms(at);
+  // Shown ticks carry a stamp: a read with none, or an earlier one, is older (a ticked step never loses its stamp).
+  if (prev && !Number.isNaN(mine)) return Number.isNaN(theirs) || theirs < mine ? prev : { ticks: fromBoard, savedHere: false, at: at ?? null };
+  // No stamp on either side (an older host): nothing tells which is newer, so this sheet's own save stays in charge.
+  if (prev?.savedHere) return prev;
   return { ticks: fromBoard, savedHere: false, at: at ?? null };
 };
 

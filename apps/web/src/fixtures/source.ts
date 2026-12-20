@@ -1103,6 +1103,12 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     markStep: (code, patch) => {
       const step = findStep(code);
       if ([patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length > 1) throw new OperatorError("invalid", "Park, let go and done are separate changes; send one at a time.");
+      // Every check comes first: a refused mark changes nothing (#3730).
+      if (patch.tick !== undefined && patch.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both.");
+      if ((patch.tick !== undefined || patch.checked !== undefined) && step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
+      if (patch.tick !== undefined && (!Number.isInteger(patch.tick.index) || patch.tick.index < 0 || patch.tick.index >= (step.instructions?.length ?? 0))) throw new OperatorError("invalid", `${step.code} has no part ${patch.tick.index + 1}.`);
+      if (patch.letGo && parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
+      if (patch.letGo && parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
       if (patch.park) {
         const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);

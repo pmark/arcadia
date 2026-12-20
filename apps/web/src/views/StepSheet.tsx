@@ -216,7 +216,7 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
         </p>
       )}
 
-      {!step.doneAt && board && <CantDoNowPanel step={step} board={board} mark={mark} />}
+      {!step.doneAt && board && <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} />}
 
       {ask}
 
@@ -327,12 +327,13 @@ function Instruction({
  * explicit way back, then one park that keeps the blocker, the saved ticks
  * and the parts still to do. Never skipped, abandoned or done.
  */
-function CantDoNowPanel({ step, board, mark }: { step: BoardStep; board: Board; mark: MarkStep }) {
+function CantDoNowPanel({ step, board, mark, ticks }: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[] }) {
   const { run, busy, error } = useWrite();
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const plan = cantDoNow(step, board, new Date());
+  // The same reconciled ticks the sheet shows, so the blocked part named here is the one on screen.
+  const plan = cantDoNow(step, board, new Date(), ticks);
   if (!plan) return null;
   if (!open)
     return (

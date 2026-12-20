@@ -170,6 +170,32 @@ describe("the phone checklist", () => {
     expect(h.open().board().steps.find((s) => s.code === "INPUT")!.doneAt ?? null).toBeNull();
   });
 
+  it("I can't do this now names the part on screen while an older board read arrives after a local save, and its park keeps that progress", async () => {
+    const h = host();
+    const source = h.source();
+    const earlier = structuredClone(await source.board());
+    const read = source.board.bind(source);
+    let hold = false;
+    source.board = () => (hold ? Promise.resolve(structuredClone(earlier)) : read());
+    const phone = await device(source, <Focus step="INPUT" />);
+    await phone.press(/^Done, next part/);
+    // An ordinary read that started before the save lands after it.
+    hold = true;
+    await phone.refresh();
+    expect(phone.sheet()!.textContent).toContain("Part 2 of 3");
+    await phone.press("I can't do this now");
+    const text = phone.sheet()!.textContent ?? "";
+    expect(text).toContain("Not now: part 2");
+    expect(text).toContain("Part 1 stays saved; parts 2, 3 wait for you.");
+    hold = false;
+    await phone.press("After Write the release notes");
+    await phone.press(/^Put it off: after write the release notes$/);
+    const step = h.open().board().steps.find((s) => s.code === "INPUT")!;
+    expect(step.parked?.why).toBe("Can't do part 2 now: Select the verified input");
+    expect(step.checked).toEqual([0]);
+    expect(step.doneAt ?? null).toBeNull();
+  });
+
   it("I can't do this now: a safe alternative and an explicit way back, then one park that keeps everything", async () => {
     const h = host();
     h.open().markBoardStep("INPUT", { tick: { index: 0, checked: true } });
