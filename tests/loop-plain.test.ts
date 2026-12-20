@@ -820,6 +820,7 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia or label:bug" }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia ( x OR is:open )" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x OR y" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"x' }],
       ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x OR y" }],
       ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x repo:someone/private" }],
       ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "someone/else", issue_number: 1 }],
