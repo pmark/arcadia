@@ -9,8 +9,12 @@ import { createFixtureSource } from "./fixtures/source.ts";
 import { voiceLabsOn } from "./client/labs.ts";
 import { trackNetwork } from "./client/network.ts";
 import { registerOffline } from "./client/offline.ts";
+import { adoptLegacyHomeLink, restoreLegacyFullVisit } from "./client/zen.ts";
 
 trackNetwork();
+adoptLegacyHomeLink(window.location.search);
+const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+restoreLegacyFullVisit(navigation?.type === "reload" || navigation?.type === "back_forward");
 
 // ?source=fixtures runs entirely in the browser (no server), e.g. a static preview.
 const params = new URLSearchParams(window.location.search);

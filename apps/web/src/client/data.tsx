@@ -30,11 +30,13 @@ export function SourceProvider({ source, children, pollMs, overHttp = false }: {
     document.addEventListener("visibilitychange", refreshVisible);
     window.addEventListener("online", refreshVisible);
     window.addEventListener("pageshow", restore);
+    navigator.serviceWorker?.addEventListener("controllerchange", refreshVisible);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshVisible);
       window.removeEventListener("online", refreshVisible);
       window.removeEventListener("pageshow", restore);
+      navigator.serviceWorker?.removeEventListener("controllerchange", refreshVisible);
     };
   }, [pollMs, bump]);
   return <SourceContext.Provider value={{ source, revision, bump, overHttp }}>{children}</SourceContext.Provider>;

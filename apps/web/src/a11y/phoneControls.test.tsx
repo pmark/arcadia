@@ -199,7 +199,7 @@ describe("words on the sky and worker links", () => {
   });
 
   it("the corner holding the merge button and the companion is the one the reserved row hangs on", async () => {
-    await open("#/");
+    await open("#/focus");
     const corner = document.querySelector("aside.corner")!;
     expect(corner.getAttribute("aria-label")).toBe("Rowan and pull requests");
   });

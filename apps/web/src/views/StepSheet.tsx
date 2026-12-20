@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "../components/HelpOverTime.tsx";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
+import { backTarget, useTrail } from "../client/back.ts";
 import { go, href } from "../client/router.ts";
 import { boardStepStatus } from "../design/status.ts";
 import { prLine, prStatus } from "../design/prs.ts";
@@ -63,8 +64,9 @@ function SelectedStepSheet({
     adopt(saved);
     return saved;
   };
-  // Closing returns to the board as it was, with whatever the operator had on the stage.
-  const close = () => go({ name: "board", step: null, focus: remembered.focus });
+  // Return to the place that opened the step, including Zen. A standalone link closes onto Focus.
+  const previous = backTarget(useTrail());
+  const close = () => go(previous.name === "board" && !previous.step ? previous : { name: "board", step: null, focus: remembered.focus, home: "full" });
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;

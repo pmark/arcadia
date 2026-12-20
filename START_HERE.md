@@ -94,6 +94,14 @@ up when you need it.
 
 For testing Arcadia as different kinds of people, read [behavioral testing with operator personas](docs/behavioral-testing.md). The [Scout continuation guide](docs/scout/CONTINUE.md) covers its first bounded Ask/To-do Hello World probe and current gates.
 
+## Open Operator
+
+Open Operator from your Home Screen or an ordinary bookmark to see Zen. **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
+
+Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=1` or `?zen=0` link still selects its home view. Project, card, step and pairing links open their own destinations.
+
+When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Reconnect and let Operator refresh before using its recommendations or confirming a start.
+
 ## The Focus Board: launch work from one screen
 
 When a task fails, look in **Needs you**. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to keep the task on hold and save a proposal.
@@ -110,7 +118,7 @@ Choose **New project** to use a folder on your connected Mac. **Advanced** has t
 
 Focus shows the first pending request even without board steps. **Today's brief → Show me** opens the same request. Choose another from **Needs you**, press **n** to move on or **Esc** to return to the board's pick. **Board updated** dates the board. If it fails to load, use **Retry** or open **Projects**. Requests can still arrive separately.
 
-The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.
+The Focus Board shows every project's next steps and their live status, with **Do this next** in front. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.
 
 Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**.
 

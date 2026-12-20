@@ -1,7 +1,10 @@
 /**
  * Places (DESIGN.md §6.2) as hash routes, so the app works from a file, the
  * host or a Capacitor shell with no server routing.
- *   #/                         Focus Board (home)
+ *   #/                         saved home view, Zen by default
+ *   #/zen                      Zen for this visit
+ *   #/zen/start                Zen planning draft
+ *   #/focus                    Full view (Focus Board) for this visit
  *   #/board/:code              a board step opened over the board
  *   #/focus/:code              a board step on the Focus Board's stage
  *   #/focus/card/:id           a decision card on the Focus Board's stage
@@ -40,7 +43,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -90,6 +93,9 @@ export function parse(hash: string): Place {
   if (parts[0] === "focus" && parts[1] === "card" && parts[2]) return { name: "board", step: null, focus: { kind: "card", id: parts[2] } };
   if (parts[0] === "focus" && parts[1] && parts[1] !== "card") return { name: "board", step: null, focus: { kind: "step", id: parts[1] } };
   if (parts[0] === "board" && parts[1]) return { name: "board", step: parts[1] };
+  if (parts[0] === "focus" && parts.length === 1) return { name: "board", step: null, home: "full" };
+  if (parts[0] === "zen" && parts.length === 1) return { name: "board", step: null, home: "zen" };
+  if (parts[0] === "zen" && parts[1] === "start" && parts.length === 2) return { name: "board", step: null, home: "start" };
   return { name: "board", step: null };
 }
 
@@ -97,6 +103,7 @@ export function href(place: Place): string {
   if (place.name === "board") {
     if (place.step) return `#/board/${encodeURIComponent(place.step)}`;
     if (place.focus) return place.focus.kind === "card" ? `#/focus/card/${encodeURIComponent(place.focus.id)}` : `#/focus/${encodeURIComponent(place.focus.id)}`;
+    if (place.home) return { zen: "#/zen", start: "#/zen/start", full: "#/focus" }[place.home];
     return "#/";
   }
   if (place.name === "portfolio") return "#/projects";

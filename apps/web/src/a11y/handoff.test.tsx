@@ -297,7 +297,7 @@ describe("show on big screen, and bring to phone", () => {
     await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
     // The phone keeps its path back while the detail is on the big screen.
     const back = [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (Zen|Focus)$/.test(a.textContent ?? ""));
-    expect(back?.getAttribute("href")).toBe("#/");
+    expect(back?.getAttribute("href")).toBe("#/zen");
 
     // The big screen shows it, again and again: ambient viewing, with no write from the phone.
     for (let i = 0; i < 3; i++) await laptop.focus("#/board/MO-2", "Ten-minute test on your phone", false);
@@ -318,7 +318,7 @@ describe("show on big screen, and bring to phone", () => {
     await until(() => window.location.hash === "#/remote" && !!backLink(), "the remote again, with its way back");
     const home = backLink()!;
     await act(async () => home.click());
-    await until(() => window.location.hash === "#/", "the phone home");
+    await until(() => window.location.hash === "#/zen", "the phone home");
     await wait(200);
     expect(appWrites).toEqual([]);
     laptop.close();

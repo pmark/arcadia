@@ -118,6 +118,11 @@ export function keepDraft(key: string, text: string): void {
   put(PREFIX + key, text);
 }
 
+/** A home screen can offer to resume without opening or migrating the draft. */
+export function hasKeptDraft(key: string): boolean {
+  return !!get(PREFIX + key).trim();
+}
+
 export const RECOVERED_WORDS = "This may not have been sent: the page closed while it was sending. Check the conversation before you send it again.";
 
 export interface Kept {

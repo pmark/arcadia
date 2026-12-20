@@ -222,7 +222,7 @@ function ActivityOverview({ projects }: { projects: ProjectSummary[] }) {
             <li key={c.key} data-status={look.status}>
               {/* What needs the operator is answered on Focus. */}
               {link ? (
-                <a className="activity-count-link" href={href({ name: "board", step: null })} title="Answer them on Focus">{body}</a>
+                <a className="activity-count-link" href={href({ name: "board", step: null, home: "full" })} title="Answer them on Focus">{body}</a>
               ) : body}
             </li>
           );

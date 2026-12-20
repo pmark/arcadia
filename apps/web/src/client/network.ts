@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
 
 /**
  * Network activity for the chrome: how many of the app's own requests are in
@@ -55,6 +56,7 @@ export function trackNetwork(target: { fetch: typeof fetch } = window): void {
 /** Whether the host answered the app's last request (offline capture, docs/proposals/offline-capture.md). */
 let reachable = true;
 function setReachable(next: boolean): void {
+  if (!next) liveHomeReads.clear();
   if (reachable === next) return;
   reachable = next;
   emit();
@@ -67,16 +69,10 @@ export function hostReachable(): boolean {
 /** Re-renders when the host stops or starts answering, or the device goes on or off line. */
 export function useHostReachable(): boolean {
   useEffect(() => {
-    // Back online: try again rather than keep a stale "no connection" until some request happens.
-    const online = () => {
-      reachable = true;
-      emit();
-    };
-    window.addEventListener("online", online);
-    window.addEventListener("offline", emit);
+    const offline = () => setReachable(false);
+    window.addEventListener("offline", offline);
     return () => {
-      window.removeEventListener("online", online);
-      window.removeEventListener("offline", emit);
+      window.removeEventListener("offline", offline);
     };
   }, []);
   return useSyncExternalStore(subscribe, hostReachable, () => true);
@@ -90,6 +86,31 @@ const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
 };
+
+// These reads jointly determine Zen's recommendation. An unrelated live response or the
+// browser's `online` event cannot make a recommendation from the saved shell actionable.
+const liveHomeReads = new Set<string>();
+
+export function recordHomeRead(address: string, response: Response): void {
+  if (typeof window === "undefined" || !hostReachable() || response.headers.get("x-arcadia-saved")) return;
+  const url = new URL(address, window.location.href);
+  if (url.origin !== window.location.origin) return;
+  const path = url.pathname;
+  if (path !== `${OPERATOR_API_PREFIX}/portfolio` && path !== `${OPERATOR_API_PREFIX}/work-priority` &&
+    !(path === `${OPERATOR_API_PREFIX}/cards` && url.searchParams.get("open") === "true" && !url.searchParams.has("project"))) return;
+  if (!liveHomeReads.has(path)) {
+    liveHomeReads.add(path);
+    emit();
+  }
+}
+
+export function homeReadsLive(): boolean {
+  return hostReachable() && liveHomeReads.size === 3;
+}
+
+export function useHomeReadsLive(): boolean {
+  return useSyncExternalStore(subscribe, homeReadsLive, () => false);
+}
 
 /**
  * True while requests are in flight, after `showAfterMs` (quick polls never
