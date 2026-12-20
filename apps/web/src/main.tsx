@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/app.css";
 import "./styles/vision.css";
@@ -17,10 +17,14 @@ const params = new URLSearchParams(window.location.search);
 const inBrowser = params.get("source") === "fixtures";
 registerOffline({ overHttp: !inBrowser, prod: import.meta.env.PROD });
 const source = inBrowser ? createFixtureSource({ latencyMs: 120, inBrowser: true }) : createHttpSource();
+const WalkAwayReadout = import.meta.env.MODE === "zen-walk-away"
+  ? lazy(() => import("./fixtures/WalkAwayReadout.tsx").then(({ WalkAwayReadout }) => ({ default: WalkAwayReadout })))
+  : null;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <SourceProvider source={source} pollMs={15_000} overHttp={!inBrowser}>
+      {WalkAwayReadout && <Suspense fallback={null}><WalkAwayReadout /></Suspense>}
       <App labs={voiceLabsOn()} />
     </SourceProvider>
   </StrictMode>
