@@ -77,8 +77,8 @@ const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
 const BROWSER_SAVE = /\.(png|jpe?g|webp|txt)$/i;
 /** The inputs a page-opening tool may carry and still be read: nothing that runs a script or reaches past the page. */
 const OPEN_PAGE_KEYS: Record<string, Set<string>> = {
-  [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"]),
-  [`${BROWSER}navigate_page`]: new Set(["url", "type", "ignoreCache", "timeout", "handleBeforeUnload"])
+  // navigate_page is left out: it replaces whatever the selected tab shows, confirming a leave-page prompt, so it asks.
+  [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"])
 };
 
 /** Whether a page-opening request (new_page, navigate_page) has only inputs Arcadia can read; null when it isn't one. */
@@ -97,6 +97,8 @@ function openPageUrl(tool: string, input: Record<string, unknown>): string | nul
 /** A file:// address of a page (.html) in the worker's own copy, never in .git or node_modules, or null. */
 function ownPageFile(raw: string, workspace: string | null | undefined): string | null {
   try {
+    // Before the URL is normalized: no host (not even localhost) and no ".." to climb.
+    if (!raw.startsWith("file:///") || /(^|[\\/])\.\.([\\/]|$)|%2e%2e|%2f|%5c/i.test(raw)) return null;
     const url = new URL(raw);
     if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
     const named = fileURLToPath(url);
@@ -104,7 +106,7 @@ function ownPageFile(raw: string, workspace: string | null | undefined): string 
     const file = fs.realpathSync(named);
     const parts = file.split(/[\\/]+/).map((part) => part.toLowerCase());
     if (!/\.html?$/i.test(file) || parts.includes(".git") || parts.includes("node_modules")) return null;
-    return inside(file, workspace) && !secretFile(file) ? file : null;
+    return fs.statSync(file).isFile() && inside(file, workspace) && !secretFile(file) ? file : null;
   } catch {
     return null;
   }
@@ -120,7 +122,10 @@ export function browserLook(tool: string, input: Record<string, unknown>, worksp
       // Absolute only: the browser server resolves a relative path from its own folder, not the worker's copy. A new file,
       // a picture or text, never in .git: saving can't overwrite the builder's work.
       if (typeof value !== "string" || !path.isAbsolute(value) || !inside(value, workspace) || secretFile(value) || !BROWSER_SAVE.test(value)) return false;
-      if (value.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git") || fs.existsSync(value)) return false;
+      // Checked where it really lands too, links followed: a link can't steer it into .git.
+      const real = realNearest(value);
+      if (real === null || secretFile(real) || fs.existsSync(value)) return false;
+      if ([value, real].some((place) => place.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git"))) return false;
       continue;
     }
     if (Array.isArray(value)) {
