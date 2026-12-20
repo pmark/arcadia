@@ -23,6 +23,7 @@ describe("PlanJourneyList", () => {
     const html = renderToStaticMarkup(<PlanJourneyList journey={{ ...journey, progress: undefined, warnings: ["Progress unavailable: stale Session schema"] }} formatTime={(iso) => iso} />);
     expect(html).toContain('aria-label="Journey warnings"');
     expect(html).toContain("Progress unavailable: stale Session schema");
+    expect(html.indexOf("Plan stops")).toBeLessThan(html.indexOf("Evidence warnings"));
     expect(html).toContain('href="/journey/arcadia/b#now"');
     expect(html).not.toContain("Travel recorded along the way");
   });

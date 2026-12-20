@@ -1,12 +1,7 @@
 import { JourneyProgressPanel } from "./journey-progress";
 import Link from "next/link";
-import type { JourneyPhase, PlanJourney } from "../lib/journey-types";
+import type { PlanJourney } from "../lib/journey-types";
 import type { PathBrief } from "../lib/path-types";
-
-const PHASE_DOT: Record<JourneyPhase, string> = {
-  arrived: "bg-moss", driving: "bg-steel", launching: "bg-steel", repairing: "bg-gold",
-  "in-review": "bg-ink", blocked: "bg-clay", waiting: "bg-muted", parked: "bg-muted"
-};
 
 const RESPONSIBILITY: Record<string, string> = {
   agent: "Agent", autonomous: "Autonomous", requires_review: "Operator review", blocked: "Blocked"
@@ -36,16 +31,7 @@ export function PlanJourneyList({ journey, path = null, formatTime }: { journey:
       {context.project ? (
         <p className="mb-3 line-clamp-2 break-words text-[13px] text-muted">{journey.plan.milestone ?? context.project.milestone ?? context.project.goal}</p>
       ) : null}
-      {journey.warnings.length > 0 ? (
-        <section aria-label="Journey warnings" className="mb-3 rounded-md border border-gold/30 bg-gold/10 p-3 text-xs text-ink">
-          <h2 className="font-semibold">Evidence warnings</h2>
-          <ul className="mt-1 list-disc space-y-1 pl-4">
-            {journey.warnings.map((warning, index) => <li className="break-words" key={`${index}:${warning}`}>{warning}</li>)}
-          </ul>
-        </section>
-      ) : null}
-      {journey.progress ? <JourneyProgressPanel progress={journey.progress} project={journey.project} /> : null}
-      <section aria-labelledby="journey-stops" className="rounded-lg border border-line bg-panel p-4">
+      <section aria-labelledby="journey-stops" className="mb-3 rounded-lg border border-line bg-panel p-4">
         <h2 id="journey-stops" className="text-base font-semibold">Plan stops</h2>
         <p className="mt-1 text-sm tabular-nums text-muted">{done} of {journey.actions.length} Actions done</p>
         {next ? (
@@ -65,7 +51,7 @@ export function PlanJourneyList({ journey, path = null, formatTime }: { journey:
             return (
               <li key={action.id} className="relative" aria-current={action.current ? "step" : undefined}>
                 {index < journey.actions.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-[17px] top-8 border-l border-line" />}
-                <details open={action.current || undefined} className="relative">
+                <details open={action.current || undefined} className="group relative">
                   <summary className={`flex min-h-11 cursor-pointer list-none items-start gap-2 rounded-md px-1.5 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-steel [&::-webkit-details-marker]:hidden ${action.current ? "bg-steel/10" : ""}`}>
                     <span aria-hidden="true" data-phase={phase}
                       className={`z-10 grid size-6 shrink-0 place-items-center rounded-full border border-line bg-panel text-xs font-semibold ${complete ? "text-moss" : blocked ? "text-clay" : "text-ink"}`}>
@@ -78,7 +64,7 @@ export function PlanJourneyList({ journey, path = null, formatTime }: { journey:
                         {" · "}{responsibleParty(action.responsibility)}
                       </span>
                     </span>
-                    <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${PHASE_DOT[phase]}`} />
+                    <span aria-hidden="true" className="shrink-0 text-lg leading-none text-muted group-open:rotate-90">›</span>
                   </summary>
                   <div className="ml-9 space-y-1 border-l border-line py-2 pl-3 text-sm">
                     {blocked && <p className="break-words">{action.detail || (activity.phase === "blocked" ? activity.headline : "Blocker details unavailable.")}</p>}
@@ -94,6 +80,15 @@ export function PlanJourneyList({ journey, path = null, formatTime }: { journey:
           })}
         </ol>
       </section>
+      {journey.warnings.length > 0 ? (
+        <section aria-label="Journey warnings" className="mb-3 rounded-md border border-gold/30 bg-gold/10 p-3 text-xs text-ink">
+          <h2 className="font-semibold">Evidence warnings</h2>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {journey.warnings.map((warning, index) => <li className="break-words" key={`${index}:${warning}`}>{warning}</li>)}
+          </ul>
+        </section>
+      ) : null}
+      {journey.progress ? <JourneyProgressPanel progress={journey.progress} project={journey.project} /> : null}
     </>
   );
 }
