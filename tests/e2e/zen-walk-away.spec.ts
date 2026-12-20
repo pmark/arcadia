@@ -33,15 +33,17 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), "arcadia-zen-walk-away-"));
   const dist = join(root, "dist");
-  const cleanup: Array<() => Promise<void>> = [];
+  const closeBrowsers: Array<() => Promise<void>> = [];
+  const closeHosts: Array<() => Promise<void>> = [];
   try {
-    await run("pnpm", ["--filter", "arcadia-web", "tokens"]);
-    await run("pnpm", ["--filter", "arcadia-web", "exec", "vite", "build", "--mode", "zen-walk-away", "--outDir", dist, "--emptyOutDir"]);
+    await run("pnpm", ["--filter", "arcadia-web", "exec", "vite", "build", "--mode", "zen-walk-away", "--outDir", dist, "--emptyOutDir"], {
+      timeout: 120_000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024
+    });
 
     const old = await walkAwayHost(join(root, "old"), dist, "old");
-    cleanup.push(old.close);
+    closeHosts.push(old.close);
     const deskContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-    cleanup.push(() => deskContext.close());
+    closeBrowsers.push(() => deskContext.close());
     const desk = await deskContext.newPage();
     const nativePrompts: string[] = [];
     desk.on("dialog", (dialog) => { nativePrompts.push(dialog.message()); void dialog.dismiss(); });
@@ -56,13 +58,14 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     await expect(sheet(desk)).toHaveCount(0);
     const oldActiveMs = performance.now() - oldActiveStart;
     const oldConfirmed = confirmed(old);
-    expect(nativePrompts).toEqual([]);
+    const oldPromptCount = nativePrompts.length;
+    expect(oldPromptCount).toBe(0);
     expect(old.preparedClips).toEqual([]);
 
     const host = await walkAwayHost(join(root, "prepared"), dist, "prepared");
-    cleanup.push(host.close);
+    closeHosts.push(host.close);
     const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
-    cleanup.push(() => phoneContext.close());
+    closeBrowsers.push(() => phoneContext.close());
     const phone = await phoneContext.newPage();
     phone.on("dialog", (dialog) => { nativePrompts.push(dialog.message()); void dialog.dismiss(); });
     for (const page of [desk, phone]) await page.clock.install({ time: AT });
@@ -133,7 +136,9 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     expect(nextRevision).toBeTruthy();
     await expect(readout(desk)).toHaveAttribute("data-work-revision", nextRevision!);
 
-    expect(nativePrompts).toEqual([]);
+    const newPromptCount = nativePrompts.length - oldPromptCount;
+    expect(newPromptCount).toBe(0);
+    const newJourneyWrites = host.writes.length;
     expect(host.api.workSnapshot().projects.flatMap(({ items }) => items).filter(({ request }) => request?.eligible)).toEqual([]);
     await desk.getByRole("region", { name: "Do this next" }).getByRole("link", { name: NEXT }).click();
     await expect(sheet(desk).getByRole("heading", { name: NEXT })).toBeVisible();
@@ -153,13 +158,13 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     expect(host.api.listCards({ open: true })).toEqual([]);
     expect(oldVerification).toEqual(newVerification);
     expect(oldSetup.length - newSetup.length).toBeGreaterThanOrEqual(1);
-    const measure = (setup: string[], verification: string[], hostWrites: number, confirmation: ReturnType<typeof confirmed>, activeMs: number) => {
+    const measure = (setup: string[], verification: string[], hostWrites: number, prompts: number, confirmation: ReturnType<typeof confirmed>, activeMs: number) => {
       expect(hostWrites).toBe(setup.length + verification.length + 1);
       return {
         setup, setupActions: setup.length,
         verification, confirmationActions: verification.length + 1,
         intentionalUiInputs: hostWrites + 1, hostWrites,
-        avoidablePromptsOrInterruptions: nativePrompts.length,
+        avoidablePromptsOrInterruptions: prompts,
         readyToConfirmed: { readyAt: new Date(AT).toISOString(), ...confirmation },
         fixtureActiveMs: Math.round(activeMs), humanActiveMinutes: "unmeasured"
       };
@@ -167,19 +172,24 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
 
     const evidence = {
       clip: CLIP,
-      old: measure(oldSetup, oldVerification, old.writes.length, oldConfirmed, oldActiveMs),
-      prepared: measure(newSetup, newVerification, host.writes.filter(({ path }) => path.endsWith("/mark")).length, newConfirmed, newActiveMs),
+      old: measure(oldSetup, oldVerification, old.writes.length, oldPromptCount, oldConfirmed, oldActiveMs),
+      prepared: measure(newSetup, newVerification, newJourneyWrites, newPromptCount, newConfirmed, newActiveMs),
       setupActionsSaved: oldSetup.length - newSetup.length,
       idleHour: idle,
       reconnect: { sameNext: NEXT, confirmedTurns: host.turns().length },
       refusal: { response: host.writes.at(-1), alternative: ALTERNATIVE, attempts: host.attempts().length, starts: host.workerStarts() },
-      limits: ["Checklist ticks represent simulated physical actions. No playback, live device result or worker launch.", "Repeat on integrated surfaces with real devices in REQ-12."]
+      limits: [
+        "Checklist ticks represent simulated physical actions. No playback, live device result or worker launch.",
+        "The fixture clock holds during scripted actions and advances only for the prepared journey's idle hour. Active milliseconds measure automation. Human minutes are unmeasured.",
+        "Repeat on integrated surfaces with real devices in REQ-12."
+      ]
     };
     const log = JSON.stringify(evidence, null, 2);
     await testInfo.attach("walk-away-evidence.json", { body: log, contentType: "application/json" });
     process.stdout.write(`${log}\n`);
   } finally {
-    for (const close of cleanup.reverse()) await close();
+    await Promise.allSettled(closeBrowsers.map((close) => close()));
+    await Promise.allSettled(closeHosts.map((close) => close()));
     rmSync(root, { recursive: true, force: true });
   }
 });

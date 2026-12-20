@@ -124,7 +124,10 @@ export async function walkAwayHost(root: string, distDir: string, journey: keyof
   return {
     api, source, step, listeningTask, imported, writes, attempts, turns, preparedClips,
     url: `http://127.0.0.1:${address.port}/`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
     workerStarts: () => workerStarts,
     hasVisitMarks: () => existsSync(visitsFile),
     advanceWithRecap() {
