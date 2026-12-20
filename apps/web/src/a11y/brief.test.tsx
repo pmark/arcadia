@@ -5,7 +5,6 @@
  * on "Hear it" or "brief me" at any time.
  */
 import "./dom.ts";
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +15,7 @@ import { createFixtureSource } from "../fixtures/source.ts";
 import { FIXTURE_NOW } from "../fixtures/data.ts";
 import { parse as parseUtterance } from "../voice/grammar.ts";
 import type { OperatorSource } from "../contract/operator.ts";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 let root: Root | null = null;
 const spoken: string[] = [];
@@ -132,7 +132,7 @@ describe("the morning brief", () => {
   });
 
   it("gives the brief link a minimum target and backs the date and text with the theme canvas", () => {
-    const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
+    const css = appCss();
     const link = css.match(/\.focus \.brief-link\s*\{([^}]+)/)?.[1];
     expect(link).toContain("min-height: var(--size-target-min)");
     expect(link).toContain("min-width: var(--size-target-min)");    expect(css).toMatch(/\.brief \.brief-panel\s*\{\s*background: var\(--color-surface-canvas\)/);

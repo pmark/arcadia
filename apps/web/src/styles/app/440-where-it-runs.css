@@ -1,0 +1,61 @@
+/* ---------- Where it runs (components/Places.tsx): a project's links atop its Library and in Settings. Ink only. ---------- */
+section.places {
+  align-items: stretch;
+  padding-bottom: var(--space-gap-related);
+  border-bottom: 1px solid var(--color-line-subtle);
+}
+.place-row {
+  text-decoration: none;
+}
+.place-edit {
+  gap: var(--space-gap-related);
+  align-items: center;
+}
+.places-add {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.places-kinds {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.places-kind {
+  min-height: var(--size-target-min);
+  align-items: center;
+  cursor: pointer;
+}
+.places-more {
+  align-self: flex-start;
+}
+.output-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+}
+.output-facts dt {
+  color: var(--color-ink-secondary);
+}
+.output-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Receipts under the operator's own messages (design/receipt.ts): Sent, Seen, Handed, Answered. */
+.receipt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-self: flex-end;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+.receipt-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}

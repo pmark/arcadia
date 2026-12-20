@@ -1,0 +1,18 @@
+/* ---------- Badges ---------- */
+.count {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(var(--space-gap-group) - 2px);
+  height: calc(var(--space-gap-group) - 2px);
+  padding: 0 var(--space-gap-tight);
+  border-radius: var(--radius-round);
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  background: var(--color-status-attention);
+  color: var(--color-ink-inverse);
+}
+.count[data-tone="quiet"] {
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-secondary);
+}

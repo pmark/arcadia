@@ -18,6 +18,7 @@ import { parse } from "../voice/grammar.ts";
 import { RoomView } from "./Room.tsx";
 import { RoutedPair } from "./RoutedPair.tsx";
 import type { FullProject } from "./Project.tsx";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const SLUG = "ppn";
 const wrap = (source: OperatorSource, el: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(SourceProvider, { source, children: createElement(TalkProvider, { children: el }) }));
@@ -87,7 +88,7 @@ describe("4. the mark opens the thread; ··· (8 seconds) or a long-press offer
     const move = wrap(source, createElement(RoutedPair, { ...props, startMenu: "move" }));
     expect(move.match(/aria-label="Move to /g)!.length).toBeGreaterThan(0);
     expect(move).not.toContain(`aria-label="Move to ${said.thread!.title}"`);
-    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    const css = appCss();
     expect(css).toMatch(/\.room-routed-more,\n\.room-routed-choice \{\n {2}min-width: var\(--size-target-min\);\n {2}min-height: var\(--size-target-min\);/);
     // A long-press (or the context menu) opens it any time.
     const pair = readFileSync(fileURLToPath(new URL("./RoutedPair.tsx", import.meta.url)), "utf8");

@@ -101,6 +101,37 @@ claimed. The plan's pilot step must run each brief at least once on this
 layout and once on the candidate, with the same model and effort, and report
 both.
 
+## Step 2: extraction into ordered parts
+
+`app.css` was cut at its 56 top-level banners into `src/styles/app/010-scope.css`
+… `560-compass.css`. Each part is one contiguous range, kept verbatim apart from
+trailing blank lines, and `app.css` now holds only its header and the imports,
+in the original order. No rule was moved, merged or edited.
+`fonts.css`, `tokens.css`, `vision.css` and `main.tsx` are unchanged. The
+current map is [`apps/web/src/styles/README.md`](../../../apps/web/src/styles/README.md).
+It is scored against the rubric below:
+
+| Rubric line | Result |
+|---|---|
+| 1. Cascade sequence | `node apps/web/scripts/css-inventory.mjs --compare bbb00ea6126e755967936f1aa2549252465fa116` reports `cascade unchanged … 1333 rules, same selectors, declarations, conditions and order`. The cascade-only fingerprint is still `b53935cf…095d0f`. Counts: 1,333 rules, 1,460 selectors, 4,151 declarations, 80 at-rules, 767 classes. |
+| 2. Import order | fonts → tokens → parts 010…560 → vision. A test checks that the order follows app.css's list, that the numbers ascend, that every part on disk is imported, and that no part imports another. Missing imports, cycles and repeats throw (`css-sources.mjs`). |
+| 3–5. Overlaps, conditions, uncertainty | Nothing moved relative to anything else, so every overlapping pair, condition block and scheme pair keeps its place. Nothing needed to stay interleaved. |
+| 6. Tests | Unit and server, a11y excluded: **pass**, 117 files, 1,627 tests. That is the pin's 115 files and 1,606 tests plus `css-inventory.test.ts` (15) and `design/cssLiterals.test.ts` (6). A11y suites on their own: **pass**, 36 files, 326 tests (the same as at the pin). Build: **pass**. The ten tests that read app.css now read `appCss()` with unchanged assertions. |
+| 7. Browsers | The build emits **`dist/assets/index-DUHn7_PI.css`, 142.51 kB (gzip 23.57 kB), the same content-hashed file as at the pin**, so the shipped CSS is byte-identical. `check-phone-controls.mjs all`: 124 ok, the same 8 known failures (`a.seg-item "Vision"`). `check-composer-steady.mjs`: 38 steps ok. `check-vision.ts`: pass at 320 and 1440. `check-decision-previews.mjs` (Vite dev server, which inlines the nested imports itself): the same 9 runs pass, then the same known failure at the room, 1280×780 light. |
+| 8. Cost | This step claims no investigation saving. The benchmark briefs are not yet run. |
+
+**Raw values.** The 256 literals the sheets already hold (hex, colour functions,
+and px other than ±1px, plus pt, rem, em, s and ms) are inventoried in
+[literal-exceptions.json](literal-exceptions.json). Each is scoped to its file,
+conditions, selector list and property. `design/cssLiterals.test.ts` fails on a
+literal outside that inventory. It also fails on an exception that no longer
+occurs (`css-literals.mjs --prune` drops those and never adds one). No literal
+was remediated. Run-time custom properties are pinned to their suppliers:
+`--scope-*` must be names `brandStyle` writes, read only under
+`[data-branded]`, and `--clamp-lines` and `--swatch` come from their
+components. The brand colours themselves are not assumed, so no contrast
+check reads them.
+
 ## Correctness rubric for any later move
 
 Score each candidate against every line. One failure fails the candidate,

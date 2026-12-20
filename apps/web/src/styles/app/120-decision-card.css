@@ -1,0 +1,120 @@
+/* ---------- Decision card ---------- */
+.card {
+  border-left: 4px solid var(--color-status-attention);
+  box-shadow: var(--elevation-overlay-shadow);
+  background: var(--color-surface-raised);
+}
+.card[data-kind="failed"] {
+  border-left-color: var(--color-status-failed);
+}
+.card[data-kind="done"] {
+  border-left-color: var(--color-status-done);
+}
+.card[data-sealed] {
+  box-shadow: none;
+  border-left-color: var(--color-line-strong);
+  background: var(--color-surface-panel);
+}
+/* A fix-it card keeps the amber edge (only the operator can fix it); what it blocks are violet chips. */
+.fix-it-blocks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+.fix-it-chip {
+  color: var(--color-status-blocked);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-gap-related);
+}
+.fix-it .fix-it-action {
+  justify-self: start;
+}
+.fix-it-answers {
+  flex-wrap: wrap;
+}
+.options {
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-inset-control);
+  text-align: left;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-panel);
+  cursor: pointer;
+  transition: border-color var(--motion-duration-quick) var(--motion-ease-standard);
+}
+.option:hover {
+  border-color: var(--color-line-strong);
+}
+.option[aria-checked="true"] {
+  border-color: var(--color-ink-primary);
+  box-shadow: inset 0 0 0 1px var(--color-ink-primary);
+}
+.option[data-recommended] {
+  border-style: solid;
+  border-color: var(--color-line-strong);
+}
+.option-label {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+.option-consequence {
+  grid-column: 2;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+  color: var(--color-ink-secondary);
+}
+.option-dot {
+  width: var(--space-inset-card);
+  height: var(--space-inset-card);
+  margin-top: 2px;
+  border-radius: var(--radius-round);
+  border: 2px solid var(--color-line-strong);
+}
+.option[aria-checked="true"] .option-dot {
+  border-color: var(--color-ink-primary);
+  background: radial-gradient(var(--color-ink-primary) 40%, transparent 45%);
+}
+.recommend {
+  color: var(--color-ink-primary);
+}
+/* An ask in everyday words (card.plain): the four facts, two to a row on a phone. */
+.plain-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-related);
+}
+.plain-fact dt {
+  color: var(--color-ink-secondary);
+}
+.plain-fact dd {
+  margin: 0;
+}
+/* The exact request on every open ask: compact and wrapping; a long one scrolls inside its box. */
+.plain-command {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10lh;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  color: var(--color-ink-secondary);
+}
+.seal {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  padding-top: var(--space-gap-related);
+  border-top: 1px dashed var(--color-line-subtle);
+}

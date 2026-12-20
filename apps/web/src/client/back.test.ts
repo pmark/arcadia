@@ -11,6 +11,7 @@ import { arrive, backTarget, placeName, showsBack, unsavedText } from "./back.ts
 import { href, parse } from "./router.ts";
 import { BackButton, backLabel } from "../components/BackButton.tsx";
 import type { Portfolio } from "../contract/operator.ts";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const walk = (...hashes: string[]) => hashes.reduce<string[]>((t, h) => arrive(t, h), []);
 const portfolio = { projects: [{ slug: "ppn", title: "Private Practice Now" }] } as unknown as Portfolio;
@@ -89,7 +90,7 @@ describe("Back is a named, 44-point button (criterion 3)", () => {
     expect(html).toContain(">Back<");
   });
   it("its target is at least 44 points", () => {
-    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    const css = appCss();
     const rule = css.slice(css.indexOf(".back-button {"), css.indexOf("}", css.indexOf(".back-button {")));
     expect(rule).toContain("min-width: var(--size-target-min)");
     expect(rule).toContain("min-height: var(--size-target-min)");

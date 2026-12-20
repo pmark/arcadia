@@ -24,9 +24,10 @@ import { ThreadView, forwardedIn, turnIn } from "./ThreadView.tsx";
 import { HistoryView } from "./Conversation.tsx";
 import { RoomView } from "./Room.tsx";
 import { NARROW, threadShowsRoom, type FullProject } from "./Project.tsx";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const SLUG = "ppn";
-const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const css = appCss();
 const tokens = readFileSync(fileURLToPath(new URL("../styles/tokens.css", import.meta.url)), "utf8");
 
 const wrap = (source: OperatorSource, el: ReactElement) => renderToStaticMarkup(createElement(SourceProvider, { source, children: createElement(TalkProvider, { children: el }) }));
