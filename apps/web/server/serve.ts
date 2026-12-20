@@ -54,6 +54,7 @@ import { createDevServices, devServicesFile } from "./devServices.ts";
 /** ARCADIA_DEV_SERVICES=0 turns off starting development services from the app, whatever the host file says. */
 export const DEV_SERVICES_OFF_ENV = "ARCADIA_DEV_SERVICES";
 import type { ConversationTaskInput, LoopPlan, TaskNote } from "../src/contract/operator.ts";
+import { coordinatorName } from "../../../src/loop/personas.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** The New project flow is on unless this is "0". It writes only into the folder the operator picks, inside their home folder (or ARCADIA_PROJECTS_ROOT). */
@@ -319,7 +320,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (flowBusy()) out.push("the PR sweep");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
-    if ((coordinator?.turns?.() ?? 0) > 0) out.push("Rowan's reply");
+    if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
     return out;
   };
   const selfRestart =

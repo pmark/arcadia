@@ -10,7 +10,7 @@ import { ARTIFACTS_BRIEF } from "./artifacts.js";
 import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { placesBrief } from "./places.js";
 import { detectBrief, isDetectTask } from "./detectServices.js";
-import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
+import { PERSONA_IDS, type LoopPlan, type LoopProject, type LoopTask, type PersonaId } from "./types.js";
 
 export interface Persona {
   id: PersonaId;
@@ -60,6 +60,75 @@ export const PERSONAS: Record<PersonaId, Persona> = {
     stance: "Assess the health of the assigned scope from current evidence. Name risks, unknowns and the owner's next step."
   }
 };
+
+/** The operator's display names, persona id -> name (config.json "personaNames"). Ids never change. */
+export type PersonaNames = Partial<Record<PersonaId, string>>;
+
+/** Longest display name a Settings save accepts. */
+export const PERSONA_NAME_MAX = 24;
+const NAME_SHAPE = /^\p{L}[\p{L}\p{M} '’.-]*$/u;
+
+/** Where personaName reads the operator's names when none are passed: the host's loop config (LoopApi sets it). */
+let nameSource: () => PersonaNames = () => ({});
+
+export function setPersonaNameSource(read: () => PersonaNames): void {
+  nameSource = read;
+}
+
+function currentNames(): PersonaNames {
+  try {
+    return nameSource() ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The name the operator sees and hears for a persona: their display name
+ * from Settings, else the shipped one. Only what is shown changes; the id
+ * (`rowan`) stays in every record, route and prompt contract.
+ */
+export function personaName(id: string, names: PersonaNames = currentNames()): string {
+  const chosen = names[id as PersonaId]?.trim();
+  if (chosen) return chosen;
+  return PERSONAS[id as PersonaId]?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+/** The coordinator's shown name (Rowan by default). */
+export const coordinatorName = (names?: PersonaNames): string => personaName("rowan", names);
+
+/** Every persona with its shown name; `defaultName` is the shipped one. */
+export function namedPersonas(names: PersonaNames = currentNames()): (Persona & { defaultName: string })[] {
+  return PERSONA_IDS.map((id) => ({ ...PERSONAS[id], name: personaName(id, names), defaultName: PERSONAS[id].name }));
+}
+
+/**
+ * A Settings save of display names, checked: plain words of up to
+ * PERSONA_NAME_MAX characters starting with a letter, never another
+ * persona's name (shipped or chosen), so speech and old text stay
+ * unambiguous. null or blank resets a persona to its shipped name.
+ */
+export function checkPersonaNames(patch: Partial<Record<string, string | null>>, current: PersonaNames): PersonaNames {
+  const next: PersonaNames = { ...current };
+  for (const [id, raw] of Object.entries(patch)) {
+    if (!(PERSONA_IDS as readonly string[]).includes(id)) throw new Error(`There is no agent "${id}".`);
+    const persona = id as PersonaId;
+    const name = raw === null || raw === undefined ? "" : String(raw).replace(/\s+/g, " ").trim();
+    if (!name || name === PERSONAS[persona].name) {
+      delete next[persona];
+      continue;
+    }
+    if (name.length > PERSONA_NAME_MAX || !NAME_SHAPE.test(name)) throw new Error(`A name is up to ${PERSONA_NAME_MAX} letters, starting with a letter (spaces, - and ' allowed).`);
+    next[persona] = name;
+  }
+  // Each name being set is checked against every other agent's name now and its shipped one.
+  for (const id of Object.keys(patch) as PersonaId[]) {
+    const name = personaName(id, next).toLowerCase();
+    const clash = PERSONA_IDS.find((other) => other !== id && (personaName(other, next).toLowerCase() === name || PERSONAS[other].name.toLowerCase() === name));
+    if (clash) throw new Error(`${personaName(id, next)} is the ${PERSONAS[clash].role}'s name: pick another, so nobody is mistaken for someone else.`);
+  }
+  return next;
+}
 
 /**
  * Rowan's routing rule: the persona for a task that names none, from the
@@ -122,11 +191,12 @@ export interface BriefInput {
  */
 export function buildPersonaBrief(input: BriefInput): string {
   const { project, plan, task } = input;
-  const persona = PERSONAS[task.persona];
+  const persona = { ...PERSONAS[task.persona], name: personaName(task.persona) };
+  const coordinator = coordinatorName();
   const module = plan.moduleId ? project.modules.find((item) => item.id === plan.moduleId) : null;
   const memory = input.memoryIndex === undefined ? readMemoryIndex(project) : input.memoryIndex;
   const lines = [
-    `You are ${persona.name}, the ${persona.role}, working for Rowan on project "${project.title}".`,
+    `You are ${persona.name}, the ${persona.role}, working for ${coordinator} on project "${project.title}".`,
     persona.stance,
     persona.mutates && task.sourceId?.startsWith("pr-flow:")
       ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
@@ -135,7 +205,7 @@ export function buildPersonaBrief(input: BriefInput): string {
       : "Do not change code or push. Report in words only.",
     "",
     "## You are a loop worker",
-    "This brief is your whole assignment. The loop, acting for Rowan, owns the governance around it. Where the repository's AGENTS.md or CLAUDE.md tells a session to do any of the following, skip it:",
+    `This brief is your whole assignment. The loop, acting for ${coordinator}, owns the governance around it. Where the repository's AGENTS.md or CLAUDE.md tells a session to do any of the following, skip it:`,
     "- resolve or take custody of a Plan or Action;",
     "- file or settle Agent Asks;",
     "- retitle sessions;",

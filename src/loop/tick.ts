@@ -25,7 +25,7 @@ import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteVie
 import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShape } from "./standing.js";
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
-import { buildPersonaBrief, PERSONAS } from "./personas.js";
+import { buildPersonaBrief, personaName } from "./personas.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -256,7 +256,7 @@ function withMissedNotes(deps: TickDeps, task: LoopTask, workerId: string, outco
   if (!dir) return outcome;
   const missed = missedNotes(dir);
   if (missed.length === 0) return outcome;
-  const who = PERSONAS[task.persona]?.name ?? "The worker";
+  const who = personaName(task.persona);
   const quoted = missed.map((text) => `"${text.length > 200 ? `${text.slice(0, 199)}…` : text}"`).join(", ");
   const line = missed.length === 1
     ? `${who} finished before it read your note (${quoted}), so it didn't act on it. Write again to pick its session back up.`
@@ -292,7 +292,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           continue;
         }
         const { action, detail } = describeAsk(ask.tool, ask.input);
-        const who = PERSONAS[task.persona]?.name ?? "The worker";
+        const who = personaName(task.persona);
         const options = askOptions(ask.tool, ask.input);
         const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
           project: projectTitle(deps, slug),

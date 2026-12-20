@@ -30,6 +30,8 @@ import {
   type LoopSwitch,
   type PortfolioSettings,
   DIGEST_MAX_MINUTES,
+  PERSONA_NAME_MAX,
+  type Persona,
   DRAWN_MARK,
   type OperatorSource,
   type LoopTask,
@@ -122,8 +124,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
     keysProblem: null,
-    agents: { order: ["claude"], split: "in-order", available: [{ id: "claude", label: "Claude Code", problem: null, limitedUntil: null }, { id: "codex", label: "Codex", problem: null, limitedUntil: null }] }
+    agents: { order: ["claude"], split: "in-order", available: [{ id: "claude", label: "Claude Code", problem: null, limitedUntil: null }, { id: "codex", label: "Codex", problem: null, limitedUntil: null }] },
+    personaNames: PERSONAS.map((p) => ({ id: p.id, role: p.title, defaultName: p.name, name: p.name }))
   };
+  /** The roster as /personas sends it: each fixed id with the name chosen in Settings › Agent names. */
+  const people = (): Persona[] => PERSONAS.map((p) => ({ ...p, defaultName: p.name, name: shared.personaNames?.find((r) => r.id === p.id)?.name ?? p.name }));
   const switchView = (): LoopSwitch => ({ ...loop, on: loop.enabled && !loop.killed, line: loopSwitchLine(loop) });
   const wait = async <T>(value: T): Promise<T> => {
     if (opts.latencyMs) await new Promise((r) => setTimeout(r, opts.latencyMs));
@@ -418,7 +423,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const p = get(slug);
       return wait({ ...p, tasks: withActivity(p), brand: brand(slug), ...(FIXTURE_LAUNCHERS[slug] ? { launchers: FIXTURE_LAUNCHERS[slug] } : {}) });
     },
-    personas: () => wait(PERSONAS),
+    personas: () => wait(people()),
     conversation: (slug, o) => {
       const own = cards.filter((c) => c.project === slug);
       const steps = board.steps.filter((s) => s.project === slug).map(stepView);
@@ -812,6 +817,18 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (patch.agents) {
         if (patch.agents.order.length === 0) return Promise.reject(new OperatorError("invalid", "Keep at least one coding agent on."));
         next.agents = { ...next.agents!, ...patch.agents };
+      }
+      if (patch.personaNames) {
+        const rows = next.personaNames ?? [];
+        for (const [id, raw] of Object.entries(patch.personaNames)) {
+          const row = rows.find((r) => r.id === id);
+          if (!row) return Promise.reject(new OperatorError("invalid", `There is no agent "${id}".`));
+          const name = raw?.replace(/\s+/g, " ").trim() || row.defaultName;
+          if (name.length > PERSONA_NAME_MAX || !/^\p{L}[\p{L}\p{M} '’.-]*$/u.test(name)) return Promise.reject(new OperatorError("invalid", `A name is up to ${PERSONA_NAME_MAX} letters, starting with a letter (spaces, - and ' allowed).`));
+          row.name = name;
+        }
+        const taken = rows.find((r) => rows.some((o) => o !== r && (o.name.toLowerCase() === r.name.toLowerCase() || o.defaultName.toLowerCase() === r.name.toLowerCase())));
+        if (taken) return Promise.reject(new OperatorError("invalid", `${taken.name} is another agent's name: pick another, so nobody is mistaken for someone else.`));
       }
       shared = next;
       return wait(shared);

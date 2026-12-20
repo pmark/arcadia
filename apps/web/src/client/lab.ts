@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, askTitle, type GraduateRequest, type LabAskRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest, type PreviewRequest } from "../contract/lab.ts";
 import { useOverHttp } from "./data.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 export interface LabClient {
   /** null when the host has no Lab (off, or an older host). */
@@ -66,7 +67,7 @@ export function fixtureLab(): LabClient {
     async ask(input) {
       const task = { id: `lab-t${++asked + 10}`, title: askTitle(input.words), status: "running" as const };
       view = { ...view, experiments: view.experiments.map((x) => (x.name === input.name ? { ...x, tasks: [...(x.tasks ?? []), task] } : x)) };
-      return { did: [`Rowan's crew started on it (task ${task.id}, on fixtures, only in this page).`], href: null, task };
+      return { did: [`${coordinatorName()}'s crew started on it (task ${task.id}, on fixtures, only in this page).`], href: null, task };
     },
     preview: async (input) =>
       "copy" in input

@@ -22,6 +22,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
 import type { CoordinatorAction } from "./coordinatorActions.ts";
 import { RECAP_BRIEF, TLDR_BRIEF } from "./tldr.ts";
+import { coordinatorName, namedPersonas } from "../../../src/loop/personas.ts";
 import { tmpdir } from "node:os";
 import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.ts";
 import { parseThreadGuess, threadClassifierPrompt, type ThreadClassifier } from "./threadRoute.ts";
@@ -364,6 +365,7 @@ export const REPLY_RULES = [
 export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr" | "recap", canRevise = false, awayMinutes?: number): string {
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
+    ...namesBrief(),
     ...REPLY_RULES,
     ...(awayMinutes !== undefined && awayMinutes >= AWAY_MINUTES
       ? [`The operator has been away ${AWAY_MINUTES} minutes or more. Keep this reply under ${REPLY_WORDS_AWAY} words: the outcome or the ask, then only what they need to act on it.`]
@@ -400,6 +402,21 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
   if (skin === "tldr") lines.push("", TLDR_BRIEF);
   if (skin === "recap") lines.push("", RECAP_BRIEF);
   return lines.join("\n");
+}
+
+/**
+ * Who is called what (Settings › Agent names, src/loop/personas.ts): the
+ * coordinator signs as its shown name and calls the crew by theirs; tools
+ * still take the fixed ids. Earlier text may use a shipped name.
+ */
+export function namesBrief(): string[] {
+  const me = coordinatorName();
+  const crew = namedPersonas().filter((p) => p.id !== "rowan").map((p) => `${p.name} (${p.role}, id ${p.id})`).join(", ");
+  const renamed = namedPersonas().filter((p) => p.name !== p.defaultName);
+  return [
+    `Your name is ${me}: when you refer to yourself, say ${me}. The crew: ${crew}. Call each by that name in what you write; tools take the id.`,
+    ...(renamed.length ? [`The operator renamed ${renamed.map((p) => `${p.defaultName} to ${p.name}`).join(", ")}. Earlier messages and records may use the old name; it is the same agent. Use the new name.`] : [])
+  ];
 }
 
 /** The operator's words, after what the coordinator hasn't seen yet. */

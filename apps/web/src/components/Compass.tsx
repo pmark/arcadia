@@ -6,13 +6,14 @@ import { useTalk } from "../client/talk.tsx";
 import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
+import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
-const ASKED_WORDS = {
-  sending: "Asking Rowan…",
-  sent: "Asked. Rowan's answer arrives below in the conversation.",
-  failed: "Couldn't reach Rowan. Tap to ask again.",
-} as const;
+/** What an ask says while it goes, with the coordinator's shown name. */
+const askedWords = (state: "sending" | "sent" | "failed"): string => {
+  const who = coordinatorName();
+  return { sending: `Asking ${who}…`, sent: `Asked. ${who}'s answer arrives below in the conversation.`, failed: `Couldn't reach ${who}. Tap to ask again.` }[state];
+};
 
 /** The host's refusal when a request changed after the operator reviewed it (src/loop/cards.ts answerCard). */
 const STALE = /review it again/;
@@ -198,7 +199,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                     </span>
                   )}
                 </span>
-                <span className="option-consequence">{m.action.kind === "ask" && askedHere?.id === m.id ? ASKED_WORDS[askedHere.state] : m.consequence}</span>
+                <span className="option-consequence">{m.action.kind === "ask" && askedHere?.id === m.id ? askedWords(askedHere.state) : withNames(m.consequence)}</span>
               </button>
             ),
           )}

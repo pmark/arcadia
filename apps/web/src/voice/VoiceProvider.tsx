@@ -39,6 +39,7 @@ import { plainText } from "../components/Markdown.tsx";
 import { receiptHerald } from "../design/receipt.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
+import { personaName, setPersonaNames, withNames } from "../contract/personaNames.ts";
 
 export interface Caption {
   id: number;
@@ -191,7 +192,9 @@ function Voice({ children }: { children: ReactNode }) {
 
   /** Says a sentence; resolves when Arcadia's own voice has finished it (at once when the screen reader speaks). */
   const sayOut = useCallback(
-    (text: string, tone?: Earcon): Promise<void> => {
+    (said: string, tone?: Earcon): Promise<void> => {
+      // Arcadia says the operator's agent names, in its own words and in what it reads aloud.
+      const text = withNames(said);
       lastSpoken.current = text;
       addCaption("arcadia", text);
       // Read aloud on the big screen the operator chose: the phone stays quiet and asks it to (two-screen §3.3).
@@ -298,7 +301,8 @@ function Voice({ children }: { children: ReactNode }) {
   const threadsOf = async (slug: string) => readThreads(source, slug, await source.project(slug));
   const nameOf = async () => {
     const people = await source.personas();
-    return (id: string) => people.find((x) => x.id === id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+    setPersonaNames(people);
+    return (id: string) => people.find((x) => x.id === id)?.name ?? personaName(id);
   };
   /** Where "earlier" picks up in the thread last read aloud. */
   const heard = useRef<{ key: string; before: number } | null>(null);

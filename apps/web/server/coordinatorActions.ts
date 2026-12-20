@@ -32,6 +32,7 @@ import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type Pla
 import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { randomUUID } from "node:crypto";
+import { personaName } from "../../../src/loop/personas.ts";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -996,10 +997,6 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
       }
     }
   ];
-}
-
-function personaName(id: PersonaId): string {
-  return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
 function gh(args: string[], timeout = 60_000): Promise<string> {

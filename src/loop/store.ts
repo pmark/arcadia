@@ -17,7 +17,7 @@
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
+import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings, type PersonaId } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
 import { cardWaitScopes, trackCardWaitScopes, trackTaskWaitContinuity } from "./waitContinuity.js";
@@ -71,6 +71,8 @@ export interface LoopConfig {
   appUrl: string | null;
   /** Which coding agents workers run on (agents.ts); null until the operator saves it. */
   agents: AgentSettings | null;
+  /** The operator's display name per persona id (personas.ts personaName); absent means the shipped names. */
+  personaNames?: Partial<Record<PersonaId, string>>;
 }
 
 /** What the agent picker remembers between ticks. Read and written under the tick lock, except a Settings save's clear. */
@@ -303,6 +305,15 @@ export class LoopStore {
   writeConfig(config: LoopConfig): void {
     // Owner-only: it can hold a push token.
     writeJsonAtomic(this.configFile, config, 0o600);
+  }
+
+  /** Reads, changes and writes the config under its lock, so two saves never lose one another's change. */
+  updateConfig(change: (config: LoopConfig) => LoopConfig): LoopConfig {
+    return withFileLock(this.configFile, () => {
+      const next = change(this.readConfig());
+      this.writeConfig(next);
+      return next;
+    });
   }
 
   readAgentState(): AgentState {

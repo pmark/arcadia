@@ -11,6 +11,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { Failed } from "./Reading.tsx";
 import { ChecklistBar, progressWords } from "./Checklist.tsx";
+import { withNames } from "../contract/personaNames.ts";
 
 /**
  * Live task rows for work the operator asked for in the Project conversation
@@ -102,11 +103,11 @@ export function TaskRow({ slug, task, people, from = "conversation" }: { slug: s
   const sentence = taskSentence(task, people);
   const done = task.acceptance[0];
   return (
-    <section className="task-row" aria-label={`${task.title}. ${sentence}.${done ? ` Done when ${done}.` : ""}`}>
+    <section className="task-row" aria-label={`${withNames(task.title)}. ${sentence}.${done ? ` Done when ${done}.` : ""}`}>
       <Insignia persona={task.persona} size="lg" plate people={people} />
       <div className="task-row-text">
         <a className="task-row-title" href={to}>
-          {task.title}
+          {withNames(task.title)}
         </a>
         <span className="row-tight task-row-status">
           <StatusGlyph status={taskStatus(task.status)} size="md" />

@@ -1,4 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
+import { usePersonaNames } from "../client/personaNames.tsx";
+import { withNames } from "../contract/personaNames.ts";
 
 /**
  * A small, safe Markdown reader for Project docs and for what the coordinator
@@ -12,9 +14,19 @@ import { useRef, useState, type ReactNode } from "react";
  * the reading measure follows the bubble.
  */
 export function Markdown({ text, compact = false, className }: { text: string; compact?: boolean; className?: string }) {
-  const lines = normalize(text).split("\n");
+  // Text written before a rename reads with the operator's agent names now; code keeps its words.
+  usePersonaNames();
+  const lines = normalize(namesOutsideCode(text)).split("\n");
   const cls = ["md", compact ? "md-compact" : "", className ?? ""].filter(Boolean).join(" ");
   return <div className={cls}>{blocks(lines, compact)}</div>;
+}
+
+/** `text` with the current agent names (contract/personaNames.ts), outside fenced and inline code. */
+export function namesOutsideCode(text: string): string {
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 === 1 ? part : withNames(part)))
+    .join("");
 }
 
 /** A fenced block with a copy button in its corner: one tap, no selecting. */

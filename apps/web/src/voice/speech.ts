@@ -9,6 +9,7 @@
  * where on-device recognition comes in. Arcadia stores only the words that
  * were understood, never audio. Listening is push-to-talk only.
  */
+import { withNames } from "../contract/personaNames.ts";
 
 interface RecognitionResultLike {
   isFinal: boolean;
@@ -153,7 +154,8 @@ export function speak(text: string, onState?: (speaking: boolean) => void): Prom
       onState?.(false);
       return resolve();
     }
-    const u = new SpeechSynthesisUtterance(text);
+    // Said with the operator's agent names (contract/personaNames.ts).
+    const u = new SpeechSynthesisUtterance(withNames(text));
     u.lang = navigator.language || "en-US";
     // A voice on the device first: it works offline and answers at once.
     const voice = localVoice(u.lang);

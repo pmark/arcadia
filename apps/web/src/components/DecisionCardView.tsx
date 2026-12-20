@@ -13,6 +13,7 @@ import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "./Markdown.tsx";
 import { CopyBlock } from "./CopyBlock.tsx";
 import { settingsHref } from "../design/settingsRows.ts";
+import { namedCard } from "../contract/personaNames.ts";
 
 /** Longer than about one sentence, a card's body is a record: folded behind "Read the full record". */
 const SHORT_BODY = 160;
@@ -41,7 +42,8 @@ type DecisionCardProps = {
 };
 
 export function DecisionCardView(props: DecisionCardProps) {
-  return <ReviewedCard key={props.card.id} {...props} />;
+  // The card reads with the operator's agent names; what is answered is still its stored record.
+  return <ReviewedCard key={props.card.id} {...props} card={namedCard(props.card)} />;
 }
 
 function ReviewedCard(props: DecisionCardProps) {

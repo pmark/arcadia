@@ -4,14 +4,14 @@
  * its own link (#/settings/:row[/:field], design/settingsRows.ts). Opening or
  * closing a row replaces the address, so Back leaves Settings.
  *
- * Rows: Autopilot (its own switch), Coding agents, Push channels, how often pings go out and
+ * Rows: Autopilot (its own switch), Coding agents, Agent names, Push channels, how often pings go out and
  * the app address. Every save goes through the host's loop
  * (updatePortfolioSettings) and its checks, reads the change back first and
  * offers Undo after. Keys are never shown or typed here: a row says only
  * whether a key is set, and where to put it.
  */
 import { useEffect, useState } from "react";
-import { DIGEST_MAX_MINUTES, type AgentSettings, type AgentSettingsView, type OperatorSource, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
+import { DIGEST_MAX_MINUTES, PERSONA_NAME_MAX, type AgentSettings, type AgentSettingsView, type OperatorSource, type PersonaId, type PersonaNameRow, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { WayPanel } from "../components/WayPanel.tsx";
@@ -23,6 +23,7 @@ import { Chevron, Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, t
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",
   agents: "Coding agents",
+  names: "Agent names",
   push: "Push channels",
   digest: "Ping at most",
   "app-link": "App address"
@@ -61,6 +62,12 @@ export function agentsWords(value: AgentSettings, agents: AgentSettingsView): st
   return value.split === "take-turns" ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} take turns` : `${names[0]} first, then ${names.slice(1).join(", then ")}`;
 }
 
+/** "Rowan is Relay" for each renamed agent, or "The shipped names" when none is. */
+export function namesWords(rows: readonly PersonaNameRow[]): string {
+  const renamed = rows.filter((r) => r.name !== r.defaultName);
+  return renamed.length ? renamed.map((r) => `${r.defaultName} is ${r.name}`).join(", ") : "The shipped names";
+}
+
 /** What keeps an agent from taking work now, in plain words, or null. */
 export function agentState(agent: AgentSettingsView["available"][number]): string | null {
   if (agent.problem) return agent.problem;
@@ -78,6 +85,8 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
       const broken = available.find((a) => order.includes(a.id) && a.problem);
       return { value: broken?.problem ?? agentsWords(s.agents, s.agents), problem: broken?.problem ?? null };
     }
+    case "names":
+      return { value: s.personaNames ? namesWords(s.personaNames) : "Update the Arcadia checkout to rename", problem: null };
     case "push": {
       const problem = pushProblem(s);
       return { value: problem ?? pushLine(s), problem };
@@ -188,6 +197,7 @@ export function PortfolioSettingsView({ row, field }: { row: string | null; fiel
                 <div id={`${rowDomId(r)}-body`} className="settings-body stack">
                   {r === "autopilot" && <AutopilotRow flag={sw.data?.flag ?? null} />}
                   {r === "agents" && s.agents && <AgentsRow agents={s.agents} onSaved={(words, undo) => done(r, words, undo)} />}
+                  {r === "names" && s.personaNames && <NamesRow rows={s.personaNames} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "digest" && <DigestRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "app-link" && <AppLinkRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
@@ -313,6 +323,52 @@ function AgentsRow({ agents, onSaved }: { agents: AgentSettingsView; onSaved: Sa
       )}
       <p className="t-small">When an agent runs out of usage, its task carries on with the next one that is on. Applies to every project from the next task; nothing restarts.</p>
       <p className="t-small">Chat, plan drafting and pull request reviews still use Claude.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
+
+/**
+ * One display name per agent: the id stays fixed, so every record, route and
+ * old message keeps working and shows the new name. Blank goes back to the
+ * shipped name. Saved on its own, with read-back and Undo like every row.
+ */
+function NamesRow({ rows, onSaved }: { rows: PersonaNameRow[]; onSaved: Saved }) {
+  const before: Record<string, string> = Object.fromEntries(rows.map((r) => [r.id, r.name]));
+  const [draft, setDraft] = useState(before);
+  const row = useRowSave(before, onSaved);
+  const shown = (r: PersonaNameRow, value: Record<string, string>) => value[r.id]?.trim() || r.defaultName;
+  const write = (src: OperatorSource, value: Record<string, string>, from: Record<string, string>) => {
+    const changed: Partial<Record<PersonaId, string | null>> = {};
+    for (const r of rows) {
+      const to = shown(r, value);
+      if (to !== shown(r, from)) changed[r.id] = to === r.defaultName ? null : to;
+    }
+    return save({ personaNames: changed })(src);
+  };
+  const propose = () => row.propose(draft, readBack(rows.map((r) => ({ label: `${r.role} (${r.defaultName})`, before: shown(r, before), after: shown(r, draft) }))));
+  return (
+    <RowForm save={row} onPropose={propose} onConfirm={() => void row.confirm(write)}>
+      <fieldset className="stack settings-choices">
+        <legend className="t-label">What each agent is called, everywhere you see or hear it</legend>
+        {rows.map((r) => (
+          <label key={r.id} className="stack">
+            <span className="t-label">
+              {r.role} <span className="t-small">(first called {r.defaultName})</span>
+            </span>
+            <input
+              id={fieldDomId("names", r.id)}
+              className="field"
+              value={draft[r.id] ?? ""}
+              maxLength={PERSONA_NAME_MAX}
+              autoComplete="off"
+              placeholder={r.defaultName}
+              onChange={(e) => setDraft((d) => ({ ...d, [r.id]: e.target.value }))}
+            />
+          </label>
+        ))}
+      </fieldset>
+      <p className="t-small">Old messages and records show the new name too; nothing stored is rewritten. You can still say the old name to talk to the coordinator. Leave a name blank to go back to the first one.</p>
       <Confirm save={row} label="Save" />
     </RowForm>
   );

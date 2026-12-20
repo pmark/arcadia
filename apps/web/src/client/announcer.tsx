@@ -16,6 +16,7 @@
  *   the region, only the finished reply.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { withNames } from "../contract/personaNames.ts";
 
 /** The shortest time a sentence stays before the next replaces it (the 1.5 s the eyes-free design allows). */
 export const MIN_HOLD_MS = 1500;
@@ -80,7 +81,8 @@ export class Announcer {
 
   /** Queues a sentence with no key (Arcadia's own speech, which may rightly repeat). */
   say(text: string): void {
-    const t = text.trim();
+    // Heard with the operator's agent names, whatever wrote the words (contract/personaNames.ts).
+    const t = withNames(text).trim();
     if (!t) return;
     this.queue.push(t);
     if (!this.showing) this.next();

@@ -23,6 +23,7 @@ import { draftReadiness, type DraftItem, type DraftItemKind, type DraftOp, type 
 import { draftClient, DraftWriteError, recordDrawn, useLiveDraft, type DraftLink } from "../client/drafts.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 export type DraftPlace = "conversation" | "plans" | "docs";
 
@@ -479,7 +480,7 @@ function Sharing({ project, view, accept }: { project: string; view: DraftView; 
     <details className="draft-sharing t-small">
       <summary>Sharing</summary>
       <div className="stack">
-        {row("operator", "Keep what's settled here and with Rowan")}
+        {row("operator", `Keep what's settled here and with ${coordinatorName()}`)}
         {row("agents", "Let connected coding agents add to it")}
         <p className="muted">Off keeps what is already there and adds nothing new. Remove an item to take it out.</p>
         {error && <p role="status">{error}</p>}
