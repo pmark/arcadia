@@ -86,7 +86,7 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
       {/* The route to Needs you. Its total is said in words: the one amber badge is Focus's, in the header. */}
-      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
+      <a className="panel row needs-row" href={href({ name: "board", step: null, home: "full" })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>{" "}
         <span className="t-label needs-total">

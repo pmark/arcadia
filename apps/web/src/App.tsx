@@ -42,8 +42,7 @@ import { PersonaNamesSync, usePersonaNames } from "./client/personaNames.tsx";
 import { coordinatorName } from "./contract/personaNames.ts";
 import { OutboxRunner } from "./client/outbox.ts";
 import { OfflineBar } from "./components/OfflineBar.tsx";
-import { ZEN } from "./client/labs.ts";
-import { setZenFull, useZenFull } from "./client/zen.ts";
+import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Zen } from "./views/Zen.tsx";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
@@ -91,10 +90,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const projectBrand: Brand | null =
     place.name === "project" ? (portfolio.data?.projects.find((p) => p.slug === place.slug)?.brand ?? null) : null;
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
-  // Zen Mode (?zen=1): the board is the calm home and nothing else draws over it, until "Full view".
-  const zenFull = useZenFull();
-  // A link to one step or card opens that place, with the way back to calm in the header.
-  const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  const calm = isZenHome(place, useSavedHome());
   // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
   useCardAnnouncements();
   // Each coordinator message too, on every place: not only where the companion is drawn.
@@ -181,8 +177,7 @@ function Places() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
   const waiting = needsYouCount(cards.data ?? []);
-  const zenFull = useZenFull();
-  const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  const calmHome = isZenHome(place, useSavedHome());
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
   // An update under way pings it too, until the page is back on the new build.
   const talking = useNetworkBusy();
@@ -192,7 +187,7 @@ function Places() {
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
       <BackButton place={place} portfolio={p ?? null} />
-      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
+      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Home">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (
             <Mark brand={p.brand} size="lg" fallback="arcadia" />
@@ -210,17 +205,14 @@ function Places() {
         <span className="wordmark">arcadia</span>
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
-      {ZEN && !calmHome && place.name !== "remote" && (
-        <button type="button" className="btn btn-quiet zen-back" aria-label="Back to calm" onClick={() => {
-          setZenFull(false);
-          window.location.hash = href({ name: "board", step: null });
-        }}>
-          <span aria-hidden="true">‹ </span>Calm
-        </button>
+      {!calmHome && place.name !== "remote" && (
+        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to Zen">
+          <span aria-hidden="true">‹ </span>Zen
+        </a>
       )}
       {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new" || place.name === "vision") && (
         <span className="seg">
-          <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
+          <a className="seg-item" href={href({ name: "board", step: null, home: "full" })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
             {waiting > 0 && " "}
             {waiting > 0 && (

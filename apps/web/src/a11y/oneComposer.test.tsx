@@ -219,7 +219,7 @@ for (const device of [
 
     it("outside chat the companion expands and collapses with no second overlay; folding returns focus to Rowan", async () => {
       if (device.narrow) phone();
-      await mount(createFixtureSource(), "#/");
+      await mount(createFixtureSource(), "#/focus");
       await until(() => !!fab(), () => "No companion button.");
       expect(roomField()).toBeNull();
 
@@ -245,7 +245,7 @@ for (const device of [
 
     it("going into a room folds an open companion: the room's composer is the only one", async () => {
       if (device.narrow) phone();
-      await mount(createFixtureSource(), "#/");
+      await mount(createFixtureSource(), "#/focus");
       await until(() => !!fab(), () => "No companion button.");
       await click(fab()!);
       expect(panel()).not.toBeNull();

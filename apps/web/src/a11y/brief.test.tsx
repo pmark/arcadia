@@ -83,7 +83,7 @@ describe("the morning brief", () => {
     const link = document.querySelector<HTMLAnchorElement>(".brief-actions a")!;
     await draw(s, link.hash, false);
     expect(title()).toBe("Approve icon");
-    await draw(s, "#/", false);
+    await draw(s, "#/focus", false);
     expect(title()).toBe("Approve icon");
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" })); });
     await tick();
@@ -104,7 +104,7 @@ describe("the morning brief", () => {
     s.board = async () => { throw new Error("503"); };
     const answer = vi.spyOn(s, "answerCard");
     const refresh = vi.spyOn(s, "refreshBoard");
-    await draw(s, "#/", false);
+    await draw(s, "#/focus", false);
     expect(document.querySelector(".focus h1")?.textContent).toContain("Focus Board couldn't load");
     expect(document.querySelector('.focus a[href="#/projects"]')).toBeTruthy();
     expect(document.querySelector(".next-up .card")).toBeTruthy();
@@ -120,7 +120,7 @@ describe("the morning brief", () => {
 
   it("keeps the last board on a failed refresh and can read it again", async () => {
     const { s } = await noSteps(1);
-    await draw(s, "#/", false);
+    await draw(s, "#/focus", false);
     vi.spyOn(s, "board").mockRejectedValueOnce(new Error("503"));
     await act(async () => document.querySelector<HTMLButtonElement>('.focus [role="switch"]')!.click());
     await tick();
@@ -141,10 +141,10 @@ describe("the morning brief", () => {
   it("advances Focus and Brief together after a fixture answer", async () => {
     const s = awaySource();
     const [first, second] = (await s.cards({ open: true }));
-    await draw(s, "#/", false);
+    await draw(s, "#/focus", false);
     expect(document.querySelector("#stage-title")?.textContent).toBe(first.title);
     await s.answerCard(first.id, { optionId: first.options[0].id });
-    await draw(s, "#/", false);
+    await draw(s, "#/focus", false);
     expect(document.querySelector("#stage-title")?.textContent).toBe(second.title);
     expect((await s.brief!()).needYou[0].id).toBe(second.id);
   });
@@ -155,7 +155,7 @@ describe("the morning brief", () => {
     const portfolio = await s.portfolio();
     s.board = async () => ({ ...board, projects: [] });
     s.portfolio = async () => ({ ...portfolio, projects: [] });
-    await draw(s, "#/", false);
+    await draw(s, "#/focus", false);
     expect([...document.querySelectorAll(".focus a")].filter(a => a.textContent?.includes("New project"))).toHaveLength(1);
     expect(document.body.textContent).toContain("connected Mac");
     expect(document.querySelector('.focus a[href="?source=fixtures#/"]')).toBeTruthy();
@@ -167,7 +167,7 @@ describe("the morning brief", () => {
     window.history.replaceState(null, "", "?source=fixtures#/");
     try {
       const network = vi.spyOn(globalThis, "fetch");
-      await draw(createFixtureSource({ inBrowser: true }), "#/", false);
+      await draw(createFixtureSource({ inBrowser: true }), "#/focus", false);
       expect(document.querySelector('.focus a[href="/"]')?.textContent).toBe("Exit sample projects");
       expect(network).not.toHaveBeenCalled();
       network.mockRestore();
@@ -181,7 +181,7 @@ describe("the morning brief", () => {
     const brief = await source.brief!();
     expect(brief.needYou.length).toBeGreaterThan(0);
     expect(brief.merged.length).toBeGreaterThan(0);
-    await draw(source, "#/", false);
+    await draw(source, "#/focus", false);
     expect(document.querySelector(".brief-link")?.getAttribute("href")).toBe("#/brief");
 
     await draw(source, "#/brief", false);

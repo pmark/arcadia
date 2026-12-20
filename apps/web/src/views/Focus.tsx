@@ -309,7 +309,7 @@ function FocusKeys({ board, cards, stage, chosen, ranked }: { board: Board; card
         go({ name: "board", step: null, focus: rest[0] });
       } else if (e.key === "Escape" && parse(window.location.hash).name === "board" && window.location.hash.startsWith("#/focus/")) {
         e.preventDefault();
-        go({ name: "board", step: null });
+        go({ name: "board", step: null, home: "full" });
       }
     };
     window.addEventListener("keydown", on);
@@ -571,7 +571,7 @@ function Stage({
         <kbd>n</kbd> next{chosen ? <> · <kbd>Esc</kbd> back to the board's pick</> : null}
       </span>
       {chosen && (
-        <a className="btn btn-quiet" href="#/" aria-label="Back to the board's pick">
+        <a className="btn btn-quiet" href={href({ name: "board", step: null, home: "full" })} aria-label="Back to the board's pick">
           Board's pick
         </a>
       )}

@@ -1,6 +1,7 @@
 /** Browser OperatorSource over the host's operator API. */
 import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
+import { recordHomeRead } from "./network.ts";
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -92,13 +93,20 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     const run = (async () => {
       const held = cache.get(url);
       const res = await fetch(url, { method: "GET", headers: held?.tag ? { "if-none-match": held.tag } : undefined, signal, cache: "no-store" });
-      if (res.status === 304 && held) return held.value as T;
+      if (res.status === 304 && held) {
+        recordHomeRead(url, res);
+        return held.value as T;
+      }
       const text = await res.text();
       if (!res.ok) throw failure(res, parse(text));
-      if (held && held.text !== null && held.text === text) return held.value as T;
+      if (held && held.text !== null && held.text === text) {
+        recordHomeRead(url, res);
+        return held.value as T;
+      }
       const value = parse(text);
       // A success with an unreadable body is a failure, never an empty answer.
       if (value === undefined) throw new OperatorError("unavailable", `Unreadable reply from ${url}`);
+      recordHomeRead(url, res);
       const tag = res.headers.get("etag");
       // With a tag the host says what changed; the text (megabytes for a Project) is kept only where there is none.
       const newest = cache.get(url);

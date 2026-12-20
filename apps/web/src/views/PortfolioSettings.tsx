@@ -13,6 +13,7 @@
 import { useEffect, useState } from "react";
 import { DIGEST_MAX_MINUTES, PERSONA_NAME_MAX, type AgentSettings, type AgentSettingsView, type OperatorSource, type PersonaId, type PersonaNameRow, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
+import { saveHome, useSavedHome } from "../client/zen.ts";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { WayPanel } from "../components/WayPanel.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
@@ -99,6 +100,34 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
 }
 
 export function PortfolioSettingsView({ row, field }: { row: string | null; field: string | null }) {
+  return <>
+    {!row && <HomeSetting />}
+    <SharedSettings row={row} field={field} />
+  </>;
+}
+
+function HomeSetting() {
+  const home = useSavedHome();
+  return (
+    <section className="panel row" aria-label="Home on this device">
+      <span className="grow">Home on this device</span>
+      <span className="seg">
+        {(["zen", "full"] as const).map((choice) => (
+          <button key={choice} type="button" aria-pressed={home === choice} onClick={() => {
+            saveHome(choice);
+            const url = new URL(window.location.href);
+            if (url.searchParams.has("zen")) {
+              url.searchParams.delete("zen");
+              window.history.replaceState(window.history.state, "", url);
+            }
+          }}>{choice === "zen" ? "Zen" : "Full view"}</button>
+        ))}
+      </span>
+    </section>
+  );
+}
+
+function SharedSettings({ row, field }: { row: string | null; field: string | null }) {
   const settings = useRead("settings:portfolio", (s) => (s.portfolioSettings ? s.portfolioSettings() : Promise.reject(new Error("This host's loop can't show shared settings yet; update the Arcadia checkout."))));
   const sw = useRead("loop", (s) => s.loopSwitch());
   const linked = resolvePortfolioRow(row);
