@@ -49,3 +49,5 @@ An open request held by prerequisites or missing verification appears as waiting
 If the priority read fails or an older host cannot provide it, Zen and Focus say so and keep the open-request workflow available. The host still checks the reviewed answer revision. A setup recheck can update timestamps and diagnostics during review. A change to the cause, action, or meaning of the request requires another review.
 
 When the selected Focus step is marked, reopened, or launched, the initiating client adopts the host's confirmed revision for that step. A change observed from another client still requires review before a write.
+
+Zero-option completion and failure notices stay in the Cards journal. They do not require operator action and stay out of the ready order. Fix-it requests remain eligible for their setup workflow and open in Focus from Zen.

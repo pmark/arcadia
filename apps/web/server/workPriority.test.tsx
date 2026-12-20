@@ -146,6 +146,7 @@ it("keeps informational notices passive, including when a selected Zen request b
   host.api.importBoard({ title: "Focus", projects: [], steps: [] });
   const notice = host.api.store.updateCards((file) => {
     file.cards = [];
+    raiseCard(file, { project: "b", taskId: null, kind: "failed", questionKey: "failure-notice", title: "A check could not run", body: "The worker stopped." }, host.now());
     return raiseCard(file, { project: "a", taskId: null, kind: "done", questionKey: "notice", title: "The check is complete", body: "The result is ready." }, host.now()).card;
   });
   const zen = await client(host, <Zen />);
@@ -154,9 +155,11 @@ it("keeps informational notices passive, including when a selected Zen request b
   expect(zen.el.textContent).not.toMatch(/Show me|Got it/);
   expect(host.api.listCards().find(({ id }) => id === notice.id)?.answer).toBeNull();
   expect((await ROUTES.workPriority.call(zen.source))?.ranked).toEqual([]);
+  expect(host.api.workSnapshot().projects.every(({ needsOperator }) => !needsOperator)).toBe(true);
 
   const request = host.question("a", "Review the change");
   await zen.refresh();
+  expect((await ROUTES.workPriority.call(zen.source))?.ranked.map(({ target }) => target)).toEqual([{ kind: "card", id: request.id }]);
   await zen.click("Show me");
   expect(sessionStorage.getItem("arcadia.zen.selected-request")).toContain(request.id);
   host.api.store.updateCards((file) => {
