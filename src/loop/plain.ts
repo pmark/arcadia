@@ -1535,7 +1535,7 @@ function pushPiece(rest: string[]): Piece {
   return { kind: "share" };
 }
 
-const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks or list, gh run view, watch or list) on the project's own repository.";
+const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks, list or diff, gh issue view or list, gh run view, watch or list) on the project's own repository.";
 
 function ghPiece(args: string[], where: Where): Piece {
   const [group, verb, ...rest] = args;
@@ -1638,6 +1638,17 @@ const GH_READS: Record<string, GhRead> = {
       "--state": /^(open|closed|merged|all)$/, "-s": /^(open|closed|merged|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
       "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--base": GH_NAME, "-B": GH_NAME,
       "--head": GH_NAME, "-H": GH_NAME, "--label": GH_NAME, "-l": GH_NAME, ...GH_FORMAT
+    },
+    target: null
+  },
+  "pr diff": { flags: /^(--name-only|--patch|--color=(always|never|auto))$/, valued: {}, target: GH_NAME, prAddress: true },
+  "issue view": { flags: /^(--comments|-c)$/, valued: { ...GH_FORMAT }, target: /^#?\d{1,7}$/ },
+  "issue list": {
+    flags: /^$/,
+    valued: {
+      "--state": /^(open|closed|all)$/, "-s": /^(open|closed|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
+      "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--label": GH_NAME, "-l": GH_NAME,
+      "--milestone": GH_NAME, "-m": GH_NAME, ...GH_FORMAT
     },
     target: null
   }

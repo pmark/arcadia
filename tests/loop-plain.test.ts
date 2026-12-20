@@ -94,7 +94,11 @@ describe("plain-language asks", () => {
         "gh pr checks loop/task-1 --required",
         "gh pr list --repo pmark/arcadia --state open --head loop/task-1",
         "gh run watch 50140120308 --repo pmark/arcadia --exit-status && pnpm test",
-        "gh pr checks 3646 2>&1 | tail -20"
+        "gh pr checks 3646 2>&1 | tail -20",
+        "gh issue view 3706 --json title,body",
+        "gh issue view 3706 --repo pmark/arcadia --comments",
+        "gh issue list --state open --label bug --json number,title",
+        "gh pr diff 3700 --name-only"
       ]) {
         const plain = gh(command);
         expect(plain.tier, command).toBe("routine");
@@ -137,6 +141,11 @@ describe("plain-language asks", () => {
         "GH_HOST=ghe.example.com gh run view 1 --repo pmark/arcadia",
         "gh run rerun 1 --repo pmark/arcadia",
         "gh pr merge 1 --repo pmark/arcadia",
+        "gh issue view 3706 --repo someone/else",
+        "gh issue view 3706 --repo pmark/arcadia --web",
+        "gh issue list --repo pmark/arcadia --search repo:someone/else",
+        "gh issue close 3706 --repo pmark/arcadia",
+        "gh issue comment 3706 --repo pmark/arcadia -b hi",
         "gh api repos/pmark/arcadia/actions/runs",
         "git status",
         "pnpm test",
@@ -173,7 +182,7 @@ describe("plain-language asks", () => {
       asks("gh run watch 50140120308 --repo pmark/arcadia", /doesn't know this project's GitHub repository/, ppn);
       asks("cd apps && gh pr checks 3646", /may run outside the top of the builder's own copy/);
       asks("gh pr checks 3646", /may run outside the top/, { ...own, shellStartsInWorktree: false });
-      asks("gh issue view 12", /only checking pull requests and test runs/);
+      asks("gh pr status", /only checking pull requests and test runs/);
       asks("gh api repos/pmark/arcadia/actions/runs", /gh api can read any part of GitHub/);
       // Chained with a piece that isn't routine: the whole command asks.
       expect(gh("gh run view 1 --repo pmark/arcadia && git push origin HEAD").tier).not.toBe("routine");
