@@ -1,7 +1,7 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, OperatorSource, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
+import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
 import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
@@ -1134,18 +1134,24 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
     try {
       saved = await source.launchStep(step.code, entry.revision, entry.requestKey);
     } catch (error) {
+      const launch = error instanceof OperatorError ? error.launch : undefined;
       if (hostRefused(error)) {
         // The host refused it with its reason, under its lock: nothing started for this key.
         if (keep(null)) setLaunchRefusal(step.code, (error as Error).message);
+      } else if (launch?.outcome === "claimed" && launch.receipt) {
+        // The host claimed this press's attempt, then its worker didn't start: that attempt is the receipt, shown from its record.
+        keep({ ...entry, phase: "answered", receipt: { taskId: launch.receipt.taskId, attemptId: launch.receipt.attemptId } });
       } else {
-        keep({ ...entry, phase: "unknown" });
+        // Lost, or the launch lock was held (an earlier copy of this press may still be running): unknown, keeping its key.
+        if (keep({ ...entry, phase: "unknown" }) && launch?.outcome === "busy") setLaunchRefusal(step.code, (error as Error).message);
       }
       refresh();
       return;
     }
     // The host answered: what this page does with the answer afterwards can't make it unknown again.
     // A late answer to a press since replaced adopts nothing: the newer press keeps the view.
-    if (!keep({ ...entry, phase: "answered" })) return refresh();
+    const receipt = saved.launchReceipt ? { taskId: saved.launchReceipt.taskId, attemptId: saved.launchReceipt.attemptId } : undefined;
+    if (!keep({ ...entry, phase: "answered", ...(receipt ? { receipt } : {}) })) return refresh();
     try {
       onSaved?.(saved);
       notifyWrote();
@@ -1173,7 +1179,8 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
         </a>
       );
     }
-  } else if (!mayRequestLaunch(step)) {
+  } else if (!mayRequestLaunch(step) && step.task?.status !== "needs-you" && !(step.task?.status === "done" && step.task.pendingMerges[0])) {
+    // (An Answer or a merge the step needs from the operator stays available below, whatever an unknown launch is doing.)
     // Requested, or its answer is unknown: no new press until the host shows what happened.
     if (checking) {
       const again = mayAskAgain(step, pending) ? pending : null;

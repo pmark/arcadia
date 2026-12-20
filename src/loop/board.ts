@@ -409,12 +409,6 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
     }
     return step;
   });
-  // A link that names no operator step of the same project is dropped, never the board or the step.
-  for (const step of steps) {
-    const target = preparesTarget(steps, step);
-    if (target) step.prepares = target;
-    else delete step.prepares;
-  }
   return {
     schema: BOARD_SCHEMA,
     title: optText(raw.title, "Board title", 120) ?? "Focus Board",
@@ -483,6 +477,13 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     before.delete(key);
   }
   report.removed = [...before.values()].map((step) => step.code);
+  // Checked against the board as it will be (a preserved plan operator step included): a link that names no
+  // operator step of the same project is dropped, never the board or the step.
+  for (const step of steps) {
+    const target = preparesTarget(steps, step);
+    if (target) step.prepares = target;
+    else delete step.prepares;
+  }
   // A name given in Arcadia (rename_project, the app's settings) outlives a re-import of the board file.
   const renamed = new Map((existing?.projects ?? []).filter((project) => project.renamedAt).map((project) => [project.slug, project]));
   const projects = incoming.projects.map((project) => {

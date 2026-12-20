@@ -716,6 +716,15 @@ export interface BoardStep {
   revisions?: { at: string; by: string; why: string; title: string; detail: string; instructions?: BoardInstruction[] }[];
   /** The launched task, read live from the loop; null until launched. */
   task: BoardTaskState | null;
+  /** On a launch's answer only: the attempt this very press claimed, or recovered by its key. Never the newest attempt by inference. */
+  launchReceipt?: LaunchReceipt;
+}
+
+/** The host's receipt for one press: the task and attempt it claimed, and whether a repeat recovered it. */
+export interface LaunchReceipt {
+  taskId: string;
+  attemptId: string;
+  recovered: boolean;
 }
 
 /** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
@@ -1537,7 +1546,12 @@ export class OperatorError extends Error {
     readonly code: "not_found" | "invalid" | "conflict" | "unavailable",
     message: string,
     /** False when no host answer was read (an unreadable or proxy reply): what happened is unknown. */
-    readonly hostAnswered: boolean = true
+    readonly hostAnswered: boolean = true,
+    /**
+     * A launch that is no plain refusal: "claimed" (its attempt is on record, then its worker failed or its
+     * start is unknown; `receipt` names it) or "busy" (the launch lock was held, perhaps by this same press).
+     */
+    readonly launch?: { outcome: "claimed" | "busy"; receipt?: LaunchReceipt }
   ) {
     super(message);
     this.name = "OperatorError";

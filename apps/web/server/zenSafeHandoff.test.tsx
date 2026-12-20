@@ -18,7 +18,7 @@ import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } 
 import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { readFileSync, writeFileSync } from "node:fs";
 import { samePlanBarrier } from "../../../src/loop/model.ts";
-import { PENDING_LAUNCHES_KEY, launchBaseline, launchProgress, mayRequestLaunch, resetPendingLaunchesForTests, setPendingLaunch } from "../src/client/launchProgress.ts";
+import { PENDING_LAUNCHES_KEY, hostRefused, launchBaseline, launchProgress, mayRequestLaunch, resetPendingLaunchesForTests, setPendingLaunch } from "../src/client/launchProgress.ts";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { OperatorError, type BoardStep, type OperatorSource } from "../src/contract/operator.ts";
 import { Focus } from "../src/views/Focus.tsx";
@@ -51,8 +51,23 @@ class CountingLauncher implements WorkerLauncher {
     if (this.hold) await new Promise<void>((resolve) => (this.hold!.release = resolve));
     return { id };
   }
+  private held: { entered: () => void; gate: Promise<void> } | null = null;
   async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    const held = this.held;
+    if (held) {
+      this.held = null;
+      held.entered();
+      await held.gate;
+    }
     return this.outcomes.get(handle.id) ?? null;
+  }
+  /** Holds the next poll (a retry's check on the previous worker): `inside` resolves once it waits, `release` lets it go. */
+  holdPoll(): { inside: Promise<void>; release: () => void } {
+    let release!: () => void;
+    let entered!: () => void;
+    const inside = new Promise<void>((resolve) => (entered = resolve));
+    this.held = { entered, gate: new Promise<void>((resolve) => (release = resolve)) };
+    return { inside, release };
   }
   findByAttempt(attemptId: string): WorkerHandle | null {
     return this.byAttempt.get(attemptId) ?? null;
@@ -251,6 +266,178 @@ describe("a refused first launch leaves nothing behind (#3734)", () => {
     expect(h.step("NOTES").taskId).toBeUndefined();
     expect(h.api.getProject("midi").tasks).toHaveLength(2);
     expect(h.launcher.starts).toHaveLength(1);
+  });
+});
+
+describe("rechecked at the claim, after the previous worker's poll (#3736)", () => {
+  /** A ready retry whose launch waits on its previous worker's poll while `meanwhile` changes the host. */
+  async function retryAcross(h: ReturnType<typeof host>, launch: () => Promise<unknown>, meanwhile: () => void) {
+    const hold = h.launcher.holdPoll();
+    const result = launch().then(() => "started", (error: Error) => error.message);
+    await hold.inside;
+    meanwhile();
+    hold.release();
+    return result;
+  }
+
+  it("CLI: an earlier operator step reopened during the retry's wait holds it; one start in all", async () => {
+    const h = host();
+    const plan = h.api.addPlan("midi", { title: "Release", outcome: "Verify keyboard" });
+    const human = h.api.addTask("midi", { planId: plan.id, owner: "operator", title: "Listen to a note", instructions: ["Play one note"], acceptance: ["Heard"] });
+    const agent = h.api.addTask("midi", { planId: plan.id, title: "Write the release note", acceptance: ["Notes ready"] });
+    h.api.markOperatorStep("midi", human.id, true);
+    await h.api.launchTask("midi", agent.id, h.deps);
+    h.launcher.outcomes.set("worker-1", { kind: "failed", summary: "Needs a retry", retryable: true });
+    await h.api.pollWorkers(h.deps);
+    h.api.answerCard(h.api.listCards({ open: true }).find((c) => c.taskId === agent.id)!.id, { optionId: "retry" });
+    const result = await retryAcross(h, () => h.api.launchTask("midi", agent.id, h.deps), () => h.api.markOperatorStep("midi", human.id, false));
+    expect(result).toMatch(/waits for "Listen to a note" in the same plan/);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(h.api.getProject("midi").tasks.find((t) => t.id === agent.id)).toMatchObject({ status: "ready", attempts: [expect.anything()] });
+  });
+
+  it.each([
+    ["the step's words changed", (h: ReturnType<typeof host>) => h.api.reviseBoardStep("PREP", { detail: "Review and rewrite the notes", why: "Scope grew", by: "rowan" }), /review it again/],
+    ["the OFF switch was set", (h: ReturnType<typeof host>) => h.api.store.kill("Stopped for the night"), /OFF switch is set/],
+    ["the project was paused", (h: ReturnType<typeof host>) => h.api.updateSettings("midi", { paused: true }), /project is paused/]
+  ])("Board: a relaunch is refused at the claim when %s during the wait; no new attempt", async (_what, change, reason) => {
+    const h = host();
+    const s = h.source();
+    await s.launchStep("PREP");
+    h.launcher.outcomes.set("worker-1", { kind: "failed", summary: "Needs a retry", retryable: true });
+    await h.api.pollWorkers(h.deps);
+    h.api.answerCard(h.api.listCards({ open: true }).find((c) => c.taskId === h.step("PREP").taskId)!.id, { optionId: "retry" });
+    const reviewed = (await s.board()).steps.find((x) => x.code === "PREP")!.selectionRevision;
+    const result = await retryAcross(h, () => s.launchStep("PREP", reviewed, "press-retry0000000001"), () => change(h));
+    expect(result).toMatch(reason);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(h.step("PREP").task).toMatchObject({ attempts: 1 });
+  });
+});
+
+describe("a claimed press is never a plain refusal (#3737)", () => {
+  it("a worker that fails to start after the claim answers 'claimed' with that attempt; the same key recovers it", async () => {
+    const h = host();
+    h.launcher.start = async (request) => {
+      h.launcher.starts.push(request);
+      throw new Error("Fixture worker could not start.");
+    };
+    const s = h.source();
+    const error = await s.launchStep("PREP", undefined, "press-claimed00000001").catch((e: unknown) => e);
+    const attempt = h.step("PREP").task!.last!;
+    expect(attempt).toMatchObject({ requestKey: "press-claimed00000001", outcome: "failed" });
+    expect(hostRefused(error)).toBe(false);
+    expect(error).toMatchObject({ code: "conflict", launch: { outcome: "claimed", receipt: { taskId: h.step("PREP").task!.id, attemptId: attempt.id, recovered: false } } });
+    await expect(s.launchStep("PREP", undefined, "press-claimed00000001")).resolves.toMatchObject({ launchReceipt: { attemptId: attempt.id, recovered: true } });
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("a handle that can't be saved after the start is 'claimed', not refused; the poll adopts the same attempt", async () => {
+    const h = host();
+    const real = h.api.store.updateProject.bind(h.api.store);
+    let failNext = false;
+    h.api.store.updateProject = ((slug: string, change: never, at?: Date) => {
+      if (failNext) {
+        failNext = false;
+        throw new Error("disk full");
+      }
+      return real(slug, change, at);
+    });
+    const start = h.launcher.start.bind(h.launcher);
+    h.launcher.start = async (request) => {
+      const handle = await start(request);
+      failNext = true;
+      return handle;
+    };
+    const error = await h.source().launchStep("PREP", undefined, "press-handle000000001").catch((e: unknown) => e);
+    expect(hostRefused(error)).toBe(false);
+    expect(error).toMatchObject({ launch: { outcome: "claimed" } });
+    const claimed = h.step("PREP").task!;
+    expect(claimed).toMatchObject({ status: "running", attempts: 1, last: { requestKey: "press-handle000000001", workerId: null } });
+    h.launcher.byAttempt.set(claimed.last!.id, { id: "worker-1" });
+    await h.api.pollWorkers(h.deps);
+    expect(h.step("PREP").task).toMatchObject({ id: claimed.id, last: { id: claimed.last!.id, workerId: "worker-1" } });
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+
+  it("a same-key retry that times out on the lock held by its original is 'busy', never a refusal; the original's attempt is then recovered", async () => {
+    const h = host();
+    const s = h.source();
+    await s.launchStep("PREP");
+    h.launcher.outcomes.set("worker-1", { kind: "failed", summary: "Needs a retry", retryable: true });
+    await h.api.pollWorkers(h.deps);
+    h.api.answerCard(h.api.listCards({ open: true }).find((c) => c.taskId === h.step("PREP").taskId)!.id, { optionId: "retry" });
+    const hold = h.launcher.holdPoll();
+    const original = s.launchStep("PREP", undefined, "press-busy00000000001");
+    await hold.inside;
+    const duplicate = await s.launchStep("PREP", undefined, "press-busy00000000001").catch((e: unknown) => e);
+    expect(hostRefused(duplicate)).toBe(false);
+    expect(duplicate).toMatchObject({ launch: { outcome: "busy" } });
+    hold.release();
+    const started = await original;
+    await expect(s.launchStep("PREP", undefined, "press-busy00000000001")).resolves.toMatchObject({ launchReceipt: { attemptId: started.launchReceipt!.attemptId, recovered: true } });
+    expect(h.launcher.starts).toHaveLength(2);
+  }, 15000);
+
+  it("an older press asked again gets its own receipt, not the newer attempt the board shows", async () => {
+    const h = host();
+    const s = h.source();
+    const first = await s.launchStep("PREP", undefined, "press-older0000000001");
+    h.launcher.outcomes.set("worker-1", { kind: "failed", summary: "Stopped", retryable: true });
+    await h.api.pollWorkers(h.deps);
+    h.api.answerCard(h.api.listCards({ open: true }).find((c) => c.taskId === first.task!.id)!.id, { optionId: "retry" });
+    const second = await s.launchStep("PREP", undefined, "press-newer0000000001");
+    const again = await s.launchStep("PREP", undefined, "press-older0000000001");
+    expect(again.launchReceipt).toEqual({ taskId: first.task!.id, attemptId: first.launchReceipt!.attemptId, recovered: true });
+    expect(again.task!.last!.id).toBe(second.launchReceipt!.attemptId);
+    expect(again.launchReceipt!.attemptId).not.toBe(again.task!.last!.id);
+    // The page keeps only that receipt: the newer attempt is never shown as this press.
+    const entry = { baseline: { taskId: null, attemptId: null, attempts: 0 }, phase: "answered" as const, requestKey: "press-older0000000001", receipt: { taskId: first.task!.id, attemptId: first.launchReceipt!.attemptId } };
+    expect(launchProgress(again, entry)!.stages.find((x) => x.stage === "Accepted")!.evidence).toBe(`Attempt ${second.launchReceipt!.attemptId} on task ${first.task!.id}`);
+    expect(launchProgress(again, entry)!.stages.find((x) => x.stage === "Requested")!.evidence).not.toBe("Sent from this device");
+    // A stale read still at the baseline never settles the press or allows a new one.
+    const stale = { ...again, task: { ...again.task!, attempts: 0, last: null } } as BoardStep;
+    setPendingLaunch("PREP", entry);
+    expect(launchProgress(stale, entry)!.word).toBe("Checking start");
+    expect(mayRequestLaunch(stale)).toBe(false);
+    expect(h.launcher.starts).toHaveLength(2);
+  });
+
+  it("the UI keeps a claimed press's receipt, shows its failure from the record, and a held lock keeps it unknown with the reason", async () => {
+    const h = host();
+    h.launcher.start = async (request) => {
+      h.launcher.starts.push(request);
+      throw new Error("Fixture worker could not start.");
+    };
+    const focus = await device(h.source(), <Focus step={null} />);
+    await focus.press("Launch agent", focus.row("PREP"));
+    const stored = () => (JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { phase: string; receipt?: { attemptId: string } }>).PREP;
+    expect(stored()).toMatchObject({ phase: "answered", receipt: { attemptId: h.step("PREP").task!.last!.id } });
+    expect(focus.row("PREP").querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Failed");
+    expect(focus.row("PREP").querySelector("[role=alert]")).toBeNull();
+
+    // An unknown press on NOTES whose ask-again meets a held lock: kept unknown, the reason shown, nothing cleared.
+    const source = h.source();
+    source.launchStep = async () => {
+      throw new OperatorError("conflict", "A loop tick or another launch is running right now. Try again in a minute.", true, { outcome: "busy" });
+    };
+    const busy = await device(source, <Focus step={null} />);
+    setPendingLaunch("NOTES", { baseline: { taskId: null, attemptId: null, attempts: 0 }, phase: "unknown", requestKey: "press-notes000000001", project: "midi" });
+    await busy.refresh();
+    await busy.press("Ask the host again", busy.row("NOTES"));
+    expect((JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { phase: string }>).NOTES.phase).toBe("unknown");
+    expect(busy.row("NOTES").querySelector("[role=alert]")!.textContent).toMatch(/another launch is running/);
+    expect(busy.buttons(busy.row("NOTES"))).not.toContain("Launch agent");
+  });
+
+  it("an Answer the step needs stays available while a launch is unknown", async () => {
+    const h = host();
+    await h.source().launchStep("PREP");
+    h.launcher.outcomes.set("worker-1", { kind: "needs-you", summary: "Which keyboard?", question: "Which keyboard?", questionKey: "keyboard", options: [{ id: "a", label: "Red", consequence: "Red" }, { id: "b", label: "Blue", consequence: "Blue" }] });
+    await h.api.pollWorkers(h.deps);
+    setPendingLaunch("PREP", { baseline: launchBaseline(h.step("PREP")), phase: "unknown", requestKey: "press-answer00000001", project: "midi" });
+    const focus = await device(h.source(), <Focus step={null} />);
+    expect(focus.buttons(focus.row("PREP"))).toContain("Answer");
   });
 });
 
@@ -873,6 +1060,23 @@ describe("preparation links on the board (#3733)", () => {
     const steps = h.api.board().steps;
     expect(steps.map((s) => s.code)).toEqual(["INPUT", "OTHER", "AGENT", "P1", "P2", "P3", "P4", "P5", "P6"]);
     expect(steps.filter((s) => s.prepares).map((s) => [s.code, s.prepares])).toEqual([["P6", "INPUT"]]);
+  });
+
+  it("a link to a plan's own operator step, kept by the import, is honoured", () => {
+    const h = host();
+    const plan = h.api.addPlan("midi", { title: "Device check", outcome: "Verify the keyboard" });
+    h.api.addTask("midi", { planId: plan.id, owner: "operator", title: "Listen to a note", instructions: ["Play one note"], acceptance: ["Heard"] });
+    h.api.setPlanStatus("midi", plan.id, "approved");
+    h.api.syncOperatorSteps();
+    const operator = h.api.board().steps.find((x) => x.planTask)!;
+    h.api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener", goal: "x", stand: [] }], steps: [
+      { code: "PREP", project: "midi", kind: "agent", title: "Collect the notes", acceptance: ["Notes ready"], prepares: operator.code },
+      { code: "BAD", project: "midi", kind: "agent", title: "Bad", acceptance: ["a"], prepares: "GONE" }
+    ] });
+    const steps = h.api.board().steps;
+    expect(steps.find((x) => x.code === operator.code)?.planTask).toBeTruthy();
+    expect(steps.find((x) => x.code === "PREP")?.prepares).toBe(operator.code);
+    expect(steps.find((x) => x.code === "BAD")?.prepares).toBeUndefined();
   });
 
   it("a historical link in the saved board shows no preparation, keeps the other steps, and reading changes nothing", async () => {

@@ -747,14 +747,24 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     launchStep: async (code, expectedRevision, requestKey) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
       stepOf(code);
-      let launched: { step?: Omit<BoardStep, "task">; recovered?: true } | undefined;
+      let launched: { step?: Omit<BoardStep, "task">; launch?: { taskId: string; attemptId: string }; recovered?: true } | undefined;
       try {
         launched = (await (requestKey !== undefined ? opts.launch(code, expectedRevision, requestKey) : expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
       } catch (error) {
         if (error instanceof OperatorError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        const named = error as { name?: string; claimed?: { taskId: string; attemptId: string } };
+        // Claimed, then the worker didn't start: the attempt is on record, so it is no plain refusal.
+        if (named.name === "LaunchClaimedError" && named.claimed) {
+          throw new OperatorError("conflict", message, true, { outcome: "claimed", receipt: { taskId: named.claimed.taskId, attemptId: named.claimed.attemptId, recovered: false } });
+        }
+        // The launch lock was held: nothing was read for this request, and an earlier copy of it may still be running.
+        if (named.name === "LaunchBusyError") throw new OperatorError("conflict", message, true, { outcome: "busy" });
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
-        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+        throw new OperatorError("conflict", message);
       }
+      const launchReceipt = launched?.launch ? { taskId: launched.launch.taskId, attemptId: launched.launch.attemptId, recovered: launched.recovered === true } : undefined;
+      const withReceipt = (step: BoardStep): BoardStep => (launchReceipt ? { ...step, launchReceipt } : step);
       // The launch joins its Project's conversation, so each Project's story lives in one place.
       const view = (() => {
         try {
@@ -780,10 +790,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }
       }
       try {
-        return stepOf(code);
+        return withReceipt(stepOf(code));
       } catch {
         // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
-        if (launched?.step) return { ...launched.step, task: null };
+        if (launched?.step) return withReceipt({ ...launched.step, task: null });
         throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
       }
     },

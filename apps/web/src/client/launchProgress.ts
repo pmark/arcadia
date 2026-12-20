@@ -35,6 +35,8 @@ export interface PendingLaunch {
   revision?: string;
   /** The project of the step pressed: a board import that gives its code to another project's step leaves this press behind. */
   project?: string;
+  /** The host's own receipt for this press (BoardStep.launchReceipt): the only attempt it may be matched to. */
+  receipt?: { taskId: string; attemptId: string };
 }
 
 /**
@@ -86,13 +88,14 @@ export function launchBaseline(step: BoardStep): LaunchBaseline {
  * task, a newer attempt than the baseline and, for a keyed press, the same
  * request key. Another device's attempt is never this press's receipt.
  */
-export function launchedAttempt(step: BoardStep, entry: Pick<PendingLaunch, "baseline" | "requestKey">): TaskAttempt | null {
+export function launchedAttempt(step: BoardStep, entry: Pick<PendingLaunch, "baseline" | "requestKey" | "receipt">): TaskAttempt | null {
   const { baseline } = entry;
   const task = step.task;
   const last = task?.last;
   if (!task || !last) return null;
   if (baseline.taskId !== null && task.id !== baseline.taskId) return null;
   if (last.id === baseline.attemptId || task.attempts <= baseline.attempts) return null;
+  if (entry.receipt) return task.id === entry.receipt.taskId && last.id === entry.receipt.attemptId ? last : null;
   if (entry.requestKey && last.requestKey !== entry.requestKey) return null;
   return last;
 }
@@ -104,8 +107,12 @@ export function launchedAttempt(step: BoardStep, entry: Pick<PendingLaunch, "bas
  */
 function superseded(step: BoardStep, entry: PendingLaunch): boolean {
   const last = step.task?.last;
-  return entry.phase === "answered" && Boolean(entry.requestKey) && Boolean(last) && (step.task?.attempts ?? 0) > entry.baseline.attempts &&
-    last!.id !== entry.baseline.attemptId && last!.requestKey !== entry.requestKey;
+  if (entry.phase !== "answered" || !last) return false;
+  // Only a read newer than the press's baseline can show a later attempt; a stale read never settles the press.
+  if ((step.task?.attempts ?? 0) <= entry.baseline.attempts || last.id === entry.baseline.attemptId) return false;
+  // With the host's receipt, a different latest attempt means this press is behind it.
+  if (entry.receipt) return last.id !== entry.receipt.attemptId;
+  return Boolean(entry.requestKey) && last.requestKey !== entry.requestKey;
 }
 
 /** This step's pending press, unless the host's records show it settled behind a later attempt. */
@@ -119,7 +126,8 @@ export function livePending(step: BoardStep, entry: PendingLaunch | null): Pendi
  * result unknown.
  */
 export function hostRefused(error: unknown): boolean {
-  return error instanceof OperatorError && error.hostAnswered;
+  // A claimed attempt or a held lock is no plain refusal: see Focus's dispatch.
+  return error instanceof OperatorError && error.hostAnswered && !error.launch;
 }
 
 /** Where this step's launch stands, or null when there is nothing to tell. */
@@ -192,9 +200,14 @@ function hydrate(): void {
   }
 }
 
+function receiptOf(value: unknown): { taskId: string; attemptId: string } | null {
+  const r = value as { taskId?: unknown; attemptId?: unknown } | null;
+  return r && typeof r === "object" && typeof r.taskId === "string" && typeof r.attemptId === "string" ? { taskId: r.taskId, attemptId: r.attemptId } : null;
+}
+
 function parsePending(value: unknown): PendingLaunch | null {
   if (!value || typeof value !== "object") return null;
-  const v = value as { baseline?: unknown; phase?: unknown; requestKey?: unknown; revision?: unknown; project?: unknown };
+  const v = value as { baseline?: unknown; phase?: unknown; requestKey?: unknown; revision?: unknown; project?: unknown; receipt?: unknown };
   if (!v.baseline || typeof v.baseline !== "object") return null;
   const b = v.baseline as Partial<Record<keyof LaunchBaseline, unknown>>;
   if (v.phase !== "requested" && v.phase !== "answered" && v.phase !== "unknown") return null;
@@ -205,7 +218,8 @@ function parsePending(value: unknown): PendingLaunch | null {
     phase: v.phase,
     ...(typeof v.requestKey === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v.requestKey) ? { requestKey: v.requestKey } : {}),
     ...(typeof v.revision === "string" ? { revision: v.revision } : {}),
-    ...(typeof v.project === "string" ? { project: v.project } : {})
+    ...(typeof v.project === "string" ? { project: v.project } : {}),
+    ...(receiptOf(v.receipt) ? { receipt: receiptOf(v.receipt)! } : {})
   };
 }
 

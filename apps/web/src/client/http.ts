@@ -233,8 +233,9 @@ function parse(text: string): unknown {
 }
 
 function failure(res: Response, json: unknown): OperatorError {
-  const body = (json && typeof json === "object" ? json : {}) as { error?: string; message?: string };
+  const body = (json && typeof json === "object" ? json : {}) as { error?: string; message?: string; launch?: OperatorError["launch"] };
   const code = (["not_found", "invalid", "conflict", "unavailable"] as const).find((c) => c === body.error);
+  const launch = body.launch && (body.launch.outcome === "claimed" || body.launch.outcome === "busy") ? body.launch : undefined;
   // No error the host names (a proxy's 502, say): the host's answer was never read.
-  return new OperatorError(code ?? "unavailable", body.message ?? res.statusText, code !== undefined);
+  return new OperatorError(code ?? "unavailable", body.message ?? res.statusText, code !== undefined, launch);
 }

@@ -189,6 +189,11 @@ function recoverCheckpointVision(stateDir: string, env: NodeJS.ProcessEnv): Visi
   }
 }
 
+/** What a reviewed board step says and may do; a change to any of it before the claim refuses the launch. */
+function boardStepScope(step: BoardStep): string {
+  return JSON.stringify([step.code, step.project, step.kind, step.title, step.detail, step.acceptance, step.persona, step.allowTools, step.parked ?? null, Boolean(step.doneAt), step.taskId ?? null]);
+}
+
 /** A deliberate press's key from the operator app (LoopApi.launchBoardStep). */
 const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -1540,7 +1545,12 @@ export class LoopApi {
         step.taskId = taskId;
         writeBoard(this.store.stateDir, board!);
       }
-      const launch = await launchTaskLocked(full, step.project, taskId, "operator", requestKey);
+      // At the claim, after any await: the step's words and permissions are still the ones reviewed.
+      const reviewed = boardStepScope(step);
+      const recheck = () => {
+        if (boardStepScope(findStep(readBoard(this.store.stateDir), code)) !== reviewed) throw new Error("This step changed. You can't submit until you review it again.");
+      };
+      const launch = await launchTaskLocked(full, step.project, taskId, "operator", requestKey, recheck);
       return { step, launch };
     });
   }
