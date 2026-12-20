@@ -83,7 +83,8 @@ The glyph is the green `done` circle, standing for *your queue is clear*. The st
 | B. Since the last ping | rejected | Pings are rare by design; it would show days |
 | C. **On the host, per operator: `lastSeenAt` moves while any device shows Focus, Zen or the brief in the foreground** | **chosen** | One answer everywhere; the brief and the digest share it |
 
-- **Seen:** the page is visible and focused for 10 seconds; the app then posts `seen` at most once every 5 minutes. Opening the brief counts.
+- **Seen:** only a deliberate act moves `lastSeenAt`. Revised by the Zen launchpad plan (step zen-handoffs): a page being open, visible, focused, paired, woken, hovered, scrolled or left on a timer records nothing, and opening the brief records nothing. The 10-second and 5-minute seen timers are gone.
+- **Got it:** acknowledges the recap that was shown, through the time the host composed it (`Digest.at`). A row that arrived after that stays unread on every device. "Got it" resolves no request: only a confirmed answer or completion does.
 - **Return:** a look that starts 30 or more minutes after `lastSeenAt`. On return the host freezes `digestSince = lastSeenAt`.
 - **The line stays** for that visit until the operator presses "Got it" (or answers by voice "got it"), or until the next return replaces it. Moving `lastSeenAt` while he reads never makes it vanish.
 - Under 30 minutes away there is no line: nothing is "since" anything.

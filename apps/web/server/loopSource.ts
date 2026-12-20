@@ -68,7 +68,7 @@ import {
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
-import { composeDigest, markSeen, sinceOf } from "../src/design/digest.ts";
+import { digestFor, digestStart, markSeen } from "../src/design/digest.ts";
 import { briefSince, composeBrief } from "../src/design/brief.ts";
 import { VisitStore } from "./visits.ts";
 import { lastFinished, planCounts, startRefusal } from "../src/design/plans.ts";
@@ -956,10 +956,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     // The since-you-were-away digest: read-only over the loop's tasks and open cards, from the kept visit marks.
     digest: () =>
       Promise.resolve().then(() => {
-        const since = sinceOf(visits.read(), now());
-        if (since === null) return composeDigest([], [], null);
+        const marks = visits.read();
+        const at = now();
+        if (digestStart(marks, at) === null) return digestFor(marks, [], [], at);
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
-        return composeDigest(projects, guard(() => api.listCards({ open: true })), since);
+        return digestFor(marks, projects, guard(() => api.listCards({ open: true })), at);
       }),
     // The morning brief: read-only, composed on demand, so it is ready whenever the operator opens it.
     // The greeting and clock times are in the operator's zone (sent by their device); the host's when absent.
@@ -972,7 +973,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (judgments.length === 0) return brief;
         return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
       }),
-    seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
+    seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true, input?.through))),
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions

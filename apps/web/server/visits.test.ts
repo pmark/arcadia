@@ -4,7 +4,7 @@
  * restarts; the digest reads it through the HTTP routes.
  */
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -74,11 +74,61 @@ describe("the digest over HTTP", () => {
       expect((await open().digest!()).since).toBe("2026-12-14T07:00:00.000Z");
       expect(JSON.parse(readFileSync(file, "utf8")).digestSince).toBe("2026-12-14T07:00:00.000Z");
 
-      // Got it folds it away on every device.
-      expect((await phone.seen!({ ack: true })).digestSince).toBeNull();
+      // Got it on the phone acknowledges the recap it showed, through its snapshot: folded on every device.
+      const shown = await phone.digest!();
+      expect(shown.at).toBe("2026-12-14T09:05:00.000Z");
+      expect((await phone.seen!({ ack: true, through: shown.at })).ackedThrough).toBe("2026-12-14T09:05:00.000Z");
       expect((await laptop.digest!()).since).toBeNull();
+      // A malformed snapshot is refused.
+      const bad = await fetch(`${base}${OPERATOR_API_PREFIX}/seen`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ack: true, through: "soon" }) });
+      expect(bad.status).toBe(400);
     } finally {
       await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe("Got it and newer arrivals over HTTP (Zen launchpad plan, zen-handoffs)", () => {
+  it("a fresh host shows its first recap without seeding a mark; Got it on the phone leaves a newer arrival unread on the desk", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-visits-"));
+    const file = visitsPath(join(dir, "operators"));
+    let clock = new Date("2026-12-14T12:40:00.000Z");
+    const projects = fixtureProjects();
+    const cards = fixtureCards().filter(needsYouNow).map((c) => ({ ...c, createdAt: "2026-12-14T12:00:00.000Z" }));
+    const loop = {
+      listProjects: () => projects.map((p) => ({ slug: p.slug, title: p.title, counts: {} as never, openCards: 0, blockedBy: null })),
+      getProject: (slug: string) => projects.find((p) => p.slug === slug)!,
+      listCards: (q: { open?: boolean } = {}) => cards.filter((c) => !q.open || !c.answer)
+    } as unknown as LoopApiLike;
+    const handle = createOperatorHandler(createLoopSource(loop, { conversationsDir: join(dir, "conversations"), visitsFile: file, now: () => clock }));
+    const server = createServer((req, res) => void handle(req, res));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const phone = createHttpSource(base);
+      const desk = createHttpSource(base);
+      const first = await phone.digest!();
+      expect(first.since).not.toBeNull();
+      expect(first.needYou).toHaveLength(cards.length);
+      // Reading wrote nothing.
+      expect(existsSync(file)).toBe(false);
+
+      // A new request arrives at 12:42, after the phone's displayed 12:40 recap.
+      clock = new Date("2026-12-14T12:43:00.000Z");
+      cards.push({ ...cards[0], id: "card-newer", questionKey: "newer", title: "A newer question", createdAt: "2026-12-14T12:42:00.000Z" });
+      await phone.seen!({ ack: true, through: first.at });
+      const deskView = await desk.digest!();
+      expect(deskView.needYou.map((r) => r.id)).toEqual(["card-newer"]);
+      expect((await phone.digest!()).needYou.map((r) => r.id)).toEqual(["card-newer"]);
+      // Neither the read nor Got it answered anything.
+      expect(cards.every((c) => !c.answer)).toBe(true);
+
+      // The desk acknowledges its own recap: now folded on both.
+      await desk.seen!({ ack: true, through: deskView.at });
+      expect((await phone.digest!()).since).toBeNull();
+      expect(cards.every((c) => !c.answer)).toBe(true);
+    } finally {
+      server.close();
     }
   });
 });

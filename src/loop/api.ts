@@ -1340,7 +1340,7 @@ export class LoopApi {
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
-  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string }; expectedRevision?: string }): BoardStep {
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; tick?: { index: number; checked: boolean }; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string }; expectedRevision?: string }): BoardStep {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
     return updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
@@ -1392,10 +1392,22 @@ export class LoopApi {
       if (status === "running" || status === "needs-you") throw new Error(`${step.code} is ${status === "running" ? "running" : "waiting on your answer"}; it can't be let go now.`);
       letGo(step, patch.letGo.why, at);
     }
+    if (patch.checked !== undefined && patch.tick !== undefined) throw new Error("Send either the whole list of ticks or one part's tick, not both.");
     if (patch.checked !== undefined) {
       if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
       const count = step.instructions?.length ?? 0;
       step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
+    }
+    if (patch.tick !== undefined) {
+      // One part's tick, applied to the host's latest row: a device that hasn't seen another's ticks can't undo them.
+      if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
+      const count = step.instructions?.length ?? 0;
+      const { index, checked } = patch.tick;
+      if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error(`${step.code} has no part ${Number.isInteger(index) ? index + 1 : index}.`);
+      const ticks = new Set(step.checked ?? []);
+      if (checked) ticks.add(index);
+      else ticks.delete(index);
+      step.checked = [...ticks].sort((a, b) => a - b);
     }
     if (patch.done === true) {
       if (!planTask && !step.taskId && !step.doneAt) step.operatorCompletedAt = at;

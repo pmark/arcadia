@@ -16,7 +16,7 @@ import type { BoardCameBack, BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
+import { MAX_INSTRUCTIONS, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
 import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
 import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
@@ -132,9 +132,10 @@ export const MAX_REVISIONS = 10;
 
 /**
  * Rewrites a step's words in place, keeping the earlier wording in
- * `revisions`. Status, ticks, task and pull requests are untouched, except
- * that ticks past the new end of the instructions are dropped and, when the
- * instructions change, all ticks clear (they named the old lines).
+ * `revisions`. Status, task and pull requests are untouched. When the
+ * instructions change, ticks on the unchanged lines before the first changed
+ * one stand; every tick from that line on must be checked again
+ * (instructions.ts ticksAfterRewrite).
  */
 export function reviseStep(step: BoardStep, input: { title?: string; detail?: string; instructions?: BoardInstruction[]; why: string; by: string }, now: Date): BoardStep {
   const why = input.why.trim();
@@ -154,8 +155,8 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
   if (title !== undefined) step.title = title;
   if (detail !== undefined) step.detail = detail;
   if (instructions !== undefined) {
+    step.checked = ticksAfterRewrite(step.instructions ?? [], instructions, step.checked ?? []);
     step.instructions = instructions;
-    step.checked = [];
   }
   return step;
 }
@@ -452,7 +453,8 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.letGo) kept.letGo = old.letGo;
     // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
-    if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
+    // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).
+    if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], step.instructions ?? [], old.checked);
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.

@@ -641,6 +641,8 @@ export interface BoardInstruction {
   check?: string;
   /** How to undo it. */
   undo?: string;
+  /** What to have to hand before starting it. */
+  materials?: string[];
 }
 
 /** A pull request as the board's last refresh read it. */
@@ -721,7 +723,10 @@ import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/
 export interface StepPatch {
   expectedRevision?: string;
   done?: boolean;
+  /** The whole list of ticked parts (older callers). Prefer `tick`: it can't undo another device's ticks. */
   checked?: number[];
+  /** One part ticked or unticked, applied to the host's latest ticks. */
+  tick?: { index: number; checked: boolean };
   /** `group` parks the step's open group mates too, all or none. */
   park?: { wake: ParkWake; why?: string; group?: boolean } | null;
   letGo?: { why?: string };
@@ -1186,6 +1191,8 @@ export function loopSwitchLine(s: Omit<LoopSwitch, "line" | "on">): string {
  */
 export interface Digest {
   since: string | null;
+  /** When the host composed it: what its "Got it" acknowledges through. Absent from older hosts. */
+  at?: string;
   merged: DigestRow[];
   stuck: DigestRow[];
   needYou: DigestRow[];
@@ -1227,6 +1234,8 @@ export interface VisitMarks {
   lastSeenAt: string | null;
   /** The frozen start of this return's digest; null when there is none or it was folded away. */
   digestSince: string | null;
+  /** The last "Got it" acknowledged the recap composed at this time; rows at or before it are read. */
+  ackedThrough?: string | null;
 }
 
 /** The personas that take work from the conversation. */
@@ -1463,8 +1472,11 @@ export interface OperatorSource {
    * `timeZone` is the operator's device's IANA zone, so the greeting and clock times are theirs, not the host's.
    */
   brief?(opts?: { timeZone?: string }): Promise<Brief>;
-  /** The operator is looking (Focus in the foreground); `ack` folds the digest away ("Got it"). */
-  seen?(input?: { ack?: boolean }): Promise<VisitMarks>;
+  /**
+   * A deliberate look. `ack` is "Got it": it acknowledges the shown recap through `through`
+   * (its Digest.at), never what arrived later. Nothing in the app calls this passively.
+   */
+  seen?(input?: { ack?: boolean; through?: string }): Promise<VisitMarks>;
   /** Where the browser loads one of a card's pictures. Synchronous: it is only an address. */
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */

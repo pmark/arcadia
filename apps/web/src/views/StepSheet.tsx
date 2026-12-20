@@ -15,7 +15,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered, shownCode } from "./Focus.tsx";
-import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
+import { ticksFromBoard, ticksFromSave, type Ticks } from "./ticks.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
@@ -24,6 +24,9 @@ import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { ParkPanel } from "../components/BackBurner.tsx";
 import { waitFacts } from "../design/waitFacts.ts";
 import { useStepSelection } from "../client/stepSelection.ts";
+import { useHandoff } from "../client/handoff.ts";
+import { useVoice } from "../voice/VoiceProvider.tsx";
+import { cantDoNow, deferralPatch, keepsSentence } from "../design/cantDoNow.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -92,6 +95,7 @@ function SelectedStepSheet({
               </svg>
             </button>
           </div>
+          <SheetShowOnBigScreen />
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : stale ? (
@@ -100,7 +104,7 @@ function SelectedStepSheet({
               <button type="button" className="btn" onClick={review}>Review this step again</button>
             </div>
           ) : step.kind === "you" ? (
-            <Instructions key={step.selectionRevision} step={step} mark={mark} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
+            <Instructions key={step.selectionRevision} step={step} board={board} mark={mark} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
@@ -109,6 +113,24 @@ function SelectedStepSheet({
         </div>
       </Scope>
     </>
+  );
+}
+
+/**
+ * On a paired phone, the sheet covers the app's own "Show on big screen" bar, so the
+ * sheet carries the same move inside its dialog (zen-handoffs). Moving the view reads
+ * only: it ticks, answers and acknowledges nothing.
+ */
+function SheetShowOnBigScreen() {
+  const handoff = useHandoff();
+  const voice = useVoice();
+  if (handoff.side !== "remote" || handoff.viewOn !== "phone") return null;
+  return (
+    <div className="row" role="group" aria-label="Big screen">
+      <button type="button" className="btn" onClick={() => voice?.say(handoff.move("stage"))}>
+        Show on big screen <span aria-hidden="true">↑</span>
+      </button>
+    </div>
   );
 }
 
@@ -126,7 +148,7 @@ function StepAsk({ step, board, portfolio }: { step: BoardStep; board: Board; po
 
 type MarkStep = (source: OperatorSource, patch: StepPatch) => Promise<BoardStep>;
 
-function Instructions({ step, ask, mark }: { step: BoardStep; ask: React.ReactNode; mark: MarkStep }) {
+function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Board; ask: React.ReactNode; mark: MarkStep }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
@@ -140,7 +162,8 @@ function Instructions({ step, ask, mark }: { step: BoardStep; ask: React.ReactNo
   const toggle = (i: number) => {
     // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
     const fromDone = document.activeElement?.classList.contains("instruction-next") ?? false;
-    void run((s) => mark(s, { checked: toggled(ticks.ticks, i) })).then((updated) => {
+    // One part's tick, applied on the host to its latest ticks: another device's ticks are never undone from here.
+    void run((s) => mark(s, { tick: { index: i, checked: !checked.has(i) } })).then((updated) => {
       if (!updated) return;
       setTicks(ticksFromSave(updated.checked ?? []));
       if (fromDone)
@@ -170,6 +193,7 @@ function Instructions({ step, ask, mark }: { step: BoardStep; ask: React.ReactNo
           </dl>
         )}
         <p className="t-small" style={{ margin: 0 }}>
+          {`Owner: you${step.planTask ? ", in its plan" : ""} · `}
           {step.minutes ? `About ${step.minutes} min · ` : ""}
           {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}
           <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
@@ -188,6 +212,8 @@ function Instructions({ step, ask, mark }: { step: BoardStep; ask: React.ReactNo
           <StatusGlyph status="failed" size="sm" /> {error.message}
         </p>
       )}
+
+      {!step.doneAt && board && <CantDoNowPanel step={step} board={board} mark={mark} />}
 
       {ask}
 
@@ -246,6 +272,16 @@ function Instruction({
   // One step at a time: the current one is featured with its own "Done" button; later ones wait, attenuated;
   // finished ones fold to a ticked line (their copy and link stay one tap away on the tick).
   const state = checked ? "done" : current ? "current" : "later";
+  // Later parts show only their number: one instruction at a time, the rest wait their turn.
+  if (state === "later")
+    return (
+      <li className="instruction" data-state="later">
+        <button type="button" className="tick" role="checkbox" aria-checked={false} disabled={busy} onClick={onToggle} aria-label={`Part ${index + 1}: not done`}>
+          <span aria-hidden="true">{index + 1}</span>
+        </button>
+        <p className="instruction-text t-small muted">Part {index + 1}, later</p>
+      </li>
+    );
   return (
     <li className="instruction" data-state={state} data-checked={checked ? "" : undefined} aria-current={current ? "step" : undefined}>
       <button type="button" className="tick" role="checkbox" aria-checked={checked} disabled={busy} onClick={onToggle} aria-label={`Part ${index + 1}: ${checked ? "done" : "not done"}`}>
@@ -262,6 +298,7 @@ function Instruction({
           {line.text}
           {line.minutes ? <span className="t-small"> (about {line.minutes} min)</span> : null}
         </p>
+        {!checked && line.materials?.length ? <p className="t-small instruction-materials">You'll need: {line.materials.join(", ")}</p> : null}
         {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
         {!checked && line.check && <p className="t-small">It worked if: {line.check}</p>}
         {!checked && line.undo && <p className="t-small">To undo: {line.undo}</p>}
@@ -279,6 +316,76 @@ function Instruction({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * "I can't do this now" (design/cantDoNow.ts): a safe alternative and an
+ * explicit way back, then one park that keeps the blocker, the saved ticks
+ * and the parts still to do. Never skipped, abandoned or done.
+ */
+function CantDoNowPanel({ step, board, mark }: { step: BoardStep; board: Board; mark: MarkStep }) {
+  const { run, busy, error } = useWrite();
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const plan = cantDoNow(step, board, new Date());
+  if (!plan) return null;
+  if (!open)
+    return (
+      <div className="row">
+        <button type="button" className="btn btn-quiet" onClick={() => setOpen(true)}>
+          I can't do this now
+        </button>
+      </div>
+    );
+  const picked = plan.returns.find((r) => r.key === choice) ?? null;
+  const submit = () => {
+    if (!picked) return;
+    void run((s) => mark(s, deferralPatch(plan, picked, reason, undefined))).then((saved) => saved && go({ name: "board", step: null }));
+  };
+  return (
+    <section className="park-question stack" aria-labelledby={`cant-${step.code}`}>
+      <h3 id={`cant-${step.code}`} className="t-heading" style={{ margin: 0 }}>
+        Not now{plan.part !== null ? `: part ${plan.part}` : ""}
+      </h3>
+      <p className="t-small" style={{ margin: 0 }}>{keepsSentence(plan)}</p>
+      <p className="t-small" style={{ margin: 0 }}>
+        Safe instead:{" "}
+        {plan.alternative.kind === "step" ? (
+          <a href={href({ name: "board", step: plan.alternative.code })}>{plan.alternative.title}</a>
+        ) : (
+          "leave it as it is. Nothing here is half-changed by stopping."
+        )}
+      </p>
+      <div className="park-kinds stack" role="radiogroup" aria-label="When should it come back?">
+        <span className="t-label">When should it come back?</span>
+        <span className="park-chips">
+          {plan.returns.map((r) => (
+            <button key={r.key} type="button" role="radio" aria-checked={choice === r.key} className="park-chip" onClick={() => setChoice(r.key)}>
+              {r.label}
+            </button>
+          ))}
+        </span>
+      </div>
+      <label className="park-why">
+        <span className="sr-only">What stops you, in a few words (optional)</span>
+        <input type="text" maxLength={160} placeholder="What stops you (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <div className="row">
+        <button type="button" className="btn btn-primary grow" disabled={!picked || busy} onClick={submit}>
+          {picked ? `Put it off: ${picked.label.toLowerCase()}` : "Choose when it comes back"}
+        </button>
+        <button type="button" className="btn btn-quiet" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      {error && (
+        <p className="t-small" role="alert">
+          <StatusGlyph status="failed" size="sm" /> {error.message}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -366,6 +366,7 @@ function Voice({ children }: { children: ReactNode }) {
         if (ZEN && !zenFullNow()) {
           const now = new Date();
           const zen = zenState(p, list);
+          // Hearing the summary acknowledges nothing: only an explicit "Got it" does.
           return say(tellMe(zen, finishedLine(p.projects, lastLooked(now), now)));
         }
         return say(portfolioSummary(p, list) + (list.length ? " Say read the card to hear it." : ""));
