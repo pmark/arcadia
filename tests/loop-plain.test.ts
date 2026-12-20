@@ -98,7 +98,8 @@ describe("plain-language asks", () => {
         "gh issue view 3706 --json title,body",
         "gh issue view 3706 --repo pmark/arcadia --comments",
         "gh issue list --state open --label bug --json number,title",
-        "gh pr diff 3700 --name-only"
+        "gh pr diff 3700 --name-only",
+        "gh pr diff 3700 --color=never"
       ]) {
         const plain = gh(command);
         expect(plain.tier, command).toBe("routine");
@@ -811,6 +812,11 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia org:anthropic" }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia walk", extra: 1 }],
       ["mcp__codex_apps__github__search_issues", { query: "walk-away" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia OR is:open", topn: 10 }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia or label:bug" }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia ( x OR is:open )" }],
+      ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: "x OR y" }],
+      ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x OR y" }],
       ["mcp__codex_apps__github__search_prs", { repository_full_name: "pmark/arcadia", query: "head:x repo:someone/private" }],
       ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "someone/else", issue_number: 1 }],
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]

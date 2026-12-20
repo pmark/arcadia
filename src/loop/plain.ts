@@ -284,7 +284,9 @@ interface GithubTool {
 }
 
 /** A search term that only narrows within a repository: plain words, or is:, state:, in:, label:, author: with a plain value. */
-const NARROWING = /^(?:[^:\s]+|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w.\/-]{1,100})$/;
+const NARROWING = /^(?:"?[\w.-]{1,100}"?|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w.\/-]{1,100})$/;
+/** Boolean words widen a search past the repository ("repo:x OR is:open" is every repository's open issues). */
+const SEARCH_BOOLEAN = /^"?(or|and|not)"?$/i;
 
 /** The one repo:owner/name a query names, when every other term only narrows; else null. */
 function queryRepoName(query: unknown): string | null {
@@ -292,7 +294,7 @@ function queryRepoName(query: unknown): string | null {
   const terms = query.split(/\s+/).filter(Boolean);
   const repos = terms.filter((term) => /^repo:/i.test(term));
   if (repos.length !== 1) return null;
-  if (!terms.every((term) => /^repo:/i.test(term) || NARROWING.test(term))) return null;
+  if (!terms.every((term) => /^repo:/i.test(term) || (NARROWING.test(term) && !SEARCH_BOOLEAN.test(term)))) return null;
   return repos[0].slice(5);
 }
 
@@ -309,14 +311,14 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__search_prs: {
     repoKey: "repository_full_name",
     key: "query",
-    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && value.split(/\s+/).every((term) => !term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term)),
+    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !/[()]/.test(value) && value.split(/\s+/).every((term) => !SEARCH_BOOLEAN.test(term) && (!term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term))),
     more: { state: (value) => value === "open" || value === "closed" || value === "merged" || value === "all", topn: whole }
   },
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.
-  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":"), more: { topn: whole }, queryRepo: true }
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":") && !/[()]/.test(value) && !value.split(/\s+/).some((term) => SEARCH_BOOLEAN.test(term)), more: { topn: whole }, queryRepo: true }
 };
 
 function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
@@ -1624,7 +1626,7 @@ const GH_COUNT = /^\d{1,4}$/;
 /** A branch, label, login or workflow file: plain letters, no spaces, nothing that reads as a flag or an address. */
 const GH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 /** A jq filter, but never one that can print the environment, where keys live. */
-const GH_JQ = /^(?![\s\S]*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
+const GH_JQ = /^(?![\s\S]*(\benv\b|\$\s*ENV))[^\r\n]{1,300}$/;
 /** --json fields, and a jq filter or Go template gh applies to the answer on this computer. */
 const GH_FORMAT: Record<string, RegExp> = {
   "--json": /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,40}$/,
@@ -1667,7 +1669,7 @@ const GH_READS: Record<string, GhRead> = {
     },
     target: null
   },
-  "pr diff": { flags: /^(--name-only|--patch|--color=(always|never|auto))$/, valued: {}, target: GH_NAME, prAddress: true },
+  "pr diff": { flags: /^(--name-only|--patch)$/, valued: { "--color": /^(always|never|auto)$/ }, target: GH_NAME, prAddress: true },
   "issue view": { flags: /^(--comments|-c)$/, valued: { ...GH_FORMAT }, target: /^#?\d{1,7}$/ },
   "issue list": {
     flags: /^$/,
