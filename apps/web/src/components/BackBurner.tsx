@@ -272,7 +272,7 @@ export function cantPark(step: BoardStep): string | null {
  * Bring back and Let go; otherwise a quiet Back burner button opens the one
  * question, "When should it come back?".
  */
-export function ParkPanel({ step, board, now = new Date() }: { step: BoardStep; board: Board; now?: Date }) {
+export function ParkPanel({ step, board, now = new Date(), onSaved }: { step: BoardStep; board: Board; now?: Date; onSaved?: (step: BoardStep) => void }) {
   const { run, busy, error } = useWrite();
   const [asking, setAsking] = useState(false);
   const back = cameBackRecently(step, now) && step.cameBack;
@@ -289,7 +289,10 @@ export function ParkPanel({ step, board, now = new Date() }: { step: BoardStep; 
           </span>
         </p>
         <div className="row">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { park: null, expectedRevision: step.selectionRevision }))}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(async (s) => {
+            const saved = await s.markStep(step.code, { park: null, expectedRevision: step.selectionRevision });
+            onSaved?.(saved);
+          })}>
             Bring back
           </button>
           <button

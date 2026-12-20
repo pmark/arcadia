@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, Persona, Portfolio } from "../contract/operator.ts";
+import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
 import { go, href } from "../client/router.ts";
 import { boardStepStatus } from "../design/status.ts";
@@ -23,6 +23,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { ParkPanel } from "../components/BackBurner.tsx";
 import { waitFacts } from "../design/waitFacts.ts";
+import { useStepSelection } from "../client/stepSelection.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -51,9 +52,12 @@ function SelectedStepSheet({
   cards,
   portfolio
 }: StepSheetProps) {
-  const step = board.steps.find((s) => s.code === code);
-  const [reviewed, setReviewed] = useState(step?.selectionRevision);
-  const stale = !!step && step.selectionRevision !== reviewed;
+  const { step, stale, review, adopt } = useStepSelection(code, board.steps.find((s) => s.code === code));
+  const mark: MarkStep = async (source, patch) => {
+    const saved = await source.markStep(code, { ...patch, expectedRevision: step?.selectionRevision });
+    adopt(saved);
+    return saved;
+  };
   // Closing returns to the board as it was, with whatever the operator had on the stage.
   const close = () => go({ name: "board", step: null, focus: remembered.focus });
   const ref = useRef<HTMLDivElement>(null);
@@ -93,15 +97,15 @@ function SelectedStepSheet({
           ) : stale ? (
             <div className="stack" role="status">
               <h2 id="step-title">This step changed.</h2>
-              <button type="button" className="btn" onClick={() => setReviewed(step.selectionRevision)}>Review this step again</button>
+              <button type="button" className="btn" onClick={review}>Review this step again</button>
             </div>
           ) : step.kind === "you" ? (
-            <Instructions key={reviewed} step={step} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
+            <Instructions key={step.selectionRevision} step={step} mark={mark} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
-            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
+            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
-          {step && !stale && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
+          {step && !stale && <ParkPanel key={`park-${step.code}`} step={step} board={board} onSaved={adopt} />}
         </div>
       </Scope>
     </>
@@ -120,7 +124,9 @@ function StepAsk({ step, board, portfolio }: { step: BoardStep; board: Board; po
 
 /* ---------- The operator's own step: the instruction view ---------- */
 
-function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) {
+type MarkStep = (source: OperatorSource, patch: StepPatch) => Promise<BoardStep>;
+
+function Instructions({ step, ask, mark }: { step: BoardStep; ask: React.ReactNode; mark: MarkStep }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
@@ -134,7 +140,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
   const toggle = (i: number) => {
     // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
     const fromDone = document.activeElement?.classList.contains("instruction-next") ?? false;
-    void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i), expectedRevision: step.selectionRevision })).then((updated) => {
+    void run((s) => mark(s, { checked: toggled(ticks.ticks, i) })).then((updated) => {
       if (!updated) return;
       setTicks(ticksFromSave(updated.checked ?? []));
       if (fromDone)
@@ -192,7 +198,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
               <StatusGlyph status="done" size="lg" />
               <span>Done {ago(step.doneAt)}.</span>
             </span>
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false, expectedRevision: step.selectionRevision }))}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: false }))}>
               Not done after all
             </button>
           </>
@@ -204,7 +210,7 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
               className={`btn ${allDone ? "btn-primary btn-large" : ""}`}
               disabled={busy}
               onClick={() =>
-                void run((s) => s.markStep(step.code, { done: true, expectedRevision: step.selectionRevision })).then((updated) => {
+                void run((s) => mark(s, { done: true })).then((updated) => {
                   // Close only once it's saved; a failure stays on screen with its reason.
                   if (updated) go({ name: "board", step: null });
                 })
@@ -287,7 +293,10 @@ function safeHost(url: string): string | null {
 
 /* ---------- An agent's step ---------- */
 
-function AgentStep({ step, board, people, cards, portfolio, ask }: { step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null; ask: React.ReactNode }) {
+function AgentStep({ step, board, people, cards, portfolio, ask, mark, onSaved }: {
+  step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null; ask: React.ReactNode;
+  mark: MarkStep; onSaved: (step: BoardStep) => void;
+}) {
   const { run, busy, error } = useWrite();
   const project = board.projects.find((p) => p.slug === step.project);
   const task = step.task;
@@ -372,18 +381,18 @@ function AgentStep({ step, board, people, cards, portfolio, ask }: { step: Board
             </a>
           )}
           {step.doneAt ? (
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false, expectedRevision: step.selectionRevision }))}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: false }))}>
               Not done after all
             </button>
           ) : (
             task?.status !== "running" && (
-              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: true, expectedRevision: step.selectionRevision }))}>
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: true }))}>
                 Already done
               </button>
             )
           )}
         </span>
-        {!card && !step.parked && <StepAction step={step} board={board} large />}
+        {!card && !step.parked && <StepAction step={step} board={board} large onSaved={onSaved} />}
       </footer>
       {error && (
         <p className="t-small" role="alert">

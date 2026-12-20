@@ -26,6 +26,7 @@ import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { useStepSelection } from "../client/stepSelection.ts";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -547,13 +548,7 @@ function Stage({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
-  const selectedStep = selectedStepId && stage.kind === "step" ? stage.step : null;
-  const [reviewedStep, setReviewedStep] = useState<{ id: string; revision?: string } | null>(null);
-  if (selectedStep && selectedStepId !== reviewedStep?.id) {
-    setReviewedStep({ id: selectedStep.code, revision: selectedStep.selectionRevision });
-  } else if (reviewedStep && selectedStepId !== reviewedStep.id) {
-    setReviewedStep(null);
-  }
+  const selection = useStepSelection(selectedStepId, stage.kind === "step" ? stage.step : undefined);
   // Only the operator's own move takes the reader to the stage: a refresh that changes the board's pick never pulls focus away.
   const key = chosen ? `${chosen.kind}:${chosen.id}` : "pick";
   const shown = useRef(key);
@@ -584,10 +579,10 @@ function Stage({
 
   if (stage.kind === "calm") return <CalmStage portfolio={portfolio} board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
 
-  if (selectedStep && reviewedStep?.revision !== selectedStep.selectionRevision) {
+  if (selection.stale) {
     return <section className="panel next-up stack" aria-labelledby="stage-title">
       <h2 id="stage-title" ref={heading} tabIndex={-1}>This step changed.</h2>
-      <button type="button" className="btn" onClick={() => setReviewedStep({ id: selectedStep.code, revision: selectedStep.selectionRevision })}>Review this step again</button>
+      <button type="button" className="btn" onClick={selection.review}>Review this step again</button>
       {foot}
     </section>;
   }
@@ -627,7 +622,8 @@ function Stage({
     );
   }
 
-  const { step, card } = stage;
+  const { card } = stage;
+  const step = selection.step ?? stage.step;
   const project = board.projects.find((p) => p.slug === step.project);
   const brand = brandOf(step.project);
   const done = isStepDone(step);
@@ -670,7 +666,7 @@ function Stage({
                 Details
               </a>
             )}
-            <StepAction step={step} board={board} large />
+            <StepAction step={step} board={board} large onSaved={selection.adopt} />
           </div>
         )}
         {foot}
@@ -1096,7 +1092,7 @@ export function launchable(step: BoardStep): boolean {
   return status === undefined || status === "ready" || status === "failed" || status === "skipped";
 }
 
-export function StepAction({ step, board, large = false }: { step: BoardStep; board: Board; large?: boolean }) {
+export function StepAction({ step, board, large = false, onSaved }: { step: BoardStep; board: Board; large?: boolean; onSaved?: (step: BoardStep) => void }) {
   const { run, busy, error } = useWrite();
   const open = href({ name: "board", step: step.code });
   // One accent button on screen at a time: the hero's. Row actions stay neutral.
@@ -1119,7 +1115,10 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
         disabled={busy || why !== null}
         title={why ?? undefined}
         aria-describedby={why ? `why-${step.code}` : undefined}
-        onClick={() => void run((s) => s.launchStep(step.code, step.selectionRevision))}
+        onClick={() => void run(async (s) => {
+          const saved = await s.launchStep(step.code, step.selectionRevision);
+          onSaved?.(saved);
+        })}
       >
         {busy ? "Launching…" : step.task && step.task.attempts > 0 ? "Launch again" : "Launch"}
         {why && (

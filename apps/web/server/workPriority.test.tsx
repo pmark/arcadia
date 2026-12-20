@@ -20,7 +20,7 @@ import type { OperatorSource } from "../src/contract/operator.ts";
 import { Focus } from "../src/views/Focus.tsx";
 import { Project } from "../src/views/Project.tsx";
 import { Zen } from "../src/views/Zen.tsx";
-import { createLoopSource } from "./loopSource.ts";
+import { createLoopSource, type BoardLauncher } from "./loopSource.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -50,8 +50,8 @@ function fixture() {
   return { api, env, dir, restart, a, b, question, now: () => at, advance: () => { at = new Date(+at + 30_000); } };
 }
 
-async function client(host: ReturnType<typeof fixture>, node: ReactNode, readPriority?: OperatorSource["workPriority"]) {
-  const source = createLoopSource(host.restart(), { conversationsDir: join(host.dir, "conversations") });
+async function client(host: ReturnType<typeof fixture>, node: ReactNode, readPriority?: OperatorSource["workPriority"], launch?: BoardLauncher) {
+  const source = createLoopSource(host.restart(), { conversationsDir: join(host.dir, "conversations"), launch });
   if (readPriority) source.workPriority = readPriority;
   const el = document.createElement("div");
   document.body.append(el);
@@ -64,7 +64,9 @@ async function client(host: ReturnType<typeof fixture>, node: ReactNode, readPri
   };
   await act(async () => root.render(<SourceProvider source={source} pollMs={0}><TalkProvider><Refresh />{node}</TalkProvider></SourceProvider>));
   const click = async (label: string) => {
-    const button = [...el.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === label);
+    const matching = (where: ParentNode) => [...where.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === label);
+    const dialog = el.querySelector("[role=dialog]");
+    const button = (dialog && matching(dialog)) || matching(el);
     expect(button, label).toBeDefined();
     await act(async () => button!.click());
   };
@@ -72,7 +74,7 @@ async function client(host: ReturnType<typeof fixture>, node: ReactNode, readPri
   const restart = async () => {
     cleanups.splice(cleanups.indexOf(close), 1);
     close();
-    return client(host, node, readPriority);
+    return client(host, node, readPriority, launch);
   };
   return { el, source, click, refresh, restart };
 }
@@ -246,6 +248,43 @@ it("keeps the selected Focus step through incoming work and requires review afte
   await focus.click("Review this step again");
   const reviewed = await current();
   await expect(focus.source.markStep("READ", { done: true, expectedRevision: reviewed.selectionRevision })).resolves.toMatchObject({ doneBy: "operator" });
+});
+
+it("adopts the host revision when the same selected client marks a step done and reopens it", async () => {
+  const host = fixture();
+  const focus = await client(host, <Focus step="READ" />);
+  const inspect = async () => (await focus.source.board()).steps.find(({ code }) => code === "READ")!;
+  const initial = await inspect();
+  await focus.click("Mark READ done");
+  const done = await inspect();
+  expect(done).toMatchObject({ doneBy: "operator" });
+  expect(done.selectionRevision).not.toBe(initial.selectionRevision);
+  expect(focus.el.textContent).not.toContain("This step changed.");
+  await focus.click("Not done after all");
+  expect((await inspect()).doneAt).toBeNull();
+  expect(focus.el.querySelector("[role=dialog]")?.textContent).toContain("Mark READ done");
+  expect(focus.el.textContent).not.toContain("This step changed.");
+});
+
+it.each(["sheet", "stage"])("adopts the normal Launch receipt on the selected Focus %s", async (where) => {
+  const host = fixture();
+  const start = vi.fn(async () => ({ id: "fixture-worker" }));
+  const launch: BoardLauncher = (code, expectedRevision) => host.restart().launchBoardStep(code, {
+    provider: "fixture", spendCheck: () => ({ ok: true }), launcher: { name: "fixture", start, poll: async () => null }
+  }, expectedRevision);
+  const view = where === "sheet" ? <Focus step="START" /> : <Focus step={null} focus={{ kind: "step", id: "START" }} />;
+  const focus = await client(host, view, undefined, launch);
+  if (where === "sheet") {
+    await focus.click("Already done");
+    expect(focus.el.textContent).not.toContain("This step changed.");
+    await focus.click("Not done after all");
+    expect(focus.el.textContent).not.toContain("This step changed.");
+  }
+  await focus.click("Launch");
+  expect(start).toHaveBeenCalledTimes(1);
+  expect((await focus.source.board()).steps.find(({ code }) => code === "START")?.task?.status).toBe("running");
+  expect(focus.el.textContent).not.toContain("This step changed.");
+  expect(focus.el.textContent).toContain("Start a worker");
 });
 
 it("credits a verified requested preparation once across worker, merge and card records", async () => {

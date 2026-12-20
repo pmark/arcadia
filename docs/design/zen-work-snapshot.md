@@ -47,3 +47,5 @@ Selected Zen requests retain their identity and material revision in the current
 An open request held by prerequisites or missing verification appears as waiting in Zen and Focus. Its choices become available when the host includes it in the ready order.
 
 If the priority read fails or an older host cannot provide it, Zen and Focus say so and keep the open-request workflow available. The host still checks the reviewed answer revision. A setup recheck can update timestamps and diagnostics during review. A change to the cause, action, or meaning of the request requires another review.
+
+When the selected Focus step is marked, reopened, or launched, the initiating client adopts the host's confirmed revision for that step. A change observed from another client still requires review before a write.
