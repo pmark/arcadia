@@ -29,6 +29,7 @@ import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
+import { coordinatorName, withNames } from "../contract/personaNames.ts";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -766,7 +767,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
                       <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                     </Scope>
                   )}
-                  <span className="step-title">{c.title}</span>{" "}
+                  <span className="step-title">{withNames(c.title)}</span>{" "}
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
                 </span>
               </a>
@@ -858,7 +859,7 @@ function EmptyBoard({ projects }: { projects: number }) {
     return (
       <section className="panel stack">
         <h2 className="t-heading">No steps yet</h2>
-        <p>Open a project below and tell Rowan what you want first.</p>
+        <p>Open a project below and tell {coordinatorName()} what you want first.</p>
         {advanced}
       </section>
     );
@@ -866,7 +867,7 @@ function EmptyBoard({ projects }: { projects: number }) {
   return (
     <section className="panel stack">
       <h2 className="t-heading">Start with a project</h2>
-      <p>Choose a folder on the connected Mac. Rowan will help you plan the first steps.</p>
+      <p>Choose a folder on the connected Mac. {coordinatorName()} will help you plan the first steps.</p>
       <div>
         <a className="btn btn-primary btn-large" href={href({ name: "new" })}>
           New project

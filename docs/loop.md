@@ -262,6 +262,8 @@ Each worker's process carries `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for the agent
 
 Rowan coordinates; the loop plays Rowan's dispatch role and hands each task to its persona: Ellis (engineer), Mira (investigator), Nadia (critic), Iris (designer), Sage (reviewer), Quinn (verifier), Clara (writer), Vida (health). A persona is a brief template in `src/loop/personas.ts`, not an authority. Read-only personas are told not to push; no persona may merge, deploy or message anyone.
 
+**Names are the operator's.** Each persona's id (`rowan`, `ellis`, …) is fixed: records, routes, `@persona`, plan JSON and tools use it. The name shown and spoken is a portfolio setting, Settings › Agent names (`personaNames` in the loop's `config.json`, saved through `updatePortfolioSettings` on its own and under the config's lock; blank goes back to the shipped name). `personaName(id)` in `src/loop/personas.ts` resolves it for worker briefs, the coordinator's prompt and host copy (Telegram, Lab); `/personas` sends it with `defaultName`, and the app's one registry (`apps/web/src/contract/personaNames.ts`) applies it to its own copy and reads older text through `withNames`: a shipped name the operator changed shows as the new one, outside quotes, code, ids and paths, so old messages, cards and tasks show it with nothing stored rewritten. Voice and typed commands still accept the shipped name, Relay, Signal and "the coordinator". The frozen production engine's own "Rowan" (governed Lead role, START receipts, `rowan-off-*`) is a separate contract and does not follow this setting.
+
 ## Project memory
 
 Each project's `docs/INDEX.md` (configurable) indexes its notes. The brief includes it; `LoopApi.ensureMemoryIndex` creates it if missing.

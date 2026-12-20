@@ -28,6 +28,7 @@ import { promisify } from "node:util";
 import { pushSecrets } from "../../../src/loop/push.ts";
 import type { OperatorSource } from "../src/contract/operator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
+import { coordinatorName } from "../../../src/loop/personas.ts";
 
 const run = promisify(execFile);
 
@@ -311,13 +312,13 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
       if (isYes(answer) && !(text && heard)) return turn(pending.project, pending.text);
       await say(`Dropped the memo you didn't confirm (“${pending.text}”).`);
     }
-    if (heard && isYes(heard) && !text) return void (await say("There's no memo waiting for a yes. Say what you want Rowan to do."));
+    if (heard && isYes(heard) && !text) return void (await say(`There's no memo waiting for a yes. Say what you want ${coordinatorName()} to do.`));
     if (heard) {
       const here = await current(state);
       if (!here) return void (await say("Which Project? Send /use <project> first (/projects lists them)."));
       // Never acted on as heard: a mishearing ("start" for "don't start") must be caught first.
       // Confirmable only once the operator has seen all of what was heard.
-      if (await say(`Heard: “${heard}”\nSay or type yes to send it to Rowan on ${here.title}, or send it again.`)) {
+      if (await say(`Heard: “${heard}”\nSay or type yes to send it to ${coordinatorName()} on ${here.title}, or send it again.`)) {
         state.pending = { text: [text, heard].filter(Boolean).join("\n"), project: here.slug, at: now().toISOString() };
         write(state);
       }
@@ -332,12 +333,12 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
         const here = await current(state);
         return void (await say([
           projects.length ? `Projects: ${projects.map((p) => `${p.slug}${p.slug === here?.slug ? " (current)" : ""}`).join(", ")}` : "No Projects yet.",
-          "Write or send a voice memo to talk to Rowan. /use <project> switches; /where says which one."
+          `Write or send a voice memo to talk to ${coordinatorName()}. /use <project> switches; /where says which one.`
         ].join("\n")));
       }
       if (name === "where") {
         const here = await current(state);
-        return void (await say(here ? `Talking to Rowan on ${here.title} (${here.slug}).` : "No Project chosen. Send /use <project>."));
+        return void (await say(here ? `Talking to ${coordinatorName()} on ${here.title} (${here.slug}).` : "No Project chosen. Send /use <project>."));
       }
       if (name === "use") {
         const wanted = (arg ?? "").trim().toLowerCase();
@@ -346,7 +347,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
         state.project = found.slug;
         state.pending = null; // a memo heard for the old Project is never sent to the new one
         write(state);
-        return void (await say(`Now talking to Rowan on ${found.title}.`));
+        return void (await say(`Now talking to ${coordinatorName()} on ${found.title}.`));
       }
       return void (await say("I know /projects, /use <project> and /where. Anything else, just say it."));
     }
@@ -378,17 +379,17 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
     try {
       writeInflight([...readInflight(), text]);
     } catch (error) {
-      log(`${opts.adapter.name}: couldn't record a message for Rowan: ${error instanceof Error ? error.message : String(error)}`);
+      log(`${opts.adapter.name}: couldn't record a message for ${coordinatorName()}: ${error instanceof Error ? error.message : String(error)}`);
     }
     // Turns wait for each other; a message that has to wait says so, so a long turn never looks like a lost message.
-    if (waiting > 0) void say(`Rowan is still on your last message; this one is next in line (${waiting} ahead).`);
+    if (waiting > 0) void say(`${coordinatorName()} is still on your last message; this one is next in line (${waiting} ahead).`);
     waiting += 1;
     turns = turns.then(async () => {
       try {
         const answer = await opts.host.ask(slug, text);
         if ("reply" in answer) await say(plainLinks(answer.reply));
-        else if ("busy" in answer) await say("Rowan is still answering another message on this Project. Send it again in a moment.");
-        else await say(`Rowan couldn't answer: ${answer.failed}`);
+        else if ("busy" in answer) await say(`${coordinatorName()} is still answering another message on this Project. Send it again in a moment.`);
+        else await say(`${coordinatorName()} couldn't answer: ${answer.failed}`);
       } catch (error) {
         log(`${opts.adapter.name}: a turn failed: ${error instanceof Error ? error.message : String(error)}`);
         await say("Something went wrong on the Arcadia host with that message. It's in the host's log.");
@@ -432,7 +433,7 @@ export function createFrontDoor(opts: FrontDoorOptions): FrontDoor {
         const lost = readInflight();
         if (lost.length > 0) {
           // Cleared only once the notice arrived, and only the entries it named (one each), so a repeat message queued since stays.
-          if (await say(`The Arcadia host restarted before Rowan answered ${lost.map((text) => `“${text}”`).join(", ")}. Send it again if it still matters.`)) {
+          if (await say(`The Arcadia host restarted before ${coordinatorName()} answered ${lost.map((text) => `“${text}”`).join(", ")}. Send it again if it still matters.`)) {
             const left = readInflight();
             for (const text of lost) {
               const at = left.indexOf(text);
@@ -472,7 +473,7 @@ export function frontDoorFromEnv(input: {
   const { env } = input;
   if (env.ARCADIA_TELEGRAM !== "1") return { off: "ARCADIA_TELEGRAM is not 1" };
   const coordinator = input.coordinator;
-  if (!coordinator?.ask) return { off: "Rowan's live conversation is off on this host (ARCADIA_COORDINATOR_CHAT)" };
+  if (!coordinator?.ask) return { off: `${coordinatorName()}'s live conversation is off on this host (ARCADIA_COORDINATOR_CHAT)` };
   let token: string | undefined;
   try {
     token = pushSecrets(env).ARCADIA_TELEGRAM_TOKEN;

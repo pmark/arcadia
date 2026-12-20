@@ -3,10 +3,11 @@
  * portfolio, a smaller line under it, and the asks in the order Zen shows
  * them. Pure, so the same words are tested, shown and spoken.
  */
-import type { CardOption, DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
+import { PERSONA_IDS, type CardOption, type DecisionCard, type Portfolio, type ProjectSummary } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { waitFacts } from "../design/waitFacts.ts";
+import { personaName } from "../contract/personaNames.ts";
 
 const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
@@ -120,6 +121,9 @@ export function zenWords(text: string | null | undefined, projects: readonly Pic
   const t = (text ?? "").trim();
   if (!t) return null;
   if (LEAKS.some((re) => re.test(t))) return null;
+  // A name the operator gave an agent in Settings is a persona name too.
+  const chosen = PERSONA_IDS.map(personaName).filter((name) => !PERSONA_NAMES.includes(name));
+  if (chosen.some((name) => new RegExp(`(?<![\\p{L}\\d_-])${escapeRe(name)}(?![\\p{L}\\d_-])`, "u").test(t))) return null;
   for (const p of projects) {
     if (p.slug === p.title.toLowerCase()) continue;
     if (new RegExp(`(?<![\\w-])${escapeRe(p.slug)}(?![\\w-])`).test(t)) return null;

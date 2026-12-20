@@ -7,7 +7,7 @@ import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
 import type { ReviewSuggestion, SaveVision } from "./vision.ts";
-import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
+import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
 type Params = Record<string, string>;
@@ -75,7 +75,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents"], "shared");
+  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
@@ -106,7 +106,19 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     if (!split) throw new OperatorError("invalid", `agents.split must be one of ${AGENT_SPLITS.join(", ")}`);
     out.agents = { order: n.order as string[], split };
   }
+  if (raw.personaNames !== undefined) {
+    const n = object(raw.personaNames, "personaNames");
+    const names: Record<string, string | null> = {};
+    for (const [id, value] of Object.entries(n)) {
+      if (!(PERSONA_IDS as readonly string[]).includes(id)) throw new OperatorError("invalid", `Not an agent: ${id}`);
+      if (value !== null && (typeof value !== "string" || value.length > 100)) throw new OperatorError("invalid", `personaNames.${id} must be a name or null`);
+      names[id] = value;
+    }
+    if (!Object.keys(names).length) throw new OperatorError("invalid", "Nothing to change");
+    out.personaNames = names;
+  }
   if (!Object.keys(out).length) throw new OperatorError("invalid", "Nothing to change");
+  // JSON keeps a null name: it is the reset.
   return JSON.parse(JSON.stringify(out)) as PortfolioSettingsPatch;
 }
 

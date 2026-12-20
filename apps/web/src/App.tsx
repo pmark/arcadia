@@ -38,6 +38,8 @@ import { CatchUpFab } from "./components/CatchUpFab.tsx";
 import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
+import { PersonaNamesSync, usePersonaNames } from "./client/personaNames.tsx";
+import { coordinatorName } from "./contract/personaNames.ts";
 import { OutboxRunner } from "./client/outbox.ts";
 import { OfflineBar } from "./components/OfflineBar.tsx";
 import { ZEN } from "./client/labs.ts";
@@ -62,6 +64,8 @@ export function App({ labs = false }: { labs?: boolean }) {
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
   return (
     <AnnouncerProvider>
+      {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
+      <PersonaNamesSync />
       <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
         {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
         <VoiceProvider enabled={labs || pairing}>
@@ -81,6 +85,7 @@ export function App({ labs = false }: { labs?: boolean }) {
  */
 function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const place = usePlace();
+  usePersonaNames();
   const newProject = useNewProject(place.name === "new");
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const projectBrand: Brand | null =
@@ -153,7 +158,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
-          <aside className="corner" aria-label="Rowan and pull requests">
+          <aside className="corner" aria-label={`${coordinatorName()} and pull requests`}>
             <MergeDock />
             <Companion portfolio={portfolio.data ?? null} />
           </aside>

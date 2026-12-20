@@ -37,6 +37,7 @@ import { useSource, useWrite } from "../client/data.tsx";
 import { Confirm, RowForm, useRowSave, type Saved } from "../views/Settings.tsx";
 import { fieldDomId, settingsHref } from "../design/settingsRows.ts";
 import type { FullProject } from "../views/Project.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 /** A list longer than this folds to its first rows and "Show all". */
 export const PLACES_SHOWN = 4;
@@ -86,7 +87,7 @@ export function PlacesSection({ project }: { project: FullProject }) {
           }}
         />
       ) : links.length === 0 ? (
-        <p className="t-small library-empty">No addresses yet. Tell Rowan where this project runs, or add a link.</p>
+        <p className="t-small library-empty">No addresses yet. Tell {coordinatorName()} where this project runs, or add a link.</p>
       ) : (
         <>
           <ul className="library-list" aria-label="Links">

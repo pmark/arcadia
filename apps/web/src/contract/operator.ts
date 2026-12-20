@@ -21,6 +21,8 @@ import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, Th
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
 
 export type PersonaId = "rowan" | "ellis" | "mira" | "nadia" | "iris" | "sage" | "quinn" | "clara" | "vida";
+/** Every persona id, in the roster's order (mirror src/loop/types.ts PERSONA_IDS). */
+export const PERSONA_IDS: readonly PersonaId[] = ["rowan", "ellis", "mira", "nadia", "iris", "sage", "quinn", "clara", "vida"];
 
 export interface LoopSettings {
   maxConcurrent: number;
@@ -101,7 +103,20 @@ export interface PortfolioSettings {
   keysProblem: string | null;
   /** The coding agents workers run on. Absent from an older host. */
   agents?: AgentSettingsView;
+  /** Each persona's shown name (Settings › Agent names); the id never changes. Absent from an older host. */
+  personaNames?: PersonaNameRow[];
 }
+
+/** One "Agent names" row (mirror src/loop/types.ts PersonaNameRow). */
+export interface PersonaNameRow {
+  id: PersonaId;
+  role: string;
+  defaultName: string;
+  name: string;
+}
+
+/** Longest display name (mirror src/loop/personas.ts PERSONA_NAME_MAX). */
+export const PERSONA_NAME_MAX = 24;
 
 /** One file group's Way state (mirror src/projects/wayDrift.ts WayFileDriftStatus). */
 export type WayFileState = "match" | "differs" | "missing" | "unknown";
@@ -171,6 +186,8 @@ export interface PortfolioSettingsPatch {
   pushover?: { enabled?: boolean };
   discord?: { enabled?: boolean; channel?: string | null };
   agents?: AgentSettings;
+  /** Display names by persona id, saved on their own; null goes back to the shipped name. */
+  personaNames?: Partial<Record<PersonaId, string | null>>;
 }
 
 /** Mirrors src/loop/types.ts DIGEST_MAX_MINUTES. */
@@ -1112,7 +1129,10 @@ export interface ConversationMessage {
 
 export interface Persona {
   id: PersonaId;
+  /** The name shown and spoken: the operator's choice in Settings, else the shipped one. */
   name: string;
+  /** The shipped name (Rowan for rowan), so text written before a rename reads with the new one. Absent from an older host. */
+  defaultName?: string;
   /** Registered role: lead, planner, plan-critic, implementer, code-reviewer, qa, researcher. */
   role: string;
   /** Plain-language job, e.g. "Investigator". */

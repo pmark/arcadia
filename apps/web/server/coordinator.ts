@@ -29,6 +29,7 @@ import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
 import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
+import { coordinatorName } from "../../../src/loop/personas.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -408,7 +409,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const { thread, cards, resume, context, memory } = await prepare(slug, project);
         const visionBrief = opts.source.prepareVisionBrief?.(slug);
         if (visionBrief?.lines.length) {
-          context.push("Vision follow-ups for Rowan. Keep mechanical follow-ups in existing work. Bring portfolio judgment to the normal briefing.", ...visionBrief.lines);
+          context.push(`Vision follow-ups for ${coordinatorName()}. Keep mechanical follow-ups in existing work. Bring portfolio judgment to the normal briefing.`, ...visionBrief.lines);
         }
         const marks: LearnedMark[] = [];
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
@@ -527,7 +528,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       if (timedOut) return { failed: "the turn ran too long and was stopped. Try again, or ask in the Operator app." };
       const raised = [...(await openCards())].filter((id) => !cardsBefore.has(id)).length;
       const last = [...sink.events].reverse().find((ev) => ev.kind === "reply" || ev.kind === "error");
-      if (last?.kind === "reply") return { reply: chatReplyText(last.data.message, raised) || "(Rowan sent an empty reply.)" };
+      if (last?.kind === "reply") return { reply: chatReplyText(last.data.message, raised) || `(${coordinatorName()} sent an empty reply.)` };
       // A failed turn may still have saved a learning or raised a card: say so after the reason.
       const reason = typeof last?.data.message === "string" ? last.data.message : "no reply";
       const kept = last?.data.reply ? chatReplyText({ parts: ((last.data.reply as ConversationMessage).parts ?? []).filter((part) => part.kind !== "text") }, raised) : raised ? chatReplyText({ parts: [] }, raised) : "";

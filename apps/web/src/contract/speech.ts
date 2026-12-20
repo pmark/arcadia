@@ -4,6 +4,7 @@
  * the browser plays the audio where the operator is, phone or desk. Nothing is
  * played on the host. The same route as the arcadia-narrate skill.
  */
+import { withNames } from "./personaNames.ts";
 
 /** POST { text } → the spoken audio (audio/mp4, or audio/wav when the host can't convert). 503 when the voice is off. */
 export const SPEECH_PATH = "/speech" as const;
@@ -16,7 +17,7 @@ export const CATCH_UP_WORDS = "Catch me up";
 
 /** A recap's words as a voice should hear them: no Markdown marks, links as their words, no bare URLs. */
 export function speakable(text: string): string {
-  return text
+  return withNames(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")

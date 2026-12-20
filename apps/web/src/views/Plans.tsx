@@ -14,6 +14,7 @@ import { Route } from "../components/Route.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ProjectMap, QuickTask } from "./ProjectMap.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 /** The plan card's state, drawn with the one status vocabulary (DESIGN.md §3): amber only for what needs the operator. */
 export const STATE_STATUS: Record<PlanState, Status> = {
@@ -82,7 +83,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
     <div className="stack-group plans">
       {areas}
       <DraftPanel project={project.slug} place="plans" />
-      {empty &&<p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask Rowan for a plan in the conversation.</p>}
+      {empty &&<p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask {coordinatorName()} for a plan in the conversation.</p>}
       {/* Designs are their own read: say when they are loading, failed, or only last read. Plans and ideas stay visible. */}
       {designs.state === "reading" && designs.data === undefined && <Reading what="designs" />}
       {designs.state === "error" && designs.data === undefined && <Failed error={designs.error} />}

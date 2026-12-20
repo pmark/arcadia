@@ -11,6 +11,7 @@
 import { isOpenCard, type DecisionCard, type LoopPlan, type LoopProject, type LoopTask, type Persona } from "../contract/operator.ts";
 import { stuckFor } from "./work.ts";
 import { isDeliberate } from "./deliberate.ts";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 /** What a move does when tapped. Each maps to one existing operator operation. */
 export type CompassAction =
@@ -145,7 +146,7 @@ function cardWords(card: DecisionCard): string {
 }
 
 /** Asking Rowan to think: the room's coordinator answers in the conversation. */
-function askMove(id: string, label: string, text: string, consequence = "Rowan looks into it now and answers here in the conversation."): CompassMove {
+function askMove(id: string, label: string, text: string, consequence = `${coordinatorName()} looks into it now and answers here in the conversation.`): CompassMove {
   return { id, label, consequence, action: { kind: "ask", text } };
 }
 
@@ -212,7 +213,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
         why: [...(progress ? [progress] : []), ...others],
         wonder: "Is it stuck on something it can't see, or just thinking hard?",
         moves: recommend([
-          askMove("ask:quiet", "Check on it", `${who} has been quiet on “${r.title}” in ${project.title} for ${quiet} minutes. Is it stuck? If so, unstick it or tell me what it needs.`, "Rowan checks the run now and tells you here."),
+          askMove("ask:quiet", "Check on it", `${who} has been quiet on “${r.title}” in ${project.title} for ${quiet} minutes. Is it stuck? If so, unstick it or tell me what it needs.`, `${coordinatorName()} checks the run now and tells you here.`),
           { id: `open-task:${r.id}`, label: "Watch it", consequence: "Opens the step and what it is doing.", action: { kind: "open-task", taskId: r.id } },
         ]),
       });
@@ -250,7 +251,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
       ],
       wonder: "Why hasn't it merged? A failing check, a review finding, or is it waiting for someone?",
       moves: recommend([
-        askMove("ask:merge", "Find out and get it merged", `In ${project.title}, “${holder.title}” is done but ${pr ? prWords(pr) : "its pull request"} hasn't merged, and ${plural(heldCount, "step")} wait on it. Find out what is stopping it, fix what you can, and tell me in one line if you need my tap.`, "Rowan checks the pull request now, fixes what it can and tells you here if it needs you."),
+        askMove("ask:merge", "Find out and get it merged", `In ${project.title}, “${holder.title}” is done but ${pr ? prWords(pr) : "its pull request"} hasn't merged, and ${plural(heldCount, "step")} wait on it. Find out what is stopping it, fix what you can, and tell me in one line if you need my tap.`, `${coordinatorName()} checks the pull request now, fixes what it can and tells you here if it needs you.`),
         ...(pr ? [{ id: `link:${pr}`, label: `Look at ${prWords(pr)}`, consequence: "Opens it on GitHub in a new tab.", action: { kind: "open-link" as const, url: pr } }] : []),
         { id: `open-task:${holder.id}`, label: "Show me the step", consequence: "Opens the finished step and what it reported.", action: { kind: "open-task", taskId: holder.id } },
       ]),
@@ -285,7 +286,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
       why: ["Autopilot may be off, at today's start limit, busy elsewhere or waiting for the computer to be free."],
       wonder: "What is keeping it from starting?",
       moves: recommend([
-        askMove("ask:start", "Find out and start it", `In ${project.title}, “${next.title}” is ready but nothing is running. Find out what is keeping it from starting and start it if you can; tell me in one line what was in the way.`, "Rowan checks what is in the way now and starts it if it can."),
+        askMove("ask:start", "Find out and start it", `In ${project.title}, “${next.title}” is ready but nothing is running. Find out what is keeping it from starting and start it if you can; tell me in one line what was in the way.`, `${coordinatorName()} checks what is in the way now and starts it if it can.`),
         { id: `open-task:${next.id}`, label: "Show me the step", consequence: "Opens it with what it must do.", action: { kind: "open-task", taskId: next.id } },
       ]),
     });
@@ -307,7 +308,7 @@ function readPlan(project: CompassInput["project"], plan: LoopPlan | null, tasks
       ],
       wonder: tries > 1 ? "It failed more than once. Is the step asking for the wrong thing?" : "Was this a fluke, or is something in the way?",
       moves: recommend([
-        askMove("ask:diagnose", "Find out why and fix it", `“${f.title}” in ${project.title} failed${tries > 1 ? ` ${tries} times` : ""}. Find the real cause, fix it if you can, and tell me in one line what you changed or what you need from me. If the step no longer makes sense, say so.`, "Rowan looks into the failure now, fixes what it can and tells you here."),
+        askMove("ask:diagnose", "Find out why and fix it", `“${f.title}” in ${project.title} failed${tries > 1 ? ` ${tries} times` : ""}. Find the real cause, fix it if you can, and tell me in one line what you changed or what you need from me. If the step no longer makes sense, say so.`, `${coordinatorName()} looks into the failure now, fixes what it can and tells you here.`),
         { id: `restart:${f.id}`, label: "Try it again as is", consequence: "Starts the same step again, within the usual limits.", action: { kind: "restart", taskId: f.id } },
         { id: `open-task:${f.id}`, label: "Show me what happened", consequence: "Opens the step and its last run.", action: { kind: "open-task", taskId: f.id } },
       ]),
@@ -440,7 +441,7 @@ export function projectCompass({ project, cards, people = [], now = Date.now() }
   const ideas = exploring.slice(-2).reverse();
   const anyDone = project.plans.some((p) => p.status === "done" && isDirection(p));
   const moves: CompassMove[] = [
-    askMove("ask:next", "What should we do next?", `${project.title} has no plan in motion. Looking at what it is for and what has been done, propose the most valuable next plan in a few lines, with why now and what it would take.`, "Rowan thinks about the best next plan and proposes it here; nothing starts until you approve."),
+    askMove("ask:next", "What should we do next?", `${project.title} has no plan in motion. Looking at what it is for and what has been done, propose the most valuable next plan in a few lines, with why now and what it would take.`, `${coordinatorName()} thinks about the best next plan and proposes it here; nothing starts until you approve.`),
   ];
   for (const d of drafts.slice(0, 2)) {
     moves.push({ id: `approve:${d.id}`, label: `Approve “${d.title}”`, consequence: "It joins the queue and Autopilot starts its first step when it can.", action: { kind: "approve", planId: d.id } });

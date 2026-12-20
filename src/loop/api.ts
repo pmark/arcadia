@@ -80,7 +80,7 @@ import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
 import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
-import { DEFAULT_INDEX, PERSONAS, type Persona } from "./personas.js";
+import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
@@ -205,6 +205,8 @@ export class LoopApi {
 
   constructor(stateDir: string, private readonly env: NodeJS.ProcessEnv = process.env, private readonly clock: () => Date = () => new Date(), recoverVision = () => recoverCheckpointVision(stateDir, env)) {
     this.store = new LoopStore(stateDir);
+    // Every name this process shows or writes follows this host's Settings (personas.ts personaName).
+    setPersonaNameSource(() => this.store.readConfig().personaNames ?? {});
     this.waits = new WaitClock(stateDir);
     this.drafts = new ProjectDrafts(this.store, clock);
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
@@ -349,8 +351,9 @@ export class LoopApi {
     return project;
   }
 
-  personas(): Persona[] {
-    return Object.values(PERSONAS);
+  /** Each persona with the name the operator chose in Settings (or the shipped one); ids never change. */
+  personas(): (Persona & { defaultName: string })[] {
+    return namedPersonas(this.store.readConfig().personaNames ?? {});
   }
 
   /** The operator's "Always allow requests like this" rules (src/loop/standing.ts). */
@@ -930,7 +933,8 @@ export class LoopApi {
       },
       secretsFile: secretsFilePath(this.env),
       keysProblem,
-      agents: agentSettingsView(this.store, this.env, this.clock())
+      agents: agentSettingsView(this.store, this.env, this.clock()),
+      personaNames: namedPersonas(config.personaNames ?? {}).map((p) => ({ id: p.id, role: p.role, defaultName: p.defaultName, name: p.name }))
     };
   }
 
@@ -976,6 +980,19 @@ export class LoopApi {
     // Saving the agents is a fresh start: one set aside for being out of usage is tried again.
     // Cleared first, so a save that fails part way never keeps a new order with old limits.
     if (patch.agents) this.store.updateAgentState((state) => { state.limits = {}; });
+    if (patch.personaNames) {
+      // Names alone: under the config's lock, checked against the names saved now, touching nothing else.
+      const names = patch.personaNames;
+      const rest = Object.keys(patch).filter((key) => key !== "personaNames" && (patch as Record<string, unknown>)[key] !== undefined);
+      if (rest.length) throw new Error("Save agent names on their own.");
+      this.store.updateConfig((current) => {
+        const chosen = checkPersonaNames(names, current.personaNames ?? {});
+        const next: typeof current = { ...current, personaNames: chosen };
+        if (!Object.keys(chosen).length) delete next.personaNames;
+        return next;
+      });
+      return this.portfolioSettings();
+    }
     this.store.writeConfig(next);
     return this.portfolioSettings();
   }

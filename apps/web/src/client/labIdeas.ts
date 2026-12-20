@@ -14,6 +14,7 @@ import {
   type IdeaSettings
 } from "../contract/labIdeas.ts";
 import { useOverHttp } from "./data.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 export interface IdeasClient {
   /** null when the host has no idea board. */
@@ -76,7 +77,7 @@ export function fixtureIdeas(): IdeasClient {
       if (input.op === "remove") return put({ ...b, ideas: b.ideas.filter((i) => i.id !== input.id) });
       if (input.op === "edit") return put({ ...b, requests: b.requests.map((r) => (r.id === input.id ? { ...r, what: input.what } : r)) });
       if (input.op === "drop") return put({ ...b, requests: b.requests.map((r) => (r.id === input.id ? { ...r, state: "dropped" as const } : r)), ideas: b.ideas.map((i) => (i.usedBy === input.id ? { ...i, usedBy: undefined } : i)) });
-      return { ...put({ ...b, requests: b.requests.map((r) => (r.id === input.id ? { ...r, state: "building" as const } : r)) }), did: ["Rowan's crew started on it (on fixtures, only in this page)."] };
+      return { ...put({ ...b, requests: b.requests.map((r) => (r.id === input.id ? { ...r, state: "building" as const } : r)) }), did: [`${coordinatorName()}'s crew started on it (on fixtures, only in this page).`] };
     },
     async settings(next) {
       settings = next;

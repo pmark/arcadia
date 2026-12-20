@@ -102,7 +102,7 @@ export interface LoopApiLike {
   readableProjects?(): ReturnType<LoopApiLike["listProjects"]>;
   getProject(slug: string): LoopProject;
   readableProject?(slug: string): LoopProject;
-  personas(): { id: PersonaId; name: string; role: string; stance: string }[];
+  personas(): { id: PersonaId; name: string; role: string; stance: string; defaultName?: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   observeRequestWaits?(): void;
@@ -483,7 +483,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     personas: () =>
       Promise.resolve(
         api.personas().map(
-          (p): Persona => ({ id: p.id, name: p.name, role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
+          (p): Persona => ({ id: p.id, name: p.name, ...(p.defaultName ? { defaultName: p.defaultName } : {}), role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
         )
       ),
 
@@ -1028,8 +1028,8 @@ const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia
 const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
 
 function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
-  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, agents } = settings;
-  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}) };
+  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
+  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {}) };
 }
 
 function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {

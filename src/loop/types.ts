@@ -471,6 +471,16 @@ export interface PortfolioSettings {
   keysProblem: string | null;
   /** Which coding agents workers run on, and how tasks are split between them. */
   agents: AgentSettingsView;
+  /** Each persona's shown name: the id stays fixed, only `name` is the operator's to change. */
+  personaNames: PersonaNameRow[];
+}
+
+/** One "Agent names" row: a fixed persona id, its job, its shipped name and the name shown now. */
+export interface PersonaNameRow {
+  id: PersonaId;
+  role: string;
+  defaultName: string;
+  name: string;
 }
 
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
@@ -481,6 +491,8 @@ export interface PortfolioSettingsPatch {
   pushover?: { enabled?: boolean };
   discord?: { enabled?: boolean; channel?: string | null };
   agents?: AgentSettings;
+  /** Display names by persona id; null or blank goes back to the shipped name. */
+  personaNames?: Partial<Record<PersonaId, string | null>>;
 }
 
 /** "in-order": the first agent that can run takes the task. "take-turns": the one after whoever went last. */

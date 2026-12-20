@@ -27,6 +27,7 @@ import { routedFold, routedSentence, wordsOf } from "../client/route.ts";
 import type { FullProject } from "./Project.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { usePromptFloor, useStayPut } from "../client/stayPut.ts";
+import { coordinatorName as shownCoordinator } from "../contract/personaNames.ts";
 
 /**
  * The room (room/design.md): the head, then a condensed list of threads that
@@ -223,7 +224,7 @@ export function RoomView({
   const calm = !rows.some((t) => t.needsYou);
   const working = [...new Set(project.tasks.filter((t) => t.status === "running").map((t) => t.persona))];
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
-  const coordinatorName = people.find((p) => p.id === coordinatorId)?.name ?? "Rowan";
+  const coordinatorName = people.find((p) => p.id === coordinatorId)?.name ?? shownCoordinator();
   // What has happened to each of the operator's messages, under its bubble and said once when voice is on.
   const receipts = said ? receiptsOf(said, project.tasks, pending, coordinator.known && !coordinator.live) : null;
   useReceiptVoice(slug, receipts, people, coordinatorId);

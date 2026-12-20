@@ -23,6 +23,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Failed, Reading } from "../components/Reading.tsx";
 import type { Status } from "../contract/operator.ts";
 import { useHoldReload } from "../client/reloadHolds.ts";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 const STEPS = ["Choose a folder on your Mac", "What's it called?", "How should it look?", "What's it for?", "Ready to make it"] as const;
 
@@ -125,7 +126,7 @@ export function plan(draft: Draft): string[] {
     `Register ${draft.title.trim()} with Arcadia.`,
     !draft.makeFolder && f.hasIndex ? "Keep its memory index, docs/INDEX.md." : "Start its memory index, docs/INDEX.md.",
     "Put it on the Focus Board.",
-    "Open its room, where you talk with Rowan."
+    `Open its room, where you talk with ${coordinatorName()}.`
   ];
 }
 
@@ -648,7 +649,7 @@ function GoalStep({ draft, setDraft, back, next }: { draft: Draft; setDraft: (fn
           <textarea className="field new-project-big" rows={3} maxLength={500} value={draft.goal} data-autofocus placeholder="A website that…" onChange={(e) => setDraft((d) => ({ ...d, goal: e.target.value }))} aria-describedby="goal-help" />
         </label>
         <p id="goal-help" className="t-small" style={{ margin: 0 }}>
-          Rowan reads this first, and the Focus Board shows it under the name.
+          {coordinatorName()} reads this first, and the Focus Board shows it under the name.
         </p>
       </div>
       <Nav back={back} nextLabel={draft.goal.trim() ? "Next" : "Skip"} />
@@ -745,7 +746,7 @@ function MakeStep({ draft, setDraft, jump, back, make, busy, error }: {
           ))}
         </ol>
         <p className="t-small will-do-note">
-          It starts no work. The two files it adds aren't committed; Rowan can do that with you.
+          It starts no work. The two files it adds aren't committed; {coordinatorName()} can do that with you.
         </p>
       </details>
 
@@ -797,7 +798,7 @@ function Made({ report }: { report: NewProjectReport }) {
         </a>
         <span className="grow" />
         <button type="button" className="btn btn-primary btn-large" onClick={() => go({ name: "project", slug: report.slug, tab: "map", sheet: null })} data-autofocus>
-          Talk with Rowan
+          Talk with {coordinatorName()}
         </button>
       </div>
     </section>
