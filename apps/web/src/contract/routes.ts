@@ -595,7 +595,10 @@ export const ROUTES = {
       return s.setLoop(on);
     }
   },
-  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr, _q, b) => s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) },
+  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr, _q, b) => {
+    const key = optStr(b, "requestKey", 64);
+    return key === undefined ? s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) : s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64), key);
+  } },
   setUpProject: {
     method: "POST",
     path: "/board/projects/:slug/set-up",

@@ -1,8 +1,9 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, OperatorSource, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
-import { useRead, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
+import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
@@ -1079,42 +1080,139 @@ export function launchable(step: BoardStep): boolean {
   return status === undefined || status === "ready" || status === "failed" || status === "skipped";
 }
 
+/** The operator's own step that this agent step prepares, when the board says so (BoardStep.prepares). */
+export function preparationFor(step: BoardStep, board: Board): BoardStep | null {
+  if (step.kind !== "you") return null;
+  return board.steps.find((other) => other.kind !== "you" && other.prepares === step.code && other.project === step.project && !other.doneAt && !other.parked) ?? null;
+}
+
+/** Why no launch is permitted here right now, from what the host said; null when one is. */
+export function launchBlocked(board: Board): { why: string; proposal: string } | null {
+  if (!board.launch.on) {
+    return { why: board.launch.reason ?? "Launching is off on this host.", proposal: `Proposal: start the app with launching on (${LAUNCH_COMMAND}), then launch it.` };
+  }
+  if (board.killed) return { why: "The OFF switch is set.", proposal: "Proposal: clear the OFF switch with `arcadia loop on`, then launch it." };
+  return null;
+}
+
+const STAGE_STATUS = { reached: "done", waiting: "waiting" } as const;
+
+/** Where a launch stands, each stage only on its evidence (client/launchProgress.ts). */
+export function LaunchProgressView({ progress, full }: { progress: LaunchProgress; full: boolean }) {
+  const status = progress.word === "Failed" ? "failed" : progress.word === "Finished" ? "done" : progress.word === "Running" ? "working" : "waiting";
+  return (
+    <div className="stack launch-progress" style={{ gap: "var(--space-gap-tight)" }}>
+      <p className="t-small" role="status" data-launch={progress.word} style={{ margin: 0 }}>
+        <StatusGlyph status={status} size="sm" label={progress.word} /> {progress.line}
+      </p>
+      {full && (
+        <ol className="row-tight t-small" aria-label="Launch progress" style={{ listStyle: "none", margin: 0, padding: 0, flexWrap: "wrap" }}>
+          {progress.stages.map(({ stage, reached, evidence }) => (
+            <li key={stage} data-stage={stage} data-reached={reached ? "" : undefined} title={evidence ?? undefined}>
+              <StatusGlyph status={STAGE_STATUS[reached ? "reached" : "waiting"]} size="sm" label={reached ? `${stage}: yes` : `${stage}: not yet`} /> {stage}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 export function StepAction({ step, board, large = false, onSaved }: { step: BoardStep; board: Board; large?: boolean; onSaved?: (step: BoardStep) => void }) {
-  const { run, busy, error } = useWrite();
+  const { source, refresh } = useSourceWithRefresh();
+  const pending = usePendingLaunch(step.code);
+  const refusal = useLaunchRefusal(step.code);
+  /** One deliberate press, new or asked again with its own key and reviewed revision. */
+  const dispatch = async (entry: PendingLaunch) => {
+    const current = pendingLaunch(step.code);
+    if (current?.phase === "requested" && sameStep(step, current)) return;
+    // Every later write is for this press only, compared by its key.
+    const keep = (value: PendingLaunch | null) => settlePendingLaunch(step.code, entry.requestKey, value);
+    setLaunchRefusal(step.code, null);
+    setPendingLaunch(step.code, { ...entry, phase: "requested" });
+    let saved: BoardStep;
+    try {
+      saved = await source.launchStep(step.code, entry.revision, entry.requestKey);
+    } catch (error) {
+      const launch = error instanceof OperatorError ? error.launch : undefined;
+      if (hostRefused(error)) {
+        // The host refused it with its reason, under its lock: nothing started for this key.
+        if (keep(null)) setLaunchRefusal(step.code, (error as Error).message);
+      } else if (launch?.outcome === "claimed" && launch.receipt) {
+        // The host claimed this press's attempt, then its worker didn't start: that attempt is the receipt, shown from its record.
+        keep({ ...entry, phase: "answered", receipt: { taskId: launch.receipt.taskId, attemptId: launch.receipt.attemptId } });
+      } else {
+        // Lost, or the launch lock was held (an earlier copy of this press may still be running): unknown, keeping its key.
+        if (keep({ ...entry, phase: "unknown" }) && launch?.outcome === "busy") setLaunchRefusal(step.code, (error as Error).message);
+      }
+      refresh();
+      return;
+    }
+    // The host answered: what this page does with the answer afterwards can't make it unknown again.
+    // A late answer to a press since replaced adopts nothing: the newer press keeps the view.
+    const receipt = saved.launchReceipt ? { taskId: saved.launchReceipt.taskId, attemptId: saved.launchReceipt.attemptId } : undefined;
+    if (!keep({ ...entry, phase: "answered", ...(receipt ? { receipt } : {}) })) return refresh();
+    try {
+      onSaved?.(saved);
+      notifyWrote();
+    } catch {
+      // A view or the shared session failing to take the answer leaves the receipt as it is; the next read shows it.
+    } finally {
+      refresh();
+    }
+  };
+  const progress = launchProgress(step, pending);
+  // A lost answer is checked by reading the board again, never by a second launch.
+  const checking = progress?.word === "Checking start";
+  useRefreshEvery(2_000, checking);
   const open = href({ name: "board", step: step.code });
   // One accent button on screen at a time: the hero's. Row actions stay neutral.
   const size = large ? " btn-primary btn-large" : "";
+  const blocked = launchBlocked(board);
   let action: ReactNode = null;
+  let proposal: string | null = null;
   if (step.kind === "you") {
     if (!step.doneAt) {
       action = (
         <a className={`btn${size}`} href={open}>
-          {(step.checked?.length ?? 0) > 0 ? "Continue" : large ? "Show me the steps" : "Steps"}
+          {(step.checked?.length ?? 0) > 0 ? "Continue" : "Do it myself"}
         </a>
       );
     }
+  } else if (!mayRequestLaunch(step) && step.task?.status !== "needs-you" && !(step.task?.status === "done" && step.task.pendingMerges[0])) {
+    // (An Answer or a merge the step needs from the operator stays available below, whatever an unknown launch is doing.)
+    // Requested, or its answer is unknown: no new press until the host shows what happened.
+    if (checking) {
+      const again = mayAskAgain(step, pending) ? pending : null;
+      action = (
+        <span className="row-tight">
+          <button type="button" className="btn" onClick={refresh}>
+            Check again
+          </button>
+          {again && (
+            <button type="button" className="btn" onClick={() => void dispatch(again)} title="Sends this same request once more. If the host already has it, nothing new starts.">
+              Ask the host again
+            </button>
+          )}
+        </span>
+      );
+    }
   } else if (launchable(step)) {
-    const why = !board.launch.on ? (board.launch.reason ?? "Launching is off.") : board.killed ? "The OFF switch is set." : null;
-    action = (
-      <button
-        type="button"
-        className={`btn${size}`}
-        disabled={busy || why !== null}
-        title={why ?? undefined}
-        aria-describedby={why ? `why-${step.code}` : undefined}
-        onClick={() => void run(async (s) => {
-          const saved = await s.launchStep(step.code, step.selectionRevision);
-          onSaved?.(saved);
-        })}
-      >
-        {busy ? "Launching…" : step.task && step.task.attempts > 0 ? "Launch again" : "Launch"}
-        {why && (
-          <span id={`why-${step.code}`} className="sr-only">
-            {why}
-          </span>
-        )}
-      </button>
-    );
+    if (blocked) {
+      // No permitted path: a proposal only, never a button that can't work.
+      proposal = `${blocked.why} ${blocked.proposal}`;
+    } else {
+      const launch = () => {
+        // The click boundary: another view of this step may have sent one already.
+        if (!mayRequestLaunch(step)) return;
+        void dispatch({ baseline: launchBaseline(step), phase: "requested", requestKey: newRequestKey(), project: step.project, ...(step.selectionRevision ? { revision: step.selectionRevision } : {}) });
+      };
+      action = (
+        <button type="button" className={`btn${size}`} onClick={launch}>
+          {step.task && step.task.attempts > 0 ? "Launch again" : "Launch agent"}
+        </button>
+      );
+    }
   } else if (step.task?.status === "needs-you") {
     action = (
       <a className={`btn btn-answer${large ? " btn-large" : ""}`} href={open}>
@@ -1124,12 +1222,20 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
   } else if (step.task?.status === "done" && step.task.pendingMerges[0]) {
     action = <ExtLink url={step.task.pendingMerges[0]} className={`btn${large ? " btn-large" : ""}`} />;
   }
+  // A row tells this device's own launch; the step's sheet (and the hero) tells any.
+  const shown = progress && (pending || large) ? progress : null;
   return (
     <div className="step-action stack" style={{ gap: "var(--space-gap-tight)", alignItems: "flex-end" }}>
       {action}
-      {error && (
+      {shown && <LaunchProgressView progress={shown} full={large} />}
+      {proposal && (
+        <p className="t-small step-proposal" style={{ margin: 0 }}>
+          {proposal}
+        </p>
+      )}
+      {refusal && (
         <p className="t-small step-error" role="alert">
-          <StatusGlyph status="failed" size="sm" /> {error.message} <SettingsFix slug={step.project} message={error.message} />
+          <StatusGlyph status="failed" size="sm" /> {refusal} <SettingsFix slug={step.project} message={refusal} />
         </p>
       )}
     </div>

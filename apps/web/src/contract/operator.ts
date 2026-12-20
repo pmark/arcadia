@@ -371,6 +371,10 @@ export interface TaskAttempt {
   /** URLs the worker produced: PRs, artifacts, logs. */
   links: string[];
   launchedBy?: "loop" | "operator";
+  /** The operator app's key for the press that claimed this attempt (src/loop/types.ts). */
+  requestKey?: string;
+  /** A shared-host release the loop drives without a worker session (src/loop/types.ts). */
+  hostDeploy?: { phase: "waiting" | "executing" | "checking-app" };
   /** The worker's own session id, when the launcher kept one (src/loop/types.ts). */
   sessionId?: string | null;
   /** The attempt whose session this one continued (the operator's Resume). */
@@ -681,6 +685,8 @@ export interface BoardStep {
   acceptance?: string[];
   persona?: PersonaId;
   allowTools?: string[];
+  /** Agent steps: the operator step in the same project this one prepares, as its own separately launched step. */
+  prepares?: string;
   instructions?: BoardInstruction[];
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
@@ -710,6 +716,15 @@ export interface BoardStep {
   revisions?: { at: string; by: string; why: string; title: string; detail: string; instructions?: BoardInstruction[] }[];
   /** The launched task, read live from the loop; null until launched. */
   task: BoardTaskState | null;
+  /** On a launch's answer only: the attempt this very press claimed, or recovered by its key. Never the newest attempt by inference. */
+  launchReceipt?: LaunchReceipt;
+}
+
+/** The host's receipt for one press: the task and attempt it claimed, and whether a repeat recovered it. */
+export interface LaunchReceipt {
+  taskId: string;
+  attemptId: string;
+  recovered: boolean;
 }
 
 /** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
@@ -1398,8 +1413,11 @@ export interface OperatorSource {
 
   /** The Focus Board, joined with the live tasks. */
   board(): Promise<Board>;
-  /** Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason. */
-  launchStep(code: string, expectedRevision?: string): Promise<BoardStep>;
+  /**
+   * Starts one agent step's worker now. The loop's rails still decide; a refusal comes back as an error with its reason.
+   * `requestKey` names one deliberate press: a repeat of it gets back the attempt the host already has, never a second start.
+   */
+  launchStep(code: string, expectedRevision?: string, requestKey?: string): Promise<BoardStep>;
   /** Reads every step's pull requests from GitHub now. Refused as unavailable when the host has refreshing off. */
   refreshBoard(): Promise<Board>;
   /**
@@ -1526,7 +1544,14 @@ export interface StandingAllow {
 export class OperatorError extends Error {
   constructor(
     readonly code: "not_found" | "invalid" | "conflict" | "unavailable",
-    message: string
+    message: string,
+    /** False when no host answer was read (an unreadable or proxy reply): what happened is unknown. */
+    readonly hostAnswered: boolean = true,
+    /**
+     * A launch that is no plain refusal: "claimed" (its attempt is on record, then its worker failed or its
+     * start is unknown; `receipt` names it) or "busy" (the launch lock was held, perhaps by this same press).
+     */
+    readonly launch?: { outcome: "claimed" | "busy"; receipt?: LaunchReceipt }
   ) {
     super(message);
     this.name = "OperatorError";

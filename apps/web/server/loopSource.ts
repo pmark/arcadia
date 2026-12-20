@@ -194,7 +194,7 @@ export interface SessionNotes {
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
  * launcher). Present only when the host turned launching on.
  */
-export type BoardLauncher = (code: string, expectedRevision?: string) => Promise<unknown>;
+export type BoardLauncher = (code: string, expectedRevision?: string, requestKey?: string) => Promise<unknown>;
 
 /** Starts work asked for in the conversation (LoopApi.startConversationTask with the host's launcher). Present only when launching is on. */
 export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
@@ -744,17 +744,27 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     board: () => Promise.resolve().then(readBoard),
 
-    launchStep: async (code, expectedRevision) => {
+    launchStep: async (code, expectedRevision, requestKey) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
       stepOf(code);
-      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
+      let launched: { step?: Omit<BoardStep, "task">; launch?: { taskId: string; attemptId: string }; recovered?: true } | undefined;
       try {
-        launched = (await (expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
+        launched = (await (requestKey !== undefined ? opts.launch(code, expectedRevision, requestKey) : expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
       } catch (error) {
         if (error instanceof OperatorError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        const named = error as { name?: string; claimed?: { taskId: string; attemptId: string } };
+        // Claimed, then the worker didn't start: the attempt is on record, so it is no plain refusal.
+        if (named.name === "LaunchClaimedError" && named.claimed) {
+          throw new OperatorError("conflict", message, true, { outcome: "claimed", receipt: { taskId: named.claimed.taskId, attemptId: named.claimed.attemptId, recovered: false } });
+        }
+        // The launch lock was held: nothing was read for this request, and an earlier copy of it may still be running.
+        if (named.name === "LaunchBusyError") throw new OperatorError("conflict", message, true, { outcome: "busy" });
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
-        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+        throw new OperatorError("conflict", message);
       }
+      const launchReceipt = launched?.launch ? { taskId: launched.launch.taskId, attemptId: launched.launch.attemptId, recovered: launched.recovered === true } : undefined;
+      const withReceipt = (step: BoardStep): BoardStep => (launchReceipt ? { ...step, launchReceipt } : step);
       // The launch joins its Project's conversation, so each Project's story lives in one place.
       const view = (() => {
         try {
@@ -765,7 +775,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       })();
       const step = view ?? launched?.step;
       const taskId = view?.task?.id ?? launched?.step?.taskId ?? null;
-      if (step) {
+      // A recovered press (the host already had it) was noted when it first started.
+      if (step && !launched?.recovered) {
         try {
           conversations.append({
             id: `board-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -779,10 +790,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }
       }
       try {
-        return stepOf(code);
+        return withReceipt(stepOf(code));
       } catch {
         // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
-        if (launched?.step) return { ...launched.step, task: null };
+        if (launched?.step) return withReceipt({ ...launched.step, task: null });
         throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
       }
     },

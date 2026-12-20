@@ -14,8 +14,9 @@ import { SheetBack } from "../components/BackButton.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Failed } from "../components/Reading.tsx";
-import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered, shownCode } from "./Focus.tsx";
+import { KindTag, LAUNCH_COMMAND, LaunchProgressView, StepAction, StepGlyph, StepStatus, ago, latestLine, preparationFor, remembered, shownCode } from "./Focus.tsx";
 import { ticksAfterSave, ticksFromBoard, type Ticks } from "./ticks.ts";
+import { launchProgress, useLaunchRefusal, usePendingLaunch } from "../client/launchProgress.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
@@ -74,6 +75,11 @@ function SelectedStepSheet({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const project = step ? board.projects.find((p) => p.slug === step.project) : undefined;
+  const pending = usePendingLaunch(code);
+  const launchedNow = step && pending ? launchProgress(step, pending) : null;
+  const launched = launchedNow?.attempt ? launchedNow : null;
+  // The host's refusal of this page's last press, kept when the refusal itself changed the step (an OFF switch, say).
+  const refused = useLaunchRefusal(code);
   return (
     <>
       <div className="scrim" onClick={close} aria-hidden="true" />
@@ -99,8 +105,22 @@ function SelectedStepSheet({
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
           ) : stale ? (
-            <div className="stack" role="status">
-              <h2 id="step-title">This step changed.</h2>
+            <div className="stack" role={launched ? undefined : "status"}>
+              {launched ? (
+                <>
+                  {/* This device's own launch, matched to its attempt: shown read-only, while any new press still waits for review. */}
+                  <h2 id="step-title">{step.title}</h2>
+                  <LaunchProgressView progress={launched} full />
+                  <p className="t-small" style={{ margin: 0 }}>The step moved on since you pressed. Review it again before doing anything more.</p>
+                </>
+              ) : (
+                <h2 id="step-title">This step changed.</h2>
+              )}
+              {refused && (
+                <p className="t-small" role="alert">
+                  <StatusGlyph status="failed" size="sm" /> {refused}
+                </p>
+              )}
               <button type="button" className="btn" onClick={review}>Review this step again</button>
             </div>
           ) : step.kind === "you" ? (
@@ -216,6 +236,8 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
         </p>
       )}
 
+      {!step.doneAt && board && <Preparation step={step} board={board} />}
+
       {!step.doneAt && board && <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} />}
 
       {ask}
@@ -251,6 +273,26 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
         )}
       </footer>
     </>
+  );
+}
+
+/**
+ * The operator does this step on their own device. An agent may prepare for it
+ * only where the board lists a separate agent step that prepares it: that step
+ * opens on its own sheet and launches under its own rails. Otherwise nothing is offered.
+ */
+function Preparation({ step, board }: { step: BoardStep; board: Board }) {
+  const prep = preparationFor(step, board);
+  if (!prep) return null;
+  return (
+    <section className="panel-sunken stack" aria-label="Independent preparation">
+      <p className="t-small" style={{ margin: 0 }}>
+        You do this one yourself. An agent can get it ready first, as its own step: {prep.title}.
+      </p>
+      <a className="btn" href={href({ name: "board", step: prep.code })}>
+        Open the preparation
+      </a>
+    </section>
   );
 }
 
