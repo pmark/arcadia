@@ -127,6 +127,8 @@ ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
 
 Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHub (every 15 minutes and on Refresh), marking a step done when its pull request merges. Open http://127.0.0.1:3031/. A press keeps every rail: the OFF switch, project pause, one worker per project, the daily cap and the spend guard. Setup and details: [apps/web/README.md](apps/web/README.md) ("Launch workers from the Focus Board") and [docs/loop.md](docs/loop.md) ("Focus Board").
 
+**Finding the next step.** Zen and Focus show the same suggestion from the host. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
+
 **Keeping projects on the latest Arcadia Way.** With the PR flow on, the app does this by itself: one pull request per project that has fallen behind, which you merge. Settings › Arcadia Way lists every project and any that isn't getting updates.
 
 **Updating the app.** Run `loop serve` with `ARCADIA_APP_SELF_RESTART=1` and the header shows **Update: 3 changes** (an arrow and how many merged changes it would bring) whenever newer merged code changes the app (on a phone: the More menu, marked by a dot). One press pulls, builds and restarts once no review, sweep or coordinator reply is running; open pages then reload onto the new version. Running workers carry on. Details: [apps/web/README.md](apps/web/README.md).

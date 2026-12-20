@@ -95,6 +95,8 @@ export interface LoopPlan {
 }
 
 export interface TaskAttempt {
+  /** This completed attempt verified every check on explicitly requested work. */
+  verifiedPreparationAt?: string;
   /** A hand-launched shared-host release is driven by the loop, without a worker session. */
   hostDeploy?: {
     cardId: string;
@@ -312,6 +314,8 @@ export interface LoopTask {
    * finished done without one. Absent on older tasks and unfinished ones.
    */
   mergedAt?: string | null;
+  /** Confirmed manual completion, written only when this operator task becomes done. */
+  operatorCompletedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -664,6 +668,8 @@ export interface CardAnswer {
    * couldn't be approved (src/loop/momentum.ts). The plans stay drafts.
    */
   refused?: string[];
+  /** The host confirmed that this Start answer approved at least one plan. */
+  startApplied?: true;
 }
 
 export interface CardBatch {

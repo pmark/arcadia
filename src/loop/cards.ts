@@ -4,6 +4,7 @@
  * Answers persist by questionKey: a question answered once is never asked
  * again; the stored answer is fed to the next worker instead.
  */
+import { createHash } from "node:crypto";
 import { newId } from "./model.js";
 import type { CardsFile } from "./store.js";
 import type { PlainAsk } from "./plain.js";
@@ -87,9 +88,22 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
 export const FIX_IT_FIXED = "fixed";
 export const FIX_IT_CHECK_WRONG = "check-wrong";
 
-export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null }, now: Date = new Date()): DecisionCard {
+export function cardSelectionRevision(card: DecisionCard): string {
+  const fix = card.fixIt;
+  // Rechecks update diagnostics and timestamps while the request itself stays the same.
+  const fixScope = fix && [fix.check, fix.cause, fix.blocks, fix.action, fix.closesWhen, fix.command];
+  return createHash("sha256").update(JSON.stringify([
+    card.id, card.project, card.taskId, card.questionKey, card.kind, card.title, card.body,
+    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision
+  ])).digest("hex");
+}
+
+export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }, now: Date = new Date()): DecisionCard {
   const card = file.cards.find((item) => item.id === cardId);
   if (!card) throw new Error(`No card ${cardId}.`);
+  if (input.expectedRevision !== undefined && input.expectedRevision !== cardSelectionRevision(card)) {
+    throw new Error("This request changed. You can't submit until you review it again.");
+  }
   if (card.answer) throw new Error(`Card ${cardId} was already answered at ${card.answer.answeredAt}.`);
   const optionId = input.optionId ?? null;
   if (card.kind === "fix-it") {

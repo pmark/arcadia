@@ -2,12 +2,17 @@ import { createHash } from "node:crypto";
 import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
+import { isMomentumCard } from "./momentum.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
 import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
 import { cardTaskReady, cardWaitScope, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
 import { readWorkBoard, readWorkProject } from "./workInputs.js";
+import type { ServedOutcome } from "./workPriority.js";
+
+/** Plan sources whose work the operator launches by hand from a deliberately paused plan (api.ts HAND_LAUNCHED_SOURCES). */
+const HAND_LAUNCHED: ReadonlySet<string> = new Set(["board", "pr-flow", "conversation"]);
 
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
@@ -33,6 +38,9 @@ export interface WorkItem {
   consequences: { optionId: string; label: string; effect: string }[];
   /** Null means that the impact was not established. Count distinct ids across items. */
   heldTaskIds: string[] | null;
+  recommendable: boolean;
+  consequenceAt: string | null;
+  effortMinutes: number | null;
 }
 
 interface ProjectReads {
@@ -134,6 +142,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   ).map((task) => task.id));
 
   function item(id: string, title: string, owner: WorkItem["owner"], move: Move, linked: LoopTask[], board: BoardStep[], card?: DecisionCard): WorkItem {
+    const orderedSteps = [...board].sort((a, b) => a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
     const sources = [p, c, b, ...((move === "check-launch" || linked.some((t) => t.id === eligible)) ? [gate, killed] : [])].map(evidence);
     const mismatch = linked.some((t) => unresolved.has(t.id)) || (card?.taskId != null && actionable(card) && !linked.some((t) => t.id === card.taskId)) || board.some((step) => {
       const ref = step.planTask ?? step.taskId;
@@ -145,11 +154,25 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       !board.some((step) => step.parked);
     const roots = linked.filter((t) => card ? t.openCardId === card.id : holds.has(t.id) || due.has(t.id));
     const effects = [...new Set(roots.flatMap((t) => [...(holds.get(t.id)?.taskIds ?? [])].filter((id) => id !== t.id)))];
+    const primary = orderedSteps[0];
+    const instructions = primary?.instructions ?? linked[0]?.instructions ?? [];
+    const minutes = primary?.minutes ?? (instructions.length && instructions.every((line) => line.minutes && line.minutes > 0)
+      ? instructions.reduce((sum, line) => sum + line.minutes!, 0) : null);
+    const consequence = primary?.consequenceAt;
+    const readyForReview = linked.every((task) => {
+      const plan = plansById.get(task.planId);
+      // Hand-launched work (board, PR flow's fix tasks, conversation) lives in deliberately paused plans.
+      // Its open request can still be answered; dependencies, withdrawal and parking still hold it.
+      const manual = plan?.status === "paused" && !!plan.source && HAND_LAUNCHED.has(plan.source.kind);
+      return cardTaskReady(task, manual ? { ...plan, status: "approved" } : plan, tasksById);
+    }) && !orderedSteps.some((step) => step.parked);
+    const actionableMove = move === "answer" || move === "check-setup" || move === "do-step" || move === "review-task" ||
+      (move === "check-launch" && !launchRefusal && !project?.settings.paused);
     return {
       id, title, cardId: card?.id ?? null, project: slug, owner, evidence: sources, freshness,
       move: freshness === "fresh" ? move : "refresh",
       tasks: linked.map((task) => ({ id: task.id, status: task.status, dependsOn: task.dependsOn, complete: p.state === "fresh" ? isSettled(task) : null })),
-      steps: board.map((step) => ({ code: step.code, checked: step.kind === "you" && b.state === "fresh" ? step.checked ?? [] : null })),
+      steps: orderedSteps.map((step) => ({ code: step.code, checked: step.kind === "you" && b.state === "fresh" ? step.checked ?? [] : null })),
       answer: c.state === "fresh" ? card?.answer ?? null : null,
       firstActionableAt: null,
       wait: null,
@@ -160,7 +183,10 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
         answeredAt: c.state === "fresh" ? card.answer?.answeredAt ?? null : null
       } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
-      heldTaskIds: freshness === "fresh" && roots.length > 0 && unresolved.size === 0 ? effects : null
+      heldTaskIds: freshness === "fresh" && roots.length > 0 && unresolved.size === 0 ? effects : null,
+      recommendable: freshness === "fresh" && readyForReview && actionableMove,
+      consequenceAt: consequence && Number.isFinite(Date.parse(consequence)) ? new Date(consequence).toISOString() : null,
+      effortMinutes: minutes && Number.isFinite(minutes) && minutes > 0 ? minutes : null
     };
   }
 
@@ -176,7 +202,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
-      request: null, consequences: [], heldTaskIds: null
+      request: null, consequences: [], heldTaskIds: null, recommendable: false
     });
   }
   for (const task of tasks) {
@@ -224,8 +250,43 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   const startsPaused = Boolean(startRefusal || project?.settings.paused);
   const state: ProjectState = uncertain ? "uncertain" : needsOperator ? "operator-due" : startsPaused && unfinished ? "starts-paused" :
     activity.length ? "running" : eligible && !launchRefusal ? "eligible-idle" : waits.length ? "external-wait" : unfinished ? "waiting" : "complete";
+  const served: ServedOutcome[] = [];
+  const historyReadable = p.state === "fresh" && c.state === "fresh" && b.state === "fresh";
+  const confirm = (id: string, confirmedAt: string | null | undefined) => {
+    if (confirmedAt && Number.isFinite(Date.parse(confirmedAt))) served.push({ id: JSON.stringify([slug, id]), project: slug, confirmedAt });
+  };
+  for (const card of cards) {
+    const start = isMomentumCard(card) && (card.answer?.optionId === "start-all" || card.answer?.optionId === "start-first");
+    if (card.kind !== "done" && card.answer?.by === "operator" && card.answer.optionId &&
+        (start ? card.answer.startApplied : !card.answer.refused?.length)) {
+      confirm(`answer:${card.id}`, card.answer.answeredAt);
+    }
+  }
+  for (const task of tasks) {
+    if (task.withdrawn) continue;
+    if (task.owner === "operator" && isSettled(task)) confirm(`task:${task.id}`, task.operatorCompletedAt);
+    const successful = task.attempts.filter((attempt) => attempt.outcome === "done" && attempt.endedAt);
+    for (const attempt of successful) {
+      confirm(`attempt:${task.id}:${attempt.id}`, attempt.verifiedPreparationAt);
+    }
+    const latest = successful.at(-1);
+    if (latest && isSettled(task) && !latest.verifiedPreparationAt) {
+      confirm(`attempt:${task.id}:${latest.id}`, task.mergedAt);
+    }
+  }
+  for (const step of steps) {
+    // Linked Board mirrors can change on a retry. The linked task owns the turn.
+    if (step.planTask || step.taskId || tasks.some((task) => stepLinks(task, step))) continue;
+    // A done step an import moved here was completed elsewhere: it supplies no turn while it is here.
+    if (step.completedProject !== undefined && step.completedProject !== slug) continue;
+    if (step.doneBy === "operator" && step.doneAt) confirm(`step:${step.code}`, step.operatorCompletedAt);
+    if (step.doneBy === "merged" && step.doneAt && step.live?.prs.some((pr) => pr.mergedAt === step.doneAt)) {
+      confirm(`step:${step.code}`, step.doneAt);
+    }
+  }
   return {
     slug, evidence: [p, c, b, gate, killed].map(evidence), items, activity, needsOperator, uncertain, state,
+    served, historyReadable,
     eligibleTaskId: uncertain || startsPaused || launchRefusal ? null : eligible,
     startRefusal: startRefusal ?? launchRefusal,
     launchPermission: { state: launchRefusal ? "refused" as const : "unverified" as const, reason: launchRefusal },
@@ -262,6 +323,7 @@ export function projectWorkSnapshot(reads: WorkSnapshotReads, env: NodeJS.Proces
   const uncertain = !complete || gate.state !== "fresh" || killed.state !== "fresh" || projects.some((p) => p.uncertain);
   return {
     observedAt: reads.observedAt, evidence: [portfolio, gate, killed].map(evidence), projects, unsupported, uncertain,
+    historyReadable: complete && projects.every((project) => project.historyReadable),
     nothingNeedsYou: !uncertain && projects.every((p) => !p.needsOperator),
     activity: projects.flatMap((p) => p.activity.map((entry) => ({ ...entry, project: p.slug })))
   };

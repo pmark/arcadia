@@ -6,12 +6,17 @@ import { useTalk } from "../client/talk.tsx";
 import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
 const ASKED_WORDS = {
   sending: "Asking Rowan…",
   sent: "Asked. Rowan's answer arrives below in the conversation.",
   failed: "Couldn't reach Rowan. Tap to ask again.",
 } as const;
+
+/** The host's refusal when a request changed after the operator reviewed it (src/loop/cards.ts answerCard). */
+const STALE = /review it again/;
+const STALE_WORDS = "This request changed. You can't submit until you review it again.";
 
 /**
  * The Project page's compass (design/compass.ts): where the project is
@@ -21,6 +26,10 @@ const ASKED_WORDS = {
  */
 export function Compass({ project, cards, people }: { project: LoopProject; cards: readonly DecisionCard[]; people: readonly Persona[] }) {
   const compass = projectCompass({ project, cards, people });
+  const priority = useWorkPriority();
+  const currentPriority = priority.state === "ready" ? priority.data : null;
+  const ranked = currentPriority ? projectPriority(currentPriority, project.slug) : null;
+  const heldLine = heldRequestsLine(priorityRequests(cards, currentPriority).held.length);
   const { run, busy, error } = useWrite();
   const talk = useTalk();
   const source = useSource();
@@ -30,7 +39,14 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   const askedHere = asked?.slug === project.slug ? asked : null;
   // An answer waits a few seconds with Undo, as on the card itself (client/answerSoon.ts).
   const answerCard = compass.moves.find((m) => m.action.kind === "answer")?.action;
-  const pending = usePendingAnswer(answerCard?.kind === "answer" ? answerCard.cardId : "");
+  // The revision the operator reviewed rides with the answer, so a host change during Undo refuses it (#3724).
+  // The pending status stays on the card they chose, even if an update moves another card into the first slot.
+  const [reviewed, setReviewed] = useState<{ cardId: string; revision: string | undefined } | null>(null);
+  const pending = usePendingAnswer(reviewed?.cardId ?? (answerCard?.kind === "answer" ? answerCard.cardId : ""));
+  if (reviewed && !pending) setReviewed(null); // sent, undone or reviewed again: the action is over
+  const pendingCard = pending ? cards.find((card) => card.id === pending.pending.cardId) : undefined;
+  const stale = !!pending && ((pending.kind === "failed" && STALE.test(pending.error.message)) ||
+    (pending.kind !== "sending" && reviewed?.cardId === pending.pending.cardId && !!pendingCard && !pendingCard.answer && pendingCard.selectionRevision !== reviewed.revision));
   const slug = project.slug;
   const { heading } = compass;
   const pct = heading && heading.total > 0 ? Math.round((heading.done / heading.total) * 100) : 0;
@@ -38,12 +54,15 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   const act = (move: CompassMove) => {
     const a: CompassAction = move.action;
     switch (a.kind) {
-      case "answer":
-        return answerSoon({ cardId: a.cardId, optionId: a.optionId, label: move.label, consequence: move.consequence }, async () => {
-          await source.answerCard(a.cardId, { optionId: a.optionId, note: "Answered from the Project compass" });
+      case "answer": {
+        const revision = cards.find((card) => card.id === a.cardId)?.selectionRevision;
+        answerSoon({ cardId: a.cardId, optionId: a.optionId, label: move.label, consequence: move.consequence }, async () => {
+          await source.answerCard(a.cardId, { optionId: a.optionId, note: "Answered from the Project compass", ...(revision ? { expectedRevision: revision } : {}) });
           bump();
           notifyWrote();
         });
+        return setReviewed({ cardId: a.cardId, revision });
+      }
       case "open-card":
         return go({ name: "project", slug, tab: "map", sheet: { kind: "card", id: a.cardId } });
       case "open-task":
@@ -111,7 +130,21 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           </ul>
         )}
       </div>
-      {pending && (
+      {pending && stale && (
+        <div className="row compass-pending" role="status">
+          <span className="grow">{STALE_WORDS}</span>
+          <button type="button" className="btn" onClick={() => {
+            // Drops the stale answer without sending it; the current choices then show for a fresh tap.
+            if (undoAnswer(pending.pending.cardId)) {
+              setReviewed(null);
+              bump();
+            }
+          }}>
+            Review current choices
+          </button>
+        </div>
+      )}
+      {pending && !stale && (
         <div className="row compass-pending" role="status">
           <span className="grow">
             {pending.kind === "failed" ? `Couldn't send “${pending.pending.label}”.` : pending.kind === "sending" ? `Sending “${pending.pending.label}”…` : `Answering “${pending.pending.label}” in a few seconds.`}
@@ -129,9 +162,20 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           )}
         </div>
       )}
+      {ranked && priority.data && (
+        <div className="stack" data-work-revision={priority.data.revision}>
+          {heldLine && <p className="t-small">{heldLine}</p>}
+          {ranked.here && <>
+            <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
+            <p className="t-small">{ranked.here.explanation}</p>
+          </>}
+          {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{ranked.elsewhere.title}</a></p>}
+          {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+        </div>
+      )}
       {compass.moves.length > 0 && (
         <div className="options compass-moves" role="group" aria-label="Next moves">
-          {compass.moves.map((m) =>
+          {compass.moves.filter((move) => !ranked || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
             m.action.kind === "open-link" ? (
               <a key={m.id} className="option option-tap" href={m.action.url} target="_blank" rel="noreferrer" data-quiet="">
                 <span className="option-label">{m.label}</span>
@@ -142,13 +186,13 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                 key={m.id}
                 type="button"
                 className="option option-tap"
-                data-recommended={m.recommended ? "" : undefined}
+                data-recommended={m.recommended && !ranked ? "" : undefined}
                 disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
                 onClick={() => act(m)}
               >
                 <span className="row">
                   <span className="option-label grow">{m.label}</span>
-                  {m.recommended && (
+                  {m.recommended && !ranked && (
                     <span className="t-label recommend">
                       <span aria-hidden="true">★ </span>Best next move
                     </span>

@@ -33,3 +33,21 @@ Automatic checkout registration still verifies folder ownership when a project's
 Legacy fixtures verify that a project without `startsByDay`, a board project without `stand`, and tasks and board steps without wait metadata still appear on their normal surfaces. Missing counters and standing notes use empty read defaults. Missing wait provenance remains Unknown. Reading these fixtures leaves their saved files unchanged.
 
 Task and card writers persist a scope revision with material edits, and Focus board writes do the same for rewritten linked Operator instructions. Returning to earlier wording gets a new wait even when no sample saw the intervening wording. Unchanged pre-existing requests retain their keys. Replies, reminders, setup rechecks with the same cause, and eligibility or parking changes keep the same scope. Earlier changes that occurred before scope revisions were recorded cannot be reconstructed from the ledger.
+
+## Shared work priority
+
+`GET /work-priority` builds one order from the fresh host snapshot. Zen and Focus use its first item, and the Project compass takes the first item for its Project. It also links to a higher-impact item elsewhere. Ineligible moves are excluded before sorting. Verified blocked work comes first, followed by recorded consequence time, verified actionable age, effort, readiness, and the least recently served Project. Stable item IDs break remaining ties. Unknown estimates stay empty in the data and effort is labelled unknown. A Focus import can supply a `consequenceAt` timestamp and `minutes`, or supply minutes for every instruction. Ranking is advisory and uses the existing read model. Its order is independent of worker scheduling, dependencies and launch authorization.
+
+Rotation uses confirmed host times, ordered by time and receipt ID. An accepted option comes from its card answer. A Start answer earns a turn when the host records that it applied. An explicitly requested task earns a preparation turn when its successful attempt records passing evidence for all its checks. Its eventual merge and done notice share that outcome. A successful worker completion uses the task's recorded landing time. Linked Operator step completion uses `operatorCompletedAt` from the task transition, even when a repeated Focus mark changes `board.doneAt` or a later edit changes `task.updatedAt`. A standalone manual step keeps its own completion stamp. Passive activity and unsuccessful launches supply no turns.
+
+Legacy rows with only editable timestamps or missing landing evidence are omitted from rotation. Verified turns from mixed legacy and current records still participate. A portfolio with zero verified turns, or with a source that could not be read reliably, shows rotation unavailable and breaks ties by stable ID. No backfill is needed.
+
+Selected Zen requests retain their identity and material revision in the current tab. Focus retains the selected card or step in its route. Changes to the selected request or step require review before writing. Submissions carry the reviewed revision so a change between the last poll and the write is refused. The revision for a Focus step covers instructions, ownership, and availability, and excludes checklist progress and changes elsewhere on the board.
+
+An open request held by prerequisites or missing verification appears as waiting in Zen and Focus. Its choices become available when the host includes it in the ready order.
+
+If the priority read fails or an older host cannot provide it, Zen and Focus say so and keep the open-request workflow available. The host still checks the reviewed answer revision. A setup recheck can update timestamps and diagnostics during review. A change to the cause, action, or meaning of the request requires another review.
+
+When the selected Focus step is marked, reopened, or launched, the initiating client adopts the host's confirmed revision for that step. A change observed from another client still requires review before a write.
+
+Zero-option completion and failure notices stay in the Cards journal. They do not require operator action and stay out of the ready order. Fix-it requests remain eligible for their setup workflow and open in Focus from Zen.

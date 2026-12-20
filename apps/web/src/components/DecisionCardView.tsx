@@ -31,19 +31,34 @@ const SHORT_BODY = 160;
 /** True when a card keeps pick-then-Answer instead of one tap (design/deliberate.ts, shared with the Project compass). */
 export { isDeliberate };
 
-export function DecisionCardView({
-  card,
-  project,
-  compact = false,
-  ask = true
-}: {
+type DecisionCardProps = {
   card: DecisionCard;
   project?: Pick<ProjectSummary, "title" | "brand"> | null;
   people?: Persona[];
   compact?: boolean;
   /** Show "Ask about this" (the card goes on its room composer's chip). Off inside a sheet, which has its own. */
   ask?: boolean;
-}) {
+};
+
+export function DecisionCardView(props: DecisionCardProps) {
+  return <ReviewedCard key={props.card.id} {...props} />;
+}
+
+function ReviewedCard(props: DecisionCardProps) {
+  const { card } = props;
+  const [revision, setRevision] = useState(card.selectionRevision);
+  if (!card.answer && card.selectionRevision !== revision) {
+    return <div className="stack" role="status">
+      <p>This request changed.</p>
+      <button type="button" className="btn" onClick={() => {
+        if (undoAnswer(card.id)) setRevision(card.selectionRevision);
+      }}>Review this request again</button>
+    </div>;
+  }
+  return <DecisionCardBody key={revision} {...props} />;
+}
+
+function DecisionCardBody({ card, project, compact = false, ask = true }: DecisionCardProps) {
   const { run, busy, error } = useWrite();
   const source = useSource();
   const bump = useBump();
@@ -94,7 +109,7 @@ export function DecisionCardView({
   const tap = (o: { id: string; label: string; consequence: string }) => {
     const words = note.trim() || undefined;
     answerSoon({ cardId: card.id, optionId: o.id, label: o.label, consequence: o.consequence }, async () => {
-      await source.answerCard(card.id, { optionId: o.id, note: words });
+      await source.answerCard(card.id, { optionId: o.id, note: words, expectedRevision: card.selectionRevision });
       bump();
       notifyWrote();
     });
@@ -230,7 +245,7 @@ export function DecisionCardView({
               type="button"
               className="btn btn-answer"
               disabled={(!info && !choice) || busy}
-              onClick={() => void run((s) => s.answerCard(card.id, { optionId: info ? null : choice, note: note.trim() || undefined }))}
+              onClick={() => void run((s) => s.answerCard(card.id, { optionId: info ? null : choice, note: note.trim() || undefined, expectedRevision: card.selectionRevision }))}
             >
               {busy ? "Sending…" : info ? "Seen" : "Answer"}
             </button>
@@ -320,7 +335,7 @@ export function ReplyTiming({ deliberate }: { deliberate: boolean }) {
  * to its Settings row, or an outside link) and a footer naming the check that
  * will close it. Sealed by Arcadia, it shows the green circle and "Fixed: …".
  */
-export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: FixIt; project?: Pick<ProjectSummary, "title" | "brand"> | null }) {
+function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: FixIt; project?: Pick<ProjectSummary, "title" | "brand"> | null }) {
   const qid = `card-q-${card.id}`;
   const sealed = !!card.answer;
   const { run, busy, error } = useWrite();
@@ -328,7 +343,7 @@ export function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fi
   const [disputing, setDisputing] = useState(false);
   const [note, setNote] = useState("");
   // Only a dispute carries the operator's words; a note typed and then cancelled never rides on "It's fixed".
-  const answer = (optionId: "fixed" | "check-wrong") => void run((s) => s.answerCard(card.id, { optionId, note: optionId === "check-wrong" ? note.trim() || undefined : undefined }));
+  const answer = (optionId: "fixed" | "check-wrong") => void run((s) => s.answerCard(card.id, { optionId, note: optionId === "check-wrong" ? note.trim() || undefined : undefined, expectedRevision: card.selectionRevision }));
   const byYou = card.answer?.by === "operator";
   const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const sealedTitle = !byYou ? card.answer?.note ?? card.title : card.answer?.optionId === "check-wrong" ? `You said this check is wrong: ${card.title}` : `You said it's fixed: ${card.title}`;

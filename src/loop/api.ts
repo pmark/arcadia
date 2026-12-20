@@ -61,6 +61,7 @@ import {
   readPrs,
   reviseStep,
   stepBusyReason,
+  stepSelectionRevision,
   trackedPrs,
   writeBoard,
   type BoardFile,
@@ -741,7 +742,7 @@ export class LoopApi {
    * puts the task back in the queue with the answer in its next brief; a
    * failed card can also be skipped or escalated without re-queuing.
    */
-  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard {
+  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard {
     const at = this.clock();
     let card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
@@ -749,11 +750,12 @@ export class LoopApi {
       const answered = card;
       const applied = this.mutate(answered.project, (project) => applyMomentumAnswer(project, answered, at));
       // A Start the host refused is kept on the answer, so no surface says "Started" for a plan that stays a draft.
-      if (applied.refused.length > 0) {
+      if (applied.refused.length > 0 || applied.approved.length > 0) {
         card = this.store.updateCards((file) => {
           const stored = file.cards.find((item) => item.id === answered.id);
           if (!stored?.answer) return answered;
-          stored.answer.refused = applied.refused.map((item) => item.reason);
+          if (applied.refused.length > 0) stored.answer.refused = applied.refused.map((item) => item.reason);
+          if (applied.approved.length > 0) stored.answer.startApplied = true;
           return stored;
         });
       }
@@ -1138,6 +1140,7 @@ export class LoopApi {
       read = readWorkBoard(this.store.stateDir);
     }
     const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
+    for (const step of view.steps) step.selectionRevision = stepSelectionRevision(step, projects.get(step.project) ?? null, view.killed);
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
@@ -1189,6 +1192,7 @@ export class LoopApi {
         if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}; only a step still to do can be marked done.`);
         task.status = "done";
         task.updatedAt = at.toISOString();
+        task.operatorCompletedAt = at.toISOString();
         settlePlanIfComplete(project, task.planId, at);
       } else {
         if (task.status !== "done") return task;
@@ -1197,6 +1201,7 @@ export class LoopApi {
         if (later) throw new Error(`"${later.title}", after this step, has already started; it can't be taken back now.`);
         task.status = "ready";
         task.updatedAt = at.toISOString();
+        delete task.operatorCompletedAt;
       }
       return task;
     });
@@ -1335,7 +1340,7 @@ export class LoopApi {
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
-  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string } }): BoardStep {
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string }; expectedRevision?: string }): BoardStep {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
     return updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
@@ -1353,6 +1358,7 @@ export class LoopApi {
 
   private applyBoardMark(board: BoardFile, code: string, patch: Parameters<LoopApi["markBoardStep"]>[1]): BoardStep {
     const step = findStep(board, code);
+    this.assertStepSelection(step, patch.expectedRevision);
     const at = this.clock().toISOString();
     const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
     if (moves > 1) throw new Error("Park, let go and done are separate changes; send one at a time.");
@@ -1392,6 +1398,7 @@ export class LoopApi {
       step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
     }
     if (patch.done === true) {
+      if (!planTask && !step.taskId && !step.doneAt) step.operatorCompletedAt = at;
       step.doneAt = at;
       step.doneBy = "operator";
       delete step.keepOpen;
@@ -1404,9 +1411,23 @@ export class LoopApi {
       if (step.doneBy === "merged" || (step.doneBy === "let-go" && landed)) step.keepOpen = true;
       step.doneAt = null;
       step.doneBy = null;
+      delete step.operatorCompletedAt;
+      delete step.completedProject;
       delete step.letGo;
     }
     return step;
+  }
+
+  private assertStepSelection(step: BoardStep, expectedRevision: string | undefined): void {
+    if (expectedRevision === undefined) return;
+    let project: LoopProject | null;
+    try {
+      project = readWorkProject(this.store, step.project);
+    } catch {
+      throw new Error(PROJECT_UNAVAILABLE);
+    }
+    const revision = stepSelectionRevision(step, project, this.store.isKilled());
+    if (expectedRevision !== revision) throw new Error("This step changed. You can't submit until you review it again.");
   }
 
   /** Rewrites a step's words, keeping the earlier wording on the step (board.ts reviseStep). */
@@ -1456,12 +1477,13 @@ export class LoopApi {
    * Launches an agent step: on first launch it becomes a task in the
    * project's paused "Focus Board" plan, then that one task starts now.
    */
-  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<{ step: BoardStep; launch: LaunchResult }> {
+  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">, expectedRevision?: string): Promise<{ step: BoardStep; launch: LaunchResult }> {
     const full = this.workerDeps(deps);
     // One hold of the tick lock covers the read, the checks, the task, the link and the start.
     return withLaunchLock(full, async () => {
       const board = readBoard(this.store.stateDir);
       const step = findStep(board, code);
+      this.assertStepSelection(step, expectedRevision);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
       if (step.parked) throw new Error(`${step.code} is on the back burner. Bring it back first to launch it.`);
       let project = this.store.readProject(step.project);
