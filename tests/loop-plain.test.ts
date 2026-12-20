@@ -715,6 +715,14 @@ describe("plain-language asks", () => {
         expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath }, wt).tier, filePath).toBe("never-routine");
       }
       expect(plainForPermit("mcp__chrome_devtools__get_network_request", { reqid: 1, responseFilePath: "/Users/me/.zshrc" }, wt).tier).toBe("never-routine");
+      // In the builder's own private browser (pmark, 2026-12-20), looking needs no card, network lists too; clicking still asks.
+      const own = { ...wt, isolatedBrowser: true };
+      expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { fullPage: true }, own)).toMatchObject({ tier: "routine", seenBy: "Nobody" });
+      expect(plainForPermit("mcp__chrome_devtools__list_network_requests", {}, own).tier).toBe("routine");
+      expect(plainForPermit("mcp__chrome_devtools__list_network_requests", {}, wt).tier).toBe("never-routine");
+      expect(plainForPermit("mcp__chrome_devtools__get_network_request", { reqid: 1, responseFilePath: "/tmp/x" }, own).tier).toBe("never-routine");
+      expect(plainForPermit("mcp__chrome_devtools__take_screenshot", { filePath: "/tmp/elsewhere.png" }, own).tier).toBe("never-routine");
+      for (const tool of ["click", "fill", "evaluate_script"]) expect(plainForPermit(`mcp__chrome_devtools__${tool}`, { uid: "1" }, own).tier, tool).toBe("never-routine");
       for (const tool of ["click", "fill", "evaluate_script", "press_key", "upload_file", "close_page"]) expect(plainForPermit(`mcp__chrome_devtools__${tool}`, { uid: "1" }, wt).tier, tool).toBe("never-routine");
     } finally {
       fs.rmSync(base, { recursive: true, force: true });

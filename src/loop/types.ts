@@ -791,6 +791,8 @@ export interface WorkerLauncher {
   worktreeOf?(workerId: string): string | null;
   /** Relative Bash edits can be verified when each command starts in the worker's worktree. */
   shellStartsInWorktree?(workerId: string): boolean;
+  /** The worker's test browser is its own fresh, private one (Codex workers, BROWSER_FILE): looking at it needs no card. */
+  isolatedBrowser?(workerId: string): boolean;
   /**
    * The folder this running worker takes the operator's notes from (notes.ts),
    * or null. A launcher without it has workers that can't be written to while

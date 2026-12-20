@@ -69,9 +69,16 @@ const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
   take_snapshot: new Set(["verbose", "filePath"]),
   list_console_messages: new Set(["pageSize", "pageIdx", "types", "includePreservedMessages"]),
   get_console_message: new Set(["msgid"]),
-  // Network tools are left out: request URLs, headers and bodies (cookies, tokens) of any page the browser loaded.
   wait_for: new Set(["text", "timeout"]),
   resize_page: new Set(["width", "height"])
+};
+/**
+ * Only in a worker's own private browser: request URLs, headers and bodies (cookies, tokens) of the pages it loaded. In a
+ * shared browser they may be another Project's, so they ask every time and never get a standing rule.
+ */
+const PRIVATE_BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
+  list_network_requests: new Set(["pageSize", "pageIdx", "resourceTypes", "includePreservedRequests"]),
+  get_network_request: new Set(["reqid"])
 };
 /** A screenshot or snapshot may be saved only as a new picture or plain text file (never .md or .json an agent may load). */
 const BROWSER_SAVE = /\.(png|jpe?g|webp|txt)$/i;
@@ -113,8 +120,9 @@ function ownPageFile(raw: string, workspace: string | null | undefined): string 
 }
 
 /** A browser tool that only looks, with inputs that only name a tab, a filter, or a file in its own copy to save to. */
-export function browserLook(tool: string, input: Record<string, unknown>, workspace: string | null | undefined): boolean {
-  const keys = tool.startsWith(BROWSER) && Object.hasOwn(BROWSER_LOOK_TOOLS, tool.slice(BROWSER.length)) ? BROWSER_LOOK_TOOLS[tool.slice(BROWSER.length)] : null;
+export function browserLook(tool: string, input: Record<string, unknown>, workspace: string | null | undefined, isolated = false): boolean {
+  const name = tool.startsWith(BROWSER) ? tool.slice(BROWSER.length) : "";
+  const keys = Object.hasOwn(BROWSER_LOOK_TOOLS, name) ? BROWSER_LOOK_TOOLS[name] : isolated && Object.hasOwn(PRIVATE_BROWSER_LOOK_TOOLS, name) ? PRIVATE_BROWSER_LOOK_TOOLS[name] : null;
   if (!keys) return false;
   for (const [key, value] of Object.entries(input)) {
     if (!keys.has(key)) return false;
@@ -188,6 +196,8 @@ export interface PlainContext {
   shellStartsInWorktree?: boolean;
   /** The project's own GitHub repository, owner/name, when it has one: reads of it may be routine. */
   repo?: string | null;
+  /** The worker's test browser is its own fresh, private one: looking at it is routine, with no card. */
+  isolatedBrowser?: boolean;
 }
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
@@ -307,7 +317,19 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     const port = loopbackPort(url);
     return port === null ? unknown() : loopbackRow(port, true);
   }
-  if (browserLook(tool, input, context.workspace)) {
+  if (browserLook(tool, input, context.workspace, context.isolatedBrowser === true)) {
+    // Its own private browser holds nothing but its own pages: looking needs no card.
+    if (context.isolatedBrowser === true) {
+      return {
+        sentence: `The builder wants to look at a page in its own private test browser${on(context)}.`,
+        happens: "It looks at its own page and changes nothing",
+        undo: "Nothing changes",
+        cost: "Free",
+        seenBy: "Nobody",
+        tier: "routine",
+        safe: ALLOW_ONCE
+      };
+    }
     return {
       sentence: `${BROWSER_LOOK_SENTENCE}${on(context)}.`,
       happens: "It looks at a tab and changes nothing",

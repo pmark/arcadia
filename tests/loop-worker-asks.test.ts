@@ -214,6 +214,10 @@ class AskingLauncher implements WorkerLauncher {
   shellStartsInWorktree(): boolean {
     return this.worktree !== null;
   }
+  private = false;
+  isolatedBrowser(): boolean {
+    return this.private;
+  }
 }
 
 function ask(dir: string, id: string, command: string, workdir?: string) {
@@ -466,6 +470,11 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "shot2")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
     // Clicking is never looking: it is turned down once with another way, and never offered a standing rule.
     expect(readAsks(asks).find((item) => item.id === "click")?.answer).toMatchObject({ behavior: "deny", by: "auto" });
+    // A worker with its own private browser looks with no card at all.
+    launcher.private = true;
+    toolAsk("snap", "mcp__chrome_devtools__take_snapshot", {});
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "snap")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
   });
 
   it("auto mode is on unless the project or the host turns it off", () => {

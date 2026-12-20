@@ -22,6 +22,7 @@ import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { repoFromRemote } from "./bug.js";
 import { newId } from "./model.js";
 import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
+import { BROWSER_FILE } from "./harness/codex.js";
 import { harnessById } from "./harness/index.js";
 import { usageResetAt } from "./harness/limits.js";
 import { cleanAllowTools } from "./harness/policy.js";
@@ -205,6 +206,15 @@ export class CliWorkerLauncher implements WorkerLauncher {
       id = typeof resumes === "string" ? resumes : null;
     }
     return null;
+  }
+
+  isolatedBrowser(workerId: string): boolean {
+    if (!/^[A-Za-z0-9_-]+$/.test(workerId) || this.options.command) return false;
+    try {
+      return JSON.parse(readFileSync(path.join(this.options.runsDir, workerId, BROWSER_FILE), "utf8"))?.isolated === true;
+    } catch {
+      return false;
+    }
   }
 
   shellStartsInWorktree(workerId: string): boolean {
