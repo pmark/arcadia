@@ -274,7 +274,12 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     startsOff: startRefusal ?? null,
     /** In motion, the lead first: the eligible task's plan, else a running one, else by plan priority. */
     milestones: lead ? [lead, ...inMotion.filter((plan) => plan !== lead)].map(milestone) : [],
-    finished: inMotion.length === 0 && (project?.plans ?? []).some((plan) => plan.status === "done" && !HAND_LAUNCHED.has(plan.source?.kind ?? "")),
+    /** Complete only when no plan, in motion or not (paused, parked, draft), still has open work, and at least one is done. */
+    finished: (() => {
+      const relevant = (project?.plans ?? []).filter((plan) => !HAND_LAUNCHED.has(plan.source?.kind ?? ""));
+      return relevant.some((plan) => plan.status === "done") &&
+        relevant.every((plan) => plan.status === "done" || !tasks.some((task) => task.planId === plan.id && open(task)));
+    })(),
     nextTask: eligible ? { id: eligible, title: title(eligible) } : null,
     moving: activity.map((entry) => ({ taskId: entry.taskId, title: title(entry.taskId) })),
     failed: tasks.filter((task) => task.status === "failed" && !task.withdrawn).map((task) => ({ taskId: task.id, title: task.title }))

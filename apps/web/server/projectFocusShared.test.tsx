@@ -64,6 +64,8 @@ async function render(h: ReturnType<typeof host>, node: ReactNode, patch?: (sour
 }
 
 const primary = (panel: HTMLElement) => [...panel.querySelectorAll<HTMLElement>(".btn-primary")];
+const toggle = (panel: HTMLElement) => [...panel.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => /^(Pause|Resume) MIDI Opener$/.test(b.textContent ?? ""));
+const claimedWithoutHandle = (h: ReturnType<typeof host>, id: string) => h.task(id, { status: "running", attempts: [{ id: "att_2", persona: "ellis", workerId: null, startedAt: AT.toISOString(), endedAt: null, outcome: null, summary: null, links: [] }] });
 
 type Case = { name: string; cause: string; text: RegExp; control: string; set: (h: ReturnType<typeof host>) => void };
 const CASES: Case[] = [
@@ -81,7 +83,25 @@ const CASES: Case[] = [
     set: (h) => { const { build } = h.plan(); h.task(build.id, { status: "failed", attempts: [{ id: "att_1", persona: "ellis", workerId: "wrk_1", startedAt: AT.toISOString(), endedAt: AT.toISOString(), outcome: "failed", summary: "The build broke", links: [] }] }); } },
   { name: "stale host", cause: "stale", text: /couldn't verify this project's records just now, so it offers nothing to start or restart\./, control: "Check again",
     // A claimed attempt with no worker handle: the host cannot confirm it runs.
-    set: (h) => { const { build } = h.plan(); h.task(build.id, { status: "running", attempts: [{ id: "att_2", persona: "ellis", workerId: null, startedAt: AT.toISOString(), endedAt: null, outcome: null, summary: null, links: [] }] }); } }
+    set: (h) => { const { build } = h.plan(); claimedWithoutHandle(h, build.id); } },
+  { name: "stale host while paused", cause: "stale", text: /couldn't verify this project's records just now/, control: "Check again",
+    set: (h) => { const { build } = h.plan(); claimedWithoutHandle(h, build.id); h.api.updateSettings("midi", { paused: true }); } },
+  // One finished plan is not the whole project: a paused plan with open work keeps it from reading complete.
+  { name: "a finished plan beside a paused one", cause: "no-plan", text: /No plan is in motion here\./, control: "See plans",
+    set: (h) => {
+      const { release, build, test } = h.plan();
+      for (const id of [build.id, test.id]) h.task(id, { status: "done" });
+      h.api.setPlanStatus("midi", release.id, "done");
+      const later = h.api.addPlan("midi", { title: "Release 1.2", outcome: "Ship 1.2" });
+      h.api.addTask("midi", { planId: later.id, title: "Plan 1.2", acceptance: ["Planned"] });
+      h.api.setPlanStatus("midi", later.id, "paused");
+    } },
+  { name: "every plan finished", cause: "complete", text: /Every plan here is finished\./, control: "See plans",
+    set: (h) => {
+      const { release, build, test } = h.plan();
+      for (const id of [build.id, test.id]) h.task(id, { status: "done" });
+      h.api.setPlanStatus("midi", release.id, "done");
+    } }
 ];
 
 it.each(CASES)("Project and Focus both name the cause when $name", async ({ cause, text, control, set }) => {
@@ -104,7 +124,10 @@ it.each(CASES)("Project and Focus both name the cause when $name", async ({ caus
   }
   expect(project.panel()!.dataset.workRevision).toBe(focus.panel()!.dataset.workRevision);
   // Focus reaches Pause for the project it speaks for; the Project page keeps it in its header.
-  expect([...focus.panel()!.querySelectorAll("button")].some((b) => /^(Pause|Resume) MIDI Opener$/.test(b.textContent ?? ""))).toBe(true);
+  const footer = toggle(focus.panel()!);
+  expect(footer).toBeDefined();
+  // On stale evidence Resume waits for a fresh read; Pause only stops starts, so it stays.
+  expect(footer!.disabled).toBe(cause === "stale" && footer!.textContent === "Resume MIDI Opener");
   expect(project.el.querySelector(".pause-button")).not.toBeNull();
   if (cause === "stale") {
     // Checking again only reads: no attempt, no restart, the records unchanged.
@@ -115,24 +138,66 @@ it.each(CASES)("Project and Focus both name the cause when $name", async ({ caus
   expect(JSON.stringify(h.api.getProject("midi"))).toBe(before);
 });
 
-it("a failed refresh keeps the last read, says so and offers only Check again", async () => {
+it.each([false, true])("a failed refresh keeps the last read, says so and offers only Check again (paused: %s)", async (paused) => {
   const h = host();
   h.plan();
+  if (paused) h.api.updateSettings("midi", { paused: true });
   let fail = false;
-  const focus = await render(h, <Focus step={null} />, (source) => {
+  const failing = (source: OperatorSource) => {
     const read = source.workPriority!.bind(source);
     source.workPriority = () => fail ? Promise.reject(new Error("Host unreachable")) : read();
-  });
-  expect(focus.panel()!.dataset.cause).toBe("eligible-idle");
+  };
+  const focus = await render(h, <Focus step={null} />, failing);
+  const project = await render(h, <Project slug="midi" tab="map" sheet={null} />, failing);
+  for (const view of [focus, project]) expect(view.panel()!.dataset.cause).toBe(paused ? "paused" : "eligible-idle");
   fail = true;
-  await focus.click([...focus.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
-  const panel = focus.panel()!;
-  expect(panel.dataset.cause).toBe("stale");
-  expect(panel.textContent).toMatch(/This is the last read, from .+\. Arcadia offers nothing to start or restart until a fresh read\./);
-  expect(primary(panel).map((b) => b.textContent)).toEqual(["Check again"]);
+  for (const view of [focus, project]) await view.click([...view.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
+  // Both pages keep the panel: the last read, said plainly, and only a fresh read to offer.
+  for (const view of [focus, project]) {
+    const panel = view.panel()!;
+    expect(panel.dataset.cause).toBe("stale");
+    expect(panel.textContent).toMatch(/This is the last read, from .+\. Arcadia offers nothing to start or restart until a fresh read\./);
+    expect(primary(panel).map((b) => b.textContent)).toEqual(["Check again"]);
+    expect(panel.querySelectorAll("a.btn-primary, [aria-label='Next steps'] a")).toHaveLength(0);
+  }
+  // A retained paused status offers no Resume until a fresh read.
+  expect(toggle(focus.panel()!)!.disabled).toBe(paused);
+  const before = JSON.stringify(h.api.getProject("midi"));
+  await focus.click(toggle(focus.panel()!)!);
+  if (paused) expect(JSON.stringify(h.api.getProject("midi"))).toBe(before);
   fail = false;
-  await focus.click(primary(panel)[0]);
-  expect(focus.panel()!.dataset.cause).toBe("eligible-idle");
+  for (const view of [focus, project]) await view.click(primary(view.panel()!)[0]);
+  // Paused either way: Resume was refused while stale, and Pause (a safe write) went through.
+  for (const view of [focus, project]) expect(view.panel()!.dataset.cause).toBe("paused");
+  expect(h.api.getProject("midi").settings.paused).toBe(true);
+  expect(toggle(focus.panel()!)!.disabled).toBe(false);
+});
+
+it("the host's stale status wins over fresh-looking work in the same project, in Zen's order too", async () => {
+  const h = host();
+  const { build } = h.plan();
+  claimedWithoutHandle(h, build.id);
+  h.api.registerProject({ slug: "drums", title: "Drum importer", repoPath: h.dir });
+  h.api.importBoard({ title: "Focus", asOf: AT.toISOString(), projects: [{ slug: "midi", title: "MIDI Opener" }, { slug: "drums", title: "Drum importer" }], steps: [
+    { code: "PHONE", project: "midi", title: "Check playback on the phone", kind: "you", group: "Now", instructions: ["Play the clip"] },
+    { code: "KIT", project: "drums", title: "Check the drum kit names", kind: "you", group: "Later", instructions: ["Read the names"] }
+  ] });
+  const board = JSON.stringify(h.api.board().steps);
+  const focus = await render(h, <Focus step={null} />);
+  const project = await render(h, <Project slug="midi" tab="map" sheet={null} />);
+  const shared = await focus.source.workPriority!();
+  expect(shared?.statuses?.find((s) => s.project === "midi")?.cause).toBe("stale");
+  // Zen reads ranked[0] from this same response, so it never recommends the stale project; the healthy one stays.
+  expect(shared?.ranked.map(({ title }) => title)).toEqual(["Check the drum kit names"]);
+  expect(primary(focus.panel()!).map((b) => b.textContent)).toEqual(["Check the drum kit names"]);
+  expect(focus.panel()!.textContent).not.toContain("Check playback on the phone");
+  for (const view of [project]) {
+    const panel = view.panel()!;
+    expect(panel.dataset.cause).toBe("stale");
+    expect(primary(panel).map((b) => b.textContent)).toEqual(["Check again"]);
+    expect(panel.textContent).not.toContain("Check playback on the phone");
+  }
+  expect(JSON.stringify(h.api.board().steps)).toBe(board);
 });
 
 it("shows the top action with wait, effort and consequence apart, why it is first and a short batch", async () => {

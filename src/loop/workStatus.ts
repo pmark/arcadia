@@ -48,6 +48,16 @@ function prWords(url: string): string {
 }
 
 /**
+ * Project-wide stale evidence: a source read that isn't fresh, or a running
+ * attempt the host can't confirm. Then nothing in the project is offered. A
+ * single contradictory item leaves the project `uncertain` too, but that item
+ * already can't rank, so the project's other verified work stays actionable.
+ */
+export function staleEvidence(p: Pick<SnapshotProject, "evidence" | "activity">): boolean {
+  return p.evidence.some((source) => source.state !== "fresh") || p.activity.some((entry) => entry.execution === "unverified");
+}
+
+/**
  * The project's cause, first match wins. Stale evidence comes first and only
  * offers a fresh read: nothing restarts on old evidence. Pure: the same
  * snapshot and order always give the same status.
@@ -61,9 +71,8 @@ export function projectWorkStatus(p: SnapshotProject, ranked: readonly RankedWor
   const milestone = lead ? { planId: lead.planId, title: lead.title, done: lead.done, total: lead.total } : null;
   const base = { project: p.slug, title: s.title, paused: s.paused, milestone, moving: s.moving };
   const of = (cause: WorkCause, text: string, next: WorkNext): ProjectWorkStatus => ({ ...base, cause, text, next });
-  if (p.uncertain) {
-    return of("stale", "Arcadia couldn't verify this project's records just now, so it offers nothing to start or restart.", CHECK);
-  }
+  const stale = () => of("stale", "Arcadia couldn't verify this project's records just now, so it offers nothing to start or restart.", CHECK);
+  if (staleEvidence(p)) return stale();
   if (s.paused) return of("paused", "You paused this project. Nothing new starts here.", { kind: "resume", label: "Resume", consequence: "New steps can start again, within the project's limits." });
   if (s.killed) return of("off", "The loop's OFF switch is set. Nothing starts.", { ...CHECK, consequence: "Reads the host again. Turning the switch back on stays your call." });
   if (s.failed.length) {
@@ -72,6 +81,8 @@ export function projectWorkStatus(p: SnapshotProject, ranked: readonly RankedWor
     });
   }
   if (top) return of("action", `“${top.title}” is waiting for you.`, CHECK);
+  // A record that contradicts another needs a fresh read before anything else here is offered.
+  if (p.uncertain) return stale();
   if (s.moving.length) {
     return of("moving", `${list(s.moving)} ${s.moving.length === 1 ? "is" : "are"} running.`, {
       kind: "open-task", taskId: s.moving[0].taskId, label: "Watch it", consequence: "Opens the running step. Nothing changes."
@@ -100,9 +111,12 @@ export function projectWorkStatus(p: SnapshotProject, ranked: readonly RankedWor
 
 /** The shared order plus each project's status, under one revision both devices can compare. */
 export function withWorkStatus(rank: WorkPriority, snapshot: Pick<ReturnType<typeof projectWorkSnapshot>, "projects" | "observedAt" | "uncertain">): SharedWorkPriority {
-  const statuses = snapshot.projects.map((project) => projectWorkStatus(project, rank.ranked));
-  const revision = createHash("sha256").update(JSON.stringify([rank.revision, statuses])).digest("hex");
-  return { ...rank, revision, observedAt: snapshot.observedAt, uncertain: snapshot.uncertain, statuses };
+  // A project whose records couldn't be verified offers nothing: its work leaves the shared order Zen, Project and Focus all read.
+  const stale = new Set(snapshot.projects.filter(staleEvidence).map((project) => project.slug));
+  const ranked = rank.ranked.filter((item) => !stale.has(item.project));
+  const statuses = snapshot.projects.map((project) => projectWorkStatus(project, ranked));
+  const revision = createHash("sha256").update(JSON.stringify([rank.revision, ranked, statuses])).digest("hex");
+  return { ...rank, ranked, revision, observedAt: snapshot.observedAt, uncertain: snapshot.uncertain, statuses };
 }
 
 /** What a host answers: older hosts send the order alone. */

@@ -91,7 +91,8 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
         {scope && <a href={href({ name: "project", slug: scope, tab: "history", sheet: null })}>Conversation</a>}
         <a href={href(scope ? { name: "vision", project: scope } : { name: "vision" })}>Vision</a>
         {pause && status && (
-          <button type="button" className="btn btn-quiet" aria-pressed={status.paused} disabled={busy} onClick={() => void run((s) => s.setPaused(status.project, !status.paused))}>
+          // Resume waits for a fresh read on stale evidence (a failed refresh or the host's own stale status). Pause only stops starts, so it stays.
+          <button type="button" className="btn btn-quiet" aria-pressed={status.paused} disabled={busy || (status.paused && (stale || status.cause === "stale"))} onClick={() => void run((s) => s.setPaused(status.project, !status.paused))}>
             {status.paused ? `Resume ${status.title}` : `Pause ${status.title}`}
           </button>
         )}

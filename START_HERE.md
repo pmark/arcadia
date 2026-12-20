@@ -139,7 +139,7 @@ When nothing needs you, the panel says why, and its one button is a move you may
 - **Waiting for a pull request to merge**: **Open the pull request**. Arcadia merges nothing.
 - **At capacity** (the daily cap, or every worker slot in use): **Check again**. It starts when capacity frees.
 - **A worker failed**: the failed step is the top action. Open it to start it again or set it aside. Nothing restarts by itself.
-- **Arcadia couldn't verify the host's records**, or the last refresh failed: **Check again** only reads again. Nothing starts or restarts on old evidence.
+- **Arcadia couldn't verify the host's records**, or the last refresh failed: **Check again** only reads again. Nothing starts or restarts on old evidence. That project's work drops out of the suggestions on Zen, Focus and the Project page, while other projects keep theirs. Resume waits for a fresh read.
 
 What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts`): an import is running, and a release test is waiting on a phone check due in seven hours. The phone check comes before a store wording choice due in three days, on Focus and the Project page at 360 and 1280 pixels. **I can't do this now** › **Tomorrow** puts the phone check off, and both screens move to the wording choice. Marking that done updates the other screen within one refresh, without a reload. Neither screen moves on until the host has saved the completion.
 

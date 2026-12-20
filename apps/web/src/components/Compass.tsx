@@ -32,7 +32,8 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   const currentPriority = priority.state === "ready" ? priority.data : null;
   const ranked = currentPriority ? projectPriority(currentPriority, project.slug) : null;
   // With the host's shared status, its milestone and primary control lead; the compass adds its read and menu.
-  const shared = !!currentPriority?.statuses;
+  // A failed refresh keeps the last statuses, so the panel stays to say so and offer Check again.
+  const shared = !!priority.data?.statuses;
   const heldLine = heldRequestsLine(priorityRequests(cards, currentPriority).held.length);
   const { run, busy, error } = useWrite();
   const talk = useTalk();
@@ -166,7 +167,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           )}
         </div>
       )}
-      {ranked && priority.data && (
+      {(ranked || shared) && priority.data && (
         <div className="stack">
           {heldLine && <p className="t-small">{heldLine}</p>}
           {/* The same next step Focus shows, scoped to this project (components/SharedNext.tsx). Pause lives in the header. */}
@@ -186,13 +187,13 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                 key={m.id}
                 type="button"
                 className="option option-tap"
-                data-recommended={m.recommended && !ranked ? "" : undefined}
+                data-recommended={m.recommended && !ranked && !shared ? "" : undefined}
                 disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
                 onClick={() => act(m)}
               >
                 <span className="row">
                   <span className="option-label grow">{m.label}</span>
-                  {m.recommended && !ranked && (
+                  {m.recommended && !ranked && !shared && (
                     <span className="t-label recommend">
                       <span aria-hidden="true">★ </span>Best next move
                     </span>
