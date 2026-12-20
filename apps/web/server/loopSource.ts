@@ -10,6 +10,7 @@
 import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { rankReadyWork } from "../../../src/loop/workPriority.ts";
+import { withWorkStatus } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -538,7 +539,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       if (!snapshot) return null;
       const { projects, historyReadable } = snapshot;
       const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-      return rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable);
+      return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable), snapshot);
     }),
 
     cards: (o) => Promise.resolve().then(() => {
