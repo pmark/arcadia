@@ -362,7 +362,10 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         // Nobody is waiting for this answer any more (the hook or server that asked timed out or ended, and the worker
         // carried on without it): the card would only be noise, so it closes now instead of when the run ends.
         writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" });
-        closeAskCard(deps.store, card.id, "The worker stopped waiting for this answer and carried on without it, so nothing was allowed.", at);
+        ask.answer = { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" };
+        // A twin that shares this card and is still waiting keeps it open: the operator's answer still reaches that one.
+        const waiting = asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !waiterGone(dir, other));
+        if (!waiting) closeAskCard(deps.store, card.id, "The worker stopped waiting for this answer and carried on without it, so nothing was allowed.", at);
         continue;
       }
       if (ask.answer === null) {
@@ -388,7 +391,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
           closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
         }
-      } else if (!card.answer) {
+      } else if (!card.answer && !asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !ended && !waiterGone(dir, other))) {
         const why = ask.answer.by === "timeout"
           ? "Nobody answered in time, so the worker was told no."
           : ask.answer.message === "The worker stopped waiting."

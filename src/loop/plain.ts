@@ -1428,14 +1428,14 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
-  if (name === "mktemp") return mktempPiece(args);
+  if (name === "mktemp") return mktempPiece(args, where);
   if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh", "codex", "claude"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
   if (name === "tar") return tarPiece(args, where);
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
     // Its own copy: only what it plainly made and threw away (archives, logs, pictures) or an empty folder, since any other file may hold edits not yet saved in Git.
-    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => scratchPlace(target) || tidyTarget(target, where) && (name === "rmdir" || LEFTOVER_FILE.test(target)))) {
+    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => scratchPlace(target, where) || tidyTarget(target, where) && (name === "rmdir" || LEFTOVER_FILE.test(target)))) {
       return { kind: "delete", own: true, tidy: true, targets: targets.map((target) => nameOf(target)) };
     }
     // rm takes a link away and never follows it, so a link in its own copy is its own even when it points elsewhere.
@@ -1450,7 +1450,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     const plainFlags = name !== "ln" && args.every((arg) => !arg.startsWith("-") || arg === "--" || FILE_FLAGS[name].test(arg));
     // Its scratch folder (/tmp): new folders and copies there, or moves within it, touch nothing of anyone else's.
     const moving = name === "cp" || name === "mv";
-    if (plainFlags && targets.every((target) => scratchPlace(target) || (moving && tidyTarget(target, where))) && (!moving || scratchPlace(targets.at(-1)!))) {
+    if (plainFlags && targets.every((target) => scratchPlace(target, where) || (moving && tidyTarget(target, where))) && (!moving || scratchPlace(targets.at(-1)!, where))) {
       return { kind: "files", routine: true };
     }
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
@@ -1461,7 +1461,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     // A link can point anywhere; anything else stays in its own copy, where Git keeps what it saved.
     // A copy or move must land on a new name: over an existing file it would wipe edits Git hasn't saved.
     const landsNew = !moving || targets.length >= 2 && landsOnNew(targets.slice(0, -1), targets.at(-1)!, where);
-    return { kind: "files", routine: plainFlags && landsNew && places.every((place) => !buildFile(place)) };
+    return { kind: "files", routine: plainFlags && landsNew && places.every((place) => !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place)) };
   }
   if (name === "rg") return rgPiece(args, where);
   if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
@@ -1751,7 +1751,7 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
     if (secretFile(value)) return "keys";
     if (/^https?:\/\//.test(value)) continue;
     if (!looksLikePath(value)) continue;
-    if (SCRATCH_PROGRAMS.has(program) && (scratchPlace(value) || (program === "gh" && artifactsPlace(value, where)))) continue;
+    if (SCRATCH_PROGRAMS.has(program) && (scratchPlace(value, where) || (program === "gh" && artifactsPlace(value, where)))) continue;
     if (resolveAll(value, where) === null) return "outside";
   }
   return "inside";
@@ -2021,7 +2021,7 @@ function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): 
       if (value === undefined) return null;
       index += 1;
     } else if (arg === "--body-file" || arg === "-F") {
-      if (value === undefined || !(scratchPlace(value) || ownPath(value, where) || artifactsPlace(value, where)) || secretFile(value)) return null;
+      if (value === undefined || !(scratchPlace(value, where) || ownPath(value, where) || artifactsPlace(value, where)) || secretFile(value)) return null;
       index += 1;
     } else if (arg === "--repo" || arg === "-R") {
       repo = value ?? null;
@@ -2088,7 +2088,7 @@ function ownPullRequestPatch(args: string[], where: Where): boolean {
       if (!match) return false;
       if (arg !== "-f" && arg !== "--raw-field" && match[2].startsWith("@")) {
         const file = match[2].slice(1);
-        if (!(scratchPlace(file) || ownPath(file, where)) || secretFile(file)) return false;
+        if (!(scratchPlace(file, where) || ownPath(file, where)) || secretFile(file)) return false;
       }
       fields += 1;
     } else if (arg === "--jq" || arg === "-q") index += 1;
@@ -2262,7 +2262,7 @@ function cdnDownload(args: string[], where: Where): boolean {
     if (arg === "-o" || arg === "--output") {
       const file = args[++index];
       // The scratch folder, or a new file of its own: a download never replaces a file in its copy.
-      if (file === undefined || !(scratchPlace(file) || (ownPath(file, where) && newFile(path.resolve(where.root!, file)) && tidyTarget(file, where))) || secretFile(file)) return false;
+      if (file === undefined || !(scratchPlace(file, where) || (ownPath(file, where) && newOwnFile(file, where) && tidyTarget(file, where))) || secretFile(file)) return false;
       outputs += 1;
     } else if (arg === "--max-time" || arg === "-m") {
       if (!/^\d{1,4}$/.test(args[++index] ?? "")) return false;
@@ -2754,17 +2754,21 @@ function namedSetting(name: string): boolean {
 const SCRATCH_PROGRAMS = new Set(["mkdir", "cp", "mv", "touch", "tar", "mktemp", "curl", "gh", "rm", "rmdir", "unlink"]);
 
 /** A place in the computer's scratch folder (/tmp), below its top, reached by name with no climbing back and no link out. */
-function scratchPlace(target: string): boolean {
+function scratchPlace(target: string, where: Where): boolean {
   if (!/^\/(private\/)?tmp\/[^/]/.test(target) || target.split("/").some((part) => part === ".." || part === ".") || /[*?[\]$`~]/.test(target) || secretFile(target)) return false;
   const real = realNearest(target);
-  return real !== null && /^\/(private\/)?tmp\/[^/]/.test(real);
+  if (real === null || !/^\/(private\/)?tmp\/[^/]/.test(real)) return false;
+  // A run kept under /tmp is not scratch: its own copy keeps its protected files, and its run folder holds its questions and answers.
+  if (!where.root) return true;
+  const run = realOrSelf(path.dirname(where.root));
+  return [target, real].every((place) => place !== run && !place.startsWith(`${run}${path.sep}`) && place !== path.dirname(where.root!) && !place.startsWith(`${path.dirname(where.root!)}${path.sep}`));
 }
 
 /** "mktemp -d /tmp/name.XXXXXX": a new empty folder or file in the scratch folder. */
-function mktempPiece(args: string[]): Piece {
+function mktempPiece(args: string[], where: Where): Piece {
   const plain = args.filter((arg) => arg !== "-d" && arg !== "-q");
   if (plain.length > 1 || plain.some((arg) => arg.startsWith("-"))) return { kind: "unknown" };
-  if (plain.length === 1 && !(scratchPlace(plain[0]) && /X{3,}$/.test(plain[0]))) return { kind: "unknown" };
+  if (plain.length === 1 && !(scratchPlace(plain[0], where) && /X{3,}$/.test(plain[0]))) return { kind: "unknown" };
   return { kind: "files", routine: true };
 }
 
@@ -2802,12 +2806,12 @@ function tarPiece(args: string[], where: Where): Piece {
   const unpacking = mode.includes("x") && !mode.includes("t");
   if (!listing && !unpacking) return { kind: "unknown" };
   if (listing) {
-    if (archive !== null && archive !== "-" && !scratchPlace(archive) && !ownPath(archive, where)) return { kind: "unknown" };
+    if (archive !== null && archive !== "-" && !scratchPlace(archive, where) && !ownPath(archive, where)) return { kind: "unknown" };
     return into === null ? { kind: "look", routine: true } : { kind: "unknown" };
   }
   // No -f (or -f -): what comes in, which bashRow lets through only from its own git archive (git archive … | tar -x -C /tmp/…).
   if (archive !== null && archive !== "-") return { kind: "unknown" };
-  return into !== null && scratchPlace(into) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
+  return into !== null && scratchPlace(into, where) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
 }
 
 /** Flags that only change how cp, mv, mkdir or touch work, never where. */
@@ -2843,6 +2847,12 @@ function landsOnNew(sources: string[], destination: string, where: Where): boole
   });
 }
 
+/** Nothing is there yet in its own copy, wherever the shell may be standing. */
+function newOwnFile(file: string, where: Where): boolean {
+  const places = where.root ? resolveAll(file, where) : null;
+  return places !== null && places.length > 0 && places.every((place) => newFile(path.join(where.root!, place)));
+}
+
 /** Nothing is there yet (an unreadable place counts as taken). */
 function newFile(place: string): boolean {
   try {
@@ -2867,7 +2877,18 @@ function artifactsPlace(file: string, where: Where): boolean {
 function tidyTarget(target: string, where: Where): boolean {
   if (!ownPath(target, where) || target.endsWith("/")) return false;
   const places = routinePlaces(target, where);
-  return places !== null && places.every((place) => place !== "" && !secretFile(place) && !rulesFile(place) && !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place));
+  return places !== null && places.every((place) => place !== "" && !secretFile(place) && !rulesFile(place) && !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place) && singleEntry(path.join(where.root!, place)));
+}
+
+/** A file, a link or an empty folder (or nothing yet): moving or copying it can't carry rules, keys or build files along unseen. */
+function singleEntry(place: string): boolean {
+  try {
+    const stat = fs.lstatSync(place);
+    return !stat.isDirectory() || fs.readdirSync(place).length === 0;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
 }
 
 /** Files that hold passwords or keys. */

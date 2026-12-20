@@ -319,6 +319,20 @@ describe("the loop and a worker's questions", () => {
     await api.pollWorkers(deps);
     expect(api.listCards({ project: "ppn" }).some((item) => item.questionKey === "permit:w1:ask_d")).toBe(false);
     expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+
+    // Twins share one card: the one that gave up is told no, and the card stays open for the one still waiting.
+    withPid("ask_e", "wrangler deploy --env e", process.pid);
+    await api.pollWorkers(deps);
+    withPid("ask_f", "wrangler deploy --env e", process.pid);
+    await api.pollWorkers(deps);
+    const shared = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_e");
+    expect(readAsks(asks).find((item) => item.id === "ask_f")?.cardId).toBe(shared?.id);
+    withPid("ask_e", "wrangler deploy --env e", Number(dead.stdout));
+    await api.pollWorkers(deps);
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_e")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_f")?.answer).toBeNull();
+    expect(api.listCards({ project: "ppn" }).find((item) => item.id === shared?.id)?.answer).toBeNull();
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {
