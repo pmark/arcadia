@@ -510,9 +510,10 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
 export function coversExactly(grant: HelpAuthority, project: LoopProject | null, slug: string, requestId: string, stage: PreparingStage, proposal: HelpProposal | undefined, now: Date): boolean {
   if (!project || !proposal || grant.operation !== "launch-task" || typeof grant.verifiedBy !== "string" || !grant.verifiedBy.trim()) return false;
   if (grant.project !== slug || grant.requestId !== requestId || grant.stage !== stage || grant.inputs !== proposal.revision) return false;
-  // A plan split changes the plan, which only the operator does: no grant prepares one.
-  if (proposal.kind === "plan-split") return false;
-  if (proposal.taskId !== null && proposal.taskId !== grant.taskId) return false;
+  // Only a proposal bound to its own task can be authorized, and only for that exact task. A taskless proposal
+  // (the 24 h smaller test, a 48 h plan split) stays proposal only: no verified association names its task, and a
+  // grant must never choose one.
+  if (proposal.taskId === null || proposal.taskId !== grant.taskId) return false;
   // The grant's daily allowance is counted the way projectCap counts the project's: today's starts, in the project's zone.
   const daily = grant.allowance?.maxStartsPerDay;
   const startedToday = project.startsByDay?.[localDay(now, project.settings.timeZone)] ?? 0;

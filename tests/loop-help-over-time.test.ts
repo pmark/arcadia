@@ -478,7 +478,8 @@ describe("proposal only by default; preparation only under an exact verified aut
   it("a reconnected host revalidates only the highest useful stage, without a burst of missed jobs", async () => {
     const h = host({ authorized: true, prep: true });
     h.walkTo(24 * HOUR_MS);
-    // A valid grant for the 24-hour stage, made while it was current; the host then misses that stage's pass.
+    // A grant for the 24-hour stage, made while it was current; the host then misses that stage's pass.
+    // (A taskless smaller test is never authorized anyway; the 48 h route below is the task-bound one.)
     const grant24 = h.authority(h.help(), h.prep!.id);
     expect(grant24.stage).toBe("smaller-test");
     h.walkTo(48 * HOUR_MS + 60 * 60_000);
@@ -570,31 +571,60 @@ describe("CodeRabbit review of d51cca4: plan conflicts, live target rails, one t
     expect(h.launcher.starts).toHaveLength(0);
   });
 
-  it("refuses at the claim when the 24 h target plan is parked during the prior worker's poll", async () => {
+  it("never authorizes a taskless 24 h smaller test: a grant naming an unrelated ready task makes no claim and starts nothing", async () => {
     const h = host({ authorized: true, prep: true });
     h.walkTo(24 * HOUR_MS);
-    priorWorker(h, h.prep!.id);
-    const grant = h.authority(h.help(), h.prep!.id);
+    const help = h.help();
+    expect(help.proposals[0]).toMatchObject({ kind: "smaller-test", taskId: null });
+    for (const taskId of [h.independent!.id, h.prep!.id]) {
+      const grant = h.authority(help, taskId);
+      expect(h.api.helpOverTime(["midi"], [grant]).find((entry) => entry.title === LISTEN)!.mode).toBe("proposal-only");
+      expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "proposal" });
+    }
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(existsSync(path.join(h.dir, "help-claims.json"))).toBe(false);
+    // The proposal keeps its scope, the listening step and the acceptance evidence.
+    expect(h.help().proposals[0].retains).toEqual(["Record what was heard", "Still yours: Plug the keyboard in", "Still yours: Play one note and listen"]);
+  });
+
+  it("never authorizes a taskless 48 h plan split", async () => {
+    const h = host({ authorized: true, independent: false, split: true });
+    h.walkTo(48 * HOUR_MS);
+    const help = h.help();
+    expect(help.proposals[0]).toMatchObject({ kind: "plan-split", taskId: null });
+    const grant = h.authority(help, h.extra!.loose.id);
+    expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "proposal" });
+    expect(h.launcher.starts).toHaveLength(0);
+    expect(existsSync(path.join(h.dir, "help-claims.json"))).toBe(false);
+  });
+
+  it("refuses at the claim when the 48 h route's plan is parked during the prior worker's poll", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    priorWorker(h, h.independent!.id);
+    const grant = h.authority(h.help(), h.independent!.id);
     expect(h.api.helpOverTime(["midi"], [grant]).find((entry) => entry.title === LISTEN)!.mode).toBe("authorized");
     const hold = h.launcher.holdPoll();
     const advancing = h.api.advanceHelp(h.deps, [grant]);
     await hold.inside;
-    h.api.parkPlan("midi", h.prep!.planId, { wake: { kind: "someday" }, why: "Later" });
+    h.api.parkPlan("midi", h.independent!.planId, { wake: { kind: "someday" }, why: "Later" });
     hold.release();
     expect((await advancing)[0]).toMatchObject({ action: "deferred", reason: expect.stringContaining("back burner") });
     expect(h.launcher.starts).toHaveLength(0);
   });
 
-  it("refuses at the claim when the target's dependency reopens during the prior worker's poll", async () => {
-    const h = host({ authorized: true, prep: true });
+  it("refuses at the claim when the 48 h route's dependency reopens during the prior worker's poll", async () => {
+    const h = host({ authorized: true });
     h.api.store.updateProject("midi", (project) => {
-      const prep = project.tasks.find((task) => task.id === h.prep!.id)!;
-      project.tasks.push({ ...prep, id: "task_record", title: "Record the clip", status: "done", order: prep.order - 1, attempts: [], dependsOn: [] });
-      prep.dependsOn = ["task_record"];
+      const route = project.tasks.find((task) => task.id === h.independent!.id)!;
+      project.tasks.push({ ...route, id: "task_record", title: "Record the clip", status: "done", order: route.order - 1, attempts: [], dependsOn: [] });
+      route.dependsOn = ["task_record"];
     });
-    h.walkTo(24 * HOUR_MS);
-    priorWorker(h, h.prep!.id);
-    const grant = h.authority(h.help(), h.prep!.id);
+    h.walkTo(48 * HOUR_MS);
+    priorWorker(h, h.independent!.id);
+    const help = h.help();
+    expect(help.proposals[0]).toMatchObject({ kind: "independent-route", taskId: h.independent!.id });
+    const grant = h.authority(help, h.independent!.id);
     const hold = h.launcher.holdPoll();
     const advancing = h.api.advanceHelp(h.deps, [grant]);
     await hold.inside;
