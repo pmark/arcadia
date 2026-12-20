@@ -1527,7 +1527,13 @@ export class LoopApi {
       const refusal = stepBusyReason(project, step) ?? (linked ? samePlanBarrier(project, linked) : null) ?? launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
       const goal = board!.projects.find((item) => item.slug === step.project)?.goal ?? "";
-      const taskId = this.mutate(step.project, (fresh) => prepareStepTask(fresh, step, goal, this.clock()));
+      const taskId = this.mutate(step.project, (fresh) => {
+        const id = prepareStepTask(fresh, step, goal, this.clock());
+        // Staged: a new task its plan's order still holds (an earlier operator step) is refused before this write, so nothing is kept.
+        const barrier = samePlanBarrier(fresh, requireTask(fresh, id));
+        if (barrier) throw new Error(barrier);
+        return id;
+      });
       if (step.taskId !== taskId) {
         // Link the step before starting, so a crash in between still shows the task on the board.
         board!.updatedAt = this.clock().toISOString();

@@ -232,6 +232,28 @@ describe("plan barriers", () => {
   });
 });
 
+describe("a refused first launch leaves nothing behind (#3734)", () => {
+  it("an unlinked step held by an earlier operator step in the board plan is refused, first and again, with no task, link or project change", async () => {
+    const h = host();
+    const s = h.source();
+    h.api.updateSettings("midi", { maxConcurrent: 3 });
+    await s.launchStep("PREP");
+    const planId = h.api.getProject("midi").tasks[0].planId;
+    // An operator step of the board plan, ahead of anything added later.
+    h.api.addTask("midi", { planId, title: "Plug in the keyboard", acceptance: ["Plugged in"], owner: "operator", instructions: ["Plug it in"] });
+    const projectFile = join(h.dir, "projects", "midi.json");
+    const files = () => [readFileSync(projectFile, "utf8"), readFileSync(join(h.dir, "board.json"), "utf8")];
+    const before = files();
+    for (const press of [() => s.launchStep("NOTES"), () => h.api.launchBoardStep("NOTES", h.deps)]) {
+      await expect(press()).rejects.toThrow(/waits for "Plug in the keyboard" in the same plan.*Proposal:/);
+      expect(files()).toEqual(before);
+    }
+    expect(h.step("NOTES").taskId).toBeUndefined();
+    expect(h.api.getProject("midi").tasks).toHaveLength(2);
+    expect(h.launcher.starts).toHaveLength(1);
+  });
+});
+
 describe("rechecked at launch", () => {
   it("each refusal names its reason and starts no worker; a duplicate request starts at most one", async () => {
     const h = host();
@@ -740,6 +762,88 @@ describe("asking the host again about one press (#3732)", () => {
     const focus = await device(h.source(), <Focus step={null} />);
     expect(focus.buttons(focus.row("PREP"))).not.toContain("Launch agent");
     expect(focus.buttons(focus.row("NOTES"))).toContain("Launch agent");
+  });
+});
+
+describe("a press stays with the step it was made on (#3735)", () => {
+  const moved = (h: ReturnType<typeof host>) => {
+    h.api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: mkdtempSync(join(tmpdir(), "arcadia-ppn-")) });
+    h.api.importBoard({
+      title: "Focus",
+      projects: [{ slug: "midi", title: "MIDI Opener", goal: "Verify an input", stand: [] }, { slug: "ppn", title: "Private Practice Now", goal: "Launch", stand: [] }],
+      steps: [
+        { code: "PREP", project: "ppn", kind: "agent", title: "Write the welcome email", acceptance: ["Email drafted"] },
+        { code: "NOTES", project: "midi", kind: "agent", title: "Draft the release notes", acceptance: ["Notes drafted"] }
+      ]
+    });
+  };
+
+  it.each(["answered", "lost"])("a %s press on project A's PREP neither blocks nor describes project B's PREP after an import and reload", async (how) => {
+    const h = host();
+    const source = h.source();
+    const real = source.launchStep.bind(source);
+    source.launchStep = async (code, revision, key) => {
+      if (how === "lost") throw new TypeError("Failed to fetch");
+      return real(code, revision, key);
+    };
+    const before = await device(source, <Focus step="PREP" />);
+    await before.press("Launch agent");
+    expect(sessionStorage.getItem(PENDING_LAUNCHES_KEY)).toContain('"project":"midi"');
+    moved(h);
+    const after = await reload(before, h.source(), <Focus step="PREP" />);
+    expect(h.step("PREP")).toMatchObject({ project: "ppn", task: null });
+    expect(after.sheet()!.querySelector("[data-launch]")).toBeNull();
+    expect(after.buttons()).not.toContain("Ask the host again");
+    await after.press("Launch agent");
+    expect(h.step("PREP").task).toMatchObject({ status: "running", attempts: 1 });
+    expect(h.launcher.starts.map((r) => r.task.title)).toEqual(how === "lost" ? ["PREP: Write the welcome email"] : ["PREP: Prepare the input notes", "PREP: Write the welcome email"]);
+    expect(after.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+  });
+
+  it("in a mounted tab, A's late answer neither overwrites nor adopts over a press made since on B's step with the same code", async () => {
+    const h = host();
+    const source = h.source();
+    const real = source.launchStep.bind(source);
+    const gates: Record<string, () => void> = {};
+    const gate = (name: string) => new Promise<void>((resolve) => (gates[name] = resolve));
+    let presses = 0;
+    source.launchStep = async (code, revision, key) => {
+      presses += 1;
+      if (presses === 1) {
+        // A reaches the host; its answer is held on the way back.
+        const saved = await real(code, revision, key);
+        await gate("A");
+        return saved;
+      }
+      // B is held before it reaches the host.
+      await gate("B");
+      return real(code, revision, key);
+    };
+    const focus = await device(source, <Focus step="PREP" />);
+    await focus.press("Launch agent");
+    await vi.waitFor(() => expect(h.launcher.starts).toHaveLength(1));
+    const keyA = (JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { requestKey: string }>).PREP.requestKey;
+    moved(h);
+    await focus.refresh();
+    // A different step under the same code: reviewed before any press.
+    await focus.press("Review this step again");
+    await focus.press("Launch agent");
+    const stored = () => (JSON.parse(sessionStorage.getItem(PENDING_LAUNCHES_KEY)!) as Record<string, { requestKey: string; project: string; phase: string }>).PREP;
+    const keyB = stored().requestKey;
+    expect(stored()).toMatchObject({ project: "ppn", phase: "requested" });
+    expect(keyB).not.toBe(keyA);
+    gates.A();
+    await settle();
+    // A's late answer changed nothing: B is still Requested on B's own sheet.
+    expect(stored()).toMatchObject({ requestKey: keyB, project: "ppn", phase: "requested" });
+    expect(focus.sheet()!.textContent).not.toContain("This step changed.");
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Requested");
+    gates.B();
+    await settle(10);
+    await focus.refresh();
+    expect(stored()).toMatchObject({ requestKey: keyB, project: "ppn", phase: "answered" });
+    expect(focus.sheet()!.querySelector("[data-launch]")!.getAttribute("data-launch")).toBe("Running");
+    expect(h.launcher.starts.map((r) => r.task.title)).toEqual(["PREP: Prepare the input notes", "PREP: Write the welcome email"]);
   });
 });
 

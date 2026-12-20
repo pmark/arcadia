@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, OperatorSource, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
 import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
-import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, setLaunchRefusal, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
+import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
@@ -1122,20 +1122,21 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
   const { source, refresh } = useSourceWithRefresh();
   const pending = usePendingLaunch(step.code);
   const refusal = useLaunchRefusal(step.code);
-  const keep = (value: PendingLaunch | null) => setPendingLaunch(step.code, value);
   /** One deliberate press, new or asked again with its own key and reviewed revision. */
   const dispatch = async (entry: PendingLaunch) => {
-    if (pendingLaunch(step.code)?.phase === "requested") return;
+    const current = pendingLaunch(step.code);
+    if (current?.phase === "requested" && sameStep(step, current)) return;
+    // Every later write is for this press only, compared by its key.
+    const keep = (value: PendingLaunch | null) => settlePendingLaunch(step.code, entry.requestKey, value);
     setLaunchRefusal(step.code, null);
-    keep({ ...entry, phase: "requested" });
+    setPendingLaunch(step.code, { ...entry, phase: "requested" });
     let saved: BoardStep;
     try {
       saved = await source.launchStep(step.code, entry.revision, entry.requestKey);
     } catch (error) {
       if (hostRefused(error)) {
         // The host refused it with its reason, under its lock: nothing started for this key.
-        keep(null);
-        setLaunchRefusal(step.code, (error as Error).message);
+        if (keep(null)) setLaunchRefusal(step.code, (error as Error).message);
       } else {
         keep({ ...entry, phase: "unknown" });
       }
@@ -1143,7 +1144,8 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
       return;
     }
     // The host answered: what this page does with the answer afterwards can't make it unknown again.
-    keep({ ...entry, phase: "answered" });
+    // A late answer to a press since replaced adopts nothing: the newer press keeps the view.
+    if (!keep({ ...entry, phase: "answered" })) return refresh();
     try {
       onSaved?.(saved);
       notifyWrote();
@@ -1196,7 +1198,7 @@ export function StepAction({ step, board, large = false, onSaved }: { step: Boar
       const launch = () => {
         // The click boundary: another view of this step may have sent one already.
         if (!mayRequestLaunch(step)) return;
-        void dispatch({ baseline: launchBaseline(step), phase: "requested", requestKey: newRequestKey(), ...(step.selectionRevision ? { revision: step.selectionRevision } : {}) });
+        void dispatch({ baseline: launchBaseline(step), phase: "requested", requestKey: newRequestKey(), project: step.project, ...(step.selectionRevision ? { revision: step.selectionRevision } : {}) });
       };
       action = (
         <button type="button" className={`btn${size}`} onClick={launch}>

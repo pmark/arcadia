@@ -33,6 +33,19 @@ export interface PendingLaunch {
   requestKey?: string;
   /** The step revision the operator reviewed when pressing; asking again sends the same one. */
   revision?: string;
+  /** The project of the step pressed: a board import that gives its code to another project's step leaves this press behind. */
+  project?: string;
+}
+
+/**
+ * Is this the step the press was made on? Same project and, once it had a
+ * task, the same linked task. A record without a project (saved before
+ * projects were kept) is taken as it is.
+ */
+export function sameStep(step: BoardStep, entry: PendingLaunch): boolean {
+  if (entry.project === undefined) return true;
+  const linked = step.task?.id ?? step.taskId ?? null;
+  return entry.project === step.project && (entry.baseline.taskId === null || entry.baseline.taskId === linked);
 }
 
 /** A fresh key for one deliberate press. */
@@ -49,7 +62,7 @@ export function newRequestKey(): string {
  * the attempt it already has, or, having none, runs every rail as for a new press.
  */
 export function mayAskAgain(step: BoardStep, entry: PendingLaunch | null): entry is PendingLaunch & { requestKey: string } {
-  return Boolean(entry && entry.phase === "unknown" && entry.requestKey && !launchedAttempt(step, entry));
+  return Boolean(entry && entry.phase === "unknown" && entry.requestKey && sameStep(step, entry) && !launchedAttempt(step, entry));
 }
 
 export type LaunchWord = "Requested" | "Checking start" | "Running" | "Finished" | "Failed";
@@ -97,7 +110,7 @@ function superseded(step: BoardStep, entry: PendingLaunch): boolean {
 
 /** This step's pending press, unless the host's records show it settled behind a later attempt. */
 export function livePending(step: BoardStep, entry: PendingLaunch | null): PendingLaunch | null {
-  return entry && !superseded(step, entry) ? entry : null;
+  return entry && sameStep(step, entry) && !superseded(step, entry) ? entry : null;
 }
 
 /**
@@ -181,7 +194,7 @@ function hydrate(): void {
 
 function parsePending(value: unknown): PendingLaunch | null {
   if (!value || typeof value !== "object") return null;
-  const v = value as { baseline?: unknown; phase?: unknown; requestKey?: unknown; revision?: unknown };
+  const v = value as { baseline?: unknown; phase?: unknown; requestKey?: unknown; revision?: unknown; project?: unknown };
   if (!v.baseline || typeof v.baseline !== "object") return null;
   const b = v.baseline as Partial<Record<keyof LaunchBaseline, unknown>>;
   if (v.phase !== "requested" && v.phase !== "answered" && v.phase !== "unknown") return null;
@@ -191,7 +204,8 @@ function parsePending(value: unknown): PendingLaunch | null {
     baseline: { taskId: b.taskId, attemptId: b.attemptId, attempts: b.attempts },
     phase: v.phase,
     ...(typeof v.requestKey === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v.requestKey) ? { requestKey: v.requestKey } : {}),
-    ...(typeof v.revision === "string" ? { revision: v.revision } : {})
+    ...(typeof v.revision === "string" ? { revision: v.revision } : {}),
+    ...(typeof v.project === "string" ? { project: v.project } : {})
   };
 }
 
@@ -208,6 +222,17 @@ function persist(): void {
 export function pendingLaunch(code: string): PendingLaunch | null {
   hydrate();
   return pending.get(code) ?? null;
+}
+
+/**
+ * A press's later outcome (answered, refused, lost), written only while the
+ * slot still holds that same press: a late answer never overwrites another
+ * press made since, on this step or on another step given its code.
+ */
+export function settlePendingLaunch(code: string, requestKey: string | undefined, value: PendingLaunch | null): boolean {
+  if (pendingLaunch(code)?.requestKey !== requestKey) return false;
+  setPendingLaunch(code, value);
+  return true;
 }
 
 /** Called only from a deliberate press: when it is sent, answered, refused or its answer is lost. */
@@ -254,7 +279,7 @@ export function usePendingLaunch(code: string): PendingLaunch | null {
  */
 export function mayRequestLaunch(step: BoardStep): boolean {
   const stored = pendingLaunch(step.code);
-  if (stored?.phase === "requested") return false;
+  if (stored?.phase === "requested" && sameStep(step, stored)) return false;
   const current = livePending(step, stored);
   if (!current) return true;
   return Boolean(launchedAttempt(step, current)?.endedAt);
