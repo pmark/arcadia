@@ -494,7 +494,7 @@ function send(res: ServerResponse, status: number, value: unknown): void {
       return;
     }
   }
-  if (text.length >= GZIP_MIN_BYTES && /\bgzip\b/.test(String(req?.headers["accept-encoding"] ?? ""))) {
+  if (Buffer.byteLength(text) >= GZIP_MIN_BYTES && takesGzip(req?.headers["accept-encoding"])) {
     res.setHeader("content-encoding", "gzip");
     res.end(gzipSync(text, { level: 1 }));
     return;
@@ -502,11 +502,24 @@ function send(res: ServerResponse, status: number, value: unknown): void {
   res.end(text);
 }
 
-/** If-None-Match holds this tag (one of a list, or *). Weak tags compare by their value. */
+/** If-None-Match holds this tag (one of a list, or *). Weak tags compare by their value; a comma inside quotes is part of a tag. */
 export function matchesTag(header: string | string[] | undefined, tag: string): boolean {
   if (!header) return false;
-  const list = (Array.isArray(header) ? header.join(",") : header).split(",").map((t) => t.trim().replace(/^W\//, ""));
-  return list.includes("*") || list.includes(tag);
+  const list = (Array.isArray(header) ? header.join(",") : header).match(/(?:W\/)?"[^"]*"|\*/g) ?? [];
+  return list.some((t) => t === "*" || t.replace(/^W\//, "") === tag);
+}
+
+/** Accept-Encoding takes gzip (or any coding), unless it is refused with q=0. */
+export function takesGzip(header: string | string[] | undefined): boolean {
+  const codings = String(header ?? "").split(",").map((c) => c.trim().toLowerCase().split(/\s*;\s*/));
+  const quality = (name: string) => {
+    const found = codings.find(([n]) => n === name);
+    if (!found) return null;
+    const q = found.slice(1).find((p) => p.startsWith("q="));
+    return q ? Number(q.slice(2)) : 1;
+  };
+  const q = quality("gzip") ?? quality("*");
+  return q !== null && q > 0;
 }
 
 async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {

@@ -59,7 +59,10 @@ export function useChatScroll(box: RefObject<HTMLElement | null>, content: RefOb
     };
     // Grown (a line, a streamed word, a picture loading) or the box itself resized (a keyboard): back to the end if following.
     const pin = () => {
-      if (follow.current && !nearEnd(el, 1)) el.scrollTop = el.scrollHeight;
+      if (follow.current && !nearEnd(el, 1)) {
+        el.scrollTop = el.scrollHeight;
+        last = el.scrollTop;
+      }
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pin);

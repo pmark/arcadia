@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gunzipSync } from "node:zlib";
-import { createOperatorHandler, matchesTag } from "../../server/handler.ts";
+import { createOperatorHandler, matchesTag, takesGzip } from "../../server/handler.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { createHttpSource } from "./http.ts";
 import { sameShallow } from "./data.tsx";
@@ -55,6 +55,9 @@ describe("the host: a read carries its tag, and an unchanged one comes back empt
       expect(again.body.length).toBe(0);
       expect(matchesTag(`W/${tag}, "other"`, tag)).toBe(true);
       expect(matchesTag('"other"', tag)).toBe(false);
+      // A comma or star inside quotes is part of a tag, not a list.
+      expect(matchesTag('"a,*,b"', tag)).toBe(false);
+      expect(matchesTag("*", tag)).toBe(true);
     });
   });
 
@@ -63,6 +66,10 @@ describe("the host: a read carries its tag, and an unchanged one comes back empt
       const big = await get(`${base}/api/v1/projects/ppn`, { "accept-encoding": "gzip" });
       expect(big.headers["content-encoding"]).toBe("gzip");
       expect(JSON.parse(gunzipSync(big.body).toString("utf8"))).toMatchObject({ slug: "ppn" });
+      expect(takesGzip("gzip;q=0, identity")).toBe(false);
+      expect(takesGzip("br, gzip;q=0.5")).toBe(true);
+      expect(takesGzip("*")).toBe(true);
+      expect(takesGzip(undefined)).toBe(false);
       const small = await get(`${base}/api/v1/personas`, { "accept-encoding": "gzip" });
       expect(small.headers["content-encoding"]).toBeUndefined();
       expect(Array.isArray(JSON.parse(small.body.toString("utf8")))).toBe(true);

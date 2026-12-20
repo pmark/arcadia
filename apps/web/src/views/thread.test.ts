@@ -533,6 +533,8 @@ describe("calm and quick (pmark, 2026-12-20)", () => {
     expect(turnIn({ ...turn, about: undefined }, { key: "topic:general" })).toBeDefined();
     // Once the host files it, its thread is where it was filed.
     expect(turnIn({ ...turn, said: { ...op("Ship it"), thread: { key: "topic:billing", title: "Billing" } } }, { key: "topic:billing" })).toBeDefined();
+    // The host's own word on where it went wins over where it was asked.
+    expect(turnIn({ ...turn, said: { ...op("Ship it"), thread: undefined, about: { kind: "task", id: "t2" } } }, { key: "task:t2" })).toBeDefined();
     // A turn sent without words (nothing to draw) is never drawn here.
     expect(turnIn({ ...turn, words: undefined }, { key: "task:t1" })).toBeUndefined();
   });
