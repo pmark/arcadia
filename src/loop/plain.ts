@@ -69,8 +69,7 @@ const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
   take_snapshot: new Set(["verbose", "filePath"]),
   list_console_messages: new Set(["pageSize", "pageIdx", "types", "includePreservedMessages"]),
   get_console_message: new Set(["msgid"]),
-  list_network_requests: new Set(["pageSize", "pageIdx", "resourceTypes", "includePreservedRequests"]),
-  // get_network_request is left out: it returns headers and bodies (cookies, tokens) of any page the browser loaded.
+  // Network tools are left out: request URLs, headers and bodies (cookies, tokens) of any page the browser loaded.
   wait_for: new Set(["text", "timeout"]),
   resize_page: new Set(["width", "height"])
 };
@@ -100,7 +99,9 @@ function ownPageFile(raw: string, workspace: string | null | undefined): string 
   try {
     const url = new URL(raw);
     if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
-    const file = fileURLToPath(url);
+    const named = fileURLToPath(url);
+    // The real file, links followed, so a link can't point into .git or node_modules.
+    const file = fs.realpathSync(named);
     const parts = file.split(/[\\/]+/).map((part) => part.toLowerCase());
     if (!/\.html?$/i.test(file) || parts.includes(".git") || parts.includes("node_modules")) return null;
     return inside(file, workspace) && !secretFile(file) ? file : null;

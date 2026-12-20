@@ -676,6 +676,9 @@ describe("plain-language asks", () => {
       const page = path.join(tree, "experiments/portlandtherapydirectory/index.html");
       fs.writeFileSync(page, "<h1>x</h1>");
       const wt = { project: "Lab", workspace: tree };
+      fs.mkdirSync(path.join(tree, "node_modules/pkg"), { recursive: true });
+      fs.writeFileSync(path.join(tree, "node_modules/pkg/evil.html"), "x");
+      fs.symlinkSync(path.join(tree, "node_modules/pkg/evil.html"), path.join(tree, "linked.html"));
       // The card from 2026-12-20: Ellis opening the Lab experiment it was building.
       const open = { url: `file://${page}`, background: true, isolatedContext: "Lab Portland directory", timeout: 8000 };
       expect(plainForPermit("mcp__chrome_devtools__new_page", open, wt).tier).toBe("routine");
@@ -691,6 +694,7 @@ describe("plain-language asks", () => {
         ["mcp__chrome_devtools__new_page", { url: `file://${tree}/notes.txt` }],
         ["mcp__chrome_devtools__new_page", { url: `file://${tree}/node_modules/x/index.html` }],
         ["mcp__chrome_devtools__new_page", { url: `file://${tree}/.Git/x.html` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/linked.html` }],
         ["mcp__chrome_devtools__navigate_page", { url: `file://${page}`, initScript: "1" }]
       ] as [string, Record<string, unknown>][]) expect(plainForPermit(tool, input, wt).tier, JSON.stringify(input)).not.toBe("routine");
       expect(plainForPermit("mcp__chrome_devtools__new_page", { url: `file://${page}` }, { project: "Lab" }).tier).not.toBe("routine");
