@@ -290,6 +290,8 @@ keys: vitest, focused test, pnpm test, double dash, whole suite
 Use `pnpm exec vitest run tests/notes-to-self.test.ts` for this document's checks.
 Here, `pnpm test -- tests/notes-to-self.test.ts` launched unrelated tests; avoid the extra `--` on this pnpm installation.
 
+The `apps/web` config (`vitest run --root .`) includes only `*.test.ts`. Its React render tests (`apps/web/server/*.test.tsx`) run from the repository root: `npx vitest run apps/web/server/workPriority.test.tsx`. In a Claude Code sandbox, server tests that listen on a port time out after 120 s, and Playwright's Chromium aborts with `MachPortRendezvousServer … Permission denied`. Rerun those outside the sandbox. Verified 2026-12-20 (#3745).
+
 ## Do not reuse a succeeded rehearsal Grant
 
 keys: v6, Grant, recovery, rehearsal, literal split, browser close, ledger
