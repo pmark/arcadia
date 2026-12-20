@@ -7,7 +7,7 @@ import { go } from "../client/router.ts";
 import { projectCompass, type CompassAction, type CompassMove } from "../design/compass.ts";
 import { Failed } from "./Reading.tsx";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
-import { heldRequestsLine, priorityRequests, projectPriority, useWorkPriority } from "./WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 import { SharedNext } from "./SharedNext.tsx";
 
 /** What an ask says while it goes, with the coordinator's shown name. */
@@ -167,16 +167,28 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           )}
         </div>
       )}
-      {(ranked || shared) && priority.data && (
+      {shared && priority.data && (
         <div className="stack">
           {heldLine && <p className="t-small">{heldLine}</p>}
           {/* The same next step Focus shows, scoped to this project (components/SharedNext.tsx). Pause lives in the header. */}
           <SharedNext project={slug} pause={false} />
         </div>
       )}
+      {/* An older host sends the order without project status: its first item here, as before. */}
+      {!shared && ranked && priority.data && (
+        <div className="stack" data-work-revision={priority.data.revision}>
+          {heldLine && <p className="t-small">{heldLine}</p>}
+          {ranked.here && <>
+            <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
+            <p className="t-small">{ranked.here.explanation}</p>
+          </>}
+          {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{ranked.elsewhere.title}</a></p>}
+          {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+        </div>
+      )}
       {compass.moves.length > 0 && (
         <div className="options compass-moves" role="group" aria-label="Next moves">
-          {compass.moves.filter((move) => !ranked || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
+          {compass.moves.filter((move) => (!ranked && !shared) || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
             m.action.kind === "open-link" ? (
               <a key={m.id} className="option option-tap" href={m.action.url} target="_blank" rel="noreferrer" data-quiet="">
                 <span className="option-label">{m.label}</span>

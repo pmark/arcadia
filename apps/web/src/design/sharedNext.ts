@@ -17,8 +17,10 @@ export function span(ms: number): string {
 
 /** How long it has waited for the operator, from the host's wait clock. */
 export function waitWords(work: RankedWork, now: number): string {
-  if (!work.actionableAt) return "Unknown";
-  return `Ready for ${span(now - Date.parse(work.actionableAt))}`;
+  const at = work.actionableAt ? Date.parse(work.actionableAt) : NaN;
+  // An unreadable time, or one after this read, says nothing true about the wait.
+  if (!Number.isFinite(at) || !Number.isFinite(now) || at > now) return "Unknown";
+  return `Ready for ${span(now - at)}`;
 }
 
 export function effortWords(work: RankedWork): string {
@@ -27,8 +29,8 @@ export function effortWords(work: RankedWork): string {
 
 /** What delay costs, when the record says when. */
 export function consequenceWords(work: RankedWork, now: number): string {
-  if (!work.consequenceAt) return "No deadline recorded";
-  const at = Date.parse(work.consequenceAt);
+  const at = work.consequenceAt ? Date.parse(work.consequenceAt) : NaN;
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return "No deadline recorded";
   return at <= now ? `Consequence passed ${span(now - at)} ago` : `Consequence in ${span(at - now)}`;
 }
 
@@ -67,6 +69,8 @@ export interface SharedView {
   elsewhere: RankedWork | null;
   status: ProjectWorkStatus | null;
   moving: { project: string; taskId: string; title: string }[];
+  /** Focus: other projects that are stale, failed or off, one line each, so the top project's status hides none. */
+  alerts: ProjectWorkStatus[];
   /** Project scope: what runs in other projects. */
   movingElsewhere: { project: string; taskId: string; title: string }[];
   rotationAvailable: boolean;
@@ -84,6 +88,7 @@ export function sharedView(priority: WorkPriority, scope: string | null): Shared
   const movingIn = (here: boolean) => statuses.filter((s) => !scope || (s.project === scope) === here).flatMap((s) => s.moving.map((m) => ({ project: s.title, ...m })));
   return {
     revision: priority.revision, top, batch: ranked.slice(1, 4), elsewhere, status, moving: movingIn(true),
-    movingElsewhere: scope ? movingIn(false) : [], rotationAvailable: priority.rotationAvailable
+    movingElsewhere: scope ? movingIn(false) : [], rotationAvailable: priority.rotationAvailable,
+    alerts: scope ? [] : statuses.filter((s) => s !== status && (s.cause === "stale" || s.cause === "failed" || s.cause === "off"))
   };
 }

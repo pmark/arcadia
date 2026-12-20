@@ -6,10 +6,12 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { raiseCard } from "../../../src/loop/cards.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import type { OperatorSource } from "../src/contract/operator.ts";
-import { whyFirst } from "../src/design/sharedNext.ts";
+import { consequenceWords, waitWords, whyFirst } from "../src/design/sharedNext.ts";
+import { PRIORITY_STALE } from "../src/components/WorkPriority.tsx";
 import { Focus } from "../src/views/Focus.tsx";
 import { Project } from "../src/views/Project.tsx";
 import { createLoopSource } from "./loopSource.ts";
@@ -230,4 +232,92 @@ it("why first falls back plainly when nothing else is ready", () => {
   expect(whyFirst(work, undefined).at(-1)).toBe("Nothing else is ready to compare it with.");
   expect(whyFirst(work, { ...work, id: "y", title: "Y", impact: 0 }).at(-1)).toMatch(/ties with “Y”/);
   expect(whyFirst({ ...work, impact: 2 }, { ...work, id: "y", title: "Y" }).at(-1)).toBe("It comes before “Y” because it unblocks more work than “Y”.");
+});
+
+const question = (h: ReturnType<typeof host>, title: string) => h.api.store.updateCards((file) => raiseCard(file, {
+  kind: "needs-you", project: "midi", taskId: null, questionKey: title, title, body: "Review the change.",
+  options: [{ id: "yes", label: "Keep it", consequence: "Keep the current design" }, { id: "no", label: "Change it", consequence: "Revise the design" }]
+}, AT).card);
+const count = (el: HTMLElement, text: string) => (el.textContent ?? "").split(text).length - 1;
+
+it("an older host's order without statuses keeps the base recommendation on Focus and Project, with no shared panel", async () => {
+  const h = host();
+  h.plan();
+  const card = question(h, "Review the listing");
+  // A healthy legacy answer: the ranked order alone, as hosts before REQ-07 send it.
+  const legacy = (source: OperatorSource) => {
+    const read = source.workPriority!.bind(source);
+    source.workPriority = async () => {
+      const full = await read();
+      if (!full) return full;
+      const { statuses: _s, observedAt: _o, uncertain: _u, ...order } = full;
+      return order;
+    };
+  };
+  const focus = await render(h, <Focus step={null} />, legacy);
+  const project = await render(h, <Project slug="midi" tab="map" sheet={null} />, legacy);
+  for (const view of [focus, project]) {
+    expect(view.el.querySelector(".shared-next")).toBeNull();
+    expect(view.el.textContent).not.toMatch(/No milestone in motion|Nothing is running|Why nothing is next/);
+    expect([...view.el.querySelectorAll("a")].some((a) => a.textContent === card.title)).toBe(true);
+    expect(view.el.textContent).not.toContain(PRIORITY_STALE);
+  }
+  const panel = focus.panel()!;
+  expect(panel.querySelector("a")?.textContent).toBe(card.title);
+  expect(panel.textContent).toContain("This host doesn't report project status");
+  // The compass's own heading comes back for an older host.
+  expect(project.el.querySelector(".compass-heading")?.textContent).toContain("Release 1.1");
+});
+
+it("a retained stale order shows one notice, clears its suggestions and recovers on a fresh read", async () => {
+  const h = host();
+  h.plan();
+  const card = question(h, "Review the listing");
+  let fail = false;
+  const failing = (source: OperatorSource) => {
+    const read = source.workPriority!.bind(source);
+    source.workPriority = () => fail ? Promise.reject(new Error("Host unreachable")) : read();
+  };
+  const focus = await render(h, <Focus step={null} />, failing);
+  const project = await render(h, <Project slug="midi" tab="map" sheet={null} />, failing);
+  for (const view of [focus, project]) expect(primary(view.panel()!).map((b) => b.textContent)).toEqual([card.title]);
+  fail = true;
+  for (const view of [focus, project]) await view.click([...view.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
+  const before = JSON.stringify([h.api.getProject("midi"), h.api.listCards()]);
+
+  // Focus: one stale notice, no stage pick or card answers, and the open request only as an unverified browse row.
+  expect(count(focus.el, "Couldn't refresh")).toBe(1);
+  expect(focus.el.textContent).not.toContain(PRIORITY_STALE);
+  expect(focus.el.textContent).not.toMatch(/Keep it|Change it/);
+  expect(focus.el.querySelector("#waiting-title")?.textContent).toBe("Open requests, not rechecked");
+  const row = focus.el.querySelector<HTMLAnchorElement>(`a[aria-label^="Open: ${card.title}"]`);
+  expect(row?.getAttribute("href")).toBe(`#/focus/card/${card.id}`);
+  expect(primary(focus.panel()!).map((b) => b.textContent)).toEqual(["Check again"]);
+  // Project: the same notice and no answer moves from the compass.
+  expect(primary(project.panel()!).map((b) => b.textContent)).toEqual(["Check again"]);
+  expect(project.el.querySelector(".compass-moves")?.textContent ?? "").not.toMatch(/Keep it|Change it/);
+  expect(JSON.stringify([h.api.getProject("midi"), h.api.listCards()])).toBe(before);
+
+  // A card chosen explicitly still opens on the stage through its normal route, with the one stale notice above it.
+  fail = false;
+  const chosen = await render(h, <Focus step={null} focus={{ kind: "card", id: card.id }} />, failing);
+  fail = true;
+  await chosen.click([...chosen.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
+  expect(chosen.el.textContent).toContain("Keep it");
+  expect(count(chosen.el, PRIORITY_STALE)).toBe(1);
+  expect(chosen.el.querySelector(".shared-next")).toBeNull();
+
+  fail = false;
+  for (const view of [focus, project]) await view.click(primary(view.panel()!)[0]);
+  for (const view of [focus, project]) expect(primary(view.panel()!).map((b) => b.textContent)).toEqual([card.title]);
+  expect(focus.el.querySelector("#waiting-title")?.textContent).toBe("Needs you");
+  expect(count(focus.el, "Couldn't refresh")).toBe(0);
+});
+
+it("wait and consequence words stay truthful for unreadable or future times", () => {
+  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "", impact: 0, consequenceAt: "not a time", actionableAt: "2026-12-19T19:00:00.000Z", effortMinutes: null };
+  expect(waitWords(work, +AT)).toBe("Unknown");
+  expect(waitWords({ ...work, actionableAt: "garbage" }, +AT)).toBe("Unknown");
+  expect(waitWords({ ...work, actionableAt: "2026-12-19T17:00:00.000Z" }, +AT)).toBe("Ready for 1 hour");
+  expect(consequenceWords(work, +AT)).toBe("No deadline recorded");
 });

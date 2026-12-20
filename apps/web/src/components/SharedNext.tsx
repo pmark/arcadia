@@ -86,6 +86,7 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
         </div>
       )}
       {view.elsewhere && !stale && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(view.elsewhere)}>{view.elsewhere.title}</a></p>}
+      {!stale && view.alerts.map((a) => <p key={a.project} className="t-small" data-alert={a.cause}>{a.title}: {a.text}</p>)}
       {!view.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
       <nav className="row shared-also t-small" aria-label="Also here">
         {scope && <a href={href({ name: "project", slug: scope, tab: "history", sheet: null })}>Conversation</a>}

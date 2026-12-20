@@ -26,7 +26,7 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
-import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 import { SharedNext } from "../components/SharedNext.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
@@ -60,7 +60,11 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const { eligible, held } = priorityRequests(cards.data ?? [], currentPriority);
   const allOpen = priority.state === "reading" ? [] : eligible;
   const heldLine = heldRequestsLine(held.length);
-  const priorityNotice = priority.state === "reading" || currentPriority ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
+  // A host that reports project status gets the shared panel (components/SharedNext.tsx). An older host's order keeps the
+  // base recommendation. A failed refresh on the new host keeps the panel's own stale notice and clears every suggestion until a fresh read.
+  const shared = !!priority.data?.statuses;
+  const sharedStale = shared && priority.state === "error";
+  const priorityNotice = priority.state === "reading" || currentPriority || (sharedStale && !chosen) ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
@@ -105,9 +109,11 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
-  const stageCardId = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
+  // On a retained stale order the unchosen stage isn't drawn, so it holds back nothing from the index.
+  const stageHidden = !chosen && sharedStale;
+  const stageCardId = stageHidden ? undefined : stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
   const open = allOpen.filter((c) => c.id !== stageCardId);
-  const focusedStep = stage.kind === "step" ? stage.step.code : null;
+  const focusedStep = !stageHidden && stage.kind === "step" ? stage.step.code : null;
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
   const empty = stage.kind === "calm" && !hasFocusWork(b, portfolio.data);
@@ -143,8 +149,16 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
       {/* The same next step the Project page shows (components/SharedNext.tsx), or the precise reason nothing is next. */}
-      {!chosen && <SharedNext />}
-      {!chosen && (priority.state === "reading" || recommended) ? null : !chosen && heldLine ? null : empty ? (
+      {!chosen && shared && <SharedNext />}
+      {!chosen && !shared && priority.state !== "reading" && recommended ? (
+        <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
+          <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
+          <p className="t-small">{recommended.explanation}</p>
+          {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+          <p className="t-small">This host doesn't report project status, so Focus shows its order without a milestone or idle cause.</p>
+        </section>
+      ) : null}
+      {!chosen && (priority.state === "reading" || recommended || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
@@ -156,7 +170,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       )}
 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
-      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
+      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
       <Notices board={b} />
 
       {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
@@ -734,14 +748,15 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
 }
 
 /** Cards waiting for the operator, one line each; Answer puts the card on the stage. */
-function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT | null }) {
+/** `unverified`: the shared order couldn't refresh, so the rows only browse open requests and claim none needs the operator now. */
+function WaitingCards({ cards, portfolio, unverified = false }: { cards: DecisionCard[]; portfolio: PortfolioT | null; unverified?: boolean }) {
   const projectOf = (slug: string) => portfolio?.projects.find((x) => x.slug === slug) ?? null;
   return (
     <section className="panel stack index-section" aria-labelledby="waiting-title">
       <div className="row">
         <StatusGlyph status="attention" size="md" />
         <h2 id="waiting-title" className="t-heading grow">
-          Needs <span className="t-accent">you</span>
+          {unverified ? "Open requests, not rechecked" : <>Needs <span className="t-accent">you</span></>}
         </h2>
         <span className="count" aria-hidden="true">
           {cards.length}
@@ -757,7 +772,7 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
           return (
             <li key={c.id} className="step-row compact">
               <StatusGlyph status={c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention"} size="md" />
-              <a className="step-main" href={to} aria-label={`Answer: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
+              <a className="step-main" href={to} aria-label={`${unverified ? "Open" : "Answer"}: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>

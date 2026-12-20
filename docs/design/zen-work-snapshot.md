@@ -110,4 +110,6 @@ The Zen launchpad plan's project-focus-shared step (REQ-07) puts one panel, `com
 - **Batch.** Up to three further ranked steps for the panel's scope. The Project page also shows a higher-impact step elsewhere. Links to the Conversation and Vision appear in both places. Pause is in the panel on Focus and in the header on the Project page.
 - **Advances on a receipt.** The panel changes only when a host read changes the order. A mark held in flight leaves both screens on the same step until the host saves it. The next poll or write bump then moves both, with no reload.
 
-An older host that sends the order without statuses falls back to the previous Focus stage and compass heading.
+An older host that sends the order without statuses doesn't get the panel. Focus keeps its earlier recommendation, waiting cards and stage, and says the host doesn't report project status. The Project compass keeps its heading and earlier first item.
+
+A failed refresh on the new host keeps the last read. Focus then shows the panel's one stale notice and Check again, and draws no unchosen stage. Its open requests stay in the index as browse rows under "Open requests, not rechecked". A card or step the operator chose still opens through its normal route, with its own revision checks and the one stale notice. The compass offers no answer moves until a fresh read. On Focus, other projects that are stale, failed or off show one line each under the top action.
