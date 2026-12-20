@@ -702,6 +702,8 @@ describe("plain-language asks", () => {
         ["mcp__chrome_devtools__new_page", { url: `file://${tree}/linked.html` }],
         ["mcp__chrome_devtools__new_page", { url: `file://${tree}/dir.html` }],
         ["mcp__chrome_devtools__new_page", { url: `file://localhost${page}` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/experiments/.%2e/experiments/portlandtherapydirectory/index.html` }],
+        ["mcp__chrome_devtools__new_page", { url: `file://${tree}/experiments/%2e./experiments/portlandtherapydirectory/index.html` }],
         ["mcp__chrome_devtools__new_page", { url: `file://${tree}/experiments/../experiments/portlandtherapydirectory/index.html` }],
         ["mcp__chrome_devtools__navigate_page", { url: `file://${page}`, initScript: "1" }]
       ] as [string, Record<string, unknown>][]) expect(plainForPermit(tool, input, wt).tier, JSON.stringify(input)).not.toBe("routine");

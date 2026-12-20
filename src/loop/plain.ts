@@ -98,7 +98,7 @@ function openPageUrl(tool: string, input: Record<string, unknown>): string | nul
 function ownPageFile(raw: string, workspace: string | null | undefined): string | null {
   try {
     // Before the URL is normalized: no host (not even localhost) and no ".." to climb.
-    if (!raw.startsWith("file:///") || /(^|[\\/])\.\.([\\/]|$)|%2e%2e|%2f|%5c/i.test(raw)) return null;
+    if (!raw.startsWith("file:///") || /(^|[\\/])\.\.([\\/]|$)|%2e|%2f|%5c/i.test(raw)) return null;
     const url = new URL(raw);
     if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
     const named = fileURLToPath(url);
