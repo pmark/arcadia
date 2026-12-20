@@ -26,7 +26,7 @@ import {
 } from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { useKeptText } from "../client/keptWords.ts";
-import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
 type Screen = "home" | "asks" | "start";
 type SelectedRequest = Pick<DecisionCard, "id" | "selectionRevision">;
@@ -87,10 +87,10 @@ export function Zen() {
       </section>
     );
   }
-  const ranked = priority.data?.ranked;
-  const recommendation = ranked?.[0];
-  const asks = ranked?.flatMap(({ target }) => target.kind === "card" ? cards.data!.filter((card) => card.id === target.id) : []);
-  const state = zenState(p, cards.data, asks);
+  const recommendation = priority.state === "ready" ? priority.data?.ranked[0] : undefined;
+  const { eligible, held } = priorityRequests(cards.data, priority.data, priority.state === "ready");
+  const state = zenState(p, cards.data, priority.data || priority.state === "error" ? eligible : undefined);
+  const heldLine = heldRequestsLine(held.length);
   const projectOf = (slug: string) => p.projects.find((project) => project.slug === slug) ?? null;
   const home = () => {
     select(null);
@@ -104,7 +104,7 @@ export function Zen() {
     const current = selected ? state.asks.find((card) => card.id === selected.id) : state.asks[0];
     if (selected && (!current || current.selectionRevision !== selected.selectionRevision)) {
       return <section className="zen"><div className="panel zen-panel stack" role="status">
-        <h1 className="t-title">This request changed.</h1>
+        <h1 className="t-title">{held.some(({ id }) => id === selected.id) ? heldRequestsLine(1) : "This request changed."}</h1>
         {current && <button type="button" className="btn" onClick={() => {
           if (undoAnswer(current.id)) select(current);
         }}>Review this request again</button>}
@@ -126,10 +126,12 @@ export function Zen() {
     );
   }
   if (screen === "start") return <ZenStart projects={p.projects} onDone={home} />;
+  const awaiting = held.length > 0 && state.sentence === "All calm.";
   return (
     <ZenHome
-      sentence={recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : state.sentence}
-      line={recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : state.line}
+      sentence={recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
+      line={recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
+      heldLine={awaiting && !recommendation ? "" : heldLine}
       asks={state.asks}
       projects={p.projects}
       onShow={() => {
@@ -155,6 +157,7 @@ function ZenHome({
   onShow,
   onStart,
   backHome,
+  heldLine,
   recommendation,
   reviewInFocus,
   revision,
@@ -167,6 +170,7 @@ function ZenHome({
   onShow: () => void;
   onStart: () => void;
   backHome: boolean;
+  heldLine: string;
   recommendation?: RankedWork;
   reviewInFocus?: boolean;
   revision?: string;
@@ -185,7 +189,7 @@ function ZenHome({
   const shown = open ? projects.find((project) => project.slug === open) : undefined;
   const canSpeak = speechAvailable();
   const tell = () => {
-    const words = tellMe({ sentence, line }, finished);
+    const words = tellMe({ sentence, line: [line, heldLine].filter(Boolean).join(" ") }, finished);
     setSaid(words);
     void speak(words);
   };
@@ -201,6 +205,7 @@ function ZenHome({
           {sentence}
         </h1>
         {line && <p className="zen-line">{line}</p>}
+        {heldLine && <p className="t-small">{heldLine}</p>}
         {recommendation && <p className="t-small">{recommendation.explanation}</p>}
         {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}

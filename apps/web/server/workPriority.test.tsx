@@ -115,6 +115,37 @@ it("applies the same host revision in Zen, Focus and Project, while holding an o
   expect(host.api.workSnapshot().projects.find(({ slug }) => slug === "a")?.served).toHaveLength(1);
 });
 
+it("shows a blocked open request without recommending or offering its answer, then shows the one eligible request", async () => {
+  const host = fixture();
+  const { api } = host;
+  api.store.updateCards((file) => { file.cards = []; });
+  api.importBoard({ title: "Focus", projects: [], steps: [] });
+  const plan = api.addPlan("a", { title: "Release check", outcome: "Test the release" });
+  const prerequisite = api.addTask("a", { planId: plan.id, title: "Prepare the build", acceptance: ["Build ready"] });
+  const check = api.addTask("a", { planId: plan.id, title: "Review the output", acceptance: ["Output reviewed"], dependsOn: [prerequisite.id] });
+  api.setPlanStatus("a", plan.id, "approved");
+  const card = host.question("a", "Check the build output", check.id);
+  api.store.updateProject("a", (project) => Object.assign(project.tasks.find(({ id }) => id === check.id)!, { openCardId: card.id, status: "needs-you" }), host.now());
+
+  const zen = await client(host, <Zen />);
+  const focus = await client(host, <Focus step={null} />);
+  const chosen = await client(host, <Focus step={null} focus={{ kind: "card", id: card.id }} />);
+  expect(await zen.source.cards({ open: true })).toHaveLength(1);
+  expect((await ROUTES.workPriority.call(zen.source))?.ranked).toEqual([]);
+  for (const view of [zen, focus, chosen]) {
+    expect(view.el.textContent).toContain("One open request is waiting for prerequisites or verification.");
+    expect(view.el.textContent).not.toMatch(/All calm|Nothing needs you|Keep it|Show me/);
+  }
+
+  api.store.updateProject("a", (project) => { project.tasks.find(({ id }) => id === prerequisite.id)!.status = "done"; }, host.now());
+  await zen.refresh();
+  await focus.refresh();
+  expect(zen.el.querySelector("h1")?.textContent).toContain("One thing needs you.");
+  expect(focus.el.querySelector("[data-work-revision]")?.textContent).toContain(card.title);
+  await zen.click("Show me");
+  expect(zen.el.textContent).toContain("Keep it");
+});
+
 it("keeps the selected Focus step through incoming work and requires review after instructions, ownership or availability change", async () => {
   const host = fixture();
   const focus = await client(host, <Focus step="READ" />);

@@ -43,3 +43,5 @@ Rotation uses confirmed host times, ordered by time and receipt ID. An accepted 
 Legacy rows with only editable timestamps or missing landing evidence are omitted from rotation. Verified turns from mixed legacy and current records still participate. A portfolio with zero verified turns, or with a source that could not be read reliably, shows rotation unavailable and breaks ties by stable ID. No backfill is needed.
 
 Selected Zen requests retain their identity and material revision in the current tab. Focus retains the selected card or step in its route. Changes to the selected request or step require review before writing. Submissions carry the reviewed revision so a change between the last poll and the write is refused. The revision for a Focus step covers instructions, ownership, and availability, and excludes checklist progress and changes elsewhere on the board.
+
+An open request held by prerequisites or missing verification appears as waiting in Zen and Focus. Its choices become available when the host includes it in the ready order.

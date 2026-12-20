@@ -25,7 +25,7 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
-import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -52,7 +52,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   if (step === null) remembered.focus = focus;
   const chosen = step === null ? focus : remembered.focus;
 
-  const allOpen = (cards.data ?? []).filter(needsYouNow);
+  const { eligible: allOpen, held } = priorityRequests(cards.data ?? [], priority.data, priority.state === "ready");
+  const heldLine = heldRequestsLine(held.length);
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
@@ -72,6 +73,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
           </div>
         </section>
         {cards.state === "error" && <Failed error={new Error("Requests couldn't refresh. " + cards.error.message)} />}
+        {heldLine && <p className="panel t-small">{heldLine}</p>}
         {selected && <section className="panel next-up"><DecisionCardView key={selected.id} card={selected} /></section>}
         {remaining.length > 0 && <WaitingCards cards={remaining} portfolio={portfolio.data ?? null} />}
       </div>
@@ -82,13 +84,16 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const live = b.steps.filter((s) => !isStepDone(s));
-  const recommended = priority.data?.ranked[0];
-  const pick = priority.data ? null : boardPick(b);
+  const ranked = priority.state === "ready" ? priority.data?.ranked : undefined;
+  const recommended = ranked?.[0];
+  const pick = priority.state === "ready" && !priority.data ? boardPick(b) : null;
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
   const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
-  const stage = stageFor(chosen, b, priority.data && !chosen ? [] : allOpen, pick, cardsKnown);
+  const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
+  const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
+    stageFor(chosen, b, priority.data && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state === "ready");
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -104,7 +109,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
     <div className="stack-group focus">
       {exit}
       <GovernedActivations />
-      {[board, cards, portfolio].some((r) => r.state === "error") && <button className="btn" onClick={refresh}>Refresh Focus</button>}
+      {[board, cards, portfolio, priority].some((r) => r.state === "error") && <button className="btn" onClick={refresh}>Refresh Focus</button>}
       <Stale read={board} />
       <Stale read={cards} />
       <Stale read={portfolio} />
@@ -126,6 +131,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
+      {heldLine && <p className="panel t-small">{heldLine}</p>}
 
       {!chosen && priority.state === "reading" ? <Reading what="the next step" /> : !chosen && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
@@ -133,7 +139,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
           <p className="t-small">{recommended.explanation}</p>
           {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         </section>
-      ) : empty ? (
+      ) : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
@@ -162,9 +168,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         </a>
       </div>}
 
-      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} ranked={priority.data?.ranked} />
+      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} ranked={ranked} />
 
-      {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
+      {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={(cards.data ?? []).filter((card) => !held.includes(card))} portfolio={portfolio.data ?? null} />}
     </div>
   );
 }
