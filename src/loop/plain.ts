@@ -770,8 +770,9 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
   }
   const classified = pieces.map((words) => classify(words, where));
   // tar unpacks whatever comes in: only its own git archive, piped straight in, is known not to plant hooks, rules or links.
+  const aligned = read.joins.length >= pieces.length - 1 && read.joins.length <= pieces.length;
   classified.forEach((piece, index) => {
-    if (piece.needsOwnArchive && !(index > 0 && read.joins[index - 1] === "|" && classified[index - 1].ownArchive)) classified[index] = { kind: "unknown" };
+    if (piece.needsOwnArchive && !(aligned && index > 0 && read.joins[index - 1] === "|" && classified[index - 1].ownArchive)) classified[index] = { kind: "unknown" };
   });
   const { composed, ...row } = bashRowFor(pieces, classified, context);
   if (pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
@@ -807,11 +808,12 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
       if (classified.some((piece) => piece.kind === "delete" && !piece.own)) return outsideRow("delete");
       return scriptRow(classified, context);
     case "delete":
-      if (classified.every((piece) => piece.kind !== "delete" || piece.tidy) && pieces.every((words, index) => classified[index].kind === "delete" || classified[index].routine || routineTemplate(words))) {
+      if (classified.every((piece) => piece.kind !== "delete" || piece.tidy) && pieces.every((words, index) => classified[index].kind === "delete" || (classified[index].routine || routineTemplate(words)) && TIDY_COMPANIONS.has(classified[index].kind))) {
+        // Only looks and own-copy work ride along: a pull request or a download beside it gets its own row, never hidden behind "tidy".
         return {
-          sentence: `The builder wants to tidy away leftovers it made (archives, logs, pictures, empty folders, scratch files)${on(context)}.`,
+          sentence: `The builder wants to tidy away leftovers it made in its own copy (archives, logs, pictures, empty folders)${on(context)}.`,
           happens: "Only those leftovers go; its code, Git's own files and the rules stay",
-          undo: "Yes for anything saved in Git; scratch files are meant to be thrown away",
+          undo: "Yes for anything saved in Git; the rest were throwaway files",
           cost: "Free",
           seenBy: "Nobody",
           tier: "routine",
@@ -1434,8 +1436,9 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
-    // Its own copy: only what it plainly made and threw away (archives, logs, pictures) or an empty folder, since any other file may hold edits not yet saved in Git.
-    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => scratchPlace(target, where) || tidyTarget(target, where) && (name === "rmdir" || LEFTOVER_FILE.test(target)))) {
+    // Its own copy: only what it plainly made and threw away (archives, logs, pictures) or an empty folder, since any other file may hold
+    // edits not yet saved in Git. The scratch folder is shared with every other program, so deleting there still asks.
+    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => tidyTarget(target, where) && (name === "rmdir" || LEFTOVER_FILE.test(target)))) {
       return { kind: "delete", own: true, tidy: true, targets: targets.map((target) => nameOf(target)) };
     }
     // rm takes a link away and never follows it, so a link in its own copy is its own even when it points elsewhere.
@@ -1448,9 +1451,12 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
     // A flag can name a place of its own ("cp -t /etc", "--target-directory=…"), so only flags that name nothing pass as routine.
     const plainFlags = name !== "ln" && args.every((arg) => !arg.startsWith("-") || arg === "--" || FILE_FLAGS[name].test(arg));
-    // Its scratch folder (/tmp): new folders and copies there, or moves within it, touch nothing of anyone else's.
+    // Its scratch folder (/tmp) is shared: new folders there, or a copy onto a new name, touch nothing of anyone else's. A move
+    // takes only its own files out of its copy; a scratch file may be someone else's.
     const moving = name === "cp" || name === "mv";
-    if (plainFlags && targets.every((target) => scratchPlace(target, where) || (moving && tidyTarget(target, where))) && (!moving || scratchPlace(targets.at(-1)!, where))) {
+    if (plainFlags && !moving && name !== "touch" && targets.every((target) => scratchPlace(target, where))) return { kind: "files", routine: true };
+    if (plainFlags && moving && targets.length >= 2 && scratchPlace(targets.at(-1)!, where) && newScratch(targets.slice(0, -1), targets.at(-1)!)
+      && targets.slice(0, -1).every((target) => tidyTarget(target, where) || (name === "cp" && scratchPlace(target, where)))) {
       return { kind: "files", routine: true };
     }
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
@@ -2262,7 +2268,7 @@ function cdnDownload(args: string[], where: Where): boolean {
     if (arg === "-o" || arg === "--output") {
       const file = args[++index];
       // The scratch folder, or a new file of its own: a download never replaces a file in its copy.
-      if (file === undefined || !(scratchPlace(file, where) || (ownPath(file, where) && newOwnFile(file, where) && tidyTarget(file, where))) || secretFile(file)) return false;
+      if (file === undefined || !((scratchPlace(file, where) && newFile(file)) || (ownPath(file, where) && newOwnFile(file, where) && tidyTarget(file, where))) || secretFile(file)) return false;
       outputs += 1;
     } else if (arg === "--max-time" || arg === "-m") {
       if (!/^\d{1,4}$/.test(args[++index] ?? "")) return false;
@@ -2811,8 +2817,22 @@ function tarPiece(args: string[], where: Where): Piece {
   }
   // No -f (or -f -): what comes in, which bashRow lets through only from its own git archive (git archive … | tar -x -C /tmp/…).
   if (archive !== null && archive !== "-") return { kind: "unknown" };
-  return into !== null && scratchPlace(into, where) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
+  // An empty or new folder there (mktemp -d), so nothing of anyone else's is replaced.
+  return into !== null && scratchPlace(into, where) && emptyFolder(into) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
 }
+
+/** A folder with nothing in it yet, or nothing there at all. */
+function emptyFolder(place: string): boolean {
+  try {
+    return fs.lstatSync(place).isDirectory() && fs.readdirSync(place).length === 0;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+/** Kinds of step that may sit beside a tidy delete and still read as "tidying": nothing that shares, fetches or goes live. */
+const TIDY_COMPANIONS = new Set<string>(["look", "files", "test", "check", "build"]);
 
 /** Flags that only change how cp, mv, mkdir or touch work, never where. */
 const FILE_FLAGS: Record<string, RegExp> = {
@@ -2824,6 +2844,22 @@ const FILE_FLAGS: Record<string, RegExp> = {
 
 /** Files a worker plainly made and threw away: archives, logs, pictures, temporary files. */
 const LEFTOVER_FILE = /\.(tar|tgz|tar\.gz|zip|log|png|jpe?g|webp|tmp)$/i;
+
+/** In the scratch folder, a copy or move lands on a name nothing has yet: the destination, or each source's name in a folder there. */
+function newScratch(sources: string[], destination: string): boolean {
+  let folder = false;
+  try {
+    folder = fs.lstatSync(destination).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+  }
+  if (!folder) return !destination.endsWith("/") && sources.length === 1 && newFile(destination);
+  return sources.every((source) => {
+    const base = path.posix.basename(source);
+    return base !== "" && base !== "." && base !== ".." && newFile(path.join(destination, base));
+  });
+}
 
 /** Every copied or moved file lands on a name nothing has yet: the destination itself, or each source's name inside a folder that's already there. */
 function landsOnNew(sources: string[], destination: string, where: Where): boolean {

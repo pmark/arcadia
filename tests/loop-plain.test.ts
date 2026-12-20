@@ -911,6 +911,9 @@ describe("plain-language asks", () => {
       for (const file of ["src/main.ts", "notes.tar", "AGENTS.md", "package.json", ".git/config"]) fs.writeFileSync(path.join(tree, file), "x\n");
       fs.symlinkSync("/etc", path.join(scratch, "out"));
       fs.symlinkSync(path.join(tree, "AGENTS.md"), path.join(tree, "safe.txt"));
+      fs.writeFileSync(path.join(scratch, "taken"), "someone else's\n");
+      fs.mkdirSync(path.join(scratch, "full"));
+      fs.writeFileSync(path.join(scratch, "full", "x"), "x\n");
       const wt = { project: "Arcadia", workspace: tree, shellStartsInWorktree: true, repo: "pmark/arcadia" };
       const routine = [
         "echo ready", "date -u '+%FT%TZ'", "type -a arcadia", "which node pnpm arcadia", "command -v node; command -v pnpm",
@@ -919,7 +922,7 @@ describe("plain-language asks", () => {
         `mktemp -d ${scratch}/x.XXXXXX`, `mkdir -p ${scratch}/base`, `cp src/main.ts ${scratch}/main.ts`, `mv notes.tar ${scratch}/notes.tar`,
         `tar -tf ${scratch}/a.tar`, `git archive HEAD -- src | tar -x -C ${scratch}/base`, `git archive --format=tar HEAD | tar -xf - -C ${scratch}/base`,
         `curl -fsSL --create-dirs --max-time 25 -o ${scratch}/cdn/phaser.js https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/phaser.esm.min.js`,
-        "rm notes.tar", `rm -f notes.tar ${scratch}/a.tar`, "rmdir empty", "mkdir -p out/new", "cp src/main.ts src/copy.ts", "mv -n notes.tar src/old.tar",
+        "rm notes.tar", "rm -f notes.tar", "rmdir empty", "mkdir -p out/new", "cp src/main.ts src/copy.ts", "mv -n notes.tar src/old.tar",
         `gh pr create --base main --head loop/task_1-att_2 --title Fix --body-file ${scratch}/pr.md`,
         `gh pr edit 3709 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
         `gh api --method PATCH repos/pmark/arcadia/pulls/3709 -F body=@${scratch}/pr.md --jq .html_url`
@@ -949,6 +952,10 @@ describe("plain-language asks", () => {
         // A copy kept under /tmp is still its own copy; a folder carries what's inside it; a link lands where it points.
         `tar -xf ${scratch}/a.tar -C ${tree}/src`, `rm ${tree}/src/main.ts`, `cp ${scratch}/a ${tree}/AGENTS.md`, `mv src ${scratch}/src`,
         "cp src/main.ts safe.txt", "cp notes.tar .git",
+        // The scratch folder is shared: nothing there is deleted, moved or replaced without a card.
+        `rm -f ${scratch}/a.tar`, `mv ${scratch}/taken ${scratch}/b`, `cp src/main.ts ${scratch}/taken`, `tar -xf - -C ${scratch}/full`,
+        `curl -fsSL -o ${scratch}/taken https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js`, `touch ${scratch}/taken`,
+        "git archive HEAD && rm notes.tar && gh pr create --head loop/x --title x --body y",
         "gh pr create --fill", "gh pr create --head main --title x", "gh pr edit 1 --add-label x", "gh pr edit 1 --body x --repo someone/else",
         `gh pr edit 1 --body-file /etc/passwd`, "gh api --method PATCH repos/pmark/arcadia/pulls/1 -F state=closed",
         "gh api --method PATCH repos/someone/else/pulls/1 -F body=x", "gh pr comment 1 --body hi"
