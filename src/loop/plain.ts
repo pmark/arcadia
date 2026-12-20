@@ -284,7 +284,7 @@ interface GithubTool {
 }
 
 /** A search term that only narrows within a repository: plain words, or is:, state:, in:, label:, author: with a plain value. */
-const NARROWING = /^(?:"?[\w.-]{1,100}"?|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w.\/-]{1,100})$/;
+const NARROWING = /^(?:"[\w.-]{1,100}"|[\w.-]{1,100}|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w.\/-]{1,100})$/;
 /** Boolean words widen a search past the repository ("repo:x OR is:open" is every repository's open issues). */
 const SEARCH_BOOLEAN = /^"?(or|and|not)"?$/i;
 
@@ -292,8 +292,10 @@ const SEARCH_BOOLEAN = /^"?(or|and|not)"?$/i;
 function queryRepoName(query: unknown): string | null {
   if (typeof query !== "string" || query.length === 0 || query.length > 300) return null;
   const terms = query.split(/\s+/).filter(Boolean);
+  // Quotes only around a whole word: an open quote could hold repo: as plain text and search everywhere.
+  if ((query.match(/"/g) ?? []).length % 2 !== 0) return null;
   const repos = terms.filter((term) => /^repo:/i.test(term));
-  if (repos.length !== 1) return null;
+  if (repos.length !== 1 || !/^repo:[\w.-]+\/[\w.-]+$/i.test(repos[0])) return null;
   if (!terms.every((term) => /^repo:/i.test(term) || (NARROWING.test(term) && !SEARCH_BOOLEAN.test(term)))) return null;
   return repos[0].slice(5);
 }
