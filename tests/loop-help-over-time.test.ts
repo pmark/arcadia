@@ -43,6 +43,8 @@ class CountingLauncher implements WorkerLauncher {
     return { id };
   }
   quietByDefault = false;
+  /** What every finished worker reports, when set. */
+  nextOutcome: WorkerOutcome | null = null;
   async poll(handle?: WorkerHandle): Promise<WorkerOutcome | null> {
     const held = this.held;
     if (held) {
@@ -51,6 +53,7 @@ class CountingLauncher implements WorkerLauncher {
       await held.gate;
     }
     if (handle && this.quiet.has(handle.id)) return null;
+    if (this.nextOutcome) return this.nextOutcome;
     return { kind: "failed", summary: "", retryable: true };
   }
   lastActivity(handle: WorkerHandle): Date | null {
@@ -911,5 +914,40 @@ describe("Sage's review of 889bc22: a proven pre-claim refusal is reconsidered, 
     const after = new Date(h.start + 48 * HOUR_MS + 30_000).toISOString();
     expect(helpAttempts(h)[0].startedAt).toBe(after);
     expect(written).toEqual([after]);
+  });
+});
+
+describe("Sage's round 3 note: a usage limit never returns help's one attempt for an unprompted retry", () => {
+  const usage = (at: number): WorkerOutcome => ({ kind: "failed", summary: "Claude Code ran out of usage", retryable: true, usageLimited: { agent: "claude", until: new Date(at + HOUR_MS).toISOString() } });
+
+  it("help's usage-limited attempt waits for the operator, and the ordinary tick starts nothing; an ordinary launch still goes back to ready", async () => {
+    const h = host({ authorized: true });
+    h.walkTo(48 * HOUR_MS);
+    const grant = h.authority(h.help(), h.independent!.id);
+    expect((await h.api.advanceHelp(h.deps, [grant]))[0]).toMatchObject({ action: "dispatched" });
+    h.launcher.nextOutcome = usage(h.start + 48 * HOUR_MS);
+    await h.api.pollWorkers(h.deps);
+    const task = () => h.api.getProject("midi").tasks.find((entry) => entry.id === h.independent!.id)!;
+    expect(task().status).toBe("needs-you");
+    expect(task().attempts).toEqual([expect.objectContaining({ launchedBy: "help", outcome: "failed" })]);
+    h.launcher.nextOutcome = null;
+    await h.api.tick(h.deps);
+    await h.api.tick(h.deps);
+    expect(h.launcher.starts).toHaveLength(1);
+    expect(task().attempts).toHaveLength(1);
+    // The operator decides the next step on the failure card.
+    expect(h.api.listCards({ open: true }).some((card) => card.taskId === h.independent!.id && card.body.includes("help over time's one authorized attempt"))).toBe(true);
+
+    // Control: the same usage limit on an ordinary loop launch goes back to ready and the tick starts it again.
+    const c = host({ authorized: true });
+    await c.api.tick(c.deps);
+    expect(c.launcher.starts.map((start) => start.task.id)).toEqual([c.independent!.id]);
+    c.launcher.nextOutcome = usage(c.start);
+    await c.api.pollWorkers(c.deps);
+    const ordinary = () => c.api.getProject("midi").tasks.find((entry) => entry.id === c.independent!.id)!;
+    expect(ordinary().status).toBe("ready");
+    c.launcher.nextOutcome = null;
+    await c.api.tick(c.deps);
+    expect(c.launcher.starts).toHaveLength(2);
   });
 });

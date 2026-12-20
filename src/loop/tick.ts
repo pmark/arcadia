@@ -633,6 +633,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   let cardId: string | null = null;
   const capReached = task.attempts.filter((attempt) => !attempt.usageLimited).length - (usageLimited ? 1 : 0) >= totalCap;
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
+  // Help over time's grant covers one attempt: its end never puts the task back for an unprompted retry.
+  const byHelp = task.attempts.at(-1)?.launchedBy === "help";
+  const helpEnded = " (This was help over time's one authorized attempt, so it isn't retried by itself; the next step is yours.)";
   // Pictures the worker saved go on the card it raises, and only on a new one.
   const showArtifacts = (cardId: string): void => {
     if (!outcome.artifacts || outcome.artifacts.length === 0) return;
@@ -687,10 +690,10 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     }, at));
     if (raised.kind === "already-answered") {
       // Answered before: hand the stored answer to the next worker instead of asking again.
-      if (capReached) {
+      if (capReached || byHelp) {
         nextStatus = "needs-you";
         cardId = failureCard(store, slug, task, {
-          summary: `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
+          summary: byHelp ? `${outcome.summary}${helpEnded}` : `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
         }, at).id;
       } else {
         nextStatus = "ready";
@@ -700,11 +703,11 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       cardId = raised.card.id;
       if (raised.kind === "raised") showArtifacts(cardId);
     }
-  } else if (task.withdrawn || (usageLimited && !byOperator && !capReached)) {
+  } else if (task.withdrawn || (usageLimited && !byOperator && !byHelp && !capReached)) {
     nextStatus = "ready";
   } else {
     nextStatus = "needs-you";
-    cardId = failureCard(store, slug, task, outcome, at).id;
+    cardId = failureCard(store, slug, task, byHelp && usageLimited ? { ...outcome, summary: `${outcome.summary}${helpEnded}` } : outcome, at).id;
     showArtifacts(cardId);
   }
 
