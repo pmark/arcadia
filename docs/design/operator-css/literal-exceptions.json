@@ -817,5 +817,13 @@
     "- › .vision-checkbox › min-block-size": [
       "44px"
     ]
+  },
+  "src/styles/app/570-shared-next.css": {
+    "- › .shared-top .shared-facts › grid-template-columns": [
+      "8rem"
+    ],
+    "- › .shared-why ul, .shared-batch › padding-inline-start": [
+      "1.1em"
+    ]
   }
 }

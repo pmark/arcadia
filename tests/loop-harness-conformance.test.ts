@@ -11,7 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeHarness, codexHarness, HARNESSES, harnessById, resolveHarness, type HarnessAdapter } from "../src/loop/harness/index.js";
-import { CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml, managedHooksOnly } from "../src/loop/harness/codex.js";
+import { BROWSER_FILE, CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml, isolatedBrowserOverrides, managedHooksOnly } from "../src/loop/harness/codex.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "../src/loop/harness/policy.js";
 import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
@@ -220,6 +220,20 @@ describe("Codex adapter", () => {
     expect(argv.slice(-3)).toEqual(["resume", SESSION, "-"]);
     expect(argv).toContain("--dangerously-bypass-approvals-and-sandbox");
     expect(argv).not.toContain("--sandbox");
+  });
+
+  it("gives the worker its own private, headless test browser, never the operator's Chrome", () => {
+    const home = tempDir();
+    // The operator's entry on 2026-12-20, plus one that would attach to a running Chrome.
+    writeFileSync(path.join(home, "config.toml"), '[mcp_servers.chrome-devtools]\ncommand = "npx"\nargs = ["-y", "chrome-devtools-mcp@latest"]\n\n[mcp_servers.devtools2]\ncommand = "npx"\nargs = ["chrome-devtools-mcp", "--browserUrl", "http://127.0.0.1:9222", "--autoConnect", "--userDataDir=/Users/me/chrome"]\n');
+    const runDir = tempDir();
+    const { argv } = codexHarness.launch(context(runDir, gitRepo(), { CODEX_HOME: home }));
+    expect(argv).toContain('mcp_servers.chrome-devtools.args=["-y", "chrome-devtools-mcp@latest", "--isolated", "--headless"]');
+    expect(argv).toContain('mcp_servers.devtools2.args=["chrome-devtools-mcp", "--isolated", "--headless"]');
+    expect(JSON.parse(readFileSync(path.join(runDir, BROWSER_FILE), "utf8"))).toEqual({ isolated: true, servers: ["chrome-devtools", "devtools2"] });
+    // A server Arcadia can't rewrite (a remote URL) means the browser isn't known to be private.
+    expect(isolatedBrowserOverrides([{ mcp_servers: { "chrome-devtools": { url: "http://127.0.0.1:3000/mcp" } } }]).isolated).toBe(false);
+    expect(isolatedBrowserOverrides([{ mcp_servers: { github: { command: "gh-mcp" } } }])).toEqual({ args: [], isolated: false, servers: [] });
   });
 
   it("writes hooks as inline TOML", () => {

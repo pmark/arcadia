@@ -36,7 +36,7 @@ between rules of equal specificity:
 
 1. `src/main.tsx` imports `./styles/app.css`.
 2. `app.css` holds no rules. It imports `./fonts.css`, `./tokens.css` and
-   then `./app/010-scope.css` … `./app/560-compass.css`, in order. Vite inlines
+   then `./app/010-scope.css` … `./app/570-shared-next.css`, in order. Vite inlines
    each import where it stands. `scripts/css-sources.mjs` walks the same graph,
    and fails on a missing import, a cycle or a sheet imported twice.
 3. `src/main.tsx` imports `./styles/vision.css`. It comes last, so it wins
@@ -126,6 +126,7 @@ included), and the components that render it.
 | Catch me up | 6673–6766 | `CatchUpFab.tsx` |
 | Voice menu | 6767–6849 | `views/VoiceMenu.tsx` |
 | Compass | 7040–7101 | `components/Compass.tsx` |
+| Shared next step (Project and Focus) | added after the baseline; part `570-shared-next` | `components/SharedNext.tsx` |
 | Vision page | vision.css 1–161 | `views/Vision.tsx`, `views/VisionLandmarks.tsx` |
 
 ### 3. Cross-feature passes (order-sensitive)

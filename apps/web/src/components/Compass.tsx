@@ -8,6 +8,7 @@ import { projectCompass, type CompassAction, type CompassMove } from "../design/
 import { Failed } from "./Reading.tsx";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
+import { SharedNext } from "./SharedNext.tsx";
 
 /** What an ask says while it goes, with the coordinator's shown name. */
 const askedWords = (state: "sending" | "sent" | "failed"): string => {
@@ -30,6 +31,9 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
   const priority = useWorkPriority();
   const currentPriority = priority.state === "ready" ? priority.data : null;
   const ranked = currentPriority ? projectPriority(currentPriority, project.slug) : null;
+  // With the host's shared status, its milestone and primary control lead; the compass adds its read and menu.
+  // A failed refresh keeps the last statuses, so the panel stays to say so and offer Check again.
+  const shared = !!priority.data?.statuses;
   const heldLine = heldRequestsLine(priorityRequests(cards, currentPriority).held.length);
   const { run, busy, error } = useWrite();
   const talk = useTalk();
@@ -95,7 +99,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
 
   return (
     <section className="compass panel stack" aria-labelledby={`compass-read-${slug}`} data-state={compass.state} data-you={compass.operatorHolds ? "" : undefined}>
-      {heading && (
+      {heading && !shared && (
         <div className="compass-heading stack">
           <p className="t-label compass-kicker">Heading toward</p>
           <p className="compass-plan">{heading.title}</p>
@@ -163,7 +167,15 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           )}
         </div>
       )}
-      {ranked && priority.data && (
+      {shared && priority.data && (
+        <div className="stack">
+          {heldLine && <p className="t-small">{heldLine}</p>}
+          {/* The same next step Focus shows, scoped to this project (components/SharedNext.tsx). Pause lives in the header. */}
+          <SharedNext project={slug} pause={false} />
+        </div>
+      )}
+      {/* An older host sends the order without project status: its first item here, as before. */}
+      {!shared && ranked && priority.data && (
         <div className="stack" data-work-revision={priority.data.revision}>
           {heldLine && <p className="t-small">{heldLine}</p>}
           {ranked.here && <>
@@ -176,7 +188,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
       )}
       {compass.moves.length > 0 && (
         <div className="options compass-moves" role="group" aria-label="Next moves">
-          {compass.moves.filter((move) => !ranked || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
+          {compass.moves.filter((move) => (!ranked && !shared) || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
             m.action.kind === "open-link" ? (
               <a key={m.id} className="option option-tap" href={m.action.url} target="_blank" rel="noreferrer" data-quiet="">
                 <span className="option-label">{m.label}</span>
@@ -187,13 +199,13 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
                 key={m.id}
                 type="button"
                 className="option option-tap"
-                data-recommended={m.recommended && !ranked ? "" : undefined}
+                data-recommended={m.recommended && !ranked && !shared ? "" : undefined}
                 disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
                 onClick={() => act(m)}
               >
                 <span className="row">
                   <span className="option-label grow">{m.label}</span>
-                  {m.recommended && !ranked && (
+                  {m.recommended && !ranked && !shared && (
                     <span className="t-label recommend">
                       <span aria-hidden="true">★ </span>Best next move
                     </span>

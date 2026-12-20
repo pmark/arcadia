@@ -14,6 +14,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
 
 /**
@@ -53,6 +54,97 @@ export const LOOK_SENTENCE = "The builder wants to look through its files";
 export const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
 /** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
 export const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
+export const BROWSER_LOOK_SENTENCE = "The builder wants to look at a page open in its test browser";
+const LOOPBACK_PAGE_SENTENCE = "The builder wants to open a page served on this computer.";
+const BROWSER = "mcp__chrome_devtools__";
+/**
+ * Chrome DevTools tools that only look at what the test browser has open (or pick which tab to look at, or its size), each
+ * with the only inputs it may carry. They change nothing, but Arcadia can't tell which page is open, so each asks once and
+ * offers "Always allow requests like this". An input not listed here makes the request one Arcadia can't explain.
+ */
+const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
+  list_pages: new Set(),
+  select_page: new Set(["pageId", "bringToFront"]),
+  take_screenshot: new Set(["format", "quality", "fullPage", "uid", "filePath"]),
+  take_snapshot: new Set(["verbose", "filePath"]),
+  list_console_messages: new Set(["pageSize", "pageIdx", "types", "includePreservedMessages"]),
+  get_console_message: new Set(["msgid"]),
+  wait_for: new Set(["text", "timeout"]),
+  resize_page: new Set(["width", "height"])
+};
+/**
+ * Only in a worker's own private browser: request URLs, headers and bodies (cookies, tokens) of the pages it loaded. In a
+ * shared browser they may be another Project's, so they ask every time and never get a standing rule.
+ */
+const PRIVATE_BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
+  list_network_requests: new Set(["pageSize", "pageIdx", "resourceTypes", "includePreservedRequests"]),
+  get_network_request: new Set(["reqid"])
+};
+/** A screenshot or snapshot may be saved only as a new picture or plain text file (never .md or .json an agent may load). */
+const BROWSER_SAVE = /\.(png|jpe?g|webp|txt)$/i;
+/** The inputs a page-opening tool may carry and still be read: nothing that runs a script or reaches past the page. */
+const OPEN_PAGE_KEYS: Record<string, Set<string>> = {
+  // navigate_page is left out: it replaces whatever the selected tab shows, confirming a leave-page prompt, so it asks.
+  [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"])
+};
+
+/** Whether a page-opening request (new_page, navigate_page) has only inputs Arcadia can read; null when it isn't one. */
+function openPageUrl(tool: string, input: Record<string, unknown>): string | null {
+  const keys = OPEN_PAGE_KEYS[tool];
+  if (!keys || typeof input.url !== "string") return null;
+  for (const [key, value] of Object.entries(input)) {
+    if (!keys.has(key)) return null;
+    if (value !== null && typeof value === "object") return null;
+    if (typeof value === "string" && value.length > 2000) return null;
+  }
+  if (input.type !== undefined && input.type !== "url") return null;
+  return input.url;
+}
+
+/** A file:// address of a page (.html) in the worker's own copy, never in .git or node_modules, or null. */
+function ownPageFile(raw: string, workspace: string | null | undefined): string | null {
+  try {
+    // Before the URL is normalized: no host (not even localhost) and no ".." to climb.
+    if (!raw.startsWith("file:///") || /(^|[\\/])\.\.([\\/]|$)|%2e|%2f|%5c/i.test(raw)) return null;
+    const url = new URL(raw);
+    if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
+    const named = fileURLToPath(url);
+    // The real file, links followed, so a link can't point into .git or node_modules.
+    const file = fs.realpathSync(named);
+    const parts = file.split(/[\\/]+/).map((part) => part.toLowerCase());
+    if (!/\.html?$/i.test(file) || parts.includes(".git") || parts.includes("node_modules")) return null;
+    return fs.statSync(file).isFile() && inside(file, workspace) && !secretFile(file) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A browser tool that only looks, with inputs that only name a tab, a filter, or a file in its own copy to save to. */
+export function browserLook(tool: string, input: Record<string, unknown>, workspace: string | null | undefined, isolated = false): boolean {
+  const name = tool.startsWith(BROWSER) ? tool.slice(BROWSER.length) : "";
+  const keys = Object.hasOwn(BROWSER_LOOK_TOOLS, name) ? BROWSER_LOOK_TOOLS[name] : isolated && Object.hasOwn(PRIVATE_BROWSER_LOOK_TOOLS, name) ? PRIVATE_BROWSER_LOOK_TOOLS[name] : null;
+  if (!keys) return false;
+  for (const [key, value] of Object.entries(input)) {
+    if (!keys.has(key)) return false;
+    if (key === "filePath") {
+      // Absolute only: the browser server resolves a relative path from its own folder, not the worker's copy. A new file,
+      // a picture or text, never in .git: saving can't overwrite the builder's work.
+      if (typeof value !== "string" || !path.isAbsolute(value) || !inside(value, workspace) || secretFile(value) || !BROWSER_SAVE.test(value)) return false;
+      // Checked where it really lands too, links followed: a link can't steer it into .git.
+      const real = realNearest(value);
+      if (real === null || secretFile(real) || fs.existsSync(value)) return false;
+      if ([value, real].some((place) => place.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git"))) return false;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      if (value.length > 50 || !value.every((item) => typeof item === "string" && item.length <= 100)) return false;
+      continue;
+    }
+    if (value !== null && typeof value === "object") return false;
+    if (typeof value === "string" && value.length > 500) return false;
+  }
+  return true;
+}
 /**
  * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
  * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
@@ -104,6 +196,8 @@ export interface PlainContext {
   shellStartsInWorktree?: boolean;
   /** The project's own GitHub repository, owner/name, when it has one: reads of it may be routine. */
   repo?: string | null;
+  /** The worker's test browser is its own fresh, private one: looking at it is routine, with no card. */
+  isolatedBrowser?: boolean;
 }
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
@@ -205,9 +299,47 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
   }
-  if (tool === "mcp__chrome_devtools__new_page") {
-    const port = loopbackPort(text("url"));
+  if (Object.hasOwn(OPEN_PAGE_KEYS, tool)) {
+    const url = openPageUrl(tool, input);
+    if (url === null) return unknown();
+    // A page from its own copy (the Lab's index.html): it only shows the builder's own work.
+    if (ownPageFile(url, context.workspace)) {
+      return {
+        sentence: `The builder wants to open a page from its own copy in its test browser${on(context)}.`,
+        happens: "It opens a browser tab and runs its own page there, as it already runs its own code",
+        undo: "The tab can be closed",
+        cost: "Free",
+        seenBy: "Whatever its own page talks to, as with any code it runs",
+        tier: "routine",
+        safe: ALLOW_ONCE
+      };
+    }
+    const port = loopbackPort(url);
     return port === null ? unknown() : loopbackRow(port, true);
+  }
+  if (browserLook(tool, input, context.workspace, context.isolatedBrowser === true)) {
+    // Its own private browser holds nothing but its own pages: looking needs no card.
+    if (context.isolatedBrowser === true) {
+      return {
+        sentence: `The builder wants to look at a page in its own private test browser${on(context)}.`,
+        happens: "It looks at its own page and changes nothing",
+        undo: "Nothing changes",
+        cost: "Free",
+        seenBy: "Nobody",
+        tier: "routine",
+        safe: ALLOW_ONCE
+      };
+    }
+    return {
+      sentence: `${BROWSER_LOOK_SENTENCE}${on(context)}.`,
+      happens: "It looks at a tab and changes nothing",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "Nobody",
+      tier: "check",
+      safe: ALLOW_ONCE,
+      why: "Arcadia can't tell which page the test browser has open, so it asks once. \"Always allow requests like this\" stops it asking again."
+    };
   }
   if (tool === "WebSearch") {
     return {
@@ -374,7 +506,7 @@ function loopbackPort(raw: string): string | null {
 
 function loopbackRow(port: string, browser: boolean): PlainAsk {
   return {
-    sentence: browser ? "The builder wants to open a page served on this computer." : "The builder wants to read a web address served on this computer.",
+    sentence: browser ? LOOPBACK_PAGE_SENTENCE : "The builder wants to read a web address served on this computer.",
     happens: browser ? "It opens a browser tab and loads the requested page" : "It asks the local service for a response",
     undo: browser ? "The tab can be closed" : "The request has already been sent once it runs",
     cost: "Unknown until the service is identified",
