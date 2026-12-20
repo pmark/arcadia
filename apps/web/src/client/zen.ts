@@ -51,22 +51,52 @@ const LAST_PROJECT_KEY = "arcadia.zen.project";
 let since: Date | null = null;
 
 /**
- * When the operator last looked at Zen on this device: read once per page,
- * then this visit becomes the next "last looked". With no earlier visit, the
- * start of today. Kept per device, like the "Full view" choice.
+ * When the operator last acknowledged Zen's "what finished" line on this
+ * device: read once per page. Reading never writes: Zen drawn, visible, on a
+ * paired screen, woken, read aloud or idle on a timer leaves it as it was
+ * (Zen launchpad plan, zen-handoffs). Only markLooked, after an explicit
+ * "Got it" on the recap, moves it. A value kept by older versions still reads.
+ * With no earlier acknowledgement, the start of today.
  */
 export function lastLooked(now: Date = new Date()): Date {
   if (since) return since;
-  let prior: Date | null = null;
+  const prior = storedLook();
+  since = prior && prior.getTime() <= now.getTime() ? prior : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return since;
+}
+
+/**
+ * The operator explicitly acknowledged the recap composed at `through` ("Got
+ * it"): what finished up to then is read, and nothing that finished after it.
+ * Never moves the mark back, and never past `now`.
+ */
+export function markLooked(through: Date, now: Date = new Date()): void {
+  const at = Math.min(through.getTime(), now.getTime());
+  if (Number.isNaN(at)) return;
+  // This page's read follows the explicit acknowledgement too, never backwards.
+  if (!since || since.getTime() < at) since = new Date(at);
+  const prior = storedLook();
+  if (prior && prior.getTime() >= at) return;
+  try {
+    localStorage.setItem(SEEN_KEY, new Date(at).toISOString());
+  } catch {
+    /* storage off: this page's read still moved */
+  }
+}
+
+function storedLook(): Date | null {
   try {
     const stored = localStorage.getItem(SEEN_KEY);
-    if (stored) prior = new Date(stored);
-    localStorage.setItem(SEEN_KEY, now.toISOString());
+    const at = stored ? new Date(stored) : null;
+    return at && !Number.isNaN(at.getTime()) ? at : null;
   } catch {
-    /* storage off: since the start of today */
+    return null;
   }
-  since = prior && !Number.isNaN(prior.getTime()) && prior.getTime() <= now.getTime() ? prior : new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return since;
+}
+
+/** Test seam: forget this page's read, as a reload would. */
+export function resetLookedForTests(): void {
+  since = null;
 }
 
 /** The project the operator last asked Zen to plan for, suggested first next time. */

@@ -1,8 +1,8 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
-import { useRead, useSource, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, OperatorSource, Persona, Portfolio as PortfolioT, RankedWork } from "../contract/operator.ts";
+import { useRead, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
@@ -27,6 +27,7 @@ import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
+import { markLooked } from "../client/zen.ts";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -47,7 +48,6 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const priority = useWorkPriority();
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
-  useSeen();
 
   // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
   if (step === null) remembered.focus = focus;
@@ -378,31 +378,18 @@ function Arrival({ digest, settled, calm, calmSaid }: { digest: Digest | null; s
   return null;
 }
 
-/** Seen marks: Focus visible for 10 seconds tells the host the operator is looking, then every 5 minutes while it stays visible. */
-const SEEN_AFTER_MS = 10_000;
-const SEEN_EVERY_MS = 5 * 60_000;
-export function useSeen() {
-  const source = useSource();
-  useEffect(() => {
-    if (!source.seen) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (delay: number) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (document.visibilityState !== "visible") return;
-        void source.seen?.().catch(() => undefined);
-        look(SEEN_EVERY_MS);
-      }, delay);
-    };
-    const onVisible = () => (document.visibilityState === "visible" ? look(SEEN_AFTER_MS) : clearTimeout(timer));
-    look(SEEN_AFTER_MS);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [source]);
-}
+/*
+ * No seen marks from looking: Focus open, visible, on the paired big screen,
+ * scrolled or left on a timer records nothing (Zen launchpad plan,
+ * zen-handoffs). Only the operator's "Got it" acknowledges the recap, and
+ * only through the time it was composed.
+ */
+const ackRecap = (digest: Digest) => async (s: OperatorSource) => {
+  const marks = await s.seen!({ ack: true, ...(digest.at ? { through: digest.at } : {}) });
+  // The same explicit acknowledgement moves Zen's "what finished" cutoff on this device, through the same snapshot.
+  if (marks.ackedThrough) markLooked(new Date(marks.ackedThrough));
+  return marks;
+};
 
 const DIGEST_WORD: Record<"needYou" | "stuck" | "merged", string> = { needYou: "Needs you", stuck: "Stuck", merged: "Merged" };
 
@@ -436,7 +423,7 @@ function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; 
     return (
       <section className="panel row digest-line" aria-label="Since you were away">
         <span className="grow">{sentence}</span>
-        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.seen!({ ack: true }))}>
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run(ackRecap(digest))}>
           Got it
         </button>
       </section>
@@ -484,7 +471,7 @@ function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; 
                 Show {rows.length - DIGEST_ROWS} more
               </button>
             )}
-            <button type="button" className="btn" disabled={busy} onClick={() => void run((s) => s.seen!({ ack: true }))}>
+            <button type="button" className="btn" disabled={busy} onClick={() => void run(ackRecap(digest))}>
               Got it
             </button>
           </div>

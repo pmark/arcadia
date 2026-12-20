@@ -252,6 +252,8 @@ export interface StepInstruction {
   check?: string;
   /** How to undo it. */
   undo?: string;
+  /** What to have to hand before starting it, e.g. "USB cable". */
+  materials?: string[];
 }
 
 export interface LoopTask {

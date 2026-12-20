@@ -72,6 +72,7 @@ import {
   type BoardView,
   type PrReader
 } from "./board.js";
+import { nextCheckedAt } from "./instructions.js";
 import { foldDeploySteps } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -1340,7 +1341,7 @@ export class LoopApi {
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
-  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string }; expectedRevision?: string }): BoardStep {
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; tick?: { index: number; checked: boolean }; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string }; expectedRevision?: string }): BoardStep {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
     return updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
@@ -1360,21 +1361,35 @@ export class LoopApi {
     const step = findStep(board, code);
     this.assertStepSelection(step, patch.expectedRevision);
     const at = this.clock().toISOString();
+    // Every check comes first: a refused mark changes neither the board nor the plan (#3730).
     const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
     if (moves > 1) throw new Error("Park, let go and done are separate changes; send one at a time.");
+    if (patch.checked !== undefined && patch.tick !== undefined) throw new Error("Send either the whole list of ticks or one part's tick, not both.");
+    const count = step.instructions?.length ?? 0;
+    if ((patch.checked !== undefined || patch.tick !== undefined) && step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
+    if (patch.checked !== undefined && !Array.isArray(patch.checked)) throw new Error("checked must be a list of part numbers.");
+    if (patch.tick !== undefined) {
+      const { index, checked } = patch.tick;
+      if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error(`${step.code} has no part ${Number.isInteger(index) ? index + 1 : index}.`);
+      if (typeof checked !== "boolean") throw new Error("tick.checked must be true or false.");
+    }
+    const busy = (s: BoardStep) => {
+      const status = this.boardTaskOf(s)?.status;
+      return status === "running" || status === "needs-you";
+    };
+    let parking: BoardStep[] = [];
     if (patch.park) {
-      const busy = (s: BoardStep) => {
-        const status = this.boardTaskOf(s)?.status;
-        return status === "running" || status === "needs-you";
-      };
       const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
       if ("refusal" in plan) throw new Error(plan.refusal);
-      // One write for the whole group: every step passed before any is parked.
-      for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", at);
-    } else if (patch.park === null) {
-      bringBack(step);
+      parking = plan.steps;
     }
-    // A plan's operator step: the operator's mark moves the plan step first, so a refusal leaves the board as it was.
+    if (patch.letGo) {
+      if (this.boardStepDone(step)) throw new Error(`${step.code} is already done; there's nothing to let go.`);
+      const status = this.boardTaskOf(step)?.status;
+      if (status === "running" || status === "needs-you") throw new Error(`${step.code} is ${status === "running" ? "running" : "waiting on your answer"}; it can't be let go now.`);
+    }
+
+    // A plan's operator step: the operator's mark moves the plan step first, so its own refusal leaves the board as it was.
     const planTask = this.operatorTaskOf(step);
     if (planTask && patch.done !== undefined) this.setOperatorTask(step.project, planTask.id, patch.done);
     if (planTask && patch.letGo && planTask.status === "ready") {
@@ -1386,16 +1401,21 @@ export class LoopApi {
         settlePlanIfComplete(project, task.planId, this.clock());
       });
     }
-    if (patch.letGo) {
-      if (this.boardStepDone(step)) throw new Error(`${step.code} is already done; there's nothing to let go.`);
-      const status = this.boardTaskOf(step)?.status;
-      if (status === "running" || status === "needs-you") throw new Error(`${step.code} is ${status === "running" ? "running" : "waiting on your answer"}; it can't be let go now.`);
-      letGo(step, patch.letGo.why, at);
-    }
+    // One write for the whole group: every step passed before any is parked.
+    for (const s of parking) park(s, patch.park!.wake, patch.park!.why, "operator", at);
+    if (patch.park === null) bringBack(step);
+    if (patch.letGo) letGo(step, patch.letGo.why, at);
     if (patch.checked !== undefined) {
-      if (step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
-      const count = step.instructions?.length ?? 0;
       step.checked = [...new Set(patch.checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < count).sort((a, b) => a - b);
+      step.checkedAt = nextCheckedAt(step, this.clock());
+    }
+    if (patch.tick !== undefined) {
+      // One part's tick, applied to the host's latest row: a device that hasn't seen another's ticks can't undo them.
+      const ticks = new Set(step.checked ?? []);
+      if (patch.tick.checked) ticks.add(patch.tick.index);
+      else ticks.delete(patch.tick.index);
+      step.checked = [...ticks].sort((a, b) => a - b);
+      step.checkedAt = nextCheckedAt(step, this.clock());
     }
     if (patch.done === true) {
       if (!planTask && !step.taskId && !step.doneAt) step.operatorCompletedAt = at;

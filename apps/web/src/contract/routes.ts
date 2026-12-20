@@ -538,7 +538,9 @@ export const ROUTES = {
       if (!s.seen) throw new OperatorError("unavailable", DIGEST_OFF);
       const ack = (b as Record<string, unknown> | null)?.ack;
       if (ack !== undefined && typeof ack !== "boolean") throw new OperatorError("invalid", "ack must be true or false");
-      return s.seen({ ack: ack === true });
+      const through = (b as Record<string, unknown> | null)?.through;
+      if (through !== undefined && (typeof through !== "string" || Number.isNaN(Date.parse(through)))) throw new OperatorError("invalid", "through must be a time");
+      return s.seen({ ack: ack === true, ...(typeof through === "string" ? { through } : {}) });
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
@@ -638,7 +640,15 @@ export const ROUTES = {
         }
         patch.checked = body.checked as number[];
       }
-      if (patch.done === undefined && patch.checked === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
+      if (body.tick !== undefined && body.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both");
+      if (body.tick !== undefined) {
+        const tick = body.tick as Record<string, unknown> | null;
+        if (!tick || typeof tick !== "object" || !Number.isInteger(tick.index) || (tick.index as number) < 0 || (tick.index as number) >= 100 || typeof tick.checked !== "boolean") {
+          throw new OperatorError("invalid", "tick must be { index, checked }");
+        }
+        patch.tick = { index: tick.index as number, checked: tick.checked };
+      }
+      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
       return s.markStep(p(pr, "code"), patch);
     }
   },

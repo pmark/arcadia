@@ -198,6 +198,7 @@ function ZenHome({
   const tell = () => {
     const words = tellMe({ sentence, line: [line, heldLine].filter(Boolean).join(" ") }, finished);
     setSaid(words);
+    // Reading aloud acknowledges nothing: only an explicit "Got it" does (Zen launchpad plan, zen-handoffs).
     void speak(words);
   };
   return (

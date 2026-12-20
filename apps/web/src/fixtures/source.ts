@@ -42,11 +42,12 @@ import {
   type WayProject,
   type WayStatus
 } from "../contract/operator.ts";
-import { composeDigest, markSeen, sinceOf } from "../design/digest.ts";
+import { digestFor, markSeen } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { bringBack, letGo, park, planPark, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
+import { nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -84,7 +85,7 @@ export interface FixtureSourceOptions {
   exposeLog?: (append: (message: ConversationMessage) => void) => void;
   /** Runs in the browser with no server: pictures are inlined as data URLs. */
   inBrowser?: boolean;
-  /** The operator's last look at Focus, to start from (default: never), so the digest can be seen. */
+  /** The operator's last look at Focus, to start from (default: acknowledged at start, so not away), so the digest can be seen. */
   visits?: VisitMarks;
 }
 
@@ -110,7 +111,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
 
   // The fixtures' loop is off, with no ticking host: the honest default.
   const loop = { enabled: false, killed: false, flag: false };
-  let visits: VisitMarks = opts.visits ?? { lastSeenAt: null, digestSince: null };
+  // Without a given visit, the operator acknowledged a moment ago: not away, so no recap line.
+  // A host where nothing was ever acknowledged is a separate case (design/digest.ts digestStart).
+  const startedAt = now();
+  let visits: VisitMarks = opts.visits ?? { lastSeenAt: startedAt, digestSince: null, ackedThrough: startedAt };
   // The fixtures' shared settings: Discord on, no phone push, the default hour window.
   let shared: PortfolioSettings = {
     digestEveryMinutes: 60,
@@ -775,9 +779,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       brands.set(slug, next);
       return wait(next);
     },
-    digest: () => wait(composeDigest([...projects.values()], cards, sinceOf(visits, new Date(now())))),
+    digest: () => wait(digestFor(visits, [...projects.values()], cards, new Date(now()))),
     brief: (opts) => wait(composeBrief([...projects.values()], rankedCards(), briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
-    seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true))),
+    seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true, input?.through))),
     portfolioSettings: () => wait(shared),
     updatePortfolioSettings: (patch) => {
       const next: PortfolioSettings = clone(shared);
@@ -1099,6 +1103,12 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     markStep: (code, patch) => {
       const step = findStep(code);
       if ([patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length > 1) throw new OperatorError("invalid", "Park, let go and done are separate changes; send one at a time.");
+      // Every check comes first: a refused mark changes nothing (#3730).
+      if (patch.tick !== undefined && patch.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both.");
+      if ((patch.tick !== undefined || patch.checked !== undefined) && step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
+      if (patch.tick !== undefined && (!Number.isInteger(patch.tick.index) || patch.tick.index < 0 || patch.tick.index >= (step.instructions?.length ?? 0))) throw new OperatorError("invalid", `${step.code} has no part ${patch.tick.index + 1}.`);
+      if (patch.letGo && parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
+      if (patch.letGo && parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
       if (patch.park) {
         const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
@@ -1113,6 +1123,17 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
         const count = step.instructions?.length ?? 0;
         step.checked = [...new Set(patch.checked)].filter((n) => n >= 0 && n < count).sort((a, b) => a - b);
+        step.checkedAt = nextCheckedAt(step, new Date(now()));
+      }
+      if (patch.tick !== undefined && patch.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both.");
+      if (patch.tick !== undefined) {
+        if (step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions to tick.`);
+        if (patch.tick.index < 0 || patch.tick.index >= (step.instructions?.length ?? 0)) throw new OperatorError("invalid", `${step.code} has no part ${patch.tick.index + 1}.`);
+        const ticks = new Set(step.checked ?? []);
+        if (patch.tick.checked) ticks.add(patch.tick.index);
+        else ticks.delete(patch.tick.index);
+        step.checked = [...ticks].sort((a, b) => a - b);
+        step.checkedAt = nextCheckedAt(step, new Date(now()));
       }
       if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined, letGo: undefined });
       else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null, letGo: undefined });
@@ -1127,8 +1148,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (revision.title !== undefined) step.title = revision.title;
       if (revision.detail !== undefined) step.detail = revision.detail;
       if (revision.instructions !== undefined) {
+        step.checked = ticksAfterRewrite(step.instructions ?? [], revision.instructions, step.checked ?? []);
+        step.checkedAt = nextCheckedAt(step, new Date(now()));
         step.instructions = revision.instructions;
-        step.checked = [];
       }
       return wait(stepView(step));
     },

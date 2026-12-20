@@ -13,15 +13,13 @@ import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { speak, speechAvailable, stopSpeaking } from "../voice/speech.ts";
-import { useSeen } from "./Focus.tsx";
 
 const OFF = "This host can't compose the morning brief yet.";
 
 export function BriefView() {
   const { refresh } = useSourceWithRefresh();
   const read = useRead("brief", (s) => (s.brief ? s.brief() : Promise.reject(new OperatorError("unavailable", OFF))));
-  // Opening the brief is a look, as Focus is (§3.3).
-  useSeen();
+  // Opening the brief reads only: it records no look and acknowledges nothing (Zen launchpad plan, zen-handoffs).
   if (!read.data) return read.state === "error" ? <Failed error={read.error} /> : <Reading what="the morning brief" />;
   return (
     <>
