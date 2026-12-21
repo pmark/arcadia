@@ -258,6 +258,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     "or, when you could not finish:",
     "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true,\"cause\":\"code\"}",
     "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Every failed task goes to the operator.",
+    "A check you can't run from here only because it needs a real device (the operator's phone, an installed app, a Tailnet preview) or a browser or network step Arcadia turned down is not a failure when the rest of the work is built and tested: finish done, mark that criterion met partly with what you did verify, and put the exact device check in concerns as numbered steps the operator can follow. Fail as blocked only when the work itself can't be built or tested.",
     `Attempt id: ${input.attemptId}`
   );
   return lines.join("\n");
