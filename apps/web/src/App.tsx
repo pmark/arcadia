@@ -63,12 +63,13 @@ export function App({ labs = false }: { labs?: boolean }) {
   const device = pairing ? pairDeviceId() : undefined;
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
   // The room display is passive: the sky and the portfolio, with no header, companion, announcements or voice.
+  // A paired big screen stays in the session here too, so the host can let it go first with a milestone moment (REQ-11).
   if (place.name === "display") {
     return (
-      <>
+      <SessionProvider enabled={pairing} role={remote ? "remote" : "stage"} device={device}>
         <Sky />
         <Ambient />
-      </>
+      </SessionProvider>
     );
   }
   return (

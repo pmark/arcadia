@@ -12,8 +12,8 @@ view the operator accepts before any theme design note. It has no 3D.
 ## What it shows
 
 It draws over Arcadia's existing sky (`sky/`). That sky drifts from daylight
-toward stars on its own slow sol. The sky is the only motion, and it carries no
-information. Every status shape is drawn still.
+toward stars on its own slow sol. The sky is the only lasting motion, and it carries no
+information. The one exception is a milestone moment (below): six seconds, once. Every status shape is drawn still.
 
 - **Stable places.** Projects keep the portfolio's own order. The display never
   sorts them by state, so a project that changes state stays where it was.
@@ -54,6 +54,43 @@ The host seeds a baseline on the first readable source snapshot. Later proof
 can create one durable recap event per achievement revision. A regression or
 withdrawal corrects the next snapshot. Retrying a report or reconnecting uses
 the same event identity.
+
+## Milestone moments (REQ-11)
+
+A fresh verified win can be celebrated once, calmly, on one screen
+(`views/ambientMoment.ts`; host rules in `src/loop/milestoneMoments.ts`).
+The project's place brightens in one slow rise and fall, and a soft light
+traces a short arc up into the sky. The whole moment lasts six seconds
+(`--motion-duration-moment`). It has no modal, sound, flashing, focus change
+or dismissal. The arc is hidden from assistive technology, takes no presses,
+and every link and control stays usable throughout.
+
+- **Durable claim first.** A screen asks the host
+  (`POST /api/v1/moments/claim`) and plays only after the host has written
+  the single claim for that win's event (project, milestone and achievement
+  revision, from REQ-10) to `visions/milestone-moments.json`. One claim per
+  win, ever: a reload, a host restart, replayed proof or another screen is
+  refused, so a claim never replays and never transfers after a disconnect.
+- **Which screen.** The paired big screen (`stage` of a pair) may claim at
+  once. While it is connected, other screens wait 5 seconds after the win
+  before they may claim. Presence on the shared session proves no claim. It
+  only delays the others. If the big screen is lost before it claims, another
+  eligible visible screen may claim at once.
+- **Window.** The opportunity opens at the verified achievement and closes 30
+  seconds later. An unknown win, a time that does not parse, a time in the
+  future, or a ledger that cannot be read or written leaves the recap only.
+- **Eligible screens.** A screen asks only while it is visible, Private is off,
+  **Pause motion** is off, the system's reduced motion is off and no answer
+  field has focus. If any of those changes during the moment, it stops at once
+  and does not resume. A screen that goes hidden after claiming plays nothing,
+  and the win does not move to another screen. Reduced motion also turns the
+  animation off in CSS.
+- **Groups.** Wins within 10 minutes of a claimed win share its one animation.
+- **Recap.** Every current win appears exactly once in **Recap: verified
+  milestones** below the first screen, newest first. Wins within 10 minutes of
+  each other are grouped. Private names marks only ("Project J76 reached a
+  verified milestone on ..."). The recap has no live region, so nothing is
+  announced, again or at all.
 
 ## Private mode
 
@@ -101,6 +138,10 @@ project at place **97** of 100.
 | Real Chromium full-screen entry and exit by choice, refused full screen falling back to edge to edge, and no keep-awake before it is chosen | same spec |
 | Primary control stays still and nothing on the display animates while the sky runs, in normal and reduced motion | same spec |
 | At 200% zoom (512×384 CSS px), 9 and 24 projects stay in reading order, have no sideways scroll, and follow keyboard order | same spec |
+| Moments, host: one durable claim per win under racing screens, reload, host restart and replayed proof; 30-second expiry; uncertain times; the paired big screen first, presence proves no claim, losing it before playback, no transfer after disconnect; one animation per 10-minute group; unreadable and unwritable ledger | `tests/milestone-moments.test.ts` (fake clock) |
+| Moments over real REQ-10 win events: grant, refusal of replays and other screens, a win seen after 30 seconds, one recap entry | `tests/vision-trace.test.ts` "REQ-11 milestone moments" |
+| Pairing and presence come from the host, never the screen | `apps/web/server/moments.test.ts` |
+| Moments, display: one place brightens with a decorative arc for at most six seconds, no dialog, media, focus change or new live region; no replay on reload; zero motion and no claim with motion paused, reduced motion, a focused answer, Private or a hidden screen; hidden after claiming plays nothing; stops for good mid-moment; storage off; one recap group with every win; Private recap by mark | `apps/web/src/a11y/milestoneMoments.test.tsx` (fake clock) |
 
 ## Device glance test (physical, operator)
 
@@ -144,3 +185,19 @@ the keyboard (Tab through the controls and places), and at 200% browser zoom.
 
 Missing evidence keeps acceptance open. Update this table with results. Do not
 write a pass from automated tests.
+
+### Milestone moment device check (physical, operator)
+
+Automated tests cannot judge how calm the moment feels across a room. Record
+**pass**, **fail** or **untested** with the date. With the room display open
+on the big screen (paired) and on a second device, record a verified win on
+the host. Check that only the big screen plays it, the moment reads as calm,
+and both screens list the win in the recap. Repeat with the big screen's page
+hidden, which should play on the second device, and with reduced motion,
+which should play nowhere.
+
+| Device | Plays once, calm | Only one screen | Hidden big screen gives way | Reduced motion still | Recap entry | Date |
+|---|---|---|---|---|---|---|
+| Desktop or TV (paired big screen) | untested | untested | untested | untested | untested | — |
+| Tablet | untested | untested | untested | untested | untested | — |
+| Phone | untested | untested | untested | untested | untested | — |

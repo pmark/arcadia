@@ -1,6 +1,7 @@
 /** Browser OperatorSource over the host's operator API. */
 import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
+import { MOMENT_CLAIM_PATH, type MomentClaimAnswer } from "../contract/moments.ts";
 import { recordHomeRead } from "./network.ts";
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -159,6 +160,16 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
   }
 
   return {
+    // REQ-11: a claim is never cached or shared; the host adds pairing and presence itself.
+    claimMoment: async (input) => {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${MOMENT_CLAIM_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project: input.project, win: input.win, device: input.device, eligible: input.eligible })
+      });
+      if (!res.ok) throw new OperatorError("unavailable", "The host could not answer the claim.", false);
+      return (await res.json()) as MomentClaimAnswer;
+    },
     vision: (project) => call("vision", {}, { project }),
     saveVision: (project, input) => call("saveVision", {}, { project }, input),
     reviewSuggestion: (input) => call("reviewSuggestion", {}, {}, input),

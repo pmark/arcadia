@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { useRead } from "../client/data.tsx";
+import { useRead, useSource } from "../client/data.tsx";
+import { pairDeviceId } from "../client/pairing.ts";
 import { href } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
@@ -13,44 +14,55 @@ import {
   milestoneWords,
   namedColumns,
   cueItems,
+  recapGroups,
+  winWords,
   tileName,
   type AmbientModel,
   type AmbientTile
 } from "./ambient.ts";
+import { useMilestoneMoment, type MomentPlay } from "./ambientMoment.ts";
 
 /** How long without touch, pointer or keys before the controls recede. */
 export const IDLE_MS = 8_000;
 const PRIVATE_KEY = "arcadia.display.private";
-const privateSubscribers = new Set<() => void>();
+/** Pause motion: no milestone moment plays on this screen (REQ-11). The sky follows the system's reduced-motion setting. */
+const STILL_KEY = "arcadia.display.still";
+const flagSubscribers = new Set<() => void>();
 
-function savedPrivate(): boolean {
+function savedFlag(key: string): boolean {
   try {
-    return localStorage.getItem(PRIVATE_KEY) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
 }
 
-function setSavedPrivate(on: boolean) {
+function setSavedFlag(key: string, on: boolean) {
   try {
-    if (on) localStorage.setItem(PRIVATE_KEY, "1");
-    else localStorage.removeItem(PRIVATE_KEY);
+    if (on) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
   } catch {
     /* storage off: nothing to keep */
   }
-  privateSubscribers.forEach((notify) => notify());
+  flagSubscribers.forEach((notify) => notify());
 }
 
-function usePrivate(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(
+/** A choice kept on this device. Without storage it still holds for this page. */
+function useSavedFlag(key: string): [boolean, (on: boolean) => void] {
+  const [local, setLocal] = useState<boolean | null>(null);
+  const saved = useSyncExternalStore(
     (notify) => {
-      privateSubscribers.add(notify);
-      return () => privateSubscribers.delete(notify);
+      flagSubscribers.add(notify);
+      return () => flagSubscribers.delete(notify);
     },
-    savedPrivate,
+    () => savedFlag(key),
     () => false
   );
-  return [on, setSavedPrivate];
+  const set = (on: boolean) => {
+    setLocal(on);
+    setSavedFlag(key, on);
+  };
+  return [local ?? saved, set];
 }
 
 /** The clock for "2 hours ago": once a minute, so words stay true without anything moving. */
@@ -84,7 +96,10 @@ function useViewport(): { width: number; height: number } {
 export function Ambient() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const priority = useWorkPriority();
-  const [privateMode, setPrivate] = usePrivate();
+  const [privateMode, setPrivate] = useSavedFlag(PRIVATE_KEY);
+  const [paused, setPaused] = useSavedFlag(STILL_KEY);
+  const source = useSource();
+  const device = useRef(pairDeviceId()).current;
   const [edge, setEdge] = useState(false);
   const now = useMinute();
   const viewport = useViewport();
@@ -99,6 +114,7 @@ export function Ambient() {
   }, []);
 
   const model = portfolio.data ? ambientModel(portfolio.data, priority.data?.statuses ?? []) : null;
+  const moment = useMilestoneMoment(source, model?.tiles ?? [], device, { privateMode, paused });
   return (
     <main className="ambient" data-private={privateMode ? "" : undefined} data-edge={edge ? "" : undefined}>
       <div className="ambient-screen">
@@ -109,14 +125,15 @@ export function Ambient() {
           ) : (
             <p className="ambient-cue ambient-reading">{portfolio.state === "error" ? "I can't reach Arcadia right now." : "Reading the portfolio…"}</p>
           )}
-          <Controls privateMode={privateMode} setPrivate={setPrivate} edge={edge} setEdge={setEdge} />
+          <Controls privateMode={privateMode} setPrivate={setPrivate} paused={paused} setPaused={setPaused} edge={edge} setEdge={setEdge} />
         </div>
         {model && portfolio.state === "error" && <p className="ambient-stale">I can't reach Arcadia right now. This is the last reading.</p>}
         {model?.layout === "empty" && <p className="ambient-empty">No projects yet.</p>}
-        {model?.layout === "named" && <Named tiles={model.tiles} privateMode={privateMode} now={now} landscape={viewport.width >= viewport.height} />}
-        {model?.layout === "dense" && <Field tiles={model.tiles} privateMode={privateMode} viewport={viewport} />}
+        {model?.layout === "named" && <Named tiles={model.tiles} privateMode={privateMode} now={now} landscape={viewport.width >= viewport.height} moment={moment} />}
+        {model?.layout === "dense" && <Field tiles={model.tiles} privateMode={privateMode} viewport={viewport} moment={moment} />}
       </div>
       {model?.layout === "dense" && <Index tiles={model.tiles} privateMode={privateMode} now={now} />}
+      {model && <Recap tiles={model.tiles} privateMode={privateMode} />}
     </main>
   );
 }
@@ -145,7 +162,7 @@ function Shape({ status, size = "lg" }: { status: AmbientTile["status"]; size?: 
 }
 
 /** Up to nine projects, each a tile in its own place: mark, name, state in words and shape, milestone, last advance, heartbeat. */
-function Named({ tiles, privateMode, now, landscape }: { tiles: AmbientTile[]; privateMode: boolean; now: number; landscape: boolean }) {
+function Named({ tiles, privateMode, now, landscape, moment }: { tiles: AmbientTile[]; privateMode: boolean; now: number; landscape: boolean; moment: MomentPlay | null }) {
   const style = { "--cols": namedColumns(tiles.length, landscape) } as CSSProperties;
   return (
     <ol className="ambient-named" style={style} aria-label="Projects">
@@ -171,7 +188,8 @@ function Named({ tiles, privateMode, now, landscape }: { tiles: AmbientTile[]; p
           </>
         );
         return (
-          <li key={t.slug} className="ambient-place" data-urgent={t.urgent ? "" : undefined} data-moving={t.moving ? "" : undefined} data-status={t.status}>
+          <li key={t.slug} className="ambient-place" data-urgent={t.urgent ? "" : undefined} data-moving={t.moving ? "" : undefined} data-status={t.status} data-moment={moment?.slug === t.slug ? "" : undefined}>
+            {moment?.slug === t.slug && <MomentArc key={moment.win} />}
             {privateMode ? (
               <div className="panel ambient-tile">{body}</div>
             ) : (
@@ -187,7 +205,7 @@ function Named({ tiles, privateMode, now, landscape }: { tiles: AmbientTile[]; p
 }
 
 /** Ten or more: one mark per project in its own place, sized so every one is on the first screen. */
-function Field({ tiles, privateMode, viewport }: { tiles: AmbientTile[]; privateMode: boolean; viewport: { width: number; height: number } }) {
+function Field({ tiles, privateMode, viewport, moment }: { tiles: AmbientTile[]; privateMode: boolean; viewport: { width: number; height: number }; moment: MomentPlay | null }) {
   const cols = denseColumns(tiles.length, viewport.width, viewport.height * 0.8);
   const style = { "--cols": cols } as CSSProperties;
   const showIndex = () => document.getElementById("ambient-index")?.scrollIntoView({ block: "start" });
@@ -202,7 +220,8 @@ function Field({ tiles, privateMode, viewport }: { tiles: AmbientTile[]; private
             </>
           );
           return (
-            <li key={t.slug} className="ambient-place" data-urgent={t.urgent ? "" : undefined} data-moving={t.moving ? "" : undefined} data-status={t.status}>
+            <li key={t.slug} className="ambient-place" data-urgent={t.urgent ? "" : undefined} data-moving={t.moving ? "" : undefined} data-status={t.status} data-moment={moment?.slug === t.slug ? "" : undefined}>
+              {moment?.slug === t.slug && <MomentArc key={moment.win} />}
               {privateMode ? (
                 <div className="panel ambient-cell" role="img" aria-label={tileName(t, true)}>
                   {body}
@@ -251,6 +270,44 @@ function Index({ tiles, privateMode, now }: { tiles: AmbientTile[]; privateMode:
   );
 }
 
+/**
+ * A milestone moment's arc (REQ-11): a soft light that rises from the
+ * project's place into the sky once, then is gone. Decorative only: hidden
+ * from assistive technology, never focusable, never in the way of a press.
+ */
+function MomentArc() {
+  return <span className="ambient-moment-arc" aria-hidden="true" />;
+}
+
+/**
+ * The quiet recap (REQ-11): every verified win once, in groups of wins within
+ * ten minutes. Read when wanted; never announced, so it carries no live region.
+ * Private says anonymous marks only.
+ */
+function Recap({ tiles, privateMode }: { tiles: AmbientTile[]; privateMode: boolean }) {
+  const groups = recapGroups(tiles);
+  if (!groups.length) return null;
+  const bySlug = new Map(tiles.map((t) => [t.slug, t]));
+  return (
+    <section className="panel ambient-recap" aria-labelledby="ambient-recap-title">
+      <h2 id="ambient-recap-title" className="t-heading">
+        Recap: verified milestones
+      </h2>
+      <ol>
+        {groups.map((group) => (
+          <li key={group[0].id}>
+            <ul aria-label={group.length > 1 ? `${group.length} wins within ten minutes` : undefined}>
+              {group.map((win) => (
+                <li key={win.id} data-win={win.id}>{winWords(win, bySlug.get(win.slug), privateMode)}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 type WakeLockLike = { release(): Promise<void>; addEventListener(type: "release", fn: () => void): void };
 type WakeNavigator = Navigator & { wakeLock?: { request(type: "screen"): Promise<WakeLockLike> } };
 
@@ -259,7 +316,9 @@ type WakeNavigator = Navigator & { wakeLock?: { request(type: "screen"): Promise
  * choice; none starts by itself. They recede after a while without input and
  * come back on touch, pointer, keys or focus. They never move.
  */
-function Controls({ privateMode, setPrivate, edge, setEdge }: { privateMode: boolean; setPrivate: (on: boolean) => void; edge: boolean; setEdge: (on: boolean) => void }) {
+function Controls({ privateMode, setPrivate, paused, setPaused, edge, setEdge }: {
+  privateMode: boolean; setPrivate: (on: boolean) => void; paused: boolean; setPaused: (on: boolean) => void; edge: boolean; setEdge: (on: boolean) => void;
+}) {
   const [idle, setIdle] = useState(false);
   const [full, setFull] = useState(() => !!document.fullscreenElement);
   const [awake, setAwake] = useState<"off" | "held" | "waiting" | "refused">("off");
@@ -368,6 +427,9 @@ function Controls({ privateMode, setPrivate, edge, setEdge }: { privateMode: boo
       )}
       <button type="button" className="btn" aria-pressed={privateMode} onClick={() => setPrivate(!privateMode)}>
         Private
+      </button>
+      <button type="button" className="btn" aria-pressed={paused} onClick={() => setPaused(!paused)}>
+        Pause motion
       </button>
       <a className="btn btn-quiet" href={href({ name: "board", step: null })}>
         Leave

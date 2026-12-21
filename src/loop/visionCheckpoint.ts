@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { VisionRecovery } from "../ask/visionRecovery.js";
+import { MomentClaims, type MomentClaimAnswer, type MomentClaimContext, type MomentClaimRequest } from "./milestoneMoments.js";
 import { isVisionBoardProof } from "./model.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 import { GAP_OWNER, MILESTONE_MAP, portfolioTrace, suggestSynthesis, traceIntentions, verifiedLandmarks, type MilestoneAchievement, type MilestoneEvidence, type VisionLedger } from "./visionTrace.js";
@@ -179,6 +180,25 @@ export class VisionCheckpoints {
       }
     }
     return { status: "unknown" };
+  }
+
+  /**
+   * REQ-11: one durable presentation claim per current win (milestoneMoments.ts).
+   * Only wins that still hold and have a recap event can be claimed; any
+   * failure to read proof or the ledger leaves the recap only.
+   */
+  claimMoment(request: MomentClaimRequest, context: MomentClaimContext): MomentClaimAnswer {
+    if (request.project !== this.projectSlug) return { status: "recap-only", win: request.win, reason: "unknown" };
+    let wins;
+    try {
+      const { current } = this.milestoneSnapshot();
+      wins = current.flatMap((item) => "eventId" in item
+        ? [{ id: item.eventId, project: item.project, milestone: item.milestone, at: item.at }] : []);
+    } catch {
+      return { status: "recap-only", win: request.win, reason: "storage" };
+    }
+    const file = path.join(this.store.stateDir, "visions", "milestone-moments.json");
+    return new MomentClaims(file, this.now).claim(wins, request, context);
   }
 
   milestoneRecap(slug: string, since: string): string[] {

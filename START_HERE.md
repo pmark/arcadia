@@ -113,7 +113,10 @@ With Private off, the display shows the latest verified landmark alongside curre
 - **Full screen** enters full screen; press it again or Escape to leave. Where the browser offers no full screen or refuses it, **Edge to edge** fills the window instead.
 - **Keep awake** appears only where the browser supports it. It keeps the screen on only while you have it on and the page is showing. Hide the page and it lets go; show it again and it asks again. Press it again to turn it off.
 - **Private** hides every project name, caption and link, on screen and for screen readers. Projects then show only their marks and states. Find a mark's project from your phone on the room display or its index without Private. Private stays on for that device until you turn it off.
+- **Pause motion** stops milestone moments on that screen (the sky keeps following your system's reduced-motion setting). It stays on for that device until you turn it off.
 - **Leave** returns to your home view.
+
+When a milestone is verified, one screen may celebrate it quietly: the project brightens slowly and a soft light arcs up into the sky, for six seconds at most, once. Nothing opens, sounds, flashes or takes focus, and there is nothing to dismiss. The paired big screen goes first if it is showing the display; otherwise one other visible display does. A screen with Pause motion, Private, reduced motion, a hidden page or an answer being typed shows no motion. Every win also goes into the **Recap: verified milestones** list below the display, wins within ten minutes of each other grouped together; with Private on it names marks only. A win the display only learns about more than 30 seconds later goes into the recap without a moment.
 
 To rehearse the glance test without real projects, open `?source=fixtures&projects=100&seed=2612&urgent=97#/display`: 100 seeded projects, with the only one that needs you at place 97.
 

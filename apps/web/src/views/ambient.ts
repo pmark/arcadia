@@ -38,10 +38,20 @@ export interface AmbientTile {
   paused: boolean;
   milestone: { title: string; done: number; total: number } | null;
   achievement: string | null;
+  /** Verified wins with a durable recap event (REQ-10), newest first: what the recap lists and a moment may celebrate. */
+  wins: AmbientWin[];
   /** The last verified advance: a finished step. */
   advance: { title: string; at: string } | null;
   /** The last sign of life, which is not progress. */
   heartbeatAt: string | null;
+}
+
+/** One verified win: its durable event identity, which milestone, and when it was verified. */
+export interface AmbientWin {
+  id: string;
+  slug: string;
+  milestone: string;
+  at: string;
 }
 
 export interface AmbientTotals {
@@ -117,6 +127,10 @@ export function ambientModel(portfolio: Pick<Portfolio, "projects">, statuses: r
       paused: p.paused,
       milestone: milestone ? { title: milestone.title, done: milestone.done, total: milestone.total } : null,
       achievement: p.milestoneEvidence?.status === "verified" ? p.milestoneEvidence.achievements[0]?.milestone ?? null : null,
+      wins: p.milestoneEvidence?.status === "verified"
+        ? p.milestoneEvidence.achievements.flatMap((a) => a.eventId ? [{ id: a.eventId, slug: p.slug, milestone: a.milestone, at: a.at }] : [])
+          .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+        : [],
       advance: p.lastDone ?? null,
       heartbeatAt: p.lastActivityAt
     };
@@ -217,4 +231,34 @@ export function namedColumns(n: number, landscape: boolean): number {
 export function denseColumns(n: number, width: number, height: number): number {
   if (n <= 0 || width <= 0 || height <= 0) return 1;
   return Math.min(n, Math.max(1, Math.ceil(Math.sqrt((n * width) / height))));
+}
+
+/** Wins this close together share one animation and one recap group (src/loop/milestoneMoments.ts MOMENT_GROUP_MS). */
+export const MOMENT_GROUP_MS = 10 * 60_000;
+
+/**
+ * The quiet recap (REQ-11): every win, exactly once, newest first, in groups
+ * of wins within ten minutes of the group's newest. A group shares one
+ * animation at most; none is ever dropped from the recap.
+ */
+export function recapGroups(tiles: readonly AmbientTile[]): AmbientWin[][] {
+  const seen = new Set<string>();
+  const wins = tiles.flatMap((t) => t.wins).filter((w) => !seen.has(w.id) && seen.add(w.id))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const groups: AmbientWin[][] = [];
+  for (const win of wins) {
+    const group = groups.at(-1);
+    if (group && Date.parse(group[0].at) - Date.parse(win.at) < MOMENT_GROUP_MS) group.push(win);
+    else groups.push([win]);
+  }
+  return groups;
+}
+
+/** A win in plain words. A private screen says the anonymous mark and never the project or milestone name. */
+export function winWords(win: AmbientWin, tile: Pick<AmbientTile, "title" | "code"> | undefined, privateMode: boolean, timeZone?: string): string {
+  const when = new Date(win.at);
+  const at = Number.isNaN(when.getTime()) ? "at an unknown time"
+    : `on ${when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) })}`;
+  if (privateMode) return `Project ${tile?.code ?? "unknown"} reached a verified milestone ${at}.`;
+  return `${tile?.title ?? win.slug} reached ${win.milestone}, verified ${at}.`;
 }

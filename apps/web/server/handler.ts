@@ -30,6 +30,8 @@ import {
   type SessionStatus
 } from "../src/contract/session.ts";
 import type { SessionHub } from "./session.ts";
+import { MOMENT_CLAIM_PATH } from "../src/contract/moments.ts";
+import { checkMomentClaim } from "../../../src/loop/milestoneMoments.ts";
 import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
 import type { PrFlow } from "./prFlow.ts";
 import { APP_UPDATE_OFF, APP_UPDATE_PATH } from "../src/contract/appUpdate.ts";
@@ -194,6 +196,18 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           }
           return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
         }
+      }
+      if (path === MOMENT_CLAIM_PATH) {
+        // REQ-11: pairing and presence come from the hub, never from the screen that asks. Presence proves no claim.
+        if (req.method !== "POST") return send(res, 405, { error: "invalid", message: "Use POST" });
+        const input = checkMomentClaim(await readJson(req));
+        if (typeof input === "string") throw new OperatorError("invalid", input);
+        const pairs = opts.session?.pairs() ?? [];
+        const present = new Set((opts.session?.devices() ?? []).map((d) => d.id));
+        const preferred = pairs.some((p) => p.stage.device === input.device);
+        const preferredPresent = pairs.some((p) => p.stage.device !== input.device && present.has(p.stage.device));
+        if (!source.claimMoment) return send(res, 200, { status: "recap-only", win: input.win, reason: "unavailable" });
+        return send(res, 200, await source.claimMoment(input, { preferred, preferredPresent }));
       }
       if (path === ACTIVATIONS_PATH) {
         if (!opts.governedActivations) return send(res, 200, { items: [], canApprove: false, unavailable: "Governed activations are unavailable" });
