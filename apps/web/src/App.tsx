@@ -43,6 +43,7 @@ import { coordinatorName } from "./contract/personaNames.ts";
 import { OutboxRunner } from "./client/outbox.ts";
 import { OfflineBar } from "./components/OfflineBar.tsx";
 import { isZenHome, useSavedHome } from "./client/zen.ts";
+import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
@@ -61,6 +62,15 @@ export function App({ labs = false }: { labs?: boolean }) {
   const pairing = pairs.length > 0 || place.name === "pair";
   const device = pairing ? pairDeviceId() : undefined;
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
+  // The room display is passive: the sky and the portfolio, with no header, companion, announcements or voice.
+  if (place.name === "display") {
+    return (
+      <>
+        <Sky />
+        <Ambient />
+      </>
+    );
+  }
   return (
     <AnnouncerProvider>
       {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
@@ -145,7 +155,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <BriefView />
             ) : place.name === "settings" ? (
               <PortfolioSettingsView row={place.row} field={place.field} />
-            ) : (
+            ) : place.name === "display" ? null : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} />
             )}
           </main>

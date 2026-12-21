@@ -6,6 +6,7 @@ import { App } from "./App.tsx";
 import { SourceProvider } from "./client/data.tsx";
 import { createHttpSource } from "./client/http.ts";
 import { createFixtureSource } from "./fixtures/source.ts";
+import { ambientFixtureOptions, withAmbientFixture } from "./fixtures/ambient.ts";
 import { voiceLabsOn } from "./client/labs.ts";
 import { trackNetwork } from "./client/network.ts";
 import { registerOffline } from "./client/offline.ts";
@@ -20,7 +21,10 @@ restoreLegacyFullVisit(navigation?.type === "reload" || navigation?.type === "ba
 const params = new URLSearchParams(window.location.search);
 const inBrowser = params.get("source") === "fixtures";
 registerOffline({ overHttp: !inBrowser, prod: import.meta.env.PROD });
-const source = inBrowser ? createFixtureSource({ latencyMs: 120, inBrowser: true }) : createHttpSource();
+// A fixture preview can stand in a seeded portfolio of any size: ?source=fixtures&projects=100&seed=2612&urgent=97 (fixtures/ambient.ts).
+const roomFixture = inBrowser ? ambientFixtureOptions(params) : null;
+const fixtures = inBrowser ? createFixtureSource({ latencyMs: 120, inBrowser: true }) : null;
+const source = fixtures ? (roomFixture ? withAmbientFixture(fixtures, roomFixture) : fixtures) : createHttpSource();
 const WalkAwayReadout = import.meta.env.MODE === "zen-walk-away"
   ? lazy(() => import("./fixtures/WalkAwayReadout.tsx").then(({ WalkAwayReadout }) => ({ default: WalkAwayReadout })))
   : null;

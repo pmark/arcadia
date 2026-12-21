@@ -58,6 +58,7 @@ describe("custom properties supplied at run time", () => {
   // Read by a sheet, defined by none: each has to be set by the component named here.
   const SUPPLIED: Record<string, string> = {
     "--clamp-lines": "src/components/Clamp.tsx",
+    "--cols": "src/views/Ambient.tsx",
     "--swatch": "src/views/Settings.tsx",
   };
   const inv = inventory();

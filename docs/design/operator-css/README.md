@@ -127,6 +127,7 @@ included), and the components that render it.
 | Voice menu | 6767–6849 | `views/VoiceMenu.tsx` |
 | Compass | 7040–7101 | `components/Compass.tsx` |
 | Shared next step (Project and Focus) | added after the baseline; part `570-shared-next` | `components/SharedNext.tsx` |
+| Room display (`#/display`) | added after the baseline; part `590-room-display` | `views/Ambient.tsx` |
 | Vision page | vision.css 1–161 | `views/Vision.tsx`, `views/VisionLandmarks.tsx` |
 
 ### 3. Cross-feature passes (order-sensitive)
