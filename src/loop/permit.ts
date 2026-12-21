@@ -193,7 +193,25 @@ export function describeAsk(tool: string, input: Record<string, unknown>): { act
     return { action: `change ${plain(path.basename(file)) || "a file"}`, ...shown(`${file}\n\n${JSON.stringify(input, null, 2)}`) };
   }
   if (tool === "Read") return { action: `read ${plain(path.basename(text("file_path"))) || "a file"}`, ...shown(text("file_path")) };
-  return { action: `use ${plain(tool) || "a tool"}`, ...shown(JSON.stringify(input, null, 2)) };
+  return { action: `use ${plain(tool) || "a tool"}`, ...shown(JSON.stringify(shownInput(tool, input), null, 2)) };
+}
+
+/** Tools whose long text is pull request prose (title and description), not instructions. */
+const PULL_REQUEST_TEXT_TOOLS = new Set(["mcp__codex_apps__github__create_pull_request", "mcp__codex_apps__github__update_pull_request"]);
+
+/** How much of a pull request's description a card quotes before it says how much more there is. */
+export const PR_BODY_SHOWN = 1200;
+
+/**
+ * The request as a card shows it. A pull request's description is prose the
+ * builder wrote for reviewers: a long one is quoted in part, with how much is
+ * left, so a routine "open a pull request" isn't refused for being too long to
+ * show. Every other field, and every other tool, is shown exactly.
+ */
+export function shownInput(tool: string, input: Record<string, unknown>): Record<string, unknown> {
+  if (!PULL_REQUEST_TEXT_TOOLS.has(tool) || typeof input.body !== "string" || input.body.length <= PR_BODY_SHOWN) return input;
+  const rest = input.body.length - PR_BODY_SHOWN;
+  return { ...input, body: `${input.body.slice(0, PR_BODY_SHOWN)}… [${rest} more characters of pull request description]` };
 }
 
 /** Only characters that can't format: letters, digits and . _ - @ + / (at most 60). */
