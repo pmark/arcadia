@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
+import { ASK_DETAIL_MAX, describeAsk, shownInput } from "./permit.js";
 
 /**
  * routine: harmless in the worker's own copy (tests, builds, reading).
@@ -270,7 +270,7 @@ function exactRequest(tool: string, input: Record<string, unknown>): string {
   if (tool === "WebSearch") return text("query");
   if (tool === "Read") return text("file_path");
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return `${text("file_path") || text("notebook_path")}\n\n${JSON.stringify(input, null, 2)}`;
-  return JSON.stringify(input, null, 2);
+  return JSON.stringify(shownInput(tool, input), null, 2);
 }
 
 function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
@@ -459,6 +459,10 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
     more: { state: (value) => value === "open" || value === "closed" || value === "merged" || value === "all", topn: whole }
   },
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
+  // One file's text from the repository on GitHub: the same read as opening it in the builder's own copy.
+  mcp__codex_apps__github__fetch_file: { repoKey: "repository_full_name", key: "path", value: (value) => typeof value === "string" && /^[\w.@+ -]+(\/[\w.@+ -]+)*$/.test(value) && value.length <= 500 && !value.split("/").some((part) => part === "." || part === ".."), more: { ref: gitRef } },
+  // The names of a test run's saved files; downloading one still asks.
+  mcp__codex_apps__github__fetch_workflow_run_artifacts: { repoKey: "repo_full_name", key: "run_id", value: whole, more: { name: (value) => typeof value === "string" && /^[\w. -]{1,100}$/.test(value) } },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.

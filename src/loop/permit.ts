@@ -174,7 +174,7 @@ export const ASK_DETAIL_MAX = 3000;
  * the one-line action keeps only plain characters, so a worker can't write
  * text on the card that reads as Arcadia's own.
  */
-export function describeAsk(tool: string, input: Record<string, unknown>): { action: string; detail: string; complete: boolean } {
+export function describeAsk(tool: string, input: Record<string, unknown>, quoteProse = true): { action: string; detail: string; complete: boolean } {
   const text = (key: string) => (typeof input[key] === "string" ? (input[key]) : "");
   const shown = (value: string) => ({ detail: fenced(value.length > ASK_DETAIL_MAX ? `${value.slice(0, ASK_DETAIL_MAX)}…` : value), complete: value.length <= ASK_DETAIL_MAX });
   if (tool === "Bash") {
@@ -193,7 +193,27 @@ export function describeAsk(tool: string, input: Record<string, unknown>): { act
     return { action: `change ${plain(path.basename(file)) || "a file"}`, ...shown(`${file}\n\n${JSON.stringify(input, null, 2)}`) };
   }
   if (tool === "Read") return { action: `read ${plain(path.basename(text("file_path"))) || "a file"}`, ...shown(text("file_path")) };
-  return { action: `use ${plain(tool) || "a tool"}`, ...shown(JSON.stringify(input, null, 2)) };
+  return { action: `use ${plain(tool) || "a tool"}`, ...shown(JSON.stringify(quoteProse ? shownInput(tool, input) : input, null, 2)) };
+}
+
+/** Tools whose long text is pull request prose (title and description), not instructions. */
+const PULL_REQUEST_TEXT_TOOLS = new Set(["mcp__codex_apps__github__create_pull_request", "mcp__codex_apps__github__update_pull_request"]);
+
+/** How much of a pull request's description a card quotes before it says how much more there is. */
+export const PR_BODY_SHOWN = 1200;
+
+/**
+ * The request as a card shows it. A pull request's description is prose the
+ * builder wrote for reviewers: a long one is quoted in part, with how much is
+ * left, so a routine "open a pull request" isn't refused for being too long to
+ * show. Every other field, and every other tool, is shown exactly. Only
+ * Arcadia's own auto mode may approve such a request: a card never offers a
+ * yes to text it shows in part (askOptions measures the whole request).
+ */
+export function shownInput(tool: string, input: Record<string, unknown>): Record<string, unknown> {
+  if (!PULL_REQUEST_TEXT_TOOLS.has(tool) || typeof input.body !== "string" || input.body.length <= PR_BODY_SHOWN) return input;
+  const rest = input.body.length - PR_BODY_SHOWN;
+  return { ...input, body: `${input.body.slice(0, PR_BODY_SHOWN)}… [${rest} more characters of pull request description]` };
 }
 
 /** Only characters that can't format: letters, digits and . _ - @ + / (at most 60). */
@@ -272,7 +292,7 @@ function readJson(file: string): Record<string, unknown> | null {
 
 /** The card options for a question; "always" only where it can be scoped (a command's first word, a web host). */
 export function askOptions(tool: string, input: Record<string, unknown>): { id: string; label: string; consequence: string }[] {
-  const { action, complete } = describeAsk(tool, input);
+  const { action, complete } = describeAsk(tool, input, false);
   const deny = { id: "deny", label: "Don't allow", consequence: "The worker is told no and finishes without it, or asks you on a card." };
   // Never ask for a yes to something the card can't show in full.
   if (!complete) return [deny, { id: "deny-long", label: "Don't allow (too long to show)", consequence: "The worker is told the request was too long to review; it finishes without it." }];

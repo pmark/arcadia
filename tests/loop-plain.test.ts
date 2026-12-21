@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { askOptions } from "../src/loop/permit.js";
+import { ASK_DETAIL_MAX, askOptions } from "../src/loop/permit.js";
 import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, worthAnotherWay, type PlainAsk } from "../src/loop/plain.js";
 
 const ppn = { project: "PPN", workspace: "/runs/w1/worktree" };
@@ -972,6 +972,30 @@ describe("plain-language asks", () => {
       expect(tool("update_pull_request", { repository_full_name: "pmark/arcadia", pr_number: 3, state: "closed" })).not.toBe("routine");
       expect(tool("get_commit_combined_status", { repo_full_name: "pmark/arcadia", commit_sha: "ef4bc66fa42624e1764a7b5a3ffccdb9052dab6f" })).toBe("routine");
       expect(tool("fetch_issue_comments", { repo_full_name: "someone/else", issue_number: 1 })).not.toBe("routine");
+      // A real pull request's description runs past what a card quotes: still routine, quoted in part (Mac replay, Dec 17-20).
+      const long = "## What changed\n\n" + "A sentence for the reviewer. ".repeat(160);
+      expect(long.length).toBeGreaterThan(ASK_DETAIL_MAX);
+      expect(tool("create_pull_request", { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: "x", body: long, draft: true })).toBe("routine");
+      expect(tool("update_pull_request", { repository_full_name: "pmark/arcadia", pr_number: 3, body: long })).toBe("routine");
+      const opened = plainForPermit("mcp__codex_apps__github__create_pull_request", { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: "x", body: long }, wt);
+      expect(opened.request).toContain("more characters of pull request description");
+      expect(opened.request.length).toBeLessThan(ASK_DETAIL_MAX);
+      // Only the description is quoted in part: a long title, or a long request to any other tool, still can't be shown.
+      expect(tool("create_pull_request", { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: long, body: "y" })).not.toBe("routine");
+      expect(tool("create_pull_request", { repository_full_name: "someone/else", head: "loop/x", base: "main", body: long })).not.toBe("routine");
+      expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "README.md" })).toBe("routine");
+      expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "docs/loop.md", ref: "main" })).toBe("routine");
+      expect(tool("fetch_file", { repository_full_name: "pmark/other", path: "README.md" })).not.toBe("routine");
+      expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "README.md", ref: "--upload-pack" })).not.toBe("routine");
+      for (const sneaky of ["../../someone/else/README.md", "/etc/passwd", "docs/../../x", "a?ref=x", "a#b", "a%2F..", "a\\b", ""]) {
+        expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: sneaky }), sneaky).not.toBe("routine");
+      }
+      // A card never offers a yes to a description it quotes only in part: only auto mode may approve it.
+      const longPr = { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: "x", body: long };
+      expect(askOptions("mcp__codex_apps__github__create_pull_request", longPr).map((option) => option.id)).not.toContain("allow");
+      expect(askOptions("mcp__codex_apps__github__create_pull_request", { ...longPr, body: "short" }).map((option) => option.id)).toContain("allow");
+      expect(tool("fetch_workflow_run_artifacts", { repo_full_name: "pmark/arcadia", run_id: 50667009494, name: "signal-sweep-phone" })).toBe("routine");
+      expect(tool("download_workflow_artifact", { repo_full_name: "pmark/arcadia", artifact_id: 1, file_name: "x.zip" })).not.toBe("routine");
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
       fs.rmSync(scratch, { recursive: true, force: true });

@@ -5,14 +5,16 @@ import type { MergeCheck, MergeState } from "./tick.js";
 import type { OpenPr, PrFile } from "./prFlow.js";
 import type { IssueTracker, TrackedIssue } from "./bug.js";
 
-export const githubMergeCheck: MergeCheck = (url) => {
+export const githubMergeCheck: MergeCheck = (url, options) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
   if (!match || match[1].startsWith(".") || match[2].startsWith(".")) return Promise.resolve<MergeState>("unknown");
   // Asynchronous, so a slow GitHub never stalls the operator app's server that also runs this.
   return new Promise<MergeState>((resolve) => {
-    execFile("gh", ["api", `repos/${match[1]}/${match[2]}/pulls/${match[3]}`, "--jq", "[.merged, .state] | @tsv"], { encoding: "utf8", timeout: 30_000 }, (error, stdout) => {
+    execFile("gh", ["api", `repos/${match[1]}/${match[2]}/pulls/${match[3]}`, "--jq", "[.merged, .state, .head.ref] | @tsv"], { encoding: "utf8", timeout: 30_000 }, (error, stdout) => {
       if (error) return resolve("unknown");
-      const [merged, state] = stdout.trim().split("\t");
+      const [merged, state, head] = stdout.trim().split("\t");
+      // Asked about a particular branch's pull request: any other PR's state says nothing about it.
+      if (options?.headPrefix !== undefined && !(head ?? "").startsWith(options.headPrefix)) return resolve("unknown");
       resolve(merged === "true" ? "merged" : state === "closed" ? "closed" : "open");
     });
   });
