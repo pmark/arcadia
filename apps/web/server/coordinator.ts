@@ -440,6 +440,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           const board = await opts.source.board().catch(() => null);
           const since = skin === "recap" ? recapSince(thread, now()) : tldrSince(thread, now());
           snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now(), approvals: readApprovals(project) });
+          if (skin === "recap") snapshot.push(...(opts.source.milestoneRecap?.(slug, since.toISOString()) ?? []));
         }
         // Kept in the workspace only now, just before the message that cites them is written.
         const pictures = keys.map((held) => {

@@ -433,7 +433,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
           if (s.unavailable) return {
             slug: s.slug, title: s.title, brand: null, summary: s.unavailable, unavailable: s.unavailable,
-            health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null
+            health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null,
+            milestoneEvidence: { status: "unknown" }
           };
           const p = project(s.slug);
           const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
@@ -455,7 +456,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             plans: planCounts(p),
-            lastDone: lastFinished(p.tasks)
+            lastDone: lastFinished(p.tasks),
+            milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -981,11 +983,13 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const at = now();
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
         const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
-        const judgments = api.visionCheckpoints?.judgmentLines() ?? [];
+        const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
         if (judgments.length === 0) return brief;
         return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
       }),
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true, input?.through))),
+
+    milestoneRecap: (slug, since) => api.visionCheckpoints?.milestoneRecap(slug, since) ?? [],
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions

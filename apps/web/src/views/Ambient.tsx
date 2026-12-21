@@ -5,6 +5,7 @@ import { Mark } from "../components/Mark.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
 import {
+  achievementWords,
   advanceWords,
   ambientModel,
   denseColumns,
@@ -165,6 +166,7 @@ function Named({ tiles, privateMode, now, landscape }: { tiles: AmbientTile[]; p
               </span>
             </span>
             <span className="ambient-line">{milestoneWords(t, privateMode)}</span>
+            {!privateMode && <span className="ambient-line">{achievementWords(t)}</span>}
             <span className="ambient-line">{advanceWords(t, privateMode, now)}</span>
             <span className="ambient-line ambient-heartbeat">{heartbeatWords(t, now)}</span>
           </>
@@ -241,6 +243,7 @@ function Index({ tiles, privateMode, now }: { tiles: AmbientTile[]; privateMode:
             )}
             <span className="ambient-index-more">
               {" "}· {milestoneWords(t, privateMode)} · {advanceWords(t, privateMode, now)}
+              {!privateMode && ` · ${achievementWords(t)}`}
             </span>
           </li>
         ))}
