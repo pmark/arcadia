@@ -191,7 +191,7 @@ jobs:
       # These journeys build and exercise Operator against isolated host/API fixtures.
       # Dashboard Playwright coverage is paused with Dashboard development.
       - name: Exercise Operator browser and API journeys
-        run: mise exec -- pnpm exec playwright test tests/e2e/operator-vision.spec.ts tests/e2e/project-focus-shared.spec.ts tests/e2e/zen-walk-away.spec.ts
+        run: mise exec -- pnpm exec playwright test tests/e2e/operator-vision.spec.ts tests/e2e/project-focus-shared.spec.ts tests/e2e/zen-walk-away.spec.ts tests/e2e/zen-phone-launchpad.spec.ts
       - name: Upload E2E failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
