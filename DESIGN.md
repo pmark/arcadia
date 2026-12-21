@@ -188,6 +188,14 @@ How the common pieces of a screen look, so every screen reads as one app. The Ac
 
 What keeps a screen from looking and reading machine-made. These rules are adapted from [taste-skill](https://github.com/Leonxlnx/taste-skill) v2.6 (MIT, read at commit `bada7b7`), kept where they fit a control surface. They apply to the Operator app and to any page an agent builds for a Project. A Project owner's stated look wins over them. The [web interface taste field guide](.agents/skills/arcadia-design/field-guides/web-interface-taste.yaml) holds the same rules as checks a design critique can run.
 
+**Review order.** Learned 2026-12-21, when a Project owner rejected most suggestions from a taste review that had started with this section. Every design review runs in this order:
+
+1. Check the screen against the Project's own written system first: its style guide, tokens, design notes and sibling screens. A suggestion that contradicts a written rule is not made. Propose changing the rule instead, as its own item.
+2. An exception without a dated owner decision is a finding. Where one page or element departs from the system (a different font, colour or layout) and no dated record backs it, report it.
+3. Start from the owner's recorded taste. Generate a ledger of the owner's dated decisions from the repository (for example, comments in the form "(Owner, date)") and read the Project's verdict log. Do not raise what a decision or verdict already settles. After the review, log one verdict per answered suggestion, and leave a dated comment in the code for each one built.
+
+Only then use the checks below. Judge motion live or from a recording, never from a still frame.
+
 **Clear in three seconds.** On first look, the screen shows what it is about and the one next step. One thing leads, and there is at most one short paragraph.
 
 **Not the default look.** These read as generated, so they are not used:

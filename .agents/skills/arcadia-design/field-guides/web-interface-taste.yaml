@@ -1,7 +1,7 @@
 schema: arcadia-design-field-guide-v1
 field: web-interface-taste
 title: Web interface taste
-revision: 1
+revision: 2
 review_date: 2026-12-21
 review: null
 scope:
@@ -17,6 +17,12 @@ frameworks:
     use_when: The screen lives inside an app with a design system, such as the Operator app. Reuse its patterns before borrowing anything.
     provenance: { kind: operator_statement, confidence: high, reason: "The app follows a strict DESIGN.md with semantic tokens.", source: DESIGN.md }
 entries:
+  - id: E11
+    kind: question
+    text: Before any other entry - does the screen break its Project's own written system (style guide, tokens, design notes) or differ from its sibling screens? Is any exception backed by a dated owner decision? Does a ledger of the owner's dated decisions, or the Project's verdict log, already settle the question? Never raise a suggestion that contradicts a written rule or a recorded verdict; an undated exception is a finding.
+    applies_when: Every design review, before E1 to E10.
+    limits: Proposing to change the written system is allowed, as its own item for the owner.
+    provenance: { kind: observation, confidence: high, reason: "A 2026-12-21 taste review that started from the imported checks had most suggestions rejected; they contradicted the Project's written style guide, and an undated exception was missed.", source: "DESIGN.md section 5b Review order" }
   - id: E1
     kind: question
     text: In three seconds, can a newcomer say what this screen is about and what the one next step is? Does one thing clearly lead?
