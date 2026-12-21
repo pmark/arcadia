@@ -30,8 +30,11 @@
   align-items: flex-start;
   gap: var(--space-gap-related);
 }
+/* Half the row as its basis (it grows into the rest), so the four controls keep their place
+   beside it on a 1024px landscape screen whatever the fonts; a second row would push a place
+   off the first screen. */
 .ambient-cue {
-  flex: 1 1 60%;
+  flex: 1 1 50%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
