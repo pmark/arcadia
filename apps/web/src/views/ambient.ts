@@ -175,7 +175,7 @@ export function milestoneWords(t: AmbientTile, privateMode: boolean): string {
 }
 
 export function achievementWords(t: AmbientTile): string {
-  return t.achievement ? `Milestone ${t.achievement} verified` : "Milestone achievement unknown";
+  return t.achievement ? `${t.achievement} verified` : "Proof unknown";
 }
 
 export function advanceWords(t: AmbientTile, privateMode: boolean, now: number): string {

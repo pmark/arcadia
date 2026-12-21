@@ -45,7 +45,7 @@ itself and never takes over scrolling. Its words refresh with each portfolio
 read and each minute.
 
 With Private off, the tiles and index show the latest verified achievement or
-**Milestone achievement unknown**. Arcadia uses the Vision Board's M0.6 proof
+**Proof unknown**. Arcadia uses the Vision Board's M0.6 proof
 and the later landmarks' confirmed use and operator recognition. Find the
 supporting records under **Vision → Arcadia landmarks**. Projects without an
 authoritative achievement source show unknown.

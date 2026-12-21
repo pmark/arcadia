@@ -153,10 +153,10 @@ export class VisionCheckpoints {
         const when = Date.parse(at);
         const observed = state.observed[milestone] ?? { current: null, latestAt: state.baselineAt, revisions: [] };
         if (!observed.revisions.includes(revision)) {
-          if (prior && observed.current === null && when > observed.latestAt) state.events.push({ id, achievement });
+          if (prior && observed.current === null && when >= observed.latestAt) state.events.push({ id, achievement });
           observed.revisions.push(revision);
+          observed.latestAt = Math.max(observed.latestAt, when);
         }
-        observed.latestAt = Math.max(observed.latestAt, when);
         observed.current = revision;
         state.observed[milestone] = observed;
         return state.events.some((event) => event.id === id) ? { ...achievement, eventId: id } : achievement;
@@ -192,12 +192,17 @@ export class VisionCheckpoints {
   }
 
   judgmentLines(since = new Date(0).toISOString()): string[] {
+    const wins: string[] = [];
     try {
-      const { synthesis } = this.view();
       const { current, events } = this.milestoneSnapshot();
-      const wins = milestoneRecapLines(current, events, since);
+      wins.push(...milestoneRecapLines(current, events, since));
       const m0 = current.find((item) => item.milestone === "M0");
       if (m0 && !("eventId" in m0)) wins.push(`M0 · Nothing is lost. M0.6 proof passed on ${m0.at.slice(0, 10)} UTC.`);
+    } catch {
+      // A missing achievement snapshot doesn't affect other portfolio judgments.
+    }
+    try {
+      const { synthesis } = this.view();
       if (!synthesis.declared.portfolioVision) return wins;
       const strains = new Set(synthesis.observed.filter((l) => !l.stale && l.stance === "strains").map((l) => l.requestId));
       return wins.concat(synthesis.suggested.filter((s) => s.status === "suggested"
@@ -205,7 +210,7 @@ export class VisionCheckpoints {
         && s.citations.some((c) => c.link && strains.has(c.link)))
         .slice(0, 3).map((s) => `Portfolio judgment in Vision. ${s.text}`));
     } catch {
-      return [];
+      return wins;
     }
   }
 

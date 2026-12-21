@@ -108,7 +108,7 @@ For a screen that stays open in a room, open **Projects → Room display** (or g
 
 The controls sit at the top right. They dim after a few seconds without input and come back on touch, pointer movement, a key or focus. They never move.
 
-With Private off, the display shows the latest verified landmark alongside current step counts. Open **Vision → Arcadia landmarks** to inspect its proof. Projects without achievement evidence show **Milestone achievement unknown**. A new proof after the display's baseline can appear in the morning brief. If the proof is withdrawn or a check fails, the display updates on its next refresh.
+With Private off, the display shows the latest verified landmark alongside current step counts. Open **Vision → Arcadia landmarks** to inspect its proof. Projects without achievement evidence show **Proof unknown**. A new proof after the display's baseline can appear in the morning brief. If the proof is withdrawn or a check fails, the display updates on its next refresh.
 
 - **Full screen** enters full screen; press it again or Escape to leave. Where the browser offers no full screen or refuses it, **Edge to edge** fills the window instead.
 - **Keep awake** appears only where the browser supports it. It keeps the screen on only while you have it on and the page is showing. Hide the page and it lets go; show it again and it asks again. Press it again to turn it off.

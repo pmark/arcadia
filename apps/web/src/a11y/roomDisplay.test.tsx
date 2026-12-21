@@ -68,10 +68,10 @@ it("shows current milestone evidence separately from progress and hides it in Pr
     status: "verified", achievements: [{ project: "arcadia", milestone: "M0", revision: "proof-run",
       at: new Date(NOW).toISOString(), proof: { kind: "task", owner: "quinn", task: "proof", attempt: "proof-run" } }]
   } });
-  expect(places()[0].textContent).toContain("Milestone M0 verified");
-  expect(places()[1].textContent).toContain("Milestone achievement unknown");
+  expect(places()[0].textContent).toContain("M0 verified");
+  expect(places()[1].textContent).toContain("Proof unknown");
   await act(async () => button("Private")?.click());
-  expect(document.body.textContent).not.toMatch(/Milestone M0 verified|Milestone achievement unknown/);
+  expect(document.body.textContent).not.toMatch(/M0 verified|Proof unknown/);
 });
 
 const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);

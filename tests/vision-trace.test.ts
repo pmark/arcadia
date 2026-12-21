@@ -204,6 +204,12 @@ describe("REQ-10 milestone evidence", () => {
     expect(events[0].id).not.toBe(events[1].id);
     expect(api.visionCheckpoints.milestoneRecap("arcadia", FLOW.createdAt)).toEqual(["Arcadia M1 · Milestone verified on 2026-12-19 UTC."]);
     expect(bytes(projectFile)).toBe(governed);
+    // If the prerequisite is proved later, M1 cannot be dated before that proof.
+    const prerequisiteAt = "2026-12-19T11:00:00.000Z";
+    store.updateProject("arcadia", (p) => { p.tasks[0].attempts[0].endedAt = prerequisiteAt; });
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [
+      { milestone: "M0", at: prerequisiteAt }, { milestone: "M1", at: prerequisiteAt }
+    ] });
   });
 
   it("exposes unknown for another Project even when it has pending, blocked and unknown linked milestones", async () => {

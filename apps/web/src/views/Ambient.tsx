@@ -165,8 +165,7 @@ function Named({ tiles, privateMode, now, landscape }: { tiles: AmbientTile[]; p
                 {t.moving && t.status !== "working" ? " · moving" : ""}
               </span>
             </span>
-            <span className="ambient-line">{milestoneWords(t, privateMode)}</span>
-            {!privateMode && <span className="ambient-line">{achievementWords(t)}</span>}
+            <span className="ambient-line">{milestoneWords(t, privateMode)}{!privateMode && ` · ${achievementWords(t)}`}</span>
             <span className="ambient-line">{advanceWords(t, privateMode, now)}</span>
             <span className="ambient-line ambient-heartbeat">{heartbeatWords(t, now)}</span>
           </>

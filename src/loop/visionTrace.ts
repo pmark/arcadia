@@ -232,7 +232,7 @@ export function verifiedLandmarks(trace: IntentionTraceView): MilestoneAchieveme
     if (times.some((at) => !Number.isFinite(Date.parse(at)))
       || records.some(({ observed, recognized }) => observed.by === "record" || recognized.by !== "operator")) continue;
     achievements.push({
-      ...base, milestone, at: new Date(Math.max(...times.map((at) => Date.parse(at)))).toISOString(),
+      ...base, milestone, at: new Date(Math.max(Date.parse(provedAt), ...times.map((at) => Date.parse(at)))).toISOString(),
       // Re-reporting the same observation or recognition does not change the proof identity.
       revision: hash(records.map(({ source, observed }) => [source, observed.ref])),
       proof: { kind: "vision-ledger", owner: "operator", records: records.flatMap(({ observed, recognized }) => [observed.requestId, recognized.requestId]) }
