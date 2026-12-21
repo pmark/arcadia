@@ -11,72 +11,72 @@ frameworks:
   - id: F1
     name: Borrow one relationship from real peers
     use_when: A new public page or layout has no owner-given reference. Study about three real peer pages past their opening and on a phone, borrow one relationship (scale, position, pacing), then close them.
-    provenance: { kind: imported, confidence: medium, reason: The skill's main anti-sameness move; its effect is shown by examples, not measured., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "The skill's main anti-sameness move; its effect is shown by examples, not measured.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
   - id: F2
     name: Extend the existing system
     use_when: The screen lives inside an app with a design system, such as the Operator app. Reuse its patterns before borrowing anything.
-    provenance: { kind: operator_statement, confidence: high, reason: The app follows a strict DESIGN.md with semantic tokens., source: DESIGN.md }
+    provenance: { kind: operator_statement, confidence: high, reason: "The app follows a strict DESIGN.md with semantic tokens.", source: DESIGN.md }
 entries:
   - id: E1
     kind: question
     text: In three seconds, can a newcomer say what this screen is about and what the one next step is? Does one thing clearly lead?
     applies_when: Any first screen, opening section or Card.
     limits: Dense working views may lead with the task itself rather than a headline.
-    provenance: { kind: imported, confidence: high, reason: Stated as the first rule of both the design and copy skills., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
+    provenance: { kind: imported, confidence: high, reason: "Stated as the first rule of both the design and copy skills.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
   - id: E2
     kind: probe
     text: Scan for the generated look - eyebrow labels, uppercase mono labels, 01/02 step numbers, a row of three look-alike cards, badges and glow everywhere, preset purple or neon, routine arrows after links, a strip of big numbers over one-word labels. Each found is a finding with its location.
     applies_when: Any new or restyled screen.
     limits: A form the owner asked for, or that the data really has (a real timetable, a real count), stays.
-    provenance: { kind: imported, confidence: medium, reason: The skill's banned list; reflects model output of late 2026 and will drift as models change., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "The skill's banned list; reflects model output of late 2026 and will drift as models change.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
   - id: E3
     kind: probe
     text: Lint the copy for model tells - filler words (seamless, robust, powerful, unlock, elevate, leverage), stock lines, "X. Y." two-fragment headings, a question answered at once, a tacked-on "-ing" rider, em dashes and exclamation marks in body text, emoji bullets. One tell proves little; clusters do. Pair every cut with the fact it stood in for.
     applies_when: Any user-facing text, including empty states, errors and agent-written summaries.
     limits: A word that is literal for the trade or part of a name stays.
-    provenance: { kind: imported, confidence: medium, reason: Dated list of tells with the reasoning behind each; the author says it moves with each model generation., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/copy-tells.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "Dated list of tells with the reasoning behind each; the author says it moves with each model generation.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/copy-tells.md (MIT)" }
   - id: E4
     kind: attack
     text: Find every invented specific - a number, time, quote, customer or result that no record supports. Each one is a blocking finding.
     applies_when: Copy written by an agent.
     limits: Labelled samples and assumed working facts that are listed for the owner to confirm.
-    provenance: { kind: imported, confidence: high, reason: Matches Arcadia's own rule that every status shown is real., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/copy-tells.md (MIT)" }
+    provenance: { kind: imported, confidence: high, reason: "Matches Arcadia's own rule that every status shown is real.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/copy-tells.md (MIT)" }
   - id: E5
     kind: question
     text: Does every button name its action and object in two to four words, and do exactly that? Is success ever shown before the save? Is an unknown result said as unknown?
     applies_when: Any control that changes state.
     limits: Icon-only controls still need an accessible name that does the same.
-    provenance: { kind: imported, confidence: high, reason: Concrete, checkable rules from the copywriting skill., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-copywriting/SKILL.md (MIT)" }
+    provenance: { kind: imported, confidence: high, reason: "Concrete, checkable rules from the copywriting skill.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-copywriting/SKILL.md (MIT)" }
   - id: E6
     kind: attack
     text: Break it with a very long name, an empty result, a rejected save, the last item in a filter, a double tap, 320 px with large text, and the keyboard open over a form. Are drafts kept and focus returned?
     applies_when: Workspaces, lists, forms and dashboards.
     limits: Static pages need only the width and text-size cases.
-    provenance: { kind: imported, confidence: high, reason: The skill's workspace checklist; these are common real failures., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/subskills/workspace/SKILL.md (MIT)" }
+    provenance: { kind: imported, confidence: high, reason: "The skill's workspace checklist; these are common real failures.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/subskills/workspace/SKILL.md (MIT)" }
   - id: E7
     kind: element
     text: In a working view, open on work in progress, keep evidence beside each answer, and tell draft, preview and saved apart at a glance.
     applies_when: Dashboards, editors, queues and the Operator app's views.
     limits: A first-run view with no work yet shows how to start instead.
-    provenance: { kind: imported, confidence: medium, reason: Guidance for workspaces in the skill; fits DESIGN.md's show-before-you-say rule., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/subskills/workspace/SKILL.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "Guidance for workspaces in the skill; fits DESIGN.md's show-before-you-say rule.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/subskills/workspace/SKILL.md (MIT)" }
   - id: E8
     kind: question
     text: Does each motion answer the person or a real change? Is there at most one big moment, no bounce, no scroll hijacking, a pause on loops over five seconds, and a straight-to-result path under reduced motion?
     applies_when: Any screen with animation.
     limits: Arcadia's ambient sky follows its own rules in DESIGN.md.
-    provenance: { kind: imported, confidence: medium, reason: The skill's motion floor and never list, simplified., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/motion.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "The skill's motion floor and never list, simplified.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/motion.md (MIT)" }
   - id: E9
     kind: probe
     text: Render at 2x on a phone and a laptop, light and dark, plus a 320 px overflow check. Judge each changed piece cropped on its own, then the whole. Write what reads cheaper in measurable terms, fix only that, look again. After five rounds, draw less.
     applies_when: Before a UI change is called ready.
     limits: A text-only change needs one phone shot, not the full loop.
-    provenance: { kind: imported, confidence: medium, reason: The skill's self-review method; the five-round stop is the author's practice, not measured., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/craft.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "The skill's self-review method; the five-round stop is the author's practice, not measured.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/craft.md (MIT)" }
   - id: E10
     kind: question
     text: Does the copy sound like this Project, or like one warm, wry house voice that would fit any client?
     applies_when: Copy across several Projects written by agents.
     limits: The Operator app itself keeps Arcadia's own plain voice.
-    provenance: { kind: imported, confidence: medium, reason: Named by the author as the main tell of newer models., source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/copy-tells.md (MIT)" }
+    provenance: { kind: imported, confidence: medium, reason: "Named by the author as the main tell of newer models.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/copy-tells.md (MIT)" }
 validation_examples:
   - given: A new Project landing page opens with "Unlock seamless productivity" over three feature cards and a strip of "10x / 99% / 24/7".
     expect: E2 and E3 flag the cards, the stat strip and the filler words; E4 flags the figures unless a record supports them; E1 asks what the page is about and what to do next.
