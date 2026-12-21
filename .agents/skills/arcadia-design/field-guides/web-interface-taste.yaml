@@ -69,7 +69,7 @@ entries:
     kind: probe
     text: Render at 2x on a phone and a laptop, light and dark, plus a 320 px overflow check. Judge each changed piece cropped on its own, then the whole. Write what reads cheaper in measurable terms, fix only that, look again. After five rounds, draw less.
     applies_when: Before a UI change is called ready.
-    limits: A text-only change needs one phone shot, not the full loop.
+    limits: The shot set is always the same; the fix-and-look rounds can stop after one when nothing reads cheaper.
     provenance: { kind: imported, confidence: medium, reason: "The skill's self-review method; the five-round stop is the author's practice, not measured.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/references/craft.md (MIT)" }
   - id: E10
     kind: question
