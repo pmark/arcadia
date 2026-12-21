@@ -116,6 +116,57 @@ describe("done means merged", () => {
     expect(api.getProject("ppn").tasks[0].status).toBe("ready");
   });
 
+  it("files a failed task's card once the pull request it was stuck on merges", async () => {
+    const { api, launcher, tick, merges } = setup();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    const first = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"], dependsOn: [first.id] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    const pr = "https://github.com/acme/ppn/pull/9";
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "Opened draft PR #9; phone check refused.", links: [pr] });
+    await tick();
+    const [card] = api.listCards({ open: true });
+    expect(card.kind).toBe("failed");
+    expect(api.getProject("ppn").tasks[0].status).toBe("needs-you");
+
+    // Still open: nothing changes.
+    await tick();
+    expect(api.listCards({ open: true }).map((item) => item.id)).toEqual([card.id]);
+
+    merges.set(pr, "merged");
+    await tick();
+    expect(api.listCards({ open: true })).toEqual([]);
+    const filed = api.listCards().find((item) => item.id === card.id)!;
+    expect(filed.answer?.by).toBe("arcadia");
+    expect(filed.answer?.note).toContain("merged");
+    const task = api.getProject("ppn").tasks[0];
+    expect(task.status).toBe("done");
+    expect(task.openCardId).toBeNull();
+    expect(task.mergedAt).not.toBeNull();
+    await tick();
+    expect(launcher.started.map((request) => request.task.title)).toEqual(["Build A", "Build B"]);
+  });
+
+  it("leaves a failed card alone when its pull request closed unmerged or it linked none", async () => {
+    const { api, launcher, tick, merges } = setup();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"] });
+    api.updateSettings("ppn", { maxConcurrent: 2 });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    await tick();
+    const pr = "https://github.com/acme/ppn/pull/10";
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "stuck", links: [pr] });
+    launcher.finish(2, { kind: "failed", cause: "code", summary: "tests fail", links: ["https://example.com/log"] });
+    await tick();
+    merges.set(pr, "closed");
+    await tick();
+    expect(api.listCards({ open: true })).toHaveLength(2);
+    expect(api.getProject("ppn").tasks.map((task) => task.status)).toEqual(["needs-you", "needs-you"]);
+  });
+
   it("recognises only GitHub pull request URLs", () => {
     expect(pullRequestLinks(["https://github.com/a/b/pull/1/", "https://github.com/a/b/issues/2", "https://github.com/a/b/pull/1"])).toEqual(["https://github.com/a/b/pull/1"]);
   });

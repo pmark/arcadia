@@ -119,6 +119,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         await pollRunning(deps, slug, report, now, watchingSince);
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
+        await resolveMergedFailures(deps, slug, now);
         // A parked plan whose time came is back before anything starts, so it can start this tick.
         wakeProjectPlans(deps.store, slug, now());
         if (gate.state === "killed") {
@@ -859,6 +860,61 @@ async function resolveMerges(deps: TickDeps, slug: string, report: ProjectTickRe
   }
 }
 
+/**
+ * Closes a failed task's card once the work it was stuck on merged anyway.
+ * Found on the operator's Mac, 2026-12-21: a worker opened PR #3752, then
+ * stopped as "blocked" on a phone check it couldn't run; the operator merged
+ * the PR, but the card kept asking him to escalate or retry finished work.
+ * A merged pull request is the loop's own meaning of done, so when every pull
+ * request the last attempt linked has merged, Arcadia files the card, marks
+ * the task done and moves the plan on. Only "failed" cards: a question the
+ * worker asked still waits for its answer, and a PR still open or closed
+ * unmerged changes nothing.
+ */
+async function resolveMergedFailures(deps: TickDeps, slug: string, now: () => Date): Promise<void> {
+  if (!deps.mergeCheck) return;
+  const project = deps.store.requireProject(slug);
+  const open = new Map(deps.store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.kind === "failed").map((card) => [card.id, card]));
+  for (const task of project.tasks.filter((item) => item.status === "needs-you" && item.openCardId && open.has(item.openCardId))) {
+    const attempt = task.attempts.at(-1);
+    const prs = pullRequestLinks(attempt?.links ?? []);
+    if (attempt?.outcome !== "failed" || prs.length === 0) continue;
+    let merged = true;
+    for (const url of prs) {
+      let state: MergeState;
+      try {
+        state = await deps.mergeCheck(url);
+      } catch {
+        state = "unknown";
+      }
+      if (state !== "merged") {
+        merged = false;
+        break;
+      }
+    }
+    if (!merged) continue;
+    const at = now();
+    const cardId = task.openCardId!;
+    const note = prs.length === 1 ? "Its pull request merged, so there was nothing left to unblock." : "Its pull requests merged, so there was nothing left to unblock.";
+    deps.store.updateCards((file) => {
+      const card = file.cards.find((item) => item.id === cardId);
+      if (card && !card.answer) card.answer = { optionId: null, note, answeredAt: at.toISOString(), by: "arcadia" };
+      return file;
+    });
+    deps.store.updateProject(slug, (fresh) => {
+      const target = fresh.tasks.find((item) => item.id === task.id);
+      if (!target || target.status !== "needs-you" || target.openCardId !== cardId) return;
+      target.status = "done";
+      target.openCardId = null;
+      target.pendingMerges = [];
+      target.mergedAt = at.toISOString();
+      target.updatedAt = at.toISOString();
+      settlePlanIfComplete(fresh, target.planId, at);
+    }, at);
+    deps.visionCheckpoints?.observe("release-review");
+  }
+}
+
 function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): void {
   attempt.endedAt = at.toISOString();
   attempt.outcome = outcome.kind;
@@ -1245,6 +1301,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         await pollRunning(deps, slug, report, now, watchingSince);
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
+        await resolveMergedFailures(deps, slug, now);
         // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
         wakeProjectPlans(deps.store, slug, now());
       } catch (error) {
