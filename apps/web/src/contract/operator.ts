@@ -1075,6 +1075,7 @@ export interface ProjectSummary {
   plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
   /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
   lastDone?: { title: string; at: string } | null;
+  milestoneEvidence?: import("../../../../src/loop/visionTrace.ts").MilestoneEvidence;
 }
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
@@ -1346,6 +1347,7 @@ export interface OperatorSource {
   acknowledgeVisionBrief?(occurrences: number[]): void;
   visionReleaseReview?(): void;
   vision?(project?: string): Promise<import("./vision.ts").VisionBoard>;
+  milestoneRecap?(project: string, since: string): string[];
   saveVision?(project: string | undefined, input: import("./vision.ts").SaveVision): Promise<import("../../../../src/loop/visions.ts").VisionReceipt>;
   reviewSuggestion?(input: import("./vision.ts").ReviewSuggestion): Promise<import("../../../../src/loop/visionTrace.ts").LedgerReceipt>;
   weather(): Promise<SystemWeather>;

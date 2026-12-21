@@ -31,10 +31,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { VisionRecovery } from "../ask/visionRecovery.js";
+import { ARCADIA_VISION_SOURCES, type VisionRecovery } from "../ask/visionRecovery.js";
 import { redactSecrets } from "../sessions/validationEvidence.js";
 import { checksFor, reportedChecks } from "./closeout.js";
-import { isSettled } from "./model.js";
+import { isVisionBoardProof, verifiedVisionProofAt } from "./model.js";
 import { assertSlug, withFileLock, writeJsonAtomic } from "./store.js";
 import type { LoopProject, LoopTask } from "./types.js";
 import type { PortfolioView, VisionAuthor } from "./visions.js";
@@ -173,7 +173,7 @@ export interface IntentionTrace {
 export interface IntentionTraceView {
   kind: "vision-trace";
   project: string;
-  m0: { provedAt: string | null; unmet: string | null; waiting: string[] };
+  m0: { provedAt: string | null; unmet: string | null; waiting: string[]; proof?: { task: string; attempt: string; owner: string } };
   intentions: IntentionTrace[];
   problems: TraceProblem[];
   authority: { createsWork: false; changesPriorities: false };
@@ -183,9 +183,9 @@ export interface IntentionTraceView {
  * "M0.6 fix" is implementation work, even when its PR has landed. */
 function m0Proof(project: LoopProject | null, recovery: VisionRecovery): IntentionTraceView["m0"] {
   const pending = (unmet: string) => ({ provedAt: null, unmet, waiting: Object.keys(MILESTONE_MAP) });
-  const plans = project?.plans.filter((p) => p.title === "Arcadia Vision Board · Nothing is lost" && p.status !== "draft");
-  const proofs = project?.tasks.filter((t) => !t.withdrawn && /^M0\.6\s*·/.test(t.title)
-    && plans?.some((p) => p.id === t.planId)) ?? [];
+  const plans = project?.plans.filter((p) => p.status !== "draft");
+  const proofs = project?.tasks.filter((t) => !t.withdrawn
+    && isVisionBoardProof(project.slug, plans?.find((p) => p.id === t.planId)?.title, t)) ?? [];
   const proof = proofs.length === 1 ? proofs[0] : undefined;
   if (recovery.status !== "complete") return pending("M0.6 · Recover the vision, both sources and all 14 intentions");
   if (!proof?.acceptance.length) return pending("M0.6 · Prove a fresh agent can recover both levels without reminders");
@@ -193,10 +193,52 @@ function m0Proof(project: LoopProject | null, recovery: VisionRecovery): Intenti
   const checks = checksFor(proof.acceptance, reportedChecks(attempt?.report));
   const unmet = checks.find((check) => check.met !== "yes" || !check.evidence.trim());
   if (unmet) return pending("M0.6 · " + unmet.criterion);
-  if (!isSettled(proof) || attempt?.outcome !== "done" || !attempt.endedAt || !Number.isFinite(Date.parse(attempt.endedAt))) {
-    return pending(proof.title);
+  const provedAt = verifiedVisionProofAt(proof);
+  if (!provedAt || !attempt) return pending(proof.title);
+  return { provedAt, unmet: null, waiting: [], proof: { task: proof.id, attempt: attempt.id, owner: attempt.persona } };
+}
+
+export interface MilestoneAchievement {
+  project: string;
+  milestone: string;
+  revision: string;
+  at: string;
+  proof: { kind: "task"; owner: string; task: string; attempt: string }
+    | { kind: "vision-ledger"; owner: "operator"; records: string[] };
+}
+
+export type MilestoneEvidence =
+  | { status: "unknown" }
+  | { status: "verified"; achievements: Array<MilestoneAchievement & { eventId?: string }> };
+
+/** Completion comes from the Vision Board proof and its existing trace gates. */
+export function verifiedLandmarks(trace: IntentionTraceView): MilestoneAchievement[] {
+  if (trace.project !== ARCADIA_VISION_SOURCES.project || trace.problems.some((p) => p.code === "recovery-incomplete")) return [];
+  const { proof, provedAt } = trace.m0;
+  if (!proof?.owner || !proof.task || !proof.attempt || !provedAt) return [];
+  const base = { project: trace.project };
+  const achievements: MilestoneAchievement[] = [{
+    ...base, milestone: "M0", revision: proof.attempt, at: provedAt, proof: { kind: "task", ...proof }
+  }];
+  for (const [milestone, ids] of Object.entries(MILESTONE_MAP)) {
+    const current = ids.map((id) => trace.intentions.find((i) => i.id === id));
+    if (trace.m0.waiting.includes(milestone) || !current.every((i): i is IntentionTrace => !!i && i.milestone === milestone
+      && i.expectedMilestone === milestone && i.stage === "recognized" && !i.regression && !i.stale.length
+      && (i.next.kind === "none" || i.next.kind === "disposed"))) continue;
+    const records = current.map((i) => ({
+      source: i.source.revision, observed: i.stages["verified-in-use"]!, recognized: i.stages.recognized!
+    }));
+    const times = records.flatMap(({ observed, recognized }) => [observed.at, recognized.at]);
+    if (times.some((at) => !Number.isFinite(Date.parse(at)))
+      || records.some(({ observed, recognized }) => observed.by === "record" || recognized.by !== "operator")) continue;
+    achievements.push({
+      ...base, milestone, at: new Date(Math.max(Date.parse(provedAt), ...times.map((at) => Date.parse(at)))).toISOString(),
+      // Re-reporting the same observation or recognition does not change the proof identity.
+      revision: hash(records.map(({ source, observed }) => [source, observed.ref])),
+      proof: { kind: "vision-ledger", owner: "operator", records: records.flatMap(({ observed, recognized }) => [observed.requestId, recognized.requestId]) }
+    });
   }
-  return { provedAt: attempt.endedAt, unmet: null, waiting: [] };
+  return achievements;
 }
 
 function hash(value: unknown): string {
@@ -440,7 +482,8 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
     // A regression reopens the intention even when checked against an older source revision:
     // a reported failure stays open until a newer confirmed observation clears it.
     const lastRegression = latest(evidence.filter((e) => e.stage === "regression"));
-    const currentConfirmations = new Set(confirms.filter((c) => fresh.some((e) => e.requestId === c.observation)).map((c) => c.requestId));
+    const currentConfirmations = new Set(confirms.filter((c) => fresh.some((e) => e.requestId === c.observation
+      && (!lastRegression || order(e) > order(lastRegression)))).map((c) => c.requestId));
     const lastVerified = latest(wins.filter((w) => w.stage === "verified-in-use" && currentConfirmations.has(w.requestId)));
     const lastRecognized = latest(recognitions.filter((e) => e.sourceRevision === revision).map(ev));
     // A regression holds until a newer confirmed observation; the dated wins stay in `wins`.

@@ -37,10 +37,16 @@ afterEach(() => {
   for (const key of ["fullscreenEnabled", "exitFullscreen", "fullscreenElement", "visibilityState"]) delete (document as unknown as Record<string, unknown>)[key];
 });
 
-async function show(count: number, { privately = false, seed = 2612, urgentAt = 0 } = {}) {
+async function show(count: number, { privately = false, seed = 2612, urgentAt = 0,
+  milestoneEvidence }: { privately?: boolean; seed?: number; urgentAt?: number; milestoneEvidence?: ProjectSummary["milestoneEvidence"] } = {}) {
   if (privately) localStorage.setItem("arcadia.display.private", "1");
   history.replaceState(null, "", "/#/display");
   const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count, seed, urgentAt, now: NOW });
+  const portfolio = source.portfolio.bind(source);
+  source.portfolio = async () => {
+    const data = await portfolio();
+    return { ...data, projects: data.projects.map((project, index) => index === 0 ? { ...project, milestoneEvidence } : project) };
+  };
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -56,6 +62,17 @@ async function show(count: number, { privately = false, seed = 2612, urgentAt = 
   });
   return ambientFixture({ count, seed, urgentAt, now: NOW }).portfolio.projects;
 }
+
+it("shows current milestone evidence separately from progress and hides it in Private", async () => {
+  await show(2, { milestoneEvidence: {
+    status: "verified", achievements: [{ project: "arcadia", milestone: "M0", revision: "proof-run",
+      at: new Date(NOW).toISOString(), proof: { kind: "task", owner: "quinn", task: "proof", attempt: "proof-run" } }]
+  } });
+  expect(places()[0].textContent).toContain("M0 verified");
+  expect(places()[1].textContent).toContain("Proof unknown");
+  await act(async () => button("Private")?.click());
+  expect(document.body.textContent).not.toMatch(/M0 verified|Proof unknown/);
+});
 
 const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
 const places = () => [...document.querySelectorAll(".ambient-place")];

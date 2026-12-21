@@ -37,6 +37,7 @@ export interface AmbientTile {
   moving: boolean;
   paused: boolean;
   milestone: { title: string; done: number; total: number } | null;
+  achievement: string | null;
   /** The last verified advance: a finished step. */
   advance: { title: string; at: string } | null;
   /** The last sign of life, which is not progress. */
@@ -115,6 +116,7 @@ export function ambientModel(portfolio: Pick<Portfolio, "projects">, statuses: r
       moving: !p.unavailable && (p.counts?.running ?? 0) > 0,
       paused: p.paused,
       milestone: milestone ? { title: milestone.title, done: milestone.done, total: milestone.total } : null,
+      achievement: p.milestoneEvidence?.status === "verified" ? p.milestoneEvidence.achievements[0]?.milestone ?? null : null,
       advance: p.lastDone ?? null,
       heartbeatAt: p.lastActivityAt
     };
@@ -170,6 +172,10 @@ export function milestoneWords(t: AmbientTile, privateMode: boolean): string {
   if (!t.milestone) return "No milestone recorded";
   const steps = `${t.milestone.done} of ${t.milestone.total} ${t.milestone.total === 1 ? "step" : "steps"} done`;
   return privateMode ? `Milestone: ${steps}` : `${t.milestone.title}: ${steps}`;
+}
+
+export function achievementWords(t: AmbientTile): string {
+  return t.achievement ? `${t.achievement} verified` : "Proof unknown";
 }
 
 export function advanceWords(t: AmbientTile, privateMode: boolean, now: number): string {
