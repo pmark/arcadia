@@ -143,7 +143,8 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: var(--space-inset-control);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  line-height: var(--type-small-line-height);
   color: inherit;
   text-decoration: none;
   overflow-wrap: anywhere;
