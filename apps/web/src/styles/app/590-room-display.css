@@ -30,9 +30,9 @@
   align-items: flex-start;
   gap: var(--space-gap-related);
 }
-/* Half the row as its basis (it grows into the rest), so the four controls keep their place
-   beside it on a 1024px landscape screen whatever the fonts; a second row would push a place
-   off the first screen. */
+/* Half the row as its basis (it grows into the rest), so the controls keep their place beside it
+   rather than taking a row of their own. On a 1024px landscape screen the cue may then wrap, so it
+   is set tight (heading line height, small block padding): nine places stay whole on the first screen. */
 .ambient-cue {
   flex: 1 1 50%;
   display: flex;
@@ -40,13 +40,14 @@
   align-items: center;
   gap: var(--space-gap-tight) var(--space-gap-group);
   margin: 0;
-  padding: var(--space-inset-control) var(--space-inset-card);
+  padding: var(--space-gap-related) var(--space-inset-card);
   list-style: none;
   border-radius: var(--radius-card);
   background: var(--color-surface-panel);
   font-family: var(--type-heading-family);
   font-size: max(var(--type-heading-size), 2.6vmin);
   font-weight: var(--type-heading-weight);
+  line-height: var(--type-heading-line-height);
 }
 .ambient-cue li {
   display: inline-flex;
