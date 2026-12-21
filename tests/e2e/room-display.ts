@@ -26,7 +26,7 @@ const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 let root = "";
 let dist = "";
 
-async function open(browser: Browser, opts: { width: number; height: number; scheme?: "light" | "dark"; motion?: "reduce" | "no-preference"; query: string }): Promise<Page> {
+async function open(browser: Browser, opts: { width: number; height: number; scheme?: "light" | "dark"; motion?: "reduce" | "no-preference"; fallbackFonts?: boolean; query: string }): Promise<Page> {
   const context = await browser.newContext({
     viewport: { width: opts.width, height: opts.height },
     colorScheme: opts.scheme ?? "light",
@@ -34,6 +34,7 @@ async function open(browser: Browser, opts: { width: number; height: number; sch
     serviceWorkers: "block"
   });
   await context.route(`${ORIGIN}/**`, (route) => {
+    if (opts.fallbackFonts && route.request().resourceType() === "font") return route.abort();
     const path = new URL(route.request().url()).pathname;
     const file = normalize(join(dist, path === "/" ? "index.html" : path));
     if (!file.startsWith(dist)) return route.fulfill({ status: 404 });
@@ -95,6 +96,15 @@ test.describe("REQ-09 room display", () => {
       });
     }
   }
+
+  test("nine projects fit at 1024×768 while the browser uses fallback fonts", async ({ browser }) => {
+    const page = await open(browser, { ...SIZES[0], fallbackFonts: true, query: query(9) });
+    await expect(page.locator(".ambient-place")).toHaveCount(9);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const overflow = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    expect(overflow, "no vertical scrolling with fallback fonts").toBeLessThanOrEqual(0);
+    await page.context().close();
+  });
 
   test("full screen is entered and left by choice; edge to edge is the fallback", async ({ browser }) => {
     const page = await open(browser, { width: 1440, height: 900, query: query(9) });

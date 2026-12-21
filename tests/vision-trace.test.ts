@@ -234,6 +234,55 @@ describe("REQ-10 milestone evidence", () => {
   });
 });
 
+describe("REQ-11 milestone moments over real win events", () => {
+  it("grants one durable claim for a fresh win, then refuses replays, other screens and late asks", async () => {
+    const { root, stateDir, store, bytes } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now), recovery),
+      { conversationsDir: path.join(root, "conversations") });
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    await connect().portfolio(); // The baseline: no win yet.
+    const at = "2026-12-19T11:00:00.000Z";
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: at }] };
+    store.updateProject("arcadia", (p) => { p.tasks[0] = { ...fresh, status: "running" }; });
+    await connect().portfolio(); // The proof is being redone: no current M0.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = fresh; });
+    now = "2026-12-19T11:00:10.000Z";
+    const evidence = (await connect().portfolio()).projects[0].milestoneEvidence;
+    const win = evidence?.status === "verified" ? evidence.achievements[0].eventId : undefined;
+    expect(win).toEqual(expect.any(String));
+    const ask = (device: string) => connect().claimMoment!({ project: "arcadia", win: win!, device, eligible: true }, { preferred: false, preferredPresent: false });
+    expect(await connect().claimMoment!({ project: "arcadia", win: "no-such-win", device: "desk", eligible: true })).toMatchObject({ reason: "unknown" });
+    expect(await ask("desk")).toEqual({ status: "granted", win, remainingMs: 20_000 });
+    expect(await ask("desk")).toMatchObject({ status: "recap-only", reason: "claimed" });
+    expect(await ask("tablet")).toMatchObject({ status: "recap-only", reason: "claimed" });
+    const ledger = JSON.parse(bytes(path.join(stateDir, "visions", "milestone-moments.json"))!) as { claims: unknown[] };
+    expect(ledger.claims).toEqual([{ win, device: "desk", at: now }]);
+    // The recap keeps the win exactly once, whatever happened to the moment.
+    expect(connect().milestoneRecap!("arcadia", "2026-12-19T10:30:00.000Z")).toEqual(["Arcadia M0 · Milestone verified on 2026-12-19 UTC."]);
+    expect(JSON.parse(bytes(path.join(stateDir, "visions", "milestone-events.json"))!).events).toHaveLength(1);
+  });
+
+  it("refuses a win first seen more than 30 seconds after it was verified", async () => {
+    const { root, stateDir, store } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now), recovery),
+      { conversationsDir: path.join(root, "conversations") });
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    await connect().portfolio();
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: "2026-12-19T11:00:00.000Z" }] };
+    store.updateProject("arcadia", (p) => { p.tasks[0] = { ...fresh, status: "running" }; });
+    await connect().portfolio(); // The proof is being redone: no current M0.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = fresh; });
+    now = "2026-12-19T11:00:30.000Z";
+    const evidence = (await connect().portfolio()).projects[0].milestoneEvidence;
+    const win = evidence?.status === "verified" ? evidence.achievements[0].eventId! : "";
+    expect(await connect().claimMoment!({ project: "arcadia", win, device: "desk", eligible: true })).toMatchObject({ status: "recap-only", reason: "expired" });
+  });
+});
+
 describe("vision checkpoints", () => {
   it("gates scheduled and direct launches on a settled M0.6 proof with evidence for every check", async () => {
     const { store, stateDir } = setUp();
