@@ -23,7 +23,7 @@ import type { TurnInput } from "../src/contract/ask.ts";
 import { pictureRef } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
-import { GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
+import { GENERAL_KEY, GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 import type { OutputLedger } from "./library.ts";
@@ -377,6 +377,26 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
   };
 
+  /**
+   * Hands one turn out to several threads (Claude Projects' fan-out): the
+   * operator's words and the reply stay in the thread they were said in, and
+   * each task's thread opens with a "Started from" line linking back there,
+   * which the thread view draws as the forwarded words (task.ask).
+   */
+  const fanOut = async (slug: string, said: ConversationMessage, from: About, taskIds: string[]): Promise<void> => {
+    try {
+      const fromTitle = (await opts.source.conversation(slug).catch(() => [])).find((m) => m.id === said.id)?.thread?.title ?? (threadKey(from) === GENERAL_KEY ? "General" : "the earlier thread");
+      // Just before the operator's words, so it is each new thread's first line.
+      const before = new Date(Date.parse(said.at) - 1).toISOString();
+      for (const taskId of taskIds) {
+        await opts.log.append({ id: id(), project: slug, at: before, from: { kind: "system" }, parts: [{ kind: "text", text: `Started from ${mdLink(fromTitle, threadHref(slug, from))}` }], about: { kind: "task", id: taskId } });
+      }
+    } catch (error) {
+      // The work started either way; a line that couldn't be written only leaves a thread without its link back.
+      console.warn(`[arcadia] ${slug}: linking new threads to the turn that started them failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const chat: CoordinatorChat = {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
     turns: () => busy.size,
@@ -431,8 +451,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         // Every message of the turn knows its thread: what the operator asked about, else where the router files it, else General.
         const routed = about || skin ? null : await routeTurn(slug, text);
         const turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
-        /** The first task a verb started this turn: its thread takes the turn over. */
-        const began: { task: string | null } = { task: null };
+        /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
+        const began: string[] = [];
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts, about: turnThread, ...(routed ? { route: routed.route } : {}) };
         await opts.log.append(said);
@@ -454,7 +474,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           signal: abort.signal,
           actions: skin
             ? undefined
-            : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.task ??= taskId) }),
+            : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)) }),
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
@@ -466,11 +486,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
-        // Work started this turn takes it over: the words, the reply and the verb's note all live in the new task's thread.
-        const turnAbout = began.task ? await moveInto(slug, said, turnThread, began.task) : turnThread;
+        // One piece of work started this turn takes it over: the words, the reply and the verb's note all live in the new task's thread.
+        // Several stay where they were said, and each new thread opens with where it came from (fanOut).
+        const turnAbout = began.length === 1 ? await moveInto(slug, said, turnThread, began[0]) : turnThread;
+        if (began.length > 1) await fanOut(slug, said, turnThread, began);
         if (abort.signal.aborted && !final.trim()) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])], about: turnAbout });
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])], about: turnAbout });
           return;
         }
 
@@ -491,7 +513,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : [])],
+          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])],
           about: turnAbout
         };
         await opts.log.append(reply);

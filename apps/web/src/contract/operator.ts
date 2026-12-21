@@ -1097,7 +1097,14 @@ export type MessagePart =
   /** Learnings this message saved, proposed or was shaped by (contract/learned.ts); the room shows them as ✦ and ↺ marks. */
   | { kind: "learned"; marks: LearnedMark[] }
   /** What this message delivered: PRs, pictures, designs, reports (contract/outputs.ts). The room draws them under the message. */
-  | { kind: "outputs"; items: Output[] };
+  | { kind: "outputs"; items: Output[] }
+  /**
+   * Work one turn handed out to several threads at once: the tasks it
+   * started, in order. The coordinator's reply keeps the operator's words in
+   * their own thread and lists each new thread under it, as Claude Projects
+   * does. A turn that starts one task moves into that task's thread instead.
+   */
+  | { kind: "started"; tasks: string[] };
 
 /**
  * The item a message is about. The browser names it; the server reads the
