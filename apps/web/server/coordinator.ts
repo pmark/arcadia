@@ -492,7 +492,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (began.length > 1) await fanOut(slug, said, turnThread, began);
         if (abort.signal.aborted && !final.trim()) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : [])], about: turnAbout });
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])], about: turnAbout });
           return;
         }
 
