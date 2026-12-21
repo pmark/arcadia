@@ -86,6 +86,11 @@ the theme question. No 3D is part of this work.
   exercises the delayed response, twenty reconnects, a simulated clock jump,
   backgrounding, wake-lock denial, viewport rotation, the Full view fallback
   and the separate room display model cases.
+- `pnpm exec vitest run apps/web/src/a11y/themeBoundary.test.tsx apps/web/src/bundle3d.test.ts`
+  is REQ-13: the same frozen, private snapshot with the sky visible, disabled
+  or failed gives identical ranking, text, controls, approvals, focus and
+  accessibility, and the built bundle has no 3D dependency or rover asset
+  ([theme boundary](theme-boundary.md)).
 - `pnpm build:artifacts`, then
   `pnpm exec playwright test tests/e2e/project-focus-shared.spec.ts tests/e2e/zen-walk-away.spec.ts tests/e2e/zen-phone-launchpad.spec.ts`
   exercises the integrated paths on an isolated host. The MIDI replay printed

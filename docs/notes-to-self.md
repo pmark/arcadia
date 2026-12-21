@@ -294,6 +294,8 @@ The `apps/web` config (`vitest run --root .`) includes only `*.test.ts`. Its Rea
 
 A browser test of the operator app needs no host or port: build it with `vite build --outDir <tmp>` and serve that directory through `context.route("http://<name>.test/**", …)`, with `?source=fixtures` for data (`tests/e2e/room-display.ts`). Chromium itself still needs to run outside the sandbox. Verified 2026-12-21.
 
+To count listeners, intervals or frames in an `apps/web` jsdom test, spy on both `window` and `globalThis`. `apps/web/src/a11y/dom.ts` copies window's functions onto the globals as bound copies, so the sky's bare `addEventListener`, `requestAnimationFrame` and `clearInterval` never reach a `window.*` spy. Draw and unmount once before counting: React adds one `document` `selectionchange` listener for good on its first root. A test file that imports Vite must live under `apps/web`, because `vite` does not resolve from `tests/`. Pattern: `apps/web/src/a11y/themeBoundary.test.tsx`, `apps/web/src/bundle3d.test.ts`. Verified 2026-12-21.
+
 ## Do not reuse a succeeded rehearsal Grant
 
 keys: v6, Grant, recovery, rehearsal, literal split, browser close, ledger
