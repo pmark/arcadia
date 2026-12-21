@@ -103,7 +103,7 @@ included), and the components that render it.
 | Map | 1016–1075 | `views/ProjectMap.tsx` |
 | Crew | 1118–1141, 4174–4326 | `views/Crew.tsx`, `Insignia.tsx` |
 | Focus Board | 1467–1680; 2147–2340 (compact index, since-you-were-away); 5725–5815 (Focus line); 6850–7039 (phone pass) | `views/Focus.tsx`, `StepSheet.tsx`, `TaskRow.tsx`, `ActiveWork.tsx` |
-| Voice preview, captions, switcher, remote, pairing | 1681–2016; 3344–3364, 3414–3424 (folded captions) | `VoiceDock.tsx`, `Switcher.tsx`, `views/Remote.tsx` |
+| Voice preview, captions, switcher, remote, pairing | 1681–2016; 3344–3364, 3414–3424 (folded captions: the strip's three rules moved into part 220 on 2026-12-21, the dock's two stay in 290; see [moves/](moves/2026-12-21-captions-work-list.md)) | `VoiceDock.tsx`, `Switcher.tsx`, `views/Remote.tsx` |
 | Header activity popover | 1766–1831 | `App.tsx`, `components/Activity.tsx` |
 | PR flow (merge dock) | 2017–2146 | `MergeDock.tsx` |
 | Work started from a conversation | 2341–2379 | `Conversation.tsx` |
@@ -113,7 +113,7 @@ included), and the components that render it.
 | Learned, Plans, jump-to-newest, Closeout, design rows | 3778–4173 | `views/Learned.tsx`, `views/Plans.tsx`, `Closeout.tsx` |
 | Task session (queued notes, tool calls) | 4327–4383 | `views/TaskSession.tsx` |
 | Zen mode and Zen composer | 4384–4533 (includes `Checklist.tsx`); 6611–6672 (`.zen-composer`, a fixed overlay at overlay + 1) | `views/Zen.tsx`, `ZenComposer.tsx`, `Checklist.tsx` |
-| Work list groups | 4603–4621 | `design/work.ts` consumers |
+| Work list groups | 4603–4621; 2862–2877 (rows, moved into part 240 after `.work-list ul` on 2026-12-21) | `design/work.ts` consumers, `TaskRow.tsx` (`WorkList`, no caller today) |
 | Room | 4622–4847 | `views/Room.tsx`, `RoutedPair.tsx` |
 | Thread | 4848–5063 | `views/ThreadView.tsx`, `client/chatScroll.ts` |
 | Thread mark | 5064–5130 | `ThreadMark.tsx` |
@@ -135,12 +135,12 @@ These dated sections override earlier rules across many features. They work
 because they come later at equal specificity. Moving one, or moving the
 feature rules it overrides past it, changes what wins. Treat each as
 interleaved with the features it touches until a movement manifest proves
-otherwise.
+otherwise. Manifests: [moves/](moves/).
 
 | Lines | Pass | What it reaches into |
 |---|---|---|
-| 2861–2999 | Polish for every width (2026-12-11) | `.btn`, `.panel`, `.card`, `.msg`, `.bubble`, `.main`, `.sheet`, `.t-*`, step rows. 19 of its 27 rules sit under `max-width: 700px`. |
-| 3237–3441 | Minimal pass | the header (`.chrome-tools`, `.places .seg`, `.place-home`, `.nav-badge`, update), captions, `.clamp` (`--clamp-lines`, set by `Clamp.tsx`) |
+| 2861–2999 | Polish for every width (2026-12-11; its first three rules, the work-list rows, moved to part 240) | `.btn`, `.panel`, `.card`, `.msg`, `.bubble`, `.main`, `.sheet`, `.t-*`, step rows. 19 of its 27 rules sit under `max-width: 700px`. |
+| 3237–3441 | Minimal pass | the header (`.chrome-tools`, `.places .seg`, `.place-home`, `.nav-badge`, update), the folded caption dock (its strip moved to part 220), `.clamp` (`--clamp-lines`, set by `Clamp.tsx`) |
 | 3442–3596 | Minimal pass 2 | Portfolio and Focus project rows, `.tile`, `.count`, evidence, project head, the dark-scheme badge ink |
 | 3597–3670 | Quinn's phone check | `.switcher`, `.more-panel`, `.mark`, `.tile`, `.taskbar`, `.md-code`, targets |
 | 5725–5815 | Phone header and Focus line | header `.places` on a phone (5773–5807), `.back-button`, `.focus-header`, `.card`, `.panel` |

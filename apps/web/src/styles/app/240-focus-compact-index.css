@@ -227,6 +227,22 @@
   margin: 0;
   padding: 0;
 }
+/* Moved from 270-pass-polish-every-width (movement manifest 2026-12-21). Work under way: the title wraps on its own line; the status words sit under it, never squeezing it. */
+.work-list .node {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  column-gap: var(--space-gap-related);
+  row-gap: 0;
+  padding-block: var(--space-gap-related);
+}
+.work-list .node > .t-small {
+  grid-column: 3;
+  color: var(--color-ink-secondary);
+}
+.work-list .node > .grow {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
 .composer-hint {
   margin: 0;
 }

@@ -168,3 +168,27 @@ it.
 8. **Cost reported honestly.** Investigation savings are claimed only from
    measured brief runs, alongside the cost of the change itself and an
    estimated break-even.
+
+## Step 3: consolidation where the cascade is proven safe
+
+Six rules moved into their features' parts: the work-list rows from 270 to
+240, and the folded caption strip from 290 to 220. Three fragments stayed
+where the move could not be proven: the folded dock's own two rules in 290
+and the badge-ink trio in 300. The manifest, with every moved rule's
+positions, specificity, conditions, overlapping crossed rules, shorthands,
+inheritance and custom properties, the retained fragments and the
+computed-style results, is
+[moves/2026-12-21-captions-work-list.md](moves/2026-12-21-captions-work-list.md).
+
+Two tools now carry rubric lines 1 to 5 for any later move:
+
+- `node apps/web/scripts/css-moves.mjs <rev>` writes the manifest and exits 1
+  on a non-move edit or any crossed pair it cannot rule out (same importance,
+  overlapping property, equal specificity, possibly one element, conditions
+  that can hold together).
+- `node apps/web/scripts/check-css-moves.mjs <rev> [--app]` compares every
+  computed property of the affected elements, before and after, in Chromium:
+  synthetic elements for each moved selector and for each overlapping pair,
+  plus the built app's fixture pages with `--app`. It needs Chromium to launch,
+  which the coding agent's sandbox refuses (`bootstrap_check_in … Permission
+  denied`), so run it outside the sandbox.

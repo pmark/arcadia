@@ -15,12 +15,17 @@ condition and pass, is
    stands.
 3. `vision.css` comes last and wins ties against every part.
 
-Each part is one contiguous range of the former single `app.css`, in its
-original order. The CSS Vite builds from them is byte-identical to the
-baseline's. **The import list is the order.** Rules of equal specificity are
+Each part began as one contiguous range of the former single `app.css`, in its
+original order, and the split built byte-identical CSS. Since then, rules have
+moved between parts only under a proven movement manifest (220, 240, 270 and
+290 so far). **The import list is the order.** Rules of equal specificity are
 decided by it, so never reorder the list or move a rule to another part
 without a movement manifest (see the rubric in
-[baseline.md](../../../../docs/design/operator-css/baseline.md)). The three-digit
+[baseline.md](../../../../docs/design/operator-css/baseline.md)). `css-moves.mjs`
+writes the manifest and refuses an unproven move; `check-css-moves.mjs` compares
+the affected computed styles in Chromium. Manifests so far are in
+[docs/design/operator-css/moves/](../../../../docs/design/operator-css/moves/).
+The three-digit
 numbers only help a reader, and a test keeps them ascending. Put a new part
 between two numbers (`255-…`).
 
@@ -56,9 +61,9 @@ the foundations (010–100).
 | `190-loading-empty-error` | 1142–1182 | `.loading`, `.empty`, `.error`. Holds the app-wide reduced-motion and reduced-transparency rules, which must stay ahead of everything they cover. | everything | |
 | `200-sizes` | 1183–1466 | `.sz-*`, TaskBar, panes and views pill, Markdown | `Portfolio.tsx`, `Project.tsx`, `Markdown.tsx` | |
 | `210-focus-board` | 1467–1680 | Focus Board | `views/Focus.tsx`, `StepSheet.tsx` | 240, 470, 550 |
-| `220-voice-preview` | 1681–2016 | Voice, captions, switcher, remote, header activity | `VoiceDock.tsx`, `Switcher.tsx`, `views/Remote.tsx` | 250 (corner), 290 |
+| `220-voice-preview` | 1681–2016 | Voice, captions and the folded caption strip (moved from 290), switcher, remote, header activity | `VoiceDock.tsx`, `Switcher.tsx`, `views/Remote.tsx` | 250 (corner), 290 |
 | `230-pr-flow` | 2017–2146 | Merge button and sheet | `MergeDock.tsx` | 250 (corner) |
-| `240-focus-compact-index` | 2147–2379 | Focus compact index, since-you-were-away, work started | `views/Focus.tsx` | 210 |
+| `240-focus-compact-index` | 2147–2379 | Focus compact index, since-you-were-away, work started, work-list rows (moved from 270) | `views/Focus.tsx` | 210 |
 | `250-companion` | 2380–2693 | Companion; defines `--corner-*` | `Companion.tsx` | read by 220, 230, 330, 500, 510, 530 |
 | `260-ask-box` | 2694–2860 | Ask box, outbox, offline bar | `AskBox.tsx`, `Outbox.tsx`, `OfflineBar.tsx` | 320, 510 |
 | `280-new-project` | 3000–3236 | New project, `.swatch` (`--swatch` set inline) | `views/NewProject.tsx`, `views/Settings.tsx` | |
@@ -82,8 +87,8 @@ the foundations (010–100).
 | `560-compass` | 7040–7101 | Compass | `components/Compass.tsx` | 120 |
 | `570-shared-next` | — (added after the split, from main) | The shared next step on Project and Focus | `components/SharedNext.tsx` | |
 | **Passes** (later rules that override many features; order-sensitive) | | | | |
-| `270-pass-polish-every-width` | 2861–2999 | `.btn`, `.panel`, `.card`, `.msg`, `.sheet` at every width | many | 050, 060, 120, 150 |
-| `290-pass-minimal` | 3237–3441 | Quiet header, folded captions, `.clamp` (`--clamp-lines` set by `Clamp.tsx`) | `App.tsx`, `VoiceDock.tsx` | 040, 220 |
+| `270-pass-polish-every-width` | 2861–2999 | `.btn`, `.panel`, `.card`, `.msg`, `.sheet` at every width (its work-list rows moved to 240) | many | 050, 060, 120, 150 |
+| `290-pass-minimal` | 3237–3441 | Quiet header, the folded dock itself (its strip's lines moved to 220; the dock's own two rules stay, unproven), `.clamp` (`--clamp-lines` set by `Clamp.tsx`) | `App.tsx`, `VoiceDock.tsx` | 040, 220 |
 | `300-pass-minimal-2` | 3442–3596 | Compact rows, dark badge ink | `Portfolio.tsx`, `Focus.tsx` | 100, 110, 130 |
 | `310-pass-quinn-phone-check` | 3597–3670 | Phone targets | `Switcher.tsx`, `Portfolio.tsx` | 080, 200 |
 | `470-pass-phone-header-focus-line` | 5725–5815 | Phone header `.places`, Focus line | `App.tsx`, `views/Focus.tsx` | 040, 210, 410 |
@@ -101,6 +106,8 @@ Run each from the repository root.
 |---|---|
 | Import graph, parts, inventory, baseline comparison mechanics | `pnpm exec vitest run apps/web/scripts` |
 | Same cascade as a revision (normalized expanded sequence) | `node apps/web/scripts/css-inventory.mjs --compare <rev>` |
+| A move is proven: manifest of every moved rule, exit 1 on a conflict | `node apps/web/scripts/css-moves.mjs <rev>` |
+| A move changes no computed style (Chromium; `--app` after a build) | `node apps/web/scripts/check-css-moves.mjs <rev> --app` |
 | No new raw value in a sheet (scoped exceptions) | `node apps/web/scripts/css-literals.mjs`, also in `src/design/cssLiterals.test.ts` |
 | Components use tokens only | `src/design/literals.test.ts` |
 | Token contrast (generated) | `node apps/web/scripts/build-tokens.mjs` (runs in the build) |
