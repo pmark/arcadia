@@ -102,6 +102,19 @@ Use **Full view** for the Focus Board and **Back to Zen** to return. To choose w
 
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Reconnect and let Operator refresh before using its recommendations or confirming a start.
 
+### The room display
+
+For a screen that stays open in a room, open **Projects → Room display** (or go to `#/display`). It shows every project over the sky in a place that never moves. Up to nine get a tile each with mark, name, state in words and shape, current milestone as exact step counts, last verified advance and a separate heartbeat. Ten or more become one mark per project (a letter and two digits, the same on every device) with an index below. The strip at the top always gives exact totals: projects, how many are moving, and how many need you with their marks. Nothing on the display answers or marks anything read, and it never changes view by itself.
+
+The controls sit at the top right. They dim after a few seconds without input and come back on touch, pointer movement, a key or focus. They never move.
+
+- **Full screen** enters full screen; press it again or Escape to leave. Where the browser offers no full screen or refuses it, **Edge to edge** fills the window instead.
+- **Keep awake** appears only where the browser supports it. It keeps the screen on only while you have it on and the page is showing. Hide the page and it lets go; show it again and it asks again. Press it again to turn it off.
+- **Private** hides every project name, caption and link, on screen and for screen readers. Projects then show only their marks and states. Find a mark's project from your phone on the room display or its index without Private. Private stays on for that device until you turn it off.
+- **Leave** returns to your home view.
+
+To rehearse the glance test without real projects, open `?source=fixtures&projects=100&seed=2612&urgent=97#/display`: 100 seeded projects, with the only one that needs you at place 97.
+
 ## The Focus Board: launch work from one screen
 
 When a task fails, look in **Needs you**. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to keep the task on hold and save a proposal.

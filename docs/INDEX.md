@@ -19,6 +19,7 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 - [design/UX-VISION.md](design/UX-VISION.md): Arcadia's UX vision. UX is the differentiator; the core loop by voice, best-in-class accessibility for blind and deaf operators, and phone-plus-big-screen as one session. Read before designing any operator surface or the API it uses.
 - [design/](design/): design documents, including Relay UX and the operator web app's look. The root DESIGN.md and its tokens are proposed in PR #3398.
 - [design/operator-css/README.md](design/operator-css/README.md): who owns which part of the operator app's CSS (`apps/web/src/styles/`), import order, cross-feature selectors, every media condition, plus the pinned baseline and benchmark briefs. Read before changing `app.css`, its ordered parts in `styles/app/` or `vision.css`. [apps/web/src/styles/README.md](../apps/web/src/styles/README.md) is the concise map of the parts and their checks. `node apps/web/scripts/css-inventory.mjs --footprint <class>` lists the rules a change must read.
+- [design/zen/room-display.md](design/zen/room-display.md): the room display (`#/display`, REQ-09): the whole portfolio legible across a room, private mode, its controls, and the device glance-test protocol with per-device results. Read before changing `views/Ambient.tsx` or `views/ambient.ts`.
 - [design/themes/README.md](design/themes/README.md): each current Project's room (accent, mark, sky) and its contrast proof. Read before changing a Project's theme, `brand.ts` or the sky.
 
 ## Planning and governance

@@ -35,6 +35,7 @@ export function placeLabel(place: Place, portfolio: Portfolio | null): string {
   if (place.name === "brief") return "the morning brief";
   if (place.name === "settings") return "the shared settings";
   if (place.name === "board") return "the Focus Board";
+  if (place.name === "display") return "the room display";
   const title = portfolio?.projects.find((p) => p.slug === place.slug)?.title ?? place.slug;
   if (place.sheet) return `${title}, a ${place.sheet.kind}`;
   return place.tab === "map" ? title : `${title}, ${place.tab}`;

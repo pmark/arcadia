@@ -9,6 +9,7 @@
  *   #/focus/:code              a board step on the Focus Board's stage
  *   #/focus/card/:id           a decision card on the Focus Board's stage
  *   #/projects                 portfolio
+ *   #/display                  the room display: the whole portfolio legible across a room (views/Ambient.tsx)
  *   #/new                      New project: pick a folder, name it, theme it, make it
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation) | velocity | settings
@@ -43,7 +44,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -89,6 +90,7 @@ export function parse(hash: string): Place {
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };
+  if (parts[0] === "display" && parts.length === 1) return { name: "display" };
   if (parts[0] === "new" && parts.length === 1) return { name: "new" };
   if (parts[0] === "focus" && parts[1] === "card" && parts[2]) return { name: "board", step: null, focus: { kind: "card", id: parts[2] } };
   if (parts[0] === "focus" && parts[1] && parts[1] !== "card") return { name: "board", step: null, focus: { kind: "step", id: parts[1] } };
@@ -107,6 +109,7 @@ export function href(place: Place): string {
     return "#/";
   }
   if (place.name === "portfolio") return "#/projects";
+  if (place.name === "display") return "#/display";
   if (place.name === "new") return "#/new";
   if (place.name === "remote") return "#/remote";
   if (place.name === "pair") return place.code ? `#/pair/${place.code}` : "#/pair";
