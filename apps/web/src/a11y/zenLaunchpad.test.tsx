@@ -15,6 +15,11 @@ let root: Root | undefined;
 const heading = () => document.querySelector("h1")?.textContent;
 const choice = (name: string) => [...document.querySelectorAll("a, button")].find((el) => el.textContent?.trim() === name);
 const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -145,6 +150,83 @@ describe("Zen's first read", () => {
     expect((choice("Next") as HTMLButtonElement).disabled).toBe(false);
     expect(draft()).toBe("Make the MIDI setup easier to revisit");
     expect(fetcher.mock.calls.every(([address]) => /^\/api\/v1\//.test(address))).toBe(true);
+  });
+
+  it("revalidates Zen after suspension and 20 reconnects, without retaining stale controls or multiplying reads", async () => {
+    const fixtures = createFixtureSource({ latencyMs: 0 });
+    const payload = { portfolio: await fixtures.portfolio(), cards: await fixtures.cards({ open: true }), "work-priority": null };
+    let hostDown = false;
+    let delayed: Promise<void> | undefined;
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      expect(init?.method).toBe("GET");
+      const endpoint = new URL(input, location.href).pathname.split("/").at(-1) as keyof typeof payload;
+      // Capture what the host knew at request start, even when delivery is delayed.
+      const body = JSON.stringify(payload[endpoint]);
+      if (hostDown) throw new TypeError("Host unavailable");
+      if (endpoint === "work-priority") await delayed;
+      return new Response(body);
+    });
+    const target = { fetch: fetcher as typeof fetch };
+    trackNetwork(target);
+    vi.stubGlobal("fetch", target.fetch);
+    const hidden = vi.spyOn(document, "hidden", "get");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const clock = vi.spyOn(Date, "now");
+    const show = () => choice("Show me");
+    const source = createHttpSource();
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    try {
+      await act(async () => root!.render(<SourceProvider source={source} overHttp pollMs={60_000}><Zen /></SourceProvider>));
+      expect(show()).toBeDefined();
+      const freshAt = Date.now();
+      clock.mockReturnValue(freshAt + 3_600_000);
+      // Simulate a wake without a browser event before the next scheduled poll.
+      await act(async () => (show() as HTMLButtonElement).click());
+      expect(choice("Back to calm")).toBeUndefined();
+      clock.mockRestore();
+
+      // This old request returns after the tab becomes visible again.
+      const old = deferred();
+      delayed = old.promise;
+      await refresh();
+      hidden.mockReturnValue(true);
+      visibility.mockReturnValue("hidden");
+      const changeVisibility = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await changeVisibility();
+      expect(show()).toBeUndefined();
+      const current = deferred();
+      delayed = current.promise;
+      hidden.mockReturnValue(false);
+      visibility.mockReturnValue("visible");
+      await changeVisibility();
+      await act(async () => old.resolve());
+      expect(show()).toBeUndefined();
+      expect(heading()).toBe("Checking for current work.");
+      await act(async () => current.resolve());
+      expect(show()).toBeDefined();
+      delayed = undefined;
+
+      for (let cycle = 0; cycle < 20; cycle++) {
+        await act(async () => { window.dispatchEvent(new Event("offline")); });
+        expect(show()).toBeUndefined();
+        const before = fetcher.mock.calls.length;
+        await refresh();
+        expect(fetcher.mock.calls.slice(before).map(([address]) => new URL(address, location.href).pathname).sort())
+          .toEqual(["/api/v1/cards", "/api/v1/portfolio", "/api/v1/work-priority"]);
+        expect(show()).toBeDefined();
+      }
+
+      hostDown = true;
+      await refresh();
+      expect(heading()).toBe("Arcadia can't be reached right now.");
+      expect(show()).toBeUndefined();
+      expect(choice("Full view")).toBeDefined();
+      expect(localStorage.getItem("arcadia.zen.seen")).toBeNull();
+    } finally {
+      clock.mockRestore();
+      hidden.mockRestore();
+      visibility.mockRestore();
+    }
   });
 
   it("asks for a draft only after explicit read-back confirmation", async () => {

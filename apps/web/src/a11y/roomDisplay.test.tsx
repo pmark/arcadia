@@ -282,6 +282,31 @@ describe("the controls", () => {
     expect(button("Keep awake")!.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("reports a power restriction and keeps the display usable across rotation", async () => {
+    const request = vi.fn(() => Promise.reject(new DOMException("Low battery", "NotAllowedError")));
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { wakeLock: { request } }));
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    Object.assign(window, { innerWidth: 1024, innerHeight: 768 });
+    try {
+      await show(9, { urgentAt: 9 });
+      const places = () => [...document.querySelectorAll(".ambient-place")].map((el) => el.textContent);
+      const landscape = places();
+      expect(landscape).toHaveLength(9);
+      await act(async () => button("Keep awake")!.click());
+      expect(request).toHaveBeenCalledOnce();
+      expect(button("Keep awake")!.getAttribute("aria-pressed")).toBe("false");
+      expect(document.querySelector(".ambient-control-note")?.textContent).toBe("The browser refused to keep the screen awake.");
+      Object.assign(window, { innerWidth: 768, innerHeight: 1024 });
+      await act(async () => { window.dispatchEvent(new Event("resize")); });
+      expect(places()).toEqual(landscape);
+      expect(request).toHaveBeenCalledOnce();
+      expect(document.querySelector('.ambient-controls a')?.textContent?.trim()).toBe("Leave");
+    } finally {
+      Object.assign(window, { innerWidth: width, innerHeight: height });
+    }
+  });
+
   it("recede when idle and return on pointer, touch, keys or focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await show(9);

@@ -56,7 +56,7 @@ export function trackNetwork(target: { fetch: typeof fetch } = window): void {
 /** Whether the host answered the app's last request (offline capture, docs/proposals/offline-capture.md). */
 let reachable = true;
 function setReachable(next: boolean): void {
-  if (!next) liveHomeReads.clear();
+  if (!next && (reachable || liveHomeReads.size)) invalidateHomeReads();
   if (reachable === next) return;
   reachable = next;
   emit();
@@ -89,23 +89,37 @@ const subscribe = (fn: () => void) => {
 
 // These reads jointly determine Zen's recommendation. An unrelated live response or the
 // browser's `online` event cannot make a recommendation from the saved shell actionable.
-const liveHomeReads = new Set<string>();
+const liveHomeReads = new Map<string, number>();
+let homeReadEpoch = 0;
+// Two normal poll periods. A sleeping device can wake without a visibility event.
+const HOME_READ_MAX_AGE = 30_000;
 
-export function recordHomeRead(address: string, response: Response): void {
-  if (typeof window === "undefined" || !hostReachable() || response.headers.get("x-arcadia-saved")) return;
+export function homeReadGeneration(): number {
+  return homeReadEpoch;
+}
+
+export function invalidateHomeReads(): void {
+  homeReadEpoch++;
+  liveHomeReads.clear();
+  emit();
+}
+
+export function recordHomeRead(address: string, response: Response, epoch: number, startedAt: number): void {
+  if (epoch !== homeReadEpoch || typeof window === "undefined" || !hostReachable() ||
+    document.hidden || response.headers.get("x-arcadia-saved")) return;
   const url = new URL(address, window.location.href);
   if (url.origin !== window.location.origin) return;
   const path = url.pathname;
   if (path !== `${OPERATOR_API_PREFIX}/portfolio` && path !== `${OPERATOR_API_PREFIX}/work-priority` &&
     !(path === `${OPERATOR_API_PREFIX}/cards` && url.searchParams.get("open") === "true" && !url.searchParams.has("project"))) return;
-  if (!liveHomeReads.has(path)) {
-    liveHomeReads.add(path);
-    emit();
-  }
+  liveHomeReads.set(path, Math.max(startedAt, liveHomeReads.get(path) ?? 0));
+  emit();
 }
 
 export function homeReadsLive(): boolean {
-  return hostReachable() && liveHomeReads.size === 3;
+  const now = Date.now();
+  return hostReachable() && !document.hidden && liveHomeReads.size === 3 &&
+    [...liveHomeReads.values()].every((at) => now >= at && now - at < HOME_READ_MAX_AGE);
 }
 
 export function useHomeReadsLive(): boolean {

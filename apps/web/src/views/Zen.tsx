@@ -4,7 +4,7 @@ import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { go, href, usePlace } from "../client/router.ts";
 import { lastLooked, lastProject, setLastProject } from "../client/zen.ts";
-import { homeReadsLive, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { homeReadGeneration, homeReadsLive, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { askForPlan } from "../client/zenPlan.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -142,13 +142,15 @@ export function Zen() {
     first?.kind === "fix-it" ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
   return (
     <ZenHome
-      sentence={recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
+      sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
+        : recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
       line={recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
       priorityNotice={priority.state === "error" && currentPriority ? PRIORITY_STALE : currentPriority ? "" : PRIORITY_UNAVAILABLE}
       asks={state.asks}
       projects={p.projects}
       onShow={() => {
+        if (overHttp && !homeReadsLive()) return;
         if (recommendation && !state.asks[0]) return;
         if (currentPriority || state.asks[0]?.selectionRevision) select(state.asks[0]);
         setScreen("asks");
@@ -195,6 +197,7 @@ function ZenHome({
   revision?: string;
   rotationAvailable?: boolean;
 }) {
+  const overHttp = useOverHttp();
   const [open, setOpen] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -219,7 +222,7 @@ function ZenHome({
       <div className="panel zen-panel stack">
         {!live && <p className="t-small" role="status">Saved status. Refresh before acting on it.</p>}
         <h1 id="zen-sentence" className="t-display zen-sentence" ref={heading} tabIndex={-1}>
-          {asks.length > 0 && (
+          {live && asks.length > 0 && (
             <span className="zen-amber" aria-hidden="true">
               ▲{" "}
             </span>
@@ -234,7 +237,9 @@ function ZenHome({
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <div className="stack zen-choices">
           {live && (showHref ? (
-            <a className="btn btn-primary btn-large zen-show" href={showHref}>Show me</a>
+            <a className="btn btn-primary btn-large zen-show" href={showHref} onClick={(event) => {
+              if (!homeReadsLive() && overHttp) event.preventDefault();
+            }}>Show me</a>
           ) : asks.length > 0 && (
             <button type="button" className="btn btn-primary btn-large zen-show" onClick={onShow}>
               Show me
@@ -248,7 +253,9 @@ function ZenHome({
         {said && <p className="t-small" role="status">{said}</p>}
         {live && alternatives.length > 0 && <details className="record">
           <summary>Other choices</summary>
-          <ul>{alternatives.map((item) => <li key={priorityHref(item)}><a href={priorityHref(item)}>{zenWords(item.title, projects) ?? "Review this step"}</a></li>)}</ul>
+          <ul>{alternatives.map((item) => <li key={priorityHref(item)}><a href={priorityHref(item)} onClick={(event) => {
+            if (overHttp && !homeReadsLive()) event.preventDefault();
+          }}>{zenWords(item.title, projects) ?? "Review this step"}</a></li>)}</ul>
         </details>}
       </div>
       {projects.length > 0 && (
@@ -368,11 +375,12 @@ function ZenAsk({
   const more = moreAfter(left);
   const where = project ? zenProjectName(project, projects) : "a project";
   const send = (choice: ZenChoice) => {
+    const generation = homeReadGeneration();
     setAsking(null);
     setChosen(choice);
     const optionId = choice.optionId;
     answerSoon({ cardId: card.id, optionId: optionId ?? "", label: choice.label, consequence: choice.consequence }, async () => {
-      if (overHttp && !homeReadsLive()) throw new Error("Refresh before answering this request.");
+      if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering this request.");
       const answered = await source.answerCard(card.id, {
         optionId, note: optionId === null ? undefined : "Answered in Zen", expectedRevision: card.selectionRevision
       });
