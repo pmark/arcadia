@@ -460,7 +460,7 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   },
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   // One file's text from the repository on GitHub: the same read as opening it in the builder's own copy.
-  mcp__codex_apps__github__fetch_file: { repoKey: "repository_full_name", key: "path", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 500 && !/[\u0000-\u001f]/.test(value), more: { ref: gitRef } },
+  mcp__codex_apps__github__fetch_file: { repoKey: "repository_full_name", key: "path", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 500 && ![...value].some((char) => char.charCodeAt(0) < 32), more: { ref: gitRef } },
   // The names of a test run's saved files; downloading one still asks.
   mcp__codex_apps__github__fetch_workflow_run_artifacts: { repoKey: "repo_full_name", key: "run_id", value: whole, more: { name: (value) => typeof value === "string" && /^[\w. -]{1,100}$/.test(value) } },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
