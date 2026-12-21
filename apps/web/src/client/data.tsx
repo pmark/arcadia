@@ -5,6 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { OperatorSource } from "../contract/operator.ts";
+import { invalidateHomeReads } from "./network.ts";
 
 interface Ctx {
   source: OperatorSource;
@@ -23,22 +24,28 @@ export function SourceProvider({ source, children, pollMs, overHttp = false }: {
     const refreshVisible = () => {
       if (document.visibilityState === "visible" && navigator.onLine !== false) bump();
     };
+    const resume = () => {
+      if (overHttp) invalidateHomeReads();
+      refreshVisible();
+    };
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) refreshVisible();
+      if (event.persisted) resume();
     };
     const timer = setInterval(refreshVisible, pollMs);
-    document.addEventListener("visibilitychange", refreshVisible);
-    window.addEventListener("online", refreshVisible);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", invalidateHomeReads);
     window.addEventListener("pageshow", restore);
-    navigator.serviceWorker?.addEventListener("controllerchange", refreshVisible);
+    navigator.serviceWorker?.addEventListener("controllerchange", resume);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", refreshVisible);
-      window.removeEventListener("online", refreshVisible);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", invalidateHomeReads);
       window.removeEventListener("pageshow", restore);
-      navigator.serviceWorker?.removeEventListener("controllerchange", refreshVisible);
+      navigator.serviceWorker?.removeEventListener("controllerchange", resume);
     };
-  }, [pollMs, bump]);
+  }, [pollMs, bump, overHttp]);
   return <SourceContext.Provider value={{ source, revision, bump, overHttp }}>{children}</SourceContext.Provider>;
 }
 

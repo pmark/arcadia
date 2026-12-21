@@ -90,6 +90,10 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     const firstRevision = await readout(phone).getAttribute("data-work-revision");
     expect(firstRevision).toBeTruthy();
     await expect(readout(desk)).toHaveAttribute("data-work-revision", firstRevision!);
+    const project = await deskContext.newPage();
+    await project.goto(`${host.url}?zen=0#/p/midi`);
+    const projectNext = project.getByRole("region", { name: "Do this next" });
+    await expect(projectNext.getByRole("link", { name: LISTEN })).toBeVisible();
 
     host.advanceWithRecap();
     await Promise.all([desk.clock.fastForward(hour), phone.clock.fastForward(hour)]);
@@ -107,8 +111,18 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
 
     const setupStart = performance.now();
     await phone.getByRole("link", { name: "Show me", exact: true }).click();
-    const newSetup = await checklist(phone, SETUP.prepared);
-    const setupMs = performance.now() - setupStart;
+    const firstSetup = await checklist(phone, SETUP.prepared.slice(0, 1));
+    await expect(sheet(phone).getByText(SETUP.prepared[1])).toBeVisible();
+    const firstSetupMs = performance.now() - setupStart;
+    await phoneContext.setOffline(true);
+    await expect(phone.getByText(/No connection to Arcadia/)).toBeVisible();
+    expect(host.api.board().steps.find(({ code }) => code === host.step.code)?.checked).toEqual([0]);
+    await phoneContext.setOffline(false);
+    await phone.reload();
+    await expect(sheet(phone).getByText(SETUP.prepared[1])).toBeVisible();
+    const resumeStart = performance.now();
+    const newSetup = [...firstSetup, ...await checklist(phone, SETUP.prepared.slice(1))];
+    const setupMs = firstSetupMs + performance.now() - resumeStart;
     await deskContext.setOffline(true);
     await expect(readout(desk).getByRole("status")).toHaveText(/Recommendation unverified/);
     await expect(desk.getByText(/No connection to Arcadia/)).toBeVisible();
@@ -132,6 +146,7 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
       await expect(page.locator(`a[href="#/board/${host.step.code}"]`).filter({ hasText: "Show me" })).toHaveCount(0);
     }
     await expect(desk.getByRole("region", { name: "Do this next" }).getByRole("link", { name: NEXT })).toBeVisible();
+    await expect(projectNext.getByRole("link", { name: LISTEN })).toHaveCount(0);
     const nextRevision = await readout(phone).getAttribute("data-work-revision");
     expect(nextRevision).toBeTruthy();
     await expect(readout(desk)).toHaveAttribute("data-work-revision", nextRevision!);
@@ -142,8 +157,12 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     expect(host.api.workSnapshot().projects.flatMap(({ items }) => items).filter(({ request }) => request?.eligible)).toEqual([]);
     await desk.getByRole("region", { name: "Do this next" }).getByRole("link", { name: NEXT }).click();
     await expect(sheet(desk).getByRole("heading", { name: NEXT })).toBeVisible();
+    const nextTask = imports.tasks.find(({ title }) => title === NEXT)!;
     await desk.route(`**${OPERATOR_API_PREFIX}/board/NOTES/launch`, async (route) => {
-      host.api.reviseBoardStep("NOTES", { detail: "Review the new import schema first", why: "Revised after review", by: "fixture" });
+      // The page still holds the prior owner and revision when this write reaches the host.
+      host.api.store.updateProject("imports", (record) => {
+        record.tasks.find(({ id }) => id === nextTask.id)!.owner = "operator";
+      });
       await route.continue();
     }, { times: 1 });
     await sheet(desk).getByRole("button", { name: "Launch agent", exact: true }).click();
@@ -177,7 +196,8 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
       setupActionsSaved: oldSetup.length - newSetup.length,
       idleHour: idle,
       reconnect: { sameNext: NEXT, confirmedTurns: host.turns().length },
-      refusal: { response: host.writes.at(-1), alternative: ALTERNATIVE, attempts: host.attempts().length, starts: host.workerStarts() },
+      interruptedHandoff: { checkedBeforeReconnect: [0], resumedAt: SETUP.prepared[1] },
+      refusal: { response: host.writes.at(-1), ownerBefore: nextTask.owner ?? "agent", ownerAfter: "operator", alternative: ALTERNATIVE, attempts: host.attempts().length, starts: host.workerStarts() },
       limits: [
         "Checklist ticks represent simulated physical actions. No playback, live device result or worker launch.",
         "The fixture clock holds during scripted actions and advances only for the prepared journey's idle hour. Active milliseconds measure automation. Human minutes are unmeasured.",

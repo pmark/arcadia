@@ -2,7 +2,7 @@
 import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
 import { MOMENT_CLAIM_PATH, type MomentClaimAnswer } from "../contract/moments.ts";
-import { recordHomeRead } from "./network.ts";
+import { homeReadGeneration, recordHomeRead } from "./network.ts";
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -85,7 +85,9 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
   /** A GET: shared while in flight, conditional on the tag held, the same object when nothing changed. */
   function read<T>(url: string, signal?: AbortSignal): Promise<T> {
     const shared = !signal;
-    const key = `${writes}|${url}`;
+    const epoch = homeReadGeneration();
+    const startedAt = Date.now();
+    const key = `${writes}|${epoch}|${url}`;
     const going = shared ? reading.get(key) : undefined;
     // Only reads asked together share (one refresh drawing several views): a read asked later may follow a change
     // made outside this source (a coordinator turn), so it goes to the host itself.
@@ -95,19 +97,19 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       const held = cache.get(url);
       const res = await fetch(url, { method: "GET", headers: held?.tag ? { "if-none-match": held.tag } : undefined, signal, cache: "no-store" });
       if (res.status === 304 && held) {
-        recordHomeRead(url, res);
+        recordHomeRead(url, res, epoch, startedAt);
         return held.value as T;
       }
       const text = await res.text();
       if (!res.ok) throw failure(res, parse(text));
       if (held && held.text !== null && held.text === text) {
-        recordHomeRead(url, res);
+        recordHomeRead(url, res, epoch, startedAt);
         return held.value as T;
       }
       const value = parse(text);
       // A success with an unreadable body is a failure, never an empty answer.
       if (value === undefined) throw new OperatorError("unavailable", `Unreadable reply from ${url}`);
-      recordHomeRead(url, res);
+      recordHomeRead(url, res, epoch, startedAt);
       const tag = res.headers.get("etag");
       // With a tag the host says what changed; the text (megabytes for a Project) is kept only where there is none.
       const newest = cache.get(url);
@@ -115,7 +117,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       return value as T;
     })();
     if (shared) {
-      reading.set(key, { run, at: Date.now() });
+      reading.set(key, { run, at: startedAt });
       const done = () => {
         if (reading.get(key)?.run === run) reading.delete(key);
       };
