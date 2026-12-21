@@ -76,7 +76,11 @@ export interface TickDeps {
 }
 
 export type MergeState = "merged" | "open" | "closed" | "unknown";
-export type MergeCheck = (url: string) => Promise<MergeState>;
+/**
+ * A pull request's state. With headPrefix, a PR whose head branch doesn't
+ * start with it reads "unknown": the caller asked about its own branch's PR.
+ */
+export type MergeCheck = (url: string, options?: { headPrefix?: string }) => Promise<MergeState>;
 
 /** GitHub pull request URLs in a worker's links. */
 export function pullRequestLinks(links: readonly string[]): string[] {
@@ -320,7 +324,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
         // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
         const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
-        if (plain?.tier === "routine" && options.some((option) => option.id === "allow") && auto) {
+        // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
+        if (plain?.tier === "routine" && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete) && auto) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
           continue;
         }
@@ -875,15 +880,20 @@ async function resolveMergedFailures(deps: TickDeps, slug: string, now: () => Da
   if (!deps.mergeCheck) return;
   const project = deps.store.requireProject(slug);
   const open = new Map(deps.store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.kind === "failed").map((card) => [card.id, card]));
+  const repo = projectRepo(deps, slug)?.toLowerCase() ?? null;
+  if (!repo) return;
   for (const task of project.tasks.filter((item) => item.status === "needs-you" && item.openCardId && open.has(item.openCardId))) {
     const attempt = task.attempts.at(-1);
-    const prs = pullRequestLinks(attempt?.links ?? []);
-    if (attempt?.outcome !== "failed" || prs.length === 0) continue;
+    // Only a worker stopped by something outside the work (blocked), and only pull requests on the project's own repository.
+    if (attempt?.outcome !== "failed" || attempt.cause !== "blocked") continue;
+    const prs = pullRequestLinks(attempt.links ?? []);
+    if (prs.length === 0 || !prs.every((url) => url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`))) continue;
     let merged = true;
     for (const url of prs) {
       let state: MergeState;
       try {
-        state = await deps.mergeCheck(url);
+        // Only this task's own work: its workers push loop/<task>-<attempt> branches. A PR it merely cited reads "unknown".
+        state = await deps.mergeCheck(url, { headPrefix: `loop/${task.id}-` });
       } catch {
         state = "unknown";
       }
@@ -896,11 +906,14 @@ async function resolveMergedFailures(deps: TickDeps, slug: string, now: () => Da
     const at = now();
     const cardId = task.openCardId!;
     const note = prs.length === 1 ? "Its pull request merged, so there was nothing left to unblock." : "Its pull requests merged, so there was nothing left to unblock.";
-    deps.store.updateCards((file) => {
+    // The operator may have answered while GitHub was asked: then his answer stands and nothing else changes.
+    const filed = deps.store.updateCards((file) => {
       const card = file.cards.find((item) => item.id === cardId);
-      if (card && !card.answer) card.answer = { optionId: null, note, answeredAt: at.toISOString(), by: "arcadia" };
-      return file;
+      if (!card || card.answer) return false;
+      card.answer = { optionId: null, note, answeredAt: at.toISOString(), by: "arcadia" };
+      return true;
     });
+    if (!filed) continue;
     deps.store.updateProject(slug, (fresh) => {
       const target = fresh.tasks.find((item) => item.id === task.id);
       if (!target || target.status !== "needs-you" || target.openCardId !== cardId) return;

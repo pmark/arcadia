@@ -987,6 +987,13 @@ describe("plain-language asks", () => {
       expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "docs/loop.md", ref: "main" })).toBe("routine");
       expect(tool("fetch_file", { repository_full_name: "pmark/other", path: "README.md" })).not.toBe("routine");
       expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "README.md", ref: "--upload-pack" })).not.toBe("routine");
+      for (const sneaky of ["../../someone/else/README.md", "/etc/passwd", "docs/../../x", "a?ref=x", "a#b", "a%2F..", "a\\b", ""]) {
+        expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: sneaky }), sneaky).not.toBe("routine");
+      }
+      // A card never offers a yes to a description it quotes only in part: only auto mode may approve it.
+      const longPr = { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: "x", body: long };
+      expect(askOptions("mcp__codex_apps__github__create_pull_request", longPr).map((option) => option.id)).not.toContain("allow");
+      expect(askOptions("mcp__codex_apps__github__create_pull_request", { ...longPr, body: "short" }).map((option) => option.id)).toContain("allow");
       expect(tool("fetch_workflow_run_artifacts", { repo_full_name: "pmark/arcadia", run_id: 50667009494, name: "signal-sweep-phone" })).toBe("routine");
       expect(tool("download_workflow_artifact", { repo_full_name: "pmark/arcadia", artifact_id: 1, file_name: "x.zip" })).not.toBe("routine");
     } finally {

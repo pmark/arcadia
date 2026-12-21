@@ -450,10 +450,15 @@ describe("the loop and a worker's questions", () => {
     writeFileSync(path.join(asks, "logs.json"), JSON.stringify({
       id: "logs", tool: "mcp__codex_apps__github__fetch_workflow_job_logs", input: { job_id: 154541861183, repo_full_name: "pmark/arcadia" }, at: new Date().toISOString()
     }));
+    // Opening its own pull request with a description longer than a card shows in full is still routine (Mac, 2026-12-21).
+    const longBody = "## What changed\n\n" + "A sentence for the reviewer. ".repeat(160);
+    writeFileSync(path.join(asks, "open_pr.json"), JSON.stringify({
+      id: "open_pr", tool: "mcp__codex_apps__github__create_pull_request", input: { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: "x", body: longBody }, at: new Date().toISOString()
+    }));
     ask(asks, "other_repo", "gh run watch 50140120308 --repo someone/else --exit-status");
     ask(asks, "rerun", "gh run rerun 50140120308 --repo pmark/arcadia");
     await api.pollWorkers(deps);
-    for (const id of ["watch", "checks", "watch_outside", "logs"]) {
+    for (const id of ["watch", "checks", "watch_outside", "logs", "open_pr"]) {
       expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
     }
     // Reading another repository is turned down with the reason, and is a card when the worker insists; a change is a card at once.
