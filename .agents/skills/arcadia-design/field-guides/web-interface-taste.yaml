@@ -25,7 +25,7 @@ entries:
     provenance: { kind: imported, confidence: high, reason: "Stated as the first rule of both the design and copy skills.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }
   - id: E2
     kind: probe
-    text: Scan for the generated look - eyebrow labels, uppercase mono labels, 01/02 step numbers, a row of three look-alike cards, badges and glow everywhere, preset purple or neon, routine arrows after links, a strip of big numbers over one-word labels. Each found is a finding with its location.
+    text: Scan for the generated look - eyebrow labels, uppercase mono labels, 01/02 step numbers, a row of three look-alike cards, badges and glow everywhere, preset purple or neon, decorative rules, routine arrows after links, a strip of big numbers over one-word labels. Each found is a finding with its location.
     applies_when: Any new or restyled screen.
     limits: A form the owner asked for, or that the data really has (a real timetable, a real count), stays.
     provenance: { kind: imported, confidence: medium, reason: "The skill's banned list; reflects model output of late 2026 and will drift as models change.", source: "https://github.com/Leonxlnx/taste-skill/blob/bada7b7/skills/taste-skill/SKILL.md (MIT)" }

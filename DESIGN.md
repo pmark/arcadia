@@ -186,13 +186,13 @@ How the common pieces of a screen look, so every screen reads as one app. The Ac
 
 ## 5b. Taste
 
-What keeps a screen from looking and reading machine-made. These rules are adapted from [taste-skill](https://github.com/Leonxlnx/taste-skill) v2.6 (MIT, read at commit `bada7b7`), kept where they fit a control surface. They apply to the Operator app and to any page an agent builds for a Project. The [web interface taste field guide](.agents/skills/arcadia-design/field-guides/web-interface-taste.yaml) holds the same rules as checks a design critique can run.
+What keeps a screen from looking and reading machine-made. These rules are adapted from [taste-skill](https://github.com/Leonxlnx/taste-skill) v2.6 (MIT, read at commit `bada7b7`), kept where they fit a control surface. They apply to the Operator app and to any page an agent builds for a Project. A Project owner's stated look wins over them. The [web interface taste field guide](.agents/skills/arcadia-design/field-guides/web-interface-taste.yaml) holds the same rules as checks a design critique can run.
 
 **Clear in three seconds.** On first look, the screen shows what it is about and the one next step. One thing leads, and there is at most one short paragraph.
 
 **Not the default look.** These read as generated, so they are not used:
 
-- Eyebrow labels above headings, uppercase monospace labels, and "01 / 02" numbering of steps.
+- Eyebrow labels above headings, and "01 / 02" numbering of steps. The app's own `type.label` (mono, uppercase) for status words and ids is a system role, not an eyebrow: it never sits above a heading as decoration.
 - A row of three look-alike cards, badges on everything, glow, and preset purple or neon.
 - Decorative rules and arrows after every link.
 - A strip of three or four big numbers, each over a one-word label. A number goes in the sentence or row it proves.
@@ -214,7 +214,7 @@ What keeps a screen from looking and reading machine-made. These rules are adapt
 
 **Edge cases before it ships.** Try a very long name, an empty result, a rejected save, the last item in a filter, a phone at 320 px with large text, and the keyboard open over a form.
 
-**Motion.** Small, short and in answer to the operator or a real change (§3 Motion). At most one big moment on a screen. No bounce or overshoot, no scroll hijacking, no loop on a heading or a whole card. A loop longer than five seconds can be paused, and reduced motion goes straight to the end state.
+**Motion.** Small, short and in answer to the operator or a real change (§3 Motion). At most one big moment on a screen. No bounce or overshoot, no scroll hijacking, no loop on a heading or a whole card. The sky and `motion.duration.ambient` are the app's own sanctioned loops. A loop longer than five seconds can be paused, and reduced motion goes straight to the end state.
 
 **Look at your own work.** Before a UI PR is called ready, render the changed screens at 2x on a phone (360 to 390 px) and a laptop (1280 px), plus a 320 px overflow check, in light and dark ([design screenshots](.agents/skills/arcadia-design/references/design-screenshots.md)). Judge each changed piece cropped on its own, then the whole screen. Write what reads cheaper in measurable terms (tone, shadow, size, weight, spacing), fix only those, and look again. After five rounds, draw less: a smaller idea done fully beats a large one left rough.
 
