@@ -125,9 +125,13 @@ function pageProbe({ specs, css, flushRoot }) {
     let subject = null;
     spec.compounds.forEach((c, k) => {
       let el;
-      if (c.root || c.tag === "html") (el = document.documentElement), apply(el, c);
-      else if (c.tag === "body") (el = document.body), apply(el, c);
-      else {
+      if (c.root || c.tag === "html") {
+        el = document.documentElement;
+        apply(el, c);
+      } else if (c.tag === "body") {
+        el = document.body;
+        apply(el, c);
+      } else {
         el = make(c);
         const comb = spec.combinators[k - 1];
         if ((comb === "+" || comb === "~") && subject) subject.parentElement.appendChild(el);
@@ -230,7 +234,7 @@ if (isMain) {
       jobs.push({ rule: m.from.at, kind: "own", selectors: [selector], spec: buildSpec(selector) });
       for (const c of m.overlapping) {
         for (const t of c.selectors.split(/,(?![^(]*\))/).map((s) => s.trim())) {
-          let spec = null;
+          let spec;
           try {
             spec = mergeSpecs(buildSpec(selector), buildSpec(t));
           } catch {

@@ -9,7 +9,8 @@ import { loadCascade } from "./css-inventory.mjs";
 import { atoms, conditionsCompatible, couldShareElement, movementManifest, propertiesOverlap, specificity } from "./css-moves.mjs";
 
 const tree = (files: Record<string, string>) => (rel: string) => files[rel] ?? null;
-const main = 'import "./styles/app.css";\n';
+// Build the fixture import at runtime so the preservation check only sees real imports.
+const main = `import ${JSON.stringify("./styles/app.css")};\n`;
 /** A cascade from one app.css text. */
 const cascade = (css: string) => loadCascade(tree({ "src/main.tsx": main, "src/styles/app.css": css }));
 const manifest = (before: string, after: string) => movementManifest(cascade(before), cascade(after));
