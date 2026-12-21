@@ -129,6 +129,8 @@ jobs:
           echo "unit shards: $RESULT"
           test "$RESULT" = "success"
 
+  # Keep this required context until branch protection can be renamed. It now
+  # verifies Operator; it does not claim a Dashboard build was run.
   dashboard:
     runs-on: ubuntu-24.04 # pinned: 26.04 ships uutils timeout, which the durable executor refuses (#2527)
     timeout-minutes: 10
@@ -142,7 +144,8 @@ jobs:
         run: mise exec -- bash .github/scripts/ci-fetch-pnpm.sh
       - run: mise exec -- pnpm install --frozen-lockfile
       - run: mise exec -- pnpm build:artifacts
-      - run: mise exec -- pnpm dashboard:build
+      - name: Build and typecheck Operator (Dashboard development paused)
+        run: mise exec -- pnpm --filter arcadia-web build
 
   e2e:
     runs-on: ubuntu-24.04 # pinned: 26.04 ships uutils timeout, which the durable executor refuses (#2527)
@@ -159,13 +162,6 @@ jobs:
         run: mise exec -- bash .github/scripts/ci-fetch-pnpm.sh
       - run: mise exec -- pnpm install --frozen-lockfile
       - run: mise exec -- pnpm build:artifacts
-      - name: Cache Next build cache
-        uses: actions/cache@v4
-        with:
-          path: apps/dashboard/.next/cache
-          key: next-build-${{ runner.os }}-${{ hashFiles('apps/dashboard/app/**', 'apps/dashboard/components/**', 'apps/dashboard/lib/**', 'apps/dashboard/hooks/**', 'pnpm-lock.yaml') }}
-          restore-keys: |
-            next-build-${{ runner.os }}-
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
@@ -192,8 +188,10 @@ jobs:
             sleep 10
           done
       - run: mise exec -- pnpm exec playwright install chromium
-      - run: mise exec -- pnpm dashboard:build
-      - run: mise exec -- pnpm test:e2e
+      # These journeys build and exercise Operator against isolated host/API fixtures.
+      # Dashboard Playwright coverage is paused with Dashboard development.
+      - name: Exercise Operator browser and API journeys
+        run: mise exec -- pnpm exec playwright test tests/e2e/operator-vision.spec.ts tests/e2e/project-focus-shared.spec.ts tests/e2e/zen-walk-away.spec.ts
       - name: Upload E2E failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
