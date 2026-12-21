@@ -86,7 +86,7 @@ project at place **97** of 100.
 | Urgent at place 97 of 100: one urgent place, cue names its mark and the exact moving count | same file |
 | Passive: no "seen" write, no view change, no companion or catch-up after ten minutes | same file |
 | Controls: full screen by choice, edge-to-edge fallback (missing and refused), keep-awake gating on support, request and visibility, idle recede and return on pointer, touch, keys and focus, Private by choice | same file, "the controls" |
-| Real Chromium at 1024×768, 768×1024, 1440×900, 1920×1080 in light and dark, 0/1/9/24/100 projects. Every place is whole on the first screen with no sideways scroll; up to nine have no scrolling; 24 and 100 have a full index. Screenshots go to `test-results/room-display/` | `tests/e2e/room-display.spec.ts` |
+| Real Chromium at 1024×768, 768×1024, 1440×900, 1920×1080 in light and dark, 0/1/9/24/100 projects. Every place is whole on the first screen with no sideways scroll; up to nine have no scrolling; 24 and 100 have a full index. Screenshots go to `test-results/room-display/` | `tests/e2e/room-display.ts`, registered by `tests/e2e/zen-phone-launchpad.spec.ts` |
 | Real Chromium full-screen entry and exit by choice, refused full screen falling back to edge to edge, and no keep-awake before it is chosen | same spec |
 | Primary control stays still and nothing on the display animates while the sky runs, in normal and reduced motion | same spec |
 | At 200% zoom (512×384 CSS px), 9 and 24 projects stay in reading order, have no sideways scroll, and follow keyboard order | same spec |

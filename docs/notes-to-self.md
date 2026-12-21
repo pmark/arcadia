@@ -292,7 +292,7 @@ Here, `pnpm test -- tests/notes-to-self.test.ts` launched unrelated tests; avoid
 
 The `apps/web` config (`vitest run --root .`) includes only `*.test.ts`. Its React render tests (`apps/web/server/*.test.tsx`) run from the repository root: `npx vitest run apps/web/server/workPriority.test.tsx`. In a Claude Code sandbox, server tests that listen on a port time out after 120 s, and Playwright's Chromium aborts with `MachPortRendezvousServer … Permission denied`. Rerun those outside the sandbox. Verified 2026-12-20 (#3745).
 
-A browser test of the operator app needs no host or port: build it with `vite build --outDir <tmp>` and serve that directory through `context.route("http://<name>.test/**", …)`, with `?source=fixtures` for data (`tests/e2e/room-display.spec.ts`). Chromium itself still needs to run outside the sandbox. Verified 2026-12-21.
+A browser test of the operator app needs no host or port: build it with `vite build --outDir <tmp>` and serve that directory through `context.route("http://<name>.test/**", …)`, with `?source=fixtures` for data (`tests/e2e/room-display.ts`). Chromium itself still needs to run outside the sandbox. Verified 2026-12-21.
 
 ## Do not reuse a succeeded rehearsal Grant
 

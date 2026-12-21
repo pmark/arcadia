@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import { LISTEN, walkAwayHost } from "./fixtures/walkAway.ts";
+// Register the companion room-display journey in the existing Operator CI entry point.
+import "./room-display.ts";
 
 test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ browser }) => {
   test.setTimeout(120_000);
