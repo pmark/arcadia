@@ -280,6 +280,21 @@ main[data-labs] {
     width: min(calc(var(--space-measure) * 0.75), calc(100vw - var(--space-gap-group)));
   }
 }
+/* The folded strip (moved from 290-pass-minimal, movement manifest 2026-12-21): two lines at most,
+   then the latest line only, three lines at most; the open dock has the rest. */
+.caption-dock:not([data-open]) .captions {
+  max-height: calc(var(--size-target-min) * 2);
+}
+.caption-dock:not([data-open]) .captions {
+  max-height: none;
+  overflow: visible;
+}
+.caption-dock:not([data-open]) .caption > span:last-child {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .remote-pager {
   padding: var(--space-gap-tight);
 }

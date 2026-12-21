@@ -1,20 +1,4 @@
 /* ---------- Polish for every width (beta pass, 2026-12-11) ---------- */
-/* Work under way: the title wraps on its own line; the status words sit under it, never squeezing it. */
-.work-list .node {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  column-gap: var(--space-gap-related);
-  row-gap: 0;
-  padding-block: var(--space-gap-related);
-}
-.work-list .node > .t-small {
-  grid-column: 3;
-  color: var(--color-ink-secondary);
-}
-.work-list .node > .grow {
-  font-family: var(--type-heading-family);
-  font-weight: var(--type-heading-weight);
-}
 /* Labels and headings settle into one rhythm: a label sits close over what it names. */
 .t-label + .t-title,
 .t-label + .t-heading {
