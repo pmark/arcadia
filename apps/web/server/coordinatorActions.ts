@@ -55,7 +55,7 @@ export interface ActionTurn {
   onLearned?: (mark: LearnedMark) => void;
   /** The thread this turn is in; a verb's note joins it unless the verb names its own item. */
   about?: About;
-  /** Told of each task a verb starts this turn (start_task, launch_step), so the turn moves into the first one's thread. */
+  /** Told of each task a verb starts this turn (start_task, launch_step): one takes the turn into its thread; several are listed under the reply. */
   onStarted?: (taskId: string) => void;
   /** The operator's message this turn answers: what a draft item points back to (its "Why"). */
   messageId?: string;
