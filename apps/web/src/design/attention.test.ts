@@ -38,7 +38,9 @@ const AUDITED: Record<string, number> = {
   "src/views/Crew.tsx": 1,
   "src/views/crewGraph.ts": 1,
   "server/loopSource.ts": 2,
-  "src/fixtures/source.ts": 2
+  "src/fixtures/source.ts": 2,
+  "src/views/ambient.ts": 2,
+  "src/fixtures/ambient.ts": 3
 };
 
 const sources = (dir: string): string[] =>

@@ -81,6 +81,7 @@ the foundations (010–100).
 | `540-voice-menu` | 6767–6849 | Voice menu | `views/VoiceMenu.tsx` | |
 | `560-compass` | 7040–7101 | Compass | `components/Compass.tsx` | 120 |
 | `570-shared-next` | — (added after the split, from main) | The shared next step on Project and Focus | `components/SharedNext.tsx` | |
+| `590-room-display` | — (added after the split) | The room display: cue, still controls, named tiles, the field of marks, the index | `views/Ambient.tsx` | 050, 060, 070, 080, 200 |
 | **Passes** (later rules that override many features; order-sensitive) | | | | |
 | `270-pass-polish-every-width` | 2861–2999 | `.btn`, `.panel`, `.card`, `.msg`, `.sheet` at every width | many | 050, 060, 120, 150 |
 | `290-pass-minimal` | 3237–3441 | Quiet header, folded captions, `.clamp` (`--clamp-lines` set by `Clamp.tsx`) | `App.tsx`, `VoiceDock.tsx` | 040, 220 |
