@@ -1,5 +1,7 @@
 # Design documents
 
+- [What the Operator app should feel like](OPERATOR-VISION.md): the operator's vision for every operator surface: the outcome, follow-through, when to interrupt, what to leave out and seven signs of success. Read it first (2026-12-21).
+
 - [Arcadia's UX vision](UX-VISION.md) — why UX is Arcadia's differentiator: the core loop in every modality (sight, voice and screen reader, sound off, touch and haptics), accessibility past the floor for blind and deaf operators, the phone as remote and the big screen as stage in one event-driven session, what that asks of the API, and a staged path (proposal, 2026-12-10).
 
 - [DESIGN.md](../../DESIGN.md) — the web app's strict design contract: semantic tokens in the Mission Control site's styling ([light](tokens/base.tokens.json), [dark](tokens/base.dark.tokens.json), [example Project theme](tokens/theme.example.json)), portfolio and Project brand theming, show-don't-tell visual forms and medium-independent interaction principles (proposal, 2026-12-10).

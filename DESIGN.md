@@ -2,7 +2,7 @@
 
 **Status:** proposal for the operator's review, 2026-12-10. It grants no authority and changes no gate. Once merged, it governs the Arcadia web app (TypeScript, Vite + React, served by the host; later wrapped for iOS with Capacitor). Where a component and this file disagree, this file wins and the component is the bug.
 
-What the experience is for, and what every surface must let the operator do by sight, voice, touch or screen reader, is in [`docs/design/UX-VISION.md`](docs/design/UX-VISION.md). This file governs how it looks.
+What the operator should feel, and the signs that it works, are in [`docs/design/OPERATOR-VISION.md`](docs/design/OPERATOR-VISION.md). What the experience is for, and what every surface must let the operator do by sight, voice, touch or screen reader, is in [`docs/design/UX-VISION.md`](docs/design/UX-VISION.md). This file governs how it looks.
 
 The machine-readable source of truth is [`docs/design/tokens/base.tokens.json`](docs/design/tokens/base.tokens.json) (light) and [`base.dark.tokens.json`](docs/design/tokens/base.dark.tokens.json) (dark), in the Design Tokens Community Group format, version 2025.10.
 

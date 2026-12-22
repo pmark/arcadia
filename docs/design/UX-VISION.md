@@ -6,6 +6,8 @@
 
 **Revised 2026-12-13 (the operator, 4:00 PM Pacific):** "let's back away from the full a11y for blind users vision, but I still want to have a mostly hands free voice operation mode that would allow me to, for example, clean my house while maintaining a development flow state." So the eyes-closed test below is no longer a commitment for blind operators. It now stands for **hands-free mode**: a sighted operator, away from every screen, keeps a development flow going by voice alone. The sound-off and child tests are unchanged. Sections that name blind operators read as that hands-free operator until they are rewritten. See [the money study](../strategy/studies/how-arcadia-makes-money.md).
 
+**Read first:** [What the Operator app should feel like](OPERATOR-VISION.md), the operator's vision of 2026-12-21. Where the two differ on what the experience is for, that file wins.
+
 ## 1. The bet
 
 Most agent tools compete on what the agents can do. Arcadia competes on how it feels to be the person in charge of them. The target user is a solo entrepreneur calmly sustaining a portfolio: many apps, sites and channels, each with plans and agents working on them. The product is the calm.
