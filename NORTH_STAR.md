@@ -66,7 +66,8 @@ unattended hours.
 The vision in [`docs/strategy/arcadia-vision.md`](docs/strategy/arcadia-vision.md)
 still stands as direction: a project partner you simply talk to, that turns
 ideas into something real and keeps improving it with you. UX stays the
-differentiator ([`docs/design/UX-VISION.md`](docs/design/UX-VISION.md)).
+differentiator ([`docs/design/UX-VISION.md`](docs/design/UX-VISION.md)), and what
+the operator should feel is in [`docs/design/OPERATOR-VISION.md`](docs/design/OPERATOR-VISION.md).
 Full access for blind users is no longer a goal (the operator, 2026-12-13).
 What stays is a mostly hands-free voice mode, so the operator can keep a
 development flow going away from the screen. Accessible output still earns

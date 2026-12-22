@@ -52,7 +52,7 @@ Plain, short and specific. The outcome comes first, then the choice.
 1. Start with a real delay, and trace what happened from the moment progress stopped.
 2. Learn what helps. The operator can see, correct or undo what was learned. It stays private and out of this repository.
 3. Revisit old limits when a model, tool or platform changes. Keep a working fallback.
-4. Try one change at a time, and say how to undo it. Within existing approvals, anything reversible may change. Anything that can't be undone waits for the operator's answer.
+4. Try one change at a time, and say how to undo it. Being reversible is not an approval: every boundary in `CONSTITUTION.md` (deployment, production, credentials, spending, publishing, deleting, messaging and the rest) still needs its own. Within the approvals that exist, whole screens may change if the change can be undone. Anything that can't be undone waits for the operator's answer.
 5. Check after a week. Keep what helps, undo what hurts, and look for costs elsewhere.
 6. Report weekly, starting with something finished or something the operator no longer has to do. Numbers come last.
 
@@ -64,11 +64,11 @@ The operator decides when this work runs. It gives way to their launches.
 - Making the operator follow the agents' work. The detail stays one tap away.
 - Nagging, flattery, guilt, streaks, scores or invented tasks.
 - A new visual style.
-- Fewer questions by hiding risk or quietly widening permissions. Spending, publishing, deleting and messaging people still require approval.
+- Fewer questions by hiding risk or quietly widening permissions. Every approval boundary in `CONSTITUTION.md` stays.
 
 ## Signs of success
 
-The targets are proposed. All seven should hold for four weeks in a row.
+The targets are proposed, and most have no baseline yet. Establish the baselines first, using four representative weeks for follow-through. Then all seven should hold for four weeks in a row.
 
 | Sign | Proposed target |
 |---|---|

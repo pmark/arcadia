@@ -185,6 +185,7 @@ Guide (changed flows also update START_HERE.md); Claude Code specifics
 Safety (including automatic production conflict recovery). These rules bind.
 Before critical-path production work, read and refresh
 `docs/managed-production-readiness.md` as that document requires.
+Before operator-facing work, read `docs/design/OPERATOR-VISION.md`.
 
 The detailed original procedures remain authoritative in their indexed homes.
 Change shared bootstrap wording in docs/agents-context.md and regenerate this
