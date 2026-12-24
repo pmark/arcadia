@@ -28,6 +28,8 @@ one, take the part whose "Was" range holds line *N*; the rule is at line
 - **The baseline:** [baseline.md](baseline.md). It pins the revision and
   records the test, build and browser results before any change. It also holds
   the benchmark briefs and the correctness rubric for later moves.
+- **The benchmark:** [benchmark.md](benchmark.md) compares bounded reads on
+  the original, extracted and consolidated styles and records the repeat protocol.
 
 ## Entry points and import order
 
