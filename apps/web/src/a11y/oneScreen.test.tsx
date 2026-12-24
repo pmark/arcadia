@@ -198,8 +198,8 @@ describe("the one calm screen", () => {
   });
 
   it("shows what was sent, brings it into view, and keeps it until Done", async () => {
-    const seen = vi.fn(() => Promise.resolve()); // as newer browsers do
-    Element.prototype.scrollIntoView = seen as unknown as () => void;
+    const seen = vi.fn((): unknown => Promise.resolve()); // as newer browsers do
+    Element.prototype.scrollIntoView = seen;
     try {
       open = [];
       await draw();
