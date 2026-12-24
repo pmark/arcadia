@@ -8,7 +8,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 export function ProjectMark({ project }: { project: ProjectSummary }) {
   return (
     <Scope kind="project" brand={project.brand}>
-      <Mark brand={project.brand} size="md" fallback={project.title} decorative />
+      <Mark brand={project.brand} size="md" fallback={project.title} project={project.slug} decorative />
     </Scope>
   );
 }

@@ -70,6 +70,7 @@ import { fixtureBoard } from "./board.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
 import { fixtureDirectSessions } from "./directSessions.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
+import { FIXTURE_ICONS, fixtureIconDataUrl, type FixtureIcon } from "./icons.ts";
 import { fixtureFolders, fixtureListing, fixtureResolve } from "./folders.ts";
 import { folderNameIssue, markIssue, newProjectNote } from "../contract/newProject.ts";
 
@@ -152,6 +153,21 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   // A drawn mark an emoji replaced, kept to put back (as the host keeps drawnMark in theme.json).
   const drawnMarks = new Map<string, Brand["mark"]>();
   const brand = (slug: string): Brand | null => brands.get(slug) ?? null;
+  // As the host's projectIcon.ts does: the chosen icon, none, or the first found.
+  const iconFile = (slug: string, choice = projects.get(slug)?.settings.icon): FixtureIcon | null => {
+    const found = FIXTURE_ICONS[slug] ?? [];
+    if (choice === "none") return null;
+    if (choice && choice !== "auto") return found.find((f) => f.path === choice) ?? null;
+    return found[0] ?? null;
+  };
+  const iconUrl = (slug: string, icon: FixtureIcon, preview = false) =>
+    opts.inBrowser
+      ? fixtureIconDataUrl(icon)
+      : `/api/v1/projects/${slug}/icon?${preview ? `path=${encodeURIComponent(icon.path)}&` : ""}v=fixture-${(FIXTURE_ICONS[slug] ?? []).indexOf(icon)}`;
+  const icon = (slug: string): string | null => {
+    const file = iconFile(slug);
+    return file ? iconUrl(slug, file) : null;
+  };
   const folders = fixtureFolders();
   const titleOf = (slug: string) => projects.get(slug)?.title ?? slug;
   opts.exposeLog?.((message) => void convo(message.project).push(message));
@@ -321,6 +337,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       slug: p.slug,
       title: p.title,
       brand: brand(p.slug),
+      icon: icon(p.slug),
       summary: p.settings.paused ? "Paused." : active ? active.outcome : "Nothing planned.",
       health,
       openCards: open.length,
@@ -443,7 +460,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.
     project: (slug) => {
       const p = get(slug);
-      return wait({ ...p, tasks: withActivity(p), brand: brand(slug), ...(FIXTURE_LAUNCHERS[slug] ? { launchers: FIXTURE_LAUNCHERS[slug] } : {}) });
+      return wait({ ...p, tasks: withActivity(p), brand: brand(slug), icon: icon(slug), ...(FIXTURE_LAUNCHERS[slug] ? { launchers: FIXTURE_LAUNCHERS[slug] } : {}) });
     },
     personas: () => wait(people()),
     conversation: (slug, o) => {
@@ -767,6 +784,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const next = { ...patch };
       if (next.instructions !== undefined) next.instructions = next.instructions.trim();
       if (next.reviewSkill !== undefined) next.reviewSkill = next.reviewSkill.trim();
+      if (next.icon !== undefined) {
+        next.icon = next.icon.trim();
+        if (next.icon !== "auto" && next.icon !== "none" && !iconFile(slug, next.icon))
+          return Promise.reject(new OperatorError("invalid", `${next.icon} isn't an image inside the project's folder (at most 256 KB).`));
+      }
       if (next.links !== undefined) {
         try {
           next.links = checkPlaceLinks(next.links);
@@ -1195,6 +1217,20 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     // In the browser the pictures are inline; over the dev server the handler reads them below.
     artifactUrl: (cardId, file) => (opts.inBrowser ? fixtureArtifactDataUrl(file) : null) ?? artifactPath(cardId, file),
+    projectIcons: (slug) => {
+      const p = get(slug);
+      const choice = p.settings.icon?.trim() || "auto";
+      const current = iconFile(slug, choice);
+      return wait({
+        choice,
+        current: current ? { path: current.path, url: iconUrl(slug, current) } : null,
+        found: (FIXTURE_ICONS[slug] ?? []).map((f) => ({ path: f.path, url: iconUrl(slug, f, true) }))
+      });
+    },
+    readProjectIcon: (slug, path) => {
+      const file = path ? (FIXTURE_ICONS[slug] ?? []).find((f) => f.path === path) : projects.has(slug) ? iconFile(slug) : null;
+      return Promise.resolve(file ? { bytes: new TextEncoder().encode(file.body), type: file.type } : null);
+    },
     readArtifact: (cardId, file) => {
       const card = cards.find((c) => c.id === cardId);
       const named = card?.artifacts?.some((a) => artifactFiles(a).includes(file));

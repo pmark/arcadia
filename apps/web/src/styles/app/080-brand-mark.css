@@ -9,6 +9,40 @@
   line-height: 1;
 }
 
+/*
+ * A Project's own app icon (Mark.tsx) sits in the mark's own box, so nothing
+ * moves when it loads or fails. Until it has loaded the drawn mark shows;
+ * once shown it sits on a fixed light plate with a hairline, so an icon
+ * drawn for a light browser tab stays legible on a dark page too.
+ */
+.mark[data-icon] {
+  position: relative;
+  overflow: hidden;
+}
+.mark-drawn {
+  display: contents;
+}
+.mark-icon {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  opacity: 0;
+}
+.mark[data-icon="shown"] {
+  background: var(--color-preview-light);
+  color: transparent;
+  outline: 1px solid var(--color-line-subtle);
+  outline-offset: -1px;
+}
+.mark[data-icon="shown"] .mark-drawn {
+  visibility: hidden;
+}
+.mark[data-icon="shown"] .mark-icon {
+  opacity: 1;
+}
+
 /* Arcadia's own mark (the logo) and its network ping. The ping only animates transform and opacity. */
 .mark-arcadia {
   background: none;

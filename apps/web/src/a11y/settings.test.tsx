@@ -105,7 +105,7 @@ describe("a project's Settings view", () => {
     expect(views).toContain(settingsHref(SLUG));
     await draw(source, settingsHref(SLUG));
     const project = await source.project(SLUG);
-    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look", "links"]);
+    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look", "icon", "links"]);
     for (const id of ROOM_ROWS) {
       expect(line(id).getAttribute("aria-expanded")).toBe("false");
       expect(line(id).textContent).toContain(ROW_LABEL[id]);
@@ -117,6 +117,7 @@ describe("a project's Settings view", () => {
     expect(line("push").textContent).toContain("Follows the portfolio");
     expect(line("caps").textContent).toContain(`${project.settings.maxStartsPerDay} a day`);
     expect(line("look").textContent).toContain(`${PPN_ACCENT} accent, its drawn mark`);
+    expect(line("icon").textContent).toContain("Automatic");
     expect(line("links").textContent).toContain("No links yet");
     // The accessible name carries the whole line and where the value comes from.
     expect(line("name").textContent).toBe(`Name, ${project.title}, set for this project.`);

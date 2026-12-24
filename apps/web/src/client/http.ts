@@ -211,6 +211,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     updateSettings: (slug, patch) => call("updateSettings", { slug }, {}, patch),
     moveProject: (slug, input) => call("moveProject", { slug }, {}, input),
     setTheme: (slug, input) => call("setTheme", { slug }, {}, input),
+    projectIcons: (slug) => call("projectIcons", { slug }),
     standingAllows: () => call("standingAllows"),
     removeStandingAllow: (id) => call("removeStandingAllow", { id }),
     portfolioSettings: () => call("portfolioSettings"),
