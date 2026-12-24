@@ -1,4 +1,4 @@
-// Build arcadia-web first. This checks the built app's M2 and M3 rehearsals with sample data and opens no port.
+// Build arcadia-web first. This checks the built app's M2, M3 and M4 rehearsals with sample data and opens no port.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -90,9 +90,53 @@ try {
   assert.match(await dialog.innerText(), /goal stays open for your next Arcadia focus block/);
   assert.match(await dialog.innerText(), /2 of 3 observed sample days/);
   assert.equal(await dialog.getByRole("link", { name: "M3 milestone proof" }).getAttribute("href"), "#/vision/milestone/M3");
+
+  // M4 · I am working on what matters.
+  await click("Rehearse what matters");
+  const text = () => dialog.innerText();
+  const region = (name) => dialog.getByRole("region", { name }).innerText();
+  const protectedBlock = "14:00–15:00 · NumberTrek · Creative exploration: sketch puzzle ideas · Protected · creative block";
+  const noMotives = async () => assert.doesNotMatch(await text(), /distract|procrastinat|tempt|lazy|excuse|guilt|should have|avoid/i);
+  assert.match(await text(), /M1 rechecked\. M2 rechecked\. M3 rechecked · a chosen stop met the goal\./);
+  assert.match(await region("Recommendation"), /Recommended first · Private Practice Now · Approve the intake repair release/);
+  for (const word of ["Customer harm decides", "Cost of delay", "Leverage", "Capacity", "Human-only judgment"]) assert.ok((await region("Recommendation")).includes(word), word);
+  assert.match(await region("Traced to both visions"), /undermines “repair harm before starting a new launch”/);
+  await dialog.getByRole("radio", { name: /clinics have a working phone fallback/ }).check();
+  assert.match(await region("Recommendation"), /Recommended first · MIDI Opener/);
+  assert.match(await region("Recommendation"), /Customer harm no longer separates them, so cost of delay decides/);
+  await dialog.getByRole("radio", { name: /As recorded/ }).check();
+  await click(/^Capture it for later/);
+  assert.match(await region("Side work"), /Your commitment is unchanged/);
+  assert.ok((await region("Your day")).includes(protectedBlock));
+  assert.doesNotMatch(await region("Your day"), /Changed by your choice/);
+  await noMotives();
+  await click("Release my choice");
+  await click(/^Switch to it deliberately/);
+  const switched = await region("Your day");
+  assert.match(switched, /Changed by your choice · Displaced: Private Practice Now · Approve the intake repair release/);
+  assert.ok(switched.includes(protectedBlock));
+  assert.equal(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+  await noMotives();
+
+  // Restart: reload the app and walk back in; the switch is kept.
+  await page.reload();
+  await page.getByRole("button", { name: "Rehearse walking away" }).click();
+  for (const name of ["Say a passing idea", "Say an idea for another project", "Close the session abruptly", "Go off duty for the evening", "Come back the next morning", "I’m back on the thread", "Rehearse a shorter day"]) await click(name);
+  await click(/Set this goal and stop by 09:45/);
+  for (const name of ["Work until the next break (minute 25)", "Return to the goal", "Confirm the next step and stop", "Rehearse what matters"]) await click(name);
+  assert.match(await text(), /Kept from before the restart · you switched to MIDI Opener/);
+  await click("Plan the next cycle");
+  assert.match(await text(), /Sample planning · cycle 2/i);
+  assert.match(await text(), /M3 rechecked/);
+  assert.match(await region("Next planning cycle"), /Your switch from planning cycle 1 holds\. Arcadia still recommends Private Practice Now first and won’t ask again/);
+  assert.ok((await region("Your day")).includes(protectedBlock));
+  await click("Release my choice");
+  assert.match(await region("Next planning cycle"), /first: Private Practice Now/);
+  assert.equal(await page.evaluate(() => localStorage.getItem("arcadia.rehearsal.m4.choice")), null);
+  assert.equal(await dialog.getByRole("link", { name: "M4 milestone proof" }).getAttribute("href"), "#/vision/milestone/M4");
   await dialog.getByRole("button", { name: "Return to Focus Board" }).click();
   assert.equal(await page.getByRole("dialog").count(), 0);
-  console.log("iPhone 13 emulation passed M2 and M3: earlier wins rechecked, one decision resolved, one deferred, two timed windows completed, early stop retained unfinished work. Real-world benefit remains unobserved.");
+  console.log("iPhone 13 emulation passed M2, M3 and M4: earlier wins rechecked, one decision resolved, one deferred, two timed windows completed, early stop retained unfinished work; the recommendation changed with one assumption, capture and a deliberate switch kept the protected block, and the switch held across a reload and the next planning cycle. Real-world benefit remains unobserved.");
 } finally {
   await browser.close();
 }
