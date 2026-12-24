@@ -29,10 +29,10 @@ export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { st
     const result = await sent;
     setAsked(result ? { state: "sent", outcome: result.storedOnly ? "unread" : result.reply ? "answered" : "unanswered" } : { state: "failed" });
   };
-  // The question may already be on its way from an earlier look at this step: asking again would cut it off.
+  // This offer's own question may already be on its way from an earlier look at this step: asking again would cut it off.
   const turn = pending[step.project];
   const about = turn?.about;
-  const underway = !!turn && !turn.reply && about?.kind === "step" && about.code === step.code;
+  const underway = way !== "needed" && turn?.words === ASK_WORDS[way] && !turn.reply && about?.kind === "step" && about.code === step.code;
   const asking = underway || asked?.state === "asking";
 
   const open = !asking && asked?.state !== "sent";

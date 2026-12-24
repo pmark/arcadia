@@ -229,6 +229,10 @@ describe("operator steps in a plan", () => {
     const status = () => api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status;
     api.markBoardStep(code, { letGo: { why: "Not doing it." } });
     expect(status()).toBe("skipped");
+    // Something else about the plan step changed in between: the undo still finds its own skip.
+    api.store.updateProject("ppn", (project) => {
+      project.tasks.find((task) => task.id === dns.id)!.updatedAt = "2026-12-16T18:01:00.000Z";
+    });
     api.markBoardStep(code, { done: false });
     expect(status()).toBe("ready");
     const step = api.board().steps.find((item) => item.code === code);

@@ -329,6 +329,8 @@ export interface LoopTask {
   mergedAt?: string | null;
   /** Confirmed manual completion, written only when this operator task becomes done. */
   operatorCompletedAt?: string;
+  /** Set when letting its board step go is what skipped it, at that moment: undoing the let go undoes this skip and no other. */
+  letGoAt?: string;
   createdAt: string;
   updatedAt: string;
 }
