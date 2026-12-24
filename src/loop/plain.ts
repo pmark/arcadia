@@ -1434,6 +1434,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
+  // "command -v gh" says where a program is, and runs nothing.
+  if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   if (name === "mktemp") return mktempPiece(args, where);
   if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh", "codex", "claude"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
   if (name === "tar") return tarPiece(args, where);
@@ -1610,6 +1612,13 @@ function arcadiaRead(args: string[], where: Where): boolean {
       return false;
     }
     return true;
+  }
+  // Where a picture its own Project keeps is stored, or which ones there are: "asset add" copies files in, so it still asks.
+  if (args[0] === "asset" && (args[1] === "path" || args[1] === "list")) {
+    const [name, ...rest] = args.slice(2).filter((arg) => arg !== "--json");
+    if (rest.length > 0 || (name ?? "").includes("..")) return false;
+    if (args[1] === "list") return name === undefined || /^[\w][\w./-]{0,200}$/.test(name);
+    return Boolean(where.slug) && (name ?? "").startsWith(`asset:${where.slug}/`) && /^asset:[\w./-]{1,300}$/.test(name);
   }
   if (args[0] === "loop" && args[1] === "draft") {
     const showing = args[2] === "show";
@@ -2085,7 +2094,9 @@ function ownRepoRead(args: string[], where: Where): boolean {
     else return false;
   }
   const own = `repos/${where.repo.toLowerCase()}/`;
-  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !address.includes("..") && !/\/(graphql|secrets|keys|hooks|invitations|logs|artifacts|environments|variables)(\/|$)/i.test(address)
+  // "compare/main...<commit>": those three dots join two versions, they don't climb.
+  const climbs = address.replace(/(\/compare\/[\w-][\w./-]*?[\w-])\.\.\.(?=[\w-][^/]*$)/, "$1").includes("..");
+  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !climbs && !/\/(graphql|secrets|keys|hooks|invitations|logs|artifacts|environments|variables)(\/|$)/i.test(address)
     // A file's contents through the API is still that file: never a key.
     && !(/\/contents\//i.test(address) && secretFile(address.slice(address.toLowerCase().indexOf("/contents/") + "/contents/".length)));
 }
