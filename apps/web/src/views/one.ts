@@ -7,7 +7,7 @@
 import type { About, DecisionCard, Portfolio, ProjectSummary, RankedWork, Status, WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { groupByCause, type Cause } from "../design/causes.ts";
-import { zenAsks } from "./zen.ts";
+import { ZEN_UNCHECKED, zenAsks } from "./zen.ts";
 
 export type Front =
   | { kind: "cause"; key: string; cause: Cause }
@@ -80,10 +80,11 @@ export function frontProject(front: Front): string | null {
   return null;
 }
 
-/** What the screen says when nothing stands in front. Never calm about a project it can't read. */
-export function restWords(portfolio: Portfolio, putOff: number, held: number): string {
+/** What the screen says when nothing stands in front. Never calm about a project, or a record behind the order (`unchecked`), it can't read. */
+export function restWords(portfolio: Portfolio, putOff: number, held: number, unchecked = false): string {
   const unread = portfolio.projects.filter((project) => project.unavailable).length;
   if (unread > 0) return unread === 1 ? "One project can't be read right now." : `${unread} projects can't be read right now.`;
+  if (unchecked) return ZEN_UNCHECKED;
   return putOff > 0 ? "Nothing else needs you." : held > 0 ? "Nothing needs you yet." : "Nothing needs you.";
 }
 

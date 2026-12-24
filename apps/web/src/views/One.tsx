@@ -33,7 +33,7 @@ import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import type { Cause } from "../design/causes.ts";
 import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
-import type { ZenChoice } from "./zen.ts";
+import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
 
 /** How many rows show before "Everything else". */
 const ROWS = 6;
@@ -155,6 +155,8 @@ export function One() {
 
   const projects = p?.projects ?? [];
   const projectOf = (slug: string | null) => projects.find((project) => project.slug === slug) ?? null;
+  // A record behind the order couldn't be read: not knowing is never drawn as calm.
+  const unchecked = !!priority.data?.unread;
   const rows = ready ? heldRows(p, open, fronts, front, held, Date.now()) : [];
 
   return (
@@ -163,13 +165,13 @@ export function One() {
         {refused ? (
           <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={projects} onDone={() => setRefused(null)} />
         ) : !ready ? (
-          <Plain title={portfolio.state === "error" || cards.state === "error" || (overHttp && !connected) ? "Arcadia can't be reached right now." : "One moment."} busy />
+          <Plain title={overHttp && !connected ? "Arcadia can't be reached right now." : portfolio.state === "error" || cards.state === "error" ? ZEN_UNCHECKED : "One moment."} busy />
         ) : !live ? (
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
         ) : front ? (
           <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
         ) : (
-          <Plain title={restWords(p, fronts.length, held.length)} line={projects.length === 0 ? "No projects yet." : ""} />
+          <Plain title={restWords(p, fronts.length, held.length, unchecked)} line={projects.length === 0 ? "No projects yet." : unchecked ? "Something may need you." : ""} />
         )}
         <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
       </div>

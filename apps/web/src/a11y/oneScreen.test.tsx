@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CardAnswerInput, DecisionCard, OperatorSource } from "../contract/operator.ts";
 import { adoptOneScreenLink, oneScreenOn } from "../client/oneScreen.ts";
 import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
+import type { HostWorkPriority } from "../../../../src/loop/workStatus.ts";
 import { UNDO_MS } from "../client/answerSoon.ts";
 
 // The sample portfolio has changes waiting to merge; these tests bring their own work.
@@ -30,6 +31,7 @@ let root: Root | null = null;
 let open: DecisionCard[];
 let answers: [string, CardAnswerInput][];
 let refuse: Set<string>;
+let priority: HostWorkPriority | null = null;
 const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.trim() === words);
 const press = (words: string) => act(async () => button(words)!.click());
 const front = () => document.querySelector(".one-front h1")?.textContent;
@@ -45,7 +47,7 @@ async function draw() {
   const source: OperatorSource = {
     ...fixtures,
     cards: async () => open,
-    workPriority: async () => null,
+    workPriority: async () => priority,
     answerCard: async (id, input) => {
       if (refuse.has(id)) throw new Error("Host is busy");
       if (open.find((item) => item.id === id)?.selectionRevision !== input.expectedRevision) throw new Error("This request changed.");
@@ -63,6 +65,7 @@ async function draw() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   answers = [];
+  priority = null;
   flow.view = PR_FLOW_OFF;
   refuse = new Set();
   open = [card("a"), card("b", { project: "midi" }), card("q", { kind: "needs-you", title: "Which blue should the header use?", body: "", options: [{ id: "x", label: "Sky", consequence: "" }, { id: "y", label: "Navy", consequence: "" }] })];
@@ -159,6 +162,14 @@ describe("the one calm screen", () => {
     open = [again];
     await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
     expect(front()).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("never says nothing needs you when a record couldn't be read", async () => {
+    open = [];
+    priority = { revision: "r", rotationAvailable: false, ranked: [], unread: true };
+    await draw();
+    expect(front()).toBe("Arcadia couldn't check everything.");
+    expect(document.querySelector(".one-front")?.textContent).toContain("Something may need you.");
   });
 
   it("forgets an answer that fails after its cause has gone", async () => {

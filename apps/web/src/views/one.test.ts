@@ -78,6 +78,8 @@ describe("the list", () => {
   it("never calls it calm while a project can't be read, and lists that project", () => {
     const unread = { ...portfolio, projects: [...portfolio.projects, { slug: "lab", title: "Lab", unavailable: "Its record is damaged." }] } as unknown as Portfolio;
     expect([restWords(portfolio, 0, 0), restWords(portfolio, 1, 0), restWords(portfolio, 0, 1), restWords(unread, 0, 0)]).toEqual(["Nothing needs you.", "Nothing else needs you.", "Nothing needs you yet.", "One project can't be read right now."]);
+    // A record behind the order couldn't be read: never calm, also with things put off or held back.
+    expect([restWords(portfolio, 0, 0, true), restWords(portfolio, 1, 0, true), restWords(portfolio, 0, 1, true)]).toEqual(Array(3).fill("Arcadia couldn't check everything."));
     expect(heldRows(unread, [], [], null, [], NOW)[0]).toMatchObject({ title: "Lab", said: ["Its record is damaged."] });
   });
 
