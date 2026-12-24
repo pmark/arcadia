@@ -579,6 +579,42 @@ describe("Did this help?", () => {
     answer("answer-fixed", "helped", ["in-use-F10-fixed"]);
     expect(of("F10")).toMatchObject({ regression: null, next: { kind: "none" }, stage: "recognized" });
   });
+
+  it("lets a later no withdraw a yes after newer observations, and keeps a win dated before a regression", () => {
+    const { api, evidence, of, milestones, followUps, answer } = seen();
+    answer("yes-first", "helped");
+    for (const id of MILESTONE_MAP.M5) evidence(id, "in-use", "second");
+    expect(of("F10")).toMatchObject({ next: { kind: "none" }, observation: { answer: { answer: "helped", current: false } } });
+    answer("no-later", "did-not-help", ["in-use-F10-second", "in-use-F11-second"]);
+    expect(of("F10")).toMatchObject({ wins: [], next: { owner: "rowan", answer: "did-not-help" } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "did-not-help"]]]);
+
+    // The terminal's recognition is the operator's word too: the latest one stands, either way.
+    rec(api, "terminal-yes", { kind: "recognized", intention: "F10", ref: "msg:yes", sourceRevision: FLOW.fingerprint });
+    expect(of("F10")).toMatchObject({ stages: { recognized: { requestId: "terminal-yes" } }, observation: { answer: null } });
+    answer("no-again", "did-not-help", ["in-use-F10-second"]);
+    expect(of("F10")).toMatchObject({ wins: [], stages: { recognized: null }, next: { answer: "did-not-help" } });
+
+    answer("yes-again", "helped", ["in-use-F10-second"]);
+    evidence("F10", "regression", "broke");
+    evidence("F10", "in-use", "third");
+    answer("no-after-fix", "did-not-help", ["in-use-F10-third"]);
+    expect(of("F10")).toMatchObject({ wins: [{ stage: "verified-in-use" }, { stage: "recognized" }], stages: { recognized: null }, regression: { ref: "Observed broke" } });
+  });
+
+  it("treats the same observation recorded twice as nothing new, and never leaves a regression without a next step", () => {
+    const { api, store, evidence, of, answer } = seen();
+    answer("no-for-f11", "did-not-help", ["in-use-F11-first"]);
+    rec(api, "in-use-F11-copy", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Observed first", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(of("F11").next).toMatchObject({ owner: "rowan", answer: "did-not-help" });
+    evidence("F11", "in-use", "second");
+    expect(of("F11")).toMatchObject({ next: { owner: "operator" }, observation: { answer: { answer: "did-not-help", current: false } } });
+
+    store.updateProject("arcadia", (p) => { p.tasks[1].status = "backlog"; p.plans.forEach((x) => { x.status = "draft"; }); });
+    evidence("F10", "regression", "broke");
+    evidence("F10", "in-use", "fixed");
+    expect(of("F10")).toMatchObject({ regression: { ref: "Observed broke" }, next: { kind: "gap", owner: "rowan" } });
+  });
 });
 
 describe("done but not landed", () => {

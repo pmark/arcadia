@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BenefitAnswer, IntentionTrace } from "../../../../src/loop/visionTrace.ts";
 import { useWrite } from "../client/data.tsx";
 import { useRequestId } from "../client/visionRequest.ts";
@@ -10,44 +10,73 @@ const SAID: Record<BenefitAnswer, string> = {
 };
 
 /** Still to be asked: seen in use, and only the operator can say whether it helped. */
-const asks = (i: IntentionTrace) => i.next.kind === "proof" && i.next.owner === "operator" && !!i.observation && !i.observation.answer;
+const asks = (i: IntentionTrace) => !!i.observation && i.next.kind === "proof" && i.next.owner === "operator";
+/** The answer still describes where the intention stands; a deferral or a later record can overtake it. */
+const stands = (i: IntentionTrace) => {
+  const said = i.observation?.answer?.answer;
+  return said === "helped" ? !!i.stages.recognized : !!said && i.next.kind === "proof" && i.next.answer === said;
+};
 
 /**
  * One optional question while the operator is already looking at a milestone.
  * It opens no card and sends no notification, and leaving it alone records
  * nothing. Shown only once something was seen in use; asked again only when
- * something new is.
+ * something new is. Every standing answer stays visible and can be changed.
  */
 export function MilestoneQuestion({ milestone, intentions }: { milestone: string; intentions: IntentionTrace[] }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [saved, setSaved] = useState(false);
+  const own = intentions.filter((i) => i.milestone === milestone);
+  const unasked = own.filter(asks);
+  const answers = new Map<string, IntentionTrace[]>();
+  for (const i of own.filter((o) => !asks(o) && stands(o))) {
+    const id = i.observation!.answer!.requestId;
+    answers.set(id, [...(answers.get(id) ?? []), i]);
+  }
+  if (unasked.length === 0 && answers.size === 0) return null;
+  // The pressed button is gone once an answer lands, so the keyboard's place moves to the heading.
+  const done = () => { setSaved(true); heading.current?.focus(); };
+  return <section aria-labelledby="milestone-question" className="vision-inset">
+    <h4 id="milestone-question" ref={heading} tabIndex={-1}>Did this help you?</h4>
+    {unasked.length > 0 && <Group key="ask" milestone={milestone} about={unasked} onSaved={done} />}
+    {[...answers].map(([id, about]) => <Group key={id} milestone={milestone} about={about} said={about[0].observation!.answer!.answer} onSaved={done} />)}
+    <p role="status">{saved ? "Saved." : ""}</p>
+  </section>;
+}
+
+/** The observations asked about together, or answered together, with the choices or the answer. */
+function Group({ milestone, about, said, onSaved }: { milestone: string; about: IntentionTrace[]; said?: BenefitAnswer; onSaved: () => void }) {
   const write = useWrite();
   const idFor = useRequestId();
   const [changing, setChanging] = useState(false);
-  const own = intentions.filter((i) => i.milestone === milestone);
-  const unasked = own.filter(asks);
-  // The newest answer, and everything it covered, so a mistaken tap can be changed.
-  const answered = own.filter((i) => i.observation?.answer);
-  const latest = answered.map((i) => i.observation!.answer!).sort((a, b) => b.at.localeCompare(a.at))[0];
-  const about = unasked.length ? unasked : answered.filter((i) => i.observation!.answer!.at === latest?.at);
-  if (about.length === 0) return null;
+  const choices = useRef<HTMLDivElement>(null);
+  const change = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (changing) choices.current?.focus(); }, [changing]);
   const choose = async (answer: BenefitAnswer) => {
     const input = { milestone, answer, observations: about.map((i) => i.observation!.requestId) };
-    const receipt = await write.run((s) => s.answerMilestone!({ ...input, requestId: idFor({ ...input, after: latest?.at }) }));
-    if (receipt) setChanging(false);
+    const receipt = await write.run((s) => s.answerMilestone!({ ...input, requestId: idFor({ ...input, after: about.map((i) => i.observation!.answer?.requestId) }) }));
+    if (receipt) { setChanging(false); onSaved(); }
   };
-  const asking = unasked.length > 0 || changing;
-  return <section aria-labelledby="milestone-question" className="vision-inset">
-    <h4 id="milestone-question">Did this help you?</h4>
-    <ul className="vision-list">{about.map((i) => <li key={i.id}>{i.name} · seen in use {i.observation!.at.slice(0, 10)} · {i.observation!.ref}</li>)}</ul>
-    {asking ? <>
-      <p>Optional. Nothing waits on your answer.</p>
-      <div className="vision-marks">
+  const keep = () => { setChanging(false); requestAnimationFrame(() => change.current?.focus()); };
+  return <>
+    <ul className="vision-list">{about.map((i) => {
+      const seen = i.observation!;
+      return <li key={i.id}>{i.name} · seen in use {seen.at.slice(0, 10)} · {seen.ref}
+        {!said && seen.answer && <p>Before this, on {seen.answer.at.slice(0, 10)}: {seen.answer.answer === "did-not-help" ? "you said it didn’t help." : "no answer recorded."}</p>}
+      </li>;
+    })}</ul>
+    {said && !changing ? <>
+      <p>{SAID[said]}</p>
+      <button type="button" ref={change} className="btn btn-quiet" onClick={() => setChanging(true)}>Change answer</button>
+    </> : <>
+      {!said && <p>Optional. Nothing waits on your answer.</p>}
+      <div className="vision-marks" role="group" aria-labelledby="milestone-question" ref={choices} tabIndex={-1}>
         <button type="button" className="btn" disabled={write.busy} onClick={() => void choose("helped")}>Yes, it helped</button>
         <button type="button" className="btn" disabled={write.busy} onClick={() => void choose("did-not-help")}>No, it didn’t</button>
-        <button type="button" className="btn btn-quiet" disabled={write.busy} onClick={() => void choose("skipped")}>Skip</button>
+        {said ? <button type="button" className="btn btn-quiet" disabled={write.busy} onClick={keep}>Keep my answer</button>
+          : <button type="button" className="btn btn-quiet" disabled={write.busy} onClick={() => void choose("skipped")}>Skip</button>}
       </div>
-    </> : null}
-    <p role="status">{!asking && latest ? SAID[latest.answer] : ""}</p>
-    {!asking && <button type="button" className="btn btn-quiet" onClick={() => setChanging(true)}>Change answer</button>}
+    </>}
     {write.error && <p role="alert">{write.error.message}</p>}
-  </section>;
+  </>;
 }

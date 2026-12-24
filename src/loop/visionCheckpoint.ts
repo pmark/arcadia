@@ -113,7 +113,7 @@ export class VisionCheckpoints {
     const perMilestone = (cause: "unproven" | "did-not-help", covers: (next: Extract<IntentionTrace["next"], { kind: "proof" }>) => boolean) => {
       for (const milestone of Object.keys(MILESTONE_MAP)) {
         const items = (intentions?.intentions ?? []).flatMap(({ id, milestone: m, next, observation }) =>
-          m === milestone && next.kind === "proof" && covers(next) ? [[id, next.stage, next.owner, ...(next.answer ? [next.answer, observation?.requestId] : [])]] : []);
+          m === milestone && next.kind === "proof" && covers(next) ? [[id, next.stage, next.owner, ...(next.answer ? [next.answer, observation?.answer?.requestId] : [])]] : []);
         const key = fingerprint(this.projectSlug, milestone, cause);
         if (items.length === 0 || (recovery?.status !== "complete" && rows.has(key))) continue;
         rows.set(key, { key, cause, milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT[cause], version: fingerprint(items) });

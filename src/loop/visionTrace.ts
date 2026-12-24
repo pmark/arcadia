@@ -173,8 +173,8 @@ export interface IntentionTrace {
   /** Dated verified-in-use and recognition entries, kept after any later regression. */
   wins: Array<StageEvidence & { stage: "verified-in-use" | "recognized" }>;
   regression: (StageEvidence & { owner: string }) | null;
-  /** The newest in-use observation that still counts, and what the operator answered about it, if anything. */
-  observation: (StageEvidence & { answer: { answer: BenefitAnswer; at: string } | null }) | null;
+  /** The newest in-use observation that still counts, and the operator's standing answer. `current` is false once something new was seen. */
+  observation: (StageEvidence & { answer: { answer: BenefitAnswer; at: string; requestId: string; current: boolean } | null }) | null;
   disposition: { disposition: string; into: string | null; reason: string; at: string } | null;
   /** Intentions merged into or replaced by this one; their links stay traceable here and on their own rows. */
   absorbed: string[];
@@ -450,22 +450,46 @@ function citingSteps(project: LoopProject | null): Map<string, IntentionStep[]> 
   return steps;
 }
 
-/** The operator's current answer about each observation; a later answer replaces an earlier one. */
-function answersByObservation(entries: LedgerEntry[]): Map<string, Of<"answer">> {
-  return new Map(ofKind(entries, "answer").flatMap((e) => e.observations.map((id) => [id, e] as const)));
-}
+type StandingAnswer = { entry: Of<"answer">; seen: Of<"evidence"> };
 
-/** "Yes, it helped" both confirms the observation and recognizes the benefit. One ledger entry, so it is all or nothing. */
-function withAnswers(entries: LedgerEntry[], answers: Map<string, Of<"answer">>): LedgerEntry[] {
-  return entries.flatMap((e): LedgerEntry[] => e.kind !== "answer" || e.answer !== "helped" ? [e] : [e, ...e.observations.flatMap((id): LedgerEntry[] => {
-    const seen = entries.find((x) => x.requestId === id);
-    if (answers.get(id) !== e || seen?.kind !== "evidence") return [];
-    const { intention, sourceRevision } = seen;
-    return [
-      { kind: "confirm", intention, observation: id, requestId: `${e.requestId}:confirm:${intention}`, by: e.by, at: e.at },
+/**
+ * The operator's latest answer about each intention, and the ledger as those answers leave it. "Yes" both confirms the
+ * observation and recognizes the benefit. The latest word stands: a later answer withdraws an earlier one, and "no" also
+ * withdraws a recognition recorded in the terminal. A regression or a new source revision closes what came before it,
+ * so a dated win earned earlier is kept.
+ */
+function applyAnswers(entries: LedgerEntry[]): { entries: LedgerEntry[]; standing: Map<string, StandingAnswer> } {
+  const byId = new Map(entries.map((e) => [e.requestId, e] as const));
+  const standing = new Map<string, StandingAnswer>();
+  const recognized = new Map<string, Of<"recognized">[]>();
+  const withdrawn = new Set<string>();
+  const covered = (e: Of<"answer">) => e.observations.map((id) => byId.get(id)).filter((x): x is Of<"evidence"> => x?.kind === "evidence");
+  const word = (e: LedgerEntry, intention: string) => `${e.requestId}:${intention}`;
+  for (const e of entries) {
+    if (e.kind === "evidence" && e.stage === "regression") {
+      standing.delete(e.intention);
+      recognized.delete(e.intention);
+    } else if (e.kind === "recognized") {
+      recognized.set(e.intention, [...(recognized.get(e.intention) ?? []), e]);
+      if (standing.get(e.intention)?.entry.answer !== "helped") standing.delete(e.intention);
+    } else if (e.kind === "answer") {
+      for (const seen of covered(e)) {
+        const { intention, sourceRevision } = seen;
+        const prior = standing.get(intention);
+        if (prior?.seen.sourceRevision === sourceRevision) withdrawn.add(word(prior.entry, intention));
+        if (e.answer === "did-not-help") for (const r of recognized.get(intention) ?? []) if (r.sourceRevision === sourceRevision) withdrawn.add(word(r, intention));
+        standing.set(intention, { entry: e, seen });
+      }
+    }
+  }
+  return { standing, entries: entries.flatMap((e): LedgerEntry[] => {
+    if (e.kind === "recognized") return withdrawn.has(word(e, e.intention)) ? [] : [e];
+    if (e.kind !== "answer" || e.answer !== "helped") return [e];
+    return [e, ...covered(e).filter((seen) => !withdrawn.has(word(e, seen.intention))).flatMap(({ intention, sourceRevision, requestId }): LedgerEntry[] => [
+      { kind: "confirm", intention, observation: requestId, requestId: `${e.requestId}:confirm:${intention}`, by: e.by, at: e.at },
       { kind: "recognized", intention, ref: "Answered “Yes, it helped” in Vision", sourceRevision, requestId: `${e.requestId}:recognized:${intention}`, by: e.by, at: e.at }
-    ];
-  })]);
+    ])];
+  }) };
 }
 
 /**
@@ -473,8 +497,7 @@ function withAnswers(entries: LedgerEntry[], answers: Map<string, Of<"answer">>)
  * the same inputs. Problems name an owner; gaps go to Rowan.
  */
 export function traceIntentions(recovery: VisionRecovery, project: LoopProject | null, recorded: LedgerEntry[], now: Date): IntentionTraceView {
-  const answers = answersByObservation(recorded);
-  const entries = withAnswers(recorded, answers);
+  const { entries, standing } = applyAnswers(recorded);
   const problems: TraceProblem[] = [];
   if (recovery.status !== "complete") {
     problems.push({ code: "recovery-incomplete", ref: recovery.project, owner: GAP_OWNER, message: `Vision recovery is incomplete (${recovery.problems.length} problem(s)); the trace shows what was recovered.` });
@@ -561,8 +584,10 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
     if (open) problems.push({ code: "regression-open", ref: it.id, owner, message: `${it.id} failed a check on ${open.at}${lastVerified ? ` after its verified win of ${lastVerified.at}` : ""}; it stays open with ${owner}.` });
 
     const seen = latest(fresh.filter((e) => e.stage === "in-use" && (!lastRegression || order(e) > order(lastRegression))));
-    const answered = seen && answers.get(seen.requestId);
-    const observation: IntentionTrace["observation"] = seen && { ...ev(seen), answer: answered ? { answer: answered.answer, at: answered.at } : null };
+    const said = standing.get(it.id);
+    const observation: IntentionTrace["observation"] = seen && { ...ev(seen), answer: said?.seen.sourceRevision === revision
+      // The same observation recorded twice is nothing new.
+      ? { answer: said.entry.answer, at: said.entry.at, requestId: said.entry.requestId, current: said.seen.ref === seen.ref } : null };
 
     const disposed = latest(dispositions.filter((d) => d.intention === it.id));
     const deferral = latest(ofKind(mine, "deferral"));
@@ -593,8 +618,8 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       const unproven = own.some((s) => s.status === "done") ? PROOF_STAGES.find((s) => !stages[s]) : undefined;
       // Only the operator confirms an observation or recognizes the benefit.
       const theirs = (unproven === "recognized" || unproven === "verified-in-use") && !!observation;
-      const answer = theirs ? observation.answer?.answer : undefined;
-      next = !unproven ? { kind: "none" }
+      const answer = theirs && observation.answer?.current ? observation.answer.answer : undefined;
+      next = !unproven ? open ? { kind: "gap", owner: GAP_OWNER } : { kind: "none" }
         // Once answered, it isn't asked again until something new is seen in use.
         : answer && answer !== "helped" ? { kind: "proof", stage: unproven, owner: GAP_OWNER, answer }
         : { kind: "proof", stage: unproven, owner: theirs ? "operator" : GAP_OWNER };

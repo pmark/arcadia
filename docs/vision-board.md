@@ -71,9 +71,15 @@ Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
   something was seen in use and only the operator can say. It is optional: it
   opens no card, sends nothing, and leaving it alone records nothing. **Yes**
   confirms the observations shown and recognizes the benefit. **No** gives Rowan
-  a `did-not-help` follow-up. **Skip** is recorded as no answer. None of them is
-  asked again until something new is seen in use, and the operator can change an
-  answer there. An answer about an outdated observation is refused.
+  a `did-not-help` follow-up. **Skip** is recorded as no answer. After a no or a
+  skip it asks again only when something new is seen in use, and shows the
+  earlier answer beside it; the follow-up then waits on the new answer. The
+  operator can change any standing answer there, and the latest one stands: a no
+  withdraws an earlier yes, but a win dated before a regression is kept. An
+  answer about an outdated observation is refused. The app records it as the
+  operator with the same trust as every other write in the Operator app: the
+  request must come from an allowed host and the app's own origin. That is not
+  a sign-in, so a program running on the host could send it too.
 - **Problems, each with an owner (Rowan for gaps):** missing-link,
   milestone-mismatch, unknown-intention, stale-evidence (checked against an
   older source revision; it counts for nothing), invalid-trigger,
