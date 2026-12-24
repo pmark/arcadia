@@ -107,7 +107,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
-  const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
+  const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready" && !currentPriority?.unread;
   const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
   const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
     stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");

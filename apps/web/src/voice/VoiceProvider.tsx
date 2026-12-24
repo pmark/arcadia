@@ -374,7 +374,7 @@ function Voice({ children }: { children: ReactNode }) {
         if (calm) {
           const now = new Date();
           const { eligible, held } = priorityRequests(list, priority);
-          const zen = zenState(p, list, priority ? eligible : undefined);
+          const zen = zenState(p, list, priority ? eligible : undefined, priority?.unread);
           const top = priority?.ranked[0];
           const live = !overHttp || homeReadsLive();
           if (live && top?.target.kind === "card") setFocusCardId(top.target.id);

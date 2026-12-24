@@ -28,7 +28,8 @@ import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
-import { ParkPanel, ParkQuestion } from "../components/BackBurner.tsx";
+import { BackMark, ParkPanel, ParkQuestion } from "../components/BackBurner.tsx";
+import { cameBackRecently } from "../../../../src/loop/backBurner.ts";
 import { waitFacts } from "../design/waitFacts.ts";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { useHandoff } from "../client/handoff.ts";
@@ -63,12 +64,9 @@ function SelectedStepSheet({
   portfolio
 }: StepSheetProps) {
   const { step, stale, review, adopt } = useStepSelection(code, board.steps.find((s) => s.code === code));
-  // Closed from this sheet just now: it stays open to say so, with Undo.
-  const [closed, setClosed] = useState(false);
   const mark: MarkStep = async (source, patch) => {
     const saved = await source.markStep(code, { ...patch, expectedRevision: step?.selectionRevision });
     adopt(saved, patch.restoreWording);
-    setClosed(patch.done === true || !!patch.letGo);
     return saved;
   };
   // Return to the place that opened the step, including Zen. A standalone link closes onto Focus.
@@ -86,7 +84,8 @@ function SelectedStepSheet({
   }, []);
   // Sent, and waiting for someone's reply: the operator's part is over for now.
   const waiting = !!board.preparedSteps && !!step?.parked?.waitingOn && !step.doneAt;
-  const ended = !!board.preparedSteps && step?.kind === "you" && !!step.doneAt && (closed || !!step.letGo);
+  // Finished, here or by someone else: it says so and asks nothing more.
+  const ended = !!board.preparedSteps && step?.kind === "you" && !!step.doneAt;
   // Taking the send back, a reply, or Undo swaps the closing screen for the step: focus lands on its title.
   const closing = waiting || ended;
   const wasClosing = useRef(closing);
@@ -128,6 +127,8 @@ function SelectedStepSheet({
           <SheetShowOnBigScreen />
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
+          ) : ended ? (
+            <Ended step={step} mark={mark} onClose={close} />
           ) : stale ? (
             <div className="stack" role={launched ? undefined : "status"}>
               {launched ? (
@@ -149,8 +150,6 @@ function SelectedStepSheet({
             </div>
           ) : waiting ? (
             <Waiting step={step} mark={mark} onClose={close} />
-          ) : ended ? (
-            <Ended step={step} mark={mark} onClose={close} />
           ) : step.kind === "you" ? (
             <Instructions key={step.selectionRevision} step={step} board={board} mark={mark} canAsk={!!portfolio?.projects.some((p) => p.slug === step.project)} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
@@ -202,7 +201,7 @@ function Waiting({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onC
   return <WaitingForReply step={step} busy={busy} error={error} onMark={(patch) => void run((s) => mark(s, patch))} onClose={onClose} />;
 }
 
-/** The step was just finished, or let go: what that means, and the way back. */
+/** The step is finished, or let go: what that means, what it asked, and the way back. */
 function Ended({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClose: () => void }) {
   const { run, busy, error } = useWrite();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -219,7 +218,7 @@ function Ended({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClo
       <div role="status" className="stack">
         <span className="row-tight">
           <StatusGlyph status={letGo ? "idle" : "done"} size="lg" label={letGo ? "Let go" : "Done"} />
-          <strong>{letGo ? (step.letGo!.why ?? "Let go.").replace(/\.$/, "") : "Done"}</strong>
+          <strong>{letGo ? (step.letGo!.why ?? "Let go.").replace(/\.$/, "") : `Done ${ago(step.doneAt!)}`}</strong>
         </span>
         <p style={{ margin: 0 }}>
           {letGo ? `Arcadia won't bring this up again.${step.planTask ? " Its plan carries on without it." : ""}` : "Nothing more is needed from you on this."}
@@ -233,6 +232,16 @@ function Ended({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClo
           Undo
         </button>
       </div>
+      {!!step.instructions?.length && (
+        <details className="t-small">
+          <summary>What it asked</summary>
+          <ol>
+            {step.instructions.map((line, i) => (
+              <li key={i}>{line.text}</li>
+            ))}
+          </ol>
+        </details>
+      )}
       {error && (
         <p className="t-small" role="alert">
           <StatusGlyph status="failed" size="sm" /> {error.message}
@@ -329,15 +338,12 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
         <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Part ${i + 1}` }))} label="Its parts" />
       </header>
 
-      {/* Before the parts: on a long step it would sit below them all, out of sight. */}
-      {way && <AnotherWayOffer step={step} at={current} way={way} busy={busy} later={later} onNotDoing={notDoing} />}
-
-      <ol ref={list} className="instructions" aria-label="Parts">
-        {lines.map((line, i) => (
-          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)}
-            message={prepared && i === current && line.message ? <PreparedMessage code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
-        ))}
-      </ol>
+      {prepared && step.cameBack && cameBackRecently(step, new Date()) && (
+        <p className="t-small row-tight came-back" style={{ margin: 0 }}>
+          <BackMark step={step} now={new Date()} />
+          <span>{step.cameBack.why}</span>
+        </p>
+      )}
 
       {awaited !== null &&
         (waitLonger ? (
@@ -349,6 +355,16 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
             </button>
           </div>
         ))}
+
+      {/* Before the parts: on a long step it would sit below them all, out of sight. */}
+      {way && <AnotherWayOffer step={step} at={current} way={way} busy={busy} later={later} onNotDoing={notDoing} />}
+
+      <ol ref={list} className="instructions" aria-label="Parts">
+        {lines.map((line, i) => (
+          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)}
+            message={prepared && i === current && line.message ? <PreparedMessage code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
+        ))}
+      </ol>
 
       {error && (
         <p className="t-small" role="alert">
@@ -379,7 +395,7 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
           </>
         ) : (
           <>
-            {prepared && way !== "needed" ? (
+            {prepared && way !== "needed" && !allDone ? (
               <button type="button" className="btn btn-quiet" disabled={busy} onClick={notDoing}>
                 Not doing it
               </button>
@@ -595,7 +611,7 @@ function NotNow({ step, board, mark, ticks, onCancel, onMore }: { step: BoardSte
         <input type="text" maxLength={160} placeholder="What stops you (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="row">
-        <button type="button" className="btn btn-primary grow" disabled={!picked || busy} onClick={submit}>
+        <button type="button" className={`btn btn-primary grow${board.preparedSteps ? " btn-wrap" : ""}`} disabled={!picked || busy} onClick={submit}>
           {picked ? `Put it off: ${picked.label.toLowerCase()}` : "Choose when it comes back"}
         </button>
         <button type="button" className="btn btn-quiet" onClick={onCancel}>

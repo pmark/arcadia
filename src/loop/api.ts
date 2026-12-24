@@ -1363,20 +1363,29 @@ export class LoopApi {
     return { projects, damaged };
   }
 
+  /** Brings back parked steps whose time came and puts plan steps whose turn came on the board, as every read of the board does. */
+  refreshDue(): void {
+    const { projects, damaged } = this.focusProjects();
+    this.bringBoardUpToDate(projects, damaged);
+  }
+
+  private bringBoardUpToDate(projects: ReadonlyMap<string, LoopProject>, damaged: ReadonlySet<string>): void {
+    // A board that can't be read is left exactly as it is.
+    if (readWorkBoard(this.store.stateDir).unknown) return;
+    const now = this.clock();
+    updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
+      const parked = board.steps.filter((step) => step.parked).length;
+      this.wakeVerifiedBoard(board, reserved);
+      const woke = board.steps.filter((step) => step.parked).length !== parked;
+      const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
+      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
+    });
+  }
+
   board(): BoardView {
     const { projects, damaged } = this.focusProjects();
-    let read = readWorkBoard(this.store.stateDir);
-    if (!read.unknown) {
-      const now = this.clock();
-      updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
-        const parked = board.steps.filter((step) => step.parked).length;
-        this.wakeVerifiedBoard(board, reserved);
-        const woke = board.steps.filter((step) => step.parked).length !== parked;
-        const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
-        return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
-      });
-      read = readWorkBoard(this.store.stateDir);
-    }
+    this.bringBoardUpToDate(projects, damaged);
+    const read = readWorkBoard(this.store.stateDir);
     const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
     for (const step of view.steps) step.selectionRevision = stepSelectionRevision(step, projects.get(step.project) ?? null, view.killed);
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;

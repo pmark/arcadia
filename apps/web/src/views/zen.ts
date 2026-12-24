@@ -31,6 +31,8 @@ export function zenAsks(open: readonly DecisionCard[]): DecisionCard[] {
   return [...asking.filter((card) => card.kind === "needs-you"), ...asking.filter((card) => card.kind !== "needs-you")];
 }
 
+export const ZEN_UNCHECKED = "Arcadia couldn't check everything.";
+
 export interface ZenState {
   /** The page heading: "All calm." or "One thing needs you." */
   sentence: string;
@@ -39,7 +41,8 @@ export interface ZenState {
   asks: DecisionCard[];
 }
 
-export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[]): ZenState {
+/** `unread`: a record behind the order couldn't be read, so with nothing to show it says so. Not knowing isn't calm. */
+export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[], unread = false): ZenState {
   const asks = ranked ?? zenAsks(open);
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";
@@ -48,6 +51,7 @@ export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ra
     `${cap(count(unavailable))} ${unavailable === 1 ? "project is" : "projects are"} unavailable.`;
   if (asks.length === 0) {
     if (unavailableLine) return { sentence: unavailableLine, line: movingLine, asks };
+    if (unread) return { sentence: ZEN_UNCHECKED, line: [movingLine, "Something may need you."].filter(Boolean).join(" "), asks };
     const line = portfolio.projects.length === 0 ? "No projects yet." : [movingLine, "Nothing needs you."].filter(Boolean).join(" ");
     return { sentence: "All calm.", line, asks };
   }

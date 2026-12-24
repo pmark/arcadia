@@ -72,6 +72,14 @@ describe("another way", () => {
     expect(anotherWay(step(2, "Ask Kim for the photo."), [], false)).toBe("needed");
     expect(anotherWay({ ...step(2), doneAt: "2026-12-24T00:00:00Z" }, [], true)).toBeNull();
     expect(anotherWay({ ...step(2), kind: "agent" }, [], true)).toBeNull();
+    const back = { cameBack: { at: "2026-12-24T08:00:00Z", why: "Its date came." } };
+    const reworded = (at: string) => ({ revisions: [{ at, by: "rowan", why: "w", title: "t", detail: "d" }] });
+    expect(anotherWay({ ...step(3), ...back, ...reworded("2026-12-24T09:00:00Z") }, [], true)).toBeNull();
+    expect(anotherWay({ ...step(3), ...back, ...reworded("2026-12-23T09:00:00Z") }, [], true)).toBe("needed");
+    // Brought back by hand: a message just written gets its look first, but a part still without one can have it written.
+    const written = { instructions: [{ text: "Ask Kim.", message: { to: "Kim", body: "Hi" } }] };
+    expect(anotherWay({ ...step(2), ...written, ...reworded("2026-12-24T09:00:00Z") }, [], true)).toBeNull();
+    expect(anotherWay({ ...step(2, "Ask Kim."), ...reworded("2026-12-24T09:00:00Z") }, [], true)).toBe("write");
   });
 
   it("shows on the sheet beside Later at two, and sends the coordinator nothing until it is pressed", async () => {
@@ -165,5 +173,13 @@ describe("closing a step", () => {
     const app = await open(source);
     expect(["Not doing it", "Already done", "Later", ...later].filter((label) => app.find(label))).toEqual([]);
     expect(["I can't do this now", "Back burner", "Mark PPN-2 done"].filter((label) => app.find(label))).toHaveLength(3);
+  });
+
+  it("finished by someone else, before or while it is open, says so and asks nothing", async () => {
+    const source = createFixtureSource({ preparedSteps: true });
+    await source.markStep("PPN-2", { done: true });
+    const app = await open(source);
+    expect(app.sheet().textContent).toContain("Nothing more is needed from you on this.");
+    expect([...app.sheet().querySelectorAll("button")].map((b) => b.textContent?.trim()).filter((t) => t && t !== "Back")).toEqual(["Close", "Undo"]);
   });
 });
