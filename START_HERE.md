@@ -136,6 +136,12 @@ Expand **Active work** at the top of Focus to see running tasks and tasks with p
 
 Choose **New project** to use a folder on your connected Mac. **Advanced** has the JSON import command. **Explore sample projects** opens a temporary copy in your browser. Return to Focus and choose **Exit sample projects** to leave it.
 
+On sample step `AR-1`, complete **Rehearse walking away** and confirm you’re back on the thread to open **Rehearse a shorter day**. Try a 45-minute day or a five-minute phone window and see what carries forward when you stop. The [Vision Board guide](docs/vision-board.md#rehearse-m3--my-time-belongs-to-me-f06-f09-f13) has the steps.
+
+After a day that meets its goal, **Rehearse what matters** explains the next recommendation, lets you change one assumption, and lets you capture side work or switch to it on purpose. Your creative block stays protected and your choice is kept after a reload until you release it. See the [M4 steps](docs/vision-board.md#rehearse-m4--i-am-working-on-what-matters-f03-f04-f14).
+
+In that rehearsal, change the assumption, make a choice and plan the next cycle. **Rehearse a recovery release** follows a fictional intake repair from reproduction to customer evidence. Open **Show sample trade-offs** to compare the repair with the beta. See the [M5 steps](docs/vision-board.md#rehearse-m5--my-work-improves-my-circumstances-f10-f11).
+
 Focus shows the first pending request even without board steps. **Today's brief → Show me** opens the same request. Choose another from **Needs you**, press **n** to move on or **Esc** to return to the board's pick. **Board updated** dates the board. If it fails to load, use **Retry** or open **Projects**. Requests can still arrive separately.
 
 The Focus Board shows every project's next steps and their live status, with **Do this next** in front. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.

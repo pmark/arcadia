@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { parseStepInstructions } from "../src/loop/instructions.js";
 import { readWorkBoard } from "../src/loop/workInputs.js";
 import { takeReturnPings } from "../src/loop/returns.js";
+import { withWorkStatus } from "../src/loop/workStatus.js";
 import { readWorkSnapshot } from "../src/loop/workSnapshot.js";
 
 const temporary: string[] = [];
@@ -191,5 +192,22 @@ describe("waiting for a reply", () => {
     expect(() => api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: { kind: "someday" }, sentPart: 0 } })).toThrow(/Choose the day/);
     expect(() => api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: TOMORROW, sentPart: 0, group: true } })).toThrow(/not its group/);
     expect(JSON.stringify(step())).toBe(before);
+  });
+
+  it("is due the moment its day comes, without another read of the board first, and a damaged board is left alone", () => {
+    const { api, state, move, advance } = setup();
+    api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: TOMORROW, sentPart: 0 } });
+    advance(24);
+    api.refreshDue();
+    expect(move()).toBe("do-step");
+    const unread = () => withWorkStatus({ ranked: [], revision: "r", rotationAvailable: true }, api.workSnapshot()).unread;
+    // A project the board lists but nobody set up here is a normal state, not a failed read.
+    api.importBoard({ ...BOARD, projects: [...BOARD.projects, { slug: "other", title: "Other", goal: "Later.", stand: [] }], steps: [...BOARD.steps, { ...BOARD.steps[1], code: "O-1", project: "other" }] });
+    expect(unread()).toBe(false);
+    const file = path.join(state, "board.json");
+    writeFileSync(file, "{ damaged");
+    api.refreshDue();
+    expect(readFileSync(file, "utf8")).toBe("{ damaged");
+    expect(unread()).toBe(true);
   });
 });

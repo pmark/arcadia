@@ -115,7 +115,7 @@ Run each from the repository root.
 | Token contrast (generated) | `node apps/web/scripts/build-tokens.mjs` (runs in the build) |
 | Rules a change must read | `node apps/web/scripts/css-inventory.mjs --footprint <class…> --list` |
 | Unit and a11y suites, build | `pnpm exec vitest run apps/web --exclude 'apps/web/src/a11y/**'`, `pnpm exec vitest run apps/web/src/a11y`, `pnpm --filter arcadia-web build` |
-| Browsers (after a build) | `check-phone-controls.mjs all`, `check-composer-steady.mjs`, `check-vision.ts`, `check-decision-previews.mjs` (see baseline.md) |
+| Browsers (after a build) | `check-phone-controls.mjs all`, `check-composer-steady.mjs`, `check-vision.ts`, `check-prepared-steps.ts`, `check-decision-previews.mjs` (see baseline.md) |
 | Refresh the generated inventory | `node apps/web/scripts/css-inventory.mjs --write` (`--check` to verify) |
 
 Tests that pin rules as text read `appCss()` from `scripts/css-sources.mjs`.

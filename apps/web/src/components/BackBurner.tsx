@@ -272,7 +272,7 @@ export function cantPark(step: BoardStep): string | null {
  * Bring back and Let go; otherwise a quiet Back burner button opens the one
  * question, "When should it come back?".
  */
-export function ParkPanel({ step, board, now = new Date(), offer = true, onSaved }: { step: BoardStep; board: Board; now?: Date; /** False where the sheet has its own Later, so putting it off is asked in one place. */ offer?: boolean; onSaved?: (step: BoardStep) => void }) {
+export function ParkPanel({ step, board, now = new Date(), offer = true, onSaved }: { step: BoardStep; board: Board; now?: Date; /** False where the sheet has its own Later, so why it came back and putting it off are each in one place. */ offer?: boolean; onSaved?: (step: BoardStep) => void }) {
   const { run, busy, error } = useWrite();
   const [asking, setAsking] = useState(false);
   const back = cameBackRecently(step, now) && step.cameBack;
@@ -315,7 +315,7 @@ export function ParkPanel({ step, board, now = new Date(), offer = true, onSaved
   const refusal = cantPark(step);
   return (
     <>
-      {back && (
+      {offer && back && (
         <p className="t-small row-tight came-back" style={{ margin: 0 }}>
           <BackMark step={step} now={now} />
           <span>Came back: {step.cameBack!.why}</span>

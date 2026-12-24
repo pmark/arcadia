@@ -23,7 +23,8 @@ import {
   zenResult,
   zenState,
   zenWords,
-  type ZenChoice
+  type ZenChoice,
+  ZEN_UNCHECKED
 } from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { hasKeptDraft, RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
@@ -92,7 +93,7 @@ export function Zen() {
     return (
       <section className="zen" aria-busy="true">
         <div className="panel zen-panel">
-          <h1 className="t-title zen-sentence">{failed || (overHttp && !connected) ? "Arcadia can't be reached right now." : "One moment."}</h1>
+          <h1 className="t-title zen-sentence">{overHttp && !connected ? "Arcadia can't be reached right now." : failed ? ZEN_UNCHECKED : "One moment."}</h1>
         </div>
         <ZenFoot />
       </section>
@@ -101,7 +102,7 @@ export function Zen() {
   const currentPriority = priority.data ?? null;
   const recommendation = currentPriority?.ranked[0];
   const { eligible, held } = priorityRequests(cards.data, currentPriority);
-  const state = zenState(p, cards.data, currentPriority ? eligible : undefined);
+  const state = zenState(p, cards.data, currentPriority ? eligible : undefined, currentPriority?.unread);
   const heldLine = heldRequestsLine(held.length);
   const projectOf = (slug: string) => p.projects.find((project) => project.slug === slug) ?? null;
   const home = () => {
@@ -145,7 +146,8 @@ export function Zen() {
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
         : recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
-      line={recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
+      // What was calm when it was last read says nothing about now.
+      line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
       priorityNotice={priority.state === "error" && currentPriority ? PRIORITY_STALE : currentPriority ? "" : PRIORITY_UNAVAILABLE}
       asks={state.asks}

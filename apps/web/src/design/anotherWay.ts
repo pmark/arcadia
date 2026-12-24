@@ -25,11 +25,16 @@ const WRITES_TO_SOMEONE = /^(?:then,?\s+)?(?:ask|e-?mail|text|message|write to|r
  * put off at least twice. `canAsk` says whether its Project has a coordinator
  * to ask; without one, only "is it still needed?" is left.
  */
-export function anotherWay(step: Pick<BoardStep, "kind" | "doneAt" | "parked" | "parkedTimes" | "instructions">, ticks: readonly number[], canAsk: boolean): AnotherWay | null {
+export function anotherWay(step: Pick<BoardStep, "kind" | "doneAt" | "parked" | "parkedTimes" | "instructions"> & Partial<Pick<BoardStep, "cameBack" | "revisions">>, ticks: readonly number[], canAsk: boolean): AnotherWay | null {
   const times = step.parkedTimes ?? 0;
   if (step.kind !== "you" || step.doneAt || step.parked || times < ANOTHER_WAY_AFTER) return null;
+  // Reworded since it last came back (its message just written, say): that is the other way, so nothing more is offered yet.
+  const reworded = step.revisions?.at(-1)?.at;
+  if (reworded && step.cameBack && Date.parse(reworded) > Date.parse(step.cameBack.at)) return null;
   if (!canAsk) return "needed";
   const part = (step.instructions ?? []).find((_, i) => !ticks.includes(i));
+  // Brought back by hand, there is no "came back" to compare with: a message written for this part gets its look first.
+  if (reworded && !step.cameBack && part?.message) return null;
   if (part && !part.message && WRITES_TO_SOMEONE.test(part.text)) return "write";
   return times >= STILL_NEEDED_AFTER ? "needed" : "talk";
 }

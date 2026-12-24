@@ -17,6 +17,7 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 pnpm exec vitest run apps/web/src/a11y  # VoiceOver reach, sheet focus and axe, every place in jsdom
 node apps/web/scripts/check-phone-controls.mjs  # after build: layout in Chromium (floating controls, 44 targets, contrast on the sky)
 node apps/web/scripts/check-composer-steady.mjs  # after build: the room's composer holds still (typing, sending, a reply streaming, keyboard) in Chromium and WebKit
+node --import tsx apps/web/scripts/check-prepared-steps.ts  # after build: a prepared step from start to finish on a phone-sized screen, with unreadable records and a lost server
 ```
 
 `?source=fixtures` runs the app with no server at all (the fixture source lives in the browser).
@@ -177,7 +178,7 @@ With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking a
 
 With `ARCADIA_PREPARED_STEPS=1`, a part of your own step can carry a message written for you: who it's for and every word, on the step. Change it if you like, then **Share** opens the phone's share sheet (**Copy** where there is none). Arcadia never sends it, and closing the share sheet changes nothing. When you say you sent it, the step waits for the reply until the day shown, leaves your next steps, and says nothing more is needed. It comes back once on that day; waiting never counts as putting it off. Rowan writes the message with `revise_step` (`message`, `message_to`, `message_part`), and **Put the earlier wording back** undoes any rewrite. In a board file it is `"message": { "to": "Sam", "body": "…" }` on an instruction. Turn the switch off and steps look as they did. Try it on fixtures: `?source=fixtures&prepared=1#/board/PPN-5`.
 
-The same switch puts everything about not doing a step now in one place. **Later** says when it comes back. Once you have put a step off twice, one other way sits beside it: **Write it for me** when the part asks you to contact someone and no message is written, **Talk it through** otherwise, and from the third time the question whether it is still needed. Nothing is asked and no notice is sent until you press it. **Not doing it** and **Already done** close the step in one tap, say so, and offer **Undo**; undoing also puts the step back in its plan, unless later work has started.
+The same switch puts everything about not doing a step now in one place. **Later** says when it comes back. Once you have put a step off twice, one other way sits beside it: **Write it for me** when the part asks you to contact someone and no message is written, **Talk it through** otherwise, and from the third time the question whether it is still needed. Nothing is asked and no notice is sent until you press it. **Not doing it** and **Already done** close the step in one tap, say so, and offer **Undo**; undoing also puts the step back in its plan, unless later work has started. A step finished anywhere says so and asks nothing more.
 
 ### The one calm screen (off by default)
 
