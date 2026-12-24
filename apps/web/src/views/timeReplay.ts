@@ -65,3 +65,13 @@ export function decisionSummary(decision: Decision, answer: Answer | undefined):
   const { label, consequence } = decision.options[answer];
   return `${label}. ${consequence}`;
 }
+
+/** Replay both sample windows again before using the M3 proof: a decision resolved, one deferred, and a stop that meets the goal. */
+export function recheckM3(): boolean {
+  const [slot, scope] = breakDecisions;
+  const shortened = stopDay(advanceDay(answerDecision(answerDecision(advanceDay(startDay("shortened")), slot.id, 0), scope.id, "defer")), true);
+  const phone = stopDay(advanceDay(advanceDay(startDay("phone"))), true);
+  const early = stopDay(startDay("phone"), true);
+  return shortened.metGoal && shortened.answers[slot.id] === 0 && shortened.answers[scope.id] === "defer"
+    && phone.metGoal && Object.keys(phone.answers).length === 0 && !early.metGoal;
+}

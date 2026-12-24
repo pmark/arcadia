@@ -191,3 +191,42 @@ The count covers the sample days stopped in this dialog. Reachability on a
 real phone, benefit on a real day and operator recognition need their own
 evidence in Vision. Run the M2 and M3 built-app checks with
 `node apps/web/scripts/check-walk-away.mjs` after `pnpm --filter arcadia-web build`.
+
+## Rehearse M4 · I am working on what matters (F03 F04 F14)
+
+1. Finish M3 with a met goal, then choose **Rehearse what matters**. M1, M2
+   and M3 are rechecked first; if one fails, Rowan owns it and nothing else
+   shows.
+2. The recommendation for the next block is Private Practice Now · Approve the
+   intake repair release. Every factor is explained for both pieces of work:
+   customer harm, cost of delay, leverage, capacity (60 minutes, medium
+   energy) and human-only judgment. Factors are compared in order, never added
+   up, and the first that differs decides (here customer harm).
+3. **Change one assumption:** clinics have a working phone fallback. The
+   recommendation changes to MIDI Opener's beta and says why: customer harm no
+   longer separates them, so cost of delay decides. The repair stays
+   committed and its return is shown.
+4. **Traced to both visions.** The operator's declared portfolio vision and
+   each Project vision are quoted as declared. Arcadia's reading is labelled
+   as a suggestion: the MIDI Opener beta serves its Project's vision (why it is
+   attractive), and shipping it this week takes the review slot the repair
+   needs, undermining "repair harm before starting a new launch".
+5. **Side work.** Capture it (the day is unchanged and the beta waits on the
+   back burner until the repair ships) or switch deliberately (the beta takes
+   the slot, both moved blocks are marked *Changed by your choice*, and the
+   displaced repair stays visible with its return). Your day marks every block
+   **Planned** or **Protected · creative block**; the NumberTrek creative block
+   never moves under any choice or assumption. No wording judges a motive.
+6. **Restart and the next cycle.** The choice is kept in this browser
+   (`arcadia.rehearsal.m4.choice`), so after a reload and the walk back in it
+   reads "Kept from before the restart". **Plan the next cycle** rechecks
+   earlier wins again and keeps your switch first while Arcadia's differing
+   recommendation stays visible and isn't asked again. **Release my choice**
+   clears it.
+
+The rehearsal changes no Plan, priority, schedule or vision. Code:
+`apps/web/src/views/priorityReplay.ts` and `WhatMatters.tsx`. Tests:
+`priorityReplay.test.ts` and the M4 case in `apps/web/src/a11y/walkAway.test.tsx`.
+`node apps/web/scripts/check-walk-away.mjs` (after the build) checks M2–M4,
+including a reload. Real benefit on a real planning day and operator
+recognition still need their own evidence in Vision.

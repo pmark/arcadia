@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { href } from "../client/router.ts";
-import { advanceDay, answerDecision, breakDecisions, decisionSummary, displacedWork, replayWindows, startDay, stopDay, type Day } from "./timeReplay.ts";
+import { advanceDay, answerDecision, breakDecisions, decisionSummary, displacedWork, recheckM3, replayWindows, startDay, stopDay, type Day } from "./timeReplay.ts";
+import { WhatMatters } from "./WhatMatters.tsx";
 import { threadRecord } from "./walkAwayReplay.ts";
 
 const goal = "Confirm the next step on Arcadia’s PR #12";
@@ -15,6 +16,7 @@ export function EnoughToday({ checkEarlier, onClose }: {
 }) {
   const [day, setDay] = useState<Day | null>(null);
   const [pastDays, setPastDays] = useState<Day[]>([]);
+  const [rehearsePriority, setRehearsePriority] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const phase = day?.phase;
   useEffect(() => { heading.current?.focus(); }, [phase]);
@@ -23,6 +25,14 @@ export function EnoughToday({ checkEarlier, onClose }: {
   const observed = day?.phase === "stopped" ? [...pastDays, day] : pastDays;
   const canContinue = proof.m1 && proof.m2;
   const stop = (metGoal: boolean) => setDay((current) => current && stopDay(current, metGoal && canContinue));
+  const m3 = observed.some(({ metGoal }) => metGoal);
+
+  if (rehearsePriority) {
+    return <WhatMatters onClose={onClose} checkEarlier={() => {
+      const earlier = checkEarlier();
+      return { ...earlier, m3: m3 && recheckM3() };
+    }} />;
+  }
 
   return <div className="stack">
     <header>
@@ -80,6 +90,7 @@ export function EnoughToday({ checkEarlier, onClose }: {
           setPastDays(observed);
           setDay(null);
         }}>Rehearse another day</button>}
+        {canContinue && m3 && <button type="button" className="btn" onClick={() => setRehearsePriority(true)}>Rehearse what matters</button>}
       </>}
     </>}
     <p>Goal met by the chosen stop · {observed.filter(({ metGoal }) => metGoal).length} of {observed.length} observed sample days.</p>

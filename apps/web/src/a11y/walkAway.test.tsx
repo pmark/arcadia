@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { WalkAway } from "../views/WalkAway.tsx";
 import { EnoughToday } from "../views/EnoughToday.tsx";
+import { WhatMatters } from "../views/WhatMatters.tsx";
 
 const button = (host: HTMLElement, name: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === name);
 
@@ -98,6 +99,7 @@ describe("M3 shorter-day rehearsal", () => {
       expect(host.textContent).toContain("M2 recheck failed");
       expect(host.textContent).not.toContain("Set this goal");
       await act(async () => root.render(<EnoughToday checkEarlier={() => ({ m1: true, m2: true })} onClose={() => {}} />));
+      expect(button(host, "Rehearse what matters")).toBeUndefined();
       await click("Set this goal and stop by 09:45");
       expect(decisions()).toBeNull();
       await click("Work until the next break (minute 25)");
@@ -132,6 +134,94 @@ describe("M3 shorter-day rehearsal", () => {
       await click("Stop with the goal still open");
       expect(host.textContent).toContain("goal stays open for your next Arcadia focus block");
       expect(host.textContent).toContain("2 of 3 observed sample days");
+      await click("Rehearse what matters");
+      expect(host.querySelector("h2")?.textContent).toBe("I am working on what matters");
+      expect(host.textContent).toContain("M1 rechecked. M2 rechecked. M3 rechecked · a chosen stop met the goal.");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+});
+
+describe("M4 what-matters rehearsal", () => {
+  it("explains, re-explains on a changed assumption, tests both choices, protects the creative block and keeps an override across restart and the next cycle", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    let root = createRoot(host);
+    const data = new Map<string, string>();
+    const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+    const passed = () => ({ m1: true, m2: true, m3: true });
+    const click = async (label: string) => {
+      const control = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim().startsWith(label));
+      expect(control, label).toBeDefined();
+      await act(async () => control?.click());
+    };
+    const region = (name: string) => host.querySelector(`[aria-label="${name}"]`)?.textContent ?? "";
+    const day = () => Array.from(host.querySelectorAll('[aria-label="Your day"] li')).map((li) => li.textContent ?? "");
+    const protectedBlock = "14:00–15:00 · NumberTrek · Creative exploration: sketch puzzle ideas · Protected · creative block";
+    const noMotives = () => expect(host.textContent).not.toMatch(/distract|procrastinat|tempt|lazy|excuse|guilt|should have|avoid/i);
+    try {
+      await act(async () => root.render(<WhatMatters checkEarlier={() => ({ m1: true, m2: true, m3: false })} onClose={() => {}} store={store} />));
+      expect(host.textContent).toContain("M3 recheck failed. The milestone stays open.");
+      expect(host.querySelector('[aria-label="Recommendation"]')).toBeNull();
+
+      await act(async () => root.render(<WhatMatters checkEarlier={passed} onClose={() => {}} store={store} />));
+      expect(host.textContent).toContain("M1 rechecked. M2 rechecked. M3 rechecked · a chosen stop met the goal.");
+      expect(host.querySelector('[aria-label="Recommendation"] h3')?.textContent).toBe("Recommended first · Private Practice Now · Approve the intake repair release");
+      for (const factor of ["Customer harm", "Cost of delay", "Leverage", "Capacity", "Human-only judgment"]) expect(region("Recommendation")).toContain(factor);
+      expect(region("Recommendation")).toContain("Customer harm decides");
+      expect(region("Traced to both visions")).toContain("Portfolio vision (you declared)");
+      expect(region("Traced to both visions")).toContain("MIDI Opener vision (you declared) · “Musicians open any MIDI file in one tap.”");
+      expect(region("Traced to both visions")).toContain("undermines “repair harm before starting a new launch”");
+      expect(region("Traced to both visions")).toContain("suggested, yours to override");
+
+      const fallback = host.querySelector<HTMLInputElement>('input[value="clinics-have-fallback"]')!;
+      await act(async () => fallback.click());
+      expect(host.querySelector('[aria-label="Recommendation"] h3')?.textContent).toBe("Recommended first · MIDI Opener · Ship the beta milestone this week");
+      expect(region("Recommendation")).toContain("Customer harm no longer separates them, so cost of delay decides.");
+      expect(day()).toContain(protectedBlock);
+      await act(async () => host.querySelector<HTMLInputElement>('input[value="as-recorded"]')!.click());
+
+      expect(region("Side work")).toContain("Switching displaces it; capturing keeps it.");
+      await click("Capture it for later");
+      expect(region("Side work")).toContain("Returns when the intake repair release ships. Your commitment is unchanged.");
+      expect(region("Your day")).toContain("Back burner");
+      expect(region("Your day")).not.toContain("Changed by your choice");
+      expect(day()).toContain(protectedBlock);
+      noMotives();
+
+      await click("Release my choice");
+      await click("Switch to it deliberately");
+      expect(region("Side work")).toContain("Private Practice Now · Approve the intake repair release is displaced and stays visible below.");
+      expect(day()[0]).toBe("10:00–11:00 · MIDI Opener · Ship the beta milestone this week · Planned · Changed by your choice · Displaced: Private Practice Now · Approve the intake repair release · moved by your choice · returns at the next planning block, before any new launch");
+      expect(day().filter((line) => line.includes("Changed by your choice"))).toHaveLength(2);
+      expect(day()).toContain(protectedBlock);
+      expect(day().filter((line) => line.includes("· Planned"))).toHaveLength(3);
+      noMotives();
+
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await act(async () => root.render(<WhatMatters checkEarlier={passed} onClose={() => {}} store={store} />));
+      expect(host.textContent).toContain("Kept from before the restart · you switched to MIDI Opener · Ship the beta milestone this week.");
+      expect(day()[0]).toContain("Changed by your choice");
+      await click("Release my choice");
+      await click("Switch to it deliberately");
+      expect(host.textContent).not.toContain("Kept from before the restart");
+
+      await click("Plan the next cycle");
+      expect(host.textContent).toContain("Sample planning · cycle 2");
+      expect(host.textContent).toContain("M3 rechecked");
+      expect(region("Next planning cycle")).toContain("first: MIDI Opener · Ship the beta milestone this week");
+      expect(region("Next planning cycle")).toContain("Your switch from planning cycle 1 holds. Arcadia still recommends Private Practice Now first and won’t ask again");
+      expect(button(host, "Capture it for later · keep Private Practice Now first")).toBeUndefined();
+      expect(day()).toContain(protectedBlock);
+      noMotives();
+
+      await click("Release my choice");
+      expect(region("Next planning cycle")).toContain("first: Private Practice Now · Approve the intake repair release");
+      expect(data.size).toBe(0);
+      expect(host.querySelector('a[href="#/vision/milestone/M4"]')).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
       host.remove();
