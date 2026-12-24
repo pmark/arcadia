@@ -348,7 +348,9 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
   const open = new Map(result.items.map((entry) => [entry.key, entry]));
   const entries = record.entries.map((entry) => ({ ...entry, earlier: [...entry.earlier] }));
   const live = new Map(entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry]));
-  const stoodFor = (item: TriageItem) => told(item.verdict) ? item.projects.flatMap((project) => item.source.taskIds.map((id) => `task:${project}:${id}`)) : [];
+  // An operator's item nobody could read may have been theirs to act on all along: it reaches them too, so the count errs low.
+  const reaches = (item: TriageItem) => told(item.verdict) || (item.verdict === "unread" && item.actor === "operator");
+  const stoodFor = (item: TriageItem) => reaches(item) ? item.projects.flatMap((project) => item.source.taskIds.map((id) => `task:${project}:${id}`)) : [];
   // The marks are kept on the told entry, so a task first seen after its question was answered is still known to have reached the operator.
   const reached = new Set([
     ...entries.filter((entry) => entry.reachedOperator).flatMap((entry) => [entry.key, ...(entry.marks ?? [])]),
@@ -360,7 +362,7 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
     if (!entry) {
       entries.push({
         key: item.key, projects: item.projects, title: item.title, firstSeenAt: at, verdict: item.verdict, level: item.level, why: item.why,
-        changedAt: at, earlier: [], reachedOperator: told(item.verdict) || reached.has(item.key), endedAt: null, ending: null,
+        changedAt: at, earlier: [], reachedOperator: reaches(item) || reached.has(item.key), endedAt: null, ending: null,
         ...(stoodFor(item).length ? { marks: stoodFor(item) } : {})
       });
       continue;
@@ -368,7 +370,7 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
     if (entry.verdict !== item.verdict) entry.earlier = [...entry.earlier, { verdict: entry.verdict, until: at }].slice(-10);
     if (entry.verdict !== item.verdict || entry.level !== item.level) entry.changedAt = at;
     Object.assign(entry, { projects: item.projects, title: item.title, verdict: item.verdict, level: item.level, why: item.why });
-    entry.reachedOperator ||= told(item.verdict);
+    entry.reachedOperator ||= reaches(item);
     const marks = [...new Set([...(entry.marks ?? []), ...stoodFor(item)])];
     if (marks.length) entry.marks = marks;
   }

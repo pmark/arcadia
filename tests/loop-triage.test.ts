@@ -177,7 +177,7 @@ describe("triage pass", () => {
     });
     expect(run(items, { tasks: [mine] }).forOperator).toEqual(["launch"]);
     // A step the operator can't act on yet never hides one they can.
-    expect(verdicts(run([items[0], item("nice")], { tasks: [mine] }))).toEqual({ "task:a:mine": "watch", nice: "tell-brief" });
+    expect(verdicts(run([{ ...items[0], heldTaskIds: ["x"] }, item("nice")], { tasks: [mine] }))).toEqual({ "task:a:mine": "watch", nice: "tell-brief" });
     // Where the app can't start agents' steps, none of them is the operator's.
     expect(pick(run(items, { tasks: [mine], launch: false })).launch).toEqual(["arcadia", "watch"]);
   });
@@ -272,6 +272,17 @@ describe("triage record", () => {
     expect(record.entries.map((entry) => [entry.key, entry.ending, entry.reachedOperator])).toEqual([
       ["question:a:q", "operator", true], ["task:a:work", "arcadia", true]
     ]);
+    expect(handledSince(record, yesterday)).toEqual([]);
+  });
+
+  it("never counts a task whose question was only ever seen unread", () => {
+    const work = task("work", { status: "needs-you" });
+    const torn = item("question:a:q", { tasks: linked(work), freshness: "contradictory", move: "refresh", withheld: true });
+    const back = item("task:a:work", { owner: "agent", move: "wait", tasks: linked(work) });
+    let record = foldTriage(empty, { ...run([torn], { tasks: [work] }, { uncertain: true }), observedAt: at }, () => null);
+    record = foldTriage(record, pass([back], inAnHour, [work]), () => "operator");
+    record = foldTriage(record, pass([], nextWeek), () => "arcadia");
+    expect(record.entries.map((entry) => [entry.key, entry.reachedOperator])).toEqual([["question:a:q", true], ["task:a:work", true]]);
     expect(handledSince(record, yesterday)).toEqual([]);
   });
 
