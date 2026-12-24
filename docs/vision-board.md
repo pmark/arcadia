@@ -59,11 +59,13 @@ Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
   in use (an observation the operator confirmed; a PR or commit is refused as
   proof of use) and recognized (the operator's own entry). A regression keeps
   the dated wins and reopens the intention with its owner.
-- **Built isn't proven.** A built intention's next step is to prove its first
-  missing stage: reachable, then verified in use, then recognized. "No next
-  step" means the operator recognized the benefit, or a step waits outside an
-  approved Plan. Until then Rowan holds one `unproven` follow-up per milestone,
-  briefed once each time what is missing changes. A deferral or disposition
+- **Done isn't proven.** Once an intention's steps are done, its next step is
+  its first missing stage: built (landed), reachable, verified in use, then
+  recognized. The owner is Rowan, or the operator when only their confirmation
+  or recognition is missing. "No next step" means the operator recognized the
+  benefit, or a step waits outside an approved Plan. Until then Rowan holds one
+  `unproven` follow-up per milestone, briefed again when the open intentions or
+  their missing stages change, and listed after every exception. A deferral or disposition
   replaces it.
 - **Problems, each with an owner (Rowan for gaps):** missing-link,
   milestone-mismatch, unknown-intention, stale-evidence (checked against an

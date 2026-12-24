@@ -6,11 +6,15 @@ const UNKNOWN = "Unknown";
 const achievement = (i: IntentionTrace) => i.stage === "recognized" && !i.regression && i.stale.length === 0
   && i.milestone === i.expectedMilestone && (i.next.kind === "none" || i.next.kind === "disposed");
 
-const PROVE = {
-  reachable: "Built. Show where it can be used",
-  "verified-in-use": "Built. See it work in real use",
-  recognized: "Seen in use. Yours to say whether it helped"
-} as const;
+/** Who moves next, and on what, once an intention's steps are done. */
+function proofMove({ stage, owner }: Extract<IntentionTrace["next"], { kind: "proof" }>): string {
+  switch (stage) {
+    case "built": return `Done. Show that it landed · ${owner}`;
+    case "reachable": return `Built. Show where it can be used · ${owner}`;
+    case "verified-in-use": return owner === "operator" ? "Seen in use. Yours to confirm" : `Built. See it work in real use · ${owner}`;
+    case "recognized": return "Seen in use. Yours to say whether it helped";
+  }
+}
 
 function nextMove(intention: IntentionTrace | undefined) {
   const next = intention?.next;
@@ -19,7 +23,7 @@ function nextMove(intention: IntentionTrace | undefined) {
     case "deferred": return `${next.due ? "Due" : "Deferred"} · ${next.reason} · ${next.wake.kind === "date" ? next.wake.on : next.wake.kind === "after-step" ? next.wake.task : next.wake.intention}`;
     case "gap": return `Resolve the evidence gap · ${next.owner}`;
     case "disposed": return `${next.disposition}${next.into ? ` → ${next.into}` : ""}`;
-    case "proof": return `${PROVE[next.stage]} · ${next.owner}`;
+    case "proof": return proofMove(next);
     case "none": return "No next step recorded";
     default: return UNKNOWN;
   }

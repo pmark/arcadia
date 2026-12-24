@@ -23,7 +23,7 @@ const NEXT = {
   "missing-intention": "Recover the missing intention from its source.",
   "unknown-intention": "Check the intention reference against its source.",
   "recovery-incomplete": "Recover the missing source before clearing existing follow-ups.",
-  "unproven": "Built, not yet shown to help. Record where it can be used, then what real use shows. Only the operator confirms or recognizes a benefit.",
+  "unproven": "Done, not yet shown to help. Record that it landed and where it can be used, then what real use shows. Only the operator confirms or recognizes a benefit.",
   "portfolio-link": "Recheck the portfolio link against authorized current evidence.",
   "portfolio-divergence": "Review the cited divergence with Rowan at the normal briefing."
 } as const;
@@ -108,13 +108,6 @@ export class VisionCheckpoints {
     for (const item of intentions?.intentions ?? []) {
       if (item.next.kind === "step" && !item.next.persona?.trim()) add("missing-owner", this.projectSlug, item.id, null, item.id);
     }
-    for (const milestone of Object.keys(MILESTONE_MAP)) {
-      const unproven = (intentions?.intentions ?? []).flatMap((item) =>
-        item.milestone === milestone && item.next.kind === "proof" ? [[item.id, item.next.stage]] : []);
-      if (unproven.length === 0) continue;
-      const key = fingerprint(this.projectSlug, milestone, "unproven");
-      rows.set(key, { key, cause: "unproven", milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT.unproven, version: fingerprint(unproven) });
-    }
     if (project && recovery?.status !== "complete") {
       // Loss of source access supplies no proof that a previous exception cleared.
       for (const row of prior.open) {
@@ -133,6 +126,16 @@ export class VisionCheckpoints {
           add("portfolio-divergence", slug, aspiration.id, [portfolio.revision, aspiration.text, current.map((l) => l.requestId)]);
         }
       }
+    }
+    // Last, so standing work never crowds an exception out of a brief.
+    for (const milestone of Object.keys(MILESTONE_MAP)) {
+      const unproven = (intentions?.intentions ?? []).flatMap((item) =>
+        item.milestone === milestone && item.next.kind === "proof" ? [[item.id, item.next.stage, item.next.owner]] : []);
+      if (unproven.length === 0) continue;
+      const key = fingerprint(this.projectSlug, milestone, "unproven");
+      // A partial recovery may be missing a sibling: keep the row as it was.
+      if (recovery?.status !== "complete" && rows.has(key)) continue;
+      rows.set(key, { key, cause: "unproven", milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT.unproven, version: fingerprint(unproven) });
     }
     return { rows: [...rows.values()], intentions, portfolio, trace, synthesis, recovery };
   }

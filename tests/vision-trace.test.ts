@@ -484,7 +484,7 @@ describe("built but not proven", () => {
       rec(api, `use-${id}-seen`, { kind: "evidence", intention: id, stage: "in-use", ref: "the operator's focus period", sourceRevision: FLOW.fingerprint }, rowanAgent);
     };
     prove("F10");
-    expect(next("F10")).toEqual({ kind: "proof", stage: "verified-in-use", owner: "rowan" });
+    expect(next("F10")).toEqual({ kind: "proof", stage: "verified-in-use", owner: "operator" });
     expect(handoff().changed.map((r) => r.milestone)).toEqual(["M5"]);
     const recognize = (id: string) => {
       rec(api, `confirm-${id}`, { kind: "confirm", intention: id, observation: `use-${id}-seen` });
@@ -500,10 +500,25 @@ describe("built but not proven", () => {
     // Losing the source proves nothing; a deferral takes the reminder's place.
     source = { ...recovery(), status: "incomplete", intentions: [] } as unknown as VisionRecovery;
     expect(handoff().open.filter((r) => r.cause === "unproven")).toHaveLength(4);
+    const partial = recovery();
+    source = { ...partial, status: "incomplete", intentions: partial.intentions.filter((i) => i.id !== "F01") };
+    expect(handoff().changed.filter((r) => r.cause === "unproven")).toEqual([]);
     source = recovery();
     for (const id of MILESTONE_MAP.M4) rec(api, `defer-${id}-later`, { kind: "deferral", intention: id, reason: "After launch.", wake: { kind: "date", on: "2027-02-01" } }, rowanAgent);
     expect(handoff().open.map((r) => r.milestone)).toEqual(["M1", "M2", "M3"]);
     expect(api.listCards()).toEqual([]);
+  });
+});
+
+describe("done but not landed", () => {
+  it("stays open when a done step has no merge on record, such as the operator's own step", () => {
+    const { store, api } = setUp();
+    plan(store, [task("t_own", "Deliver F10", { status: "done" }), task("t_landed", "Deliver F11", { status: "done", mergedAt: "2026-12-18T15:00:00.000Z" })]);
+    const next = (id: string) => api.visionTrace(recovery()).intentions.find((i) => i.id === id)!.next;
+    expect(next("F10")).toEqual({ kind: "proof", stage: "built", owner: "rowan" });
+    expect(next("F11")).toEqual({ kind: "proof", stage: "reachable", owner: "rowan" });
+    rec(api, "built-f10", { kind: "evidence", intention: "F10", stage: "built", ref: "operator's record", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(next("F10")).toMatchObject({ kind: "proof", stage: "reachable" });
   });
 });
 
