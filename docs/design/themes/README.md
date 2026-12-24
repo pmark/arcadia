@@ -88,6 +88,22 @@ DESIGN.md §4 said the sky "is shared by every Project and is never themed", bec
 
 `roomSkyTable(sky)` returns the sol table for a room, and `skyAt(p, dark, table)` already accepts it. Wiring the shell's sky to the current room is the next build step. Crossing rooms should cross-fade the table over `motion.duration.settle`, as the tint does.
 
+### Card patterns
+
+Project tiles, decision and fix-it cards, room-thread cards, and loading cards
+use the same tile within a Project's scope. The existing room sky selects the tile.
+
+| Room sky | Tile |
+|---|---|
+| Mars sol, unspecified or unrecognized | Interlocking waves |
+| Morning calm and Encore | Tall, fine-line waves |
+| Olivine and Trail | Isometric cube maze |
+
+Portfolio cards outside a Project's scope use interlocking waves by default.
+The New project tile uses the portfolio scope. The mask uses inverse ink from
+the current color scheme, keeping amber available for requests and other
+items that need the operator.
+
 ## 5. Contrast: what changed, and one defect found
 
 **Accent derivation now accounts for the sky.** Before, `brand.ts` checked accent text against the opaque panel. Panels are translucent (80% light, 86% dark), so over the night sky in light Arcadia's own accent text measured 3.38:1, not 4.5. The build script says this check "is still owed". `deriveBrand` now walks each accent against every backdrop it can land on: panel and raised, over every sol sky colour, under the room's tint. If a fill can carry neither white nor near-black ink at 4.5:1, it keeps walking. This applies to every brand, the portfolio and new Projects included. One visible effect: Arcadia's dark-scheme accent moves from `#ca4722` to `#d25431`.

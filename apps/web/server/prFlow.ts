@@ -144,8 +144,10 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const updated = new Set<string>();
   /** When the sweep last asked GitHub to run a head's refused checks again. */
   const reran = new Map<string, number>();
-  /** Drafts the sweep has tried to mark ready, and quiet ones it has mentioned, by head. */
+  /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
   const drafted = new Set<string>();
+  /** Refusals to mark a head ready; after three it is mentioned once and left. */
+  const draftRefusals = new Map<string, number>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
   const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
@@ -272,14 +274,20 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       if (!pr.draft || !slug || drafted.has(once)) continue;
       const why = readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null, pr.review);
       if (why) {
-        drafted.add(once);
         try {
           await opts.pulls.markReady(pr.repo, pr.number);
+          drafted.add(once);
           resweepSoon = true;
           record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
           await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);
         } catch (error) {
           opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
+          const refusals = (draftRefusals.get(once) ?? 0) + 1;
+          draftRefusals.set(once, refusals);
+          if (refusals >= 3) {
+            drafted.add(once);
+            await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
+          }
         }
       } else if (at.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS && opts.api.prDraftAuthor?.(slug, pr) !== "working") {
         drafted.add(once);

@@ -73,7 +73,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
-    if (board.state !== "error") return <Reading what="the Focus Board" />;
+    if (board.state !== "error") return <Reading what="the Focus Board" card="wide" />;
     const selected = chosen?.kind === "card" ? allOpen.find((c) => c.id === chosen.id) : allOpen[0];
     const remaining = allOpen.filter((c) => c !== selected);
     return (
@@ -166,7 +166,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {!chosen && (priority.state === "reading" || recommended || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
-        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
+        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
@@ -961,7 +961,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
         <div id={`${id}-body`} className="stack" hidden={!expanded} style={{ gap: "var(--space-gap-related)", display: expanded ? undefined : "none" }}>
           {(project.goal || project.registered) && (
             <div className="row">
-              <span className="t-small grow">{project.goal}</span>
+              <span className="t-small grow">{project.goal}{project.goalMet ? ` ${project.goalMet}` : ""}</span>
               {project.registered && (
                 <a className="btn btn-quiet" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}>
                   Open project

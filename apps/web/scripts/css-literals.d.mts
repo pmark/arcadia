@@ -4,6 +4,7 @@ export type Literals = Record<string, Record<string, string[]>>;
 export const exceptionsFile: string;
 export function literalsInValue(value: string): string[];
 export function findLiterals(cascade?: Cascade): Literals;
+export function loadLiteralCascade(): Cascade;
 export function compareLiterals(
   found: Literals,
   exceptions: Literals,

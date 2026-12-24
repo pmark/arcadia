@@ -1048,7 +1048,10 @@ export const ghPullRequests: PullRequests & { close(repo: string, number: number
   /** Asks GitHub to run a head's failed jobs again. */
   async rerunChecks(repo, headSha) {
     const ids = (await gh(["api", `repos/${repo}/actions/runs?head_sha=${headSha}&per_page=100`, "--jq", '.workflow_runs[] | select(.conclusion == "failure" or .conclusion == "startup_failure") | .id'])).split("\n").filter((id) => /^\d+$/.test(id));
-    for (const id of ids) await gh(["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`]);
+    // Each run is asked for on its own: GitHub refusing one says nothing about the others.
+    const asked = await Promise.allSettled(ids.map((id) => gh(["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`])));
+    const refused = asked.find((result) => result.status === "rejected");
+    if (refused) throw refused.reason;
   },
   /** Closes a pull request and leaves its branch alone (the PR flow's Archive). */
   async close(repo, number) {

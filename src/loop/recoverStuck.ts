@@ -25,7 +25,8 @@ function failedCards(store: LoopStore, slug: string): (task: LoopTask) => Decisi
 }
 
 /** Closes an open card as Arcadia's. False when the operator answered first: then his answer stands. */
-function closeCard(store: LoopStore, cardId: string, note: string, at: Date): boolean {
+/** Files an open card as answered by Arcadia. False when it is gone or was already answered. */
+export function closeCard(store: LoopStore, cardId: string, note: string, at: Date): boolean {
   return store.updateCards((file) => {
     const card = file.cards.find((item) => item.id === cardId);
     if (!card || card.answer) return false;
@@ -74,16 +75,17 @@ async function reread(deps: TickDeps, slug: string, task: LoopTask, card: Decisi
   }
   if (!outcome || (outcome.kind === "failed" && !outcome.cause)) return false;
   if (!closeCard(deps.store, card.id, "Arcadia read the worker's last message again, and it had a result.", at)) return false;
-  deps.store.updateProject(slug, (fresh) => {
+  const reopened = deps.store.updateProject(slug, (fresh) => {
     const target = fresh.tasks.find((item) => item.id === task.id);
     const last = target?.attempts.at(-1);
-    if (!target || last?.id !== attempt.id) return;
+    if (!target || last?.id !== attempt.id) return false;
     target.status = "running";
     target.openCardId = null;
     last.endedAt = null;
     last.outcome = null;
+    return true;
   }, at);
-  applyOutcome(deps.store, slug, task.id, outcome, at, deps.env);
+  if (reopened) applyOutcome(deps.store, slug, task.id, outcome, at, deps.env);
   return true;
 }
 

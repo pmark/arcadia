@@ -12,8 +12,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { brandStyle } from "./brand.ts";
-import { inventory, loadCascade } from "../../scripts/css-inventory.mjs";
-import { compareLiterals, findLiterals, literalsInValue, readExceptions } from "../../scripts/css-literals.mjs";
+import { inventory } from "../../scripts/css-inventory.mjs";
+import { compareLiterals, findLiterals, literalsInValue, loadLiteralCascade, readExceptions } from "../../scripts/css-literals.mjs";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), "utf8");
 
@@ -45,11 +45,12 @@ describe("raw values in the stylesheets", () => {
     expect(compareLiterals({ ...exceptions, [file]: { ...rules, [key]: [...lits, lits[0]] } }, exceptions).fresh).toHaveLength(1);
   });
 
-  it("checks every stylesheet in the cascade but the generated tokens and the font faces", () => {
-    const sheets = loadCascade().sheets.filter((s) => s.rules.length).map((s) => s.file);
+  it("checks the cascade and the card stylesheet, excluding generated tokens and font faces", () => {
+    const sheets = loadLiteralCascade().sheets.filter((s) => s.rules.length).map((s) => s.file);
     const found = Object.keys(findLiterals());
     for (const f of found) expect(sheets).toContain(f);
     expect(found).toContain("src/styles/vision.css");
+    expect(found).toContain("src/styles/card-pattern.css");
     expect(found).not.toContain("src/styles/tokens.css");
   });
 });

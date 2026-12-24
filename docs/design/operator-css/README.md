@@ -28,6 +28,8 @@ one, take the part whose "Was" range holds line *N*; the rule is at line
 - **The baseline:** [baseline.md](baseline.md). It pins the revision and
   records the test, build and browser results before any change. It also holds
   the benchmark briefs and the correctness rubric for later moves.
+- **The benchmark:** [benchmark.md](benchmark.md) compares bounded reads on
+  the original, extracted and consolidated styles and records the repeat protocol.
 
 ## Entry points and import order
 
@@ -43,7 +45,9 @@ between rules of equal specificity:
    ties against app.css. It overrides `.btn` inside `.vision-page` and
    `.vision-landmarks`, and `.catchup` at 48rem.
 
-No component imports CSS, and there is no CSS module, `@layer` or CSS nesting.
+`CardPattern.tsx` imports `styles/card-pattern.css`. Its narrowly scoped rules
+own the SVG masks and loading animation, and the literal check includes that
+sheet. There is no CSS module, `@layer` or CSS nesting.
 `css-inventory.mjs` refuses `@layer` and nesting if they appear. Every class is
 global.
 
