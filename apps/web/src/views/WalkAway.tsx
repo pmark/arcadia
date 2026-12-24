@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { href } from "../client/router.ts";
 import type { Board, BoardStep } from "../contract/operator.ts";
+import { EnoughToday } from "./EnoughToday.tsx";
 import {
-  AGREED_EXCEPTIONS, capture, captureAttempts, eveningEvents, interveningChanges, offDuty, recheckM1, returnsLine,
+  AGREED_EXCEPTIONS, capture, captureAttempts, eveningEvents, interveningChanges, offDuty, recheckM1, recheckM2, returnsLine,
   SAMPLE_CONSENT, STEP_ACTION, STEP_TIME, threadRecord, WALK_AWAY_STEPS, type Return
 } from "./walkAwayReplay.ts";
 import "../styles/focus-period.css";
@@ -21,6 +22,7 @@ export function WalkAway({ step, board, onClose, now = () => performance.now() }
   const [at, setAt] = useState(0);
   const [returns, setReturns] = useState<Return[]>([]);
   const [shownAt, setShownAt] = useState<number | null>(null);
+  const [rehearseTime, setRehearseTime] = useState(false);
   const phase = WALK_AWAY_STEPS[at];
   const reached = (name: (typeof WALK_AWAY_STEPS)[number]) => at >= WALK_AWAY_STEPS.indexOf(name);
   const next = WALK_AWAY_STEPS[at + 1];
@@ -29,6 +31,7 @@ export function WalkAway({ step, board, onClose, now = () => performance.now() }
   const thread = threadRecord();
   const after = phase === "resume" ? recheckM1(others) : null;
   const answered = returns.length > 0 && shownAt === null;
+  const resumed = phase === "resume" && answered && returns.at(-1)?.resumed === true;
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
@@ -48,7 +51,10 @@ export function WalkAway({ step, board, onClose, now = () => performance.now() }
     event.preventDefault();
     onClose();
   }}>
-    <div className="stack">
+    {rehearseTime ? <EnoughToday onClose={onClose} checkEarlier={() => ({
+      m1: recheckM1(others).passed,
+      m2: resumed && recheckM2(step.title, threadProject),
+    })} /> : <div className="stack">
       <header>
         <p className="t-label">Simulated walk away · {STEP_TIME[phase]}</p>
         <h2 id="walk-away-promise">{step.title}</h2>
@@ -86,6 +92,8 @@ export function WalkAway({ step, board, onClose, now = () => performance.now() }
             <button type="button" className="btn" onClick={() => answer(false)}>I lost the thread</button>
           </div>}
           {answered && <button type="button" className="btn" onClick={() => setAt(0)}>Walk away again</button>}
+          {step.code === "AR-1" && after?.passed && resumed && recheckM2(step.title, threadProject) &&
+            <button type="button" className="btn" onClick={() => setRehearseTime(true)}>Rehearse a shorter day</button>}
         </section>}
         <p>{returnsLine(returns)}</p>
         {next && next !== "focus" && <button type="button" className="btn" onClick={advance}>{STEP_ACTION[next]}</button>}
@@ -94,6 +102,6 @@ export function WalkAway({ step, board, onClose, now = () => performance.now() }
       <button type="button" className="btn" onClick={onClose}>Return to Focus Board</button>
       <a onClick={onClose} href={href({ name: "vision", landmark: "M2" })}>M2 milestone proof</a>
       <a onClick={onClose} href={href({ name: "vision", landmark: "M1" })}>Recheck M1 milestone</a>
-    </div>
+    </div>}
   </dialog>;
 }
