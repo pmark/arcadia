@@ -37,7 +37,7 @@ export interface ProjectWorkStatus {
   moving: { taskId: string; title: string }[];
 }
 
-export type SharedWorkPriority = WorkPriority & { observedAt: string; uncertain: boolean; /** A record behind this order couldn't be read, so nothing built on it may say all clear. */ unread: boolean; statuses: ProjectWorkStatus[] };
+export type SharedWorkPriority = WorkPriority & { observedAt: string; uncertain: boolean; /** A record behind this order couldn't be read or trusted, so nothing built on it may say all clear. */ unread: boolean; statuses: ProjectWorkStatus[] };
 
 const CHECK = { kind: "refresh", label: "Check again", consequence: "Reads the host again. Nothing starts or restarts." } as const;
 const list = (items: { title: string }[]) => items.length === 1 ? `“${items[0].title}”` : `“${items[0].title}” and ${items.length - 1} more`;
@@ -116,7 +116,10 @@ export function withWorkStatus(rank: WorkPriority, snapshot: Pick<ReturnType<typ
   const ranked = rank.ranked.filter((item) => !stale.has(item.project));
   const statuses = snapshot.projects.map((project) => projectWorkStatus(project, ranked));
   // "missing" is no failure: a board may list a project that isn't set up here yet.
-  const unread = [snapshot, ...snapshot.projects].some(({ evidence }) => evidence.some(({ state }) => state === "unverified" || state === "contradictory"));
+  const unread = [snapshot, ...snapshot.projects].some(({ evidence }) => evidence.some(({ state }) => state === "unverified" || state === "contradictory")) ||
+    snapshot.projects.some((project) => project.items.some((item) => item.withheld) ||
+      // An attempt nobody can confirm takes its whole project out of the order: work that was ready there is hidden, not gone.
+      (project.activity.some(({ execution }) => execution === "unverified") && rank.ranked.some((item) => item.project === project.slug)));
   const revision = createHash("sha256").update(JSON.stringify([rank.revision, ranked, statuses])).digest("hex");
   return { ...rank, ranked, revision, observedAt: snapshot.observedAt, uncertain: snapshot.uncertain, unread, statuses };
 }

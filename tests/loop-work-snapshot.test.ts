@@ -9,6 +9,8 @@ import { nextReadyTask } from "../src/loop/model.js";
 import { operatorStepCode } from "../src/loop/operatorSteps.js";
 import type { DecisionCard, LoopTask, TaskAttempt } from "../src/loop/types.js";
 import { projectWorkSnapshot, type WorkSnapshotReads } from "../src/loop/workSnapshot.js";
+import { rankReadyWork } from "../src/loop/workPriority.js";
+import { withWorkStatus } from "../src/loop/workStatus.js";
 import * as storeWrites from "../src/loop/store.js";
 
 const dirs: string[] = [];
@@ -43,8 +45,8 @@ function setup(withBoard = true) {
   return { api, dir, add, restart, advance: (at = later) => { now = at; } };
 }
 
-function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>) {
-  api.store.updateProject("midi", (project) => Object.assign(project.tasks.find((t) => t.id === taskId)!, patch), later);
+function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>, slug = "midi") {
+  api.store.updateProject(slug, (project) => Object.assign(project.tasks.find((t) => t.id === taskId)!, patch), later);
 }
 
 function replacementFixture(target: "project" | "board") {
@@ -459,6 +461,32 @@ describe("device refresh and source contracts", () => {
     expect(recovered.projects[0]).toMatchObject({ state: "complete", items: [{ move: "none", firstActionableAt: null, answer: { optionId: "yes", answeredAt: later.toISOString() }, steps: [{ checked: [0] }], tasks: [{ complete: true }] }, { move: "none" }] });
     expect(() => api.answerCard(card.id, { optionId: "no" })).toThrow(/already answered/);
     expect(api.store.readCards().cards).toHaveLength(1);
+  });
+
+  it("never calls it clear while a request is hidden by a run nobody can confirm, or by records that disagree", () => {
+    const { api, add } = setup();
+    const shared = () => {
+      const snap = api.workSnapshot();
+      return withWorkStatus(rankReadyWork(snap.projects.flatMap((project) => project.items), []), snap);
+    };
+    add("midi", true);
+    expect(shared()).toMatchObject({ unread: false, ranked: [{ project: "midi" }] });
+    const running = add("midi");
+    patchTask(api, running.id, { status: "running", attempts: [{ ...attempt, workerId: null }] });
+    expect(shared()).toMatchObject({ unread: true, ranked: [] });
+    patchTask(api, running.id, { status: "done", attempts: [] });
+    expect(shared()).toMatchObject({ unread: false, ranked: [{ project: "midi" }] });
+
+    // The same run with nothing waiting in its project hides nothing.
+    const alone = add("second");
+    patchTask(api, alone.id, { status: "running", attempts: [{ ...attempt, workerId: null }] }, "second");
+    expect(shared().unread).toBe(false);
+    // It waits for the operator, but the request it names is gone.
+    patchTask(api, alone.id, { status: "needs-you", openCardId: "gone", attempts: [] }, "second");
+    expect(shared().unread).toBe(true);
+    // Once finished, the old mismatch hides nothing either.
+    patchTask(api, alone.id, { status: "done" }, "second");
+    expect(shared().unread).toBe(false);
   });
 
   it.each(["cached", "stale", "missing", "unverified"] as const)("blocks an all-clear on %s evidence and keeps other projects usable", (state) => {

@@ -39,6 +39,8 @@ export interface WorkItem {
   /** Null means that the impact was not established. Count distinct ids across items. */
   heldTaskIds: string[] | null;
   recommendable: boolean;
+  /** It may need the operator, but its records disagree or couldn't be read, so it is not offered. Nothing may say all clear over it. */
+  withheld: boolean;
   consequenceAt: string | null;
   effortMinutes: number | null;
 }
@@ -191,6 +193,9 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
       heldTaskIds: freshness === "fresh" && roots.length > 0 && unresolved.size === 0 ? effects : null,
       recommendable: freshness === "fresh" && readyForReview && actionableMove,
+      // "missing" is a project nobody set up here yet, which is no failure.
+      withheld: freshness !== "fresh" && freshness !== "missing" &&
+        (["answer", "check-setup", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
       consequenceAt: consequence && Number.isFinite(Date.parse(consequence)) ? new Date(consequence).toISOString() : null,
       effortMinutes: minutes && Number.isFinite(minutes) && minutes > 0 ? minutes : null
     };
@@ -208,7 +213,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
-      request: null, consequences: [], heldTaskIds: null, recommendable: false
+      request: null, consequences: [], heldTaskIds: null, recommendable: false, withheld: true
     });
   }
   for (const task of tasks) {
