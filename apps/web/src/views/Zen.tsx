@@ -304,7 +304,8 @@ function ZenHome({
 export function ZenRefused({ card, choice, project, projects, onDone }: { card: DecisionCard; choice: ZenChoice; project: ProjectSummary | null; projects: ProjectSummary[]; onDone: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    heading.current?.focus();
+    // Never out of a message being written (the one calm screen keeps its box beside this).
+    if (!(document.activeElement instanceof HTMLTextAreaElement)) heading.current?.focus();
   }, [card.id]);
   const where = project ? zenProjectName(project, projects) : "a project";
   return (

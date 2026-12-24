@@ -41,7 +41,9 @@ const REFUSED_OVER_BILL: readonly RegExp[] = [
   /\bGitHub(?: Actions)? (?:won['’]t|will not|refuses to) (?:start|run)\b[^.\n]{0,160}\b(?:because of billing|payments? (?:have )?failed|failed payments?|spending[ -]limit)\b/i,
   /\bGitHub Actions blocked\b[^.\n]{0,120}\.\s[^.\n]{0,80}\bbilling or spending[ -]limit error\b/i
 ];
-const refusedOverBill = (text: string) => REFUSED_OVER_BILL.some((words) => words.test(text));
+/** "Not because of billing", "not a billing error": a report that rules the bill out is about something else. */
+const NOT_THE_BILL = /\b(?:(?:not|isn['’]t|wasn['’]t|never) (?:because|due|caused|a|an|about|over|related|the)|unrelated to|nothing to do with|rather than|no)\b[^.\n]{0,30}\b(?:billing|bill|payments?|spending[ -]limit)\b/i;
+const refusedOverBill = (text: string) => !NOT_THE_BILL.test(text) && REFUSED_OVER_BILL.some((words) => words.test(text));
 
 /** Arcadia's own card for the same refusal (src/loop/fixIt.ts, check "github-jobs"). */
 const isGitHubBill = (card: DecisionCard) => (card.fixIt?.check as string | undefined) === "github-jobs";

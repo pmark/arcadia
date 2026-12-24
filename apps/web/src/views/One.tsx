@@ -129,8 +129,9 @@ export function One() {
     const cards = new Set(open.map((card) => card.id));
     if (failedKeys) dropFailedAnswers((key) => !now.has(key) && !cards.has(key));
     setLater((kept) => {
+      // A request the host holds back for now is still open, so it stays put off.
       // Finished changes are read apart from the rest: until then, not seeing them says nothing.
-      const next = new Set([...kept].filter((key) => now.has(key) || (key === "merge" && !flowRead)));
+      const next = new Set([...kept].filter((key) => now.has(key) || cards.has(key) || (key === "merge" && !flowRead)));
       if (next.size === kept.size) return kept;
       saveLater(next);
       return next;

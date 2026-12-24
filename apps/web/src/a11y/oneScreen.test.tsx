@@ -185,6 +185,12 @@ describe("the one calm screen", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  it("keeps a request put off while it is open, even when it isn't one to bring forward now", async () => {
+    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["a", "gone"]));
+    await draw(); // "a" is open, inside the shared cause
+    expect(sessionStorage.getItem("arcadia.one.later")).toBe(JSON.stringify(["a"]));
+  });
+
   it("keeps finished changes put off across a refresh, before they are read again", async () => {
     open = [];
     sessionStorage.setItem("arcadia.one.later", JSON.stringify(["merge"]));

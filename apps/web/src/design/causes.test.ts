@@ -26,6 +26,10 @@ describe("requests with one cause", () => {
     expect(rest.map(({ id }) => id)).toEqual(["other"]);
   });
 
+  it("still knows the bill when the refusal itself is said with a not", () => {
+    expect(groupByCause([card("a", { body: "GitHub will not start jobs because of billing." })]).causes).toHaveLength(1);
+  });
+
   it("takes in Arcadia's own fix-it card for the same bill", () => {
     // As the host raises it: a fix-it card lists no options (src/loop/fixIt.ts).
     const fixIt = card("f", { kind: "fix-it", title: "GitHub has stopped running your checks", options: [], fixIt: { check: "github-jobs" } as unknown as DecisionCard["fixIt"] });
@@ -45,7 +49,10 @@ describe("requests with one cause", () => {
     "Reworded the GitHub Actions billing request; e2e snapshot mismatch.",
     "This is not caused by GitHub Actions billing; the test is wrong.",
     "This isn't blocked by GitHub Actions billing.",
-    "GitHub Actions passed after the billing issue was cleared; now lint fails."
+    "GitHub Actions passed after the billing issue was cleared; now lint fails.",
+    "GitHub Actions won't start any jobs because the runner is offline, not because of billing.",
+    "GitHub Actions blocked all jobs because the runner is offline. This is not a billing or spending-limit error.",
+    "GitHub Actions blocked every job. That has nothing to do with the billing or spending-limit error."
   ])("leaves %j a request of its own", (body) => {
     expect(groupByCause([card("a", { body })]).causes).toEqual([]);
   });
