@@ -2,8 +2,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium, devices } from "@playwright/test";
 
+// Another build of the app, or the one in dist.
+const built = process.env.ARCADIA_WEB_DIST ? pathToFileURL(`${process.env.ARCADIA_WEB_DIST}/`) : new URL("../dist/", import.meta.url);
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage(devices["iPhone 13"]);
@@ -12,7 +15,7 @@ try {
     const { pathname } = new URL(route.request().url());
     const file = pathname === "/" ? "/index.html" : pathname;
     try {
-      await route.fulfill({ body: await readFile(new URL(`../dist${file}`, import.meta.url)), contentType: types[extname(file)] });
+      await route.fulfill({ body: await readFile(new URL(`.${file}`, built)), contentType: types[extname(file)] });
     } catch {
       await route.fulfill({ status: 404 });
     }

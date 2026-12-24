@@ -2,8 +2,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium, devices } from "@playwright/test";
 
+// Another build of the app, or the one in dist.
+const built = process.env.ARCADIA_WEB_DIST ? pathToFileURL(`${process.env.ARCADIA_WEB_DIST}/`) : new URL("../dist/", import.meta.url);
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage(devices["iPhone 13"]);
@@ -12,7 +15,7 @@ try {
     const { pathname } = new URL(route.request().url());
     const file = pathname === "/" ? "/index.html" : pathname;
     try {
-      await route.fulfill({ body: await readFile(new URL(`../dist${file}`, import.meta.url)), contentType: types[extname(file)] });
+      await route.fulfill({ body: await readFile(new URL(`.${file}`, built)), contentType: types[extname(file)] });
     } catch {
       await route.fulfill({ status: 404 });
     }
@@ -141,7 +144,7 @@ try {
   await click(/^Capture it for later/);
   await click("Plan the next cycle");
   await click("Rehearse a recovery release");
-  for (const id of ["M1", "M2", "M3", "M4"]) assert.ok((await region("Earlier milestone rechecks")).includes(`${id} rechecked.`));
+  for (const id of ["M1", "M2", "M3", "M4"]) assert.ok((await dialog.getByRole("list", { name: "Earlier milestone rechecks" }).innerText()).includes(`${id} rechecked.`));
   assert.match(await region("Reproduction"), /missing intake forms/i);
   await click("Read the regression tests");
   assert.match(await region("Regression tests"), /3 of 3 regression tests passed/);

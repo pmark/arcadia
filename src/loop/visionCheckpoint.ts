@@ -23,6 +23,7 @@ const NEXT = {
   "missing-intention": "Recover the missing intention from its source.",
   "unknown-intention": "Check the intention reference against its source.",
   "recovery-incomplete": "Recover the missing source before clearing existing follow-ups.",
+  "unproven": "Done, not yet shown to help. Record that it landed and where it can be used, then what real use shows. Only the operator confirms or recognizes a benefit.",
   "portfolio-link": "Recheck the portfolio link against authorized current evidence.",
   "portfolio-divergence": "Review the cited divergence with Rowan at the normal briefing."
 } as const;
@@ -32,6 +33,8 @@ export interface VisionFollowUp {
   key: string;
   cause: Cause;
   intention?: string;
+  /** Unproven work only: one row covers the milestone's built intentions. */
+  milestone?: string;
   project: string;
   owner: string;
   task?: string;
@@ -48,8 +51,8 @@ interface MilestoneHistory {
   events: MilestoneEvent[];
 }
 const fingerprint = (...value: unknown[]) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const publicRow = ({ key, cause, intention, project, owner, task, next }: Candidate): VisionFollowUp =>
-  ({ key, cause, ...(intention ? { intention } : {}), project, owner, ...(task ? { task } : {}), next });
+const publicRow = ({ key, cause, intention, milestone, project, owner, task, next }: Candidate): VisionFollowUp =>
+  ({ key, cause, ...(intention ? { intention } : {}), ...(milestone ? { milestone } : {}), project, owner, ...(task ? { task } : {}), next });
 
 function milestoneRecapLines(
   current: Array<MilestoneAchievement & { eventId?: string }>, events: MilestoneEvent[], since: string
@@ -123,6 +126,16 @@ export class VisionCheckpoints {
           add("portfolio-divergence", slug, aspiration.id, [portfolio.revision, aspiration.text, current.map((l) => l.requestId)]);
         }
       }
+    }
+    // Last, so standing work never crowds an exception out of a brief.
+    for (const milestone of Object.keys(MILESTONE_MAP)) {
+      const unproven = (intentions?.intentions ?? []).flatMap((item) =>
+        item.milestone === milestone && item.next.kind === "proof" ? [[item.id, item.next.stage, item.next.owner]] : []);
+      if (unproven.length === 0) continue;
+      const key = fingerprint(this.projectSlug, milestone, "unproven");
+      // A partial recovery may be missing a sibling: keep the row as it was.
+      if (recovery?.status !== "complete" && rows.has(key)) continue;
+      rows.set(key, { key, cause: "unproven", milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT.unproven, version: fingerprint(unproven) });
     }
     return { rows: [...rows.values()], intentions, portfolio, trace, synthesis, recovery };
   }
@@ -309,5 +322,5 @@ function isIntentionCause(cause: Cause): boolean {
 
 function followUpLine(row: VisionFollowUp): string {
   // Briefs carry the next step only. Titles, quotes, evidence and reasons stay on the authorized board.
-  return `Vision follow-up ${row.intention ?? row.project} (${row.cause}, ${row.owner}). ${row.next}`;
+  return `Vision follow-up ${row.intention ?? row.milestone ?? row.project} (${row.cause}, ${row.owner}). ${row.next}`;
 }
