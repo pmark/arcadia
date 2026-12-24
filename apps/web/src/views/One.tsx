@@ -15,7 +15,7 @@ import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, useFailedAnswers, u
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
-import { homeReadGeneration, homeReadsLive, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { PR_FLOW_OFF } from "../contract/prFlow.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { href } from "../client/router.ts";
@@ -81,6 +81,7 @@ export function One() {
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
+  useHomeReadRetry(overHttp, useBump());
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const [showing, setShowing] = useState<string | null>(null);
   const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
