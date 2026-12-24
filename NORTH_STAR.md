@@ -43,11 +43,18 @@ work gives way to both. In Arcadia, the first job is making the operator's
 steps arrive ready to do.
 
 **Waiting until finished work reaches customers reliably every week:** the
-Operator app beta, makers outside the operator, and charging strangers. The
-beta planned for 2026-12-18 was called off. These were gates until 2026-12-23.
-Their Actions stay in the draft
+Operator app beta, makers outside the operator, and charging strangers. On
+2026-12-17 the operator put off the beta planned for 2026-12-18 until the app is
+radically better. Three gates moved here on 2026-12-23. Their Actions stay in the draft
 [beta plan](docs/plans/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work.md):
-`beta-side-by-side`, `martins-month` and `strangers-pay-test`.
+
+- `beats-a-claude-project` (Action `beta-side-by-side`)
+- `outside-makers-stay` (Action `martins-month`)
+- `strangers-pay` (Action `strangers-pay-test`)
+
+Anything that plan holds until one of these gates passes stays held. The plan
+also makes the paid PPN site depend on the beta. That dependency is out of date
+and needs an Agent Ask to remove.
 
 ## The bar for the operator's part
 

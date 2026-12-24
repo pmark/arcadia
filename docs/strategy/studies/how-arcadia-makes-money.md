@@ -16,10 +16,11 @@ minds. It creates no work and grants no authority. Update the log at the
 bottom whenever an experiment reports or a fact below changes.
 
 **Current focus (2026-12-23):** finished work from the operator's live products
-reaches customers every week ([`NORTH_STAR.md`](../../../NORTH_STAR.md)). The
-beta planned for 2026-12-18 was called off. The experiments that need outside
-makers or paying strangers wait until that happens reliably, so their dates
-below, and the 2027-02-08 decision date, need resetting when they resume.
+reaches customers every week ([`NORTH_STAR.md`](../../../NORTH_STAR.md)). On
+2026-12-17 the operator put off the beta planned for 2026-12-18. The beta
+comparison (E1) and the experiments that need outside makers or paying strangers
+wait until weekly releases are reliable. Their dates below, and the 2027-02-08
+decision date, need resetting when they resume.
 
 ## The question
 

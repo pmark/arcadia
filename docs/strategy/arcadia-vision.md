@@ -15,7 +15,7 @@ The working tagline below is Clara's primary choice. The operator has not chosen
 - **Blended, not replaced.** Arcadia's earlier purposes stand: a local-first project operating system, deterministic scripts first, local and cheap models before frontier ones, checked-in records, approvals before anything consequential. This vision describes the experience those foundations are meant to deliver.
 - **The North Star is the near-term target.** Since 2026-12-23, `NORTH_STAR.md` says: "Every week, finished work from my live products reaches customers, and my part is a few prepared minutes, even when it's hard to start." This vision is the longer direction behind it, not a claim about what works today. When this was logged, the target was long unattended production runs; the operator paused that engine work on 2026-12-10 (`docs/strategy/current.md`).
 - **A reduced version may be enough, or better.** The operator said so directly. Nothing here commits Arcadia to every sentence below.
-- **Reaching customers comes first.** The operator's 2026-12-02 order put the Production engine ahead of everything about Relay. That order no longer applies: the engine is paused, and work that gets his live products to customers comes first. This changes no Plan, queue or authority.
+- **Reaching customers comes first.** The operator's 2026-12-02 order put the Production engine ahead of everything about Relay. He paused the engine on 2026-12-10, and on 2026-12-21 he put launching his live products first. This changes no Plan, queue or authority.
 
 ---
 
