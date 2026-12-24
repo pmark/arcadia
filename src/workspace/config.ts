@@ -83,15 +83,6 @@ export interface WorkspaceAskConfig {
   routing?: { v2?: boolean };
 }
 
-/**
- * Where Projects back up to (docs/project-backups.md). `googleDrive.folder` is
- * an absolute folder inside Google Drive for desktop's own synced folder;
- * `arcadia backup configure` sets it.
- */
-export interface WorkspaceBackupConfig {
-  googleDrive?: { folder: string };
-}
-
 export interface WorkspaceArcadiaConfig {
   name?: string;
   version?: number;
@@ -102,7 +93,6 @@ export interface WorkspaceArcadiaConfig {
   redAlertDiagnosis?: WorkspaceRedAlertDiagnosisConfig;
   experiment?: WorkspaceExperimentConfig;
   ask?: WorkspaceAskConfig;
-  backup?: WorkspaceBackupConfig;
 }
 
 /** The resolved facts about an experiment workspace, with absolute paths. */
@@ -276,10 +266,9 @@ export function loadWorkspaceConfig(configPath: string): WorkspaceArcadiaConfig 
   const redAlertDiagnosis = parseRedAlertDiagnosisConfig(config.redAlertDiagnosis, configPath);
   const experiment = parseExperimentConfig(config.experiment, configPath);
   const ask = parseAskConfig(config.ask, configPath);
-  const backup = parseBackupConfig(config.backup, configPath);
   const memoryValue = config.memory;
   if (memoryValue === undefined) {
-    return { ...config, codingAgent, redAlertDiagnosis, experiment, ask, backup };
+    return { ...config, codingAgent, redAlertDiagnosis, experiment, ask };
   }
   if (!memoryValue || typeof memoryValue !== "object" || Array.isArray(memoryValue)) {
     throw validationError("Workspace memory configuration must be a JSON object.", { configPath });
@@ -300,23 +289,8 @@ export function loadWorkspaceConfig(configPath: string): WorkspaceArcadiaConfig 
     codingAgent,
     redAlertDiagnosis,
     experiment,
-    ask,
-    backup
+    ask
   };
-}
-
-function parseBackupConfig(value: unknown, configPath: string): WorkspaceBackupConfig | undefined {
-  if (value === undefined) return undefined;
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw validationError("Workspace backup configuration must be a JSON object.", { configPath });
-  }
-  const drive = (value as Record<string, unknown>).googleDrive;
-  if (drive === undefined) return {};
-  const folder = drive && typeof drive === "object" ? (drive as Record<string, unknown>).folder : undefined;
-  if (typeof folder !== "string" || !path.isAbsolute(folder)) {
-    throw validationError("Workspace backup.googleDrive.folder must be an absolute path.", { configPath });
-  }
-  return { googleDrive: { folder } };
 }
 
 function parseExperimentConfig(value: unknown, configPath: string): WorkspaceExperimentConfig | undefined {

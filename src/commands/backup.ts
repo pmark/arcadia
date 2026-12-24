@@ -4,9 +4,8 @@
  */
 import type { Command } from "commander";
 import { projectSlugFrom } from "../assets/workspaceAssets.js";
-import { backUpProject, checkDriveFolder, defaultDriveFolder, driveLinks, prepareDriveFolder, saveDriveFolder, type SetBackup, type SetLinks } from "../backup/projectBackup.js";
+import { backUpProject, checkDriveFolder, defaultDriveFolder, driveLinks, prepareDriveFolder, readDriveFolder, saveDriveFolder, type SetBackup, type SetLinks } from "../backup/projectBackup.js";
 import { enclosingProjectRoot, invocationRoot, resolveInvocationPath } from "../cli/invocation.js";
-import { loadWorkspaceConfig } from "../workspace/config.js";
 import { getWorkspacePaths } from "../workspace/paths.js";
 import { requireResolvedWorkspace } from "../workspace/resolve.js";
 
@@ -21,7 +20,7 @@ function target(options: Opts): { root: string; project: string; driveFolder: st
   const root = enclosingProjectRoot(from);
   const project = root ? projectSlugFrom(root) : null;
   if (!root || !project) throw new Error("No Project found: run this inside a repository with a PROJECT.md, or pass --repo <path>.");
-  const folder = loadWorkspaceConfig(configFileOf(options)).backup?.googleDrive?.folder;
+  const folder = readDriveFolder(configFileOf(options));
   if (!folder) throw new Error("Backups have nowhere to go yet: run `arcadia backup configure` once to choose the Google Drive folder.");
   return { root, project, driveFolder: checkDriveFolder(folder), set: options.set };
 }
@@ -78,7 +77,6 @@ export function registerBackupCommands(program: Command): void {
   common(backup.command("configure [folder]").description("Choose the Google Drive folder every Project backs up to (default: \"Arcadia Backups\" in My Drive)"))
     .action((folder: string | undefined, options: Opts) => run(options, () => {
       const configFile = configFileOf(options);
-      loadWorkspaceConfig(configFile);
       const chosen = prepareDriveFolder(folder ? resolveInvocationPath(folder) : defaultDriveFolder());
       saveDriveFolder(configFile, chosen);
       return { googleDrive: { folder: chosen } };

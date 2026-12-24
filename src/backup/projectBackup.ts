@@ -98,6 +98,18 @@ export function prepareDriveFolder(folder: string, home = os.homedir()): string 
   return checkDriveFolder(folder, home);
 }
 
+/**
+ * The folder `configure` chose, or null. Only the `backup` block is read here, never by the shared
+ * workspace loader, so a mistake in it can stop backups and nothing else.
+ */
+export function readDriveFolder(configFile: string): string | null {
+  const config = JSON.parse(readFileSync(configFile, "utf8")) as { backup?: { googleDrive?: { folder?: unknown } } } | null;
+  const folder = config?.backup?.googleDrive?.folder;
+  if (folder === undefined) return null;
+  if (typeof folder !== "string" || !path.isAbsolute(folder)) throw new Error(`backup.googleDrive.folder in ${configFile} must be an absolute path. \`arcadia backup configure\` sets it again.`);
+  return folder;
+}
+
 /** Record the folder in the workspace configuration, keeping every other setting as it is. */
 export function saveDriveFolder(configFile: string, folder: string): void {
   const config = JSON.parse(readFileSync(configFile, "utf8")) as Record<string, unknown>;
@@ -139,6 +151,8 @@ export function readDeclaration(root: string): BackupSet[] {
       if (!pattern || path.isAbsolute(pattern) || pattern.includes("\\") || pattern.split("/").some((part) => part === "" || part === "." || part === "..")) {
         throw new Error(`${DECLARATION_FILE}: "${pattern}" must be a path inside the repository.`);
       }
+      // Many wildcards in one pattern can make matching take minutes.
+      if (pattern.replaceAll("**", "*").split("*").length > 9) throw new Error(`${DECLARATION_FILE}: "${pattern}" has too many wildcards.`);
     }
     return { name, include };
   });
@@ -157,20 +171,24 @@ function patternToRegExp(pattern: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-const MEDIA = /\.(?:png|jpe?g|gif|webp|heic|svg|mp4|mov|m4v|webm|wav|mp3|m4a|aac|aiff?|flac|pdf)$/i;
-const SECRET_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|"private_key"\s*:/;
+const MEDIA = /\.(?:png|jpe?g|gif|webp|heic|svg|tiff?|psd|ai|mp4|mov|m4v|webm|wav|mp3|m4a|aac|aiff?|flac|ogg|opus|mid|midi|pdf)$/i;
+const SECRET_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|"(?:private_key|refresh_token|client_secret)"\s*:/;
+const SCAN_BYTES = 1024 * 1024;
 
 /** Keys, sign-in files and the like never go to a folder that may be shared, whatever a declaration says. */
 function looksSecret(root: string, relative: string): boolean {
   const parts = relative.split("/");
   if (parts.some((part) =>
-    /^\.env|\.env$/i.test(part) || /^\.(?:git|ssh|aws|gnupg|netrc|npmrc|pypirc)$/i.test(part) || /^id_(?:rsa|dsa|ed25519|ecdsa)/i.test(part)
+    /^\.env|\.env(?:\.|$)/i.test(part) || /^\.(?:git|ssh|aws|gnupg|netrc|npmrc|pypirc)$/i.test(part) || /^id_(?:rsa|dsa|ed25519|ecdsa)/i.test(part)
     || /\.(?:pem|key|p8|p12|pfx|jks|keystore|mobileprovision)$/i.test(part))) return true;
   // A picture may well be called "forgot-password.png"; the words only count for other files.
   if (MEDIA.test(relative)) return false;
-  if (parts.some((part) => /secret|credential|password|token|service.?account|(?:private|api|store|auth).?key|[-_]key\.[a-z]+$/i.test(part))) return true;
-  const file = path.join(root, relative);
-  return statSync(file).size <= 1024 * 1024 && SECRET_TEXT.test(readFileSync(file, "utf8"));
+  if (parts.some((part) => /secret|credential|password|\btoken\b|service.?account|(?:private|api|store|auth).?key(?![a-z])|[-_]key\.[a-z]+$/i.test(part))) return true;
+  const file = openSync(path.join(root, relative), constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const start = Buffer.alloc(SCAN_BYTES);
+    return SECRET_TEXT.test(start.toString("latin1", 0, readSync(file, start, 0, SCAN_BYTES, 0)));
+  } finally { closeSync(file); }
 }
 
 /**
@@ -185,8 +203,11 @@ export function matchFiles(checkout: string, set: BackupSet): { files: string[];
     const parts = pattern.split("/");
     const firstWild = parts.findIndex((part) => /[*?]/.test(part));
     const fixed = firstWild === -1 ? parts : parts.slice(0, firstWild);
-    // A linked folder on the way to the first wildcard would lead out of the checkout too.
-    if (fixed.some((_, i) => lstatSync(path.join(root, ...fixed.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink())) { unmatched.push(pattern); continue; }
+    // A linked folder, or another checkout, on the way to the first wildcard is out of bounds too.
+    if (fixed.some((_, i) => {
+      const step = path.join(root, ...fixed.slice(0, i + 1));
+      return lstatSync(step, { throwIfNoEntry: false })?.isSymbolicLink() || existsSync(path.join(step, ".git"));
+    })) { unmatched.push(pattern); continue; }
     let matched = false;
     const matcher = patternToRegExp(pattern);
     const visit = (relative: string): void => {
@@ -240,15 +261,15 @@ function readManifest(folder: string): Manifest | null {
   } catch { return null; }
 }
 
-/** The newest finished copy of a set: the one whose manifest says it was made last. */
-function latestCopy(setFolder: string): { folder: string; manifest: Manifest } | null {
+/** The newest finished copy of a set: the one whose manifest says it was made last. A date still to come is a mistake, not the newest. */
+function latestCopy(setFolder: string, now = new Date()): { folder: string; manifest: Manifest } | null {
   if (!existsSync(setFolder)) return null;
   return readdirSync(setFolder)
     .filter((name) => !name.startsWith("."))
     .flatMap((name) => {
       const folder = path.join(setFolder, name);
       const manifest = readManifest(folder);
-      return manifest ? [{ folder, manifest }] : [];
+      return manifest && Date.parse(manifest.createdAt) <= now.getTime() + 24 * 3600 * 1000 ? [{ folder, manifest }] : [];
     })
     .sort((a, b) => a.manifest.createdAt.localeCompare(b.manifest.createdAt))
     .at(-1) ?? null;
@@ -264,6 +285,15 @@ function intact(folder: string, files: BackupFile[]): boolean {
     if (lstatSync(copy, { throwIfNoEntry: false })?.size !== file.bytes) return false;
     try { return digest(copy).sha256 === file.sha256; } catch { return false; }
   });
+}
+
+/** Where a set's copies live. A link on the way would put them outside Google Drive while reporting them backed up. */
+function setFolderOf(driveFolder: string, project: string, set: string): string {
+  const folder = path.join(driveFolder, project, set);
+  for (const step of [path.dirname(folder), folder]) {
+    if (lstatSync(step, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${step} is a link, so copies there may not reach Google Drive. Replace it with a real folder.`);
+  }
+  return folder;
 }
 
 function localDate(now: Date): string {
@@ -289,14 +319,16 @@ export interface BackupInput {
 }
 
 export function backUpProject(input: BackupInput): SetBackup[] {
+  const root = realpathSync(input.root);
+  if (within(root, input.driveFolder) || within(input.driveFolder, root)) throw new Error("The Google Drive backup folder and the repository can't be inside each other.");
   // Every set is read and checked before the first byte is copied.
   const plans = pickSets(input.root, input.set).map((set) => ({ set, ...matchFiles(input.root, set) }));
   return plans.map(({ set, files: paths, unmatched }) => {
     const files = paths.map((relative) => ({ path: relative, ...digest(path.join(input.root, relative)) }));
     const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
     if (files.length === 0) return { set: set.name, status: "empty", folder: null, files, bytes, unmatched };
-    const setFolder = path.join(input.driveFolder, input.project, set.name);
-    const latest = latestCopy(setFolder);
+    const setFolder = setFolderOf(input.driveFolder, input.project, set.name);
+    const latest = latestCopy(setFolder, input.now);
     if (latest && JSON.stringify(latest.manifest.files) === JSON.stringify(files) && intact(latest.folder, files)) {
       return { set: set.name, status: "unchanged", folder: latest.folder, files, bytes, unmatched };
     }
@@ -350,7 +382,7 @@ export function driveLinks(input: { root: string; project: string; driveFolder: 
     return kind === "folder" ? `https://drive.google.com/drive/folders/${id}` : `https://drive.google.com/file/d/${id}/view`;
   };
   return pickSets(input.root, input.set).map((set) => {
-    const setFolder = path.join(input.driveFolder, input.project, set.name);
+    const setFolder = setFolderOf(input.driveFolder, input.project, set.name);
     const latest = latestCopy(setFolder);
     return {
       set: set.name,

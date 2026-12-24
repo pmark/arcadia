@@ -80,7 +80,8 @@ Drive.
 
 Sharing a set's folder (the first link that `arcadia backup links` prints)
 covers its later copies too: from then on, every `arcadia backup run --apply`
-for that set publishes to those people. To share one copy only, share its dated
+for that set publishes to those people. Give people view access only: an editor
+could change or delete the copies. To share one copy only, share its dated
 folder or a single file.
 
 ## Not covered

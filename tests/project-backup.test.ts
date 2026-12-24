@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { backUpProject, checkDriveFolder, DECLARATION_FORMAT, defaultDriveFolder, driveLinks, MANIFEST_FILE, matchFiles, prepareDriveFolder, readDeclaration, saveDriveFolder } from "../src/backup/projectBackup.js";
+import { backUpProject, checkDriveFolder, DECLARATION_FORMAT, defaultDriveFolder, driveLinks, MANIFEST_FILE, matchFiles, prepareDriveFolder, readDeclaration, readDriveFolder, saveDriveFolder } from "../src/backup/projectBackup.js";
 import { renderBackup, renderLinks } from "../src/commands/backup.js";
-import { loadWorkspaceConfig } from "../src/workspace/config.js";
 
 const temp = () => realpathSync(mkdtempSync(path.join(tmpdir(), "project-backup-")));
 const put = (root: string, file: string, text: string) => {
@@ -87,15 +86,20 @@ describe("project backup", () => {
   });
 
   it("refuses key files by name or content, but not a picture whose name mentions a password", () => {
-    for (const file of ["prod.env", "service-account.json", "play-store-key.json", "token.json", "api_key.txt", ".pypirc", "id_dsa"]) {
+    for (const file of ["prod.env", "service-account.json", "play-store-key.json", "token.json", "api_key.txt", ".pypirc", "id_dsa", "prod.env.local"]) {
       const root = temp();
       put(root, file, "x");
       expect(() => matchFiles(root, { name: "x", include: ["**"] }), file).toThrow(/look like keys/);
     }
     const root = temp();
     put(root, "play.json", '{"private_key": "x"}');
-    expect(() => matchFiles(root, { name: "x", include: ["**"] })).toThrow(/play\.json/);
-    expect(matchFiles((() => { const r = temp(); put(r, "forgot-password.png", "x"); return r; })(), { name: "x", include: ["**"] }).files).toEqual(["forgot-password.png"]);
+    put(root, "oauth.json", '{"refresh_token": "x"}');
+    put(root, "notes.txt", `-----BEGIN PGP PRIVATE KEY BLOCK-----${"x".repeat(2 * 1024 * 1024)}`);
+    expect(() => matchFiles(root, { name: "x", include: ["**"] })).toThrow(/notes\.txt, oauth\.json, play\.json/);
+    const songs = temp();
+    const ordinary = ["Secret Song.mid", "app-store-keywords.txt", "design-tokens.json", "forgot-password.png", "low-key.mid"];
+    for (const file of ordinary) put(songs, file, "x");
+    expect(matchFiles(songs, { name: "x", include: ["**"] }).files).toEqual(ordinary);
   });
 
   it("reads a linked checkout, skips other checkouts nested in it, and names patterns that matched nothing", () => {
@@ -105,13 +109,15 @@ describe("project backup", () => {
     put(root, ".claude/worktrees/other/b.png", "x");
     const linked = path.join(temp(), "checkout");
     symlinkSync(root, linked);
-    expect(matchFiles(linked, { name: "x", include: ["**/*.png", "missing/*.png"] })).toEqual({ files: ["a.png"], unmatched: ["missing/*.png"] });
+    expect(matchFiles(linked, { name: "x", include: ["**/*.png", "missing/*.png", ".claude/worktrees/other/*.png"] }))
+      .toEqual({ files: ["a.png"], unmatched: ["missing/*.png", ".claude/worktrees/other/*.png"] });
   });
 
   it("ignores a damaged manifest, and refuses a file that would collide with Arcadia's own", () => {
     const input = project();
     backUpProject({ ...input, apply: true, now: morning });
     put(input.driveFolder, "number-trek/Store media/broken/" + MANIFEST_FILE, JSON.stringify({ format: DECLARATION_FORMAT, files: [] }));
+    put(input.driveFolder, "number-trek/Store media/future/" + MANIFEST_FILE, JSON.stringify({ format: DECLARATION_FORMAT, createdAt: "9999-01-01T00:00:00Z", files: [] }));
     expect(backUpProject({ ...input, now: noon })[0].status).toBe("unchanged");
     put(input.root, MANIFEST_FILE, "x");
     declare(input.root, [{ name: "All", include: [MANIFEST_FILE] }]);
@@ -133,6 +139,15 @@ describe("project backup", () => {
 });
 
 describe("backup destination", () => {
+  it("refuses a destination that is a link, or that overlaps the checkout", () => {
+    const input = project();
+    symlinkSync(temp(), path.join(input.driveFolder, "number-trek"));
+    expect(() => backUpProject({ ...input, apply: true })).toThrow(/is a link/);
+    expect(() => driveLinks(input)).toThrow(/is a link/);
+    expect(() => backUpProject({ ...input, driveFolder: path.join(input.root, "build") })).toThrow(/inside each other/);
+    expect(() => backUpProject({ ...input, driveFolder: path.dirname(input.root) })).toThrow(/inside each other/);
+  });
+
   it("accepts only a folder inside a mounted Google Drive", () => {
     const home = temp();
     expect(() => defaultDriveFolder(home)).toThrow(/No Google Drive found/);
@@ -153,9 +168,11 @@ describe("backup destination", () => {
     writeFileSync(file, JSON.stringify({ name: "W", reviewFocus: { maxItems: 5 } }));
     saveDriveFolder(file, "/drive/Arcadia Backups");
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ name: "W", reviewFocus: { maxItems: 5 }, backup: { googleDrive: { folder: "/drive/Arcadia Backups" } } });
-    expect(loadWorkspaceConfig(file).backup?.googleDrive?.folder).toBe("/drive/Arcadia Backups");
+    expect(readDriveFolder(file)).toBe("/drive/Arcadia Backups");
     writeFileSync(file, JSON.stringify({ backup: { googleDrive: { folder: "relative" } } }));
-    expect(() => loadWorkspaceConfig(file)).toThrow(/absolute path/);
+    expect(() => readDriveFolder(file)).toThrow(/absolute path/);
+    saveDriveFolder(file, "/drive/fixed");
+    expect(readDriveFolder(file)).toBe("/drive/fixed");
   });
 });
 
