@@ -136,7 +136,7 @@
 .one-box .catchup-words {
   display: none;
 }
-@media (min-width: 900px) {
+@media (min-width: 901px) {
   .one {
     grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
     grid-template-rows: 1fr auto;

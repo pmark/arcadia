@@ -10,11 +10,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CardAnswerInput, DecisionCard, OperatorSource } from "../contract/operator.ts";
 import { adoptOneScreenLink, oneScreenOn } from "../client/oneScreen.ts";
-import { PR_FLOW_OFF } from "../contract/prFlow.ts";
+import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import { UNDO_MS } from "../client/answerSoon.ts";
 
 // The sample portfolio has changes waiting to merge; these tests bring their own work.
-vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: PR_FLOW_OFF, act: vi.fn() }) }));
+vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, act: vi.fn() }) }));
 
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
@@ -25,6 +25,7 @@ const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
   id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: `${id}-1`, ...extra
 });
 
+const flow: { view: PrFlowView } = { view: PR_FLOW_OFF };
 let root: Root | null = null;
 let open: DecisionCard[];
 let answers: [string, CardAnswerInput][];
@@ -62,6 +63,7 @@ async function draw() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   answers = [];
+  flow.view = PR_FLOW_OFF;
   refuse = new Set();
   open = [card("a"), card("b", { project: "midi" }), card("q", { kind: "needs-you", title: "Which blue should the header use?", body: "", options: [{ id: "x", label: "Sky", consequence: "" }, { id: "y", label: "Navy", consequence: "" }] })];
 });
@@ -157,6 +159,42 @@ describe("the one calm screen", () => {
     open = [again];
     await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
     expect(front()).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("forgets an answer that fails after its cause has gone", async () => {
+    open = [card("b")];
+    refuse.add("b");
+    await draw();
+    await press("It's fixed");
+    open = [];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    open = [card("new")];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("never takes the cursor out of the box when a grouped answer goes", async () => {
+    open = [card("a")];
+    await draw();
+    await press("It's fixed");
+    const box = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    box.focus();
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(front()).toBe("Nothing needs you.");
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("keeps finished changes put off across a refresh, before they are read again", async () => {
+    open = [];
+    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["merge"]));
+    await draw();
+    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(front()).toBe("Nothing else needs you.");
+    expect(sessionStorage.getItem("arcadia.one.later")).toContain("merge");
   });
 
   it("sends a broken setup to its own card, and moves focus with the operator", async () => {

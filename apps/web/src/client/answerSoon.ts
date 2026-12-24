@@ -87,6 +87,18 @@ export function dropFailedAnswers(gone: (key: string) => boolean): void {
   for (const [key, entry] of [...entries]) if (entry.state.kind === "failed" && gone(key)) set(key, null);
 }
 
+/** The keys of answers that failed and still wait for another try, one per line. */
+export function useFailedAnswers(): string {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => [...entries].flatMap(([key, entry]) => (entry.state.kind === "failed" ? [key] : [])).join("\n"),
+    () => ""
+  );
+}
+
 /** Answers not yet through: waiting out Undo, on their way, or failed and kept for another try. */
 export function pendingAnswers(): number {
   return entries.size;

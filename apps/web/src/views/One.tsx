@@ -11,11 +11,12 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { About, DecisionCard, ProjectSummary } from "../contract/operator.ts";
-import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
+import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, useFailedAnswers, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { PR_FLOW_OFF } from "../contract/prFlow.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
@@ -48,7 +49,7 @@ interface Subject {
 /** Kept with the draft it belongs to, so a refresh never sends those words somewhere else. */
 function loadSubject(): Subject | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(ABOUT_KEY) ?? "null") as Subject | null;
+    const kept = JSON.parse(localStorage.getItem(ABOUT_KEY) ?? "null") as Subject | null;
     return kept && typeof kept.slug === "string" && typeof kept.label === "string" && !!kept.about ? kept : null;
   } catch {
     return null;
@@ -87,8 +88,8 @@ export function One() {
   const [about, setAbout] = useState<Subject | null>(loadSubject);
   useEffect(() => {
     try {
-      if (about) sessionStorage.setItem(ABOUT_KEY, JSON.stringify(about));
-      else sessionStorage.removeItem(ABOUT_KEY);
+      if (about) localStorage.setItem(ABOUT_KEY, JSON.stringify(about));
+      else localStorage.removeItem(ABOUT_KEY);
     } catch {
       // Storage off: it lasts while this page is open.
     }
@@ -111,23 +112,27 @@ export function One() {
   useEffect(() => {
     if (!ready) return;
     const left = before.current !== null && document.activeElement === document.body;
-    if (before.current !== frontKey && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
+    if (before.current !== frontKey && !(document.activeElement instanceof HTMLTextAreaElement) && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
     moved.current = false;
     before.current = frontKey;
   }, [ready, frontKey]);
   // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
   const keys = fronts.map((item) => item.key).join("\n");
+  const failedKeys = useFailedAnswers();
+  const flowRead = flow !== PR_FLOW_OFF;
   useEffect(() => {
-    if (!live || !ready) return;
+    if (!live || !ready || !open) return;
     const now = new Set(keys.split("\n"));
-    dropFailedAnswers((key) => !now.has(key) && !now.has(`card:${key}`));
+    const cards = new Set(open.map((card) => card.id));
+    if (failedKeys) dropFailedAnswers((key) => !now.has(key) && !cards.has(key));
     setLater((kept) => {
-      const next = new Set([...kept].filter((key) => now.has(key)));
+      // Finished changes are read apart from the rest: until then, not seeing them says nothing.
+      const next = new Set([...kept].filter((key) => now.has(key) || (key === "merge" && !flowRead)));
       if (next.size === kept.size) return kept;
       saveLater(next);
       return next;
     });
-  }, [live, ready, keys]);
+  }, [live, ready, open, keys, failedKeys, flowRead]);
 
   const keepLater = (next: ReadonlySet<string>) => {
     setLater(next);
@@ -250,7 +255,7 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
   const was = useRef(kind);
   // Its own steps are heard: the result with its Undo, and the question again after Undo.
   useEffect(() => {
-    if (was.current !== kind) document.getElementById("one-front")?.focus();
+    if (was.current !== kind && !(document.activeElement instanceof HTMLTextAreaElement)) document.getElementById("one-front")?.focus();
     was.current = kind;
   }, [kind]);
   const fixed = () => {
@@ -403,7 +408,7 @@ function Reply({ projects }: { projects: ProjectSummary[] }) {
   return (
     <>
       <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => setSlug(null)} />
-      {error?.slug === at && <Failed error={error.error} />}
+      {error && <Failed error={error.error} />}
     </>
   );
 }
@@ -471,8 +476,10 @@ function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSumma
           about={about?.about}
           aboutLabel={about?.label}
           onClearAbout={() => onClearAbout(about)}
-          // The subject these words were sent about: a newer one, picked while the reply came in, stays.
-          onSent={() => onClearAbout(about)}
+          // Runs once the reply is in: a newer subject, or a second message already begun about this one, stays.
+          onSent={() => {
+            if (!field.current?.value.trim()) onClearAbout(about);
+          }}
           name={name}
           projectTitle={slug ? titleOf(slug) : undefined}
           titleOf={titleOf}
