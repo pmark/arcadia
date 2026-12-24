@@ -146,12 +146,13 @@ export function park<S extends ParkableStep>(step: S, wake: ParkWake, why: strin
 }
 
 /**
- * Checks a "sent it" request: the part must carry a prepared message, and the
- * wait needs a day to check back. Returns who it waits for, or the reason it's refused.
+ * Checks a "sent it" request: the part must carry a prepared message and be
+ * ticked (already, or by this same change: `ticked`), and the wait needs a day to check back. Returns who it waits for, or the reason it's refused.
  */
-export function planWaiting(step: { code: string; instructions?: readonly { message?: { to: string } }[] }, part: unknown, wake: unknown, group: boolean): { refusal: string } | { waitingOn: ParkWaiting } {
+export function planWaiting(step: { code: string; instructions?: readonly { message?: { to: string } }[] }, part: unknown, wake: unknown, group: boolean, ticked: boolean): { refusal: string } | { waitingOn: ParkWaiting } {
   const message = Number.isInteger(part) ? step.instructions?.[part as number]?.message : undefined;
   if (!message) return { refusal: `${step.code} has no message on that part, so there's no reply to wait for.` };
+  if (!ticked) return { refusal: `Tick that part of ${step.code} with it: only a message that was sent has a reply to wait for.` };
   if ((wake as { kind?: unknown } | null)?.kind !== "date") return { refusal: "Choose the day to check back for a reply." };
   if (group) return { refusal: "Waiting for a reply parks one step, not its group." };
   return { waitingOn: { who: message.to, part: part as number } };

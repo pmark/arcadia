@@ -272,7 +272,7 @@ export function cantPark(step: BoardStep): string | null {
  * Bring back and Let go; otherwise a quiet Back burner button opens the one
  * question, "When should it come back?".
  */
-export function ParkPanel({ step, board, now = new Date(), onSaved }: { step: BoardStep; board: Board; now?: Date; onSaved?: (step: BoardStep) => void }) {
+export function ParkPanel({ step, board, now = new Date(), offer = true, onSaved }: { step: BoardStep; board: Board; now?: Date; /** False where the sheet has its own Later, so putting it off is asked in one place. */ offer?: boolean; onSaved?: (step: BoardStep) => void }) {
   const { run, busy, error } = useWrite();
   const [asking, setAsking] = useState(false);
   const back = cameBackRecently(step, now) && step.cameBack;
@@ -321,7 +321,7 @@ export function ParkPanel({ step, board, now = new Date(), onSaved }: { step: Bo
           <span>Came back: {step.cameBack!.why}</span>
         </p>
       )}
-      {!refusal && !asking && (
+      {offer && !refusal && !asking && (
         <div className="row">
           <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>
             <BurnerGlyph />
@@ -343,7 +343,7 @@ function Problem({ error }: { error: Error }) {
 }
 
 /** The one question: "When should it come back?" Nothing parks until it is answered. */
-function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
+export function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
   const { run, busy, error } = useWrite();
   const dates = dateChoices(now);
   const mates = groupMates(step, board);

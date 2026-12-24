@@ -1152,7 +1152,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         return wait(stepView(step));
       }
       if (patch.park) {
-        const waiting = patch.park.sentPart === undefined ? null : planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true);
+        const waiting = patch.park.sentPart === undefined ? null : planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true, patch.tick?.index === patch.park.sentPart ? patch.tick.checked : (patch.checked ?? step.checked ?? []).includes(patch.park.sentPart));
         if (waiting && "refusal" in waiting) throw new OperatorError("conflict", waiting.refusal);
         const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);

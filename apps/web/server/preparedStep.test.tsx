@@ -197,9 +197,11 @@ describe("the prepared message", () => {
     off.close();
     const plain = await open(createFixtureSource({ preparedSteps: true }), "PPN-2");
     expect(plain.sheet().textContent).toContain("Done, next part");
-    const on = plain.sheet().innerHTML;
+    // Later, Not doing it and Already done are the switch's too (anotherWay.test.tsx); the parts themselves are untouched.
+    const parts = (app: typeof plain) => app.sheet().querySelector(".instructions")!.innerHTML;
+    const on = parts(plain);
     plain.close();
-    expect((await open(createFixtureSource(), "PPN-2")).sheet().innerHTML).toBe(on);
+    expect(parts(await open(createFixtureSource(), "PPN-2"))).toBe(on);
   });
 });
 
@@ -219,6 +221,8 @@ describe("writing it", () => {
     expect(app.sheet().textContent).not.toContain("This step changed");
     await revise.run({ why: "Ask Kim.", message: "Hi Kim", message_to: "Kim" });
     expect((await app.step()).instructions![0].message).toEqual({ to: "Kim", body: "Hi Kim" });
+    await revise.run({ why: "Kinder.", message: "Hello Kim" });
+    expect((await app.step()).instructions![0].message).toEqual({ to: "Kim", body: "Hello Kim" });
     await revise.run({ why: "No need.", message: "" });
     expect((await app.step()).instructions![0].message).toBeUndefined();
     expect(await revise.run({ why: "w", message: "Hi" })).toMatch(/^Not done/);
@@ -236,6 +240,6 @@ describe("writing it", () => {
     await expect(call({ park: { wake, sentPart: "0" } })).rejects.toThrow(/sentPart/);
     await expect(call({ restoreWording: false })).rejects.toThrow(/restoreWording/);
     await expect(call({ park: { wake, sentPart: 1 } })).rejects.toThrow(/no message on that part/);
-    expect(await call({ park: { wake, sentPart: 0 } })).toMatchObject({ parked: { waitingOn: { who: "Sam" } } });
+    expect(await call({ tick: { index: 0, checked: true }, park: { wake, sentPart: 0 } })).toMatchObject({ parked: { waitingOn: { who: "Sam" } } });
   });
 });
