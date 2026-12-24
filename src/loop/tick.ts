@@ -164,8 +164,9 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   if (triageOn(deps.env)) {
     try {
       recordTriagePass(deps.store, deps.env ?? process.env, now());
-    } catch {
+    } catch (error) {
       // The record is a view of the tick's work; trouble writing it never fails the tick.
+      console.error(`Triage record not written: ${(error as Error).message}`);
     }
   }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };

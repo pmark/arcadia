@@ -65,6 +65,8 @@ export interface TriageItem {
   verdict: TriageVerdict;
   /** One plain sentence: why this verdict. */
   why: string;
+  /** The snapshot's next move for it (the first member's, for a shared cause). */
+  move: WorkItem["move"];
   /** What the screens act on: the request, card, tasks and steps behind this item. */
   source: { itemIds: string[]; requestIds: string[]; cardIds: string[]; taskIds: string[]; stepCodes: string[] };
   /** The card's recommended option, when it has one. */
@@ -76,6 +78,8 @@ export interface Triage {
   observedAt: string;
   /** Something behind this list couldn't be read or trusted. Never show calm over it. */
   unread: boolean;
+  /** Projects whose records were all read. Only their items can be said to have ended. */
+  readable: string[];
   /** Everything open, most pressing first. */
   items: TriageItem[];
   /** Keys of the items that are the operator's, in the order to show them. */
@@ -91,6 +95,8 @@ export interface TriageFacts {
   board: readonly BoardStep[];
   /** When the operator is next expected, if known. */
   expectedBackAt?: string | null;
+  /** False where the operator can't start agents' steps by hand (the app's launch switch is off): such a step is then not theirs to act on. */
+  launch?: boolean;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -109,6 +115,24 @@ function urgencyRank(urgency: TriageUrgency): number {
   return urgency.kind === "now" ? -Infinity : urgency.kind === "date" ? Date.parse(urgency.at) : Infinity;
 }
 
+function levelWords(level: TriageLevel | null, held: number): string {
+  return level === 2 ? "It stops a release reaching customers" :
+    level === 3 ? (held ? `It holds up ${plural(held, "other step")}` : "It stops other work") :
+    level === null ? "What it holds up isn't on record" : "Nothing else waits on it";
+}
+
+/** The operator's verdict and its reason, from the level and when harm lands. */
+function tell(level: TriageLevel | null, held: number, urgency: TriageUrgency, horizon: number): Pick<TriageItem, "verdict" | "why"> {
+  const words = levelWords(level, held);
+  const lands = urgency.kind === "now" || (urgency.kind === "date" && Date.parse(urgency.at) <= horizon);
+  return {
+    verdict: lands ? "tell-now" : "tell-brief",
+    why: urgency.kind === "now" ? `${words}, and its date has passed.` :
+      lands ? `${words}, and its date comes before you are next expected.` :
+      urgency.kind === "date" ? `${words}. It can wait until ${urgency.at.slice(0, 10)}.` : `${words}. No date is on record, so it waits for your next visit.`
+  };
+}
+
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
@@ -125,6 +149,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
   const cards = new Map(facts.cards.map((card) => [card.id, card]));
   const steps = new Map(facts.board.map((step) => [`${step.project}:${step.code}`, step]));
   const judged: TriageItem[] = [];
+  const heldCount = new Map<TriageItem, number>();
 
   for (const project of snapshot.projects) {
     const record = facts.projects.get(project.slug);
@@ -142,10 +167,9 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       // How important, on evidence only.
       const release = board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
       const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
-      const level: TriageLevel | null = release ? 2 : blocks ? 3 : item.heldTaskIds === null && item.move !== "wait" && !card?.fixIt ? null : 4;
-      const levelWords = level === 2 ? "It stops a release reaching customers" :
-        level === 3 ? (item.heldTaskIds?.length ? `It holds up ${plural(item.heldTaskIds.length, "other step")}` : "It stops other work") :
-        level === null ? "What it holds up isn't on record" : "Nothing else waits on it";
+      // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
+      const level: TriageLevel | null = release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
+      const holds = item.heldTaskIds?.length ?? 0;
 
       // Who can act, and so the verdict.
       const mine = notYours(last);
@@ -161,13 +185,18 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         actor = "arcadia";
         verdict = "handle";
         why = mine === "recovering" ? "It failed and Arcadia is trying it again by itself." : "It failed for a reason that is Arcadia's to deal with, not yours.";
+      } else if (item.move === "check-launch" && (facts.launch === false || !item.recommendable)) {
+        // An agent's step nobody can start by hand right now: starts are off, paused, at their limit, or its turn hasn't come.
+        actor = "arcadia";
+        verdict = "watch";
+        why = "It is an agent's step that can't be started right now. Arcadia keeps it until it can.";
       } else if (OPERATOR_MOVES.has(item.move)) {
         actor = "operator";
-        const lands = urgency.kind === "now" || (urgency.kind === "date" && Date.parse(urgency.at) <= horizon);
-        verdict = lands ? "tell-now" : "tell-brief";
-        why = urgency.kind === "now" ? `${levelWords}, and its date has passed.` :
-          lands ? `${levelWords}, and its date comes before you are next expected.` :
-          urgency.kind === "date" ? `${levelWords}. It can wait until ${urgency.at.slice(0, 10)}.` : `${levelWords}. No date is on record, so it waits for your next visit.`;
+        ({ verdict, why } = tell(level, holds, urgency, horizon));
+      } else if (item.owner === "operator") {
+        actor = "operator";
+        verdict = "watch";
+        why = "It is your step, and its turn hasn't come yet. Arcadia shows it when it has.";
       } else if (linked.some((task) => merging.has(task.id))) {
         actor = "outside";
         verdict = "watch";
@@ -185,32 +214,43 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         verdict = "handle";
         why = linked.some((task) => task.status === "running") ? "An agent is working on it." : "It is Arcadia's to do, in its turn.";
       }
-      judged.push({
-        key: item.id, projects: [project.slug], title: item.title, actor, urgency, level, verdict, why,
+      const entry: TriageItem = {
+        // One broken setup keeps one key however many cards it is behind, so the record follows the cause, not a card.
+        key: card?.fixIt && verdict !== "unread" ? `fix:${card.fixIt.check}:${card.fixIt.cause}` : item.id,
+        projects: [project.slug], title: item.title, actor, urgency, level, verdict, why, move: item.move,
         source: {
           itemIds: [item.id], requestIds: item.request ? [item.request.id] : [], cardIds: item.cardId ? [item.cardId] : [],
           taskIds: item.tasks.map((task) => task.id), stepCodes: item.steps.map((step) => step.code)
         },
         recommended: card?.recommended ?? null, effortMinutes: item.effortMinutes
-      });
+      };
+      heldCount.set(entry, holds);
+      judged.push(entry);
     }
   }
 
   // One broken setup behind several cards is one thing to tell, naming every project it touches.
   const merged = new Map<string, TriageItem>();
   for (const entry of judged) {
-    const fix = entry.source.cardIds[0] ? cards.get(entry.source.cardIds[0])?.fixIt : undefined;
-    const shared = fix && entry.verdict !== "unread" ? `fix:${fix.check}:${fix.cause}` : null;
-    const first = shared ? merged.get(shared) : undefined;
+    const first = merged.get(entry.key);
     if (!first) {
-      merged.set(shared ?? entry.key, entry);
+      merged.set(entry.key, entry);
       continue;
     }
     first.projects = [...new Set([...first.projects, ...entry.projects])].sort();
     for (const field of ["itemIds", "requestIds", "cardIds", "taskIds", "stepCodes"] as const) first.source[field].push(...entry.source[field]);
-    if (first.level === null || (entry.level !== null && entry.level < first.level)) first.level = entry.level;
+    // The most important established level wins; with none at 3 or above, one unknown member keeps the cause unknown.
+    const known = [first.level, entry.level].filter((value): value is TriageLevel => value !== null);
+    const top = known.length ? Math.min(...known) as TriageLevel : null;
+    first.level = top !== null && top <= 3 ? top : known.length === 2 ? top : null;
     if (urgencyRank(entry.urgency) < urgencyRank(first.urgency)) first.urgency = entry.urgency;
-    if (VERDICT_ORDER[entry.verdict] < VERDICT_ORDER[first.verdict]) first.verdict = entry.verdict;
+    heldCount.set(first, Math.max(heldCount.get(first) ?? 0, heldCount.get(entry) ?? 0));
+    // The verdict and its reason follow the merged level and date.
+    if (first.actor === "operator" && entry.actor === "operator" && (first.verdict === "tell-now" || first.verdict === "tell-brief")) {
+      Object.assign(first, tell(first.level, heldCount.get(first) ?? 0, first.urgency, horizon));
+    } else if (VERDICT_ORDER[entry.verdict] < VERDICT_ORDER[first.verdict]) {
+      Object.assign(first, { verdict: entry.verdict, why: entry.why, actor: entry.actor });
+    }
   }
   const items = [...merged.values()];
 
@@ -233,6 +273,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
   return {
     observedAt: snapshot.observedAt,
     unread: snapshot.uncertain || counts.unread > 0,
+    readable: snapshot.projects.filter((project) => !project.uncertain).map((project) => project.slug).sort(),
     items,
     forOperator: items.filter((entry) => entry.verdict === "tell-now" || entry.verdict === "tell-brief").map((entry) => entry.key),
     counts,
@@ -289,20 +330,31 @@ const told = (verdict: TriageVerdict) => verdict === "tell-now" || verdict === "
 /**
  * Folds one pass into the record. An entry ends when its item is no longer
  * open. `endedBy` says who ended each key that left the list; a key it
- * doesn't know is "gone". A pass that couldn't read everything ends nothing:
- * an item missing from a partial read may still be open.
+ * doesn't know is "gone". An entry ends only when every project it names
+ * was read in full: an item missing from a partial read may still be open.
+ *
+ * A task that asks a question leaves the list while its question stands in
+ * for it, and comes back after the answer. So a told item marks its tasks'
+ * entries as having reached the operator, and a key that returns keeps that
+ * mark: work the operator answered for is never counted as handled alone.
  */
 export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: string) => TriageEnding | null): TriageRecord {
   const at = result.observedAt;
   const open = new Map(result.items.map((entry) => [entry.key, entry]));
   const entries = record.entries.map((entry) => ({ ...entry, earlier: [...entry.earlier] }));
   const live = new Map(entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry]));
+  const reached = new Set(entries.filter((entry) => entry.reachedOperator).map((entry) => entry.key));
+  for (const item of result.items) {
+    if (!told(item.verdict)) continue;
+    for (const project of item.projects) for (const id of item.source.taskIds) reached.add(`task:${project}:${id}`);
+  }
+  for (const entry of entries) entry.reachedOperator ||= reached.has(entry.key);
   for (const item of result.items) {
     const entry = live.get(item.key);
     if (!entry) {
       entries.push({
         key: item.key, projects: item.projects, title: item.title, firstSeenAt: at, verdict: item.verdict, level: item.level, why: item.why,
-        changedAt: at, earlier: [], reachedOperator: told(item.verdict), endedAt: null, ending: null
+        changedAt: at, earlier: [], reachedOperator: told(item.verdict) || reached.has(item.key), endedAt: null, ending: null
       });
       continue;
     }
@@ -311,23 +363,24 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
     Object.assign(entry, { projects: item.projects, title: item.title, verdict: item.verdict, level: item.level, why: item.why });
     entry.reachedOperator ||= told(item.verdict);
   }
-  if (!result.unread) {
-    for (const entry of live.values()) {
-      if (open.has(entry.key)) continue;
-      entry.endedAt = at;
-      entry.ending = endedBy(entry.key) ?? "gone";
-    }
+  const readable = new Set(result.readable);
+  for (const entry of live.values()) {
+    if (open.has(entry.key) || !entry.projects.every((project) => readable.has(project))) continue;
+    entry.endedAt = at;
+    entry.ending = endedBy(entry.key) ?? "gone";
   }
   const ended = entries.filter((entry) => entry.endedAt).sort((a, b) => stable(a.endedAt!, b.endedAt!));
   const dropped = new Set(ended.slice(0, Math.max(0, ended.length - TRIAGE_KEEP)));
   return { schema: 1, updatedAt: at, entries: entries.filter((entry) => !dropped.has(entry)) };
 }
 
-/** Writes one pass to the record under its own lock. */
+/** Writes one pass to the record under its own lock. A pass older than the record's last one is dropped: it would reopen what has ended. */
 export function recordTriage(stateDir: string, result: Triage, endedBy: (key: string) => TriageEnding | null): TriageRecord {
   const file = triagePath(stateDir);
   return withFileLock(file, () => {
-    const next = foldTriage(readTriageRecord(stateDir), result, endedBy);
+    const record = readTriageRecord(stateDir);
+    if (record.updatedAt && Date.parse(result.observedAt) < Date.parse(record.updatedAt)) return record;
+    const next = foldTriage(record, result, endedBy);
     writeJsonAtomic(file, next);
     return next;
   });
@@ -374,6 +427,11 @@ export function triageEnding(facts: TriageFacts): (key: string) => TriageEnding 
   return (key) => {
     const [kind, slug, ...rest] = key.split(":");
     const id = rest.join(":");
+    if (kind === "fix") {
+      // slug is the check and the rest is the cause: Arcadia closes the card when the check passes, or the operator says it is fixed.
+      const answers = facts.cards.filter((card) => card.fixIt?.check === slug && card.fixIt.cause === id && card.answer).map((card) => card.answer!.by);
+      return answers.includes("operator") ? "operator" : answers.length ? "arcadia" : null;
+    }
     if (kind === "question" || kind === "card") {
       const answers = facts.cards.filter((card) => cardItemId(card) === key && card.answer).map((card) => card.answer!.by);
       return answers.includes("operator") ? "operator" : answers.length ? "arcadia" : null;

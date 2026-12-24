@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -47,8 +47,8 @@ const failedAttempt = (patch: Partial<TaskAttempt>): TaskAttempt => ({
 function run(items: WorkItem[], facts: Partial<TriageFacts> & { tasks?: LoopTask[] } = {}, snapshot: { uncertain?: boolean; waits?: { taskId: string; url: string }[] } = {}) {
   const projects = new Map<string, LoopProject>([["a", { slug: "a", tasks: facts.tasks ?? [] } as unknown as LoopProject]]);
   return triage(
-    { observedAt: at, uncertain: snapshot.uncertain ?? false, projects: [{ slug: "a", items, waits: snapshot.waits ?? [] }] } as unknown as Parameters<typeof triage>[0],
-    { projects, cards: facts.cards ?? [], board: facts.board ?? [], expectedBackAt: facts.expectedBackAt }
+    { observedAt: at, uncertain: snapshot.uncertain ?? false, projects: [{ slug: "a", items, waits: snapshot.waits ?? [], uncertain: snapshot.uncertain ?? false }] } as unknown as Parameters<typeof triage>[0],
+    { projects, cards: facts.cards ?? [], board: facts.board ?? [], expectedBackAt: facts.expectedBackAt, launch: facts.launch }
   );
 }
 
@@ -144,11 +144,40 @@ describe("triage pass", () => {
       ]
     } as unknown as Parameters<typeof triage>[0], { projects, cards, board: [] });
     expect(result.items).toHaveLength(1);
+    expect(result.items[0].why).toBe("It stops other work, and its date comes before you are next expected.");
     expect(result.items[0]).toMatchObject({
-      projects: ["a", "b"], level: 3, verdict: "tell-now", urgency: { kind: "date", at: inAnHour },
+      key: "fix:github-jobs:unpaid", move: "check-setup", projects: ["a", "b"], level: 3, verdict: "tell-now", urgency: { kind: "date", at: inAnHour },
       source: { itemIds: ["card:b:c2", "card:a:c1"], cardIds: ["c2", "c1"], requestIds: ["r2"] }
     });
     expect([...triageLevels(result)]).toEqual([["card:b:c2", 3], ["card:a:c1", 3]]);
+    const ending = triageEnding({ projects, board: [], cards: [{ ...cards[0], answer: { by: "arcadia" } } as DecisionCard] });
+    expect(ending("fix:github-jobs:unpaid")).toBe("arcadia");
+    expect(ending("fix:github-jobs:other")).toBeNull();
+  });
+
+  it("never hides a setup card whose effect isn't on record, and never merges one it couldn't read", () => {
+    const fix = (id: string): DecisionCard => ({ id, project: "a", kind: "fix-it", fixIt: { check: "ntfy", cause: "down", blocks: [] }, recommended: null } as unknown as DecisionCard);
+    const setup = (id: string, patch: Partial<WorkItem> = {}) => item(`card:a:${id}`, { cardId: id, move: "check-setup", heldTaskIds: null, ...patch });
+    const result = run([setup("c1"), setup("c2", { freshness: "stale", move: "refresh", withheld: true }), item("blocker", { heldTaskIds: ["x"] })], { cards: [fix("c1"), fix("c2")] });
+    expect(result.items.map((entry) => [entry.key, entry.level, entry.verdict])).toEqual([
+      ["card:a:c2", null, "unread"], ["blocker", 3, "tell-brief"], ["fix:ntfy:down", null, "tell-brief"]
+    ]);
+  });
+
+  it("does not hand the operator a step that isn't theirs to act on yet", () => {
+    const mine = task("mine", { owner: "operator" });
+    const items = [
+      item("task:a:mine", { move: "wait", tasks: linked(mine) }),
+      item("refused launch", { move: "check-launch", recommendable: false }),
+      item("launch", { move: "check-launch" })
+    ];
+    const pick = (result: ReturnType<typeof run>) => Object.fromEntries(result.items.map((entry) => [entry.key, [entry.actor, entry.verdict]]));
+    expect(pick(run(items, { tasks: [mine] }))).toEqual({
+      "task:a:mine": ["operator", "watch"], "refused launch": ["arcadia", "watch"], "launch": ["operator", "tell-brief"]
+    });
+    expect(run(items, { tasks: [mine] }).forOperator).toEqual(["launch"]);
+    // Where the app can't start agents' steps, none of them is the operator's.
+    expect(pick(run(items, { tasks: [mine], launch: false })).launch).toEqual(["arcadia", "watch"]);
   });
 
   it("is the same list whatever order the items arrive in", () => {
@@ -205,12 +234,29 @@ describe("triage record", () => {
   it("ends nothing on a pass that couldn't read everything, and opens a new entry when a key returns", () => {
     const open = item("step:a:S-1", { move: "do-step" });
     let record = foldTriage(empty, pass([open], at), () => null);
-    record = foldTriage(record, { ...run([], {}, { uncertain: true }), observedAt: inAnHour }, () => "operator");
+    const partial = { ...run([], {}, { uncertain: true }), observedAt: inAnHour };
+    expect(partial.readable).toEqual([]);
+    record = foldTriage(record, partial, () => "operator");
     expect(record.entries[0].endedAt).toBeNull();
     record = foldTriage(record, pass([], inAnHour), () => null);
     expect(record.entries[0]).toMatchObject({ ending: "gone", endedAt: inAnHour });
     record = foldTriage(record, pass([open], nextWeek), () => null);
     expect(record.entries.map((entry) => entry.endedAt)).toEqual([inAnHour, null]);
+  });
+
+  it("never counts a task the operator answered a question for", () => {
+    const work = task("work", { status: "needs-you" });
+    const asking = item("question:a:q", { tasks: linked(work), heldTaskIds: ["x"] });
+    const back = item("task:a:work", { owner: "agent", move: "wait", tasks: linked(work) });
+    // The task is seen alone, then its question stands in for it, then it returns and finishes.
+    let record = foldTriage(empty, pass([back], yesterday, [work]), () => null);
+    record = foldTriage(record, pass([asking], at, [work]), () => null);
+    expect(record.entries.find((entry) => entry.key === "task:a:work")).toMatchObject({ ending: "gone", reachedOperator: true });
+    record = foldTriage(record, pass([back], inAnHour, [work]), (key) => key.startsWith("question:") ? "operator" : null);
+    expect(record.entries.at(-1)).toMatchObject({ key: "task:a:work", endedAt: null, reachedOperator: true });
+    record = foldTriage(record, pass([], nextWeek), () => "arcadia");
+    expect(record.entries.filter((entry) => entry.ending === "arcadia")).toHaveLength(1);
+    expect(handledSince(record, yesterday)).toEqual([]);
   });
 
   it("keeps every open entry and only the newest ended ones", () => {
@@ -252,7 +298,7 @@ describe("triage on a host", () => {
     const on = host({ ARCADIA_TRIAGE: "1" });
     const view = on.api.triage()!;
     expect(view.items.map((entry) => [entry.title, entry.actor, entry.verdict, entry.level, entry.recommended])).toEqual([
-      ["Use this device?", "operator", "tell-brief", 3, "yes"], ["Check it", "arcadia", "handle", 4, null]
+      ["Use this device?", "operator", "tell-brief", 3, "yes"], ["Check it", "arcadia", "handle", null, null]
     ]);
     expect(view.items[0].source).toMatchObject({ cardIds: [on.card.id], taskIds: [on.first.id] });
     expect(view.handled).toEqual({ since: yesterday, count: 0, entries: [] });
@@ -277,6 +323,21 @@ describe("triage on a host", () => {
     recordTriagePass(api.store, { ARCADIA_LOOP: "1" }, new Date(inAnHour));
     expect(readTriageRecord(dir).entries.map((entry) => entry.ending)).toEqual(["operator", "arcadia"]);
     expect(api.triage()!.handled).toMatchObject({ count: 1, entries: [{ title: "Check it" }] });
+  });
+
+  it("writes the record from a tick only while switched on, and drops a pass older than the record", async () => {
+    const deps = { launcher: {} as never, provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "open" as const };
+    const off = host({});
+    await off.api.tick(deps);
+    expect(existsSync(triagePath(off.dir))).toBe(false);
+    const on = host({ ARCADIA_TRIAGE: "1" });
+    on.advance(inAnHour);
+    await on.api.tick(deps);
+    const written = readTriageRecord(on.dir);
+    expect(written.updatedAt).toBe(inAnHour);
+    expect(written.entries.map((entry) => entry.title)).toEqual(["Use this device?", "Check it"]);
+    recordTriagePass(on.api.store, { ARCADIA_LOOP: "1" }, new Date(at));
+    expect(readTriageRecord(on.dir)).toEqual(written);
   });
 
   it("answers the list with handled as null when the record can't be read", () => {

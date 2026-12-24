@@ -113,7 +113,8 @@ export interface LoopApiLike {
   refreshDue?(): void;
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
-  triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>): import("../../../src/loop/triage.ts").TriageView | null;
+  triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").TriageView | null;
+  triagePass?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").Triage | null;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
@@ -555,11 +556,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       const { projects, historyReadable } = snapshot;
       const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
       // With triage on, its importance leads the order; off, the order is as it was.
-      const sorted = api.triage?.(snapshot) ?? null;
+      const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
       return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined), snapshot);
     }),
 
-    triage: () => Promise.resolve().then(() => api.triage?.() ?? null),
+    triage: () => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch) ?? null),
 
     cards: (o) => Promise.resolve().then(() => {
       const query = { project: o?.project, open: o?.open === true ? true : undefined };
