@@ -1,6 +1,6 @@
 # Arcadia: what it is becoming, and why
 
-**Status: current thinking, logged 2026-12-02.** This records what the operator wants Arcadia to become. It is not a Plan, a Decision or an authority: it creates no work, changes no queue and approves nothing. Decisions, the active Plan and CONSTITUTION.md still govern. It will change, probably a lot, as real usage teaches us more.
+**Status: current thinking, logged 2026-12-02; references to the North Star and to unattended production updated 2026-12-23.** This records what the operator wants Arcadia to become. It is not a Plan, a Decision or an authority: it creates no work, changes no queue and approves nothing. Decisions, the active Plan and CONSTITUTION.md still govern. It will change, probably a lot, as real usage teaches us more.
 
 ## Provenance
 
@@ -13,9 +13,9 @@ The working tagline below is Clara's primary choice. The operator has not chosen
 ## How this relates to what Arcadia already is
 
 - **Blended, not replaced.** Arcadia's earlier purposes stand: a local-first project operating system, deterministic scripts first, local and cheap models before frontier ones, checked-in records, approvals before anything consequential. This vision describes the experience those foundations are meant to deliver.
-- **The North Star target is unchanged.** `NORTH_STAR.md` still says production runs for long unattended stretches, and its four gates are untouched. Unattended production is the engine this vision runs on. It has not yet crossed the acceptance threshold that would support this vision, so the vision is a direction, not a claim about what works today.
+- **The North Star is the near-term target.** Since 2026-12-23, `NORTH_STAR.md` says: "Every week, finished work from my live products reaches customers, and my part is a few prepared minutes, even when it's hard to start." This vision is the longer direction behind it, not a claim about what works today. When this was logged, the target was long unattended production runs; the operator paused that engine work on 2026-12-10 (`docs/strategy/current.md`).
 - **A reduced version may be enough, or better.** The operator said so directly. Nothing here commits Arcadia to every sentence below.
-- **Production comes first.** The operator's order on 2026-12-02: "All Workspace/Relay concerns are lower priority than anything related to the Production engine work. Do not allow Production progress to be slowed by this." Here "Relay" means the operator interface described below, not the coordinator handoff relay, which is Production engine work. This restates the existing production-first order and changes no current Plan ranking.
+- **Reaching customers comes first.** The operator's 2026-12-02 order put the Production engine ahead of everything about Relay. That order no longer applies: the engine is paused, and work that gets his live products to customers comes first. This changes no Plan, queue or authority.
 
 ---
 
@@ -84,7 +84,7 @@ Arcadia is becoming a way for one person to turn what they care about into real 
 
 **What it is not.** It is not a general-purpose chatbot, a pile of plans and metadata, a dashboard to watch, or another thing to babysit and re-check. It does not decide your purpose for you. And it is not a way around approval: deploying, publishing, spending and other consequential steps still wait for your yes.
 
-**Where it starts.** The first phase is installed on your own computer, not offered as a cloud service. For now, the engine that runs Arcadia's work unattended comes before Relay, and Relay is built so as not to slow it. How you will hear about results is a separate, configurable system, not Relay's job.
+**Where it starts.** The first phase is installed on your own computer, not offered as a cloud service. For now, getting finished work from the operator's live products to customers comes before the rest of this vision. How you will hear about results is a separate, configurable system, not Relay's job.
 
 The measure is simple. The limit on what gets made should be whatever you can express: the ideas you have, the outcomes you want, the problems you want solved. Arcadia should never be the bottleneck.
 
@@ -142,7 +142,7 @@ Imagine you want to make a game where a cat bounces on clouds. Usually you would
 
 - Arcadia is a local-first project operating system with an open source CLI ("Arcadia Core is the open source CLI, schema, and reporting engine"). Its stated principles already include "Use scripts before AI" and "Use local AI before expensive frontier models."
 - `PROJECT.md` says the clarification loop (capture, clarify with local AI, then a concrete next action or exactly one Decision) "is complete end to end." Its stated outcome, routing outcomes to the right Project and driving coding agents, is a goal; how much of it works end to end is not verified here.
-- Arcadia's own current target is "Production runs for long unattended stretches" (`NORTH_STAR.md`), and it has not yet crossed the acceptance threshold that would support this vision.
+- Arcadia's own current target is weekly releases that reach customers (`NORTH_STAR.md`, 2026-12-23). It is not met yet. Unattended production, the target when this was logged, never crossed its acceptance threshold and is paused.
 - Relay is not built. Arcadia's Relay-mode skill describes itself as "a clearly labelled simulation of the Relay experience until Relay v1.0 exists."
 - Not verified: learning over time, the decision-log experience, early "show it to me" deliveries, and use by non-technical people.
 - Note: `README.md` currently opens with a different framing ("the delivery layer for AI-built projects that have become hard to understand or finish"). If this vision becomes the public story, that opening would need a governed update, which this document does not make.

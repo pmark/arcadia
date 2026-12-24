@@ -15,11 +15,11 @@ records what we think now, why, and the experiments that will change our
 minds. It creates no work and grants no authority. Update the log at the
 bottom whenever an experiment reports or a fact below changes.
 
-**Current focus (operator, 2026-12-13, 3:47 PM Pacific):** "I want this to be
-captured somewhere in docs/ but our exclusive focus should be on releasing the
-Operator app to beta testers by next Friday." So until the beta ships
-(Friday 2026-12-18), this study is only a record. Nothing below gets built
-before then.
+**Current focus (2026-12-23):** finished work from the operator's live products
+reaches customers every week ([`NORTH_STAR.md`](../../../NORTH_STAR.md)). The
+beta planned for 2026-12-18 was called off. The experiments that need outside
+makers or paying strangers wait until that happens reliably, so their dates
+below, and the 2027-02-08 decision date, need resetting when they resume.
 
 ## The question
 
@@ -177,3 +177,8 @@ All retrieved 2026-12-13.
   full-blind-access vision. He kept a mostly hands-free voice mode for his own
   flow ("clean my house while maintaining a development flow state"). That is
   now a post-beta Action in the plan.
+- **2026-12-23:** The operator approved a new North Star: "Every week, finished
+  work from my live products reaches customers, and my part is a few prepared
+  minutes, even when it's hard to start." Releases that reach customers are the
+  measure and revenue is the check on them. The conclusion above is unchanged.
+  The beta, outside makers and paying strangers now wait.
