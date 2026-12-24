@@ -2,6 +2,7 @@
  * What the New project flow offers and says, shared by the app, the host and
  * the fixtures so every one of them writes the same words.
  */
+import { coordinatorName } from "./personaNames.ts";
 
 /**
  * Brand colours a new Project can pick from. Each keeps clear of the status
@@ -61,7 +62,7 @@ export function githubFrom(text: string): string | null {
 /** The first note in a new Project's room. */
 export function newProjectNote(title: string, goal: string): string {
   const what = goal.trim() ? ` It's for: ${goal.trim()}` : "";
-  return `${title} is new.${what} This is its room. Tell Rowan what you want first, and Rowan will plan it with you. Nothing starts until you say so.`;
+  return `${title} is new.${what} This is its room. Tell ${coordinatorName()} what you want first, and ${coordinatorName()} will plan it with you. Nothing starts until you say so.`;
 }
 
 /** How many characters a person sees (a family emoji or a flag is one). */

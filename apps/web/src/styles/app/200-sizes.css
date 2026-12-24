@@ -1,0 +1,283 @@
+/* ---------- Sizes for glyphs, marks and insignia (from size tokens) ---------- */
+.sz-sm {
+  width: calc(var(--size-glyph-status) * 1.5);
+  height: calc(var(--size-glyph-status) * 1.5);
+}
+.sz-md {
+  width: calc(var(--size-glyph-status) * 2);
+  height: calc(var(--size-glyph-status) * 2);
+}
+.sz-lg {
+  width: var(--size-glyph-mark);
+  height: var(--size-glyph-mark);
+}
+.sz-xl {
+  width: calc(var(--size-glyph-mark) * 2);
+  height: calc(var(--size-glyph-mark) * 2);
+}
+.mark.sz-md {
+  font-size: calc(var(--size-glyph-status) * 1.4);
+  border-radius: calc(var(--radius-control) / 2);
+}
+.mark.sz-lg {
+  font-size: calc(var(--size-glyph-mark) * 0.6);
+}
+.mark.sz-xl {
+  font-size: calc(var(--size-glyph-mark) * 1.2);
+  border-radius: var(--radius-card);
+}
+.insignia-plate.sz-lg {
+  width: calc(var(--size-glyph-mark) + var(--space-gap-related));
+  height: calc(var(--size-glyph-mark) + var(--space-gap-related));
+}
+.insignia-plate.sz-xl {
+  width: calc(var(--size-glyph-mark) * 2 + var(--space-gap-related));
+  height: calc(var(--size-glyph-mark) * 2 + var(--space-gap-related));
+}
+/* Card answers never take the brand accent (DESIGN.md §4). */
+.btn-answer {
+  background: var(--color-intent-neutral);
+  border-color: transparent;
+  color: var(--color-ink-inverse);
+}
+.taskbar {
+  display: flex;
+  gap: 2px;
+  height: var(--size-glyph-status);
+  border-radius: var(--radius-round);
+  overflow: hidden;
+}
+.taskbar-seg {
+  flex-basis: 0;
+  min-width: var(--size-glyph-status);
+  background: var(--color-status-unknown);
+}
+.taskbar-seg[data-status="done"] { background: var(--color-status-done); }
+.taskbar-seg[data-status="working"] { background: var(--color-status-working); }
+.taskbar-seg[data-status="waiting"] {
+  background: repeating-linear-gradient(90deg, var(--color-status-waiting) 0 4px, transparent 4px 6px);
+}
+.taskbar-seg[data-status="attention"] { background: var(--color-status-attention); }
+.taskbar-seg[data-status="failed"] { background: var(--color-status-failed); }
+.taskbar-seg[data-status="idle"] { background: var(--color-line-subtle); }
+/* A project tile's bar and, under it, each segment's count and name (Portfolio.tsx TaskBar). */
+.taskbar-block {
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.taskbar-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-ink-secondary);
+}
+.taskbar-key > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+/* Long titles wrap inside the tile instead of pushing it wider than a phone. */
+.tile-head > .grow {
+  min-width: 0;
+}
+.tile-title {
+  overflow-wrap: anywhere;
+}
+/* "What the bars mean": a disclosure above the project tiles, never inside one. */
+.bar-key {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-gap-related);
+  margin-block-end: var(--space-gap-related);
+}
+.bar-key-toggle {
+  min-height: var(--size-target-min);
+}
+.bar-key-panel {
+  justify-self: stretch;
+  display: grid;
+  gap: var(--space-gap-related);
+  justify-items: start;
+}
+.bar-key-list {
+  display: grid;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bar-key-list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.taskbar-swatch {
+  display: inline-block;
+  flex: none;
+  width: calc(var(--size-glyph-status) * 2.5);
+  height: var(--size-glyph-status);
+  border-radius: var(--radius-round);
+}
+@media (max-width: 700px) {
+  .wordmark {
+    display: none;
+  }
+  /* The memory chip keeps its glyphs; its words stay in the accessible name. */
+  .memory-chip .memory-words {
+    display: none;
+  }
+}
+
+/* The room is the conversation alone until a view (Map, Docs, Crew) opens beside it; a phone shows one at a time. */
+.project[data-pane="talk"] {
+  grid-template-columns: minmax(0, 1fr);
+  /* Alone, the conversation keeps a readable width on a wide desk. */
+  max-width: calc(var(--space-measure) * 1.4);
+  margin-inline: auto;
+  width: 100%;
+}
+.views-button {
+  gap: var(--space-gap-tight);
+}
+.pane-map-head {
+  flex-wrap: nowrap;
+}
+/* Five views in one pill: on a narrow phone the pill scrolls sideways (the chosen one kept in view) and never runs under the close button. */
+.pane-map-head .tabs {
+  min-inline-size: 0;
+  gap: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.pane-map-head .tabs[data-more="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.pane-map-head .tabs[data-more="start"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+}
+.pane-map-head .tabs[data-more="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+}
+.pane-map-head .tabs::-webkit-scrollbar {
+  display: none;
+}
+.pane-map-head .tabs .seg-item {
+  flex: 1 0 auto;
+  padding-inline: var(--space-gap-related);
+}
+.pane-map-head > .btn {
+  flex: none;
+}
+@media (max-width: 900px) {
+  .project[data-pane="map"] .pane-talk {
+    display: none;
+  }
+}
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  max-width: var(--space-measure);
+}
+.md p,
+.md-list,
+.md-quote {
+  margin: 0;
+}
+.md-list {
+  padding-left: var(--space-inset-card);
+}
+.md-quote {
+  padding-left: var(--space-inset-control);
+  border-left: 3px solid var(--color-line-strong);
+  color: var(--color-ink-secondary);
+}
+.md code,
+.md-code {
+  font-family: var(--font-mono);
+  font-size: var(--type-small-size);
+  background: var(--color-surface-sunken);
+  border-radius: calc(var(--radius-control) / 2);
+  padding: 0 var(--space-gap-tight);
+}
+.md-code {
+  display: block;
+  overflow: auto;
+  padding: var(--space-inset-control);
+}
+.md li + li {
+  margin-top: var(--space-gap-tight);
+}
+.md li > .md-list {
+  margin-top: var(--space-gap-tight);
+}
+.md li > .md-item-lead {
+  display: block;
+}
+.md-rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--color-line-subtle);
+}
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+}
+.md-table-wrap:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.md-table {
+  border-collapse: collapse;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+}
+.md-table th,
+.md-table td {
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-bottom: 1px solid var(--color-line-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+.md-table th {
+  font-weight: var(--type-heading-weight);
+  border-bottom-color: var(--color-line-strong);
+}
+.md del {
+  color: var(--color-ink-secondary);
+}
+.md-task {
+  color: var(--color-ink-secondary);
+}
+/* In a chat bubble or card the bubble sets the measure, and headings stay small. */
+.md-compact {
+  max-width: none;
+}
+.md-compact :is(h3, h4) {
+  margin: 0;
+}
+.md-compact :is(h3, h4):not(:first-child) {
+  margin-top: var(--space-gap-tight);
+}
+.md.t-small code,
+.md.t-small .md-code {
+  font-size: inherit;
+}
+/* A code block inside a sunken bubble lifts to the panel so it still reads as code. */
+.companion-bubble .md code,
+.companion-bubble .md-code {
+  background: var(--color-surface-panel);
+  box-shadow: inset 0 0 0 1px var(--color-line-subtle);
+}
+.companion-bubble .md-code code {
+  box-shadow: none;
+}
+div.companion-bubble {
+  white-space: normal;
+}

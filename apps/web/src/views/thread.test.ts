@@ -20,13 +20,14 @@ import { earlierSentence, lineSentence, threadSentence } from "../voice/sentence
 import { contrast, hexToRgb } from "../design/brand.ts";
 import { markedMessages, matchThread, speakerOf, threadFold, threadOfCard, THREAD_NEWEST } from "../design/thread.ts";
 import { ThreadMark } from "../components/ThreadMark.tsx";
-import { ThreadView } from "./ThreadView.tsx";
+import { ThreadView, forwardedIn, turnIn } from "./ThreadView.tsx";
 import { HistoryView } from "./Conversation.tsx";
 import { RoomView } from "./Room.tsx";
 import { NARROW, threadShowsRoom, type FullProject } from "./Project.tsx";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const SLUG = "ppn";
-const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const css = appCss();
 const tokens = readFileSync(fileURLToPath(new URL("../styles/tokens.css", import.meta.url)), "utf8");
 
 const wrap = (source: OperatorSource, el: ReactElement) => renderToStaticMarkup(createElement(SourceProvider, { source, children: createElement(TalkProvider, { children: el }) }));
@@ -168,7 +169,7 @@ describe("2. summary line, then the open card, the first message, '⌃ N', and t
 describe("3. speakers, with token contrast checks", () => {
   it("draws the operator solid, Rowan on a plate with no name line, workers dashed under their name, Arcadia as a notice", async () => {
     const { html } = await view([op("Ship it"), by("rowan", "On it"), by("ellis", "PR is green"), msg({ kind: "system" }, "Task started")]);
-    const line = (speaker: string) => new RegExp(`<li class="tmsg" data-speaker="${speaker}">(.*?)</li>`, "s").exec(html)![1];
+    const line = (speaker: string) => new RegExp(`<li class="tmsg" data-speaker="${speaker}" data-id="[^"]*">(.*?)</li>`, "s").exec(html)![1];
     expect(line("operator")).toMatch(/class="tmsg-bubble"/);
     expect(line("operator")).not.toContain("insignia");
     expect(line("coordinator")).toMatch(/^<span class="insignia-plate sz-lg">/);
@@ -455,5 +456,126 @@ describe("a thread opened from a view on a phone shows the room it renders in", 
     const em = Number(/max-width: ([\d.]+)em/.exec(NARROW)?.[1]);
     const rule = new RegExp(`@media \\(max-width: ${em * 16}px\\) \\{\\s*\\.project\\[data-pane="map"\\] \\.pane-talk \\{\\s*display: none;`);
     expect(css).toMatch(rule);
+  });
+});
+
+describe("calm and quick (pmark, 2026-12-20)", () => {
+  it("draws work handed into a task's thread as one forwarded card, with where it came from under it", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Fix the intake email" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const pill = msg({ kind: "system" }, "Started from [Intake](#/p/ppn/thread/topic%3Aintake)", { thread });
+    const said = msg({ kind: "operator" }, "Fix the intake email", { thread });
+    const reply = by("ellis", "On it");
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [pill, said, { ...reply, thread }], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html).toMatch(/<li class="tmsg" data-speaker="forwarded" data-id="m\d+"><figure class="tmsg-forward"><blockquote class="tmsg-forward-card">/);
+    expect(visible(html)).toContain("You Fix the intake email");
+    expect(visible(html)).toContain("Forwarded from Intake");
+    expect(html).toContain('href="#/p/ppn/thread/topic%3Aintake"');
+    // The "Started from" pill is folded into the card, and the words are not drawn twice.
+    expect(visible(html)).not.toContain("Started from");
+    expect(html.match(/Fix the intake email/g)).toHaveLength(1);
+    expect(rule(".tmsg-forward-card")).toContain("dashed");
+  });
+
+  it("keeps the forwarded card at the head of a long thread, out of the fold, and the folded count leaves the pill out", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Fix the intake email" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const pill = msg({ kind: "system" }, "Started from [Intake](#/p/ppn/thread/topic%3Aintake)", { thread });
+    const said = msg({ kind: "operator" }, "Fix the intake email", { thread });
+    const more = Array.from({ length: THREAD_NEWEST + 3 }, (_, i) => ({ ...by("ellis", `Step ${i + 1}`), thread }));
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [pill, said, ...more], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html.indexOf('data-speaker="forwarded"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-speaker="forwarded"')).toBeLessThan(html.indexOf("thread-earlier"));
+    expect(html).toContain(`aria-label="Show 3 earlier messages"`);
+  });
+
+  it("finds the Started-from line among Arcadia's notes, and heads the thread with the card even when a note came first", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Fix the intake email" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const note = msg({ kind: "system" }, "Task started", { thread });
+    const pill = msg({ kind: "system" }, "Started from [Intake](#/p/ppn/thread/topic%3Aintake)", { thread });
+    const queued = msg({ kind: "system" }, "Queued", { thread });
+    const said = msg({ kind: "operator" }, "Fix the intake email", { thread });
+    const more = Array.from({ length: THREAD_NEWEST + 3 }, (_, i) => ({ ...by("ellis", `Step ${i + 1}`), thread }));
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    expect(forwardedIn([note, pill, queued, said], t, project)).toMatchObject({ said: said.id, pill: pill.id, from: "[Intake](#/p/ppn/thread/topic%3Aintake)" });
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [note, pill, queued, said, ...more], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html.indexOf('data-speaker="forwarded"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-speaker="forwarded"')).toBeLessThan(html.indexOf("thread-earlier"));
+    expect(visible(html)).not.toContain("Started from");
+  });
+
+  it("says General when the work was asked for there (a turn in General leaves no line), and nothing for a task not asked for in words", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const t = summary({ key: `task:${task.id}`, about: { kind: "task", id: task.id } });
+    const said = op("Make it shorter");
+    expect(forwardedIn([said], t, { ...s.project, tasks: [{ ...task, ask: "Make it shorter" }] })).toEqual({ said: said.id, pill: null, from: "[General](#/p/ppn/thread/topic%3Ageneral)" });
+    expect(forwardedIn([said], t, { ...s.project, tasks: [{ ...task, ask: undefined }] })).toBeNull();
+    // Words typed in the task's thread later are the operator's own line, not forwarded.
+    expect(forwardedIn([said], t, { ...s.project, tasks: [{ ...task, ask: "Fix the billing page" }] })).toBeNull();
+    expect(forwardedIn([op("Please   make it SHORTER today")], t, { ...s.project, tasks: [{ ...task, ask: "make it shorter" }] })?.from).toContain("General");
+    expect(forwardedIn([by("rowan", "Earlier"), said], t, { ...s.project, tasks: [{ ...task, ask: "Make it shorter" }] })).toBeNull();
+    expect(forwardedIn([said], summary({ about: { kind: "topic", id: "general" } }), s.project)).toBeNull();
+  });
+
+  it("heads each thread a turn handed out with the words it was asked with, from its Started-from line", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Finish the demos, fix the copy and build the import" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const pill = msg({ kind: "system" }, "Started from [General](#/p/ppn/thread/topic%3Ageneral)", { thread });
+    const note = msg({ kind: "system" }, "Started “Finish the demos” with Ellis", { thread });
+    const later = msg({ kind: "operator" }, "Make the first one shorter", { thread });
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    expect(forwardedIn([pill, note], t, project)).toEqual({ said: pill.id, pill: pill.id, from: "[General](#/p/ppn/thread/topic%3Ageneral)", words: "Finish the demos, fix the copy and build the import" });
+    // Words typed in the thread later don't take the card's place.
+    expect(forwardedIn([pill, note, later], t, project)?.said).toBe(pill.id);
+    // Someone speaking first: nothing was forwarded.
+    expect(forwardedIn([by("rowan", "Earlier"), pill], t, project)).toBeNull();
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [pill, note, later], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html).toContain('data-speaker="forwarded"');
+    expect(html).toContain("Finish the demos, fix the copy and build the import");
+    expect(visible(html)).not.toContain("Started from");
+  });
+
+  it("hangs the threads a reply started under it, each opening its thread, with its state", async () => {
+    const s = await setting();
+    const [a, b] = s.project.tasks;
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === a.id ? { ...x, status: "running" as const, openCardId: null } : x.id === b.id ? { ...x, status: "ready" as const, openCardId: null } : x)) };
+    const reply: ConversationMessage = { ...by("rowan", "I'm starting all of it now."), parts: [{ kind: "text", text: "I'm starting all of it now." }, { kind: "started", tasks: [a.id, b.id] }] };
+    const html = wrap(s.source, createElement(HistoryView, { project, people: s.people, messages: [reply], cards: [], threads: [] }));
+    expect(html).toContain('aria-label="Threads it started"');
+    expect(html).toContain(`href="#/p/ppn/thread/task%3A${a.id}"`);
+    expect(html).toContain(`href="#/p/ppn/thread/task%3A${b.id}"`);
+    expect(html.indexOf(a.title)).toBeLessThan(html.indexOf(b.title));
+    expect(html).toMatch(/data-status="working"[\s\S]*data-status="waiting"/);
+  });
+
+  it("draws the words just sent, and the reply as it streams, only in the thread they were sent in", () => {
+    const turn = { said: null, text: "On it", tool: null, reply: null, words: "Ship it", about: { kind: "task" as const, id: "t1" } };
+    expect(turnIn(turn, { key: "task:t1" })).toBe(turn);
+    expect(turnIn(turn, { key: "task:t2" })).toBeUndefined();
+    expect(turnIn({ ...turn, about: undefined }, { key: "topic:general" })).toBeDefined();
+    // Once the host files it, its thread is where it was filed.
+    expect(turnIn({ ...turn, said: { ...op("Ship it"), thread: { key: "topic:billing", title: "Billing" } } }, { key: "topic:billing" })).toBeDefined();
+    // The host's own word on where it went wins over where it was asked.
+    expect(turnIn({ ...turn, said: { ...op("Ship it"), thread: undefined, about: { kind: "task", id: "t2" } } }, { key: "task:t2" })).toBeDefined();
+    // A turn sent without words (nothing to draw) is never drawn here.
+    expect(turnIn({ ...turn, words: undefined }, { key: "task:t1" })).toBeUndefined();
+  });
+
+  it("scrolls in its own box, which never drags the room behind it, and arrivals rise in calmly", () => {
+    expect(rule(".thread-scroll")).toMatch(/overflow: auto/);
+    expect(rule(".thread-scroll")).toMatch(/overscroll-behavior: contain/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) {\s*\.tmsg-enter {/);
   });
 });

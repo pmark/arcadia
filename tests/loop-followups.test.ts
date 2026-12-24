@@ -43,6 +43,9 @@ class FakeLauncher implements WorkerLauncher {
 function setup(start = "2026-12-10T12:00:00Z") {
   const state = tempDir();
   const repo = tempDir();
+  // The project's own repository, as its checkout's origin names it.
+  mkdirSync(path.join(repo, ".git"));
+  writeFileSync(path.join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/ppn.git\n');
   let now = new Date(start);
   const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => now);
   api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
@@ -50,9 +53,13 @@ function setup(start = "2026-12-10T12:00:00Z") {
   api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });
   const launcher = new FakeLauncher();
   const merges = new Map<string, MergeState>();
-  const tick = () => api.tick({ launcher, provider: "claude", spendCheck: () => ({ ok: true }), mergeCheck: async (url) => merges.get(url) ?? "open" });
+  // A PR's head branch, when a test names one: asked about another branch, the check reads "unknown", as GitHub's does.
+  const heads = new Map<string, string>();
+  const mergeCheck = async (url: string, options?: { headPrefix?: string }): Promise<MergeState> =>
+    options?.headPrefix !== undefined && !(heads.get(url) ?? "").startsWith(options.headPrefix) ? "unknown" : merges.get(url) ?? "open";
+  const tick = () => api.tick({ launcher, provider: "claude", spendCheck: () => ({ ok: true }), mergeCheck });
   const advance = (minutes: number) => { now = new Date(now.getTime() + minutes * 60_000); };
-  return { api, launcher, tick, advance, merges, repo, state };
+  return { api, launcher, tick, advance, merges, heads, repo, state };
 }
 
 describe("persona routing", () => {
@@ -114,6 +121,116 @@ describe("done means merged", () => {
     expect(api.getProject("ppn").plans[0].status).toBe("approved");
     api.answerCard(card.id, { optionId: "retry" });
     expect(api.getProject("ppn").tasks[0].status).toBe("ready");
+  });
+
+  it("files a failed task's card once the pull request it was stuck on merges", async () => {
+    const { api, launcher, tick, merges, heads } = setup();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    const first = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"], dependsOn: [first.id] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    const pr = "https://github.com/acme/ppn/pull/9";
+    heads.set(pr, `loop/${first.id}-att_1`);
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "Opened draft PR #9; phone check refused.", links: [pr] });
+    await tick();
+    const [card] = api.listCards({ open: true });
+    expect(card.kind).toBe("failed");
+    expect(api.getProject("ppn").tasks[0].status).toBe("needs-you");
+
+    // Still open: nothing changes.
+    await tick();
+    expect(api.listCards({ open: true }).map((item) => item.id)).toEqual([card.id]);
+
+    merges.set(pr, "merged");
+    await tick();
+    expect(api.listCards({ open: true })).toEqual([]);
+    const filed = api.listCards().find((item) => item.id === card.id)!;
+    expect(filed.answer?.by).toBe("arcadia");
+    expect(filed.answer?.note).toContain("merged");
+    const task = api.getProject("ppn").tasks[0];
+    expect(task.status).toBe("done");
+    expect(task.openCardId).toBeNull();
+    expect(task.mergedAt).not.toBeNull();
+    await tick();
+    expect(launcher.started.map((request) => request.task.title)).toEqual(["Build A", "Build B"]);
+  });
+
+  it("never closes a card for a pull request the task didn't open, on another repository, or for a failure that wasn't blocked", async () => {
+    const { api, launcher, tick, merges, heads } = setup();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    for (const title of ["Cites", "Elsewhere", "Code"]) api.addTask("ppn", { planId: plan.id, title, acceptance: ["a"] });
+    api.updateSettings("ppn", { maxConcurrent: 3 });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    for (let i = 0; i < 3; i += 1) await tick();
+    const [cites, elsewhere, code] = api.getProject("ppn").tasks;
+    const cited = "https://github.com/acme/ppn/pull/1";
+    heads.set(cited, "loop/task_someone_else-att_1");
+    const other = "https://github.com/other/repo/pull/2";
+    heads.set(other, `loop/${elsewhere.id}-att_1`);
+    const own = "https://github.com/acme/ppn/pull/3";
+    heads.set(own, `loop/${code.id}-att_1`);
+    for (const url of [cited, other, own]) merges.set(url, "merged");
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "stuck; see the earlier PR", links: [cited] });
+    launcher.finish(2, { kind: "failed", cause: "blocked", summary: "stuck", links: [other] });
+    launcher.finish(3, { kind: "failed", cause: "code", summary: "tests fail", links: [own] });
+    await tick();
+    await tick();
+    expect(api.listCards({ open: true })).toHaveLength(3);
+    expect(api.getProject("ppn").tasks.filter((task) => [cites.id, elsewhere.id, code.id].includes(task.id)).map((task) => task.status)).toEqual(["needs-you", "needs-you", "needs-you"]);
+  });
+
+  it("keeps the operator's answer when he answers while GitHub is being asked", async () => {
+    const state = tempDir();
+    const repo = tempDir();
+    mkdirSync(path.join(repo, ".git"));
+    writeFileSync(path.join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/ppn.git\n');
+    const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => new Date("2026-12-10T12:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
+    api.setEnabled(true);
+    api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });
+    const launcher = new FakeLauncher();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    const task = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    const pr = "https://github.com/acme/ppn/pull/11";
+    let answerDuringCheck = false;
+    const mergeCheck = async (): Promise<MergeState> => {
+      if (answerDuringCheck) {
+        const [card] = api.listCards({ open: true });
+        api.answerCard(card.id, { optionId: "skip" });
+      }
+      return "merged";
+    };
+    const tick = () => api.tick({ launcher, provider: "claude", spendCheck: () => ({ ok: true }), mergeCheck });
+    await tick();
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "stuck", links: [pr] });
+    // The tick that records the failure checks its PR at once; the operator skips it in that moment.
+    answerDuringCheck = true;
+    await tick();
+    const card = api.listCards().find((item) => item.taskId === task.id)!;
+    expect(card.answer?.by).toBe("operator");
+    expect(card.answer?.optionId).toBe("skip");
+    expect(api.getProject("ppn").tasks[0].mergedAt ?? null).toBeNull();
+  });
+
+  it("leaves a failed card alone when its pull request closed unmerged or it linked none", async () => {
+    const { api, launcher, tick, merges } = setup();
+    const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
+    api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
+    api.addTask("ppn", { planId: plan.id, title: "Build B", acceptance: ["b"] });
+    api.updateSettings("ppn", { maxConcurrent: 2 });
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    await tick();
+    const pr = "https://github.com/acme/ppn/pull/10";
+    launcher.finish(1, { kind: "failed", cause: "blocked", summary: "stuck", links: [pr] });
+    launcher.finish(2, { kind: "failed", cause: "code", summary: "tests fail", links: ["https://example.com/log"] });
+    await tick();
+    merges.set(pr, "closed");
+    await tick();
+    expect(api.listCards({ open: true })).toHaveLength(2);
+    expect(api.getProject("ppn").tasks.map((task) => task.status)).toEqual(["needs-you", "needs-you"]);
   });
 
   it("recognises only GitHub pull request URLs", () => {

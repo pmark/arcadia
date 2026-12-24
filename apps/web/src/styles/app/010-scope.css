@@ -1,0 +1,31 @@
+/* ---------- Scope: portfolio and Project brand (DESIGN.md §4) ---------- */
+:root {
+  --tint-cast: transparent;
+  --sky-zenith: var(--color-surface-canvas);
+  --sky-horizon: var(--color-surface-canvas);
+}
+[data-branded] {
+  --color-brand-accent: var(--scope-accent-light);
+  --color-brand-accent-ink: var(--scope-accent-ink-light);
+  --color-brand-accent-text: var(--scope-accent-text-light);
+  --tint-cast: var(--scope-tint-light);
+}
+:root[data-scheme="dark"] [data-branded] {
+  --color-brand-accent: var(--scope-accent-dark);
+  --color-brand-accent-ink: var(--scope-accent-ink-dark);
+  --color-brand-accent-text: var(--scope-accent-text-dark);
+  --tint-cast: var(--scope-tint-dark);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) [data-branded] {
+    --color-brand-accent: var(--scope-accent-dark);
+    --color-brand-accent-ink: var(--scope-accent-ink-dark);
+    --color-brand-accent-text: var(--scope-accent-text-dark);
+    --tint-cast: var(--scope-tint-dark);
+  }
+}
+[data-scope] {
+  transition:
+    --color-brand-accent var(--motion-duration-settle) var(--motion-ease-standard),
+    background-color var(--motion-duration-settle) var(--motion-ease-standard);
+}

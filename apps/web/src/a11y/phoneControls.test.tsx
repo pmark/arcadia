@@ -165,11 +165,13 @@ describe("a step's sheet", () => {
     expect(burner, "a Back burner button").toBeTruthy();
     expect(list.compareDocumentPosition(burner) & Node.DOCUMENT_POSITION_FOLLOWING, "Back burner comes after the instructions").toBeTruthy();
 
-    // What the instruction view keeps: numbered ticks, Copy, Done next part. (The sheet has no read-aloud
-    // button of its own today; the voice preview's "read" is untouched by this change.)
+    // What the instruction view keeps: numbered ticks, the current part's link, Done next part. One instruction
+    // at a time (zen-handoffs): part 3's Copy waits for its turn. (The sheet has no read-aloud button of its own
+    // today; the voice preview's "read" is untouched by this change.)
     expect([...list.querySelectorAll(".tick")].map((t) => t.getAttribute("aria-label"))).toEqual(["Part 1: not done", "Part 2: not done", "Part 3: not done", "Part 4: not done"]);
     expect(words(list.querySelector(".instruction-next"))).toMatch(/^Done, next part/);
-    expect([...sheet.querySelectorAll("button")].some((b) => /^Copy/.test(words(b)))).toBe(true);
+    expect(words(list.querySelector(".instruction-link"))).toMatch(/^Open example\.com/);
+    expect([...sheet.querySelectorAll("button")].some((b) => /^Copy/.test(words(b)))).toBe(false);
 
     // Escape closes it and focus goes back to the step on the board.
     await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -197,7 +199,7 @@ describe("words on the sky and worker links", () => {
   });
 
   it("the corner holding the merge button and the companion is the one the reserved row hangs on", async () => {
-    await open("#/");
+    await open("#/focus");
     const corner = document.querySelector("aside.corner")!;
     expect(corner.getAttribute("aria-label")).toBe("Rowan and pull requests");
   });

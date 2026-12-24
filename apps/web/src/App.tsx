@@ -27,6 +27,7 @@ import { Project } from "./views/Project.tsx";
 import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
+import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
@@ -37,10 +38,12 @@ import { CatchUpFab } from "./components/CatchUpFab.tsx";
 import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
+import { PersonaNamesSync, usePersonaNames } from "./client/personaNames.tsx";
+import { coordinatorName } from "./contract/personaNames.ts";
 import { OutboxRunner } from "./client/outbox.ts";
 import { OfflineBar } from "./components/OfflineBar.tsx";
-import { ZEN } from "./client/labs.ts";
-import { setZenFull, useZenFull } from "./client/zen.ts";
+import { isZenHome, useSavedHome } from "./client/zen.ts";
+import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
@@ -59,8 +62,20 @@ export function App({ labs = false }: { labs?: boolean }) {
   const pairing = pairs.length > 0 || place.name === "pair";
   const device = pairing ? pairDeviceId() : undefined;
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
+  // The room display is passive: the sky and the portfolio, with no header, companion, announcements or voice.
+  // A paired big screen stays in the session here too, so the host can let it go first with a milestone moment (REQ-11).
+  if (place.name === "display") {
+    return (
+      <SessionProvider enabled={pairing} role={remote ? "remote" : "stage"} device={device}>
+        <Sky />
+        <Ambient />
+      </SessionProvider>
+    );
+  }
   return (
     <AnnouncerProvider>
+      {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
+      <PersonaNamesSync />
       <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
         {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
         <VoiceProvider enabled={labs || pairing}>
@@ -80,15 +95,13 @@ export function App({ labs = false }: { labs?: boolean }) {
  */
 function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const place = usePlace();
+  usePersonaNames();
   const newProject = useNewProject(place.name === "new");
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const projectBrand: Brand | null =
     place.name === "project" ? (portfolio.data?.projects.find((p) => p.slug === place.slug)?.brand ?? null) : null;
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
-  // Zen Mode (?zen=1): the board is the calm home and nothing else draws over it, until "Full view".
-  const zenFull = useZenFull();
-  // A link to one step or card opens that place, with the way back to calm in the header.
-  const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  const calm = isZenHome(place, useSavedHome());
   // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
   useCardAnnouncements();
   // Each coordinator message too, on every place: not only where the companion is drawn.
@@ -131,6 +144,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "voice-menu" ? (
               <VoiceMenu />
+            ) : place.name === "health" ? (
+              <HealthPage />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
             ) : place.name === "activity" ? (
@@ -141,7 +156,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <BriefView />
             ) : place.name === "settings" ? (
               <PortfolioSettingsView row={place.row} field={place.field} />
-            ) : (
+            ) : place.name === "display" ? null : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} />
             )}
           </main>
@@ -150,7 +165,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
-          <aside className="corner" aria-label="Rowan and pull requests">
+          <aside className="corner" aria-label={`${coordinatorName()} and pull requests`}>
             <MergeDock />
             <Companion portfolio={portfolio.data ?? null} />
           </aside>
@@ -173,18 +188,17 @@ function Places() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
   const waiting = needsYouCount(cards.data ?? []);
-  const zenFull = useZenFull();
-  const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  const calmHome = isZenHome(place, useSavedHome());
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
   // An update under way pings it too, until the page is back on the new build.
   const talking = useNetworkBusy();
   const updating = useUpdating();
   const busy = talking || updating;
   return (
-    <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined}>
+    <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
       <BackButton place={place} portfolio={p ?? null} />
-      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
+      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Home">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (
             <Mark brand={p.brand} size="lg" fallback="arcadia" />
@@ -202,17 +216,14 @@ function Places() {
         <span className="wordmark">arcadia</span>
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
-      {ZEN && !calmHome && place.name !== "remote" && (
-        <button type="button" className="btn btn-quiet zen-back" aria-label="Back to calm" onClick={() => {
-          setZenFull(false);
-          window.location.hash = href({ name: "board", step: null });
-        }}>
-          <span aria-hidden="true">‹ </span>Calm
-        </button>
+      {!calmHome && place.name !== "remote" && (
+        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to Zen">
+          <span aria-hidden="true">‹ </span>Zen
+        </a>
       )}
       {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new" || place.name === "vision") && (
         <span className="seg">
-          <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
+          <a className="seg-item" href={href({ name: "board", step: null, home: "full" })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
             {waiting > 0 && " "}
             {waiting > 0 && (
@@ -269,6 +280,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <ActivityTicker quiet={phone} />}
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
+      {!phone && <a className="btn btn-quiet" href={href({ name: "health" })}>Health &amp; Status</a>}
       {!phone && (
         <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
           <span aria-hidden="true">🧪</span>
@@ -387,6 +399,9 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
               </span>
             </div>
           )}
+          <a className="btn btn-quiet menu-item" href={href({ name: "health" })} onClick={() => close(false)}>
+            <span className="grow">Health &amp; Status</span>
+          </a>
           <a className="btn btn-quiet menu-item" href={href({ name: "settings", row: null, field: null })} onClick={() => close(false)}>
             <GearGlyph />
             <span className="grow stack" style={{ gap: 0 }}>

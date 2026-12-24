@@ -8,6 +8,9 @@
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
 import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
+import { cardSelectionRevision } from "../../../src/loop/cards.ts";
+import { rankReadyWork } from "../../../src/loop/workPriority.ts";
+import { withWorkStatus } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -66,7 +69,7 @@ import {
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
-import { composeDigest, markSeen, sinceOf } from "../src/design/digest.ts";
+import { digestFor, digestStart, markSeen } from "../src/design/digest.ts";
 import { briefSince, composeBrief } from "../src/design/brief.ts";
 import { VisitStore } from "./visits.ts";
 import { lastFinished, planCounts, startRefusal } from "../src/design/plans.ts";
@@ -96,11 +99,16 @@ export interface LoopApiLike {
   visionTrace?: import("../../../src/loop/api.ts").LoopApi["visionTrace"];
   recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
-  listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null }[];
+  listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null; unavailable?: string }[];
+  readableProjects?(): ReturnType<LoopApiLike["listProjects"]>;
   getProject(slug: string): LoopProject;
-  personas(): { id: PersonaId; name: string; role: string; stance: string }[];
+  readableProject?(slug: string): LoopProject;
+  personas(): { id: PersonaId; name: string; role: string; stance: string; defaultName?: string }[];
   listCards(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
-  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null }): DecisionCard;
+  cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
+  observeRequestWaits?(): void;
+  answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard;
+  workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
@@ -187,7 +195,7 @@ export interface SessionNotes {
  * Starts one board step's worker (LoopApi.launchBoardStep with the host's
  * launcher). Present only when the host turned launching on.
  */
-export type BoardLauncher = (code: string) => Promise<unknown>;
+export type BoardLauncher = (code: string, expectedRevision?: string, requestKey?: string) => Promise<unknown>;
 
 /** Starts work asked for in the conversation (LoopApi.startConversationTask with the host's launcher). Present only when launching is on. */
 export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
@@ -422,7 +430,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     portfolio: () =>
       Promise.resolve().then((): Portfolio => {
         const cards = api.listCards({ open: true });
-        const projects: ProjectSummary[] = api.listProjects().map((s) => {
+        const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
+          if (s.unavailable) return {
+            slug: s.slug, title: s.title, brand: null, summary: s.unavailable, unavailable: s.unavailable,
+            health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null,
+            milestoneEvidence: { status: "unknown" }
+          };
           const p = project(s.slug);
           const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
@@ -443,7 +456,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             plans: planCounts(p),
-            lastDone: lastFinished(p.tasks)
+            lastDone: lastFinished(p.tasks),
+            milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -464,7 +478,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     project: (slug) =>
       Promise.resolve().then(() => {
-        const p = project(slug);
+        const p = api.readableProject ? guard(() => api.readableProject!(slug)) : project(slug);
         const launchers = opts.devServices?.list(slug) ?? [];
         return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
       }),
@@ -472,7 +486,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     personas: () =>
       Promise.resolve(
         api.personas().map(
-          (p): Persona => ({ id: p.id, name: p.name, role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
+          (p): Persona => ({ id: p.id, name: p.name, ...(p.defaultName ? { defaultName: p.defaultName } : {}), role: REGISTERED_ROLE[p.id] ?? "implementer", title: p.role, purpose: firstSentence(p.stance) })
         )
       ),
 
@@ -522,17 +536,32 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
-    cards: (o) => Promise.resolve().then(() => api.listCards({ project: o?.project, open: o?.open === true ? true : undefined }).filter((c) => (o?.open === false ? !!c.answer : true))),
+    workPriority: () => Promise.resolve().then(() => {
+      const snapshot = api.workSnapshot?.();
+      if (!snapshot) return null;
+      const { projects, historyReadable } = snapshot;
+      const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
+      return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable), snapshot);
+    }),
+
+    cards: (o) => Promise.resolve().then(() => {
+      const query = { project: o?.project, open: o?.open === true ? true : undefined };
+      const cards = api.cardsWithWaitTiming?.(query) ?? api.listCards(query);
+      return cards.filter((card) => o?.open !== false || !!card.answer).map((card) => ({ ...card, selectionRevision: cardSelectionRevision(card) }));
+    }),
 
     answerCard: (cardId, input: CardAnswerInput) =>
       Promise.resolve().then(() => {
         const card = api.listCards().find((c) => c.id === cardId);
         if (!card) throw new OperatorError("not_found", `No card ${cardId}`);
         if (card.answer) throw new OperatorError("conflict", "Card already answered");
+        if (input.expectedRevision !== undefined && input.expectedRevision !== cardSelectionRevision(card)) {
+          throw new OperatorError("conflict", "This request changed. You can't submit until you review it again.");
+        }
         if (card.kind === "fix-it") {
           // Its two answers: "It's fixed" (checked again at once) and "This check is wrong" (quiet until it next passes).
           if (input.optionId !== "fixed" && input.optionId !== "check-wrong") throw new OperatorError("invalid", "A fix-it card takes fixed or check-wrong");
-          const answered = guard(() => api.answerCard(cardId, { optionId: input.optionId, note: input.note ?? null }));
+          const answered = guard(() => api.answerCard(cardId, { ...input, note: input.note ?? null }));
           if (input.optionId !== "fixed" || !api.recheckSetup) return answered;
           return api.recheckSetup().then(
             () => answered,
@@ -541,7 +570,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }
         const optionId = card.options.length ? input.optionId : null;
         if (card.options.length && !card.options.some((o) => o.id === optionId)) throw new OperatorError("invalid", "Unknown option");
-        return guard(() => api.answerCard(cardId, { optionId, note: input.note ?? null }));
+        return guard(() => api.answerCard(cardId, { ...input, optionId, note: input.note ?? null }));
       }),
 
     raiseCard: (slug, input) =>
@@ -718,17 +747,27 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     board: () => Promise.resolve().then(readBoard),
 
-    launchStep: async (code) => {
+    launchStep: async (code, expectedRevision, requestKey) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
       stepOf(code);
-      let launched: { step?: Omit<BoardStep, "task"> } | undefined;
+      let launched: { step?: Omit<BoardStep, "task">; launch?: { taskId: string; attemptId: string }; recovered?: true } | undefined;
       try {
-        launched = (await opts.launch(code)) as typeof launched;
+        launched = (await (requestKey !== undefined ? opts.launch(code, expectedRevision, requestKey) : expectedRevision === undefined ? opts.launch(code) : opts.launch(code, expectedRevision))) as typeof launched;
       } catch (error) {
         if (error instanceof OperatorError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        const named = error as { name?: string; claimed?: { taskId: string; attemptId: string } };
+        // Claimed, then the worker didn't start: the attempt is on record, so it is no plain refusal.
+        if (named.name === "LaunchClaimedError" && named.claimed) {
+          throw new OperatorError("conflict", message, true, { outcome: "claimed", receipt: { taskId: named.claimed.taskId, attemptId: named.claimed.attemptId, recovered: false } });
+        }
+        // The launch lock was held: nothing was read for this request, and an earlier copy of it may still be running.
+        if (named.name === "LaunchBusyError") throw new OperatorError("conflict", message, true, { outcome: "busy" });
         // The loop's refusals (a rail, a busy step) are the operator's to read, word for word.
-        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+        throw new OperatorError("conflict", message);
       }
+      const launchReceipt = launched?.launch ? { taskId: launched.launch.taskId, attemptId: launched.launch.attemptId, recovered: launched.recovered === true } : undefined;
+      const withReceipt = (step: BoardStep): BoardStep => (launchReceipt ? { ...step, launchReceipt } : step);
       // The launch joins its Project's conversation, so each Project's story lives in one place.
       const view = (() => {
         try {
@@ -739,7 +778,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       })();
       const step = view ?? launched?.step;
       const taskId = view?.task?.id ?? launched?.step?.taskId ?? null;
-      if (step) {
+      // A recovered press (the host already had it) was noted when it first started.
+      if (step && !launched?.recovered) {
         try {
           conversations.append({
             id: `board-${now().getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -753,10 +793,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }
       }
       try {
-        return stepOf(code);
+        return withReceipt(stepOf(code));
       } catch {
         // The worker started, but the board changed meanwhile (an import dropped the step): still a success.
-        if (launched?.step) return { ...launched.step, task: null };
+        if (launched?.step) return withReceipt({ ...launched.step, task: null });
         throw new OperatorError("not_found", `${code} started, but it's no longer on the board.`);
       }
     },
@@ -930,10 +970,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     // The since-you-were-away digest: read-only over the loop's tasks and open cards, from the kept visit marks.
     digest: () =>
       Promise.resolve().then(() => {
-        const since = sinceOf(visits.read(), now());
-        if (since === null) return composeDigest([], [], null);
+        const marks = visits.read();
+        const at = now();
+        if (digestStart(marks, at) === null) return digestFor(marks, [], [], at);
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
-        return composeDigest(projects, guard(() => api.listCards({ open: true })), since);
+        return digestFor(marks, projects, guard(() => api.listCards({ open: true })), at);
       }),
     // The morning brief: read-only, composed on demand, so it is ready whenever the operator opens it.
     // The greeting and clock times are in the operator's zone (sent by their device); the host's when absent.
@@ -942,11 +983,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const at = now();
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
         const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
-        const judgments = api.visionCheckpoints?.judgmentLines() ?? [];
+        const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
         if (judgments.length === 0) return brief;
         return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
       }),
-    seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true))),
+    seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true, input?.through))),
+
+    milestoneRecap: (slug, since) => api.visionCheckpoints?.milestoneRecap(slug, since) ?? [],
+    claimMoment: async (input, context) => api.visionCheckpoints?.claimMoment(input, context ?? { preferred: false, preferredPresent: false })
+      ?? { status: "recap-only", win: input.win, reason: "unavailable" },
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions
@@ -990,8 +1035,8 @@ const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia
 const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
 
 function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
-  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, agents } = settings;
-  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}) };
+  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
+  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {}) };
 }
 
 function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {
@@ -1009,6 +1054,7 @@ function guard<T>(fn: () => T): T {
     if (error instanceof OperatorError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     if (/^No (registered |)\S*/.test(message) || /not found/i.test(message)) throw new OperatorError("not_found", message);
+    if (/^(Project|Focus) (is )?unavailable because /.test(message)) throw new OperatorError("unavailable", message);
     if (/already|running|only|cannot|can't|^The queue changed since you looked\b/i.test(message)) throw new OperatorError("conflict", message);
     throw new OperatorError("invalid", message);
   }

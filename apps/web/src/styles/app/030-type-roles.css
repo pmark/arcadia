@@ -1,0 +1,43 @@
+/* ---------- Type roles ---------- */
+.t-display,
+.t-title,
+.t-heading {
+  margin: 0;
+  font-family: var(--type-display-family);
+  letter-spacing: -0.01em;
+}
+.t-display {
+  font-size: var(--type-display-size);
+  font-weight: var(--type-display-weight);
+  line-height: var(--type-display-line-height);
+}
+.t-title {
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+  line-height: var(--type-title-line-height);
+}
+.t-heading {
+  font-size: var(--type-heading-size);
+  font-weight: var(--type-heading-weight);
+  line-height: var(--type-heading-line-height);
+}
+.t-small {
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+  color: var(--color-ink-secondary);
+}
+.t-label {
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-line-height);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+.t-accent {
+  color: var(--color-brand-accent-text);
+}
+.muted {
+  color: var(--color-ink-muted);
+}

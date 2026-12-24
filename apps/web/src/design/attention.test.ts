@@ -11,6 +11,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { needsYouCount, needsYouNow } from "./attention.ts";
 import type { DecisionCard } from "../contract/operator.ts";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const web = fileURLToPath(new URL("../..", import.meta.url));
 const audit = readFileSync(fileURLToPath(new URL("../../../../docs/design/calm/amber-audit.md", import.meta.url)), "utf8");
@@ -37,7 +38,9 @@ const AUDITED: Record<string, number> = {
   "src/views/Crew.tsx": 1,
   "src/views/crewGraph.ts": 1,
   "server/loopSource.ts": 2,
-  "src/fixtures/source.ts": 2
+  "src/fixtures/source.ts": 2,
+  "src/views/ambient.ts": 2,
+  "src/fixtures/ambient.ts": 3
 };
 
 const sources = (dir: string): string[] =>
@@ -80,7 +83,7 @@ describe("the amber audit lists every amber use", () => {
   });
 
   it("names each stylesheet rule that paints amber", () => {
-    const css = readFileSync(join(web, "src/styles/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const css = appCss().replace(/\/\*[\s\S]*?\*\//g, "");
     const selectors = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[2].includes("--color-status-attention")).map((m) => m[1].trim().replace(/\s+/g, " "));
     expect(selectors.length).toBeGreaterThan(0);
     for (const selector of new Set(selectors)) expect(audit, selector).toContain(`| \`${selector}\` |`);

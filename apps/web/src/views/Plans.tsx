@@ -4,7 +4,6 @@ import { DraftPanel } from "../components/DraftPanel.tsx";
 import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, PlanMove, Status } from "../contract/operator.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
-import { IDEAS } from "../client/labs.ts";
 import { href, type Sheet } from "../client/router.ts";
 import { canStart, GROUP_WORD, groupPlans, isHandLaunched, nextStep, PLAN_GROUPS, planLine, planQueue, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
 import { taskStatus } from "../design/status.ts";
@@ -14,6 +13,7 @@ import { Route } from "../components/Route.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import type { FullProject } from "./Project.tsx";
 import { ProjectMap, QuickTask } from "./ProjectMap.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 /** The plan card's state, drawn with the one status vocabulary (DESIGN.md §3): amber only for what needs the operator. */
 export const STATE_STATUS: Record<PlanState, Status> = {
@@ -61,7 +61,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   // Designs with choices waiting stand with the plans that need the operator; the rest sit with the ideas.
   const choosing = (designs.data ?? []).filter((d) => d.state === "choosing");
   const otherDesigns = (designs.data ?? []).filter((d) => d.state !== "choosing");
-  const ideas = IDEAS ? project.proposals.filter((p) => p.status === "exploring") : [];
+  const ideas = project.proposals.filter((p) => p.status === "exploring");
   // "Empty" once designs are known to be none, or couldn't be read (the failure says so beside the hint); never while they load.
   const noDesigns = designs.state !== "reading" && (designs.data ?? []).length === 0;
   const empty = noDesigns && PLAN_GROUPS.every((g) => groups[g].length === 0) && ideas.length === 0;
@@ -82,7 +82,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
     <div className="stack-group plans">
       {areas}
       <DraftPanel project={project.slug} place="plans" />
-      {empty &&<p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask Rowan for a plan in the conversation.</p>}
+      {empty &&<p className="t-small muted" style={{ margin: 0 }}>No plans, designs or ideas yet. Ask {coordinatorName()} for a plan in the conversation.</p>}
       {/* Designs are their own read: say when they are loading, failed, or only last read. Plans and ideas stay visible. */}
       {designs.state === "reading" && designs.data === undefined && <Reading what="designs" />}
       {designs.state === "error" && designs.data === undefined && <Failed error={designs.error} />}

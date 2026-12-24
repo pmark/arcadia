@@ -2,6 +2,8 @@
 
 The operator's one app for running a portfolio of Projects: Vite + React + TypeScript, served by the Arcadia host, later wrapped for iOS with Capacitor. It follows [`/DESIGN.md`](../../DESIGN.md) strictly; where a component and DESIGN.md disagree, the component is the bug.
 
+Before changing anything the operator sees, hears or answers, read [What the Operator app should feel like](../../docs/design/OPERATOR-VISION.md) and name the sign of success the change should move.
+
 Nothing here touches the live crew, production or the existing Next.js dashboard. Until the host mounts it, it runs on fixtures.
 
 ## Run it

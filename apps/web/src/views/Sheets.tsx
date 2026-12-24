@@ -22,6 +22,7 @@ import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts"
 import { QueueControls, STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 import { PlanRevise } from "./PlanRevise.tsx";
 import { canRevise } from "../design/revise.ts";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
@@ -110,7 +111,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
           </ul>
         ) : (
           <p className="t-small" style={{ margin: 0 }}>
-            No criteria yet. Rowan adds them before the task starts.
+            No criteria yet. {coordinatorName()} adds them before the task starts.
           </p>
         )}
       </section>

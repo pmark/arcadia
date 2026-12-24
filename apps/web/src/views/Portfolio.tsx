@@ -37,6 +37,7 @@ export function Portfolio() {
       {/* The place's name for screen readers; the header already shows Projects as the current place. */}
       <h1 className="sr-only">Projects</h1>
       <a className="btn" href={href({ name: "vision" })}>Portfolio Vision</a>
+      <a className="btn" href={href({ name: "display" })}>Room display</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
@@ -86,7 +87,7 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
       {/* The route to Needs you. Its total is said in words: the one amber badge is Focus's, in the header. */}
-      <a className="panel row needs-row" href={href({ name: "board", step: null })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
+      <a className="panel row needs-row" href={href({ name: "board", step: null, home: "full" })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>{" "}
         <span className="t-label needs-total">
@@ -117,7 +118,7 @@ export function ProjectTile({ project }: { project: ProjectSummary }) {
             <StatusPair status={project.health} size="sm" word={tileStatusWord(project)} />
           </div>
         </div>
-        <TaskBar parts={parts} />
+        {!project.unavailable && <TaskBar parts={parts} />}
         {project.summary && <p className={project.summaryIsWait ? "t-small tile-wait" : "t-small tile-summary"}>{project.summary}</p>}
       </a>
     </Scope>

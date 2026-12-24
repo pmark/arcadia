@@ -12,6 +12,7 @@ import { Reading } from "../components/Reading.tsx";
 import { NewTabLink } from "../components/NewTabLink.tsx";
 import { useKeptText } from "../client/keptWords.ts";
 import { PictureTray, usePictures } from "../components/PictureTray.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 export function Lab() {
   const { view, state, client, reload } = useLab();
@@ -255,9 +256,9 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
             ? `There's already an experiment called ${name}.`
             : `It goes in experiments/${name}/. ${
                 starter === "game"
-                  ? `A little game you can play opens at once${idea.trim() ? ", and Rowan's crew changes it to match your words" : ""}. Its game-settings.js is the file to tweak together.`
+                  ? `A little game you can play opens at once${idea.trim() ? `, and ${coordinatorName()}'s crew changes it to match your words` : ""}. Its game-settings.js is the file to tweak together.`
                   : idea.trim() || pictures.ready.length
-                    ? `Rowan's crew builds it from your ${idea.trim() ? "words" : "pictures"}; a starter page opens at once.`
+                    ? `${coordinatorName()}'s crew builds it from your ${idea.trim() ? "words" : "pictures"}; a starter page opens at once.`
                     : "With no idea yet, it starts as a blank page."
               }`}
         </p>

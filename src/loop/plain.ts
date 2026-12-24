@@ -14,7 +14,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { ASK_DETAIL_MAX, describeAsk } from "./permit.js";
+import { fileURLToPath } from "node:url";
+import { ASK_DETAIL_MAX, describeAsk, shownInput } from "./permit.js";
 
 /**
  * routine: harmless in the worker's own copy (tests, builds, reading).
@@ -53,6 +54,97 @@ export const LOOK_SENTENCE = "The builder wants to look through its files";
 export const GITHUB_READ_SENTENCE = "The builder wants to check pull requests or test runs on GitHub";
 /** Tools that run code or look at pages on this computer. Any other unknown tool may send or change something, so it is a card. */
 export const LOCAL_TOOLS = /^mcp__(node_repl|cua_repl|chrome_devtools)__/;
+export const BROWSER_LOOK_SENTENCE = "The builder wants to look at a page open in its test browser";
+const LOOPBACK_PAGE_SENTENCE = "The builder wants to open a page served on this computer.";
+const BROWSER = "mcp__chrome_devtools__";
+/**
+ * Chrome DevTools tools that only look at what the test browser has open (or pick which tab to look at, or its size), each
+ * with the only inputs it may carry. They change nothing, but Arcadia can't tell which page is open, so each asks once and
+ * offers "Always allow requests like this". An input not listed here makes the request one Arcadia can't explain.
+ */
+const BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
+  list_pages: new Set(),
+  select_page: new Set(["pageId", "bringToFront"]),
+  take_screenshot: new Set(["format", "quality", "fullPage", "uid", "filePath"]),
+  take_snapshot: new Set(["verbose", "filePath"]),
+  list_console_messages: new Set(["pageSize", "pageIdx", "types", "includePreservedMessages"]),
+  get_console_message: new Set(["msgid"]),
+  wait_for: new Set(["text", "timeout"]),
+  resize_page: new Set(["width", "height"])
+};
+/**
+ * Only in a worker's own private browser: request URLs, headers and bodies (cookies, tokens) of the pages it loaded. In a
+ * shared browser they may be another Project's, so they ask every time and never get a standing rule.
+ */
+const PRIVATE_BROWSER_LOOK_TOOLS: Record<string, Set<string>> = {
+  list_network_requests: new Set(["pageSize", "pageIdx", "resourceTypes", "includePreservedRequests"]),
+  get_network_request: new Set(["reqid"])
+};
+/** A screenshot or snapshot may be saved only as a new picture or plain text file (never .md or .json an agent may load). */
+const BROWSER_SAVE = /\.(png|jpe?g|webp|txt)$/i;
+/** The inputs a page-opening tool may carry and still be read: nothing that runs a script or reaches past the page. */
+const OPEN_PAGE_KEYS: Record<string, Set<string>> = {
+  // navigate_page is left out: it replaces whatever the selected tab shows, confirming a leave-page prompt, so it asks.
+  [`${BROWSER}new_page`]: new Set(["url", "background", "isolatedContext", "timeout"])
+};
+
+/** Whether a page-opening request (new_page, navigate_page) has only inputs Arcadia can read; null when it isn't one. */
+function openPageUrl(tool: string, input: Record<string, unknown>): string | null {
+  const keys = OPEN_PAGE_KEYS[tool];
+  if (!keys || typeof input.url !== "string") return null;
+  for (const [key, value] of Object.entries(input)) {
+    if (!keys.has(key)) return null;
+    if (value !== null && typeof value === "object") return null;
+    if (typeof value === "string" && value.length > 2000) return null;
+  }
+  if (input.type !== undefined && input.type !== "url") return null;
+  return input.url;
+}
+
+/** A file:// address of a page (.html) in the worker's own copy, never in .git or node_modules, or null. */
+function ownPageFile(raw: string, workspace: string | null | undefined): string | null {
+  try {
+    // Before the URL is normalized: no host (not even localhost) and no ".." to climb.
+    if (!raw.startsWith("file:///") || /(^|[\\/])\.\.([\\/]|$)|%2e|%2f|%5c/i.test(raw)) return null;
+    const url = new URL(raw);
+    if (url.protocol !== "file:" || url.host !== "" || url.username || url.password) return null;
+    const named = fileURLToPath(url);
+    // The real file, links followed, so a link can't point into .git or node_modules.
+    const file = fs.realpathSync(named);
+    const parts = file.split(/[\\/]+/).map((part) => part.toLowerCase());
+    if (!/\.html?$/i.test(file) || parts.includes(".git") || parts.includes("node_modules")) return null;
+    return fs.statSync(file).isFile() && inside(file, workspace) && !secretFile(file) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A browser tool that only looks, with inputs that only name a tab, a filter, or a file in its own copy to save to. */
+export function browserLook(tool: string, input: Record<string, unknown>, workspace: string | null | undefined, isolated = false): boolean {
+  const name = tool.startsWith(BROWSER) ? tool.slice(BROWSER.length) : "";
+  const keys = Object.hasOwn(BROWSER_LOOK_TOOLS, name) ? BROWSER_LOOK_TOOLS[name] : isolated && Object.hasOwn(PRIVATE_BROWSER_LOOK_TOOLS, name) ? PRIVATE_BROWSER_LOOK_TOOLS[name] : null;
+  if (!keys) return false;
+  for (const [key, value] of Object.entries(input)) {
+    if (!keys.has(key)) return false;
+    if (key === "filePath") {
+      // Absolute only: the browser server resolves a relative path from its own folder, not the worker's copy. A new file,
+      // a picture or text, never in .git: saving can't overwrite the builder's work.
+      if (typeof value !== "string" || !path.isAbsolute(value) || !inside(value, workspace) || secretFile(value) || !BROWSER_SAVE.test(value)) return false;
+      // Checked where it really lands too, links followed: a link can't steer it into .git.
+      const real = realNearest(value);
+      if (real === null || secretFile(real) || fs.existsSync(value)) return false;
+      if ([value, real].some((place) => place.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git"))) return false;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      if (value.length > 50 || !value.every((item) => typeof item === "string" && item.length <= 100)) return false;
+      continue;
+    }
+    if (value !== null && typeof value === "object") return false;
+    if (typeof value === "string" && value.length > 500) return false;
+  }
+  return true;
+}
 /**
  * Words that, in a command Arcadia can't read, may mean deleting, going live, posting, keys or Arcadia's own rules. Reading
  * one into a harmless command only costs a card; missing one would keep a risky request from the operator.
@@ -104,6 +196,8 @@ export interface PlainContext {
   shellStartsInWorktree?: boolean;
   /** The project's own GitHub repository, owner/name, when it has one: reads of it may be routine. */
   repo?: string | null;
+  /** The worker's test browser is its own fresh, private one: looking at it is routine, with no card. */
+  isolatedBrowser?: boolean;
 }
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
@@ -176,7 +270,7 @@ function exactRequest(tool: string, input: Record<string, unknown>): string {
   if (tool === "WebSearch") return text("query");
   if (tool === "Read") return text("file_path");
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return `${text("file_path") || text("notebook_path")}\n\n${JSON.stringify(input, null, 2)}`;
-  return JSON.stringify(input, null, 2);
+  return JSON.stringify(shownInput(tool, input), null, 2);
 }
 
 function permitRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
@@ -201,17 +295,63 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
     };
   }
   if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
+  if (tool === "mcp__codex_apps__github__create_pull_request" || tool === "mcp__codex_apps__github__update_pull_request") return pullRequestToolRow(tool, input, context);
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
   }
-  if (tool === "mcp__chrome_devtools__new_page") {
-    const port = loopbackPort(text("url"));
+  if (Object.hasOwn(OPEN_PAGE_KEYS, tool)) {
+    const url = openPageUrl(tool, input);
+    if (url === null) return unknown();
+    // A page from its own copy (the Lab's index.html): it only shows the builder's own work.
+    if (ownPageFile(url, context.workspace)) {
+      return {
+        sentence: `The builder wants to open a page from its own copy in its test browser${on(context)}.`,
+        happens: "It opens a browser tab and runs its own page there, as it already runs its own code",
+        undo: "The tab can be closed",
+        cost: "Free",
+        seenBy: "Whatever its own page talks to, as with any code it runs",
+        tier: "routine",
+        safe: ALLOW_ONCE
+      };
+    }
+    const port = loopbackPort(url);
     return port === null ? unknown() : loopbackRow(port, true);
   }
-  if (tool === "WebSearch") {
+  if (browserLook(tool, input, context.workspace, context.isolatedBrowser === true)) {
+    // Its own private browser holds nothing but its own pages: looking needs no card.
+    if (context.isolatedBrowser === true) {
+      return {
+        sentence: `The builder wants to look at a page in its own private test browser${on(context)}.`,
+        happens: "It looks at its own page and changes nothing",
+        undo: "Nothing changes",
+        cost: "Free",
+        seenBy: "Nobody",
+        tier: "routine",
+        safe: ALLOW_ONCE
+      };
+    }
     return {
-      sentence: "The builder wants to search the web.",
+      sentence: `${BROWSER_LOOK_SENTENCE}${on(context)}.`,
+      happens: "It looks at a tab and changes nothing",
+      undo: "Nothing changes",
+      cost: "Free",
+      seenBy: "Nobody",
+      tier: "check",
+      safe: ALLOW_ONCE,
+      why: "Arcadia can't tell which page the test browser has open, so it asks once. \"Always allow requests like this\" stops it asking again."
+    };
+  }
+  if (tool === "webrun" && !webSearch(tool, input)) {
+    // Codex's web tool opening pages: one site's pages read like WebFetch.
+    const opens = Array.isArray(input.open) ? input.open : [];
+    const hosts = [...new Set(opens.map((item) => (item && typeof item === "object" ? safeHost(String((item as Record<string, unknown>).ref_id ?? "")) : null)))];
+    const keys = Object.keys(input);
+    return opens.length > 0 && opens.length <= 8 && hosts.length === 1 && hosts[0] !== null && keys.every((key) => key === "open" || key === "response_length") ? webRow(hosts[0]) : unknown();
+  }
+  if (webSearch(tool, input)) {
+    return {
+      sentence: WEB_SEARCH_SENTENCE,
       happens: "It reads search results and changes nothing",
       undo: "Nothing changes",
       cost: "Free",
@@ -279,6 +419,25 @@ interface GithubTool {
   value: (value: unknown) => boolean;
   /** Other keys the tool may also be given, each with its own check. */
   more?: Record<string, (value: unknown) => boolean>;
+  /** Without the repository key, the query may name the repository itself, once, as repo:owner/name. */
+  queryRepo?: boolean;
+}
+
+/** A search term that only narrows within a repository: plain words, or is:, state:, in:, label:, author: with a plain value. */
+const NARROWING = /^(?:"[\w.-]{1,100}"|[\w.-]{1,100}|(?:is|state|in|label|author|assignee|milestone|type|no|sort):[\w./-]{1,100})$/;
+/** Boolean words widen a search past the repository ("repo:x OR is:open" is every repository's open issues). */
+const SEARCH_BOOLEAN = /^"?(or|and|not)"?$/i;
+
+/** The one repo:owner/name a query names, when every other term only narrows; else null. */
+function queryRepoName(query: unknown): string | null {
+  if (typeof query !== "string" || query.length === 0 || query.length > 300) return null;
+  const terms = query.split(/\s+/).filter(Boolean);
+  // Quotes only around a whole word: an open quote could hold repo: as plain text and search everywhere.
+  if ((query.match(/"/g) ?? []).length % 2 !== 0) return null;
+  const repos = terms.filter((term) => /^repo:/i.test(term));
+  if (repos.length !== 1 || !/^repo:[\w.-]+\/[\w.-]+$/i.test(repos[0])) return null;
+  if (!terms.every((term) => /^repo:/i.test(term) || (NARROWING.test(term) && !SEARCH_BOOLEAN.test(term)))) return null;
+  return repos[0].slice(5);
 }
 
 const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -287,30 +446,110 @@ const gitRef = (value: unknown) => typeof value === "string" && /^[\w./-]{1,200}
 
 const GITHUB_TOOLS: Record<string, GithubTool> = {
   mcp__codex_apps__github__get_pr_info: { repoKey: "repository_full_name", key: "pr_number", value: whole },
-  mcp__codex_apps__github__fetch_commit_workflow_runs: { repoKey: "repo_full_name", key: "commit_sha", value: (value) => typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) },
+  mcp__codex_apps__github__fetch_commit_workflow_runs: { repoKey: "repo_full_name", key: "commit_sha", value: (value) => typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value), more: { event: (value) => typeof value === "string" && /^[a-z_]{1,40}$/.test(value) } },
   mcp__codex_apps__github__fetch_workflow_job_logs: { repoKey: "repo_full_name", key: "job_id", value: whole },
   mcp__codex_apps__github__fetch_issue: { repoKey: "repository_full_name", key: "issue_number", value: whole },
+  mcp__codex_apps__github__fetch_issue_comments: { repoKey: "repo_full_name", key: "issue_number", value: whole },
+  mcp__codex_apps__github__get_commit_combined_status: { repoKey: "repo_full_name", key: "commit_sha", value: (value) => typeof value === "string" && /^[0-9a-fA-F]{7,40}$/.test(value) },
   // head: and base: name a branch of this repository; any other qualifier (repo:, org:, …) could reach past it.
   mcp__codex_apps__github__search_prs: {
     repoKey: "repository_full_name",
     key: "query",
-    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && value.split(/\s+/).every((term) => !term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term)),
+    value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !/[()]/.test(value) && value.split(/\s+/).every((term) => !SEARCH_BOOLEAN.test(term) && (!term.includes(":") || /^(head|base):[\w./-]{1,200}$/.test(term))),
     more: { state: (value) => value === "open" || value === "closed" || value === "merged" || value === "all", topn: whole }
   },
   mcp__codex_apps__github__fetch_pr: { repoKey: "repo_full_name", key: "pr_number", value: whole },
+  // One file's text from the repository on GitHub: the same read as opening it in the builder's own copy.
+  mcp__codex_apps__github__fetch_file: { repoKey: "repository_full_name", key: "path", value: (value) => typeof value === "string" && /^[\w.@+ -]+(\/[\w.@+ -]+)*$/.test(value) && value.length <= 500 && !value.split("/").some((part) => part === "." || part === ".."), more: { ref: gitRef } },
+  // The names of a test run's saved files; downloading one still asks.
+  mcp__codex_apps__github__fetch_workflow_run_artifacts: { repoKey: "repo_full_name", key: "run_id", value: whole, more: { name: (value) => typeof value === "string" && /^[\w. -]{1,100}$/.test(value) } },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // A qualifier in the query (repo:, org:, is:, …) could widen the search past the project's own repository: plain words only.
-  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":"), more: { topn: whole } }
+  mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && !value.includes(":") && !/[()]/.test(value) && (value.match(/"/g) ?? []).length % 2 === 0 && !value.split(/\s+/).some((term) => SEARCH_BOOLEAN.test(term)), more: { topn: whole }, queryRepo: true }
 };
 
-function githubToolRow(spec: GithubTool, input: Record<string, unknown>, context: PlainContext): PlainAsk {
+function githubToolRow(spec: GithubTool, given: Record<string, unknown>, context: PlainContext): PlainAsk {
+  // The app's tools name the repository either way ("repo_full_name" or "repository_full_name"): one name, or both the same.
+  const other = spec.repoKey === "repo_full_name" ? "repository_full_name" : spec.repoKey === "repository_full_name" ? "repo_full_name" : null;
+  let input = given;
+  if (other && Object.hasOwn(given, other)) {
+    if (Object.hasOwn(given, spec.repoKey) && given[spec.repoKey] !== given[other]) return unknown();
+    const { [other]: named, ...rest } = given;
+    input = { ...rest, [spec.repoKey]: named };
+  }
   const keys = Object.keys(input).sort();
-  const repo = input[spec.repoKey];
   const more = spec.more ?? {};
   const optional = Object.keys(more);
+  // "repo:pmark/arcadia walk-away": the query names the repository, with no repository key beside it.
+  const named = spec.queryRepo && !keys.includes(spec.repoKey) ? queryRepoName(input[spec.key]) : null;
+  if (named !== null) {
+    if (!keys.every((key) => key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
+    return githubRepoRow(named, context);
+  }
+  const repo = input[spec.repoKey];
   if (!keys.includes(spec.repoKey) || !keys.includes(spec.key) || typeof repo !== "string" || !spec.value(input[spec.key])) return unknown();
   if (!keys.every((key) => key === spec.repoKey || key === spec.key || (optional.includes(key) && more[key](input[key])))) return unknown();
+  return githubRepoRow(repo, context);
+}
+
+const PR_TEXT = (value: unknown) => typeof value === "string" && value.length <= 65_536;
+
+/** Codex's GitHub app opening the builder's own pull request, or rewording one, on the project's own repository. */
+function pullRequestToolRow(tool: string, input: Record<string, unknown>, context: PlainContext): PlainAsk {
+  const creating = tool.endsWith("create_pull_request");
+  const allowed: Record<string, (value: unknown) => boolean> = creating
+    ? { repository_full_name: (value) => typeof value === "string", head: (value) => gitRef(value) && OWN_BRANCH.test(value as string), base: gitRef, title: PR_TEXT, body: PR_TEXT, draft: (value) => typeof value === "boolean" }
+    : { repository_full_name: (value) => typeof value === "string", pr_number: whole, title: PR_TEXT, body: PR_TEXT };
+  const keys = Object.keys(input);
+  const needed = creating ? ["repository_full_name", "head", "base"] : ["repository_full_name", "pr_number"];
+  if (!creating && !keys.includes("title") && !keys.includes("body")) return unknown();
+  if (!needed.every((key) => keys.includes(key)) || !keys.every((key) => Object.hasOwn(allowed, key) && allowed[key](input[key]))) return unknown();
+  if (!context.repo || ghRepoName(String(input.repository_full_name)) !== context.repo.toLowerCase()) return unknown();
+  return creating ? pullRequestRow(context) : pullRequestTextRow(context);
+}
+
+/** Its own work branch: Arcadia's loop names each one loop/<task>-<attempt>. */
+const OWN_BRANCH = /^loop\/[\w.-]{1,120}$/;
+
+function pullRequestRow(context: PlainContext): PlainAsk {
+  return {
+    sentence: `The builder wants to open a pull request for its work${on(context)}, so it can be reviewed.`,
+    happens: "A pull request opens on GitHub; nothing merges or goes live",
+    undo: "Yes: it can be closed",
+    cost: "Free",
+    seenBy: "People who can see the project on GitHub",
+    tier: "routine",
+    safe: ALLOW_ONCE
+  };
+}
+
+function pullRequestTextRow(context: PlainContext): PlainAsk {
+  return {
+    sentence: `The builder wants to update the description of a pull request${on(context)}.`,
+    happens: "A pull request's title or description changes; nothing merges or goes live, though anyone it names may hear",
+    undo: "Yes: GitHub keeps every earlier version",
+    cost: "Free",
+    seenBy: "People who can see the project on GitHub",
+    tier: "routine",
+    safe: ALLOW_ONCE
+  };
+}
+
+export const WEB_SEARCH_SENTENCE = "The builder wants to search the web.";
+
+/** A plain web search: Claude Code's WebSearch, or Codex's web tool with only queries. */
+export function webSearch(tool: string, input: Record<string, unknown>): boolean {
+  if (tool === "WebSearch") return true;
+  if (tool !== "webrun") return false;
+  const queries = input.search_query;
+  return Array.isArray(queries) && queries.length > 0 && queries.length <= 8
+    && queries.every((item) => item && typeof item === "object" && typeof (item as Record<string, unknown>).q === "string" && Object.keys(item).every((key) => key === "q" || key === "recency" || key === "domains"))
+    && Object.keys(input).every((key) => key === "search_query" || key === "response_length");
+}
+
+/** A GitHub read of `repo`: routine for the project's own repository, a check otherwise. */
+function githubRepoRow(repo: string, context: PlainContext): PlainAsk {
   const row = githubReadRow(context);
   if (!context.repo) return { ...row, tier: "check", safe: DONT_ALLOW, risk: "Medium: it only reads, but Arcadia can't confirm it stays within the project's own repository", why: "Arcadia doesn't know this project's GitHub repository, so it can't confirm the tool reads only that." };
   if (ghRepoName(repo) !== context.repo.toLowerCase()) {
@@ -344,7 +583,7 @@ function loopbackPort(raw: string): string | null {
 
 function loopbackRow(port: string, browser: boolean): PlainAsk {
   return {
-    sentence: browser ? "The builder wants to open a page served on this computer." : "The builder wants to read a web address served on this computer.",
+    sentence: browser ? LOOPBACK_PAGE_SENTENCE : "The builder wants to read a web address served on this computer.",
     happens: browser ? "It opens a browser tab and loads the requested page" : "It asks the local service for a response",
     undo: browser ? "The tab can be closed" : "The request has already been sent once it runs",
     cost: "Unknown until the service is identified",
@@ -440,6 +679,8 @@ interface Piece {
   own?: boolean;
   /** For "delete": git reset, restore or clean, which throw away unsaved edits as well as files. */
   discard?: boolean;
+  /** For "delete": every target is one file (or empty folder) in its own copy, outside Git's own files and the rules. */
+  tidy?: boolean;
   /** For "delete": every target is a link in its own copy, so only the link goes. */
   links?: boolean;
   /** For "delete": the names it removes. For "script": the files in its own copy the script names. */
@@ -448,8 +689,14 @@ interface Piece {
   language?: string;
   /** A read on GitHub (gh), with why auto mode leaves it to the operator when it does. */
   github?: { why?: string };
+  /** For "share": it opens the builder's own pull request, or rewords one, on the project's own repository. */
+  pullRequest?: "open" | "text";
   /** For "github": what changes there, in a few words. */
   change?: string;
+  /** git archive of its own copy: what it writes out is only files the copy already tracks. */
+  ownArchive?: boolean;
+  /** tar unpacking what comes in: routine only when its own git archive is piped straight into it. */
+  needsOwnArchive?: boolean;
 }
 
 const ROUTINE_KINDS = new Set<Kind>(["look", "edit", "test", "check", "build", "setup", "catchup", "save"]);
@@ -526,6 +773,11 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     };
   }
   const classified = pieces.map((words) => classify(words, where));
+  // tar unpacks whatever comes in: only its own git archive, piped straight in, is known not to plant hooks, rules or links.
+  const aligned = read.joins.length >= pieces.length - 1 && read.joins.length <= pieces.length;
+  classified.forEach((piece, index) => {
+    if (piece.needsOwnArchive && !(aligned && index > 0 && read.joins[index - 1] === "|" && classified[index - 1].ownArchive)) classified[index] = { kind: "unknown" };
+  });
   const { composed, ...row } = bashRowFor(pieces, classified, context);
   if (pieces.length < 2 || row.sentence === UNKNOWN_SENTENCE) return row;
   const kinds = classified.map(({ kind }) => kind);
@@ -560,6 +812,18 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
       if (classified.some((piece) => piece.kind === "delete" && !piece.own)) return outsideRow("delete");
       return scriptRow(classified, context);
     case "delete":
+      if (classified.every((piece) => piece.kind !== "delete" || piece.tidy) && pieces.every((words, index) => classified[index].kind === "delete" || (classified[index].routine || routineTemplate(words)) && TIDY_COMPANIONS.has(classified[index].kind))) {
+        // Only looks and own-copy work ride along: a pull request or a download beside it gets its own row, never hidden behind "tidy".
+        return {
+          sentence: `The builder wants to tidy away leftovers it made in its own copy (archives, logs, pictures, empty folders)${on(context)}.`,
+          happens: "Only those leftovers go; its code, Git's own files and the rules stay",
+          undo: "Yes for anything saved in Git; the rest were throwaway files",
+          cost: "Free",
+          seenBy: "Nobody",
+          tier: "routine",
+          safe: ALLOW_ONCE
+        };
+      }
       return classified.some((piece) => piece.kind === "delete" && !piece.own)
         ? outsideRow("delete")
         : classified.some((piece) => piece.kind === "delete" && piece.discard)
@@ -601,6 +865,9 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
       };
     }
     case "share":
+      if (classified.every((piece) => piece.kind !== "share" || piece.pullRequest) && pieces.every((words, index) => classified[index].routine || routineTemplate(words))) {
+        return classified.some((piece) => piece.pullRequest === "open") ? pullRequestRow(context) : pullRequestTextRow(context);
+      }
       return {
         sentence: "The builder wants to send its saved work to the project's shared copy, so it can be reviewed.",
         happens: "Its work is copied to the shared place, and nothing goes live",
@@ -617,8 +884,10 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
       const routineReads = pieces.every((words, index) => classified[index].kind === "web" || classified[index].routine || routineTemplate(words));
       return routineReads ? webRow(hosts[0]) : { ...webRow(hosts[0]), tier: "check", safe: DONT_ALLOW };
     }
-    case "files":
-      return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: "check", safe: ALLOW_ONCE };
+    case "files": {
+      const routine = pieces.every((words, index) => classified[index].routine || routineTemplate(words));
+      return { sentence: `The builder wants to make, copy or move files in its own copy${on(context)}.`, happens: "Files in its own copy or its scratch folder move or appear", undo: "Yes", cost: "Free", seenBy: "Nobody", tier: routine ? "routine" : "check", safe: ALLOW_ONCE };
+    }
     case "github": {
       const changes = [...new Set(classified.flatMap((piece) => (piece.change ? [piece.change] : [])))];
       return {
@@ -802,7 +1071,7 @@ const SCRIPT_MARK = "\u0000script:";
  * here-document whose end word isn't quoted lets the shell expand $ and `
  * inside it, so one with either is left in place (and so unreadable).
  */
-function readCommand(command: string): { pieces: string[][] | null; scripts: InlineScript[] } | null {
+function readCommand(command: string): { pieces: string[][] | null; joins: string[]; scripts: InlineScript[] } | null {
   const scripts: InlineScript[] = [];
   // The end word must stand alone on its line, as the shell needs it (only <<- lets tabs lead it); a carriage return is never read.
   const heredoc = /(^|[\s;&|])(python3?|node|ruby|perl)[ \t]+-[ \t]*<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\4[ \t]*\n([\s\S]*?)\n(\t*)\5(?=\n|$)/g;
@@ -814,7 +1083,8 @@ function readCommand(command: string): { pieces: string[][] | null; scripts: Inl
     return `${before}${SCRIPT_MARK}${scripts.length - 1}`;
   });
   if (lifted.includes(SCRIPT_MARK) && command.includes(SCRIPT_MARK)) return null;
-  return { pieces: splitCommand(lifted), scripts };
+  const joins: string[] = [];
+  return { pieces: splitCommand(lifted, joins), joins, scripts };
 }
 
 /** True when a place in a command is outside any quotes and any comment, read from the start. Any backslash fails closed. */
@@ -939,8 +1209,13 @@ function expandBraceWord(item: string): string[] | null {
   return words.length > BRACE_WORDS ? null : words;
 }
 
-export function splitCommand(command: string): string[][] | null {
+/**
+ * `joins`, when given, gets what joins each piece to the next: "|", ";", "&&",
+ * "||" or a newline, and "?" when more than one stands between them.
+ */
+export function splitCommand(command: string, joins?: string[]): string[][] | null {
   const pieces: string[][] = [];
+  const marks: string[] = [];
   let words: string[] = [];
   let word = "";
   let quoted = false;
@@ -954,9 +1229,12 @@ export function splitCommand(command: string): string[][] | null {
     quoted = false;
     heads = null;
   };
-  const endPiece = () => {
+  const endPiece = (join = "") => {
     endWord();
-    if (words.length > 0) pieces.push(words);
+    if (words.length > 0) {
+      pieces.push(words);
+      marks.push(join);
+    } else if (join && marks.length > 0) marks[marks.length - 1] = "?";
     words = [];
   };
   for (let index = 0; index < command.length; index += 1) {
@@ -986,18 +1264,18 @@ export function splitCommand(command: string): string[][] | null {
     }
     if (/[$`\\(){}*?[\]]/.test(char)) return null;
     if (char === "&" && next === "&") {
-      endPiece();
+      endPiece("&&");
       index += 1;
       continue;
     }
     if (char === "|" && next === "|") {
-      endPiece();
+      endPiece("||");
       index += 1;
       continue;
     }
     if (char === "\r") return null;
     if (char === ";" || char === "|" || char === "\n") {
-      endPiece();
+      endPiece(char);
       continue;
     }
     // A lone & runs a job in the background (2>&1 is read with the redirects below).
@@ -1022,6 +1300,7 @@ export function splitCommand(command: string): string[][] | null {
   }
   if (quote) return null;
   endPiece();
+  joins?.push(...marks);
   return pieces;
 }
 
@@ -1129,7 +1408,8 @@ function classify(raw: string[], where: Where): Piece {
     const script = words.length === 1 && raw.length === 1 ? where.scripts?.[Number(words[0].slice(SCRIPT_MARK.length))] : undefined;
     return script ? scriptPiece(script, where) : { kind: "unknown" };
   }
-  const [program, ...args] = words;
+  const [named, ...args] = words;
+  const program = systemProgram(named);
   if (PWD_PROGRAMS.has(program)) return lookPiece("pwd", args, where);
   // An absolute or relative path to a program runs whatever that file is.
   if (program.includes("/")) return { kind: "unknown" };
@@ -1147,11 +1427,24 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   // printenv with names prints only those settings. Only names known to hold no secret pass (a database or webhook address can carry one); printing them all still asks.
-  if (name === "printenv" && args.length > 0 && args.every((arg) => HARMLESS_SETTINGS.has(arg) || (/^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(arg) && !SECRET_SETTING.test(arg)))) return { kind: "look", routine: true };
+  if (name === "printenv" && args.length > 0 && args.every(namedSetting)) return { kind: "look", routine: true };
   if (KEY_PROGRAMS.has(name)) return { kind: "keys" };
+  // "set -o pipefail", "set -euo pipefail": shell options for the rest of the command, nothing else.
+  if (name === "set" && args.length > 0 && args.every((arg) => /^[-+][euxo]{1,4}$/.test(arg) || arg === "pipefail")) return { kind: "look", routine: true };
+  if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
+  if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
+  if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
+  if (name === "mktemp") return mktempPiece(args, where);
+  if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh", "codex", "claude"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
+  if (name === "tar") return tarPiece(args, where);
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
+    // Its own copy: only what it plainly made and threw away (archives, logs, pictures) or an empty folder, since any other file may hold
+    // edits not yet saved in Git. The scratch folder is shared with every other program, so deleting there still asks.
+    if (name !== "shred" && args.every((arg) => !arg.startsWith("-") || arg === "-f" || arg === "--") && targets.every((target) => tidyTarget(target, where) && (name === "rmdir" || LEFTOVER_FILE.test(target)))) {
+      return { kind: "delete", own: true, tidy: true, targets: targets.map((target) => nameOf(target)) };
+    }
     // rm takes a link away and never follows it, so a link in its own copy is its own even when it points elsewhere.
     if (name !== "shred" && targets.every((target) => ownLink(target, where))) return { kind: "delete", own: true, links: true, targets: targets.map((target) => nameOf(target)) };
     return { kind: "delete", own: targets.every((target) => ownPath(target, where)) };
@@ -1160,12 +1453,25 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
+    // A flag can name a place of its own ("cp -t /etc", "--target-directory=…"), so only flags that name nothing pass as routine.
+    const plainFlags = name !== "ln" && args.every((arg) => !arg.startsWith("-") || arg === "--" || FILE_FLAGS[name].test(arg));
+    // Its scratch folder (/tmp) is shared: new folders there, or a copy onto a new name, touch nothing of anyone else's. A move
+    // takes only its own leftovers out of its copy (any other file may hold unsaved edits); a scratch file may be someone else's.
+    const moving = name === "cp" || name === "mv";
+    if (plainFlags && !moving && name !== "touch" && targets.every((target) => scratchPlace(target, where))) return { kind: "files", routine: true };
+    if (plainFlags && moving && targets.length >= 2 && scratchPlace(targets.at(-1)!, where) && newScratch(targets.slice(0, -1), targets.at(-1)!)
+      && targets.slice(0, -1).every((target) => name === "cp" ? tidyTarget(target, where) || scratchPlace(target, where) : tidyTarget(target, where) && LEFTOVER_FILE.test(target))) {
+      return { kind: "files", routine: true };
+    }
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
     // Where each name lands after any cd, not only the name as typed.
     const places = targets.flatMap((target) => resolveAll(target, where) ?? []);
     if (places.some((place) => secretFile(place))) return { kind: "keys" };
     if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
-    return { kind: "files" };
+    // A link can point anywhere; anything else stays in its own copy, where Git keeps what it saved.
+    // A copy or move must land on a new name: over an existing file it would wipe edits Git hasn't saved.
+    const landsNew = !moving || targets.length >= 2 && landsOnNew(targets.slice(0, -1), targets.at(-1)!, where);
+    return { kind: "files", routine: plainFlags && landsNew && places.every((place) => !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place)) };
   }
   if (name === "rg") return rgPiece(args, where);
   if (Object.hasOwn(LOOK, name)) return lookPiece(name, args, where);
@@ -1179,7 +1485,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "npx" || name === "pnpx" || name === "bunx") return toolPiece(args);
   if (TEST_TOOLS.has(name)) return testPiece(args);
   if (CHECK_TOOLS.has(name)) return checkToolPiece(name, args);
-  if (name === "curl" || name === "wget") return fetchPiece(name, args);
+  if (name === "curl" || name === "wget") return fetchPiece(name, args, where);
   if (name === "go") return args[0] === "test" ? { kind: "test" } : args[0] === "build" || args[0] === "vet" ? { kind: "build" } : { kind: "unknown" };
   if (name === "cargo") {
     if (args[0] === "test") return { kind: "test" };
@@ -1306,7 +1612,10 @@ function arcadiaRead(args: string[], where: Where): boolean {
     return true;
   }
   if (args[0] === "loop" && args[1] === "draft") {
-    const rest = args[2] === "show" ? args.slice(3) : args.slice(2);
+    const showing = args[2] === "show";
+    const shown = showing ? args.slice(3) : args.slice(2);
+    // "loop draft show <slug>": its own Project, named. A bare word after "draft" is a verb that may change the draft.
+    const rest = showing && shown[0] !== undefined && !shown[0].startsWith("-") && shown[0] === where.slug ? shown.slice(1) : shown;
     for (let index = 0; index < rest.length; index += 1) {
       if (rest[index] === "--json") continue;
       if (rest[index] === "--project" && Boolean(where.slug) && rest[index + 1] === where.slug) { index += 1; continue; }
@@ -1315,7 +1624,26 @@ function arcadiaRead(args: string[], where: Where): boolean {
     }
     return true;
   }
-  return args.length === 5 && args[0] === "learn" && args[1] === "search" && !args[2].startsWith("-") && args[3] === "--scope" && Boolean(where.slug) && args[4] === `project:${where.slug}`;
+  const json = (rest: string[]) => rest.every((arg) => arg === "--json");
+  const ownScope = (rest: string[]) => rest.length >= 2 && rest[0] === "--scope" && Boolean(where.slug) && rest[1] === `project:${where.slug}` && json(rest.slice(2));
+  if (args[0] === "learn" && args[1] === "search") return args.length >= 5 && !args[2].startsWith("-") && ownScope(args.slice(3));
+  if (args[0] === "learn" && args[1] === "show") return args.length >= 3 && /^lesson_[0-9a-f]{6,40}$/.test(args[2]) && json(args.slice(3));
+  // Capturing a lesson (a sentence, never a one-word subcommand) for its own Project is how every agent records what it learned (AGENTS.md): evidence, never authority.
+  if (args[0] === "learn" && args.length >= 4 && !args[1].startsWith("-") && /\s/.test(args[1].trim())) {
+    const rest = args.slice(2);
+    for (let index = 0; index < rest.length; index += 1) {
+      const value = rest[index + 1];
+      if (rest[index] === "--scope" && Boolean(where.slug) && value === `project:${where.slug}`) index += 1;
+      else if (rest[index] === "--provenance" && /^(observation|inference)$/.test(value ?? "")) index += 1;
+      else if (rest[index] === "--confidence" && /^(low|medium|high)$/.test(value ?? "")) index += 1;
+      else if (rest[index] === "--evidence" && value !== undefined && !value.startsWith("-")) index += 1;
+      else return false;
+    }
+    return rest.includes("--scope");
+  }
+  if ((args[0] === "project" && args[1] === "list") || (args[0] === "host-yield" && args[1] === "status")) return json(args.slice(2));
+  if (args[0] === "portfolio") return json(args.slice(1));
+  return false;
 }
 
 function routineRead(files: string[], where: Where): Piece {
@@ -1332,6 +1660,8 @@ function sedPiece(args: string[], where: Where): Piece {
   const gnuInPlace = mode === "--in-place";
   const expression = bsdInPlace ? rest.slice(1) : rest;
   const [script, ...files] = expression[0] === "-e" ? expression.slice(1) : expression;
+  // "… | sed -n '5,9p'": prints lines of what comes in, and reads no file.
+  if (mode === "-n" && script && files.length === 0 && script.split(";").every((part) => SED_PRINT.test(part))) return { kind: "look", routine: true };
   if (!script || files.length === 0) return { kind: "unknown" };
   if (mode === "-n" && script.split(";").every((part) => SED_PRINT.test(part)) && files.every((file) => !file.startsWith("-"))) {
     return routineRead(files, where);
@@ -1431,6 +1761,7 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
     if (secretFile(value)) return "keys";
     if (/^https?:\/\//.test(value)) continue;
     if (!looksLikePath(value)) continue;
+    if (SCRATCH_PROGRAMS.has(program) && (scratchPlace(value, where) || (program === "gh" && artifactsPlace(value, where)))) continue;
     if (resolveAll(value, where) === null) return "outside";
   }
   return "inside";
@@ -1460,7 +1791,13 @@ function gitPiece(args: string[]): Piece {
     case "merge-base":
       // "rev:path" (git show HEAD:.env) reads a file from history; a secret name there is a key.
       if (rest.some((arg) => !arg.startsWith("-") && arg.includes(":") && secretFile(arg.slice(arg.indexOf(":") + 1)))) return { kind: "keys" };
-      return { kind: "look" };
+      // Names and commit ids only, never a file's contents.
+      return { kind: "look", routine: ["rev-parse", "ls-files", "describe", "merge-base"].includes(verb) && rest.every((arg) => !arg.includes(":")) };
+    case "archive":
+      // To its output, for a tar beside it to unpack: no --output, --remote or --exec.
+      return rest.every((arg) => (/^--(format=(tar|zip)|prefix=[\w-][\w.-]{0,59}\/?)$/.test(arg) && !arg.includes("..")) || arg === "--" || (!arg.startsWith("-") && !arg.includes(":") && !/[$`]/.test(arg)))
+        ? { kind: "look", routine: true, ownArchive: true }
+        : { kind: "unknown" };
     case "branch":
       // Only listing is looking: a name, -u or any other flag writes refs or config.
       return rest.every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--verbose|--show-current|--no-color)$/.test(arg)) ? { kind: "look" } : { kind: "unknown" };
@@ -1535,10 +1872,11 @@ function pushPiece(rest: string[]): Piece {
   return { kind: "share" };
 }
 
-const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks or list, gh run view, watch or list) on the project's own repository.";
+const GH_OTHER_READS = "Auto mode approves only checking pull requests and test runs (gh pr view, checks, list or diff, gh issue view or list, gh run view, watch or list) on the project's own repository.";
 
 function ghPiece(args: string[], where: Where): Piece {
   const [group, verb, ...rest] = args;
+  if (group === "--version" && args.length === 1) return { kind: "look", routine: true };
   // "gh auth status" says which account is signed in; the token stays hidden unless asked for (--show-token).
   if (group === "auth" && verb === "status" && rest.length === 0) return { kind: "look", routine: true, github: {} };
   if (group === "auth" || group === "secret" || group === "ssh-key" || group === "gpg-key") return { kind: "keys" };
@@ -1552,13 +1890,24 @@ function ghPiece(args: string[], where: Where): Piece {
     return why ? { kind: "look", github: { why } } : { kind: "look", routine: true, github: {} };
   }
   if ((group === "pr" || group === "issue") && (verb === "view" || verb === "list" || verb === "checks" || verb === "diff" || verb === "status")) return { kind: "look", github: { why: GH_OTHER_READS } };
+  if (group === "pr" && (verb === "create" || verb === "edit")) {
+    const own = ownPullRequest(verb, rest, where);
+    if (own) return { kind: "share", routine: true, pullRequest: own };
+  }
   if (group === "pr" && verb === "create") return { kind: "share" };
   if ((group === "pr" || group === "issue") && (verb === "comment" || verb === "create" || verb === "review" || verb === "close" || verb === "edit")) return { kind: "message" };
   if (group === "run" && (verb === "rerun" || verb === "cancel" || verb === "delete")) {
     return { kind: "github", change: verb === "rerun" ? "A test run starts again on GitHub" : verb === "cancel" ? "A test run on GitHub is stopped" : "A test run's record on GitHub is deleted" };
   }
   if (group === "workflow" && (verb === "enable" || verb === "disable")) return { kind: "github", change: "A GitHub workflow is switched on or off" };
-  if (group === "api") return ghApiPiece(args.slice(1));
+  // "gh repo view --json name…": which repository its own copy belongs to.
+  if (group === "repo" && verb === "view" && rest.every((arg, index) => (arg === "--json" && /^[a-zA-Z,]{1,200}$/.test(rest[index + 1] ?? "")) || (rest[index - 1] === "--json" && index > 0))
+    && where.confirmedCwd && where.cwds.every((cwd) => cwd === "")) return { kind: "look", routine: true, github: {} };
+  if (group === "api" && ownRepoRead(args.slice(1), where)) return { kind: "look", routine: true, github: {} };
+  if (group === "api") {
+    const own = ownPullRequestPatch(args.slice(1), where);
+    return own ? { kind: "share", routine: true, pullRequest: "text" } : ghApiPiece(args.slice(1));
+  }
   return { kind: "unknown" };
 }
 
@@ -1598,7 +1947,7 @@ const GH_COUNT = /^\d{1,4}$/;
 /** A branch, label, login or workflow file: plain letters, no spaces, nothing that reads as a flag or an address. */
 const GH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 /** A jq filter, but never one that can print the environment, where keys live. */
-const GH_JQ = /^(?![\s\S]*(\benv\b|\$ENV))[^\r\n]{1,300}$/;
+const GH_JQ = /^(?![\s\S]*(\benv\b|\$\s*ENV))[^\r\n]{1,300}$/;
 /** --json fields, and a jq filter or Go template gh applies to the answer on this computer. */
 const GH_FORMAT: Record<string, RegExp> = {
   "--json": /^[A-Za-z]{1,40}(,[A-Za-z]{1,40}){0,40}$/,
@@ -1640,6 +1989,17 @@ const GH_READS: Record<string, GhRead> = {
       "--head": GH_NAME, "-H": GH_NAME, "--label": GH_NAME, "-l": GH_NAME, ...GH_FORMAT
     },
     target: null
+  },
+  "pr diff": { flags: /^(--name-only|--patch)$/, valued: { "--color": /^(always|never|auto)$/ }, target: GH_NAME, prAddress: true },
+  "issue view": { flags: /^(--comments|-c)$/, valued: { ...GH_FORMAT }, target: /^#?\d{1,7}$/ },
+  "issue list": {
+    flags: /^$/,
+    valued: {
+      "--state": /^(open|closed|all)$/, "-s": /^(open|closed|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
+      "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--label": GH_NAME, "-l": GH_NAME,
+      "--milestone": GH_NAME, "-m": GH_NAME, ...GH_FORMAT
+    },
+    target: null
   }
 };
 
@@ -1652,6 +2012,102 @@ function quotable(value: string, otherwise: string): string {
 function ghRepoName(value: string): string | null {
   const bare = value.replace(/^https:\/\//, "").replace(/^github\.com\//i, "").replace(/\.git$/, "").replace(/\/$/, "");
   return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(bare) ? bare.toLowerCase() : null;
+}
+
+/**
+ * "gh pr create" for its own loop/ branch, or "gh pr edit <n>" that only rewords it, on the project's own repository:
+ * a title, a body, or a body file in its own copy or the scratch folder.
+ */
+function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): "open" | "text" | null {
+  if (!where.repo) return null;
+  let repo: string | null = null;
+  let addressed: string | null = null;
+  let head = false;
+  let target = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    const value = args[index + 1];
+    if (arg === "--title" || arg === "-t" || arg === "--body" || arg === "-b") {
+      if (value === undefined) return null;
+      index += 1;
+    } else if (arg === "--body-file" || arg === "-F") {
+      if (value === undefined || !(scratchPlace(value, where) || ownPath(value, where) || artifactsPlace(value, where)) || secretFile(value)) return null;
+      index += 1;
+    } else if (arg === "--repo" || arg === "-R") {
+      repo = value ?? null;
+      index += 1;
+    } else if (verb === "create" && (arg === "--base" || arg === "-B")) {
+      if (!gitRef(value)) return null;
+      index += 1;
+    } else if (verb === "create" && (arg === "--head" || arg === "-H")) {
+      if (!gitRef(value) || !OWN_BRANCH.test(value)) return null;
+      head = true;
+      index += 1;
+    } else if (verb === "create" && arg === "--draft") {
+      continue;
+    } else if (verb === "edit" && target === 0 && (/^\d{1,7}$/.test(arg) || /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d{1,7}$/i.test(arg))) {
+      target += 1;
+      const address = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\//i.exec(arg);
+      if (address) addressed = address[1];
+    } else {
+      return null;
+    }
+  }
+  if (verb === "edit" && target !== 1) return null;
+  // Without --head, gh opens one for whatever branch is checked out, or asks to push one: only its own loop branch, named, is certain.
+  if (verb === "create" && !head) return null;
+  // A pull request's address names its repository: --repo, if given too, must name the same one.
+  if (addressed !== null) {
+    if (repo !== null && ghRepoName(repo) !== ghRepoName(addressed)) return null;
+    repo = addressed;
+  }
+  if (repo !== null) return ghRepoName(repo) === where.repo.toLowerCase() ? (verb === "create" ? "open" : "text") : null;
+  // Without --repo, gh uses the repository of the folder it runs in: only the top of its own copy is certain.
+  return where.confirmedCwd && where.cwds.every((cwd) => cwd === "") ? (verb === "create" ? "open" : "text") : null;
+}
+
+/** "gh api repos/<own>/…" read with GET, at most a --jq filter: it reads the project's own repository and nothing else. */
+function ownRepoRead(args: string[], where: Where): boolean {
+  if (!where.repo) return false;
+  let address = "";
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--jq" || arg === "-q") {
+      if (!GH_JQ.test(args[++index] ?? "")) return false;
+    } else if ((arg === "-X" || arg === "--method") && (args[index + 1] ?? "").toUpperCase() === "GET") index += 1;
+    else if (arg === "--paginate") continue;
+    else if (!arg.startsWith("-") && address === "") address = arg;
+    else return false;
+  }
+  const own = `repos/${where.repo.toLowerCase()}/`;
+  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !address.includes("..") && !/\/(graphql|secrets|keys|hooks|invitations|logs|artifacts|environments|variables)(\/|$)/i.test(address)
+    // A file's contents through the API is still that file: never a key.
+    && !(/\/contents\//i.test(address) && secretFile(address.slice(address.toLowerCase().indexOf("/contents/") + "/contents/".length)));
+}
+
+/** "gh api --method PATCH repos/<own>/pulls/<n> -F body=@file": rewords a pull request and nothing else. */
+function ownPullRequestPatch(args: string[], where: Where): boolean {
+  if (!where.repo) return false;
+  let method = "";
+  let address = "";
+  let fields = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-X" || arg === "--method") method = (args[++index] ?? "").toUpperCase();
+    else if (arg === "-F" || arg === "-f" || arg === "--field" || arg === "--raw-field") {
+      const field = args[++index] ?? "";
+      const match = /^(body|title)=(.*)$/s.exec(field);
+      if (!match) return false;
+      if (arg !== "-f" && arg !== "--raw-field" && match[2].startsWith("@")) {
+        const file = match[2].slice(1);
+        if (!(scratchPlace(file, where) || ownPath(file, where)) || secretFile(file)) return false;
+      }
+      fields += 1;
+    } else if (arg === "--jq" || arg === "-q") index += 1;
+    else if (!arg.startsWith("-") && address === "") address = arg;
+    else return false;
+  }
+  return method === "PATCH" && fields > 0 && address.toLowerCase() === `repos/${where.repo.toLowerCase()}/pulls/${/\/pulls\/(\d{1,7})$/.exec(address)?.[1] ?? "x"}`;
 }
 
 /** Why a gh read can't be approved by auto mode, or null when it only reads the project's own repository. */
@@ -1803,7 +2259,39 @@ function wranglerPiece(args: string[]): Piece {
   return { kind: "unknown" };
 }
 
-function fetchPiece(program: string, args: string[]): Piece {
+/** Public package CDNs: a file named with its package's exact version is the same file for everyone. */
+const PACKAGE_CDN = /^https:\/\/(cdn\.jsdelivr\.net\/npm|unpkg\.com|esm\.sh)\/(@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+[\w.+-]*\/[\w./@+-]{1,200}$/;
+
+/** A published version's record on the npm registry. */
+const PACKAGE_REGISTRY = /^https:\/\/registry\.npmjs\.org\/(@[\w.-]+\/)?[\w.-]+\/\d+\.\d+\.\d+[\w.+-]*$/;
+
+/** "curl -o <scratch or own file> <pinned CDN file>", once or many times: it saves a published building block and runs nothing. */
+function cdnDownload(args: string[], where: Where): boolean {
+  let outputs = 0;
+  let urls = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-o" || arg === "--output") {
+      const file = args[++index];
+      // The scratch folder, or a new file of its own: a download never replaces a file in its copy.
+      if (file === undefined || !((scratchPlace(file, where) && newFile(file)) || (ownPath(file, where) && newOwnFile(file, where) && tidyTarget(file, where))) || secretFile(file)) return false;
+      outputs += 1;
+    } else if (arg === "--max-time" || arg === "-m") {
+      if (!/^\d{1,4}$/.test(args[++index] ?? "")) return false;
+    } else if (/^-[fsSL]{1,4}$|^--(silent|show-error|location|fail|create-dirs|parallel|compressed)$/.test(arg)) {
+      continue;
+    } else if ((PACKAGE_CDN.test(arg) || PACKAGE_REGISTRY.test(arg)) && !arg.includes("..")) {
+      urls += 1;
+    } else {
+      return false;
+    }
+  }
+  // One file to its output, or each file to its own -o.
+  return urls > 0 && (urls === outputs || (urls === 1 && outputs === 0));
+}
+
+function fetchPiece(program: string, args: string[], where?: Where): Piece {
+  if (program === "curl" && where && cdnDownload(args, where)) return { kind: "setup", routine: true };
   // Only a plain read of one https page: no sending data, no saving files, no other methods.
   const reading = program === "curl" ? /^(-s|-S|-sS|-Ss|-L|-sL|-Ls|-sSL|-fsSL|-fsS|-f|-I|-i|--silent|--show-error|--location|--fail|--head|--compressed)$/ : /^(-q|--quiet|-qO-|-O-|-S)$/;
   const urls = args.filter((arg) => !arg.startsWith("-"));
@@ -1865,6 +2353,7 @@ const GIT_TEMPLATES: Record<string, Template> = {
 
 const READ_TEMPLATES: Record<string, Template> = {
   true: { flags: /^$/, max: 0 },
+  nl: { flags: /^-(b[atn]|n(ln|rn|rz)|w\d{1,2}|v\d{1,6})$/ },
   which: { flags: /^-[as]+$/ },
   ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
@@ -1939,8 +2428,9 @@ export function routineTemplate(raw: string[]): boolean {
     if (!SAFE_SETTINGS.has(setting) || !/^[\w.:-]{0,40}$/.test(value)) return false;
     words = words.slice(1);
   }
-  const [program, ...args] = words;
-  if (program === undefined) return false;
+  const [named, ...args] = words;
+  if (named === undefined) return false;
+  const program = systemProgram(named);
   if (PWD_PROGRAMS.has(program)) return args.length === 0;
   if (program === "cd") return args.length === 1 && insideWord(args[0]);
   if (program === "npm" || program === "pnpm" || program === "yarn") return packageTemplate(program, args);
@@ -2253,6 +2743,196 @@ function rulesFile(file: string): boolean {
   return ["claude.md", "agents.md", "constitution.md", "project.md"].includes(base)
     || /(^|\/)\.(claude|arcadia|codex|opencode)(\/|$)/.test(normal)
     || /(^|\/)docs\/decisions\//.test(normal);
+}
+
+/** System folders whose read-only programs are the same as their bare names ("/bin/ls" is ls). */
+const SYSTEM_PROGRAM = /^\/(?:usr\/)?bin\/([a-z][a-z0-9]{0,15})$/;
+const SYSTEM_NAMES = new Set([...Object.keys(LOOK), "date", "echo", "basename", "dirname", "tar", "mktemp", "mkdir", "cp", "which", "type", "printenv"]);
+
+function systemProgram(program: string): string {
+  const match = SYSTEM_PROGRAM.exec(program);
+  return match && SYSTEM_NAMES.has(match[1]) ? match[1] : program;
+}
+
+/** Settings whose value names a person or a place, never a secret: printenv may show them. */
+function namedSetting(name: string): boolean {
+  if (HARMLESS_SETTINGS.has(name) || /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)$/.test(name)) return true;
+  if (SECRET_SETTING.test(name) || /URL|URI|DSN|HOOK|CONN/.test(name)) return false;
+  // Arcadia's own folders and names (ARCADIA_ARTIFACTS_DIR, ARCADIA_PROJECT): places, never keys.
+  return /^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(name);
+}
+
+/** Programs that may write into the scratch folder. */
+const SCRATCH_PROGRAMS = new Set(["mkdir", "cp", "mv", "touch", "tar", "mktemp", "curl", "gh", "rm", "rmdir", "unlink"]);
+
+/** A place in the computer's scratch folder (/tmp), below its top, reached by name with no climbing back and no link out. */
+function scratchPlace(target: string, where: Where): boolean {
+  if (!/^\/(private\/)?tmp\/[^/]/.test(target) || target.split("/").some((part) => part === ".." || part === ".") || /[*?[\]$`~]/.test(target) || secretFile(target)) return false;
+  const real = realNearest(target);
+  if (real === null || !/^\/(private\/)?tmp\/[^/]/.test(real)) return false;
+  // A run kept under /tmp is not scratch: its own copy keeps its protected files, and its run folder holds its questions and answers.
+  if (!where.root) return true;
+  const run = realOrSelf(path.dirname(where.root));
+  return [target, real].every((place) => place !== run && !place.startsWith(`${run}${path.sep}`) && place !== path.dirname(where.root!) && !place.startsWith(`${path.dirname(where.root!)}${path.sep}`));
+}
+
+/** "mktemp -d /tmp/name.XXXXXX": a new empty folder or file in the scratch folder. */
+function mktempPiece(args: string[], where: Where): Piece {
+  const plain = args.filter((arg) => arg !== "-d" && arg !== "-q");
+  if (plain.length > 1 || plain.some((arg) => arg.startsWith("-"))) return { kind: "unknown" };
+  if (plain.length === 1 && !(scratchPlace(plain[0], where) && /X{3,}$/.test(plain[0]))) return { kind: "unknown" };
+  return { kind: "files", routine: true };
+}
+
+/**
+ * tar that lists an archive (its own copy's or the scratch folder's), or unpacks
+ * its own git archive, piped in, into the scratch folder. An archive file can
+ * hold anything (.git/hooks, .claude, build files, links out), so unpacking one
+ * always asks, and nothing is ever unpacked into its own copy.
+ */
+function tarPiece(args: string[], where: Where): Piece {
+  let mode = "";
+  let archive: string | null = null;
+  let into: string | null = null;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-C") {
+      // One -C only: tar changes folder at each one, so an earlier one could decide where members land.
+      if (into !== null) return { kind: "unknown" };
+      into = args[++index] ?? null;
+      continue;
+    }
+    if (arg === "-f") {
+      archive = args[++index] ?? null;
+      continue;
+    }
+    const bundle = /^-?([txvzjJ]{1,5})(f?)$/.exec(arg);
+    if (bundle && index === 0 || bundle && arg.startsWith("-")) {
+      mode += bundle[1];
+      if (bundle[2]) archive = args[++index] ?? null;
+      continue;
+    }
+    // Member names after the archive: plain words in its own copy's layout.
+    if (archive !== null && insideWord(arg)) continue;
+    return { kind: "unknown" };
+  }
+  const listing = mode.includes("t") && !mode.includes("x");
+  const unpacking = mode.includes("x") && !mode.includes("t");
+  if (!listing && !unpacking) return { kind: "unknown" };
+  if (listing) {
+    if (archive !== null && archive !== "-" && !scratchPlace(archive, where) && !ownPath(archive, where)) return { kind: "unknown" };
+    return into === null ? { kind: "look", routine: true } : { kind: "unknown" };
+  }
+  // No -f (or -f -): what comes in, which bashRow lets through only from its own git archive (git archive … | tar -x -C /tmp/…).
+  if (archive !== null && archive !== "-") return { kind: "unknown" };
+  // An empty or new folder there (mktemp -d), so nothing of anyone else's is replaced.
+  return into !== null && scratchPlace(into, where) && emptyFolder(into) ? { kind: "files", routine: true, needsOwnArchive: true } : { kind: "unknown" };
+}
+
+/** A folder with nothing in it yet, or nothing there at all. */
+function emptyFolder(place: string): boolean {
+  try {
+    return fs.lstatSync(place).isDirectory() && fs.readdirSync(place).length === 0;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+/** Kinds of step that may sit beside a tidy delete and still read as "tidying": nothing that shares, fetches or goes live. */
+const TIDY_COMPANIONS = new Set<string>(["look", "files", "test", "check", "build"]);
+
+/** Flags that only change how cp, mv, mkdir or touch work, never where. */
+const FILE_FLAGS: Record<string, RegExp> = {
+  cp: /^-[pnfvrRaL]{1,5}$/,
+  mv: /^-[nfv]{1,3}$/,
+  mkdir: /^-[pv]{1,2}$/,
+  touch: /^-[acm]{1,3}$/,
+};
+
+/** Files a worker plainly made and threw away: archives, logs, pictures, temporary files. */
+const LEFTOVER_FILE = /\.(tar|tgz|tar\.gz|zip|log|png|jpe?g|webp|tmp)$/i;
+
+/** In the scratch folder, a copy or move lands on a name nothing has yet: the destination, or each source's name in a folder there. */
+function newScratch(sources: string[], destination: string): boolean {
+  let folder = false;
+  try {
+    folder = fs.lstatSync(destination).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+  }
+  if (!folder) return !destination.endsWith("/") && sources.length === 1 && newFile(destination);
+  return sources.every((source) => {
+    const base = path.posix.basename(source);
+    return base !== "" && base !== "." && base !== ".." && newFile(path.join(destination, base));
+  });
+}
+
+/** Every copied or moved file lands on a name nothing has yet: the destination itself, or each source's name inside a folder that's already there. */
+function landsOnNew(sources: string[], destination: string, where: Where): boolean {
+  if (!where.root) return false;
+  const places = resolveAll(destination, where);
+  if (!places || places.length === 0) return false;
+  return places.every((place) => {
+    const full = path.join(where.root!, place);
+    let folder = false;
+    try {
+      folder = fs.lstatSync(full).isDirectory();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+    }
+    if (!folder) return !destination.endsWith("/") && sources.length === 1 && newFile(full);
+    return sources.every((source) => {
+      const base = path.posix.basename(source);
+      return base !== "" && base !== "." && base !== ".." && newFile(path.join(full, base));
+    });
+  });
+}
+
+/** Nothing is there yet in its own copy, wherever the shell may be standing. */
+function newOwnFile(file: string, where: Where): boolean {
+  const places = where.root ? resolveAll(file, where) : null;
+  return places !== null && places.length > 0 && places.every((place) => newFile(path.join(where.root!, place)));
+}
+
+/** Nothing is there yet (an unreadable place counts as taken). */
+function newFile(place: string): boolean {
+  try {
+    return !present(place);
+  } catch {
+    return false;
+  }
+}
+
+/** A file in its run's artifacts folder, beside its own copy (ARCADIA_ARTIFACTS_DIR, "../artifacts/…"). */
+function artifactsPlace(file: string, where: Where): boolean {
+  if (!where.root || /[*?[\]$`~]/.test(file) || where.cwds.some((cwd) => cwd !== "")) return false;
+  const artifacts = path.join(path.dirname(where.root), "artifacts");
+  const resolved = path.resolve(where.root, file);
+  if (!resolved.startsWith(`${artifacts}${path.sep}`)) return false;
+  const real = realNearest(resolved);
+  const realArtifacts = realNearest(artifacts);
+  return real !== null && realArtifacts !== null && real.startsWith(`${realArtifacts}${path.sep}`);
+}
+
+/** One file or empty folder of its own: inside its own copy, not Git's own files, the rules or what builds it. */
+function tidyTarget(target: string, where: Where): boolean {
+  if (!ownPath(target, where) || target.endsWith("/")) return false;
+  const places = routinePlaces(target, where);
+  return places !== null && places.every((place) => place !== "" && !secretFile(place) && !rulesFile(place) && !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place) && singleEntry(path.join(where.root!, place)));
+}
+
+/** A file, a link or an empty folder (or nothing yet): moving or copying it can't carry rules, keys or build files along unseen. */
+function singleEntry(place: string): boolean {
+  try {
+    const stat = fs.lstatSync(place);
+    return !stat.isDirectory() || fs.readdirSync(place).length === 0;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
 }
 
 /** Files that hold passwords or keys. */

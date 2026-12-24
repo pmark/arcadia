@@ -260,7 +260,12 @@ describe("the portfolio's shared settings", () => {
     writeFileSync(secrets, "ARCADIA_PUSHOVER_USER=u-secret\nARCADIA_PUSHOVER_TOKEN=t-secret\n", { mode: 0o600 });
     const view = api.portfolioSettings();
     // Whether each coding agent can run depends on this host's PATH, so its problem text is left out of the exact match.
-    const { agents, ...rest } = view;
+    const { agents, personaNames, ...rest } = view;
+    // Every persona, under its fixed id, with the shipped names until the operator renames one.
+    expect(personaNames.map((row) => [row.id, row.name, row.defaultName])).toEqual([
+      ["rowan", "Rowan", "Rowan"], ["ellis", "Ellis", "Ellis"], ["mira", "Mira", "Mira"], ["nadia", "Nadia", "Nadia"], ["iris", "Iris", "Iris"],
+      ["sage", "Sage", "Sage"], ["quinn", "Quinn", "Quinn"], ["clara", "Clara", "Clara"], ["vida", "Vida", "Vida"]
+    ]);
     expect({ ...agents, available: agents.available.map(({ problem: _problem, ...agent }) => agent) }).toEqual({
       order: ["claude"],
       split: "in-order",

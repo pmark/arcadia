@@ -58,6 +58,7 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
           <p><strong>{waiting ? `${selected} waiting on M0` : achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
           {m0?.unmet && <p>{m0.unmet}</p>}
           {selected === "M0" && m0?.provedAt && <p>M0.6 proof passed · {m0.provedAt}</p>}
+          {selected === "M0" && m0?.proof && <a href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: m0.proof.task } })}>Inspect M0.6 proof</a>}
           {landmark?.flowPromise && <p>{landmark.flowPromise}</p>}
           <dl className="vision-facts">
             <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>

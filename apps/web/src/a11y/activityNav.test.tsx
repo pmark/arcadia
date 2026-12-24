@@ -44,7 +44,7 @@ describe("Activity in the main navigation", () => {
     const where = phone ? "on a phone" : "on a desk";
 
     it(`sits between Focus and Projects ${where}`, async () => {
-      await draw("#/", phone);
+      await draw("#/focus", phone);
       expect(navItems().map((i) => i.text)).toEqual(["Focus", "Activity", "Projects"]);
       expect(navItems().find((i) => i.text === "Activity")).toMatchObject({ href: "#/activity", current: null });
       expect(navItems().find((i) => i.text === "Focus")?.current).toBe("page");

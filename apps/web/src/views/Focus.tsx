@@ -1,12 +1,14 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import type { Board, BoardProject, BoardStep, Brand, DecisionCard, Digest, DigestRow, Persona, Portfolio as PortfolioT } from "../contract/operator.ts";
-import { useRead, useSource, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
+import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
-import { boardStepStatus, isStepDone } from "../design/status.ts";
+import { boardStepStatus, failedForYou, isStepDone } from "../design/status.ts";
+import { notYoursLine } from "../../../../src/loop/notYours.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { queueLine } from "../design/plans.ts";
 import { needsYouNow } from "../design/attention.ts";
@@ -25,6 +27,11 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
+import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { SharedNext } from "../components/SharedNext.tsx";
+import { useStepSelection } from "../client/stepSelection.ts";
+import { markLooked } from "../client/zen.ts";
+import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
@@ -43,16 +50,24 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
+  const priority = useWorkPriority();
   const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
-  useSeen(periodStep === null);
 
   // With a step's sheet open, the stage behind it keeps what it showed before; closing returns there.
   if (step === null) remembered.focus = focus;
   const chosen = step === null ? focus : remembered.focus;
 
-  const allOpen = (cards.data ?? []).filter(needsYouNow);
+  const currentPriority = priority.state === "ready" ? priority.data : null;
+  const { eligible, held } = priorityRequests(cards.data ?? [], currentPriority);
+  const allOpen = priority.state === "reading" ? [] : eligible;
+  const heldLine = heldRequestsLine(held.length);
+  // A host that reports project status gets the shared panel (components/SharedNext.tsx). An older host's order keeps the
+  // base recommendation. A failed refresh on the new host keeps the panel's own stale notice and clears every suggestion until a fresh read.
+  const shared = !!priority.data?.statuses;
+  const sharedStale = shared && priority.state === "error";
+  const priorityNotice = priority.state === "reading" || currentPriority || (sharedStale && !chosen) ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
@@ -72,6 +87,8 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
           </div>
         </section>
         {cards.state === "error" && <Failed error={new Error("Requests couldn't refresh. " + cards.error.message)} />}
+        {heldLine && <p className="panel t-small">{heldLine}</p>}
+        {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
         {selected && <section className="panel next-up"><DecisionCardView key={selected.id} card={selected} /></section>}
         {remaining.length > 0 && <WaitingCards cards={remaining} portfolio={portfolio.data ?? null} />}
       </div>
@@ -82,18 +99,24 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const live = b.steps.filter((s) => !isStepDone(s));
-  const pick = boardPick(b);
+  const ranked = currentPriority?.ranked;
+  const recommended = ranked?.[0];
+  const pick = priority.state !== "reading" && !currentPriority ? boardPick(b) : null;
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
   const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
-  const stage = stageFor(chosen, b, allOpen, pick, cardsKnown);
+  const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
+  const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
+    stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
-  const stageCardId = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
+  // On a retained stale order the unchosen stage isn't drawn, so it holds back nothing from the index.
+  const stageHidden = !chosen && sharedStale;
+  const stageCardId = stageHidden ? undefined : stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
   const open = allOpen.filter((c) => c.id !== stageCardId);
-  const focusedStep = stage.kind === "step" ? stage.step.code : null;
+  const focusedStep = !stageHidden && stage.kind === "step" ? stage.step.code : null;
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
   const empty = stage.kind === "calm" && !hasFocusWork(b, portfolio.data);
@@ -103,7 +126,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
     <div className="stack-group focus">
       {exit}
       <GovernedActivations />
-      {[board, cards, portfolio].some((r) => r.state === "error") && <button className="btn" onClick={refresh}>Refresh Focus</button>}
+      {[board, cards, portfolio, priority].some((r) => r.state === "error") && <button className="btn" onClick={refresh}>Refresh Focus</button>}
       <Stale read={board} />
       <Stale read={cards} />
       <Stale read={portfolio} />
@@ -117,20 +140,36 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <LoopSwitch />
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
-          Today's brief ›
+          <span className="brief-long">Today's brief ›</span>
+          <span className="brief-short">Brief ›</span>
         </a>
         <AsOf board={b} />
       </header>
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       {!periodStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
+      {heldLine && <p className="panel t-small">{heldLine}</p>}
+      {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
-      {empty ? (
+      {/* The same next step the Project page shows (components/SharedNext.tsx), or the precise reason nothing is next. */}
+      {!chosen && shared && <SharedNext />}
+      {!chosen && !shared && priority.state !== "reading" && recommended ? (
+        <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
+          <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
+          <p className="t-small">{recommended.explanation}</p>
+          {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+          <p className="t-small">This host doesn't report project status, so Focus shows its order without a milestone or idle cause.</p>
+        </section>
+      ) : null}
+      {!chosen && (priority.state === "reading" || recommended || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
+      )}
+      {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
+        <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
       )}
 
       {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
@@ -140,7 +179,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         cardsKnown={cardsKnown} rehearsal={samples} onClose={() => setPeriodStep(null)} />}
 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
-      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
+      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
       <Notices board={b} />
 
       {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
@@ -157,9 +196,9 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         </a>
       </div>}
 
-      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} />
+      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} ranked={ranked} />
 
-      {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={cards.data ?? []} portfolio={portfolio.data ?? null} />}
+      {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={(cards.data ?? []).filter((card) => !held.includes(card))} portfolio={portfolio.data ?? null} />}
     </div>
   );
 }
@@ -218,7 +257,7 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const live = board.steps.filter((s) => !isStepDone(s));
   const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   const running = live.filter((s) => s.task?.status === "running");
-  const stuck = live.filter((s) => s.task?.status === "failed");
+  const stuck = live.filter(failedForYou);
   const parts: string[] = [];
   const counts = portfolio?.projects.map((p) => p.activeTasks?.filter((t) => t.state === "working").length ?? p.counts.running);
   const count = counts?.reduce((sum, n) => sum + n, 0) ?? running.length;
@@ -234,7 +273,7 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const pending = active.filter((t) => t.state === "review").length;
   if (pending) parts.push(`${pending} awaiting merge.`);
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
-  if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
+  if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };
 }
 
@@ -248,7 +287,7 @@ export function focusOrder(board: Board, cards: DecisionCard[]): BoardFocus[] {
 }
 
 /** "n" puts the next thing on the stage, Escape hands the stage back to the board. Typing in a field, or a sheet open, wins. */
-function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: DecisionCard[]; stage: StageState; chosen: boolean }) {
+function FocusKeys({ board, cards, stage, chosen, ranked }: { board: Board; cards: DecisionCard[]; stage: StageState; chosen: boolean; ranked?: RankedWork[] }) {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -256,6 +295,17 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       if (document.querySelector("dialog[open], [role='dialog']")) return;
       if (e.key === "n") {
+        if (ranked) {
+          if (ranked.length === 0) return;
+          const id = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.step.code : null;
+          const at = chosen ? ranked.findIndex(({ target }) => target.id === id && target.kind === stage.kind) : -1;
+          const next = ranked[(at + 1) % ranked.length];
+          if (next && ranked[at] !== next) {
+            e.preventDefault();
+            window.location.hash = priorityHref(next);
+          }
+          return;
+        }
         const order = focusOrder(board, cards);
         if (order.length === 0) return;
         const onStage = (f: BoardFocus) => (stage.kind === "card" ? f.kind === "card" && f.id === stage.card.id : stage.kind === "step" && f.kind === "step" && f.id === stage.step.code);
@@ -267,12 +317,12 @@ function FocusKeys({ board, cards, stage, chosen }: { board: Board; cards: Decis
         go({ name: "board", step: null, focus: rest[0] });
       } else if (e.key === "Escape" && parse(window.location.hash).name === "board" && window.location.hash.startsWith("#/focus/")) {
         e.preventDefault();
-        go({ name: "board", step: null });
+        go({ name: "board", step: null, home: "full" });
       }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [board, cards, stage, chosen]);
+  }, [board, cards, stage, chosen, ranked]);
   return null;
 }
 
@@ -350,31 +400,18 @@ function Arrival({ digest, settled, calm, calmSaid }: { digest: Digest | null; s
   return null;
 }
 
-/** Seen marks: Focus visible for 10 seconds tells the host the operator is looking, then every 5 minutes while it stays visible. */
-const SEEN_AFTER_MS = 10_000;
-const SEEN_EVERY_MS = 5 * 60_000;
-export function useSeen(enabled = true) {
-  const source = useSource();
-  useEffect(() => {
-    if (!enabled || !source.seen) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (delay: number) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (document.visibilityState !== "visible") return;
-        void source.seen?.().catch(() => undefined);
-        look(SEEN_EVERY_MS);
-      }, delay);
-    };
-    const onVisible = () => (document.visibilityState === "visible" ? look(SEEN_AFTER_MS) : clearTimeout(timer));
-    look(SEEN_AFTER_MS);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [enabled, source]);
-}
+/*
+ * No seen marks from looking: Focus open, visible, on the paired big screen,
+ * scrolled or left on a timer records nothing (Zen launchpad plan,
+ * zen-handoffs). Only the operator's "Got it" acknowledges the recap, and
+ * only through the time it was composed.
+ */
+const ackRecap = (digest: Digest) => async (s: OperatorSource) => {
+  const marks = await s.seen!({ ack: true, ...(digest.at ? { through: digest.at } : {}) });
+  // The same explicit acknowledgement moves Zen's "what finished" cutoff on this device, through the same snapshot.
+  if (marks.ackedThrough) markLooked(new Date(marks.ackedThrough));
+  return marks;
+};
 
 const DIGEST_WORD: Record<"needYou" | "stuck" | "merged", string> = { needYou: "Needs you", stuck: "Stuck", merged: "Merged" };
 
@@ -408,7 +445,7 @@ function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; 
     return (
       <section className="panel row digest-line" aria-label="Since you were away">
         <span className="grow">{sentence}</span>
-        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.seen!({ ack: true }))}>
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run(ackRecap(digest))}>
           Got it
         </button>
       </section>
@@ -456,7 +493,7 @@ function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; 
                 Show {rows.length - DIGEST_ROWS} more
               </button>
             )}
-            <button type="button" className="btn" disabled={busy} onClick={() => void run((s) => s.seen!({ ack: true }))}>
+            <button type="button" className="btn" disabled={busy} onClick={() => void run(ackRecap(digest))}>
               Got it
             </button>
           </div>
@@ -519,6 +556,8 @@ function Stage({
   pick: BoardStep | null;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
+  const selection = useStepSelection(selectedStepId, stage.kind === "step" ? stage.step : undefined);
   // Only the operator's own move takes the reader to the stage: a refresh that changes the board's pick never pulls focus away.
   const key = chosen ? `${chosen.kind}:${chosen.id}` : "pick";
   const shown = useRef(key);
@@ -540,7 +579,7 @@ function Stage({
         <kbd>n</kbd> next{chosen ? <> · <kbd>Esc</kbd> back to the board's pick</> : null}
       </span>
       {chosen && (
-        <a className="btn btn-quiet" href="#/" aria-label="Back to the board's pick">
+        <a className="btn btn-quiet" href={href({ name: "board", step: null, home: "full" })} aria-label="Back to the board's pick">
           Board's pick
         </a>
       )}
@@ -548,6 +587,14 @@ function Stage({
   );
 
   if (stage.kind === "calm") return <CalmStage portfolio={portfolio} board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
+
+  if (selection.stale) {
+    return <section className="panel next-up stack" aria-labelledby="stage-title">
+      <h2 id="stage-title" ref={heading} tabIndex={-1}>This step changed.</h2>
+      <button type="button" className="btn" onClick={selection.review}>Review this step again</button>
+      {foot}
+    </section>;
+  }
 
   if (stage.kind === "empty" || stage.kind === "gone") {
     return (
@@ -584,7 +631,8 @@ function Stage({
     );
   }
 
-  const { step, card } = stage;
+  const { card } = stage;
+  const step = selection.step ?? stage.step;
   const project = board.projects.find((p) => p.slug === step.project);
   const brand = brandOf(step.project);
   const done = isStepDone(step);
@@ -627,7 +675,7 @@ function Stage({
                 Details
               </a>
             )}
-            <StepAction step={step} board={board} large />
+            <StepAction step={step} board={board} large onSaved={selection.adopt} />
           </div>
         )}
         {foot}
@@ -709,14 +757,15 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
 }
 
 /** Cards waiting for the operator, one line each; Answer puts the card on the stage. */
-function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT | null }) {
+/** `unverified`: the shared order couldn't refresh, so the rows only browse open requests and claim none needs the operator now. */
+function WaitingCards({ cards, portfolio, unverified = false }: { cards: DecisionCard[]; portfolio: PortfolioT | null; unverified?: boolean }) {
   const projectOf = (slug: string) => portfolio?.projects.find((x) => x.slug === slug) ?? null;
   return (
     <section className="panel stack index-section" aria-labelledby="waiting-title">
       <div className="row">
         <StatusGlyph status="attention" size="md" />
         <h2 id="waiting-title" className="t-heading grow">
-          Needs <span className="t-accent">you</span>
+          {unverified ? "Open requests, not rechecked" : <>Needs <span className="t-accent">you</span></>}
         </h2>
         <span className="count" aria-hidden="true">
           {cards.length}
@@ -732,14 +781,14 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
           return (
             <li key={c.id} className="step-row compact">
               <StatusGlyph status={c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention"} size="md" />
-              <a className="step-main" href={to} aria-label={`Answer: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
+              <a className="step-main" href={to} aria-label={`${unverified ? "Open" : "Answer"}: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>
                       <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
                     </Scope>
                   )}
-                  <span className="step-title">{c.title}</span>{" "}
+                  <span className="step-title">{withNames(c.title)}</span>{" "}
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
                 </span>
               </a>
@@ -771,16 +820,22 @@ function AsOf({ board }: { board: Board }) {
       <span className="row-tight">
         <span className="t-small muted" aria-hidden="true">
           {busy ? (
-            "Reading GitHub…"
+            <>
+              <span className="as-of-long">Reading GitHub…</span>
+              <span className="as-of-short">Reading…</span>
+            </>
           ) : read ? (
             <>
-              Board updated <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
-                {ago(read)}
+              <span className="as-of-word">Board updated </span>
+              <time dateTime={read} title={`${clock(read)}. ${sentence}`}>
+                <span className="as-of-long">{ago(read)}</span>
+                <span className="as-of-short">{shortAgo(read)}</span>
               </time>
             </>
           ) : board.asOf ? (
             <>
-              Board updated <time dateTime={board.asOf} title={sentence}>
+              <span className="as-of-word">Board updated </span>
+              <time dateTime={board.asOf} title={sentence}>
                 {clock(board.asOf)}
               </time>
             </>
@@ -792,7 +847,7 @@ function AsOf({ board }: { board: Board }) {
         </span>
         {!busy && sentence && <span className="sr-only">{sentence}</span>}
         {board.refresh.on && (
-          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title="Refresh">
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.refreshBoard())} aria-label="Refresh status" title={sentence ? `Refresh. ${sentence}` : "Refresh"}>
             <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M13 8 A5 5 0 1 1 11.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               <path d="M12 1.5 V5 H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -800,9 +855,9 @@ function AsOf({ board }: { board: Board }) {
           </button>
         )}
       </span>
-      {error ? (
+      {error || board.unavailable ? (
         <p className="t-small" role="alert" style={{ margin: 0 }}>
-          <StatusGlyph status="failed" size="sm" /> {error.message}
+          <StatusGlyph status="failed" size="sm" /> {error?.message ?? board.unavailable}
         </p>
       ) : board.refreshError ? (
         <p className="t-small" style={{ margin: 0 }}>
@@ -825,7 +880,7 @@ function EmptyBoard({ projects }: { projects: number }) {
     return (
       <section className="panel stack">
         <h2 className="t-heading">No steps yet</h2>
-        <p>Open a project below and tell Rowan what you want first.</p>
+        <p>Open a project below and tell {coordinatorName()} what you want first.</p>
         {advanced}
       </section>
     );
@@ -833,7 +888,7 @@ function EmptyBoard({ projects }: { projects: number }) {
   return (
     <section className="panel stack">
       <h2 className="t-heading">Start with a project</h2>
-      <p>Choose a folder on the connected Mac. Rowan will help you plan the first steps.</p>
+      <p>Choose a folder on the connected Mac. {coordinatorName()} will help you plan the first steps.</p>
       <div>
         <a className="btn btn-primary btn-large" href={href({ name: "new" })}>
           New project
@@ -849,7 +904,7 @@ function EmptyBoard({ projects }: { projects: number }) {
 export function attentionWords(steps: BoardStep[]): string[] {
   const live = steps.filter((s) => !isStepDone(s));
   const needs = live.filter((s) => s.task?.status === "needs-you").length;
-  const failed = live.filter((s) => s.task?.status === "failed").length;
+  const failed = live.filter(failedForYou).length;
   const running = live.filter((s) => s.task?.status === "running").length;
   return [needs ? `${needs} needs you` : "", failed ? `${failed} failed` : "", running ? `${running} working` : ""].filter(Boolean);
 }
@@ -867,7 +922,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards), else what runs.
   // Amber only when a card needs him now (a needs-you step always holds one); failed steps alone stay quiet.
   const needsYou = live.some((s) => s.task?.status === "needs-you") || cards > 0;
-  const asking = live.filter((s) => s.task?.status === "needs-you" || s.task?.status === "failed").length + cards;
+  const asking = live.filter((s) => s.task?.status === "needs-you" || failedForYou(s)).length + cards;
   const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
   return (
     <Scope kind="project" brand={brand}>
@@ -967,7 +1022,7 @@ export const GROUP_SHOWN = 3;
 function StepGroup({ group, steps, board, people, focused }: { group: string; steps: BoardStep[]; board: Board; people: Persona[]; focused: string | null }) {
   const [all, setAll] = useState(false);
   // The step in focus, or one that needs the operator, is never folded away.
-  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || s.task?.status === "failed" || s.task?.status === "running";
+  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || failedForYou(s) || s.task?.status === "running";
   const shown = all || steps.length <= GROUP_SHOWN + 1 ? steps : steps.filter((s, i) => i < GROUP_SHOWN || loud(s));
   const hidden = steps.length - shown.length;
   return (
@@ -1000,7 +1055,7 @@ function StepGroup({ group, steps, board, people, focused }: { group: string; st
 /** One step on one line: choosing the row puts it on the stage; its button still acts directly. */
 function StepRow({ step, board, people, focused }: { step: BoardStep; board: Board; people: Persona[]; focused: boolean }) {
   const { status, word } = boardStepStatus(step);
-  const loud = step.task?.status === "needs-you" || step.task?.status === "failed";
+  const loud = step.task?.status === "needs-you" || failedForYou(step);
   return (
     <li className="step-row compact" aria-current={focused ? "true" : undefined}>
       <StepGlyph step={step} size="md" />
@@ -1047,39 +1102,139 @@ export function launchable(step: BoardStep): boolean {
   return status === undefined || status === "ready" || status === "failed" || status === "skipped";
 }
 
-export function StepAction({ step, board, large = false }: { step: BoardStep; board: Board; large?: boolean }) {
-  const { run, busy, error } = useWrite();
+/** The operator's own step that this agent step prepares, when the board says so (BoardStep.prepares). */
+export function preparationFor(step: BoardStep, board: Board): BoardStep | null {
+  if (step.kind !== "you") return null;
+  return board.steps.find((other) => other.kind !== "you" && other.prepares === step.code && other.project === step.project && !other.doneAt && !other.parked) ?? null;
+}
+
+/** Why no launch is permitted here right now, from what the host said; null when one is. */
+export function launchBlocked(board: Board): { why: string; proposal: string } | null {
+  if (!board.launch.on) {
+    return { why: board.launch.reason ?? "Launching is off on this host.", proposal: `Proposal: start the app with launching on (${LAUNCH_COMMAND}), then launch it.` };
+  }
+  if (board.killed) return { why: "The OFF switch is set.", proposal: "Proposal: clear the OFF switch with `arcadia loop on`, then launch it." };
+  return null;
+}
+
+const STAGE_STATUS = { reached: "done", waiting: "waiting" } as const;
+
+/** Where a launch stands, each stage only on its evidence (client/launchProgress.ts). */
+export function LaunchProgressView({ progress, full }: { progress: LaunchProgress; full: boolean }) {
+  const status = progress.word === "Failed" ? "failed" : progress.word === "Finished" ? "done" : progress.word === "Running" ? "working" : "waiting";
+  return (
+    <div className="stack launch-progress" style={{ gap: "var(--space-gap-tight)" }}>
+      <p className="t-small" role="status" data-launch={progress.word} style={{ margin: 0 }}>
+        <StatusGlyph status={status} size="sm" label={progress.word} /> {progress.line}
+      </p>
+      {full && (
+        <ol className="row-tight t-small" aria-label="Launch progress" style={{ listStyle: "none", margin: 0, padding: 0, flexWrap: "wrap" }}>
+          {progress.stages.map(({ stage, reached, evidence }) => (
+            <li key={stage} data-stage={stage} data-reached={reached ? "" : undefined} title={evidence ?? undefined}>
+              <StatusGlyph status={STAGE_STATUS[reached ? "reached" : "waiting"]} size="sm" label={reached ? `${stage}: yes` : `${stage}: not yet`} /> {stage}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+export function StepAction({ step, board, large = false, onSaved }: { step: BoardStep; board: Board; large?: boolean; onSaved?: (step: BoardStep) => void }) {
+  const { source, refresh } = useSourceWithRefresh();
+  const pending = usePendingLaunch(step.code);
+  const refusal = useLaunchRefusal(step.code);
+  /** One deliberate press, new or asked again with its own key and reviewed revision. */
+  const dispatch = async (entry: PendingLaunch) => {
+    const current = pendingLaunch(step.code);
+    if (current?.phase === "requested" && sameStep(step, current)) return;
+    // Every later write is for this press only, compared by its key.
+    const keep = (value: PendingLaunch | null) => settlePendingLaunch(step.code, entry.requestKey, value);
+    setLaunchRefusal(step.code, null);
+    setPendingLaunch(step.code, { ...entry, phase: "requested" });
+    let saved: BoardStep;
+    try {
+      saved = await source.launchStep(step.code, entry.revision, entry.requestKey);
+    } catch (error) {
+      const launch = error instanceof OperatorError ? error.launch : undefined;
+      if (hostRefused(error)) {
+        // The host refused it with its reason, under its lock: nothing started for this key.
+        if (keep(null)) setLaunchRefusal(step.code, (error as Error).message);
+      } else if (launch?.outcome === "claimed" && launch.receipt) {
+        // The host claimed this press's attempt, then its worker didn't start: that attempt is the receipt, shown from its record.
+        keep({ ...entry, phase: "answered", receipt: { taskId: launch.receipt.taskId, attemptId: launch.receipt.attemptId } });
+      } else {
+        // Lost, or the launch lock was held (an earlier copy of this press may still be running): unknown, keeping its key.
+        if (keep({ ...entry, phase: "unknown" }) && launch?.outcome === "busy") setLaunchRefusal(step.code, (error as Error).message);
+      }
+      refresh();
+      return;
+    }
+    // The host answered: what this page does with the answer afterwards can't make it unknown again.
+    // A late answer to a press since replaced adopts nothing: the newer press keeps the view.
+    const receipt = saved.launchReceipt ? { taskId: saved.launchReceipt.taskId, attemptId: saved.launchReceipt.attemptId } : undefined;
+    if (!keep({ ...entry, phase: "answered", ...(receipt ? { receipt } : {}) })) return refresh();
+    try {
+      onSaved?.(saved);
+      notifyWrote();
+    } catch {
+      // A view or the shared session failing to take the answer leaves the receipt as it is; the next read shows it.
+    } finally {
+      refresh();
+    }
+  };
+  const progress = launchProgress(step, pending);
+  // A lost answer is checked by reading the board again, never by a second launch.
+  const checking = progress?.word === "Checking start";
+  useRefreshEvery(2_000, checking);
   const open = href({ name: "board", step: step.code });
   // One accent button on screen at a time: the hero's. Row actions stay neutral.
   const size = large ? " btn-primary btn-large" : "";
+  const blocked = launchBlocked(board);
   let action: ReactNode = null;
+  let proposal: string | null = null;
   if (step.kind === "you") {
     if (!step.doneAt) {
       action = (
         <a className={`btn${size}`} href={open}>
-          {(step.checked?.length ?? 0) > 0 ? "Continue" : large ? "Show me the steps" : "Steps"}
+          {(step.checked?.length ?? 0) > 0 ? "Continue" : "Do it myself"}
         </a>
       );
     }
+  } else if (!mayRequestLaunch(step) && step.task?.status !== "needs-you" && !(step.task?.status === "done" && step.task.pendingMerges[0])) {
+    // (An Answer or a merge the step needs from the operator stays available below, whatever an unknown launch is doing.)
+    // Requested, or its answer is unknown: no new press until the host shows what happened.
+    if (checking) {
+      const again = mayAskAgain(step, pending) ? pending : null;
+      action = (
+        <span className="row-tight">
+          <button type="button" className="btn" onClick={refresh}>
+            Check again
+          </button>
+          {again && (
+            <button type="button" className="btn" onClick={() => void dispatch(again)} title="Sends this same request once more. If the host already has it, nothing new starts.">
+              Ask the host again
+            </button>
+          )}
+        </span>
+      );
+    }
   } else if (launchable(step)) {
-    const why = !board.launch.on ? (board.launch.reason ?? "Launching is off.") : board.killed ? "The OFF switch is set." : null;
-    action = (
-      <button
-        type="button"
-        className={`btn${size}`}
-        disabled={busy || why !== null}
-        title={why ?? undefined}
-        aria-describedby={why ? `why-${step.code}` : undefined}
-        onClick={() => void run((s) => s.launchStep(step.code))}
-      >
-        {busy ? "Launching…" : step.task && step.task.attempts > 0 ? "Launch again" : "Launch"}
-        {why && (
-          <span id={`why-${step.code}`} className="sr-only">
-            {why}
-          </span>
-        )}
-      </button>
-    );
+    if (blocked) {
+      // No permitted path: a proposal only, never a button that can't work.
+      proposal = `${blocked.why} ${blocked.proposal}`;
+    } else {
+      const launch = () => {
+        // The click boundary: another view of this step may have sent one already.
+        if (!mayRequestLaunch(step)) return;
+        void dispatch({ baseline: launchBaseline(step), phase: "requested", requestKey: newRequestKey(), project: step.project, ...(step.selectionRevision ? { revision: step.selectionRevision } : {}) });
+      };
+      action = (
+        <button type="button" className={`btn${size}`} onClick={launch}>
+          {step.task && step.task.attempts > 0 ? "Launch again" : "Launch agent"}
+        </button>
+      );
+    }
   } else if (step.task?.status === "needs-you") {
     action = (
       <a className={`btn btn-answer${large ? " btn-large" : ""}`} href={open}>
@@ -1089,12 +1244,20 @@ export function StepAction({ step, board, large = false }: { step: BoardStep; bo
   } else if (step.task?.status === "done" && step.task.pendingMerges[0]) {
     action = <ExtLink url={step.task.pendingMerges[0]} className={`btn${large ? " btn-large" : ""}`} />;
   }
+  // A row tells this device's own launch; the step's sheet (and the hero) tells any.
+  const shown = progress && (pending || large) ? progress : null;
   return (
     <div className="step-action stack" style={{ gap: "var(--space-gap-tight)", alignItems: "flex-end" }}>
       {action}
-      {error && (
+      {shown && <LaunchProgressView progress={shown} full={large} />}
+      {proposal && (
+        <p className="t-small step-proposal" style={{ margin: 0 }}>
+          {proposal}
+        </p>
+      )}
+      {refusal && (
         <p className="t-small step-error" role="alert">
-          <StatusGlyph status="failed" size="sm" /> {error.message} <SettingsFix slug={step.project} message={error.message} />
+          <StatusGlyph status="failed" size="sm" /> {refusal} <SettingsFix slug={step.project} message={refusal} />
         </p>
       )}
     </div>
@@ -1116,6 +1279,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
       const merged = (step.live?.prs ?? []).filter((pr) => pr.state === "merged").map((pr) => `#${pr.number}`);
       return `Done: ${merged.length > 0 ? merged.join(", ") : "its pull request"} merged ${ago(step.doneAt)}.`;
     }
+    if (step.doneBy === "deployed") return `Done: live ${ago(step.doneAt)}.`;
     return `Marked done ${ago(step.doneAt)}.`;
   }
   const task = step.task;
@@ -1127,6 +1291,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
     if (project && !project.registered) return "Register this project with Arcadia to launch it.";
     return step.kind === "agent-mac" ? "Runs on your Mac when you launch it." : "Ready when you are.";
   }
+  if (task.status === "failed" && task.notYours) return notYoursLine(task.notYours);
   const name = people.find((p) => p.id === task.persona)?.name ?? task.persona;
   if (task.status === "running") return `${name} started ${task.last ? ago(task.last.startedAt) : "just now"}.`;
   if (task.status === "ready") return task.last?.summary ? `Last try: ${task.last.summary}` : "Ready when you are.";
@@ -1135,6 +1300,17 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
 }
 
 const RELATIVE = typeof Intl !== "undefined" && "RelativeTimeFormat" in Intl ? new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }) : null;
+
+/** The board's age in a few characters ("10m", "3h", "8d"), for the narrowest phones. */
+export function shortAgo(iso: string, now: number = Date.now()): string {
+  // Rounded exactly as ago() rounds, so "8d" and "8 days ago" always agree.
+  const minutes = Math.round((Date.parse(iso) - now) / 60_000);
+  if (Number.isNaN(minutes)) return "";
+  if (Math.abs(minutes) < 1) return "now";
+  if (Math.abs(minutes) < 60) return `${Math.abs(minutes)}m`;
+  const hours = Math.round(minutes / 60);
+  return Math.abs(hours) < 24 ? `${Math.abs(hours)}h` : `${Math.abs(Math.round(hours / 24))}d`;
+}
 
 export function ago(iso: string, now: number = Date.now()): string {
   const minutes = Math.round((Date.parse(iso) - now) / 60_000);

@@ -13,9 +13,8 @@ import { viewport } from "./dom.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import type { OperatorSource, Persona } from "../contract/operator.ts";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 type Handler = ((e: unknown) => void) | null;
 class FakeRecognition {
@@ -90,7 +89,7 @@ async function mount(source: OperatorSource, hash = "#/p/ppn") {
   await wait(300);
 }
 
-const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const css = appCss();
 const toggle = (d: HTMLDetailsElement, open: boolean) =>
   act(async () => {
     d.open = open;

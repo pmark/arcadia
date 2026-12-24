@@ -11,7 +11,7 @@
  * codex-rs/exec). See docs/design/harness-adapters.md.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,6 +77,18 @@ function gitCommonDir(cwd: string): string | null {
   return dir ? dir : null;
 }
 
+/**
+ * The worktree's own Git folder (<common>/worktrees/<name>), where its index
+ * and index.lock live. On 2026-12-20 two fix workers' sandboxes refused to
+ * create index.lock there although the shared folder above it was writable,
+ * so it is named as a writable folder of its own too.
+ */
+function gitWorktreeDir(cwd: string, common: string | null): string | null {
+  const result = spawnSync("git", ["-C", cwd, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" });
+  const dir = result.status === 0 ? result.stdout.trim() : "";
+  return dir && dir !== common ? dir : null;
+}
+
 const preflightCache = new Map<string, null>();
 
 /** The requirements file that sets allow_managed_hooks_only = true, or null. Checked on every launch: it can change. */
@@ -131,6 +143,70 @@ function requiresManagedHooks(text: string, strictOnError = false): boolean {
     return false;
   };
   return seen(parsed);
+}
+
+/** Written to the run folder at launch: whether the worker's test browser is a fresh, private one (tick.ts reads it). */
+export const BROWSER_FILE = "browser.json";
+/** chrome-devtools-mcp flags that attach to an existing Chrome or keep a profile: dropped, so the worker's browser is its own. */
+const ATTACH_WITH_VALUE = /^--(browserUrl|browser-url|wsEndpoint|ws-endpoint|wsHeaders|ws-headers|userDataDir|user-data-dir)$|^-[uw]$/;
+const ATTACH_FLAG = /^--(autoConnect|auto-connect)$/;
+const ATTACH_JOINED = /^--(browserUrl|browser-url|wsEndpoint|ws-endpoint|wsHeaders|ws-headers|userDataDir|user-data-dir|autoConnect|auto-connect)=/;
+
+/** A Chrome DevTools MCP server entry in Codex config: by its name, or by the package its args run. */
+function devtoolsServer(name: string, server: unknown): boolean {
+  if (/chrome[-_]?devtools/i.test(name)) return true;
+  const args = server && typeof server === "object" ? (server as { args?: unknown }).args : undefined;
+  return Array.isArray(args) && args.some((arg) => typeof arg === "string" && arg.includes("chrome-devtools-mcp"));
+}
+
+/**
+ * The -c overrides that give a Codex worker its own private test browser (pmark, 2026-12-20: "separate ones that can't
+ * capture anything private"): every Chrome DevTools server in the operator's or the project's Codex config starts with
+ * --isolated (a fresh profile, deleted afterwards) and --headless, and never attaches to a running Chrome. `isolated` is
+ * true only when at least one such server was found and every one could be rewritten.
+ */
+export function isolatedBrowserOverrides(configs: readonly unknown[]): { args: string[]; isolated: boolean; servers: string[] } {
+  const rewritten = new Map<string, string[]>();
+  let failed = false;
+  for (const config of configs) {
+    const servers = config && typeof config === "object" ? (config as { mcp_servers?: unknown }).mcp_servers : undefined;
+    if (!servers || typeof servers !== "object") continue;
+    for (const [name, server] of Object.entries(servers as Record<string, unknown>)) {
+      if (!devtoolsServer(name, server)) continue;
+      const args = (server as { args?: unknown }).args;
+      if (!/^[A-Za-z0-9_-]+$/.test(name) || typeof (server as { command?: unknown }).command !== "string" || (args !== undefined && !(Array.isArray(args) && args.every((arg) => typeof arg === "string")))) {
+        failed = true;
+        continue;
+      }
+      const kept: string[] = [];
+      const list = args ?? [];
+      for (let index = 0; index < list.length; index += 1) {
+        const arg = list[index];
+        if (ATTACH_JOINED.test(arg)) continue;
+        if (ATTACH_WITH_VALUE.test(arg)) {
+          index += 1;
+          continue;
+        }
+        if (ATTACH_FLAG.test(arg)) {
+          if (list[index + 1] === "true" || list[index + 1] === "false") index += 1;
+          continue;
+        }
+        if (/^--(isolated|headless)(=.*)?$/.test(arg)) continue;
+        kept.push(arg);
+      }
+      rewritten.set(name, [...kept, "--isolated", "--headless"]);
+    }
+  }
+  const args = [...rewritten].flatMap(([name, list]) => ["-c", `mcp_servers.${name}.args=${inlineToml(list)}`]);
+  return { args, isolated: rewritten.size > 0 && !failed, servers: [...rewritten.keys()] };
+}
+
+function readCodexConfig(file: string): unknown {
+  try {
+    return parseToml(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /** Codex's thread ids are UUIDs; anything else is ignored. */
@@ -250,8 +326,13 @@ export const codexHarness: HarnessAdapter = {
       if (notes) hooks.Stop = [{ hooks: [{ type: "command", command, timeout: 10 }] }];
     }
 
+    // The worker's test browser is its own: fresh, private and headless, whatever the operator's config attaches it to.
+    const browser = isolatedBrowserOverrides([readCodexConfig(path.join(codexHome(context.env), "config.toml")), readCodexConfig(path.join(context.cwd, ".codex", "config.toml"))]);
+    writeFileSync(path.join(context.runDir, BROWSER_FILE), `${JSON.stringify({ isolated: browser.isolated, servers: browser.servers }, null, 2)}\n`, "utf8");
+
     const sandboxOff = context.env[CODEX_SANDBOX_ENV] === "off";
     const commonDir = sandboxOff ? null : gitCommonDir(context.cwd);
+    const worktreeDir = sandboxOff ? null : gitWorktreeDir(context.cwd, commonDir);
     const argv = [
       "codex",
       "exec",
@@ -260,11 +341,12 @@ export const codexHarness: HarnessAdapter = {
       path.join(context.runDir, CODEX_LAST_MESSAGE),
       ...(sandboxOff
         ? ["--dangerously-bypass-approvals-and-sandbox"]
-        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
+        : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(worktreeDir ? ["--add-dir", worktreeDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
       // Hooks on, whatever the operator's config says: the guard is one of them.
       "-c",
       "features.hooks=true",
       ...Object.entries(hooks).flatMap(([event, groups]) => ["-c", `hooks.${event}=${inlineToml(groups)}`]),
+      ...browser.args,
       CODEX_HOOK_TRUST_FLAG,
       ...(context.session?.resume ? ["resume", context.session.id] : []),
       "-"

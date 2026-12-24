@@ -1,0 +1,55 @@
+/* ---------- Surfaces ---------- */
+.panel {
+  background: linear-gradient(var(--tint-cast), var(--tint-cast)), var(--color-surface-panel);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  padding: var(--space-inset-card);
+}
+.panel-sunken {
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-control);
+  padding: var(--space-inset-control);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+}
+.stack-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-group);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-width: 0;
+}
+.row-tight {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-related);
+}
+.row-tight {
+  flex-wrap: wrap;
+}
+/* One line, ellipsis: for a label over a heading, where the full words are in the heading or the accessible name. */
+.one-line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

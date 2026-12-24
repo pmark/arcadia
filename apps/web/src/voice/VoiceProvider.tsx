@@ -24,10 +24,12 @@ import { coordinatorStatus, streamTurn } from "../client/coordinator.ts";
 import { go, href, parse as parsePlace, usePlace, type Place } from "../client/router.ts";
 import { openCompanion } from "../client/talk.tsx";
 import { lastRouted, moveRouted, newThreadFor } from "../client/route.ts";
-import { pref, setPref, ZEN } from "../client/labs.ts";
-import { lastLooked, lastProject, zenFullNow } from "../client/zen.ts";
+import { pref, setPref } from "../client/labs.ts";
+import { isZenHome, lastLooked, lastProject, savedHome } from "../client/zen.ts";
+import { homeReadsLive, hostReachable } from "../client/network.ts";
+import { priorityRequests } from "../components/WorkPriority.tsx";
 import { askForPlan } from "../client/zenPlan.ts";
-import { finishedLine, planReadBack, suggestProjects, tellMe, zenProjectName, zenState } from "../views/zen.ts";
+import { finishedLine, planReadBack, suggestProjects, tellMe, zenProjectName, zenState, zenWords } from "../views/zen.ts";
 import { useSession } from "../client/session.tsx";
 import { placeLabel, useHandoff } from "../client/handoff.ts";
 import { rememberedPairs } from "../client/pairing.ts";
@@ -39,6 +41,7 @@ import { plainText } from "../components/Markdown.tsx";
 import { receiptHerald } from "../design/receipt.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
+import { personaName, setPersonaNames, withNames } from "../contract/personaNames.ts";
 
 export interface Caption {
   id: number;
@@ -191,7 +194,9 @@ function Voice({ children }: { children: ReactNode }) {
 
   /** Says a sentence; resolves when Arcadia's own voice has finished it (at once when the screen reader speaks). */
   const sayOut = useCallback(
-    (text: string, tone?: Earcon): Promise<void> => {
+    (said: string, tone?: Earcon): Promise<void> => {
+      // Arcadia says the operator's agent names, in its own words and in what it reads aloud.
+      const text = withNames(said);
       lastSpoken.current = text;
       addCaption("arcadia", text);
       // Read aloud on the big screen the operator chose: the phone stays quiet and asks it to (two-screen §3.3).
@@ -298,7 +303,8 @@ function Voice({ children }: { children: ReactNode }) {
   const threadsOf = async (slug: string) => readThreads(source, slug, await source.project(slug));
   const nameOf = async () => {
     const people = await source.personas();
-    return (id: string) => people.find((x) => x.id === id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+    setPersonaNames(people);
+    return (id: string) => people.find((x) => x.id === id)?.name ?? personaName(id);
   };
   /** Where "earlier" picks up in the thread last read aloud. */
   const heard = useRef<{ key: string; before: number } | null>(null);
@@ -360,14 +366,24 @@ function Voice({ children }: { children: ReactNode }) {
         return say(`Undone: ${u.label}.`, "done");
       }
       case "summary": {
-        const [p, list] = await Promise.all([source.portfolio(), openCards()]);
-        if (list[0]) setFocusCardId(list[0].id);
+        const calm = isZenHome(parsePlace(window.location.hash), savedHome());
+        const [p, list, priority] = await Promise.all([
+          source.portfolio(), openCards(), calm ? source.workPriority?.().catch(() => null) : undefined
+        ]);
         // In Zen the words heard are the words shown (Zen design §3.5): the home's sentence, its line, then what finished.
-        if (ZEN && !zenFullNow()) {
+        if (calm) {
           const now = new Date();
-          const zen = zenState(p, list);
-          return say(tellMe(zen, finishedLine(p.projects, lastLooked(now), now)));
+          const { eligible, held } = priorityRequests(list, priority);
+          const zen = zenState(p, list, priority ? eligible : undefined);
+          const top = priority?.ranked[0];
+          const live = !overHttp || homeReadsLive();
+          if (live && top?.target.kind === "card") setFocusCardId(top.target.id);
+          const lead = top && top.target.kind !== "card" ? { sentence: "There’s a next step.", line: zenWords(top.title, p.projects) ?? "There’s work ready to review." } :
+            held.length > 0 && zen.sentence === "All calm." ? { sentence: "Open requests are waiting for verification.", line: "" } : zen;
+          // Hearing the summary acknowledges nothing: only an explicit "Got it" does.
+          return say(`${live ? "" : "Saved status. "}${tellMe(lead, finishedLine(p.projects, lastLooked(now), now))}`);
         }
+        if (list[0] && (!overHttp || hostReachable())) setFocusCardId(list[0].id);
         return say(portfolioSummary(p, list) + (list.length ? " Say read the card to hear it." : ""));
       }
       case "brief": {
@@ -420,12 +436,19 @@ function Voice({ children }: { children: ReactNode }) {
       case "confirm": {
         const p = pendingRef.current;
         if (!p) return say("There's nothing waiting for a yes.", "refused");
+        const governed = p.kind === "answer" || p.kind === "start-plan";
+        const zen = isZenHome(parsePlace(window.location.hash), savedHome());
+        if (overHttp && governed && (!hostReachable() || (zen && !homeReadsLive()))) {
+          setPending(null);
+          return say("Refresh before confirming a card or a start.", "refused");
+        }
         setPending(null);
         if (p.kind === "answer") {
           const option = p.card.options[p.optionIndex];
-          await source.answerCard(p.card.id, { optionId: option.id, note: "Answered by voice" });
+          const answered = await source.answerCard(p.card.id, { optionId: option.id, note: "Answered by voice", expectedRevision: p.card.selectionRevision });
           refresh();
           setFocusCardId(null);
+          if (answered.answer?.refused?.length) return say("Arcadia refused that choice. Check the card for details.", "refused");
           const rest = (await openCards()).length;
           return say(`Answered: ${option.label}.${rest ? ` ${rest === 1 ? "One card is" : `${rest} cards are`} left.` : " Nothing else needs you."}`, "done");
         }

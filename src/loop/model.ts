@@ -391,7 +391,7 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     // Absent when unsized, so older readers and saved tasks look the same.
     ...(size ? { size } : {}),
     // Absent on an agent's step, likewise.
-    ...(instructions ? { owner: "operator" as const, instructions } : {}),
+    ...(instructions ? { owner: "operator" as const, instructions, observeWait: true as const } : {}),
     createdAt: stamp,
     updatedAt: stamp
   };
@@ -608,6 +608,33 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
   return null;
 }
 
+/**
+ * Why a hand launch can't start this task ahead of its own plan: the
+ * dependencies in its plan that are not yet done (merged) or set aside,
+ * explained, with a proposal to restructure. Null when nothing in its plan
+ * holds it. A barrier is never skipped; work on other plans is unaffected.
+ */
+export function samePlanBarrier(project: LoopProject, task: LoopTask): string | null {
+  const named = (dep: LoopTask) => dep.status === "done" ? `"${dep.title}" (its pull request isn't merged yet)` : `"${dep.title}"`;
+  const waiting = task.dependsOn.flatMap((id) => {
+    const dep = project.tasks.find((item) => item.id === id);
+    if (isSettled(dep) || dep?.status === "skipped") return [];
+    if (!dep) return [`a step that is no longer in the plan (${id})`];
+    return [named(dep)];
+  });
+  // nextReadyTaskIn's order rule, inside an actual plan only: every step after an operator step still to do waits for it.
+  const inPlan = Boolean(task.planId) && project.plans.some((plan) => plan.id === task.planId);
+  for (const earlier of project.tasks.filter((item) => inPlan && item.planId === task.planId && item.id !== task.id && item.order < task.order && isOperatorTask(item) && operatorStepOpen(item))) {
+    const words = named(earlier);
+    if (!waiting.includes(words)) waiting.push(words);
+  }
+  if (waiting.length === 0) return null;
+  const list = waiting.join(" and ");
+  const them = waiting.length === 1 ? "it" : "them";
+  return `"${task.title}" waits for ${list} in the same plan, so it doesn't start ahead of ${them}. ` +
+    `Proposal: finish ${list} first, or restructure the plan so "${task.title}" no longer depends on ${them}. Work on other plans can still start.`;
+}
+
 /** An operator step still to do: not done, not set aside, not withdrawn. Steps after it wait. */
 function operatorStepOpen(task: LoopTask): boolean {
   return task.status !== "done" && task.status !== "skipped" && !task.withdrawn;
@@ -722,7 +749,7 @@ export function isVisionBoardProof(slug: string, planTitle: string | undefined, 
   return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s*·/.test(task.title);
 }
 
-export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport): boolean {
+export function allTaskChecksPassed(task: LoopTask, report?: WorkReport): boolean {
   return task.acceptance.length > 0 && checksFor(task.acceptance, reportedChecks(report))
     .every((check) => check.met === "yes" && check.evidence.trim().length > 0);
 }
@@ -730,7 +757,7 @@ export function allVisionProofChecksPassed(task: LoopTask, report?: WorkReport):
 export function verifiedVisionProofAt(task: LoopTask): string | null {
   const attempt = task.attempts.at(-1);
   const verified = !task.withdrawn && isSettled(task) && attempt?.outcome === "done"
-    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allVisionProofChecksPassed(task, attempt.report);
+    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allTaskChecksPassed(task, attempt.report);
   return verified ? attempt.endedAt : null;
 }
 

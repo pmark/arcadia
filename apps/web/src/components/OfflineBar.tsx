@@ -11,8 +11,8 @@ export function OfflineBar() {
   if (reachable) return null;
   return (
     <p className="offline-bar t-small" role="status">
-      No connection to Arcadia. You're seeing what was saved; anything you send waits on this device
-      {waiting ? ` (${waiting} waiting)` : ""} and goes when it's back.
+      No connection to Arcadia. You're seeing saved information. Drafts stay on this device.
+      {waiting ? ` ${waiting} ${waiting === 1 ? "message waits" : "messages wait"} to send.` : ""}
     </p>
   );
 }

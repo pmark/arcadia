@@ -1,0 +1,287 @@
+/* ---------- Back (client/back.ts): first in the header on every place but the Portfolio ---------- */
+.back-button {
+  flex: none;
+  min-width: var(--size-target-min);
+  min-height: var(--size-target-min);
+  padding-inline: var(--space-gap-tight) var(--space-inset-control);
+  gap: var(--space-gap-tight);
+}
+
+/* The Lab (views/Lab.tsx): quick experiments, each a page that opens at once. */
+.lab-page {
+  max-width: var(--space-measure);
+  margin: 0 auto;
+  padding: var(--space-gap-related);
+  gap: var(--space-gap-related);
+}
+.lab-page > .panel,
+.lab-row {
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-card);
+}
+.lab-head h1,
+.lab-form h2,
+.lab-list h2 {
+  margin: 0;
+}
+.lab-note {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.lab-error {
+  margin: 0;
+  color: var(--color-status-failed);
+}
+.lab-did {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--color-ink-secondary);
+}
+/* A task's newest replies on an experiment's page; long links wrap on a phone. */
+.lab-replies {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
+.lab-check {
+  gap: var(--space-gap-related);
+  align-items: center;
+  min-height: var(--size-target-min);
+}
+.lab-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-tight);
+}
+.lab-title {
+  font-weight: 600;
+  min-height: var(--size-target-min);
+  display: inline-flex;
+  align-items: center;
+}
+
+.lab-links {
+  flex-wrap: wrap;
+}
+
+/* Velocity (docs/design/velocity/README.md): merged filled, planned outlined, change in ink. */
+.velocity-page,
+.velocity {
+  max-width: var(--space-measure);
+}
+.velocity-page {
+  margin-inline: auto;
+}
+.velocity-page > .velocity {
+  background: var(--color-surface-panel);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  padding: var(--space-inset-card);
+}
+.velocity h2,
+.velocity h3 {
+  margin: 0;
+}
+.velocity-sum {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.velocity-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-gap-related);
+}
+.velocity-tile {
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-control);
+  padding: var(--space-inset-control);
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.velocity-big small,
+.velocity-was {
+  color: var(--color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.velocity-big small {
+  font: var(--type-small-weight) var(--type-small-size) / 1 var(--type-small-family);
+}
+.velocity-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.velocity-legend {
+  gap: var(--space-gap-group);
+  color: var(--color-ink-secondary);
+}
+.velocity-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.velocity-swatch {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 2px;
+}
+.velocity-swatch[data-kind="merged"] {
+  background: var(--color-status-done);
+}
+.velocity-swatch[data-kind="planned"] {
+  border: 1.5px solid var(--color-line-strong);
+}
+.velocity-bar[data-kind="merged"] {
+  fill: var(--color-status-done);
+}
+.velocity-bar[data-kind="planned"] {
+  fill: none;
+  stroke: var(--color-line-strong);
+  stroke-width: 1.5;
+}
+.velocity-grid {
+  stroke: var(--color-line-subtle);
+}
+.velocity-baseline {
+  stroke: var(--color-line-strong);
+}
+.velocity-baseline-mini {
+  fill: var(--color-line-strong);
+}
+.velocity-axis {
+  fill: var(--color-ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.velocity-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-top: var(--space-gap-tight);
+}
+.velocity-days button {
+  min-height: var(--size-target-min);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+  color: var(--color-ink-muted);
+  font: var(--type-label-weight) var(--type-label-size) / 1 var(--type-label-family);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+}
+.velocity-days button[aria-pressed="true"] {
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-primary);
+}
+.velocity-readout {
+  margin: var(--space-gap-related) 0 0;
+  min-height: 1.5em;
+  color: var(--color-ink-secondary);
+}
+.velocity-unsized summary {
+  min-height: var(--size-target-min);
+  cursor: pointer;
+  gap: var(--space-gap-related);
+}
+.velocity-facts {
+  margin: 0;
+}
+.velocity-facts > div {
+  gap: var(--space-gap-related);
+  align-items: baseline;
+  border-top: 1px solid var(--color-line-subtle);
+  padding: var(--space-gap-related) 0;
+}
+.velocity-facts dt {
+  flex: 0 0 9.5em;
+  color: var(--color-ink-secondary);
+}
+.velocity-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.velocity-completed summary {
+  min-height: var(--size-target-min);
+  cursor: pointer;
+}
+.velocity-unsized ul,
+.velocity-completed ul,
+.velocity-projects ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.velocity-project {
+  min-height: var(--size-target-min);
+  gap: var(--space-gap-related);
+  color: inherit;
+  text-decoration: none;
+  border-top: 1px solid var(--color-line-subtle);
+  font-size: var(--type-small-size);
+}
+.velocity-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.velocity-num {
+  min-width: 2.2ch;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.velocity-delta,
+.velocity-uns {
+  min-width: 3ch;
+  color: var(--color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.velocity-uns {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.velocity-foot {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.velocity-key {
+  color: var(--color-ink-muted);
+}
+.velocity-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-small-size);
+  font-variant-numeric: tabular-nums;
+}
+.velocity-table caption {
+  text-align: left;
+  color: var(--color-ink-secondary);
+  padding-bottom: var(--space-gap-related);
+}
+.velocity-table th,
+.velocity-table td {
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-bottom: 1px solid var(--color-line-subtle);
+  text-align: right;
+}
+.velocity-table th:first-child {
+  text-align: left;
+}
+.velocity-table tfoot th,
+.velocity-table tfoot td {
+  font-weight: 600;
+}
+.velocity-home {
+  gap: var(--space-gap-related);
+  color: inherit;
+  text-decoration: none;
+}

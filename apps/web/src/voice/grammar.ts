@@ -9,6 +9,8 @@
  * the voice controller reads it back and waits for "yes".
  */
 
+import { coordinatorAddresses } from "../contract/personaNames.ts";
+
 export type Target = { kind: "portfolio" } | { kind: "new-project" } | { kind: "project"; slug: string } | { kind: "tab"; tab: "map" | "docs" | "crew" | "talk" } | { kind: "remote" };
 
 export type OptionRef = { index: number } | { label: string } | { recommended: true };
@@ -70,6 +72,16 @@ export function normalize(text: string): string {
     .replace(/\bplease\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * "Tell Relay …", "ask Rowan …", "message the coordinator …": the
+ * coordinator by its shown name (Settings › Agent names), its shipped name
+ * or its role, so a rename never breaks the old words.
+ */
+export function addressesCoordinator(t: string): boolean {
+  const names = coordinatorAddresses().map((n) => normalize(n).replace(/ /g, "\\s+")).filter(Boolean);
+  return new RegExp(`^(?:tell|ask|message|say to)\\s+(?:${names.join("|")})(?:\\s|$)`).test(t);
 }
 
 // Recognisers hear "option to", "option for" and "won"; accept them.
@@ -242,7 +254,7 @@ export function parse(utterance: string, projects: ProjectName[]): Command {
   if (/^(?:close|hide|fold|dismiss) (?:the )?(?:messages|companion)$/.test(t)) return { kind: "companion", open: false };
   if (/^(?:(?:open|show|show me|bring up) )?(?:the )?(?:messages|companion|my messages)$/.test(t)) return { kind: "companion", open: true };
 
-  if (/^(?:tell|ask|message|say to)\s+(?:rowan|signal|relay|the coordinator|coordinator)\b/.test(t)) return { kind: "tell", text: raw };
+  if (addressesCoordinator(t)) return { kind: "tell", text: raw };
 
   const nav = NAV.exec(t);
   const where = nav ? nav[1] : t;

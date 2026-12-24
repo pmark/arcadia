@@ -17,9 +17,10 @@
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings } from "./types.js";
+import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings, type PersonaId } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
+import { cardWaitScopes, trackCardWaitScopes, trackTaskWaitContinuity } from "./waitContinuity.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
   maxConcurrent: 1,
@@ -70,6 +71,8 @@ export interface LoopConfig {
   appUrl: string | null;
   /** Which coding agents workers run on (agents.ts); null until the operator saves it. */
   agents: AgentSettings | null;
+  /** The operator's display name per persona id (personas.ts personaName); absent means the shipped names. */
+  personaNames?: Partial<Record<PersonaId, string>>;
 }
 
 /** What the agent picker remembers between ticks. Read and written under the tick lock, except a Settings save's clear. */
@@ -152,6 +155,23 @@ function readJson<T>(file: string): T | null {
   return JSON.parse(readFileSync(file, "utf8")) as T;
 }
 
+/** A full replacement can proceed without a decodable predecessor or its timing evidence. */
+export function readPriorJsonForReplacement<T>(file: string): T | null {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 export class LoopStore {
   constructor(readonly stateDir: string) {}
 
@@ -199,7 +219,19 @@ export class LoopStore {
   }
 
   writeProject(project: LoopProject): void {
-    writeJsonAtomic(this.projectFile(project.slug), project);
+    const file = this.projectFile(project.slug);
+    withFileLock(file, () => {
+      const prior = readPriorJsonForReplacement<LoopProject>(file);
+      const hasPriorEvidence = prior?.schema === LOOP_SCHEMA && prior.slug === project.slug &&
+        Array.isArray(prior.plans) && prior.plans.every((plan) => plan && typeof plan.id === "string" && typeof plan.status === "string") &&
+        Array.isArray(prior.tasks) && prior.tasks.every((task) =>
+          task && typeof task.id === "string" && typeof task.planId === "string" && typeof task.status === "string" &&
+          Number.isFinite(task.order) && Array.isArray(task.dependsOn) && Array.isArray(task.acceptance) &&
+          (task.pendingMerges == null || Array.isArray(task.pendingMerges)) &&
+          (task.waitRevision === undefined || typeof task.waitRevision === "string"));
+      trackTaskWaitContinuity(hasPriorEvidence ? prior : null, project);
+      writeJsonAtomic(file, project);
+    });
   }
 
   /** Read, change and write one project. The mutator may return a value. */
@@ -230,7 +262,9 @@ export class LoopStore {
   updateCards<T>(mutate: (file: CardsFile) => T): T {
     return withFileLock(this.cardsFile, () => {
       const file = this.readCards();
+      const before = cardWaitScopes(file.cards);
       const result = mutate(file);
+      trackCardWaitScopes(before, file.cards);
       writeJsonAtomic(this.cardsFile, file);
       return result;
     });
@@ -271,6 +305,15 @@ export class LoopStore {
   writeConfig(config: LoopConfig): void {
     // Owner-only: it can hold a push token.
     writeJsonAtomic(this.configFile, config, 0o600);
+  }
+
+  /** Reads, changes and writes the config under its lock, so two saves never lose one another's change. */
+  updateConfig(change: (config: LoopConfig) => LoopConfig): LoopConfig {
+    return withFileLock(this.configFile, () => {
+      const next = change(this.readConfig());
+      this.writeConfig(next);
+      return next;
+    });
   }
 
   readAgentState(): AgentState {

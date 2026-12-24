@@ -5,6 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { OperatorSource } from "../contract/operator.ts";
+import { invalidateHomeReads } from "./network.ts";
 
 interface Ctx {
   source: OperatorSource;
@@ -23,20 +24,28 @@ export function SourceProvider({ source, children, pollMs, overHttp = false }: {
     const refreshVisible = () => {
       if (document.visibilityState === "visible" && navigator.onLine !== false) bump();
     };
+    const resume = () => {
+      if (overHttp) invalidateHomeReads();
+      refreshVisible();
+    };
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) refreshVisible();
+      if (event.persisted) resume();
     };
     const timer = setInterval(refreshVisible, pollMs);
-    document.addEventListener("visibilitychange", refreshVisible);
-    window.addEventListener("online", refreshVisible);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", invalidateHomeReads);
     window.addEventListener("pageshow", restore);
+    navigator.serviceWorker?.addEventListener("controllerchange", resume);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", refreshVisible);
-      window.removeEventListener("online", refreshVisible);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", invalidateHomeReads);
       window.removeEventListener("pageshow", restore);
+      navigator.serviceWorker?.removeEventListener("controllerchange", resume);
     };
-  }, [pollMs, bump]);
+  }, [pollMs, bump, overHttp]);
   return <SourceContext.Provider value={{ source, revision, bump, overHttp }}>{children}</SourceContext.Provider>;
 }
 
@@ -53,6 +62,8 @@ export type Read<T> = { state: "reading"; data?: T } | { state: "ready"; data: T
  * coalesced: the in-flight read finishes, then exactly one more runs. A newer
  * key, source or unmount discards older results. A failed refresh keeps the
  * last data and reports `error`, so views can show it is stale (<Stale>).
+ * A refresh that brings back the same data (the same object) changes nothing,
+ * so a poll that finds nothing new redraws nothing.
  */
 export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): Read<T> {
   const { source, revision } = useCtx();
@@ -92,7 +103,14 @@ export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): 
         if (mine !== seq.current) return;
         inFlight.current = false; // cleared even when unmounted, so a remount reads again
         if (!mounted.current) return;
-        setTagged((prev) => ({ key, source, read: next(prev.key === key && prev.source === source ? prev.read : { state: "reading" }) }));
+        setTagged((prev) => {
+          const same = prev.key === key && prev.source === source;
+          const read = next(same ? prev.read : { state: "reading" });
+          // Nothing changed (the host held the same body; client/http.ts hands back the same object):
+          // keep the state as it was, so nothing that drew it draws again.
+          if (same && read.state === "ready" && prev.read.state === "ready" && sameShallow(read.data, prev.read.data)) return prev;
+          return { key, source, read };
+        });
         if (again.current) start();
       };
       Promise.resolve()
@@ -107,6 +125,25 @@ export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): 
   // A result for an older key is never shown under a new one, even for the
   // render before the effect above runs.
   return tagged.key === key && tagged.source === source ? tagged.read : { state: "reading" };
+}
+
+/**
+ * The same data: the same object, or a list or record put together from
+ * reads (every page of a Project's threads, every Project's conversation)
+ * holding the very same parts.
+ */
+export function sameShallow(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+  if (!plain(a) || !plain(b)) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}
+
+function plain(x: unknown): x is Record<string, unknown> {
+  if (!x || typeof x !== "object") return false;
+  const proto = Object.getPrototypeOf(x) as unknown;
+  return proto === Object.prototype || proto === null;
 }
 
 export function useWrite() {

@@ -100,6 +100,189 @@ function proofTask(met: "yes" | "partly") {
   });
 }
 
+describe("REQ-10 milestone evidence", () => {
+  it("seeds historical M0 proof and records a fresh proof once across first load, retry, reconnect and withdrawal", async () => {
+    const { root, stateDir, store, bytes } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    let complete = true;
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now),
+      () => ({ ...recovery(), status: complete ? "complete" : "incomplete" })), { conversationsDir: path.join(root, "conversations") });
+    const evidence = async (source = connect()) => (await source.portfolio()).projects[0].milestoneEvidence;
+    const file = path.join(stateDir, "visions", "milestone-events.json");
+    const projectFile = path.join(stateDir, "projects", "arcadia.json");
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    const beforeRead = bytes(projectFile);
+    expect(await evidence()).toEqual({ status: "verified", achievements: [{
+      project: "arcadia", milestone: "M0", revision: "proof-attempt", at: "2026-12-18T19:42:00.000Z",
+      proof: { kind: "task", task: "proof", attempt: "proof-attempt", owner: "quinn" }
+    }] });
+    expect(bytes(projectFile)).toBe(beforeRead);
+    expect(connect().milestoneRecap!("arcadia", FLOW.createdAt)).toEqual([]);
+    expect(JSON.parse(bytes(file)!).events).toEqual([]);
+
+    const replace = (value: LoopTask) => store.updateProject("arcadia", (p) => { p.tasks[0] = value; });
+    const at = "2026-12-19T11:00:00.000Z";
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: at }] };
+    replace({ ...fresh, status: "running" });
+    expect(await evidence()).toEqual({ status: "unknown" });
+    now = "2026-12-19T11:01:00.000Z";
+    replace(fresh);
+    const client = connect();
+    const won = await evidence(client);
+    expect(won).toMatchObject({ status: "verified", achievements: [{ revision: "new-proof", at, eventId: expect.any(String) }] });
+    const saved = bytes(file);
+    expect(await evidence(client)).toEqual(won);
+    expect(await evidence()).toEqual(won);
+    expect(connect().milestoneRecap!("arcadia", FLOW.createdAt)).toEqual(["Arcadia M0 · Milestone verified on 2026-12-19 UTC."]);
+    expect(connect().milestoneRecap!("arcadia", at)).toEqual([]);
+    expect(bytes(file)).toBe(saved);
+    expect(JSON.parse(saved!).events).toHaveLength(1);
+
+    complete = false;
+    expect(await evidence()).toEqual({ status: "unknown" });
+    expect(bytes(file)).toBe(saved);
+    complete = true;
+    replace({ ...fresh, withdrawn: true });
+    expect(await evidence()).toEqual({ status: "unknown" });
+    expect(connect().milestoneRecap!("arcadia", FLOW.createdAt)).toEqual([]);
+    // A late proof received after withdrawal does not count above the recorded high-water mark.
+    replace({ ...historical, attempts: [{ ...historical.attempts[0], id: "late-report" }] });
+    expect(await evidence()).toMatchObject({ status: "verified", achievements: [{ revision: "late-report" }] });
+    replace({ ...fresh, status: "ready" });
+    expect(await evidence()).toEqual({ status: "unknown" });
+    replace(fresh);
+    expect(await evidence()).toEqual(won);
+    expect(JSON.parse(bytes(file)!).events).toHaveLength(1);
+  });
+
+  it("requires M0, all landmark intentions and operator proof, then corrects regressions without counting replay", async () => {
+    const { stateDir, store, bytes } = setUp();
+    const api = new LoopApi(stateDir, {}, () => new Date(Date.UTC(2026, 11, 19, 10, tick++)), recovery);
+    const evidence = () => api.visionCheckpoints.milestoneEvidence("arcadia");
+    const attempts = [{ ...proofTask("yes").attempts[0], links: ["https://github.com/pmark/arcadia/pull/1"] }];
+    const ids = MILESTONE_MAP.M1;
+    plan(store, [proofTask("partly"), ...ids.map((id) => task(id, `Deliver ${id}`, { status: "done", mergedAt: FLOW.createdAt, attempts }))]);
+    const record = (id: string, stage: "reachable" | "in-use" | "regression", suffix: string, ref = `proof:${id}:${suffix}`) =>
+      rec(api, `${stage}-${id}-${suffix}`, { kind: "evidence", intention: id, stage, sourceRevision: FLOW.fingerprint, ref }, rowanAgent);
+    const verify = (id: string, suffix: string, ref?: string) => {
+      record(id, "in-use", suffix, ref);
+      const confirm = { kind: "confirm", intention: id, observation: `in-use-${id}-${suffix}` } as const;
+      rec(api, `confirm-${id}-${suffix}`, confirm);
+      expect(rec(api, `confirm-${id}-${suffix}`, confirm).replayed).toBe(true);
+      rec(api, `recognize-${id}-${suffix}`, { kind: "recognized", intention: id, ref: `msg:${id}-${suffix}`, sourceRevision: FLOW.fingerprint });
+    };
+    const file = path.join(stateDir, "visions", "milestone-events.json");
+    expect(evidence()).toEqual({ status: "unknown" }); // Merged steps and the Plan title are insufficient.
+    for (const id of ids) { record(id, "reachable", "first"); verify(id, "first"); }
+    expect(evidence()).toEqual({ status: "unknown" }); // Even complete M1 evidence waits for M0.6.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = proofTask("yes"); });
+    const first = evidence();
+    expect(first).toMatchObject({ status: "verified", achievements: [
+      { project: "arcadia", milestone: "M1", revision: expect.any(String), at: expect.any(String), eventId: expect.any(String),
+        proof: { kind: "vision-ledger", owner: "operator", records: ids.flatMap((id) => [`confirm-${id}-first`, `recognize-${id}-first`]) } },
+      { milestone: "M0" }
+    ] });
+    const projectFile = path.join(stateDir, "projects", "arcadia.json");
+    const governed = bytes(projectFile);
+    record("F01", "in-use", "before-failure");
+    record("F01", "regression", "failed");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M0" }] });
+    expect(api.visionCheckpoints.milestoneRecap("arcadia", FLOW.createdAt)).toEqual([]);
+    rec(api, "late-confirm-f01", { kind: "confirm", intention: "F01", observation: "in-use-F01-before-failure" });
+    rec(api, "late-recognize-f01", { kind: "recognized", intention: "F01", ref: "msg:late-recognize", sourceRevision: FLOW.fingerprint });
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M0" }] });
+    verify("F01", "duplicate", "proof:F01:first");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M1" }, { milestone: "M0" }] });
+    expect(JSON.parse(bytes(file)!).events).toHaveLength(1);
+    record("F01", "regression", "again");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M0" }] });
+    verify("F01", "new-proof");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M1" }, { milestone: "M0" }] });
+    const { events } = JSON.parse(bytes(file)!) as { events: { id: string }[] };
+    expect(events).toHaveLength(2);
+    expect(events[0].id).not.toBe(events[1].id);
+    expect(api.visionCheckpoints.milestoneRecap("arcadia", FLOW.createdAt)).toEqual(["Arcadia M1 · Milestone verified on 2026-12-19 UTC."]);
+    expect(bytes(projectFile)).toBe(governed);
+    // If the prerequisite is proved later, M1 cannot be dated before that proof.
+    const prerequisiteAt = "2026-12-19T11:00:00.000Z";
+    store.updateProject("arcadia", (p) => { p.tasks[0].attempts[0].endedAt = prerequisiteAt; });
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [
+      { milestone: "M0", at: prerequisiteAt }, { milestone: "M1", at: prerequisiteAt }
+    ] });
+  });
+
+  it("exposes unknown for another Project even when it has pending, blocked and unknown linked milestones", async () => {
+    const { root, stateDir, store, bytes } = setUp(["arcadia", "garden"]);
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    api.drafts.setConsent("garden", "operator", "on", "cli");
+    api.visions.declare({ kind: "project", slug: "garden" }, { requestId: "garden-vision", text: "A garden journal.", by: operator, shareable: true });
+    rec(api, "asp-garden", { kind: "aspiration", aspiration: "garden-joy", text: "Enjoy gardening" });
+    store.updateProject("garden", (p) => {
+      p.tasks.push(task("finished", "Finished step", { status: "done", mergedAt: FLOW.createdAt }),
+        task("blocked", "Blocked step", { status: "failed" }));
+    });
+    for (const milestone of ["finished", "blocked", "unmapped"]) {
+      rec(api, `link-garden-${milestone}`, { kind: "link", project: "garden", aspiration: "garden-joy", milestone, evidence: "A linked report", stance: "advances" });
+    }
+    const vision = await createVisionSource(api, recovery).vision!();
+    expect(vision.milestones.map((m) => m.status)).toEqual(["pending", "blocked", "unknown"]);
+    const source = createLoopSource(api, { conversationsDir: path.join(root, "conversations") });
+    expect((await source.portfolio()).projects.find((p) => p.slug === "garden")?.milestoneEvidence).toEqual({ status: "unknown" });
+    expect(source.milestoneRecap!("garden", FLOW.createdAt)).toEqual([]);
+    expect(JSON.parse(bytes(path.join(stateDir, "visions", "milestone-events.json"))!).events).toEqual([]);
+  });
+});
+
+describe("REQ-11 milestone moments over real win events", () => {
+  it("grants one durable claim for a fresh win, then refuses replays, other screens and late asks", async () => {
+    const { root, stateDir, store, bytes } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now), recovery),
+      { conversationsDir: path.join(root, "conversations") });
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    await connect().portfolio(); // The baseline: no win yet.
+    const at = "2026-12-19T11:00:00.000Z";
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: at }] };
+    store.updateProject("arcadia", (p) => { p.tasks[0] = { ...fresh, status: "running" }; });
+    await connect().portfolio(); // The proof is being redone: no current M0.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = fresh; });
+    now = "2026-12-19T11:00:10.000Z";
+    const evidence = (await connect().portfolio()).projects[0].milestoneEvidence;
+    const win = evidence?.status === "verified" ? evidence.achievements[0].eventId : undefined;
+    expect(win).toEqual(expect.any(String));
+    const ask = (device: string) => connect().claimMoment!({ project: "arcadia", win: win!, device, eligible: true }, { preferred: false, preferredPresent: false });
+    expect(await connect().claimMoment!({ project: "arcadia", win: "no-such-win", device: "desk", eligible: true })).toMatchObject({ reason: "unknown" });
+    expect(await ask("desk")).toEqual({ status: "granted", win, remainingMs: 20_000 });
+    expect(await ask("desk")).toMatchObject({ status: "recap-only", reason: "claimed" });
+    expect(await ask("tablet")).toMatchObject({ status: "recap-only", reason: "claimed" });
+    const ledger = JSON.parse(bytes(path.join(stateDir, "visions", "milestone-moments.json"))!) as { claims: unknown[] };
+    expect(ledger.claims).toEqual([{ win, device: "desk", at: now }]);
+    // The recap keeps the win exactly once, whatever happened to the moment.
+    expect(connect().milestoneRecap!("arcadia", "2026-12-19T10:30:00.000Z")).toEqual(["Arcadia M0 · Milestone verified on 2026-12-19 UTC."]);
+    expect(JSON.parse(bytes(path.join(stateDir, "visions", "milestone-events.json"))!).events).toHaveLength(1);
+  });
+
+  it("refuses a win first seen more than 30 seconds after it was verified", async () => {
+    const { root, stateDir, store } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now), recovery),
+      { conversationsDir: path.join(root, "conversations") });
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    await connect().portfolio();
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: "2026-12-19T11:00:00.000Z" }] };
+    store.updateProject("arcadia", (p) => { p.tasks[0] = { ...fresh, status: "running" }; });
+    await connect().portfolio(); // The proof is being redone: no current M0.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = fresh; });
+    now = "2026-12-19T11:00:30.000Z";
+    const evidence = (await connect().portfolio()).projects[0].milestoneEvidence;
+    const win = evidence?.status === "verified" ? evidence.achievements[0].eventId! : "";
+    expect(await connect().claimMoment!({ project: "arcadia", win, device: "desk", eligible: true })).toMatchObject({ status: "recap-only", reason: "expired" });
+  });
+});
+
 describe("vision checkpoints", () => {
   it("gates scheduled and direct launches on a settled M0.6 proof with evidence for every check", async () => {
     const { store, stateDir } = setUp();

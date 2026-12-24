@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
+import { Clamp } from "../components/Clamp.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { ACTIVATIONS_PATH, type ActivationCard, type ActivationsView } from "../contract/governedActivation.ts";
 const route = OPERATOR_API_PREFIX + ACTIVATIONS_PATH;
 /** Set-aside approvals are remembered by descriptor digest: a changed descriptor comes back on its own. */
@@ -76,14 +78,16 @@ export function GovernedActivations() {
  const problems = view?.problems ?? [];
  if (!shown.length && !hidden.length && !done.length && !problems.length && !error) return null;
  const notes = <>
-  {done.map((item) => <p className="t-small" role="status" key={item.id}>
-   Approved: {item.title}. {item.receipt?.next}{" "}
+  {/* One compact row each, on a surface (text never sits on the bare sky): the glyph, two lines at most with More, and Got it. */}
+  {done.map((item) => <div className="activation-done" role="status" key={item.id}>
+   <StatusGlyph status="done" size="md" still />
+   <Clamp lines={2} className="grow t-small"><p>Approved: {item.title}. {item.receipt?.next}</p></Clamp>
    <button className="btn btn-quiet" onClick={() => setItemAside(item.digest, true)}>Got it</button>
-  </p>)}
+  </div>)}
   {problems.map((p) => <p className="t-small" role="status" key={p.id}>A Plan approval ({p.id}) can't be shown: {p.message}</p>)}
  </>;
  if (!shown.length && !error) {
-  return <div className="stack" aria-label="Plan approvals">
+  return <div className="panel stack activation-notes" aria-label="Plan approvals">
    {notes}
    {hidden.length > 0 && <p className="t-small">
     {hidden.length === 1 ? "1 Plan approval set aside." : `${hidden.length} Plan approvals set aside.`}{" "}

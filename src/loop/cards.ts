@@ -4,6 +4,7 @@
  * Answers persist by questionKey: a question answered once is never asked
  * again; the stored answer is fed to the next worker instead.
  */
+import { createHash } from "node:crypto";
 import { newId } from "./model.js";
 import type { CardsFile } from "./store.js";
 import type { PlainAsk } from "./plain.js";
@@ -74,6 +75,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
+    observeWait: true,
     createdAt: now.toISOString(),
     batchId: null,
     answer: null
@@ -86,9 +88,22 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
 export const FIX_IT_FIXED = "fixed";
 export const FIX_IT_CHECK_WRONG = "check-wrong";
 
-export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null }, now: Date = new Date()): DecisionCard {
+export function cardSelectionRevision(card: DecisionCard): string {
+  const fix = card.fixIt;
+  // Rechecks update diagnostics and timestamps while the request itself stays the same.
+  const fixScope = fix && [fix.check, fix.cause, fix.blocks, fix.action, fix.closesWhen, fix.command];
+  return createHash("sha256").update(JSON.stringify([
+    card.id, card.project, card.taskId, card.questionKey, card.kind, card.title, card.body,
+    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision
+  ])).digest("hex");
+}
+
+export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }, now: Date = new Date()): DecisionCard {
   const card = file.cards.find((item) => item.id === cardId);
   if (!card) throw new Error(`No card ${cardId}.`);
+  if (input.expectedRevision !== undefined && input.expectedRevision !== cardSelectionRevision(card)) {
+    throw new Error("This request changed. You can't submit until you review it again.");
+  }
   if (card.answer) throw new Error(`Card ${cardId} was already answered at ${card.answer.answeredAt}.`);
   const optionId = input.optionId ?? null;
   if (card.kind === "fix-it") {
@@ -154,4 +169,27 @@ export function answersForTask(file: CardsFile, project: string, taskId: string,
       const note = card.answer?.note ? ` Note: ${card.answer.note}` : "";
       return `Operator answered "${card.title}": ${option ? option.label : "no option"}.${note}`;
     });
+}
+
+/** How long a report card (a "Done" or "Ready to merge" note with nothing to choose) stays unread before Arcadia files it. */
+export const REPORT_CARD_DAYS = 7;
+
+/**
+ * Files report cards nobody read within REPORT_CARD_DAYS: Arcadia marks them
+ * read, by time. They ask nothing (no options), so this answers no question
+ * and changes no task; it only stops old reports piling up as unanswered
+ * (273 on the operator's Mac, 2026-12-20). Cards that ask something, and
+ * fix-it cards, are never touched. Mutates the file; returns how many it filed.
+ */
+export function fileOldReports(file: CardsFile, now: Date, days = REPORT_CARD_DAYS): number {
+  const cutoff = now.getTime() - days * 86_400_000;
+  let filed = 0;
+  for (const card of file.cards) {
+    if (card.answer !== null || card.options.length > 0 || card.kind !== "done") continue;
+    const at = Date.parse(card.createdAt);
+    if (!Number.isFinite(at) || at > cutoff) continue;
+    card.answer = { optionId: null, note: `Filed after ${days} days unread.`, answeredAt: now.toISOString(), by: "arcadia" };
+    filed += 1;
+  }
+  return filed;
 }

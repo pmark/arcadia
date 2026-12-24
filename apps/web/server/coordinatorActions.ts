@@ -32,6 +32,7 @@ import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type Pla
 import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { randomUUID } from "node:crypto";
+import { personaName } from "../../../src/loop/personas.ts";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -54,7 +55,7 @@ export interface ActionTurn {
   onLearned?: (mark: LearnedMark) => void;
   /** The thread this turn is in; a verb's note joins it unless the verb names its own item. */
   about?: About;
-  /** Told of each task a verb starts this turn (start_task, launch_step), so the turn moves into the first one's thread. */
+  /** Told of each task a verb starts this turn (start_task, launch_step): one takes the turn into its thread; several are listed under the reply. */
   onStarted?: (taskId: string) => void;
   /** The operator's message this turn answers: what a draft item points back to (its "Why"). */
   messageId?: string;
@@ -996,10 +997,6 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
       }
     }
   ];
-}
-
-function personaName(id: PersonaId): string {
-  return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
 function gh(args: string[], timeout = 60_000): Promise<string> {

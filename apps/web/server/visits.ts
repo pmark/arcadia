@@ -28,7 +28,8 @@ export class VisitStore {
     if (!existsSync(this.file)) return EMPTY;
     try {
       const raw = JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>;
-      return { lastSeenAt: iso(raw.lastSeenAt), digestSince: iso(raw.digestSince) };
+      const acked = iso(raw.ackedThrough);
+      return { lastSeenAt: iso(raw.lastSeenAt), digestSince: iso(raw.digestSince), ...(acked ? { ackedThrough: acked } : {}) };
     } catch {
       return EMPTY;
     }

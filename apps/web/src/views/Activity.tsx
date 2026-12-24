@@ -34,6 +34,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
 import { ActivitySessions } from "./ActivitySessions.tsx";
 import { OUTCOME_WORDS, activityAttention, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords, glanceSpan, type ActivityCounts } from "../design/activity.ts";
+import { withNames } from "../contract/personaNames.ts";
 
 // The Work list's one vocabulary (design/work.ts): amber stays for a task that needs the operator.
 const OUTCOME_STATUS: Record<RecentTask["outcome"], Status> = { done: WORK_STATUS.done, "needs-you": WORK_STATUS["needs-you"], failed: WORK_STATUS.failed };
@@ -130,7 +131,7 @@ export function ActivityPage() {
                       <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "card", id: card.id } })}>
                         <span className="step-line">
                           {proj && <ProjectMark project={proj} />}
-                          <span className="step-title">{card.title}</span>{" "}
+                          <span className="step-title">{withNames(card.title)}</span>{" "}
                           {proj && <span className="t-small step-latest">{proj.title}</span>}
                         </span>
                       </a>
@@ -221,7 +222,7 @@ function ActivityOverview({ projects }: { projects: ProjectSummary[] }) {
             <li key={c.key} data-status={look.status}>
               {/* What needs the operator is answered on Focus. */}
               {link ? (
-                <a className="activity-count-link" href={href({ name: "board", step: null })} title="Answer them on Focus">{body}</a>
+                <a className="activity-count-link" href={href({ name: "board", step: null, home: "full" })} title="Answer them on Focus">{body}</a>
               ) : body}
             </li>
           );

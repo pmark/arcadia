@@ -95,6 +95,8 @@ export interface LoopPlan {
 }
 
 export interface TaskAttempt {
+  /** This completed attempt verified every check on explicitly requested work. */
+  verifiedPreparationAt?: string;
   /** A hand-launched shared-host release is driven by the loop, without a worker session. */
   hostDeploy?: {
     cardId: string;
@@ -118,7 +120,9 @@ export interface TaskAttempt {
    * Who started it. "operator": a hand launch (the Focus Board's Launch
    * button or `arcadia loop launch`). Absent: the loop.
    */
-  launchedBy?: "loop" | "operator";
+  launchedBy?: "loop" | "operator" | "help";
+  /** The operator app's key for the one deliberate press that claimed this attempt; a repeat of that key recovers it. */
+  requestKey?: string;
   /**
    * The coding agent's own session id (a Claude Code session UUID), so the
    * operator app can read the worker's transcript and resume it. Absent for
@@ -250,6 +254,8 @@ export interface StepInstruction {
   check?: string;
   /** How to undo it. */
   undo?: string;
+  /** What to have to hand before starting it, e.g. "USB cable". */
+  materials?: string[];
 }
 
 export interface LoopTask {
@@ -264,6 +270,12 @@ export interface LoopTask {
    * marks it done. Later steps in its plan wait for it. Absent means an agent's.
    */
   owner?: TaskOwner;
+  /** This operator step was created with host wait observation available. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
+  /** Host revision of this task's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** An operator step's instructions, in order. */
   instructions?: StepInstruction[];
   persona: PersonaId;
@@ -306,6 +318,8 @@ export interface LoopTask {
    * finished done without one. Absent on older tasks and unfinished ones.
    */
   mergedAt?: string | null;
+  /** Confirmed manual completion, written only when this operator task becomes done. */
+  operatorCompletedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -457,6 +471,16 @@ export interface PortfolioSettings {
   keysProblem: string | null;
   /** Which coding agents workers run on, and how tasks are split between them. */
   agents: AgentSettingsView;
+  /** Each persona's shown name: the id stays fixed, only `name` is the operator's to change. */
+  personaNames: PersonaNameRow[];
+}
+
+/** One "Agent names" row: a fixed persona id, its job, its shipped name and the name shown now. */
+export interface PersonaNameRow {
+  id: PersonaId;
+  role: string;
+  defaultName: string;
+  name: string;
 }
 
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
@@ -467,6 +491,8 @@ export interface PortfolioSettingsPatch {
   pushover?: { enabled?: boolean };
   discord?: { enabled?: boolean; channel?: string | null };
   agents?: AgentSettings;
+  /** Display names by persona id; null or blank goes back to the shipped name. */
+  personaNames?: Partial<Record<PersonaId, string | null>>;
 }
 
 /** "in-order": the first agent that can run takes the task. "take-turns": the one after whoever went last. */
@@ -633,6 +659,10 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** Requests raised with host wait observation available. Older cards have no such proof. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;
@@ -654,6 +684,8 @@ export interface CardAnswer {
    * couldn't be approved (src/loop/momentum.ts). The plans stay drafts.
    */
   refused?: string[];
+  /** The host confirmed that this Start answer approved at least one plan. */
+  startApplied?: true;
 }
 
 export interface CardBatch {
@@ -759,6 +791,8 @@ export interface WorkerLauncher {
   worktreeOf?(workerId: string): string | null;
   /** Relative Bash edits can be verified when each command starts in the worker's worktree. */
   shellStartsInWorktree?(workerId: string): boolean;
+  /** The worker's test browser is its own fresh, private one (Codex workers, BROWSER_FILE): looking at it needs no card. */
+  isolatedBrowser?(workerId: string): boolean;
   /**
    * The folder this running worker takes the operator's notes from (notes.ts),
    * or null. A launcher without it has workers that can't be written to while

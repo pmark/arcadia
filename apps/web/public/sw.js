@@ -7,7 +7,9 @@ const CACHE = "arcadia-offline-v1";
 const SAVED = "x-arcadia-saved";
 const MAX_ASSETS = 80;
 
-self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("install", (event) => {
+  event.waitUntil(warmShell().catch(() => undefined).then(() => self.skipWaiting()));
+});
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
@@ -16,6 +18,26 @@ self.addEventListener("activate", (event) => {
     })()
   );
 });
+
+// The first visit loads before the worker can intercept it. Save the built entry
+// points together so the next launch can open offline without an extra reload.
+async function warmShell() {
+  const key = new Request("/", { cache: "reload" });
+  const page = await fetch(key);
+  if (!page.ok || !(page.headers.get("content-type") || "").includes("text/html")) return;
+  const html = await page.clone().text();
+  const assets = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^" ]+\.(?:js|css))"/g)].map((match) => match[1]))];
+  if (!assets.some((asset) => asset.endsWith(".js"))) return;
+  const entries = await Promise.all(assets.map(async (asset) => {
+    const request = new Request(asset, { cache: "reload" });
+    const response = await fetch(request);
+    if (!response.ok) throw new Error(`Shell asset unavailable: ${asset}`);
+    return [request, response];
+  }));
+  const cache = await caches.open(CACHE);
+  await Promise.all(entries.map(([request, response]) => cache.put(request, response)));
+  await cache.put(key, page);
+}
 
 function kind(request) {
   if (request.method !== "GET") return null;

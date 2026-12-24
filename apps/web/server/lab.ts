@@ -29,6 +29,7 @@ import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
+import { coordinatorName } from "../../../src/loop/personas.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
 /** What marks a folder as a Lab: lab.json with this kind. */
@@ -823,7 +824,7 @@ export function createLab(opts: LabOptions): Lab {
         throw new OperatorError(error instanceof OperatorError ? error.code : "unavailable", `${why} Your pictures are saved in experiments/${req.name}/${LAB_NOTES_DIR}/; sending again won't copy them twice.`);
       });
     const status: LabTask["status"] = task.status === "running" || task.status === "needs-you" || task.status === "failed" || task.status === "done" ? task.status : "ready";
-    did.push(`Rowan's crew started on it (task ${task.id}). Its replies show here.`);
+    did.push(`${coordinatorName()}'s crew started on it (task ${task.id}). Its replies show here.`);
     return { did, href: null, task: { id: task.id, title: task.title || title, status } };
   }
 
@@ -973,10 +974,10 @@ export function createLab(opts: LabOptions): Lab {
               ],
               persona: null
             });
-            did.push(`Rowan's crew started building it (task ${task.id}).`);
+            did.push(`${coordinatorName()}'s crew started building it (task ${task.id}).`);
           } catch (error) {
             const why = error instanceof Error ? error.message : String(error);
-            did.push(`Building it didn't start: ${why} Ask Rowan in the Lab's room once launching is on.`);
+            did.push(`Building it didn't start: ${why} Ask ${coordinatorName()} in the Lab's room once launching is on.`);
           }
         }
         return { did, href: `/lab/${req.name}/` };

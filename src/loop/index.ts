@@ -3,7 +3,7 @@ export * from "./types.js";
 export { LoopApi, type CardQuery, type LoopStatus, type LoopSwitches, type ProjectSummary } from "./api.js";
 export { LoopStore } from "./store.js";
 export { parseQuickTask, type QuickTask } from "./model.js";
-export { PERSONAS, buildPersonaBrief, type Persona } from "./personas.js";
+export { PERSONAS, buildPersonaBrief, coordinatorName, personaName, type Persona } from "./personas.js";
 export { LOOP_FLAG_ENV, loopGate, type GateState } from "./rails.js";
 export { launchTask, pollWorkers, resumeBrief, resumeRefusal, resumeTask, runTick, type LaunchResult, type TickDeps, type TickReport } from "./tick.js";
 export { CliWorkerLauncher, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_DENY, defaultWorkerCommand, parseWorkerOutcome } from "./workers.js";

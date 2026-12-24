@@ -2,15 +2,12 @@
  * Zen's calm home draws no message box (App.tsx): one ask at a time, its
  * answers on the ask itself. Asking for messages or "ask about this" there by
  * voice says how to reach Rowan instead of claiming a panel opened; the
- * Project's room, reached by "go to", has the one composer. Zen is read once
- * per page load (client/labs.ts), so it is on before the app loads here.
+ * Project's room, reached by "go to", has the one composer.
  */
 import { viewport } from "./dom.ts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-
-localStorage.setItem("arcadia.zen", "1");
 
 type Handler = ((e: unknown) => void) | null;
 class FakeRecognition {
@@ -63,7 +60,6 @@ beforeEach(() => {
   }
 });
 
-const { ZEN } = await import("../client/labs.ts");
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
@@ -98,12 +94,27 @@ async function speak(words: string): Promise<string> {
 }
 
 describe("Zen's calm home has no dead message controls", () => {
+  it("uses the same governed draft request for a spoken start", async () => {
+    window.location.hash = "#/";
+    const source = createFixtureSource({ latencyMs: 0 });
+    const ask = vi.spyOn(source, "say");
+    const start = vi.spyOn(source, "startPlan");
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root!.render(<SourceProvider source={source}><App labs /></SourceProvider>));
+    expect(await speak("start something check the release notes")).toContain("Say yes, or cancel.");
+    expect(ask).not.toHaveBeenCalled();
+    expect(await speak("yes")).toContain("Sent.");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    expect(await speak("catch me up")).toMatch(/need|calm|next step/i);
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
   for (const device of [
     { name: "on a desk", narrow: false },
     { name: "on a phone", narrow: true }
   ]) {
     it(`${device.name}: no companion is drawn, and voice says how to reach Rowan`, async () => {
-      expect(ZEN, "Zen is on for this file").toBe(true);
       viewport.phone = device.narrow;
       window.location.hash = "#/";
       document.body.innerHTML = '<div id="root"></div>';
