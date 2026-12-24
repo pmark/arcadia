@@ -33,6 +33,7 @@ import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
+import { WalkAway } from "./WalkAway.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -52,6 +53,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
   const priority = useWorkPriority();
   const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
+  const [walkStep, setWalkStep] = useState<BoardStep | null>(null);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
 
@@ -147,7 +149,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       </header>
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
-      {!periodStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
+      {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
       {heldLine && <p className="panel t-small">{heldLine}</p>}
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
@@ -177,6 +179,10 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       )}
       {periodStep && <FocusPeriod step={periodStep} board={full} people={people.data ?? []} cards={allOpen}
         cardsKnown={cardsKnown} rehearsal={samples} onClose={() => setPeriodStep(null)} />}
+      {samples && chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
+        <button className="btn" onClick={() => setWalkStep(stage.step)}>Rehearse walking away</button>
+      )}
+      {walkStep && <WalkAway step={walkStep} board={full} onClose={() => setWalkStep(null)} />}
 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
