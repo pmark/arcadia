@@ -1064,7 +1064,12 @@ export class LoopApi {
     const input = askedCard(this.store.requireProject(slug), planId);
     if (!input) return null;
     const at = this.clock();
-    return this.store.updateCards((file) => raiseCardInFile(file, input, at));
+    return this.store.updateCards((file) => {
+      const raised = raiseCardInFile(file, input, at);
+      // The plan may have been saved again since the card was raised: its words, and what it leaves out, are the plan's now.
+      if (raised.kind === "reused-open") Object.assign(raised.card, { title: input.title, body: input.body });
+      return raised;
+    });
   }
 
   /**

@@ -136,9 +136,9 @@ export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowRe
 
 /** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
 export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
-  const url = pr.url.toLowerCase();
+  const plain = (link: string) => link.toLowerCase().replace(/\/$/, "");
   return (project?.tasks ?? [])
-    .filter((task) => pr.headRef.startsWith(`loop/${task.id}-`) || task.attempts.some((attempt) => attempt.links.some((link) => link.toLowerCase().replace(/\/$/, "") === url)))
+    .filter((task) => pr.headRef.startsWith(`loop/${task.id}-`) || task.attempts.some((attempt) => attempt.links.some((link) => plain(link) === plain(pr.url))))
     .flatMap((task) => {
       const plan = project!.plans.find((item) => item.id === task.planId);
       return (plan && mergeHold(plan, task)) ?? [];

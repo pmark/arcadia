@@ -43,15 +43,15 @@ function lines(value: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-/** What a worker says it left unbuilt. An item needs what was asked, where, and what is missing; without a source it is an idea, not a gap. */
+/** What a worker says it left unbuilt. What is missing is enough: a gap told without its source is shown as that, never dropped. */
 function notBuiltItems(value: unknown): NotBuiltItem[] {
   if (!Array.isArray(value)) return [];
   const text = (item: Record<string, unknown>, key: string) => (typeof item[key] === "string" ? clip(item[key].trim()) : "");
   return value
     .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
     .map((item) => ({ asked: text(item, "asked"), askedSource: text(item, "askedSource"), built: text(item, "built"), missing: text(item, "missing"), share: text(item, "share") }))
-    .filter((item) => item.asked && item.askedSource && item.missing)
-    .map(({ share, ...item }) => ({ ...item, built: item.built || "not said", ...(share ? { share } : {}) }))
+    .filter((item) => item.missing)
+    .map(({ share, ...item }) => ({ ...item, asked: item.asked || "not said", askedSource: item.askedSource || "no source given", built: item.built || "not said", ...(share ? { share } : {}) }))
     .slice(0, MAX_ITEMS);
 }
 

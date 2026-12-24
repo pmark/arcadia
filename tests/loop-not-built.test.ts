@@ -84,6 +84,16 @@ describe("before Start", () => {
     expect(buildPersonaBrief({ project, plan: project.plans[0], task: project.tasks[0], attemptId: "a", memoryIndex: null })).toContain(`The plan leaves out, of what the operator asked for: ${GAP.missing}`);
   });
 
+  it("shows a gap added after the card was raised", () => {
+    const { api, plan } = setup();
+    api.askToStartPlan("trail", plan.id);
+    api.store.updateProject("trail", (project) => { project.plans[0].leavesOut = [GAP.missing]; });
+    api.askToStartPlan("trail", plan.id);
+    const cards = api.listCards({ open: true });
+    expect(cards).toHaveLength(1);
+    expect(cards[0].body).toContain(GAP.missing);
+  });
+
   it("quotes the plan's own words when the planner didn't", () => {
     const { api, plan } = setup({ outcome: `A two-region preview for review. ${LATER}` });
     api.askToStartPlan("trail", plan.id);
@@ -208,8 +218,10 @@ describe("a gap named in the plan", () => {
 });
 
 describe("reading what a worker reports", () => {
-  it("keeps only items that quote what was asked and where", () => {
-    expect(parseWorkReport({ notBuilt: [GAP, { missing: "A nicer sky" }, "later", { ...GAP, askedSource: " " }] })).toEqual({ notBuilt: [GAP] });
+  it("keeps every item that says what is missing, even without its source", () => {
+    expect(parseWorkReport({ notBuilt: [GAP, { missing: "A nicer sky" }, "later", { asked: "No missing part" }, { ...GAP, askedSource: " " }] })).toEqual({
+      notBuilt: [GAP, { asked: "not said", askedSource: "no source given", built: "not said", missing: "A nicer sky" }, { ...GAP, askedSource: "no source given" }]
+    });
     // An empty list says nothing is left out; a list with nothing usable says nothing.
     expect(parseWorkReport({ notBuilt: [] })).toEqual({ notBuilt: [] });
     expect(parseWorkReport({ notBuilt: ["later"] })).toBeUndefined();
