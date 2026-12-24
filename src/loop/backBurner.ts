@@ -167,13 +167,20 @@ interface WaitLine {
  * Keeps a wait for a reply on the message that was sent when the step's lines
  * are rewritten. The message may have moved to another part, which stays
  * ticked: it went. When it is gone or different, the wait no longer matches
- * what the step says, so the step comes back quietly for a look. Call it after
- * the new lines and ticks are in place. Mutates the step.
+ * what the step says, so the step comes back quietly for a look. A part the
+ * operator had unticked was not sent after all, so nothing waits on it. Call it
+ * after the new lines and ticks are in place, with the lines and ticks from
+ * before. Mutates the step.
  */
-export function followWait<S extends ParkableStep & { instructions?: WaitLine[]; checked?: number[] }>(step: S, before: readonly WaitLine[], at: string): void {
+export function followWait<S extends ParkableStep & { instructions?: WaitLine[]; checked?: number[] }>(step: S, before: { instructions?: readonly WaitLine[]; checked?: readonly number[] }, at: string): void {
   const waiting = step.parked?.waitingOn ?? step.cameBack?.waitingOn;
   if (!waiting) return;
-  const sent = before[waiting.part];
+  if (!before.checked?.includes(waiting.part)) {
+    delete step.parked?.waitingOn;
+    delete step.cameBack?.waitingOn;
+    return;
+  }
+  const sent = before.instructions?.[waiting.part];
   const same = (line: WaitLine | undefined) => !!sent?.message && line?.text === sent.text && line.message?.to === sent.message.to && line.message.body === sent.message.body;
   const after = step.instructions ?? [];
   const part = same(after[waiting.part]) ? waiting.part : after.findIndex(same);

@@ -113,6 +113,24 @@ describe("a message that changes", () => {
   });
 });
 
+describe("a part unticked because its message never went", () => {
+  it("stays unticked through an import and a rewrite, back or still parked, and waits for nobody", () => {
+    for (const back of [true, false]) {
+      const { api, step, advance } = setup();
+      api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: TOMORROW, sentPart: 0 } });
+      if (back) advance(24);
+      api.board();
+      api.markBoardStep("A-1", { tick: { index: 0, checked: false } });
+      api.importBoard(BOARD);
+      api.reviseBoardStep("A-1", { instructions: [{ text: ASK.text }, { text: "Post the answers." }], why: "Clearer.", by: "rowan" });
+      expect(step().checked).toEqual([]);
+      expect(step().instructions![0].message).toEqual(ASK.message);
+      expect((back ? step().cameBack : step().parked)?.waitingOn).toBeUndefined();
+      expect(!!step().parked).toBe(!back);
+    }
+  });
+});
+
 describe("waiting for a reply", () => {
   it("leaves the next-step list until its day, never counts as putting it off, and comes back once with its reason", () => {
     const { api, step, move, advance, state, clock } = setup();

@@ -297,8 +297,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     if (revision.title !== undefined) step.title = revision.title;
     if (revision.detail !== undefined) step.detail = revision.detail;
     if (revision.instructions !== undefined) {
-      const earlier = step.instructions ?? [];
-      step.checked = ticksAfterRewrite(earlier, revision.instructions, step.checked ?? []);
+      const earlier = { instructions: step.instructions ?? [], checked: step.checked ?? [] };
+      step.checked = ticksAfterRewrite(earlier.instructions, revision.instructions, step.checked ?? []);
       step.checkedAt = nextCheckedAt(step, new Date(now()));
       step.instructions = revision.instructions;
       followWait(step, earlier, now());

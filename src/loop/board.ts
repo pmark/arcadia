@@ -165,8 +165,8 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
   if (title !== undefined) step.title = title;
   if (detail !== undefined) step.detail = detail;
   if (instructions !== undefined) {
-    const earlier = step.instructions ?? [];
-    step.checked = ticksAfterRewrite(earlier, instructions, step.checked ?? []);
+    const earlier = { instructions: step.instructions ?? [], checked: step.checked ?? [] };
+    step.checked = ticksAfterRewrite(earlier.instructions, instructions, step.checked ?? []);
     step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
     followWait(step, earlier, now.toISOString());
@@ -489,7 +489,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).
     if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], kept.instructions ?? [], old.checked);
     if (old.checkedAt) kept.checkedAt = old.checkedAt;
-    if (step.kind === "you") followWait(kept, old.instructions ?? [], incoming.updatedAt);
+    if (step.kind === "you") followWait(kept, old, incoming.updatedAt);
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.
