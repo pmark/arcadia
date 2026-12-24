@@ -24,18 +24,51 @@ export const NOT_BUILT_FILE = "docs/not-built.json";
 /** Words that say "part of something bigger". Deliberately few; scripts/check-not-built.mjs carries the same list (a test keeps them equal). */
 export const PARTIAL_WORDS = /\bphase (?:1|one)\b|\bfirst phase\b|\b(?:needs?|awaits?|pending) a later decision\b|\bnot built yet\b|\bdesigned,? (?:but )?not built\b/i;
 
-/** A plan or step that rules out merging: "No merge", "do not merge", "No auto-merge". "No merge conflicts" isn't one. */
-const NO_MERGE = /\b(?:no|do not|don['’]t|never|without) (?:auto-?)?merg(?:e|ing)\b(?! (?:conflict|commit|marker))/i;
+/** A plan or step whose result isn't to be merged: "No merge", "No auto-merge". Telling the worker "do not merge it" is ordinary, and isn't one. */
+const NO_MERGE = /\bno (?:auto-?)?merg(?:e|ing)\b(?! (?:conflict|commit|marker))/i;
 
 /** A pull request's own statement that it delivers the whole of what was asked, with the reason. */
-const NOTHING_LEFT_OUT = /^\s*(?:[-*]\s*)?Nothing asked for is left out:\s*\S/im;
+const NOTHING_LEFT_OUT = /^\s*(?:[-*]\s*)?Nothing asked for is left out:[ \t]*\S/im;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-const sentences = (text: string) => text.split(/\n+|(?<=[.!?…])\s+/).map((line) => line.replace(/^[#>\s*-]+/, "").replace(/[*`]/g, "").trim()).filter(Boolean);
+/**
+ * A text's sentences with their first line, however it is wrapped or emphasised: Markdown breaks lines
+ * mid-sentence. scripts/check-not-built.mjs carries the same function (a test keeps the two equal).
+ */
+export function sentences(text: string): { line: number; text: string }[] {
+  const found: { line: number; text: string }[] = [];
+  let block = "";
+  let from = 0;
+  const flush = () => {
+    let line = from;
+    for (const part of block.split(/(?<=[.!?…][*_`]*)(?=\s)/)) {
+      const lead = /^\s*/.exec(part)![0];
+      const start = line + (lead.match(/\n/g) ?? []).length;
+      line += (part.match(/\n/g) ?? []).length;
+      const words = part.replace(/^[\s#>*+-]+/, "").replace(/\n[ \t]*>+/g, " ").replace(/[*`]|\b_|_\b/g, "").replace(/[\s\u00a0]+/g, " ").trim();
+      if (words) found.push({ line: start, text: words });
+    }
+    block = "";
+  };
+  text.split(/\r?\n/).forEach((raw, i) => {
+    // A blank line, heading, list item or table row starts something new; anything else carries on.
+    const heading = /^\s*#/.test(raw);
+    if (!raw.trim() || heading || /^\s*(?:[-*+]|\d+[.)])\s|^\s*\|/.test(raw)) flush();
+    if (!raw.trim()) return;
+    if (block) block += `\n${raw}`;
+    else {
+      block = raw;
+      from = i + 1;
+    }
+    if (heading) flush();
+  });
+  flush();
+  return found;
+}
 
 function matching(texts: (string | null | undefined)[], pattern: RegExp, max = 3): string[] {
-  const found = texts.flatMap((text) => sentences(text ?? "")).filter((line) => pattern.test(line)).map((line) => clip(line, 240));
+  const found = texts.flatMap((text) => sentences(text ?? "").map((sentence) => sentence.text)).filter((line) => pattern.test(line)).map((line) => clip(line, 240));
   return [...new Set(found)].slice(0, max);
 }
 
@@ -48,6 +81,8 @@ export function partialHints(...texts: (string | null | undefined)[]): string[] 
 export function prHints(title: string, body: string): string[] {
   return NOTHING_LEFT_OUT.test(body) ? [] : partialHints(title, body);
 }
+
+const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[.;:,\s]+$/, "").trim();
 
 const planTexts = (plan: LoopPlan) => [plan.title, plan.outcome, ...(plan.acceptance ?? [])];
 
@@ -75,7 +110,8 @@ export interface CardGaps {
 /** What a finished step's card says first: what is left out, what may be, and a plan that ruled out merging. */
 export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: string; report?: WorkReport }, asksMerge: boolean): CardGaps {
   const reported = outcome.report?.notBuilt ?? [];
-  const planned = plan.leavesOut ?? [];
+  const same = new Set(reported.map((item) => norm(item.missing)));
+  const planned = (plan.leavesOut ?? []).filter((line) => !same.has(norm(line)));
   const known = reported.length > 0 || planned.length > 0;
   const hints = known ? [] : partialHints(outcome.summary, ...(outcome.report?.deferred ?? []), task.title, ...task.acceptance, ...planTexts(plan));
   const rule = asksMerge ? matching([...task.acceptance, plan.outcome, ...(plan.acceptance ?? [])], NO_MERGE, 1) : [];
@@ -95,10 +131,23 @@ export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: str
 
 /** Everything a closed plan leaves unbuilt, one line each: what the plan left out, what its workers reported, and set-aside items that read as promised work. */
 export function planNotBuilt(plan: LoopPlan, reports: (WorkReport | undefined)[]): string[] {
-  const lines = [
-    ...(plan.leavesOut ?? []),
-    ...reports.flatMap((report) => (report?.notBuilt ?? []).map((item) => `${item.missing} (you asked for: “${item.asked}”)`)),
-    ...reports.flatMap((report) => (report?.deferred ?? []).filter((idea) => PARTIAL_WORDS.test(idea)))
-  ];
-  return [...new Set(lines)];
+  // Workers repeat what the plan leaves out, with its source: one gap, told once, in the fuller words.
+  const lines = new Map<string, string>();
+  for (const line of plan.leavesOut ?? []) lines.set(norm(line), line);
+  for (const item of reports.flatMap((report) => report?.notBuilt ?? [])) lines.set(norm(item.missing), `${item.missing} (you asked for: “${item.asked}”)`);
+  for (const idea of reports.flatMap((report) => report?.deferred ?? [])) if (partialHints(idea).length > 0 && !lines.has(norm(idea))) lines.set(norm(idea), idea);
+  return [...lines.values()];
+}
+
+/**
+ * Why a pull request waits for the operator's merge, from the plan and task it
+ * came from: the same facts its card shows, so Arcadia never merges what its
+ * own card says is partial. Null when nothing is left out.
+ */
+export function mergeHold(plan: LoopPlan, task: LoopTask): string | null {
+  const last = task.attempts.at(-1);
+  const gaps = cardGaps(plan, task, { summary: last?.summary ?? "", report: last?.report }, true);
+  if (gaps.missing.length > 0) return `it leaves out part of what you asked for: “${clip(gaps.missing[0], 240)}”`;
+  if (gaps.title) return "it may leave out part of what you asked for; its card quotes why";
+  return gaps.lines[0] ? `${gaps.lines[0].replace(/^The/, "the")}` : null;
 }

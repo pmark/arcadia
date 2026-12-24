@@ -21,6 +21,7 @@
  * Pure apart from the ledger file: GitHub reads, reviews, merges and pings
  * are the host's (apps/web/server/prFlow.ts).
  */
+import { mergeHold } from "./notBuilt.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { addPlan, addTask } from "./model.js";
@@ -133,6 +134,17 @@ export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowRe
   return review.state === "pass" ? "it passed its review" : null;
 }
 
+/** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
+export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
+  const url = pr.url.toLowerCase();
+  return (project?.tasks ?? [])
+    .filter((task) => pr.headRef.startsWith(`loop/${task.id}-`) || task.attempts.some((attempt) => attempt.links.some((link) => link.toLowerCase().replace(/\/$/, "") === url)))
+    .flatMap((task) => {
+      const plan = project!.plans.find((item) => item.id === task.planId);
+      return (plan && mergeHold(plan, task)) ?? [];
+    });
+}
+
 /** The loop task whose worker opened this branch (loop/<task>-<attempt>), or null. */
 export function draftAuthor(project: LoopProject | null, headRef: string, now: Date): DraftAuthor {
   const task = project?.tasks.find((item) => headRef.startsWith(`loop/${item.id}-`));
@@ -184,12 +196,17 @@ export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
 /** A label that lets Arcadia merge it even where the path rules below would ask the operator (not past the size limit). */
 export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
 
+/** Changed paths no label hands to Arcadia: a release can go ahead on them (scripts/check-not-built.mjs), so the operator always merges them. */
+const ALWAYS_OPERATOR: { test: RegExp; why: string }[] = [
+  { test: /^docs\/decisions\//, why: "it changes a Decision" },
+  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" }
+];
+
 /** Changed paths whose merge is consequential: the operator merges these himself. */
 const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
   { test: /^\.github\//, why: "it changes CI or the repository's own rules" },
   { test: /(^|\/)(CONSTITUTION|AGENTS|CLAUDE)\.md$/, why: "it changes the rules agents work by" },
-  { test: /^docs\/(decisions|strategy)\//, why: "it changes a Decision or the strategy" },
-  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" },
+  { test: /^docs\/strategy\//, why: "it changes the strategy" },
   { test: /(^|\/)migrations?\/|\.sql$/i, why: "it changes a database schema" },
   { test: /(^|[/._-])(auth|billing|payments?|secrets?|credentials?|paddle|stripe)([/._-]|$)/i, why: "it touches sign-in, payments or secrets" },
   { test: /(^|\/)(Dockerfile|fly\.toml|vercel\.json|netlify\.toml|wrangler\.toml)$|(^|\/)(infra|deploy|terraform)\/|\.tf$/i, why: "it changes how the app deploys" },
@@ -208,14 +225,15 @@ export const LARGE_PR_LINES = 1500;
  * labels first, then the paths it changes, then its size. Files that couldn't
  * be read (null) leave the merge to the operator.
  */
-export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = "", partial: string[] = []): string | null {
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = "", holds: string[] = []): string | null {
   const names = labels.map((l) => l.toLowerCase());
   if (WAY_UPDATE_BRANCH.test(headRef)) return "it updates the rules agents work by";
   if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
-  if (partial.length > 0) return `it may leave out part of what you asked for: “${partial[0]}”`;
+  // What it leaves out (notBuilt.ts), known from its plan and worker or suggested by its own words: no label clears it.
+  if (holds.length > 0) return holds[0];
   if (!files) return "Arcadia couldn't read which files it changes";
   // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
-  for (const rule of names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL) {
+  for (const rule of [...ALWAYS_OPERATOR, ...(names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL)]) {
     for (const f of files) {
       const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
       if (path) return `${rule.why} (${path})`;

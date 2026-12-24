@@ -185,8 +185,9 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
     empty.updatedAt = now.toISOString();
   }
   plan.acceptance = acceptance;
+  // Left unsaid, an earlier save's gaps stay: only an explicit empty list clears them.
   if (leavesOut.length > 0) plan.leavesOut = leavesOut;
-  else delete plan.leavesOut;
+  else if (input.leavesOut) delete plan.leavesOut;
   plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {

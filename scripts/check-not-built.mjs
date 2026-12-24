@@ -13,20 +13,27 @@
  *                  "builtBy": { "pr": "https://…", "proof": "…" },        (status built)
  *                  "decision": "docs/decisions/NNNN-….md",                (status dropped)
  *                  "waivers": [ { "release": "ios-1.0", "decision": "docs/decisions/NNNN-….md" } ] } ],
- *     "reviewed": [ { "quote": "…", "why": "…" } ] }
+ *     "reviewed": [ { "file": "docs/trail.md", "quote": "…", "why": "…" } ] }
  *
  * Exit 0: nothing open. Exit 1: stop. Exit 2: called wrongly. It fails closed:
  * a missing or unreadable list stops the release, because nobody has said that
  * everything asked for is built. `--warn` prints the same and exits 0, for test
  * builds that never reach the public.
  *
- * A waiver or a dropped item counts only with an approved Decision that names the
- * item, and for a waiver the release. Who may approve one is the merge rule's
- * business: docs/decisions and this list always wait for the operator's merge.
+ * A waiver or a dropped item counts only with an approved Decision whose recorded
+ * `answer` is exactly one of these, so a Decision that says "hold" never lets a
+ * release go (approved only means answered):
  *
- * The scan is the backstop for a gap nobody listed: a line in docs/*.md that
- * says "phase 1" or "needs a later decision" stops the release too, until it is
- * quoted under "reviewed" with why it isn't a gap (or the item that covers it).
+ *   Release ios-1.0 without NB-001, NB-002
+ *   Drop NB-001
+ *
+ * The operator merges those records: Arcadia never merges a change to
+ * docs/decisions or to this list by itself.
+ *
+ * The scan is the backstop for a gap nobody listed: a sentence in docs/*.md (not
+ * its subfolders) that says "phase 1" or "needs a later decision" stops the
+ * release too, until it is quoted under "reviewed" with its file and why it isn't
+ * a gap, or which item covers it.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -40,10 +47,9 @@ const PROCEDURES = new Set(["planning-process.md", "managed-documents.md", "work
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isList = (value) => value === undefined || Array.isArray(value);
-const names = (text, word) => new RegExp(`(?<![\\w.-])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`).test(text);
 
 /** Why a Decision doesn't settle this, or null when it does. */
-function decisionProblem(repo, file, words) {
+function decisionProblem(repo, file, id, release) {
   if (!isText(file) || !/^docs\/decisions\/[^/]+\.md$/.test(file)) return "it names no Decision under docs/decisions";
   let text;
   try {
@@ -53,16 +59,54 @@ function decisionProblem(repo, file, words) {
   }
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
   if (!/^status:\s*["']?approved["']?\s*$/m.test(front)) return `${file} isn't approved`;
-  const absent = words.find((word) => !names(text, word));
-  return absent ? `${file} doesn't name ${absent}` : null;
+  const answer = (/^answer:[ \t]*(.+)$/m.exec(front)?.[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2").replace(/\.$/, "");
+  const said = release ? /^Release (\S+) without (.+)$/i.exec(answer) : /^(Drop) (.+)$/i.exec(answer);
+  const ids = (said?.[2] ?? "").split(/\s*,\s*|\s+and\s+/);
+  if (said && (!release || said[1] === release) && ids.includes(id)) return null;
+  return `the answer in ${file} isn't "${release ? `Release ${release} without ${id}` : `Drop ${id}`}"`;
+}
+
+/**
+ * A text's sentences with their first line, however it is wrapped or emphasised: Markdown breaks lines
+ * mid-sentence. src/loop/notBuilt.ts carries the same function (a test keeps the two equal).
+ */
+export function sentences(text) {
+  const found = [];
+  let block = "";
+  let from = 0;
+  const flush = () => {
+    let line = from;
+    for (const part of block.split(/(?<=[.!?…][*_`]*)(?=\s)/)) {
+      const lead = /^\s*/.exec(part)[0];
+      const start = line + (lead.match(/\n/g) ?? []).length;
+      line += (part.match(/\n/g) ?? []).length;
+      const words = part.replace(/^[\s#>*+-]+/, "").replace(/\n[ \t]*>+/g, " ").replace(/[*`]|\b_|_\b/g, "").replace(/[\s\u00a0]+/g, " ").trim();
+      if (words) found.push({ line: start, text: words });
+    }
+    block = "";
+  };
+  text.split(/\r?\n/).forEach((raw, i) => {
+    // A blank line, heading, list item or table row starts something new; anything else carries on.
+    const heading = /^\s*#/.test(raw);
+    if (!raw.trim() || heading || /^\s*(?:[-*+]|\d+[.)])\s|^\s*\|/.test(raw)) flush();
+    if (!raw.trim()) return;
+    if (block) block += `\n${raw}`;
+    else {
+      block = raw;
+      from = i + 1;
+    }
+    if (heading) flush();
+  });
+  flush();
+  return found;
 }
 
 /** Lines in the Project's own docs that say something is only partly built. */
 function scan(repo) {
   const dir = path.join(repo, "docs");
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((name) => name.endsWith(".md") && !PROCEDURES.has(name)).sort().flatMap((name) =>
-    readFileSync(path.join(dir, name), "utf8").split("\n").flatMap((line, i) => (PARTIAL_WORDS.test(line) ? [{ where: `docs/${name}:${i + 1}`, line: line.trim() }] : [])));
+  return readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".md") && !PROCEDURES.has(name)).sort().flatMap((name) =>
+    sentences(readFileSync(path.join(dir, name), "utf8")).filter((item) => PARTIAL_WORDS.test(item.text)).map((item) => ({ file: `docs/${name}`, where: `docs/${name}:${item.line}`, line: item.text })));
 }
 
 /** The verdict for one release: what stops it, and what was knowingly left out. */
@@ -92,12 +136,12 @@ export function check(repo, release) {
       if (isText(item.builtBy?.pr) && isText(item.builtBy?.proof)) continue;
       lines.push("It is marked built, but builtBy names no pull request and proof.");
     } else if (item.status === "dropped") {
-      const problem = decisionProblem(repo, item.decision, [item.id]);
+      const problem = decisionProblem(repo, item.decision, item.id);
       if (!problem) continue;
       lines.push(`It is marked dropped, but ${problem}.`);
     } else {
       const waiver = (item.waivers ?? []).find((entry) => entry?.release === release);
-      const problem = waiver ? decisionProblem(repo, waiver.decision, [item.id, release]) : null;
+      const problem = waiver ? decisionProblem(repo, waiver.decision, item.id, release) : null;
       if (waiver && !problem) {
         waived.push(`${item.id}: ${item.missing}`);
         continue;
@@ -106,10 +150,10 @@ export function check(repo, release) {
     }
     stops.push({ title: `${item.id}: something you asked for isn't built.`, lines });
   }
-  const quotes = (list?.reviewed ?? []).filter((entry) => isText(entry?.quote) && isText(entry?.why)).map((entry) => entry.quote.trim());
+  const settled = (hit) => (list?.reviewed ?? []).some((entry) => isText(entry?.why) && entry.file === hit.file && isText(entry.quote) && entry.quote.trim() === hit.line);
   for (const hit of scan(repo)) {
-    if (quotes.includes(hit.line)) continue;
-    stops.push({ title: `${hit.where} says something is only partly built, and nobody has settled it.`, lines: [`"${hit.line.length > 240 ? `${hit.line.slice(0, 239)}…` : hit.line}"`, `Add it to "items" if you asked for it, and quote the whole line under "reviewed" with why.`] });
+    if (settled(hit)) continue;
+    stops.push({ title: `${hit.where} says something is only partly built, and nobody has settled it.`, lines: [`"${hit.line}"`, `Add it to "items" if you asked for it, and quote this under "reviewed" with "file": "${hit.file}" and why.`] });
   }
   return { ok: stops.length === 0, release, stops, waived };
 }
@@ -117,7 +161,7 @@ export function check(repo, release) {
 export function words(result) {
   const count = result.stops.length;
   return [
-    result.ok ? `Nothing you asked for is unbuilt in ${result.release}.` : `Stop before you release ${result.release}: ${count} thing${count === 1 ? "" : "s"} to settle first.`,
+    result.ok ? `${LIST} has nothing open for ${result.release}, and docs/*.md says nothing unsettled.` : `Stop before you release ${result.release}: ${count} thing${count === 1 ? "" : "s"} to settle first.`,
     ...result.stops.flatMap((stop) => ["", stop.title, ...stop.lines.map((line) => `  ${line}`)]),
     ...(result.waived.length > 0 ? ["", "Released without, by your Decision:", ...result.waived.map((line) => `  ${line}`)] : [])
   ];

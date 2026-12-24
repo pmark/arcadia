@@ -58,6 +58,8 @@ export interface PrFlowApiLike {
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
   /** Whether the worker that opened a draft is still on it; absent: unknown. */
   prDraftAuthor?(slug: string, pr: { headRef: string }): DraftAuthor;
+  /** Why it waits for the operator because of what it leaves out (src/loop/notBuilt.ts). */
+  prGapHolds?(slug: string, pr: { url: string; headRef: string }): string[];
   launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
 
@@ -349,7 +351,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
             files = null;
           }
         }
-        const reason = operatorMergeReason(files, pr.labels, pr.headRef, pr.partial);
+        const owned = slugOf.get(prKey(pr));
+        const holds = [
+          ...((owned && opts.api.prGapHolds?.(owned, pr)) || []),
+          ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
+        ];
+        const reason = operatorMergeReason(files, pr.labels, pr.headRef, holds);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.
         if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;

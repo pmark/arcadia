@@ -13,12 +13,12 @@ import { LoopApi } from "../src/loop/api.js";
 import { readBoard } from "../src/loop/board.js";
 import { parseWorkReport } from "../src/loop/closeout.js";
 import { openNotBuilt } from "../src/loop/deployStep.js";
-import { partialHints, PARTIAL_WORDS, prHints } from "../src/loop/notBuilt.js";
+import { partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
-import { operatorMergeReason } from "../src/loop/prFlow.js";
+import { operatorMergeReason, prGapHolds } from "../src/loop/prFlow.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 // @ts-expect-error plain-node script without type declarations
-import { PARTIAL_WORDS as SCRIPT_WORDS } from "../scripts/check-not-built.mjs";
+import { PARTIAL_WORDS as SCRIPT_WORDS, sentences as scriptSentences } from "../scripts/check-not-built.mjs";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -113,7 +113,7 @@ describe("before the merge", () => {
       `Not built: ${GAP.missing}`
     ]);
     const step = readBoard(api.store.stateDir)!.steps[0];
-    expect(step.detail).toMatch(/^Something you asked for isn't built: The trail for regions three to six/);
+    expect(step.detail).toMatch(/^When this was added, something you asked for wasn't built: The trail for regions three to six/);
     expect(step.acceptance?.[0]).toMatch(/stop and ask the operator/);
   });
 
@@ -127,12 +127,36 @@ describe("before the merge", () => {
   it("leaves the merge to the operator, unless the pull request says nothing is left out", () => {
     const files = [{ filename: "src/trail.js", additions: 9, deletions: 1 }];
     const body = "**Draft.** Phase 1 of the trail: a two-region preview.";
-    expect(operatorMergeReason(files, [], "", prHints("The trail", body))).toMatch(/may leave out part.*Phase 1 of the trail/);
+    expect(prHints("The trail", body)).toEqual(["Phase 1 of the trail: a two-region preview."]);
+    expect(operatorMergeReason(files, [], "", ["it leaves out regions three to six"])).toBe("it leaves out regions three to six");
     expect(operatorMergeReason(files, ["arcadia:auto-merge"], "", prHints("The trail", body))).not.toBeNull();
     expect(prHints("The trail", `${body}\n\nNothing asked for is left out: only one phase was asked for.`)).toEqual([]);
-    expect(prHints("The trail", `${body}\n\nNothing asked for is left out:`)).toHaveLength(1);
-    expect(operatorMergeReason([{ ...files[0], filename: "docs/not-built.json" }])).toMatch(/isn't built/);
+    expect(prHints("The trail", `${body}\n\nNothing asked for is left out:\n\nTests pass.`)).toHaveLength(1);
+    for (const label of [[], ["arcadia:auto-merge"]]) {
+      expect(operatorMergeReason([{ ...files[0], filename: "docs/not-built.json" }], label)).toMatch(/isn't built/);
+      expect(operatorMergeReason([{ ...files[0], filename: "docs/decisions/0002-x.md" }], label)).toMatch(/Decision/);
+    }
     expect(operatorMergeReason(files, [], "", prHints("Fix the trail", "The first of two commits, with a Cloudflare preview."))).toBeNull();
+  });
+});
+
+describe("a pull request whose plan or worker names a gap", () => {
+  const pr = { url: "https://github.com/acme/trail/pull/45", headRef: "feature" };
+  it("waits for the operator even when its own description says nothing", async () => {
+    const cases: [Parameters<typeof setup>[0], WorkerOutcome["report"], RegExp][] = [
+      [{}, { notBuilt: [GAP] }, /leaves out part of what you asked for: “The trail for regions three to six/],
+      [{ leavesOut: [GAP.missing] }, undefined, /leaves out part/],
+      [{}, { deferred: [LATER] }, /may leave out part/],
+      [{}, undefined, /the plan says not to merge this/]
+    ];
+    for (const [planText, report, why] of cases) {
+      const { api, finish } = setup(planText);
+      await finish(report);
+      expect(api.prGapHolds("trail", pr)[0]).toMatch(why);
+      const task = api.getProject("trail").tasks[0];
+      expect(prGapHolds(api.getProject("trail"), { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` })).toHaveLength(1);
+      expect(api.prGapHolds("trail", { ...pr, url: "https://github.com/acme/trail/pull/4" })).toEqual([]);
+    }
   });
 });
 
@@ -149,6 +173,24 @@ describe("when the plan closes", () => {
   });
 });
 
+describe("a gap named in the plan", () => {
+  it("is counted once when the worker repeats it", async () => {
+    const { api, finish } = setup({ leavesOut: [GAP.missing] });
+    const card = await finish({ notBuilt: [GAP] });
+    expect(card.body.split(GAP.missing)).toHaveLength(2);
+    await api.tick({ launcher: new FakeLauncher(), provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "merged" as const });
+    expect(api.getProject("trail").plans[0].closeout?.headline).toMatch(/^1 thing you asked for isn't built/);
+  });
+
+  it("survives saving the draft again, until it is cleared", () => {
+    const { api } = setup();
+    const save = (extra: object) => api.savePlan("trail", { plan: { title: "Second", outcome: "It works.", acceptance: ["It works"], steps: [{ title: "Do it", acceptance: ["Done"] }], ...extra }, place: { to: "draft" } }).plan.leavesOut;
+    expect(save({ leavesOut: [GAP.missing] })).toEqual([GAP.missing]);
+    expect(save({})).toEqual([GAP.missing]);
+    expect(save({ leavesOut: [] })).toBeUndefined();
+  });
+});
+
 describe("reading what a worker reports", () => {
   it("keeps only items that quote what was asked and where", () => {
     expect(parseWorkReport({ notBuilt: [GAP, { missing: "A nicer sky" }, "later", { ...GAP, askedSource: " " }] })).toEqual({ notBuilt: [GAP] });
@@ -160,8 +202,15 @@ describe("reading what a worker reports", () => {
     expect(partialHints("Phase 10 is done. The later decision stands. The first of two commits. It was not built with care.")).toEqual([]);
   });
 
+  it("sees a phrase through wrapping, emphasis and odd spaces", () => {
+    for (const text of ["The rest needs a\nlater decision.", "It is **not built** yet.", "It is not  built\u00a0yet.", "> The rest needs a\n> later decision."]) expect(partialHints(text), text).toHaveLength(1);
+  });
+
   it("uses the same phrases as the release check", () => {
     expect(String(SCRIPT_WORDS)).toBe(String(PARTIAL_WORDS));
+    const text = "# Phase 1\nIntro that\nwraps. Next one.\r\n\r\n- a **b**\n  c\n- d\n> quoted\n> line\n| t | u |\n\n\u00a0 End";
+    expect(scriptSentences(text)).toEqual(sentences(text));
+    expect(sentences(text).slice(0, 5)).toEqual([{ line: 1, text: "Phase 1" }, { line: 2, text: "Intro that wraps." }, { line: 3, text: "Next one." }, { line: 5, text: "a b c" }, { line: 7, text: "d quoted line" }]);
   });
 });
 
@@ -176,7 +225,7 @@ describe("before a release", () => {
     const run = spawnSync(process.execPath, [script, "--repo", repo, "--release", name, ...flags], { encoding: "utf8" });
     return { repo, status: run.status, text: run.stdout + run.stderr };
   }
-  const decision = (text: string, status = "approved") => ({ "docs/decisions/0002-x.md": `---\nid: "0002"\nstatus: ${status}\n---\n${text}\n` });
+  const decision = (answer: string, status = "approved") => ({ "docs/decisions/0002-x.md": `---\nid: "0002"\nstatus: ${status}\noptions:\n  - label: Release ios-1.0 without NB-1\n  - label: Drop NB-1\nanswer: ${answer}\n---\nRelease ios-1.0 without NB-1. Drop NB-1.\n` });
   const waived = { items: [{ ...item, waivers: [{ release: "ios-1.0", decision: "docs/decisions/0002-x.md" }] }] };
 
   it("stops while an item is open, and says so in the operator's words", () => {
@@ -189,11 +238,14 @@ describe("before a release", () => {
   });
 
   it("stops on a gap nobody listed, from the project's own docs, until it is settled", () => {
-    const line = "# The trail (phase 1: regions one and two)";
-    const docs = { "docs/trail.md": `${line}\n` };
+    const line = "The trail (phase 1: regions one and two)";
+    const docs = { "docs/trail.md": `# ${line}\n` };
     expect(release({ items: [] }, docs)).toMatchObject({ status: 1, text: expect.stringContaining("docs/trail.md:1") });
-    expect(release({ items: [], reviewed: [{ quote: line }] }, docs).status).toBe(1);
-    expect(release({ items: [], reviewed: [{ quote: line, why: "Only one phase was asked for." }] }, docs).status).toBe(0);
+    expect(release({ items: [], reviewed: [{ file: "docs/trail.md", quote: line }] }, docs).status).toBe(1);
+    const why = "Only one phase was asked for.";
+    expect(release({ items: [], reviewed: [{ file: "docs/other.md", quote: line, why }] }, docs).status).toBe(1);
+    expect(release({ items: [], reviewed: [{ file: "docs/trail.md", quote: line, why }] }, docs).status).toBe(0);
+    expect(release({ items: [] }, { "docs/trail.md": "The rest needs a\nlater decision.\n" }).status).toBe(1);
   });
 
   it("fails closed on a missing, broken or incomplete list", () => {
@@ -209,6 +261,9 @@ describe("before a release", () => {
     expect(release(waived, decision("Release ios-1.0 without NB-1.", "open")).status).toBe(1);
     expect(release(waived, decision("Release ios-1.0 without NB-10.")).status).toBe(1);
     expect(release(waived, decision("Release ios-1.0.1 without NB-1.")).status).toBe(1);
+    expect(release(waived, decision('"Release ios-1.0 without NB-2, NB-1."')).status).toBe(0);
+    // Approved only means answered: the answer decides, never the options or the text around it.
+    for (const no of ["Hold the release", "Drop NB-1", "Don't Release ios-1.0 without NB-1"]) expect(release(waived, decision(no)).status, no).toBe(1);
     expect(release(waived).status).toBe(1);
   });
 
@@ -217,10 +272,12 @@ describe("before a release", () => {
     expect(release({ items: [{ ...item, status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests count 48 stops" } }] }).status).toBe(0);
     expect(release({ items: [{ ...item, status: "dropped" }] }).status).toBe(1);
     expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Drop NB-1.")).status).toBe(0);
+    expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Release ios-1.0 without NB-1")).status).toBe(1);
   });
 
   it("feeds the deploy step, and never reads a broken list as nothing", () => {
-    expect(openNotBuilt(release({ items: [item, { ...item, id: "NB-2", status: "built" }] }).repo)).toEqual([GAP.missing]);
+    expect(openNotBuilt(release({ items: [item, { ...item, id: "NB-2", status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests" } }] }).repo)).toEqual([GAP.missing]);
+    expect(openNotBuilt(release({ items: [{ ...item, status: "built" }, { ...item, status: "dropped" }] }).repo)).toHaveLength(2);
     expect(openNotBuilt(release("{").repo)).toHaveLength(1);
     expect(openNotBuilt(release(undefined).repo)).toEqual([]);
   });

@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; refuseFix?: boolean; refuseReady?: number } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -66,6 +66,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     prFixing: () => opts.fixing ?? false,
     prFixTried: () => false,
     prDraftAuthor: () => opts.author ?? null,
+    prGapHolds: () => opts.gaps ?? [],
     launchPrFix: async (slug, pr, _deps, by) => {
       if (opts.refuseFix) throw new Error("paused");
       fixes.push(`${slug} ${pr.repo}#${pr.number}${by ? ` ${by}` : ""}`);
@@ -323,6 +324,15 @@ describe("PR flow auto-merge", () => {
     expect(view.prs[0]).toMatchObject({ stage: "ready", owner: "operator", move: "merge" });
     expect(view.prs[0].why).toMatch(/needs your merge because it changes CI/);
     expect(view.waiting).toBe(1);
+  });
+
+  it("leaves a pull request that leaves something out to the operator", async () => {
+    for (const from of [{ gaps: ["it leaves out part of what you asked for: “36 stops”"] }, { prs: [open({ mergeableState: "clean", labels: ["arcadia:auto-merge"], partial: ["36 stops"] })] }]) {
+      const h = harness({ autoMerge: true, ...from });
+      const view = await h.flow.sweep();
+      expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+      expect(view.prs[0].why).toMatch(/needs your merge because it (?:may leave|leaves) out part of what you asked for: “36 stops”/);
+    }
   });
 
   it("follows a label added after the first sweep on the same head", async () => {

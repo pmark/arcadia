@@ -112,12 +112,12 @@ export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "
   const words = plainDeployWords(deploys);
   const leftOut = [...new Set(deploys.flatMap((deploy) => deploy.leftOut ?? []))];
   if (leftOut.length === 0) return words;
-  const named = leftOut.join("; ").slice(0, 900);
+  const named = leftOut.map((line) => line.replace(/[.\s]+$/, "")).join("; ").slice(0, 900);
   return {
     title: words.title,
-    detail: `Something you asked for isn't built: ${named}. Release without it only if you mean to. ${words.detail}`.slice(0, 2000),
+    detail: `When this was added, something you asked for wasn't built: ${named}. Check it is settled before you launch this. ${words.detail}`.slice(0, 2000),
     acceptance: [
-      `Before any deploy command: read ${NOT_BUILT_FILE} on the merged main branch. While an item is open and not waived for this release, stop and ask the operator, naming what is missing: ${named}.`,
+      `Before any deploy command: read ${NOT_BUILT_FILE} on the merged main branch. While an item is open and not waived for this release, stop and ask the operator, naming what is missing. When this was added: ${named}.`,
       ...(words.acceptance ?? [])
     ]
   };
@@ -130,7 +130,10 @@ export function openNotBuilt(repoPath: string | null | undefined): string[] {
   try {
     const items = (JSON.parse(readFileSync(path.join(repoPath, NOT_BUILT_FILE), "utf8")) as { items?: unknown }).items;
     if (!Array.isArray(items)) return unreadable;
-    return (items as { missing?: unknown; status?: unknown }[]).filter((item) => item.status !== "built" && item.status !== "dropped").map((item) => String(item.missing));
+    // Built needs its pull request and proof, dropped its Decision: a bare status closes nothing, as in the release check.
+    const closed = (item: { status?: unknown; builtBy?: { pr?: unknown; proof?: unknown }; decision?: unknown }) =>
+      (item.status === "built" && Boolean(item.builtBy?.pr && item.builtBy.proof)) || (item.status === "dropped" && Boolean(item.decision));
+    return (items as (Parameters<typeof closed>[0] & { missing?: unknown })[]).filter((item) => !closed(item)).map((item) => String(item.missing));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : unreadable;
   }
