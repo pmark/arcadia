@@ -472,6 +472,28 @@ describe("the loop and a worker's questions", () => {
     expect(why("rerun")).toMatch(/changes something on GitHub/);
   });
 
+  it("closes an open card, allowed, once its request reads as routine", async () => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(tempDir(), {}, () => new Date("2026-12-12T08:00:00Z"));
+    // Auto mode off stands in for an older Arcadia that didn't know the request yet.
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { autoMode: false } });
+    const { task } = api.addQuickTask("ppn", "Tidy the docs -- They read well");
+    const deps = { launcher: new AskingLauncher(asks, tempDir()), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    for (const [id, command] of [["look", "git status -sb"], ["twin", "git status -sb"], ["danger", "wrangler deploy"]]) ask(asks, id, command);
+    await api.pollWorkers(deps);
+    const open = () => api.listCards({ project: "ppn" }).filter((card) => card.kind === "needs-you" && card.answer === null).map((card) => card.questionKey);
+    expect(open().sort()).toEqual(["permit:w1:danger", "permit:w1:look"]);
+
+    api.updateSettings("ppn", { autoMode: true });
+    await api.pollWorkers(deps);
+    expect(open()).toEqual(["permit:w1:danger"]);
+    for (const id of ["look", "twin"]) expect(readAsks(asks).find((item) => item.id === id)?.answer).toMatchObject({ behavior: "allow", by: "auto" });
+    expect(api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:look")?.answer).toMatchObject({ by: "arcadia", optionId: "allow" });
+    expect(readAsks(asks).find((item) => item.id === "danger")?.answer).toBeNull();
+  });
+
   it("Always allow saves a rule that answers this request, open cards like it, and later ones in any project", async () => {
     const state = tempDir();
     const asks = path.join(tempDir(), "asks");

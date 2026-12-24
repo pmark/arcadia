@@ -198,6 +198,7 @@ describe("plain-language asks", () => {
         "gh api repos/pmark/arcadia/pulls/7/reviews -q '.[0].state'",
         "gh api repos/pmark/arcadia/compare/main...7e2695d2 --jq '{status,ahead_by}'",
         "command -v gh",
+        "gh api --allow-escape-sequences repos/pmark/arcadia/actions/jobs/159629143981/logs",
         "gh pr list --repo pmark/arcadia --json number --jq '.[].number'"
       ]) expect(gh(command).tier, command).toBe("routine");
       for (const command of [

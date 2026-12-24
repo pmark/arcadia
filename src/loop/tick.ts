@@ -295,6 +295,22 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
   } catch {
     return;
   }
+  const judge = (ask: PermitAsk, options: ReturnType<typeof askOptions>) => {
+    const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
+      project: projectTitle(deps, slug),
+      slug,
+      workspace: worktreeFor(deps, workerId),
+      shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
+      repo: projectRepo(deps, slug),
+      isolatedBrowser: isolatedBrowserFor(deps, workerId)
+    }, options));
+    // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
+    // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
+    const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
+    // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
+    const allowed = plain?.tier === "routine" && auto && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete);
+    return { plain, auto, allowed };
+  };
   for (const ask of asks) {
     try {
       if (ask.answer === null && ask.cardId === null) {
@@ -315,14 +331,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const { action, detail } = describeAsk(ask.tool, ask.input);
         const who = personaName(task.persona);
         const options = askOptions(ask.tool, ask.input);
-        const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
-          project: projectTitle(deps, slug),
-          slug,
-          workspace: worktreeFor(deps, workerId),
-          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
-          repo: projectRepo(deps, slug),
-          isolatedBrowser: isolatedBrowserFor(deps, workerId)
-        }, options));
+        const { plain, auto, allowed } = judge(ask, options);
         // A rule the operator saved with "Always allow requests like this" answers it, in any Project, auto mode or not,
         // unless the request now reads as always-ask or its card would offer no allow.
         const standing = plain && plain.tier !== "always-ask" && options.some((option) => option.id === "allow") ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId)) : null;
@@ -330,11 +339,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
           continue;
         }
-        // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
-        // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
-        const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
-        // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
-        if (plain?.tier === "routine" && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete) && auto) {
+        if (plain && allowed) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
           continue;
         }
@@ -388,7 +393,14 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const standing = card.answer || card.plain?.tier === "always-ask" || !card.options.some((option) => option.id === "allow") ? null : standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId));
         if (standing) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
-          closeAskCardAllowed(deps.store, card.id, `Allowed by your rule "${standing.label}".`, at);
+          closeAskCardAllowed(deps.store, card.id, STANDING_OPTION, `Allowed by your rule "${standing.label}".`, at);
+          continue;
+        }
+        // Arcadia learned since this card went up that the request is routine (an update, or auto mode turned on): it no longer needs the operator.
+        const now = card.answer || ended ? null : judge(ask, askOptions(ask.tool, ask.input));
+        if (now?.plain && now.allowed) {
+          writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${now.plain.sentence}`, by: "auto" });
+          closeAskCardAllowed(deps.store, card.id, "allow", "Arcadia now knows this is routine, so it went ahead without you.", at);
           continue;
         }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
@@ -396,9 +408,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           if (shape) addStanding(deps.store.stateDir, { ...shape, from: { project: slug, cardId: card.id } }, at);
         }
         if (card.answer) {
-          const answer = card.answer.by === "arcadia"
+          // Two asks can share a card (a twin): one Arcadia allowed is allowed for both.
+          const wentAhead = card.answer.by === "arcadia" && (card.answer.optionId === "allow" || card.answer.optionId === STANDING_OPTION);
+          const answer = card.answer.by === "arcadia" && !wentAhead
             ? { behavior: "deny" as const, message: "Arcadia closed this question, so nothing was allowed.", by: "arcadia" as const }
-            : answerForOption(card.answer.optionId, card.answer.note);
+            : { ...answerForOption(card.answer.optionId, card.answer.note), ...(wentAhead ? { by: "auto" as const } : {}) };
           const delivered = writeAskAnswer(dir, ask.id, answer);
           // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
           if (!delivered && answer.behavior === "allow") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
@@ -542,10 +556,10 @@ function standingContext(deps: TickDeps, slug: string, workerId: string) {
 }
 
 /** Closes a card whose request a standing rule allowed. */
-function closeAskCardAllowed(store: LoopStore, cardId: string, note: string, at: Date): void {
+function closeAskCardAllowed(store: LoopStore, cardId: string, optionId: string, note: string, at: Date): void {
   store.updateCards((file) => {
     const card = file.cards.find((item) => item.id === cardId);
-    if (card && !card.answer) card.answer = { optionId: STANDING_OPTION, note, answeredAt: at.toISOString(), by: "arcadia" };
+    if (card && !card.answer) card.answer = { optionId, note, answeredAt: at.toISOString(), by: "arcadia" };
   });
 }
 
