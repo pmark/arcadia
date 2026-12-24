@@ -399,8 +399,9 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         // Arcadia learned since this card went up that the request is routine (an update, or auto mode turned on): it no longer needs the operator.
         const now = card.answer || ended ? null : judge(ask, askOptions(ask.tool, ask.input));
         if (now?.plain && now.allowed) {
-          writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${now.plain.sentence}`, by: "auto" });
-          closeAskCardAllowed(deps.store, card.id, "allow", "Arcadia now knows this is routine, so it went ahead without you.", at);
+          // Another answer may have got there first: then the next poll closes the card with that one.
+          const delivered = writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${now.plain.sentence}`, by: "auto" });
+          if (delivered) closeAskCardAllowed(deps.store, card.id, "allow", "Arcadia now knows this is routine, so it went ahead without you.", at);
           continue;
         }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
