@@ -156,11 +156,13 @@ describe("Zen's first read", () => {
     vi.useFakeTimers();
     try {
       const fixtures = createFixtureSource({ latencyMs: 0 });
-      const payload = { portfolio: await vi.runAllTimersAsync().then(() => fixtures.portfolio()), cards: [], "work-priority": null };
+      const payload = { portfolio: await fixtures.portfolio(), cards: [], "work-priority": null };
       // The browser says "online" before the network is back: the first reads get saved copies, the last a live answer.
       let saved: string[] = [];
+      let slow: Promise<void> | undefined;
       const fetcher = vi.fn(async (input: string) => {
         const endpoint = new URL(input, location.href).pathname.split("/").at(-1) as keyof typeof payload;
+        if (endpoint === "work-priority") await slow;
         return new Response(JSON.stringify(payload[endpoint]), { headers: saved.includes(endpoint) ? { "x-arcadia-saved": "1" } : {} });
       });
       const target = { fetch: fetcher as typeof fetch };
@@ -181,6 +183,18 @@ describe("Zen's first read", () => {
       expect(heading()).toBe("Checking for current work.");
       saved = [];
       await wait(1_000);
+      expect(heading()).toBe("All calm.");
+
+      // A slow host that is still answering isn't asked again on top.
+      const answer = deferred();
+      slow = answer.promise;
+      const asked = fetcher.mock.calls.length;
+      await refresh();
+      for (let second = 0; second < 20; second++) await wait(1_000);
+      expect(fetcher.mock.calls.length - asked).toBe(3);
+      slow = undefined;
+      await act(async () => answer.resolve());
+      await wait(0);
       expect(heading()).toBe("All calm.");
 
       saved = ["portfolio", "cards"];

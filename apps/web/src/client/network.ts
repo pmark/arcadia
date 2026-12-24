@@ -148,10 +148,16 @@ export function useHomeReadRetry(on: boolean, ask: () => void): void {
       return;
     }
     if (tries >= HOME_RETRY_MS.length) return;
-    const timer = setTimeout(() => {
+    const askWhenQuiet = () => {
+      // A slow host is still answering: asking again would only add to its load.
+      if (inFlight > 0) {
+        timer = setTimeout(askWhenQuiet, 250);
+        return;
+      }
       setTries(tries + 1);
       ask();
-    }, HOME_RETRY_MS[tries]);
+    };
+    let timer = setTimeout(askWhenQuiet, HOME_RETRY_MS[tries]);
     return () => clearTimeout(timer);
   }, [waiting, tries, ask]);
 }
