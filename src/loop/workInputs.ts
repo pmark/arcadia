@@ -21,6 +21,7 @@ const taskStatuses = new Set(["ready", "running", "needs-you", "done", "failed",
 
 function parked(value: unknown, after: "plan" | "step"): boolean {
   if (!record(value) || !string(value.at) || !optional(value.why, string) || !record(value.wake)) return false;
+  if (!optional(value.waitingOn, (waiting) => record(waiting) && string(waiting.who) && Number.isInteger(waiting.part))) return false;
   const wake = value.wake;
   return wake.kind === "room" || wake.kind === "someday" ||
     (wake.kind === "date" && string(wake.on)) || (wake.kind === "after" && string(wake[after]));
@@ -29,7 +30,8 @@ function parked(value: unknown, after: "plan" | "step"): boolean {
 function instructions(value: unknown): boolean {
   return rows(value, (line) => record(line) && string(line.text) && optional(line.link, string) &&
     optional(line.command, string) && optional(line.check, string) && optional(line.undo, string) &&
-    optional(line.minutes, Number.isFinite));
+    optional(line.minutes, Number.isFinite) &&
+    optional(line.message, (message) => record(message) && string(message.to) && string(message.body)));
 }
 
 function attempt(value: unknown): boolean {

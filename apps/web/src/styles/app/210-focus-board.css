@@ -114,6 +114,17 @@ a.btn-answer {
   padding-block: var(--space-gap-tight);
   user-select: all;
 }
+/* A message written for the operator to send (components/PreparedMessage.tsx): the whole text, editable in place. */
+.prepared-message textarea {
+  width: 100%;
+  padding: var(--space-inset-control);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-panel);
+  line-height: var(--type-body-line-height);
+  resize: none;
+  overflow: hidden;
+}
 .sheet-wide {
   width: min(720px, calc(100vw - var(--space-gap-group)));
 }

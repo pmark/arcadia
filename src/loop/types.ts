@@ -256,6 +256,15 @@ export interface StepInstruction {
   undo?: string;
   /** What to have to hand before starting it, e.g. "USB cable". */
   materials?: string[];
+  /** A message this part asks the operator to send, written for them. Arcadia never sends it. */
+  message?: StepMessage;
+}
+
+/** A message ready for the operator to read, edit and send from their own app. */
+export interface StepMessage {
+  /** Who it is for, as the operator knows them. A name, never an address. */
+  to: string;
+  body: string;
 }
 
 export interface LoopTask {

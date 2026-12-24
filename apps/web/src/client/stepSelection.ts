@@ -27,8 +27,9 @@ export function useStepSelection(code: string | undefined, boardStep: BoardStep 
   const review = () => {
     if (code && boardStep) setReviewed({ code, revision: boardStep.selectionRevision });
   };
-  const adopt = (updated: BoardStep) => {
-    if (!code || !step || !boardStep || !updated.selectionRevision || updated.selectionRevision === step.selectionRevision || scope(updated) !== scope(step)) return;
+  /** `reworded`: the operator's own press changed the words, so there is nothing left to review. */
+  const adopt = (updated: BoardStep, reworded = false) => {
+    if (!code || !step || !boardStep || !updated.selectionRevision || updated.selectionRevision === step.selectionRevision || (!reworded && scope(updated) !== scope(step))) return;
     const priorRevisions = [...new Set([...saved?.priorRevisions ?? [], boardStep.selectionRevision, step.selectionRevision])];
     setReviewed({ code, revision: updated.selectionRevision, saved: { priorRevisions, step: updated } });
   };

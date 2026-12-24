@@ -636,7 +636,8 @@ export const ROUTES = {
           if (wrong) throw new OperatorError("invalid", wrong);
           if (park.why !== undefined && (typeof park.why !== "string" || park.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
           if (park.group !== undefined && typeof park.group !== "boolean") throw new OperatorError("invalid", "group must be true or false");
-          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}) };
+          if (park.sentPart !== undefined && (!Number.isInteger(park.sentPart) || (park.sentPart as number) < 0 || (park.sentPart as number) >= 100)) throw new OperatorError("invalid", "sentPart must be a part number");
+          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}), ...(park.sentPart !== undefined ? { sentPart: park.sentPart as number } : {}) };
         }
       }
       if (body.letGo !== undefined) {
@@ -663,7 +664,11 @@ export const ROUTES = {
         }
         patch.tick = { index: tick.index as number, checked: tick.checked };
       }
-      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
+      if (body.restoreWording !== undefined) {
+        if (body.restoreWording !== true) throw new OperatorError("invalid", "restoreWording must be true");
+        patch.restoreWording = true;
+      }
+      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined && !patch.restoreWording) throw new OperatorError("invalid", "Nothing to change");
       return s.markStep(p(pr, "code"), patch);
     }
   },

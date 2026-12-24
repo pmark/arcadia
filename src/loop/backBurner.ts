@@ -26,6 +26,14 @@ export interface BoardParked {
   wake: ParkWake;
   /** One line on why, optional. */
   why?: string;
+  /** Set when the operator sent this step's message: who it waits for, and the part (0-based) that sent it. Not a postponement. */
+  waitingOn?: ParkWaiting;
+}
+
+/** Whose reply a step waits for, and the part (0-based) whose message was sent. */
+export interface ParkWaiting {
+  who: string;
+  part: number;
 }
 
 /** Why a step came back, shown for a day after it does. */
@@ -125,14 +133,26 @@ export function wakeRefusal(wake: unknown): string | null {
   }
 }
 
-/** Parks a step. Mutates it. */
-export function park<S extends ParkableStep>(step: S, wake: ParkWake, why: string | undefined, by: "operator" | "arcadia", at: string): S {
+/** Parks a step. Waiting for someone's reply is not putting it off, so it doesn't count as a time parked. Mutates it. */
+export function park<S extends ParkableStep>(step: S, wake: ParkWake, why: string | undefined, by: "operator" | "arcadia", at: string, waitingOn?: ParkWaiting): S {
   const clean: ParkWake = wake.kind === "date" ? { kind: "date", on: new Date(wake.on).toISOString() } : wake.kind === "after" ? { kind: "after", step: wake.step } : { kind: wake.kind };
   const line = why?.replace(/\s+/g, " ").trim().slice(0, MAX_PARK_WHY);
-  step.parked = { at, by, wake: clean, ...(line ? { why: line } : {}) };
-  step.parkedTimes = (step.parkedTimes ?? 0) + 1;
+  step.parked = { at, by, wake: clean, ...(line ? { why: line } : {}), ...(waitingOn ? { waitingOn: { who: waitingOn.who, part: waitingOn.part } } : {}) };
+  if (!waitingOn) step.parkedTimes = (step.parkedTimes ?? 0) + 1;
   delete step.cameBack;
   return step;
+}
+
+/**
+ * Checks a "sent it" request: the part must carry a prepared message, and the
+ * wait needs a day to check back. Returns who it waits for, or the reason it's refused.
+ */
+export function planWaiting(step: { code: string; instructions?: readonly { message?: { to: string } }[] }, part: unknown, wake: unknown, group: boolean): { refusal: string } | { waitingOn: ParkWaiting } {
+  const message = Number.isInteger(part) ? step.instructions?.[part as number]?.message : undefined;
+  if (!message) return { refusal: `${step.code} has no message on that part, so there's no reply to wait for.` };
+  if ((wake as { kind?: unknown } | null)?.kind !== "date") return { refusal: "Choose the day to check back for a reply." };
+  if (group) return { refusal: "Waiting for a reply parks one step, not its group." };
+  return { waitingOn: { who: message.to, part: part as number } };
 }
 
 /** Brings a parked step back by hand. Mutates it. */
@@ -163,7 +183,8 @@ export function wakeReason<S extends ParkableStep>(step: S, steps: S[], now: Dat
   const wake = parked.wake;
   switch (wake.kind) {
     case "date":
-      return now.getTime() >= Date.parse(wake.on) ? "Its date came." : null;
+      if (now.getTime() < Date.parse(wake.on)) return null;
+      return parked.waitingOn ? `Time to see if ${parked.waitingOn.who} replied.` : "Its date came.";
     case "after": {
       const target = steps.find((s) => s.code.toUpperCase() === wake.step.toUpperCase());
       // An "after" never waits on nothing: a removed or let-go target brings the step back too.

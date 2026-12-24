@@ -1,0 +1,109 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { parseStepInstructions } from "../src/loop/instructions.js";
+import { readWorkBoard } from "../src/loop/workInputs.js";
+import { takeReturnPings } from "../src/loop/returns.js";
+import { readWorkSnapshot } from "../src/loop/workSnapshot.js";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const ASK = { text: "Send Sam both questions.", message: { to: "Sam", body: "Hi Sam,\n\nTwo questions." } };
+const BOARD = {
+  title: "Focus",
+  asOf: "2026-12-14T21:30:00Z",
+  projects: [{ slug: "acme", title: "Acme", goal: "Ship it.", stand: [] }],
+  steps: [
+    { code: "A-1", project: "acme", group: "Now", kind: "you", title: "Ask Sam", detail: "Two answers.", instructions: [ASK, "Pass the answers on."] },
+    { code: "A-2", project: "acme", group: "Now", kind: "you", title: "Pick icons", detail: "Choose.", instructions: ["Choose one."] }
+  ]
+};
+
+function setup() {
+  const state = mkdtempSync(path.join(tmpdir(), "arcadia-prepared-"));
+  temporary.push(state);
+  let now = new Date("2026-12-15T12:00:00Z");
+  const api = new LoopApi(state, {}, () => now);
+  api.registerProject({ slug: "acme", title: "Acme", repoPath: state });
+  api.importBoard(BOARD);
+  const step = (code = "A-1") => api.board().steps.find((s) => s.code === code)!;
+  const move = (code = "A-1") => readWorkSnapshot(api.store, {}, now).projects.flatMap((p) => p.items).find((i) => i.id === `step:acme:${code}`)?.move;
+  return { api, state, step, move, clock: () => now, advance: (hours: number) => (now = new Date(now.getTime() + hours * 3_600_000)) };
+}
+
+const TOMORROW = { kind: "date" as const, on: "2026-12-16T08:00:00.000Z" };
+
+describe("a prepared message", () => {
+  it("is kept with its line breaks and refused without a recipient or words", () => {
+    expect(parseStepInstructions([ASK], "Step")[0].message).toEqual({ to: "Sam", body: "Hi Sam,\n\nTwo questions." });
+    expect(() => parseStepInstructions([{ text: "x", message: { body: "hi" } }], "Step")).toThrow(/recipient is required/);
+    expect(() => parseStepInstructions([{ text: "x", message: { to: "Sam", body: " " } }], "Step")).toThrow(/text is required/);
+    expect(() => parseStepInstructions([{ text: "x", message: "hi" }], "Step")).toThrow(/\{ to, body \}/);
+  });
+
+  it("stays on an unchanged line through a rewrite and an import, clears no tick, and goes with a changed line", () => {
+    const { api, step, state } = setup();
+    api.markBoardStep("A-1", { tick: { index: 0, checked: true } });
+    api.reviseBoardStep("A-1", { instructions: [{ text: ASK.text }, { text: "Post the answers." }], why: "Clearer.", by: "rowan" });
+    expect(step().instructions![0].message).toEqual(ASK.message);
+    expect(step().checked).toEqual([0]);
+    api.importBoard({ ...BOARD, steps: [{ ...BOARD.steps[0], instructions: [ASK.text, "Pass the answers on."] }, BOARD.steps[1]] });
+    expect(step().instructions![0].message).toEqual(ASK.message);
+    api.reviseBoardStep("A-1", { instructions: [{ text: "Call Sam." }], why: "Sam prefers a call.", by: "rowan" });
+    expect(step().instructions).toEqual([{ text: "Call Sam." }]);
+    expect(readWorkBoard(state).unknown).toBeFalsy();
+  });
+
+  it("puts the earlier wording back, message and all, and again returns to where it was", () => {
+    const { api, step } = setup();
+    expect(() => api.markBoardStep("A-1", { restoreWording: true })).toThrow(/no earlier wording/);
+    api.reviseBoardStep("A-1", { title: "Call Sam", instructions: [{ text: "Call Sam." }], why: "Sam prefers a call.", by: "rowan" });
+    expect(() => api.markBoardStep("A-1", { restoreWording: true, done: true })).toThrow(/on its own/);
+    api.markBoardStep("A-1", { restoreWording: true });
+    expect(step()).toMatchObject({ title: "Ask Sam", instructions: [ASK, { text: "Pass the answers on." }] });
+    expect(step().revisions!.map((r) => r.by)).toEqual(["rowan", "operator"]);
+    api.markBoardStep("A-1", { restoreWording: true });
+    expect(step()).toMatchObject({ title: "Call Sam", instructions: [{ text: "Call Sam." }] });
+  });
+});
+
+describe("waiting for a reply", () => {
+  it("leaves the next-step list until its day, never counts as putting it off, and comes back once with its reason", () => {
+    const { api, step, move, advance, state, clock } = setup();
+    expect(move()).toBe("do-step");
+    api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: TOMORROW, sentPart: 0 } });
+    expect(step().parked).toMatchObject({ waitingOn: { who: "Sam", part: 0 }, wake: TOMORROW });
+    expect(step().parkedTimes ?? 0).toBe(0);
+    expect(step().checked).toEqual([0]);
+    expect(move()).toBe("wait");
+    expect(move("A-2")).toBe("do-step");
+    expect(readWorkBoard(state).unknown).toBeFalsy();
+    advance(24);
+    api.board();
+    expect(step().parked ?? null).toBeNull();
+    expect(step().cameBack?.why).toBe("Time to see if Sam replied.");
+    expect(move()).toBe("do-step");
+    expect(takeReturnPings(api.store, clock(), null).map((p) => p.message)).toEqual([expect.stringContaining("Time to see if Sam replied.")]);
+    expect(takeReturnPings(api.store, clock(), null)).toEqual([]);
+    // Waiting longer is still not a postponement; putting it off is.
+    api.markBoardStep("A-1", { park: { wake: { kind: "date", on: "2026-12-20T08:00:00Z" }, sentPart: 0 } });
+    expect(step().parkedTimes ?? 0).toBe(0);
+    api.markBoardStep("A-1", { park: null });
+    api.markBoardStep("A-1", { park: { wake: { kind: "someday" } } });
+    expect(step().parkedTimes).toBe(1);
+  });
+
+  it("is refused where there is no message, no day or a whole group, and changes nothing", () => {
+    const { api, step } = setup();
+    const before = JSON.stringify(step());
+    expect(() => api.markBoardStep("A-1", { tick: { index: 1, checked: true }, park: { wake: TOMORROW, sentPart: 1 } })).toThrow(/no message on that part/);
+    expect(() => api.markBoardStep("A-1", { park: { wake: { kind: "someday" }, sentPart: 0 } })).toThrow(/Choose the day/);
+    expect(() => api.markBoardStep("A-1", { park: { wake: TOMORROW, sentPart: 0, group: true } })).toThrow(/not its group/);
+    expect(JSON.stringify(step())).toBe(before);
+  });
+});

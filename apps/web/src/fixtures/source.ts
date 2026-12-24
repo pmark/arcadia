@@ -42,14 +42,15 @@ import {
   type TaskStatus,
   type VisitMarks,
   type WayProject,
-  type WayStatus
+  type WayStatus,
+  type StepRevisionInput
 } from "../contract/operator.ts";
 import { digestFor, markSeen } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { bringBack, letGo, park, planPark, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
-import { nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
+import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
+import { keepMessages, nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -89,6 +90,8 @@ export interface FixtureSourceOptions {
   inBrowser?: boolean;
   /** The operator's last look at Focus, to start from (default: acknowledged at start, so not away), so the digest can be seen. */
   visits?: VisitMarks;
+  /** Steps arrive prepared, as with ARCADIA_PREPARED_STEPS=1 on a host. */
+  preparedSteps?: boolean;
 }
 
 /** The development services the fixture host can start from a tap (server/devServices.ts on a real host). */
@@ -276,7 +279,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       steps: board.steps.map(stepView),
       killed: false,
       launch: { on: true, reason: null },
-      refresh: { on: true, reason: null, everyMinutes: 15 }
+      refresh: { on: true, reason: null, everyMinutes: 15 },
+      ...(opts.preparedSteps ? { preparedSteps: true } : {})
     };
   }
 
@@ -284,6 +288,19 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     const step = board.steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
     if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
     return step;
+  }
+
+  /** New words for a step, its earlier ones kept, as the loop's reviseStep does (src/loop/board.ts). */
+  function rewrite(step: (typeof board.steps)[number], revision: StepRevisionInput, by: string) {
+    const before = { at: now(), by, why: revision.why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
+    step.revisions = [...(step.revisions ?? []), before].slice(-10);
+    if (revision.title !== undefined) step.title = revision.title;
+    if (revision.detail !== undefined) step.detail = revision.detail;
+    if (revision.instructions !== undefined) {
+      step.checked = ticksAfterRewrite(step.instructions ?? [], revision.instructions, step.checked ?? []);
+      step.checkedAt = nextCheckedAt(step, new Date(now()));
+      step.instructions = revision.instructions;
+    }
   }
 
   function withActivity(p: LoopProject) {
@@ -1126,10 +1143,18 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (patch.tick !== undefined && (!Number.isInteger(patch.tick.index) || patch.tick.index < 0 || patch.tick.index >= (step.instructions?.length ?? 0))) throw new OperatorError("invalid", `${step.code} has no part ${patch.tick.index + 1}.`);
       if (patch.letGo && parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
       if (patch.letGo && parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
+      if (patch.restoreWording) {
+        if (!step.revisions?.length) throw new OperatorError("conflict", `${step.code} has no earlier wording to put back.`);
+        const { title, detail, instructions } = step.revisions.at(-1)!;
+        rewrite(step, { title, detail, ...(instructions?.length ? { instructions } : {}), why: "Put the earlier wording back." }, "operator");
+        return wait(stepView(step));
+      }
       if (patch.park) {
+        const waiting = patch.park.sentPart === undefined ? null : planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true);
+        if (waiting && "refusal" in waiting) throw new OperatorError("conflict", waiting.refusal);
         const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
-        for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now());
+        for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now(), waiting?.waitingOn);
       } else if (patch.park === null) bringBack(step);
       if (patch.letGo) {
         if (parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
@@ -1160,15 +1185,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const step = findStep(code);
       if (revision.instructions !== undefined && step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions.`);
       if (revision.title === undefined && revision.detail === undefined && revision.instructions === undefined) throw new OperatorError("invalid", "Nothing to change.");
-      const before = { at: now(), by: "rowan", why: revision.why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
-      step.revisions = [...(step.revisions ?? []), before].slice(-10);
-      if (revision.title !== undefined) step.title = revision.title;
-      if (revision.detail !== undefined) step.detail = revision.detail;
-      if (revision.instructions !== undefined) {
-        step.checked = ticksAfterRewrite(step.instructions ?? [], revision.instructions, step.checked ?? []);
-        step.checkedAt = nextCheckedAt(step, new Date(now()));
-        step.instructions = revision.instructions;
-      }
+      rewrite(step, revision.instructions ? { ...revision, instructions: keepMessages(step.instructions ?? [], revision.instructions) } : revision, "rowan");
       return wait(stepView(step));
     },
     // In the browser the pictures are inline; over the dev server the handler reads them below.

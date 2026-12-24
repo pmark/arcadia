@@ -72,7 +72,7 @@ function stepLines(step: BoardStep, at: number | undefined): AboutRead {
   if (list.length) {
     lines.push("Its instructions:");
     list.forEach((line, i) => {
-      const extra = [line.command ? `text to copy: ${line.command}` : "", line.link ? `link: ${line.link}` : ""].filter(Boolean).join("; ");
+      const extra = [line.command ? `text to copy: ${line.command}` : "", line.link ? `link: ${line.link}` : "", line.message ? `message ready for ${line.message.to}: ${JSON.stringify(clip(line.message.body, 600))}` : ""].filter(Boolean).join("; ");
       const mark = ticked.has(i) ? " [ticked]" : "";
       const here = i === focus ? "  <- the operator is on this one" : "";
       lines.push(`${i + 1}. ${line.text}${extra ? ` (${extra})` : ""}${mark}${here}`);

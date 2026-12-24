@@ -25,12 +25,13 @@ import { GENERAL_TOPIC, ownAbout, taskOfPr } from "../src/contract/threads.ts";
 import { nameIds, readNames } from "../src/contract/names.ts";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
-import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, isOpenCard, TASK_WORKERS, type About, type BoardInstruction, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
 import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
+import { parseStepMessage } from "../../../src/loop/instructions.ts";
 import { randomUUID } from "node:crypto";
 import { personaName } from "../../../src/loop/personas.ts";
 
@@ -107,6 +108,8 @@ export interface CoordinatorActionsOptions {
   settleMs?: number;
   /** Each Project's shared draft. With one, read_draft, keep_in_draft and correct_draft are offered. */
   drafts?: CoordinatorDrafts;
+  /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): revise_step can write the message a part asks the operator to send. */
+  preparedSteps?: boolean;
 }
 
 export type ActionsFactory = (turn: ActionTurn) => CoordinatorAction[];
@@ -692,20 +695,34 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                   description:
                     "The operator's step only: the whole new list of instructions, one per line, in order. A line may end with ' | copy: <text to copy>' and/or ' | link: <https URL>'. Replaces every line, so include the unchanged ones too.",
                   optional: true
-                }
+                },
+                ...(opts.preparedSteps
+                  ? {
+                      message: { type: "string", description: "When a part asks the operator to contact someone: the whole message, ready to send in the operator's own voice, covering every question at once. The operator reads, edits and sends it; you never do. State only facts you know.", optional: true },
+                      message_to: { type: "string", description: "Who the message is for: a name, never an address or number.", optional: true },
+                      message_part: { type: "string", description: "Which instruction the message belongs to, counted from 1 in the list as it will read. Default 1.", optional: true }
+                    }
+                  : {})
               },
               run: async (args: Record<string, unknown>) => {
                 const code = turn.stepCode!;
                 const attempt = { project: turn.slug, verb: "revise_step", args: { ...args, code } };
                 try {
-                  const { why, title, detail, instructions } = args;
+                  const { why, title, detail, instructions, message, message_to: to, message_part: part } = args;
                   if (typeof why !== "string" || !why.trim()) throw new Error("why is required.");
                   const revision = {
                     why: why.trim(),
                     ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
                     ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}),
-                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) } : {})
+                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) as BoardInstruction[] } : {})
                   };
+                  if (opts.preparedSteps && (message !== undefined || to !== undefined)) {
+                    const lines = revision.instructions ?? (await opts.source.board()).steps.find((s) => s.code === code)?.instructions ?? [];
+                    const index = (part === undefined ? 1 : Number(part)) - 1;
+                    if (!lines[index]) throw new Error(`message_part must be from 1 to ${lines.length}.`);
+                    const prepared = parseStepMessage({ to, body: message }, "The message");
+                    revision.instructions = lines.map((line, i) => (i === index ? { ...line, message: prepared } : line));
+                  }
                   record({ ...attempt, outcome: "attempt" });
                   const step = await opts.source.reviseStep!(code, revision);
                   safeRecord({ ...attempt, outcome: "done" });

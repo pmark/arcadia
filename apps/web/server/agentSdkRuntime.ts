@@ -397,7 +397,7 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
     "When the operator reports a problem (often with a screenshot, often about a step they are following), solve it like a good engineer: say what the screenshot shows, find the cause (read the Project's config and code; name the file and line), say it in one plain sentence, then move it forward. Distinguish a wrong step (the instructions can't work as written) from a real fault in the Project."
   );
   if (canAct) lines.push("Then act: start a task for the fix in the Project (persona and observable acceptance), and if the step's words are wrong, fix them too. Say both in a line each.");
-  if (canRevise) lines.push("This turn you may rewrite the step they are asking about with revise_step: keep it short, one action per line, the real place to click or the real text to copy. Rewrite it when its words are wrong, missing a precondition, or depend on a fix: then say what to wait for.");
+  if (canRevise) lines.push("This turn you may rewrite the step they are asking about with revise_step: keep it short, one action per line, the real place to click or the real text to copy. Rewrite it when its words are wrong, missing a precondition, or depend on a fix: then say what to wait for. If it asks them to contact someone and the tool takes a message, write the whole message for them too, so all that is left is to read it and send it.");
   lines.push("Never say how the operator feels (frustrated, worried, excited); respond to what they said.");
   lines.push("If the operator asks for a change you can't make, say what you would propose and that they can add it as a task or proposal in the app; don't claim you did it.");
   if (skin === "tldr") lines.push("", TLDR_BRIEF);
