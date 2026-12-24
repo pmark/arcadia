@@ -2089,14 +2089,16 @@ function ownRepoRead(args: string[], where: Where): boolean {
     if (arg === "--jq" || arg === "-q") {
       if (!GH_JQ.test(args[++index] ?? "")) return false;
     } else if ((arg === "-X" || arg === "--method") && (args[index + 1] ?? "").toUpperCase() === "GET") index += 1;
-    else if (arg === "--paginate") continue;
+    else if (arg === "--paginate" || arg === "--allow-escape-sequences") continue;
     else if (!arg.startsWith("-") && address === "") address = arg;
     else return false;
   }
   const own = `repos/${where.repo.toLowerCase()}/`;
   // "compare/main...<commit>": those three dots join two versions, they don't climb.
   const climbs = address.replace(/(\/compare\/[\w-][\w./-]*?[\w-])\.\.\.(?=[\w-][^/]*$)/, "$1").includes("..");
-  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !climbs && !/\/(graphql|secrets|keys|hooks|invitations|logs|artifacts|environments|variables)(\/|$)/i.test(address)
+  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !climbs
+    // One job's log is what "gh run view --log" already prints.
+    && !/\/(graphql|secrets|keys|hooks|invitations|(?<!\/actions\/jobs\/\d+\/)logs|artifacts|environments|variables)(\/|$)/i.test(address)
     // A file's contents through the API is still that file: never a key.
     && !(/\/contents\//i.test(address) && secretFile(address.slice(address.toLowerCase().indexOf("/contents/") + "/contents/".length)));
 }
