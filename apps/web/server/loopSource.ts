@@ -7,7 +7,7 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
-import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
+import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { rankReadyWork } from "../../../src/loop/workPriority.ts";
 import { withWorkStatus } from "../../../src/loop/workStatus.ts";
@@ -459,6 +459,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             lastActivityAt: times.at(-1) ?? null,
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
+            tries: triesOf(p.tasks),
             plans: planCounts(p),
             lastDone: lastFinished(p.tasks),
             milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }

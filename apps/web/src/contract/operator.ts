@@ -1049,6 +1049,8 @@ export interface ActivityHistory {
 /** A task whose latest attempt ended recently, for Activity's "Recent" list. Same projection rules as ActiveTask. */
 export interface RecentTask {
   id: string;
+  /** The plan it belongs to. Absent from older hosts. */
+  planId?: string;
   title: string;
   persona: PersonaId;
   outcome: "done" | "needs-you" | "failed";
@@ -1068,6 +1070,8 @@ export interface ProjectSummary {
   activeTasks?: ActiveTask[];
   /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
   recentTasks?: RecentTask[];
+  /** How often each unfinished, stopped task has been tried (design/activeTasks.ts triesOf). Absent from older hosts. */
+  tries?: Record<string, number>;
   slug: string;
   title: string;
   brand: Brand | null;

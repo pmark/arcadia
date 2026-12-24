@@ -1,0 +1,114 @@
+/* ---------- The rover world (views/World.tsx, ?world=1) ---------- */
+/* The scene fills the window over the sky; what little there is to read rests at its edges. */
+.world {
+  display: grid;
+  align-content: end;
+  gap: var(--space-gap-related);
+  min-height: calc(100dvh - 3 * var(--size-target-min));
+  /* Taps between the panels reach the scene. */
+  pointer-events: none;
+}
+.world > * {
+  position: relative;
+  pointer-events: auto;
+}
+.world-scene {
+  position: fixed;
+  inset: 0;
+}
+.world-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* A drag turns the world instead of scrolling the page. */
+  touch-action: none;
+  cursor: grab;
+}
+/* Out of reach, the last facts fade: never mistaken for now. */
+.world[data-lost] .world-scene {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.world-words {
+  justify-self: center;
+  margin: 0;
+  padding: var(--space-gap-related) var(--space-inset-card);
+  border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-details,
+.world-close {
+  width: 100%;
+  max-height: 50dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.world-details {
+  padding: var(--space-gap-tight);
+}
+.world[data-flat] .world-details {
+  max-height: none;
+}
+.world-details ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.world-details [aria-current] {
+  background: var(--color-surface-sunken);
+}
+.world-group {
+  margin: 0;
+  padding: var(--space-gap-related) var(--space-inset-control) 0;
+  color: var(--color-ink-secondary);
+}
+.world-close p,
+.world-close h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.world-steps {
+  display: block;
+  color: var(--color-ink-secondary);
+}
+.world-moves,
+.world-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+.world-bar {
+  justify-content: center;
+  padding-bottom: max(var(--space-gap-related), env(safe-area-inset-bottom));
+}
+.world-bar .btn {
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-bar .btn[aria-pressed="true"] {
+  text-decoration: underline;
+}
+.one-back {
+  justify-self: start;
+  align-self: flex-start;
+}
+/* On a phone the details step aside while one rover is close. */
+.world:has(.world-close) .world-details {
+  display: none;
+}
+@media (min-width: 901px) {
+  .world-bar {
+    justify-content: flex-start;
+  }
+  .world-details,
+  .world-close {
+    max-width: calc(9 * var(--size-target-min));
+  }
+  .world:has(.world-close) .world-details {
+    display: block;
+  }
+}
+.main:has(.world) {
+  padding-bottom: 0;
+}

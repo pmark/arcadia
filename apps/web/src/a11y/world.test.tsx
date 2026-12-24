@@ -1,0 +1,158 @@
+/**
+ * The rover world over the whole app in jsdom, which has no WebGL: exactly
+ * where the details must stand in for the scene. Off, Operator is as before;
+ * on, every project is there in words, and a tap opens the one calm screen on
+ * that request, and Back returns.
+ */
+import "./dom.ts";
+import { act } from "react";
+import axe from "axe-core";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adoptOneScreenLink, worldOn } from "../client/oneScreen.ts";
+import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
+import type { PrFlowRead } from "../client/prFlow.ts";
+import type { World } from "../views/world.ts";
+
+const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
+vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, read: flow.read, act: vi.fn() }) }));
+
+/** Stands in for the drawing where a test needs one; without it, jsdom's missing WebGL fails it as a browser would. */
+const drawn: { on: boolean; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
+vi.mock("../world/scene.ts", () => ({
+  RoverScene: class {
+    constructor(_: unknown, options: { still: boolean }) {
+      if (!drawn.on) throw new Error("No WebGL");
+      drawn.calls.push(["made", options.still]);
+    }
+    update = (world: World, replay: boolean) => drawn.calls.push(["update", world, replay]);
+    restore = (world: World) => drawn.calls.push(["restore", world]);
+    look = (slug: string | null) => drawn.calls.push(["look", slug]);
+    setStill = (still: boolean) => drawn.calls.push(["still", still]);
+    dispose = () => drawn.calls.push(["dispose", null]);
+  }
+}));
+
+const { App } = await import("../App.tsx");
+const { SourceProvider } = await import("../client/data.tsx");
+const { createFixtureSource } = await import("../fixtures/source.ts");
+const { AWAY_MS } = await import("../views/World.tsx");
+
+let root: Root | null = null;
+const text = () => document.querySelector("main")!.textContent ?? "";
+const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.includes(words));
+const press = (words: string) => act(async () => { button(words)!.click(); await settle(); });
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+const updates = () => drawn.calls.filter(([name]) => name === "update");
+
+async function draw() {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => { root!.render(<SourceProvider source={createFixtureSource({ latencyMs: 0 })}><App labs={false} /></SourceProvider>); await settle(); });
+  await act(settle);
+}
+async function away() {
+  await act(async () => root?.unmount());
+  root = null;
+  document.body.replaceChildren();
+}
+
+beforeEach(() => {
+  drawn.on = false;
+  drawn.calls = [];
+  flow.view = PR_FLOW_OFF;
+  flow.read = "ready";
+  window.history.replaceState(null, "", "#/");
+});
+afterEach(async () => {
+  await away();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+it("is off until its own link turns it on, and leaves the rest as it was", async () => {
+  await draw();
+  expect(document.querySelector(".world")).toBeNull();
+  adoptOneScreenLink("?one=1");
+  expect(worldOn()).toBe(false);
+  adoptOneScreenLink("?world=1");
+  expect(worldOn()).toBe(true);
+  adoptOneScreenLink("?world=0");
+  expect(worldOn()).toBe(false);
+});
+
+describe("the rover world", () => {
+  beforeEach(() => adoptOneScreenLink("?world=1"));
+
+  it("says everything in words where the scene can't be drawn, and passes axe", async () => {
+    await draw();
+    expect(document.querySelector(".world-scene")).toBeNull();
+    expect(document.querySelector("main h1")?.textContent).toMatch(/projects? needs? you\./);
+    for (const name of ["Arcadia", "MIDI Opener", "NumberTrek", "Private Practice Now", "Rebuster"]) expect(text()).toContain(name);
+    const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
+    expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
+  });
+
+  it("opens the one calm screen on what was tapped, and Back returns to the world", async () => {
+    await draw();
+    await press("MIDI Opener");
+    expect(document.activeElement?.id).toBe("world-close");
+    await press("Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
+    await press("Back to the rovers");
+    expect(document.querySelector(".world")).not.toBeNull();
+  });
+
+  it("puts one thing off without hiding it", async () => {
+    await draw();
+    await press("MIDI Opener");
+    await press("Not now");
+    expect(text()).toContain("You put it off");
+    expect(button("MIDI Opener")).toBeDefined();
+  });
+
+  it("never looks calm when something couldn't be read", async () => {
+    flow.read = "failed";
+    await draw();
+    expect(document.querySelector("main h1")?.textContent).toContain("Arcadia couldn't check everything.");
+  });
+
+  it("replays once after time away, and shows only what changed when the operator comes back out", async () => {
+    drawn.on = true;
+    localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
+    await draw();
+    expect(updates()[0][2]).toBe(true);
+    drawn.calls = [];
+    await press("Say anything");
+    expect(drawn.calls).toEqual([["dispose", null]]);
+    await press("Back to the rovers");
+    expect(drawn.calls.map(([name]) => name)).toContain("restore");
+    expect(updates()[0][2]).toBe(false);
+  });
+
+  it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
+    drawn.on = true;
+    await draw();
+    await press("Pause motion");
+    expect(drawn.calls).toContainEqual(["still", true]);
+    await away();
+    expect(drawn.calls.at(-1)![0]).toBe("dispose");
+    drawn.calls = [];
+    await draw();
+    expect(drawn.calls[0]).toEqual(["made", true]);
+  });
+
+  it("starts at the world again after time away, even from inside", async () => {
+    await draw();
+    await press("Say anything");
+    localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
+    // jsdom draws nothing, so nothing was seen and the operator stays where they are.
+    expect(document.querySelector(".one")).not.toBeNull();
+    drawn.on = true;
+    await press("Back to the rovers");
+    await press("Say anything");
+    localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
+    expect(document.querySelector(".world")).not.toBeNull();
+  });
+});

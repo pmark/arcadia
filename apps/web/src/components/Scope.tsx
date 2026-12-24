@@ -6,7 +6,7 @@ import { brandStyle } from "../design/brand.ts";
  * A brand scope (DESIGN.md §4): portfolio, then Project. Nested views inherit
  * the nearest brand and nothing else.
  */
-export function Scope({ kind, brand, children, className, as = "div" }: { kind: "portfolio" | "project"; brand: Brand | null; children: ReactNode; className?: string; as?: "div" | "section" | "header" }) {
+export function Scope({ kind, brand, children, className, as = "div" }: { kind: "portfolio" | "project"; brand: Brand | null; children: ReactNode; className?: string; as?: "div" | "section" | "header" | "li" }) {
   const Tag = as;
   return (
     <Tag data-scope={kind} data-branded={brand ? "" : undefined} style={brandStyle(brand)} className={className}>

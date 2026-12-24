@@ -45,6 +45,7 @@ export function recentTasks(tasks: LoopTask[], now = Date.now()): RecentTask[] {
     if (!Number.isFinite(ended) || ended < since || ended > now + 60_000) continue;
     items.push({
       id: task.id,
+      planId: task.planId,
       title: task.title,
       persona: task.persona,
       outcome: attempt.outcome,
@@ -57,4 +58,10 @@ export function recentTasks(tasks: LoopTask[], now = Date.now()): RecentTask[] {
     });
   }
   return items.sort((a, b) => b.endedAt.localeCompare(a.endedAt)).slice(0, RECENT_PER_PROJECT);
+}
+
+/** How often each stopped task (failed, or waiting on the operator) was tried. An attempt that only ran out of the agent's usage is no try at the work. */
+export function triesOf(tasks: LoopTask[]): Record<string, number> {
+  const stopped = tasks.filter((task) => !task.withdrawn && (task.status === "failed" || task.status === "needs-you"));
+  return Object.fromEntries(stopped.map((task) => [task.id, task.attempts.filter((attempt) => !(attempt as { usageLimited?: unknown }).usageLimited).length]));
 }

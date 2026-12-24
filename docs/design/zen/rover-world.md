@@ -1,0 +1,83 @@
+---
+title: The rover world
+description: What Operator can show first, off by default. The whole portfolio as one near-wordless 3D scene. What each thing in it means, where each fact comes from, what it never does, and what is still owed before it could be the default.
+---
+
+# The rover world
+
+The operator, 2026-12-24, on what to see first when coming back after a while:
+a scene with little to no text that conveys the whole portfolio in a single
+view, where every element is rich with data and trouble is abundantly clear. A
+rover broken down, stuck in a crevasse, facing a hill too steep, or too few
+rovers and builders. It should become obvious whether to engage at all. There
+may be several right next moves, and the operator makes one when they are
+ready. An excellent view of the data itself is always needed too.
+
+`?world=1` turns it on for a browser, `?world=0` off
+(`apps/web/src/client/oneScreen.ts`). Off, Operator is unchanged and none of
+the 3D library loads.
+
+## What each thing means
+
+One pure function decides all of it, for the scene and the words alike:
+`worldOf` in `apps/web/src/views/world.ts`.
+
+| In the scene | It means | Read from |
+|---|---|---|
+| A rover, its color and trail | One project, in the portfolio's own order, always in the same place | `portfolio.projects` |
+| The landmark at the end of its trail | The current goal, under the project's own mark | `statuses[].milestone` |
+| A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
+| Small robots, and as many dark pads at home base | Agents working now | `activeTasks` |
+| A **gold beam** | Only the operator can help. Every one shines alike; none is said to come first | the one calm screen's own requests (`frontsOf`, `views/one.ts`) |
+| A gold beam at home base | It needs the operator and belongs to no one project, such as finished changes to merge | the same |
+| A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
+| In a crevasse | It waits for an answer or a step from the operator | a request there |
+| At a steep hill, slipping back | The same work has failed three times or more | `tries` |
+| Smoke, a wheel off | Something broke | a failure |
+| A bubble with a robot in it | Ready, but no agent is free | cause `capacity` |
+| Panels folded, head down | The operator paused it | `paused` |
+| At its landmark | Every step of the goal is finished | cause `complete`, or all steps done |
+| A trail with no lamps | The project has no current goal | no milestone |
+| A dust storm over it | Arcadia can't read this project | `unavailable`, or cause `stale` |
+| The whole scene grey, with a line saying why | Arcadia can't be reached, or is checking | the host's reads |
+
+The sky is Arcadia's own (`sky/`); the scene is drawn over it and takes only
+its light from it. When the operator comes back after ten minutes or more, each
+rover first drives the steps it finished meanwhile. When they answer something
+and come back out, the ground closes and the rover drives on.
+
+## What it never does
+
+- It never picks one next move for the operator, and never ranks. If better
+  triage arrives, it feeds the same request list, and this view needs no change.
+- It never looks calm when something couldn't be read: it says so in words.
+- It answers nothing. A tap says what is happening there; **Open it** opens
+  the one calm screen, with its own Undo, revision checks and confirmations.
+- It makes no claim of its own. With more than twelve projects it draws what
+  needs the operator, then what is stuck or moving, and the details name the rest.
+- No sound, no flashing, and it moves no control.
+
+## Without the scene
+
+**Details** gives every project in words, grouped by what one would ask first.
+The same list stands in for the scene where there is no WebGL, where the
+library doesn't load or where drawing fails. The page's heading holds the whole
+scene in one sentence for a screen reader, and the canvas is hidden from it.
+With reduced motion or **Pause motion** the scene is a still picture of the
+same facts. It draws no frames while the page is hidden, and leaving it frees
+everything it made.
+
+## Before it could be the default
+
+It was checked in a desktop browser at phone and desktop sizes, on sample data.
+Still owed: the operator's own reaction to it on a phone; the four conditions
+of [theme-boundary.md §7](theme-boundary.md), including the eight-hour soak and
+frame times on real devices; battery use on a phone; and Safari.
+
+Releases that reached customers aren't drawn, because Arcadia keeps no record
+of them yet.
+
+Tests: `apps/web/src/views/world.test.ts` (the facts),
+`apps/web/src/world/ground.test.ts` (the land),
+`apps/web/src/a11y/world.test.tsx` (the whole app, without WebGL) and
+`apps/web/src/bundle3d.test.ts` (3D stays in its own chunk).

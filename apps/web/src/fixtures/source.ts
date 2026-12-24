@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { activeTasks, recentTasks } from "../design/activeTasks.ts";
+import { activeTasks, recentTasks, triesOf } from "../design/activeTasks.ts";
 import { activityHistory } from "../design/activityHistory.ts";
 
 /** Which coding agent each fixture worker ran on; the rest are unknown, as a custom worker command would be. */
@@ -328,6 +328,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       paused: p.settings.paused,
       lastActivityAt: times.sort().at(-1) ?? null,
       activeTasks: activeTasks(withActivity(p), p.settings).map((t) => ({ ...t, agent: FIXTURE_AGENTS[t.id] ?? null })),
+      tries: triesOf(p.tasks),
       recentTasks: recentTasks(p.tasks, Date.parse(FIXTURE_NOW)).map((t) => ({ ...t, agent: FIXTURE_AGENTS[t.id] ?? null })),
       plans: planCounts(p),
       lastDone: lastFinished(p.tasks)

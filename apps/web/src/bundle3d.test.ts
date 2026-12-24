@@ -1,10 +1,12 @@
 /**
- * The operator app's bundle carries no 3D (docs/design/zen/theme-boundary.md,
- * REQ-13). It builds apps/web with its own Vite config into a scratch folder
- * and checks every module, asset and line of output: no 3D library, no WebGL
- * or WebGPU context, no 3D model or texture file and no rover asset. The
- * rover theme is a future, separately requested exploration; until the
- * operator asks for it, nothing of it ships.
+ * The operator app's bundle keeps 3D in one place (docs/design/zen/
+ * theme-boundary.md, REQ-13; docs/design/zen/rover-world.md). The operator
+ * asked for the rover world on 2026-12-24 and chose "Yes, build it switched
+ * off". So three.js, and nothing else 3D, may ship, only in the one chunk that
+ * the switched-on world loads for itself. This builds apps/web with its own
+ * Vite config into a scratch folder and checks every module, asset and line of
+ * output: the rest of the app has no 3D library, no WebGL or WebGPU context
+ * and no 3D model or texture file.
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +24,11 @@ const THREE_D_PACKAGE = /^(three|three-stdlib|@react-three\/.*|@babylonjs\/.*|ba
 const THREE_D_FILE = /\.(glb|gltf|obj|mtl|fbx|usdz?|usda|usdc|stl|ply|dae|3ds|3mf|blend|ktx2|basis|drc|hdr|exr|vrm|splat)$/i;
 /** What a 3D renderer leaves in minified output. */
 const THREE_D_CODE = [/webgl/i, /WebGLRenderingContext/, /navigator\.gpu/, /GPUDevice/, /THREE\./, /BABYLON\./, /gltf/i, /\.glb\b/];
+
+/** The scene, and all of three.js with it. */
+const WORLD_MODULE = path.join(WEB, "src/world/scene.ts");
+/** A generous ceiling for that chunk, so a second library or a model never slips in unseen. */
+const WORLD_KB = 800;
 
 let out: string;
 let result: RollupOutput;
@@ -53,33 +60,48 @@ beforeAll(async () => {
   result = (Array.isArray(built) ? built[0] : built) as RollupOutput;
 });
 
+const chunks = () => result.output.flatMap((o) => (o.type === "chunk" ? [o] : []));
+const worldChunk = () => chunks().find((chunk) => chunk.moduleIds.includes(WORLD_MODULE))!;
+
 afterAll(() => {
   if (out) rmSync(out, { recursive: true, force: true });
 });
 
 describe("the operator app's bundle", () => {
-  it("declares no 3D dependency", () => {
-    for (const manifest of [path.join(WEB, "package.json"), path.resolve(WEB, "../../package.json")]) {
+  it("declares three.js for this app and no other 3D dependency", () => {
+    for (const [manifest, allowed] of [[path.join(WEB, "package.json"), ["three"]], [path.resolve(WEB, "../../package.json"), []]] as const) {
       const pkg = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, Record<string, string> | undefined>;
       const names = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((k) => Object.keys(pkg[k] ?? {}));
-      expect(names.filter((n) => THREE_D_PACKAGE.test(n)), manifest).toEqual([]);
+      expect(names.filter((n) => THREE_D_PACKAGE.test(n)), manifest).toEqual(allowed);
     }
   });
 
-  it("bundles no 3D module and no rover module", () => {
-    const ids = result.output.flatMap((o) => (o.type === "chunk" ? o.moduleIds : []));
+  it("loads 3D only when the rover world asks for it", () => {
+    const world = worldChunk();
+    expect(world.isDynamicEntry).toBe(true);
+    expect(world.isEntry).toBe(false);
+    expect(chunks().filter((chunk) => chunk.imports.includes(world.fileName)).map(({ fileName }) => fileName)).toEqual([]);
+    expect(chunks().filter((chunk) => chunk.dynamicImports.includes(world.fileName))).toHaveLength(1);
+    expect(Buffer.byteLength(world.code) / 1024).toBeLessThan(WORLD_KB);
+    expect(readFileSync(path.join(out, "index.html"), "utf8")).not.toContain(path.basename(world.fileName));
+  });
+
+  it("bundles no 3D module anywhere else", () => {
+    const world = worldChunk();
+    expect([...new Set(world.moduleIds.map(packageOf).filter((p) => p && THREE_D_PACKAGE.test(p)))]).toEqual(["three"]);
+    const ids = chunks().filter((chunk) => chunk !== world).flatMap((chunk) => chunk.moduleIds);
     expect(ids.length).toBeGreaterThan(50);
     const packages = [...new Set(ids.map(packageOf).filter((p): p is string => !!p))];
     expect(packages).toContain("react-dom");
     expect(packages.filter((p) => THREE_D_PACKAGE.test(p))).toEqual([]);
-    expect(ids.filter((id) => THREE_D_FILE.test(id) || /rover/i.test(path.basename(id)))).toEqual([]);
+    expect(ids.filter((id) => THREE_D_FILE.test(id))).toEqual([]);
   });
 
-  it("ships no 3D model, texture or rover asset, and no 3D renderer code", () => {
+  it("ships no 3D model or texture, and no 3D renderer code outside the world's chunk", () => {
     const shipped = files(out);
     expect(shipped.some((f) => f.endsWith(".js"))).toBe(true);
-    expect(shipped.filter((f) => THREE_D_FILE.test(f) || /rover/i.test(path.basename(f))).map((f) => path.relative(out, f))).toEqual([]);
-    for (const file of shipped.filter((f) => /\.(js|css|html|svg|json)$/.test(f))) {
+    expect(shipped.filter((f) => THREE_D_FILE.test(f)).map((f) => path.relative(out, f))).toEqual([]);
+    for (const file of shipped.filter((f) => /\.(js|css|html|svg|json)$/.test(f) && f !== path.join(out, worldChunk().fileName))) {
       const text = readFileSync(file, "utf8");
       expect(THREE_D_CODE.filter((pattern) => pattern.test(text)).map(String), path.relative(out, file)).toEqual([]);
     }
