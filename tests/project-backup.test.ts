@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { backUpProject, checkDriveFolder, DECLARATION_FORMAT, defaultDriveFolder, driveLinks, MANIFEST_FILE, matchFiles, prepareDriveFolder, readDeclaration, readDriveFolder, saveDriveFolder } from "../src/backup/projectBackup.js";
@@ -57,6 +57,15 @@ describe("project backup", () => {
     expect(backUpProject({ ...input, apply: true, now: noon })[0].status).toBe("copied");
   });
 
+  it("doesn't count a dated folder that is a link as a copy", () => {
+    const input = project();
+    const [first] = backUpProject({ ...input, apply: true, now: morning });
+    const moved = path.join(temp(), "moved");
+    renameSync(first.folder!, moved);
+    symlinkSync(moved, first.folder!);
+    expect(backUpProject({ ...input, now: noon })[0].status).toBe("preview");
+  });
+
   it("says so when a set has no files, and makes no folder for it", () => {
     const input = project();
     declare(input.root, [{ name: "Audio", include: ["audio/*.wav"] }]);
@@ -86,7 +95,7 @@ describe("project backup", () => {
   });
 
   it("refuses key files by name or content, but not a picture whose name mentions a password", () => {
-    for (const file of ["prod.env", "service-account.json", "play-store-key.json", "token.json", "api_key.txt", ".pypirc", "id_dsa", "prod.env.local"]) {
+    for (const file of ["prod.env", "service-account.json", "play-store-key.json", "token.json", "api_key.txt", ".pypirc", "id_dsa", "prod.env.local", "access_token.json", "tokens.json", "api_keys.json", "api-keys.txt"]) {
       const root = temp();
       put(root, file, "x");
       expect(() => matchFiles(root, { name: "x", include: ["**"] }), file).toThrow(/look like keys/);
@@ -94,8 +103,9 @@ describe("project backup", () => {
     const root = temp();
     put(root, "play.json", '{"private_key": "x"}');
     put(root, "oauth.json", '{"refresh_token": "x"}');
-    put(root, "notes.txt", `-----BEGIN PGP PRIVATE KEY BLOCK-----${"x".repeat(2 * 1024 * 1024)}`);
-    expect(() => matchFiles(root, { name: "x", include: ["**"] })).toThrow(/notes\.txt, oauth\.json, play\.json/);
+    put(root, "notes.txt", `${"x".repeat(1024 * 1024 - 10)}-----BEGIN PGP PRIVATE KEY BLOCK-----`);
+    put(root, "z.svg", "<svg><!-- -----BEGIN RSA PRIVATE KEY----- --></svg>");
+    expect(() => matchFiles(root, { name: "x", include: ["**"] })).toThrow(/notes\.txt, oauth\.json, play\.json, z\.svg/);
     const songs = temp();
     const ordinary = ["Secret Song.mid", "app-store-keywords.txt", "design-tokens.json", "forgot-password.png", "low-key.mid"];
     for (const file of ordinary) put(songs, file, "x");
@@ -171,6 +181,10 @@ describe("backup destination", () => {
     expect(readDriveFolder(file)).toBe("/drive/Arcadia Backups");
     writeFileSync(file, JSON.stringify({ backup: { googleDrive: { folder: "relative" } } }));
     expect(() => readDriveFolder(file)).toThrow(/absolute path/);
+    const list = path.join(path.dirname(file), "list.json");
+    writeFileSync(list, "[1]");
+    expect(() => saveDriveFolder(list, "/drive")).toThrow(/JSON object/);
+    expect(readFileSync(list, "utf8")).toBe("[1]");
     saveDriveFolder(file, "/drive/fixed");
     expect(readDriveFolder(file)).toBe("/drive/fixed");
   });

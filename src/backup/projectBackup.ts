@@ -113,6 +113,7 @@ export function readDriveFolder(configFile: string): string | null {
 /** Record the folder in the workspace configuration, keeping every other setting as it is. */
 export function saveDriveFolder(configFile: string, folder: string): void {
   const config = JSON.parse(readFileSync(configFile, "utf8")) as Record<string, unknown>;
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(`${configFile} isn't a settings file: it must hold a JSON object.`);
   const backup = config.backup && typeof config.backup === "object" && !Array.isArray(config.backup) ? config.backup as Record<string, unknown> : {};
   const next = { ...config, backup: { ...backup, googleDrive: { folder } } };
   const temporary = `${configFile}.${randomUUID()}.tmp`;
@@ -172,8 +173,8 @@ function patternToRegExp(pattern: string): RegExp {
 }
 
 const MEDIA = /\.(?:png|jpe?g|gif|webp|heic|svg|tiff?|psd|ai|mp4|mov|m4v|webm|wav|mp3|m4a|aac|aiff?|flac|ogg|opus|mid|midi|pdf)$/i;
-const SECRET_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|"(?:private_key|refresh_token|client_secret)"\s*:/;
-const SCAN_BYTES = 1024 * 1024;
+const SECRET_TEXT = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|"(?:private_key|refresh_token|client_secret)"\s{0,20}:/;
+const SECRET_WORDS = /secret|credential|password|(?<!design[-_. ]?)(?<![a-z])tokens?(?![a-z])|service.?account|(?:private|api|store|auth).?keys?(?![a-z])|[-_]key\.[a-z]+$/i;
 
 /** Keys, sign-in files and the like never go to a folder that may be shared, whatever a declaration says. */
 function looksSecret(root: string, relative: string): boolean {
@@ -182,12 +183,22 @@ function looksSecret(root: string, relative: string): boolean {
     /^\.env|\.env(?:\.|$)/i.test(part) || /^\.(?:git|ssh|aws|gnupg|netrc|npmrc|pypirc)$/i.test(part) || /^id_(?:rsa|dsa|ed25519|ecdsa)/i.test(part)
     || /\.(?:pem|key|p8|p12|pfx|jks|keystore|mobileprovision)$/i.test(part))) return true;
   // A picture may well be called "forgot-password.png"; the words only count for other files.
-  if (MEDIA.test(relative)) return false;
-  if (parts.some((part) => /secret|credential|password|\btoken\b|service.?account|(?:private|api|store|auth).?key(?![a-z])|[-_]key\.[a-z]+$/i.test(part))) return true;
-  const file = openSync(path.join(root, relative), constants.O_RDONLY | constants.O_NOFOLLOW);
+  if (!MEDIA.test(relative) && parts.some((part) => SECRET_WORDS.test(part))) return true;
+  return holdsSecretText(path.join(root, relative));
+}
+
+/** Read the whole file, media included: a key can sit in an SVG, or far into a long log. */
+function holdsSecretText(target: string): boolean {
+  const file = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const start = Buffer.alloc(SCAN_BYTES);
-    return SECRET_TEXT.test(start.toString("latin1", 0, readSync(file, start, 0, SCAN_BYTES, 0)));
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let tail = "";
+    for (let count = readSync(file, buffer); count > 0; count = readSync(file, buffer)) {
+      const text = tail + buffer.toString("latin1", 0, count);
+      if (SECRET_TEXT.test(text)) return true;
+      tail = text.slice(-200); // so a match can't hide across two reads
+    }
+    return false;
   } finally { closeSync(file); }
 }
 
@@ -268,6 +279,7 @@ function latestCopy(setFolder: string, now = new Date()): { folder: string; mani
     .filter((name) => !name.startsWith("."))
     .flatMap((name) => {
       const folder = path.join(setFolder, name);
+      if (!lstatSync(folder).isDirectory()) return []; // a link would stand in for bytes that aren't in Drive
       const manifest = readManifest(folder);
       return manifest && Date.parse(manifest.createdAt) <= now.getTime() + 24 * 3600 * 1000 ? [{ folder, manifest }] : [];
     })
@@ -321,7 +333,7 @@ export interface BackupInput {
 export function backUpProject(input: BackupInput): SetBackup[] {
   const root = realpathSync(input.root);
   if (within(root, input.driveFolder) || within(input.driveFolder, root)) throw new Error("The Google Drive backup folder and the repository can't be inside each other.");
-  // Every set is read and checked before the first byte is copied.
+  // Every set's files are chosen and checked for keys before the first byte is copied.
   const plans = pickSets(input.root, input.set).map((set) => ({ set, ...matchFiles(input.root, set) }));
   return plans.map(({ set, files: paths, unmatched }) => {
     const files = paths.map((relative) => ({ path: relative, ...digest(path.join(input.root, relative)) }));
@@ -370,7 +382,7 @@ function copySet(input: BackupInput, set: string, setFolder: string, files: Back
 export const readDriveItemId: ItemIdReader = (file) => {
   try {
     const id = execFileSync("/usr/bin/xattr", ["-p", "com.google.drivefs.item-id#S", file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    return /^[A-Za-z0-9_-]{15,}$/.test(id) && !id.startsWith("local") ? id : null;
+    return /^[A-Za-z0-9_-]{15,}$/.test(id) && !id.startsWith("local-") ? id : null;
   } catch { return null; }
 };
 
