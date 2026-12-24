@@ -192,6 +192,19 @@ describe("plain-language asks", () => {
       // A plain read of its own repository's address, at most filtered.
       expect(gh("gh api repos/pmark/arcadia/actions/runs --jq '.workflow_runs[0].status'").tier).toBe("routine");
       for (const command of ["gh api repos/pmark/arcadia/actions/secrets", "gh api repos/pmark/arcadia/../other/x", "gh api repos/pmark/arcadia/pulls --hostname evil.example", "gh api graphql -f query=x"]) expect(gh(command).tier, command).not.toBe("routine");
+      // A filter that starts with ".[" is a list filter, not a hidden folder.
+      for (const command of [
+        "gh api --paginate repos/pmark/arcadia/pulls/7/reviews --jq '.[] | {commit_id,state,author:.user.login,body}'",
+        "gh api repos/pmark/arcadia/pulls/7/reviews -q '.[0].state'",
+        "gh api repos/pmark/arcadia/compare/main...7e2695d2 --jq '{status,ahead_by}'",
+        "command -v gh",
+        "gh pr list --repo pmark/arcadia --json number --jq '.[].number'"
+      ]) expect(gh(command).tier, command).toBe("routine");
+      for (const command of [
+        "gh api repos/pmark/arcadia/compare/../../../other/x/compare/a...b", "gh api repos/pmark/arcadia/compare/a...b/../../x", "command gh auth token", "command -v gh /x",
+        "gh api repos/someone/else/pulls --jq '.[].number'", "gh api repos/pmark/arcadia/pulls --jq '.[] | env.GH_TOKEN'",
+        "gh api repos/pmark/arcadia/pulls --jq '.[].number' --input /etc/hosts", "gh api -X POST repos/pmark/arcadia/issues --jq '.[].number' -f title=x"
+      ]) expect(gh(command).tier, command).not.toBe("routine");
       // Chained with a piece that isn't routine: the whole command asks.
       expect(gh("gh run view 1 --repo pmark/arcadia && git push origin HEAD").tier).not.toBe("routine");
       asks("gh run view 1 --repo pmark/arcadia && git log -p", /Another part of this command/);
@@ -830,6 +843,8 @@ describe("plain-language asks", () => {
       "arcadia loop vision",
       "arcadia loop vision show --portfolio",
       "arcadia loop vision synthesis --json",
+      "arcadia asset path asset:arcadia/chat/2026-12-20/6f90012486a27376.png",
+      "arcadia asset list design --json",
       "arcadia loop --help",
       "arcadia --help",
       "rg -in 'x|y' docs/notes-to-self.md | cut -c1-220 | head -35",
@@ -845,6 +860,11 @@ describe("plain-language asks", () => {
       "arcadia loop draft show --project ppn",
       "arcadia loop draft submit --ops '[]'",
       "arcadia loop vision trace --workspace /elsewhere",
+      "arcadia asset path asset:ppn/chat/x.png",
+      "arcadia asset path asset:arcadia/../ppn/x.png",
+      "arcadia asset path asset:arcadia/x.png --workspace /elsewhere",
+      "arcadia asset list --project ppn",
+      "arcadia asset add design shot.png",
       "arcadia loop vision trace --project ppn",
       "arcadia loop vision record --request-id x --entry '{}'",
       "arcadia loop vision declare --text hi",

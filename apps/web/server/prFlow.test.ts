@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { DraftAuthor, FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { PullState } from "./coordinatorActions.ts";
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
-import { createPrFlow, type PrFlowApiLike } from "./prFlow.ts";
+import { createPrFlow, type PrFlowApiLike, type PrFlowOptions } from "./prFlow.ts";
 import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; refuseFix?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; refuseFix?: boolean; refuseReady?: number } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -73,6 +73,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     }
   };
   const pings: FlowPing[] = [];
+  const notes: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
   let clock = NOW;
   const flow = createPrFlow({
@@ -88,6 +89,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       },
       markReady: async (repo, n) => {
         calls.push(`ready ${repo}#${n}`);
+        if (calls.filter((call) => call.startsWith("ready")).length <= (opts.refuseReady ?? 0)) throw new Error("HTTP 502");
       },
       rerunChecks: async (repo, sha) => {
         calls.push(`rerun ${repo}@${sha}`);
@@ -118,9 +120,10 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     },
     appUrl: "http://mac.local:3031",
     logFile: join(dir, "log.jsonl"),
+    log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
     now: () => clock
   });
-  return { flow, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -386,6 +389,15 @@ describe("pull requests nobody is moving", () => {
     const reviewed = harness({ prs: [draft({ headRef: "claude/header" })] });
     await reviewed.flow.sweep();
     expect(reviewed.calls).toEqual(["ready acme/storefront#12"]);
+    // GitHub being down once doesn't leave the draft behind for good.
+    const flaky = harness({ prs: [draft()], author: "finished", refuseReady: 1 });
+    for (let i = 0; i < 3; i += 1) await flaky.flow.sweep();
+    expect(flaky.calls).toEqual(["ready acme/storefront#12", "ready acme/storefront#12"]);
+    // One it always refuses is mentioned once and left.
+    const refused = harness({ prs: [draft()], author: "finished", refuseReady: 99 });
+    for (let i = 0; i < 5; i += 1) await refused.flow.sweep();
+    expect(refused.calls).toHaveLength(3);
+    expect(refused.notes.filter((line) => line.includes("refused three times"))).toHaveLength(1);
   });
 
   it("sends no worker and asks GitHub hourly when it refused to start the checks", async () => {
