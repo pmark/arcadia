@@ -180,6 +180,10 @@ With `ARCADIA_PREPARED_STEPS=1`, a part of your own step can carry a message wri
 
 The same switch puts everything about not doing a step now in one place. **Later** says when it comes back. Once you have put a step off twice, one other way sits beside it: **Write it for me** when the part asks you to contact someone and no message is written, **Talk it through** otherwise, and from the third time the question whether it is still needed. Nothing is asked and no notice is sent until you press it. **Not doing it** and **Already done** close the step in one tap, say so, and offer **Undo**; undoing also puts the step back in its plan, unless later work has started. A step finished anywhere says so and asks nothing more.
 
+### The one calm screen (off by default)
+
+**The one calm screen** (`?one=1`, remembered on this browser; `?one=0` turns it off). In place of Zen's home: one thing in front, finished where it stands, or "Nothing needs you"; everything else Arcadia is holding in one list; and one box for anything you want to say. Requests with one outside cause, such as an unpaid GitHub bill, are asked once, and "It's fixed" gives each its own "try again". What you put off with **Not now** waits in the list for this tab. Every other place is in the ••• menu. Try it on fixtures: `?source=fixtures&one=1`.
+
 ## Keep pull requests moving (PR flow, off by default)
 
 No pull request should sit ready and unmerged. With `ARCADIA_PR_FLOW=1` the app sweeps every open pull request in the registered Projects' repositories (plus `ARCADIA_PR_FLOW_REPOS` and `ARCADIA_COORDINATOR_REPOS`, comma-separated owner/name) every 10 minutes (`ARCADIA_PR_FLOW_MINUTES`) and sorts each into one stage with one move: needs a fix (Ellis), needs review (Sage), in review, checks running, draft, **ready to merge** or **stale** (untouched 7 days: archive). It starts the independent review a head needs on its own, once per head, two at a time, through the same review gate as the coordinator's merge verb.

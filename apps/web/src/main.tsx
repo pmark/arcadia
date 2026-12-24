@@ -10,10 +10,12 @@ import { ambientFixtureOptions, withAmbientFixture } from "./fixtures/ambient.ts
 import { voiceLabsOn } from "./client/labs.ts";
 import { trackNetwork } from "./client/network.ts";
 import { registerOffline } from "./client/offline.ts";
+import { adoptOneScreenLink } from "./client/oneScreen.ts";
 import { adoptLegacyHomeLink, restoreLegacyFullVisit } from "./client/zen.ts";
 
 trackNetwork();
 adoptLegacyHomeLink(window.location.search);
+adoptOneScreenLink(window.location.search);
 const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
 restoreLegacyFullVisit(navigation?.type === "reload" || navigation?.type === "back_forward");
 

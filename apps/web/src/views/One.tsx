@@ -1,0 +1,548 @@
+/**
+ * The one calm screen (behind `?one=1`, client/oneScreen.ts): the place an
+ * operator can stay. One thing in front, finished where it stands, or
+ * "Nothing needs you"; everything else Arcadia is holding in one list; and
+ * one box for anything they want to say.
+ *
+ * A view only: every answer is the existing answerCard call with the same
+ * Undo wait, revision check and confirmation as Zen, and every message goes
+ * through the existing composer. What it shows, and in which order, is
+ * decided in views/one.ts.
+ */
+import { useEffect, useRef, useState } from "react";
+import type { About, DecisionCard, ProjectSummary } from "../contract/operator.ts";
+import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, useFailedAnswers, usePendingAnswer } from "../client/answerSoon.ts";
+import { catchUpProject } from "../client/catchUp.ts";
+import { useCoordinatorStatus } from "../client/coordinator.ts";
+import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
+import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { usePrFlow } from "../client/prFlow.ts";
+import { href } from "../client/router.ts";
+import { useTalk, useTurn } from "../client/talk.tsx";
+import { AskBox } from "../components/AskBox.tsx";
+import { CatchUpFab } from "../components/CatchUpFab.tsx";
+import { Line } from "../components/Companion.tsx";
+import { Failed } from "../components/Reading.tsx";
+import { Mark } from "../components/Mark.tsx";
+import { Markdown } from "../components/Markdown.tsx";
+import { MergeDock } from "../components/MergeDock.tsx";
+import { Scope } from "../components/Scope.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
+import type { Cause } from "../design/causes.ts";
+import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, inPlainWords, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
+import { ZenAsk, ZenRefused } from "./Zen.tsx";
+import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
+
+/** How many rows show before "Everything else". */
+const ROWS = 6;
+const LATER_KEY = "arcadia.one.later";
+const ABOUT_KEY = "arcadia.one.about";
+
+interface Subject {
+  slug: string;
+  about: About;
+  label: string;
+}
+
+/** Kept with the draft it belongs to, so a refresh never sends those words somewhere else. */
+function loadSubject(): Subject | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(ABOUT_KEY) ?? "null") as Subject | null;
+    return kept && typeof kept.slug === "string" && typeof kept.label === "string" && !!kept.about ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadLater(): ReadonlySet<string> {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(LATER_KEY) ?? "[]") as unknown;
+    return new Set(Array.isArray(kept) ? kept.filter((key): key is string => typeof key === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveLater(keys: ReadonlySet<string>): void {
+  try {
+    sessionStorage.setItem(LATER_KEY, JSON.stringify([...keys]));
+  } catch {
+    // Storage off: it is put off while this page is open.
+  }
+}
+
+export function One() {
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const priority = useWorkPriority();
+  const { view: flow, read: flowAnswer } = usePrFlow();
+  const overHttp = useOverHttp();
+  const connected = useHostReachable();
+  const fresh = useHomeReadsLive();
+  useHomeReadRetry(overHttp, useBump());
+  const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
+  const [showing, setShowing] = useState<string | null>(null);
+  const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
+  const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
+  const [about, setAbout] = useState<Subject | null>(loadSubject);
+  useEffect(() => {
+    try {
+      if (about) localStorage.setItem(ABOUT_KEY, JSON.stringify(about));
+      else localStorage.removeItem(ABOUT_KEY);
+    } catch {
+      // Storage off: it lasts while this page is open.
+    }
+  }, [about]);
+  const box = useRef<HTMLTextAreaElement>(null);
+  /** The Project last written to: its exchange shows until Done, also when the words were only stored. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
+
+  const p = portfolio.data;
+  const open = cards.data;
+  const ready = !!p && !!open && priority.state !== "reading";
+  const { fronts, held } = ready ? frontsOf(open, priority.data ?? null, flow) : { fronts: [], held: [] };
+  const front = pickFront(fronts, showing, later);
+  const frontKey = front?.key ?? null;
+  // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
+  useEffect(() => {
+    if (ready) setShowing(frontKey);
+  }, [ready, frontKey]);
+  // Focus follows the operator's own move to the next thing, never an arrival while they are elsewhere on the page.
+  const moved = useRef(false);
+  const before = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    const left = before.current !== null && document.activeElement === document.body;
+    if (before.current !== frontKey && !(document.activeElement instanceof HTMLTextAreaElement) && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
+    moved.current = false;
+    before.current = frontKey;
+  }, [ready, frontKey]);
+  // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
+  const keys = fronts.map((item) => item.key).join("\n");
+  const failedKeys = useFailedAnswers();
+  const flowRead = flowAnswer === "ready";
+  useEffect(() => {
+    if (!live || !ready || !open) return;
+    const now = new Set(keys.split("\n"));
+    const cards = new Set(open.map((card) => card.id));
+    if (failedKeys) dropFailedAnswers((key) => !now.has(key) && !cards.has(key));
+    setLater((kept) => {
+      // A request the host holds back for now is still open, so it stays put off.
+      // Finished changes are read apart from the rest: until then, not seeing them says nothing.
+      const next = new Set([...kept].filter((key) => now.has(key) || cards.has(key.replace(/^card:/, "")) || (key === "merge" && !flowRead)));
+      if (next.size === kept.size) return kept;
+      saveLater(next);
+      return next;
+    });
+  }, [live, ready, open, keys, failedKeys, flowRead]);
+
+  const keepLater = (next: ReadonlySet<string>) => {
+    setLater(next);
+    saveLater(next);
+    moved.current = true;
+  };
+  const putOff = (key: string) => {
+    keepLater(new Set([...later, key]));
+    setShowing(null);
+  };
+  const bringForward = (key: string) => {
+    keepLater(new Set([...later].filter((other) => other !== key)));
+    setShowing(key);
+    window.scrollTo({ top: 0 });
+  };
+
+  const projects = p?.projects ?? [];
+  const projectOf = (slug: string | null) => projects.find((project) => project.slug === slug) ?? null;
+  // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
+  const unchecked = !!priority.data?.unread || flowAnswer === "failed";
+  const rows = ready ? heldRows(p, open, fronts, front, held, Date.now()) : [];
+
+  return (
+    <div className="one">
+      <div className="one-front stack">
+        {refused ? (
+          <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={projects} onDone={() => setRefused(null)} />
+        ) : !ready ? (
+          <Plain title={overHttp && !connected ? "Arcadia can't be reached right now." : portfolio.state === "error" || cards.state === "error" ? ZEN_UNCHECKED : "One moment."} busy />
+        ) : !live ? (
+          <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
+        ) : front ? (
+          <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
+        ) : flowAnswer === "reading" ? (
+          <Plain title="One moment." busy />
+        ) : (
+          <Plain title={restWords(p, fronts.length, held.length, unchecked)} line={projects.length === 0 ? "No projects yet." : unchecked ? "Something may need you." : ""} />
+        )}
+        <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
+      </div>
+      {rows.length > 0 && (
+        <Holding
+          rows={rows}
+          projectOf={projectOf}
+          onFront={bringForward}
+          onTalk={(row) => {
+            if (!row.project || !row.about) return;
+            setAbout({ slug: row.project, about: row.about, label: row.title });
+            box.current?.focus();
+          }}
+        />
+      )}
+      <Dock onSent={setSentTo} projects={projects} about={about} onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))} field={box} />
+      {/* The merge sheet, opened by the front's own link; its floating button stays off this screen. */}
+      <MergeDock button={false} />
+    </div>
+  );
+}
+
+function Plain({ title, line = "", busy = false }: { title: string; line?: string; busy?: boolean }) {
+  return (
+    <section className="panel zen-panel stack" aria-busy={busy || undefined}>
+      <h1 className="t-title zen-sentence" tabIndex={-1}>{title}</h1>
+      {line && <p className="zen-line">{line}</p>}
+    </section>
+  );
+}
+
+function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Front; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void; onRefused: (card: DecisionCard, choice: ZenChoice) => void }) {
+  if (front.kind === "ask") {
+    const card = askedPlainly(front.card);
+    return <ZenAsk key={`${card.id}:${card.selectionRevision ?? ""}`} card={card} left={0} project={projectOf(card.project)} projects={projects} onBack={onLater} later onRefused={onRefused} />;
+  }
+  if (front.kind === "cause") return <OneCause key={front.key} cause={front.cause} projects={projects} projectOf={projectOf} onLater={onLater} />;
+  const project = projectOf(frontProject(front));
+  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's work ready to review." : "Something needs setting up.");
+  return (
+    <Scope kind="project" brand={project?.brand ?? null}>
+      <section className="panel zen-panel stack" aria-labelledby="one-front">
+        {project && <Where project={project} />}
+        <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
+          {title}
+        </h1>
+        <div className="stack zen-choices">
+          <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
+            {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
+          </a>
+        </div>
+        <div className="row one-quiet">
+          <button type="button" className="btn btn-quiet" onClick={onLater}>
+            Not now
+          </button>
+        </div>
+        {exact && <Exact words={exact} />}
+      </section>
+    </Scope>
+  );
+}
+
+/** The technical words behind a plain title, closed until asked for. */
+function Exact({ words }: { words: string }) {
+  return (
+    <details className="record zen-exact">
+      <summary className="t-small">Exact words</summary>
+      <code className="plain-command t-small" tabIndex={0}>
+        {words}
+      </code>
+    </details>
+  );
+}
+
+const cardHref = (id: string) => href({ name: "board", step: null, focus: { kind: "card", id } });
+
+function Where({ project }: { project: ProjectSummary }) {
+  return (
+    <p className="t-heading row zen-where">
+      <Mark brand={project.brand} size="md" fallback={project.title} decorative />
+      <span>{project.title}</span>
+    </p>
+  );
+}
+
+const answeredAs = (card: DecisionCard) => `${card.id}:${card.selectionRevision ?? ""}`;
+
+/**
+ * One cause behind several requests: where to deal with it, and one "It's
+ * fixed" that gives each request its own answer for that. The requests it
+ * answers are listed, so nothing is answered unseen. An answer that didn't
+ * reach one of them says so, and trying again answers what is still open then,
+ * shown on screen.
+ */
+export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause: Cause; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void }) {
+  const source = useSource();
+  const overHttp = useOverHttp();
+  const bump = useBump();
+  // What already took its answer never asks again, though the next read hasn't dropped it yet.
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const left = whole.members.filter(({ card }) => !answered.has(answeredAs(card)));
+  const over = left.length === 0;
+  const cause = over ? whole : { ...whole, members: left };
+  const key = `cause:${cause.id}`;
+  const soon = usePendingAnswer(key);
+  const count = cause.members.length;
+  const kind = soon?.kind ?? null;
+  const was = useRef(kind);
+  // Its own steps are heard: the result with its Undo, and the question again after Undo.
+  useEffect(() => {
+    if (was.current !== kind && !(document.activeElement instanceof HTMLTextAreaElement)) document.getElementById("one-front")?.focus();
+    was.current = kind;
+  }, [kind]);
+  const fixed = () => {
+    const generation = homeReadGeneration();
+    // What the operator saw when they said so: a request that arrives later asks for itself.
+    const members = cause.members;
+    answerSoon({ cardId: key, optionId: "fixed", label: "It's fixed", consequence: "" }, async () => {
+      // A page that slept through the wait asks again rather than sending late.
+      if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering.");
+      const results = await Promise.allSettled(
+        members.map(({ card, optionId }) => source.answerCard(card.id, { optionId, note: "The operator says GitHub billing is fixed.", expectedRevision: card.selectionRevision }))
+      );
+      setAnswered((before) => new Set([...before, ...members.filter((_, i) => results[i].status === "fulfilled").map(({ card }) => answeredAs(card))]));
+      bump();
+      notifyWrote();
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
+    });
+  };
+  const waiting = (
+    <details className="record" open>
+      <summary className="t-small">{count === 1 ? "One thing is waiting on this" : `${count} things are waiting on this`}</summary>
+      <ul className="one-waiting t-small">
+        {cause.members.map(({ card }) => (
+          <li key={card.id}>
+            <a href={cardHref(card.id)}>
+              {projectOf(card.project)?.title ?? "A project"}: {inPlainWords(plainTitle(card.title), projects, "a piece of work").title}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+  if (soon || over) {
+    return (
+      <section className="panel zen-panel stack" aria-labelledby="one-front">
+        <h1 id="one-front" className="t-title row zen-sentence" tabIndex={-1}>
+          <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
+          <span role="status">{soon?.kind === "failed" ? "That didn't go through." : count === 1 ? "Good. Arcadia tries it again now." : "Good. Arcadia tries them all again now."}</span>
+        </h1>
+        {soon?.kind === "waiting" && (
+          <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
+            Undo
+          </button>
+        )}
+        {soon?.kind === "failed" && (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-large"
+              onClick={() => {
+                fixed();
+                void sendNow(key);
+              }}
+            >
+              Try again
+            </button>
+            <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
+              Cancel
+            </button>
+            {waiting}
+          </>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section className="panel zen-panel stack" aria-labelledby="one-front">
+      <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
+        {cause.title}
+      </h1>
+      <p className="zen-line">{cause.body}</p>
+      <div className="stack zen-choices">
+        <a className="btn btn-primary btn-large" href={cause.link.url} target="_blank" rel="noreferrer">
+          {cause.link.label}
+        </a>
+        <button type="button" className="btn btn-large" onClick={fixed}>
+          It's fixed
+        </button>
+      </div>
+      <div className="row one-quiet">
+        <button type="button" className="btn btn-quiet" onClick={onLater}>
+          Not now
+        </button>
+      </div>
+      {waiting}
+    </section>
+  );
+}
+
+function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projectOf: (slug: string | null) => ProjectSummary | null; onFront: (key: string) => void; onTalk: (row: HeldRow) => void }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, ROWS);
+  return (
+    <section className="panel one-held" aria-label="Everything else Arcadia is holding">
+      <ul>
+        {shown.map((row) => {
+          const project = projectOf(row.project);
+          const open = openKey === row.key;
+          return (
+            <li key={row.key} data-open={open ? "" : undefined}>
+              <button type="button" className="one-row" aria-expanded={row.front ? undefined : open} onClick={() => (row.front ? onFront(row.front) : setOpenKey(open ? null : row.key))}>
+                <StatusGlyph status={row.status} size="md" />
+                <span className="one-row-words">
+                  <span className="t-heading">{row.title}</span>
+                  {project && <span className="t-small">{project.title}</span>}
+                </span>
+                <span className="t-small one-glance">{row.glance}</span>
+              </button>
+              {open && (
+                <div className="one-said">
+                  {row.said.map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                  {row.exact && <Exact words={row.exact} />}
+                  {row.card && (
+                    <a className="btn btn-quiet" href={cardHref(row.card)}>
+                      Look closer
+                    </a>
+                  )}
+                  {row.about && (
+                    <button type="button" className="btn btn-quiet" onClick={() => onTalk(row)}>
+                      Talk about this
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > ROWS && (
+        <button type="button" className="btn btn-quiet one-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : `${rows.length - ROWS} more`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** The newest exchange, answered here: the operator never leaves to read a reply. */
+function Reply({ projects, slug, onSlug }: { projects: ProjectSummary[]; slug: string | null; onSlug: (slug: string | null) => void }) {
+  const { pending, error } = useTalk();
+  const going = projects.find((project) => pending[project.slug])?.slug ?? null;
+  useEffect(() => {
+    if (going) onSlug(going);
+  }, [going, onSlug]);
+  const at = going ?? slug;
+  if (!at) return error ? <Failed error={error.error} /> : null;
+  return (
+    <>
+      <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => onSlug(null)} />
+      {error && <Failed error={error.error} />}
+    </>
+  );
+}
+
+function Exchange({ slug, title, onClose }: { slug: string; title: string; onClose: () => void }) {
+  const thread = useRead(`one:${slug}`, (s) => s.conversation(slug));
+  const people = useRead("personas", (s) => s.personas());
+  const turn = useTurn(slug, thread.data);
+  const words = () => undefined;
+  const messages = thread.data ?? [];
+  const last = messages.map((message) => message.from.kind).lastIndexOf("operator");
+  const kept = turn || last < 0 ? [] : messages.slice(last);
+  // Each message sent is brought into view once, clear of the box; the reply grows below it without moving the page.
+  const section = useRef<HTMLElement>(null);
+  const saidId = turn ? turn.said?.id : kept[0]?.id;
+  useEffect(() => {
+    // Newer browsers answer with a promise, which an effect must not return.
+    void section.current?.scrollIntoView?.({ block: "start" });
+  }, [saidId]);
+  return (
+    <section ref={section} className="panel zen-panel stack one-exchange" aria-label={`Your conversation about ${title}`}>
+      <ol className="companion-thread">
+        {turn && !turn.said && turn.words && (
+          <li className="companion-line" data-from="operator">
+            <div className="companion-bubble">{turn.words}</div>
+          </li>
+        )}
+        {turn?.said && <Line message={turn.said} people={people.data ?? []} cardTitle={words} />}
+        {turn?.reply && <Line message={turn.reply} people={people.data ?? []} cardTitle={words} />}
+        {turn && !turn.reply && (
+          <li className="companion-line" data-from="persona" aria-busy="true">
+            {turn.text ? (
+              <div className="companion-bubble">
+                <Markdown text={turn.text} compact />
+              </div>
+            ) : (
+              <StatusGlyph status="working" size="md" label="Thinking" />
+            )}
+          </li>
+        )}
+        {kept.map((message) => (
+          <Line key={message.id} message={message} people={people.data ?? []} cardTitle={words} />
+        ))}
+      </ol>
+      {!turn && (
+        <div className="row">
+          <a className="btn btn-quiet" href={href({ name: "project", slug, tab: "map", sheet: null })}>
+            {title}
+          </a>
+          <span className="grow" />
+          <button type="button" className="btn btn-quiet" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Dock({ projects, about, onClearAbout, onSent, field }: { projects: ProjectSummary[]; onSent: (slug: string) => void; about: Subject | null; onClearAbout: (subject: Subject | null) => void; field: React.RefObject<HTMLTextAreaElement | null> }) {
+  const coordinator = useCoordinatorStatus(useOverHttp());
+  const people = useRead("personas", (s) => s.personas());
+  const name = people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
+  const [chosen, setChosen] = useState<string | null>(null);
+  const titleOf = (slug: string) => projects.find((project) => project.slug === slug)?.title ?? slug;
+  // The host works out which project a message is for. Only where it can't does the operator pick.
+  const picks = !coordinator.route && !about && projects.length > 1;
+  const fallback = projects.some((project) => project.slug === chosen) ? chosen : catchUpProject(null, projects);
+  const slug = about ? about.slug : coordinator.route ? null : fallback;
+  if (projects.length === 0) return null;
+  return (
+    <div className="one-dock">
+      <div className="one-box">
+        <CatchUpFab />
+        <AskBox
+          slug={slug}
+          about={about?.about}
+          aboutLabel={about?.label}
+          onClearAbout={() => onClearAbout(about)}
+          // Runs once the reply is in: a newer subject, or a second message already begun about this one, stays.
+          onSent={(to) => {
+            onSent(to);
+            if (!field.current?.value.trim()) onClearAbout(about);
+          }}
+          name={name}
+          projectTitle={slug ? titleOf(slug) : undefined}
+          titleOf={titleOf}
+          field={field}
+          rows={1}
+          placeholder="Say anything"
+          draftKey="one"
+        />
+        {picks && (
+          <label className="t-small one-to">
+            <span className="sr-only">Project to talk about</span>
+            <select className="btn btn-quiet" value={slug ?? ""} onChange={(event) => setChosen(event.target.value)}>
+              {projects.map((project) => (
+                <option key={project.slug} value={project.slug}>
+                  {project.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
