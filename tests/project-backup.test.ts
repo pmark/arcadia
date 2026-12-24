@@ -47,14 +47,14 @@ describe("project backup", () => {
     put(input.root, "build/video/iphone.mp4", "iphone 2");
     expect(backUpProject({ ...input, apply: true, now: noon })[0].folder).toBe(path.join(setFolder, "2026-12-24 (2)"));
     expect(readFileSync(path.join(setFolder, "2026-12-24", "build/video/iphone.mp4"), "utf8")).toBe("iphone");
-    // Unfinished copies are never left behind under any name.
+    // A finished run leaves no partial folder.
     expect(readdirSync(setFolder).sort()).toEqual(["2026-12-24", "2026-12-24 (2)"]);
   });
 
-  it("copies again when an earlier copy lost a file", () => {
+  it("copies again when an earlier copy was changed in place, even at the same size", () => {
     const input = project();
     const [first] = backUpProject({ ...input, apply: true, now: morning });
-    writeFileSync(path.join(first.folder!, "build/video/iphone.mp4"), "");
+    writeFileSync(path.join(first.folder!, "build/video/iphone.mp4"), "IPHONE");
     expect(backUpProject({ ...input, apply: true, now: noon })[0].status).toBe("copied");
   });
 
@@ -82,7 +82,40 @@ describe("project backup", () => {
     symlinkSync(outside, path.join(root, "shots", "linked"));
     symlinkSync(outside, path.join(root, "linked"));
     symlinkSync(path.join(outside, "private.png"), path.join(root, "shots", "a.png"));
-    expect(matchFiles(root, { name: "x", include: ["shots/**/*.png", "linked/*.png", "linked/private.png"] })).toEqual([]);
+    expect(matchFiles(root, { name: "x", include: ["shots/**/*.png", "linked/*.png", "linked/private.png"] }))
+      .toEqual({ files: [], unmatched: ["shots/**/*.png", "linked/*.png", "linked/private.png"] });
+  });
+
+  it("refuses key files by name or content, but not a picture whose name mentions a password", () => {
+    for (const file of ["prod.env", "service-account.json", "play-store-key.json", "token.json", "api_key.txt", ".pypirc", "id_dsa"]) {
+      const root = temp();
+      put(root, file, "x");
+      expect(() => matchFiles(root, { name: "x", include: ["**"] }), file).toThrow(/look like keys/);
+    }
+    const root = temp();
+    put(root, "play.json", '{"private_key": "x"}');
+    expect(() => matchFiles(root, { name: "x", include: ["**"] })).toThrow(/play\.json/);
+    expect(matchFiles((() => { const r = temp(); put(r, "forgot-password.png", "x"); return r; })(), { name: "x", include: ["**"] }).files).toEqual(["forgot-password.png"]);
+  });
+
+  it("reads a linked checkout, skips other checkouts nested in it, and names patterns that matched nothing", () => {
+    const root = temp();
+    put(root, "a.png", "x");
+    put(root, ".claude/worktrees/other/.git", "gitdir: x");
+    put(root, ".claude/worktrees/other/b.png", "x");
+    const linked = path.join(temp(), "checkout");
+    symlinkSync(root, linked);
+    expect(matchFiles(linked, { name: "x", include: ["**/*.png", "missing/*.png"] })).toEqual({ files: ["a.png"], unmatched: ["missing/*.png"] });
+  });
+
+  it("ignores a damaged manifest, and refuses a file that would collide with Arcadia's own", () => {
+    const input = project();
+    backUpProject({ ...input, apply: true, now: morning });
+    put(input.driveFolder, "number-trek/Store media/broken/" + MANIFEST_FILE, JSON.stringify({ format: DECLARATION_FORMAT, files: [] }));
+    expect(backUpProject({ ...input, now: noon })[0].status).toBe("unchanged");
+    put(input.root, MANIFEST_FILE, "x");
+    declare(input.root, [{ name: "All", include: [MANIFEST_FILE] }]);
+    expect(() => backUpProject(input)).toThrow(/Arcadia writes/);
   });
 
   it("refuses a declaration that reaches outside the repository or reuses a name", () => {

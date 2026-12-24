@@ -32,6 +32,8 @@ export interface SetBackup {
   folder: string | null;
   files: BackupFile[];
   bytes: number;
+  /** Include patterns that matched no file in this checkout. */
+  unmatched: string[];
 }
 
 export interface SetLinks {
@@ -155,38 +157,56 @@ function patternToRegExp(pattern: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
+const MEDIA = /\.(?:png|jpe?g|gif|webp|heic|svg|mp4|mov|m4v|webm|wav|mp3|m4a|aac|aiff?|flac|pdf)$/i;
+const SECRET_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|"private_key"\s*:/;
+
 /** Keys, sign-in files and the like never go to a folder that may be shared, whatever a declaration says. */
-function looksSecret(relative: string): boolean {
-  return relative.split("/").some((part) =>
-    /^\.env/i.test(part) || /^\.(?:git|ssh|aws|gnupg|netrc|npmrc)$/i.test(part) || /^id_(?:rsa|ed25519|ecdsa)/i.test(part)
-    || /\.(?:pem|key|p8|p12|pfx|jks|keystore|mobileprovision)$/i.test(part) || /(?:secret|credential|password|private.?key)/i.test(part));
+function looksSecret(root: string, relative: string): boolean {
+  const parts = relative.split("/");
+  if (parts.some((part) =>
+    /^\.env|\.env$/i.test(part) || /^\.(?:git|ssh|aws|gnupg|netrc|npmrc|pypirc)$/i.test(part) || /^id_(?:rsa|dsa|ed25519|ecdsa)/i.test(part)
+    || /\.(?:pem|key|p8|p12|pfx|jks|keystore|mobileprovision)$/i.test(part))) return true;
+  // A picture may well be called "forgot-password.png"; the words only count for other files.
+  if (MEDIA.test(relative)) return false;
+  if (parts.some((part) => /secret|credential|password|token|service.?account|(?:private|api|store|auth).?key|[-_]key\.[a-z]+$/i.test(part))) return true;
+  const file = path.join(root, relative);
+  return statSync(file).size <= 1024 * 1024 && SECRET_TEXT.test(readFileSync(file, "utf8"));
 }
 
-/** Repository-relative files a set names, sorted. Links are skipped, so nothing outside the checkout is read. */
-export function matchFiles(root: string, set: BackupSet): string[] {
+/**
+ * Repository-relative files a set names, sorted, and the patterns that matched none. Links are
+ * skipped, so nothing outside the checkout is read; so are other checkouts nested inside this one.
+ */
+export function matchFiles(checkout: string, set: BackupSet): { files: string[]; unmatched: string[] } {
+  const root = realpathSync(checkout);
   const found = new Set<string>();
+  const unmatched: string[] = [];
   for (const pattern of set.include) {
     const parts = pattern.split("/");
     const firstWild = parts.findIndex((part) => /[*?]/.test(part));
     const fixed = firstWild === -1 ? parts : parts.slice(0, firstWild);
     // A linked folder on the way to the first wildcard would lead out of the checkout too.
-    if (fixed.some((_, i) => lstatSync(path.join(root, ...fixed.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink())) continue;
+    if (fixed.some((_, i) => lstatSync(path.join(root, ...fixed.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink())) { unmatched.push(pattern); continue; }
+    let matched = false;
     const matcher = patternToRegExp(pattern);
     const visit = (relative: string): void => {
       const stat = lstatSync(path.join(root, relative), { throwIfNoEntry: false });
-      if (stat?.isFile() && matcher.test(relative)) found.add(relative);
+      if (stat?.isFile() && matcher.test(relative)) { found.add(relative); matched = true; }
       else if (stat?.isDirectory() && firstWild !== -1) {
+        if (relative && existsSync(path.join(root, relative, ".git"))) return;
         for (const name of readdirSync(path.join(root, relative))) {
           if (name !== ".git" && name !== "node_modules") visit(relative ? `${relative}/${name}` : name);
         }
       }
     };
     visit(fixed.join("/"));
+    if (!matched) unmatched.push(pattern);
   }
   const files = [...found].sort();
-  const secret = files.filter(looksSecret);
+  const secret = files.filter((file) => looksSecret(root, file));
   if (secret.length) throw new Error(`Set "${set.name}" would copy files that look like keys or sign-ins, so nothing was copied: ${secret.join(", ")}. Narrow its include list.`);
-  return files;
+  if (found.has(MANIFEST_FILE)) throw new Error(`Set "${set.name}" names ${MANIFEST_FILE}, which Arcadia writes into every copy. Rename that file or leave it out.`);
+  return { files, unmatched };
 }
 
 // ---- Copying ------------------------------------------------------------------------
@@ -215,7 +235,8 @@ function digest(file: string, target?: string): { bytes: number; sha256: string 
 function readManifest(folder: string): Manifest | null {
   try {
     const manifest = JSON.parse(readFileSync(path.join(folder, MANIFEST_FILE), "utf8")) as Manifest;
-    return manifest.format === DECLARATION_FORMAT && Array.isArray(manifest.files) ? manifest : null;
+    return manifest.format === DECLARATION_FORMAT && typeof manifest.createdAt === "string" && Array.isArray(manifest.files)
+      && manifest.files.every((file) => typeof file?.path === "string") ? manifest : null;
   } catch { return null; }
 }
 
@@ -233,9 +254,16 @@ function latestCopy(setFolder: string): { folder: string; manifest: Manifest } |
     .at(-1) ?? null;
 }
 
-/** The earlier copy still holds every file at its recorded size, so it can stand in for a new one. */
+/**
+ * The earlier copy still holds exactly these bytes, so it can stand in for a new one. Every file is
+ * read (Drive may have to download it): someone with edit access, or a fault, can change one in place.
+ */
 function intact(folder: string, files: BackupFile[]): boolean {
-  return files.every((file) => lstatSync(path.join(folder, file.path), { throwIfNoEntry: false })?.size === file.bytes);
+  return files.every((file) => {
+    const copy = path.join(folder, file.path);
+    if (lstatSync(copy, { throwIfNoEntry: false })?.size !== file.bytes) return false;
+    try { return digest(copy).sha256 === file.sha256; } catch { return false; }
+  });
 }
 
 function localDate(now: Date): string {
@@ -262,18 +290,18 @@ export interface BackupInput {
 
 export function backUpProject(input: BackupInput): SetBackup[] {
   // Every set is read and checked before the first byte is copied.
-  const plans = pickSets(input.root, input.set).map((set) => ({ set, paths: matchFiles(input.root, set) }));
-  return plans.map(({ set, paths }) => {
+  const plans = pickSets(input.root, input.set).map((set) => ({ set, ...matchFiles(input.root, set) }));
+  return plans.map(({ set, files: paths, unmatched }) => {
     const files = paths.map((relative) => ({ path: relative, ...digest(path.join(input.root, relative)) }));
     const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
-    if (files.length === 0) return { set: set.name, status: "empty", folder: null, files, bytes };
+    if (files.length === 0) return { set: set.name, status: "empty", folder: null, files, bytes, unmatched };
     const setFolder = path.join(input.driveFolder, input.project, set.name);
     const latest = latestCopy(setFolder);
     if (latest && JSON.stringify(latest.manifest.files) === JSON.stringify(files) && intact(latest.folder, files)) {
-      return { set: set.name, status: "unchanged", folder: latest.folder, files, bytes };
+      return { set: set.name, status: "unchanged", folder: latest.folder, files, bytes, unmatched };
     }
-    if (!input.apply) return { set: set.name, status: "preview", folder: null, files, bytes };
-    return { set: set.name, status: "copied", folder: copySet(input, set.name, setFolder, files), files, bytes };
+    if (!input.apply) return { set: set.name, status: "preview", folder: null, files, bytes, unmatched };
+    return { set: set.name, status: "copied", folder: copySet(input, set.name, setFolder, files), files, bytes, unmatched };
   });
 }
 

@@ -41,6 +41,7 @@ export function renderBackup(sets: SetBackup[]): string[] {
     if (set.status === "copied") return [`${set.set}: backed up (${size})`, `  ${set.folder}`];
     return [`${set.set}: would back up ${size}`, ...set.files.map((file) => `  ${file.path}`)];
   });
+  for (const set of sets) for (const pattern of set.unmatched) lines.push(`${set.set}: nothing here matches "${pattern}".`);
   if (sets.some((set) => set.status === "preview")) lines.push("Nothing was copied. Add --apply to back up.");
   if (sets.some((set) => set.status === "copied")) lines.push("Google Drive uploads the copy in the background. `arcadia backup links` prints its links.");
   return lines;

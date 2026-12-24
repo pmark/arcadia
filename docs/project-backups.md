@@ -37,9 +37,12 @@ people in different sets.
 ```
 
 Paths are relative to the repository, and may name files Git ignores. `*`
-stays within one folder and `**` crosses folders. Links are skipped. A set
-that matches something that looks like a key or a sign-in file (`.env`,
-`.p8`, `.pem`, "secret") is refused, and nothing is copied.
+stays within one folder and `**` crosses folders, so a whole folder is
+`folder/**`. Links, and other checkouts inside this one, are skipped. If a set
+matches something that looks like a key or a sign-in file (`.env`, `.p8`,
+`token.json`, a private key inside a text file), the run is refused and
+nothing is copied. That check is a safety net, not a guarantee: name the files
+you mean, and read the preview.
 
 ## Backing up
 
@@ -57,8 +60,11 @@ arcadia backup links         # links to the latest copy
 Each copy is a new dated folder,
 `<folder>/<project>/<set>/2026-12-24/`, with a `backup-manifest.json` of
 SHA-256 hashes. Every file is read back and compared before the folder gets
-its name. Files that haven't changed since the latest copy aren't copied
-again. Arcadia never overwrites or deletes an earlier copy.
+its name. A set in which nothing changed isn't copied again, once every file in
+the latest copy has been read and still matches; if one file changed, the whole
+set is copied. Arcadia never overwrites or deletes an earlier copy. A run that
+is killed partway can leave a hidden `.partial-` folder, which is safe to
+delete.
 
 "Backed up" means the copy is in the synced folder and matches the original.
 Google Drive uploads it in the background. A file without a link in `arcadia
@@ -67,10 +73,15 @@ file, and a large one may still be uploading.
 
 ## Sharing
 
-A link opens only for people the file is shared with, and new copies start
-private. Sharing publishes the files, so it is the operator's decision and is
-done in Google Drive. Share a set's folder (the first link that `arcadia
-backup links` prints) and its later copies are shared the same way.
+A link opens only for people the file is shared with. A copy has the sharing of
+the folder it lands in: private, until someone shares that folder. Sharing
+publishes the files, so it is the operator's decision and is done in Google
+Drive.
+
+Sharing a set's folder (the first link that `arcadia backup links` prints)
+covers its later copies too: from then on, every `arcadia backup run --apply`
+for that set publishes to those people. To share one copy only, share its dated
+folder or a single file.
 
 ## Not covered
 
