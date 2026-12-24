@@ -30,8 +30,21 @@ interface KnownCause extends Omit<Cause, "members"> {
   matches: (card: DecisionCard) => boolean;
 }
 
-const GITHUB_BILL =
-  /\bGitHub Actions billing\b(?![-_])|\bGitHub Billing\b(?![-_])|\bGitHub Actions\b[^.\n]{0,160}(?:\bbecause of (?:a |its |your )?billing\b(?![-_])|\bbilling (?:or|issue|error|problem)\b|\bspending[ -]limit\b|\bpayments? (?:have )?failed\b|\bfailed payments?\b)/i;
+/**
+ * GitHub refusing to start jobs over the bill, in the words GitHub's own note
+ * and the workers' closing reports use. Both halves are needed: that jobs are
+ * refused now, and that the bill is why. Work that merely mentions billing,
+ * or a bill already dealt with, matches nothing.
+ */
+const REFUSED_OVER_BILL: readonly RegExp[] = [
+  /(?<!\bnot |\bnever |n['’]t |\bno longer )\bblocked by GitHub Actions billing\b(?![-_ ]\w)/i,
+  /\bGitHub(?: Actions)? (?:won['’]t|will not|refuses to) (?:start|run)\b[^.\n]{0,160}\b(?:because of billing|payments? (?:have )?failed|failed payments?|spending[ -]limit)\b/i,
+  /\bGitHub Actions blocked\b[^.\n]{0,120}\.\s[^.\n]{0,80}\bbilling or spending[ -]limit error\b/i
+];
+const refusedOverBill = (text: string) => REFUSED_OVER_BILL.some((words) => words.test(text));
+
+/** Arcadia's own card for the same refusal (src/loop/fixIt.ts, check "github-jobs"). */
+const isGitHubBill = (card: DecisionCard) => (card.fixIt?.check as string | undefined) === "github-jobs";
 
 const KNOWN: readonly KnownCause[] = [
   {
@@ -39,7 +52,8 @@ const KNOWN: readonly KnownCause[] = [
     title: "GitHub needs a payment sorted out.",
     body: "It has stopped running checks, so finished work can't go out.",
     link: { label: "Open GitHub billing", url: "https://github.com/settings/billing" },
-    matches: (card) => (card.kind === "fix-it" ? (card.fixIt?.check as string | undefined) === "github-jobs" : GITHUB_BILL.test(`${card.title}\n${card.body}`))
+    // A stopped task is titled by its work, so only its report counts; a question is asked in its title.
+    matches: (card) => (card.kind === "fix-it" ? isGitHubBill(card) : refusedOverBill(card.kind === "failed" ? card.body : card.title))
   }
 ];
 
@@ -53,11 +67,13 @@ const DEALS_WITH_IT = /^(?:I['’]ll fix|I['’]ve fixed|I fixed|I have fixed) (
  */
 export function fixedOption(card: DecisionCard): string | null {
   if (card.kind === "needs-you") {
-    const says = GITHUB_BILL.test(card.title) ? card.options.filter((option) => DEALS_WITH_IT.test(option.label.trim())) : [];
+    const says = refusedOverBill(card.title) ? card.options.filter((option) => DEALS_WITH_IT.test(option.label.trim())) : [];
     return says.length === 1 ? says[0].id : null;
   }
-  const wanted = card.kind === "fix-it" ? ["fixed"] : card.kind === "failed" ? ["unblocked", "retry"] : [];
-  return wanted.find((id) => card.options.some((option) => option.id === id)) ?? null;
+  // A fix-it card lists no options; the host takes "fixed" for every one and checks again at once.
+  if (card.kind === "fix-it") return "fixed";
+  // Only a task stopped by something outside it ("Try again: you confirm the blocker is fixed"), never an ordinary failure's retry.
+  return card.kind === "failed" && card.options.some((option) => option.id === "unblocked") ? "unblocked" : null;
 }
 
 /** Splits the open requests into shared causes and the rest, both in the order given. */

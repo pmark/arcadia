@@ -16,7 +16,7 @@ describe("requests with one cause", () => {
     const cards = [
       card("a", { body: "PR #4 is blocked by GitHub Actions billing. All jobs were refused." }),
       card("b", { project: "lab", body: "GitHub Actions won't start any job: the note says recent payments failed or the spending limit needs raising." }),
-      card("c", { body: "The checks never ran.\nThe owner needs to resolve this in GitHub Billing & plans." }),
+      card("c", { body: "GitHub Actions blocked all four CI jobs before any tests ran. The re-run hit the same billing or spending-limit error." }),
       card("q", { kind: "needs-you", title: "GitHub Actions won't start any jobs because of billing. Will you fix billing?", options: [{ id: "x", label: "I'll fix billing, then re-run the checks", consequence: "" }, { id: "y", label: "Leave it waiting", consequence: "" }] }),
       card("other", { body: "The picture differs by 12 pixels." })
     ];
@@ -27,8 +27,12 @@ describe("requests with one cause", () => {
   });
 
   it("takes in Arcadia's own fix-it card for the same bill", () => {
-    const fixIt = card("f", { kind: "fix-it", title: "GitHub has stopped running your checks", options: [{ id: "fixed", label: "It's fixed", consequence: "" }, { id: "check-wrong", label: "The check is wrong", consequence: "" }], fixIt: { check: "github-jobs" } as unknown as DecisionCard["fixIt"] });
-    expect(groupByCause([fixIt]).causes[0].members).toEqual([{ card: fixIt, optionId: "fixed" }]);
+    // As the host raises it: a fix-it card lists no options (src/loop/fixIt.ts).
+    const fixIt = card("f", { kind: "fix-it", title: "GitHub has stopped running your checks", options: [], fixIt: { check: "github-jobs" } as unknown as DecisionCard["fixIt"] });
+    const signIn = card("s", { kind: "fix-it", options: [], fixIt: { check: "claude-signin" } as unknown as DecisionCard["fixIt"] });
+    const { causes, rest } = groupByCause([fixIt, signIn]);
+    expect(causes[0].members).toEqual([{ card: fixIt, optionId: "fixed" }]);
+    expect(rest).toEqual([signIn]);
   });
 
   it.each([
@@ -36,7 +40,12 @@ describe("requests with one cause", () => {
     "The GitHub webhook for Stripe billing failed.",
     "Stripe says a payment failed.",
     "Investigate duplicate billing in GitHub.",
-    "GitHub Actions failed. The billing page has a typo."
+    "GitHub Actions failed. The billing page has a typo.",
+    "Tests differ by 3 px on the GitHub Billing link.",
+    "Reworded the GitHub Actions billing request; e2e snapshot mismatch.",
+    "This is not caused by GitHub Actions billing; the test is wrong.",
+    "This isn't blocked by GitHub Actions billing.",
+    "GitHub Actions passed after the billing issue was cleared; now lint fails."
   ])("leaves %j a request of its own", (body) => {
     expect(groupByCause([card("a", { body })]).causes).toEqual([]);
   });
@@ -45,11 +54,13 @@ describe("requests with one cause", () => {
     const body = "Blocked by GitHub Actions billing.";
     const none = card("a", { body, options: [{ id: "skip", label: "Skip it", consequence: "" }] });
     const permit = card("b", { body, kind: "needs-you", questionKey: "permit:1", title: "Allow GitHub Actions billing access?", options: [{ id: "allow", label: "Allow once", consequence: "" }] });
+    const retry = card("r", { body, options: [{ id: "retry", label: "Try again", consequence: "" }] });
+    const titled = card("t", { title: "Blocked: Say when work is blocked by GitHub Actions billing", body: "A snapshot differs." });
     const two = card("c", { kind: "needs-you", title: "GitHub Actions billing is off. What now?", options: [{ id: "a", label: "I'll fix billing now", consequence: "" }, { id: "b", label: "I'll fix billing tomorrow", consequence: "" }] });
     const answered = card("d", { body, answer: { optionId: "skip", note: null, by: "operator", answeredAt: "x" } });
     expect([none, permit, two].map(fixedOption)).toEqual([null, null, null]);
-    const { causes, rest } = groupByCause([none, permit, two, answered]);
+    const { causes, rest } = groupByCause([none, permit, two, retry, titled, answered]);
     expect(causes).toEqual([]);
-    expect(rest).toEqual([none, permit, two]);
+    expect(rest).toEqual([none, permit, two, retry, titled]);
   });
 });

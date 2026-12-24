@@ -82,6 +82,11 @@ export async function sendNow(cardId: string): Promise<void> {
   }
 }
 
+/** Forgets failed answers whose request is gone, so they neither come back on a later one nor hold up an update. */
+export function dropFailedAnswers(gone: (key: string) => boolean): void {
+  for (const [key, entry] of [...entries]) if (entry.state.kind === "failed" && gone(key)) set(key, null);
+}
+
 /** Answers not yet through: waiting out Undo, on their way, or failed and kept for another try. */
 export function pendingAnswers(): number {
   return entries.size;

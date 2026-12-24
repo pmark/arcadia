@@ -362,7 +362,10 @@ export function ZenAsk({
   const soon = usePendingAnswer(card.id);
   const [others, setOthers] = useState(false);
   const [asking, setAsking] = useState<ZenChoice | null>(null);
-  const [chosen, setChosen] = useState<ZenChoice | null>(null);
+  const [picked, setChosen] = useState<ZenChoice | null>(null);
+  // The one calm screen can look at something else during the wait: coming back finds the answer and its Undo, not the question again.
+  const waiting = later && soon ? soon.pending : null;
+  const chosen = picked ?? (waiting && { optionId: waiting.optionId || null, label: waiting.label, consequence: waiting.consequence, suggested: false });
   const plainly = zenAskView(card, projects);
   // On the one calm screen a fact nobody knows isn't worth a line.
   const view = later ? { ...plainly, facts: plainly.facts.filter((fact) => fact.value !== "Unknown") } : plainly;
@@ -376,9 +379,11 @@ export function ZenAsk({
   const answered = chosen !== null;
   useEffect(() => {
     // Never out of a message being written (the one calm screen keeps its box beside the ask).
-    if (document.activeElement instanceof HTMLTextAreaElement) return;
+    const at = document.activeElement;
+    if (at instanceof HTMLTextAreaElement) return;
+    if (later && at && at !== document.body && !at.closest(".one-front")) return;
     heading.current?.focus();
-  }, [card.id, confirming, answered]);
+  }, [card.id, confirming, answered, later]);
   const more = moreAfter(left);
   const where = project ? zenProjectName(project, projects) : "a project";
   const send = (choice: ZenChoice) => {

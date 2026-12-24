@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, Portfolio, WorkPriority } from "../contract/operator.ts";
-import { frontsOf, heldRows, pickFront, plainTitle, shortSince } from "./one.ts";
+import { frontsOf, heldRows, pickFront, plainTitle, restWords, shortSince } from "./one.ts";
 
 const off = { on: false, waiting: 0 };
 const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
@@ -25,10 +25,11 @@ describe("what stands in front", () => {
   });
 
   it("loses no open request: each is in front, inside a cause, or held", () => {
-    const open = [card("a"), billed("b"), card("c"), billed("d"), card("e")];
+    const open = [card("a"), billed("b"), card("c"), billed("d"), card("e"), card("f", { kind: "fix-it", options: [] })];
     const { fronts, held } = frontsOf(open, ranked(["card", "e"]), off);
-    const shown = fronts.flatMap((front) => (front.kind === "cause" ? front.cause.members.map((m) => m.card.id) : front.kind === "ask" ? [front.card.id] : []));
-    expect([...shown, ...held.map(({ id }) => id)].sort()).toEqual(["a", "b", "c", "d", "e"]);
+    const shown = fronts.flatMap((front) => (front.kind === "cause" ? front.cause.members.map((m) => m.card.id) : front.kind === "ask" || front.kind === "fix" ? [front.card.id] : []));
+    expect([...shown, ...held.map(({ id }) => id)].sort()).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(frontsOf(open, null, off).fronts.find(({ key }) => key === "card:f")?.kind).toBe("fix");
   });
 
   it("keeps what the operator is looking at when something more pressing arrives, and never brings back what they put off", () => {
@@ -72,6 +73,12 @@ describe("the list", () => {
     ]);
     expect(rows.at(-1)?.said).toEqual(["Pruned."]);
     expect(new Set(rows.map(({ key }) => key)).size).toBe(rows.length);
+  });
+
+  it("never calls it calm while a project can't be read, and lists that project", () => {
+    const unread = { ...portfolio, projects: [...portfolio.projects, { slug: "lab", title: "Lab", unavailable: "Its record is damaged." }] } as unknown as Portfolio;
+    expect([restWords(portfolio, 0, 0), restWords(portfolio, 1, 0), restWords(portfolio, 0, 1), restWords(unread, 0, 0)]).toEqual(["Nothing needs you.", "Nothing else needs you.", "Nothing needs you yet.", "One project can't be read right now."]);
+    expect(heldRows(unread, [], [], null, [], NOW)[0]).toMatchObject({ title: "Lab", said: ["Its record is damaged."] });
   });
 
   it("reads titles without the loop's prefixes, and time in whole units", () => {

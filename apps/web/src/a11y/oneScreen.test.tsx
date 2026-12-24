@@ -22,7 +22,7 @@ const { useBump } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 
 const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
-  id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, ...extra
+  id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: `${id}-1`, ...extra
 });
 
 let root: Root | null = null;
@@ -47,6 +47,7 @@ async function draw() {
     workPriority: async () => null,
     answerCard: async (id, input) => {
       if (refuse.has(id)) throw new Error("Host is busy");
+      if (open.find((item) => item.id === id)?.selectionRevision !== input.expectedRevision) throw new Error("This request changed.");
       answers.push([id, input]);
       const answered = open.find((item) => item.id === id)!;
       open = open.filter((item) => item.id !== id);
@@ -127,6 +128,45 @@ describe("the one calm screen", () => {
     refuse.clear();
     await press("Try again");
     expect(answers.map(([id]) => id)).toEqual(["a", "b"]);
+  });
+
+  it("keeps an answer and its Undo when the operator looks at something else meanwhile", async () => {
+    await draw();
+    await press("Sky");
+    const row = (words: string) => [...document.querySelectorAll<HTMLButtonElement>(".one-row")].find((el) => el.textContent?.includes(words))!;
+    await act(async () => row("GitHub needs").click());
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+    await act(async () => row("Which blue").click());
+    expect(button("Navy")).toBeUndefined();
+    await press("Undo");
+    expect(button("Navy")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers).toEqual([]);
+  });
+
+  it("forgets a failed answer once its cause is gone, so a new one asks afresh", async () => {
+    const again = card("new");
+    open = [card("b")];
+    refuse.add("b");
+    await draw();
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    open = [];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("Nothing needs you.");
+    open = [again];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("sends a broken setup to its own card, and moves focus with the operator", async () => {
+    open = [card("f", { kind: "fix-it", title: "Claude is signed out", options: [], fixIt: { check: "claude-signin" } as unknown as DecisionCard["fixIt"] }), card("a")];
+    await draw();
+    expect(front()).toBe("Claude is signed out");
+    expect(document.querySelector<HTMLAnchorElement>(".one-front .btn-primary")?.getAttribute("href")).toBe("#/focus/card/f");
+    expect(button("Got it")).toBeUndefined();
+    await press("Not now");
+    expect(document.activeElement?.textContent).toBe("GitHub needs a payment sorted out.");
   });
 
   it("leaves the operator writing when a new request comes to the front", async () => {

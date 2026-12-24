@@ -14,6 +14,8 @@ export type Front =
   | { kind: "ask"; key: string; card: DecisionCard }
   /** Something the host ranks that isn't a request, such as an operator step. */
   | { kind: "work"; key: string; work: RankedWork }
+  /** A broken setup, with its own card for putting it right. */
+  | { kind: "fix"; key: string; card: DecisionCard }
   | { kind: "merge"; key: string; count: number };
 
 /** A title without the loop's own prefixes: "Blocked: Fix PR #12: Tidy the header" is "Tidy the header". */
@@ -49,7 +51,7 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
     const cause = causeOf.get(id);
     const card = byId.get(id);
     if (cause) place({ kind: "cause", key: `cause:${cause.id}`, cause });
-    else if (card) place({ kind: "ask", key: `card:${card.id}`, card });
+    else if (card) place({ kind: card.kind === "fix-it" ? "fix" : "ask", key: `card:${card.id}`, card });
   };
   if (priority) {
     for (const work of priority.ranked) {
@@ -73,9 +75,16 @@ export function pickFront(fronts: readonly Front[], showing: string | null, late
 }
 
 export function frontProject(front: Front): string | null {
-  if (front.kind === "ask") return front.card.project;
+  if (front.kind === "ask" || front.kind === "fix") return front.card.project;
   if (front.kind === "work") return front.work.project;
   return null;
+}
+
+/** What the screen says when nothing stands in front. Never calm about a project it can't read. */
+export function restWords(portfolio: Portfolio, putOff: number, held: number): string {
+  const unread = portfolio.projects.filter((project) => project.unavailable).length;
+  if (unread > 0) return unread === 1 ? "One project can't be read right now." : `${unread} projects can't be read right now.`;
+  return putOff > 0 ? "Nothing else needs you." : held > 0 ? "Nothing needs you yet." : "Nothing needs you.";
 }
 
 export function mergeWords(count: number): string {
@@ -84,7 +93,7 @@ export function mergeWords(count: number): string {
 
 export function frontTitle(front: Front): string {
   if (front.kind === "cause") return front.cause.title;
-  if (front.kind === "ask") return plainTitle(front.card.plain?.request ? front.card.plain.sentence : front.card.title);
+  if (front.kind === "ask" || front.kind === "fix") return plainTitle(front.card.plain?.request ? front.card.plain.sentence : front.card.title);
   if (front.kind === "work") return plainTitle(front.work.title);
   return mergeWords(front.count);
 }
@@ -100,6 +109,8 @@ export interface HeldRow {
   about?: About;
   /** The row is something for the operator: opening it brings it to the front. */
   front?: string;
+  /** The request itself, for one the host is holding back. */
+  card?: string;
 }
 
 /** "12 min", "3 h", "2 days": whole units only (DESIGN.md §5a). */
@@ -158,9 +169,13 @@ export function heldRows(portfolio: Portfolio, open: readonly DecisionCard[], fr
     title: plainTitle(card.title),
     status: "waiting",
     glance: "Not yet",
-    said: ["Something else has to finish before this needs you."],
+    said: ["Arcadia is holding this back until something else finishes or it has been checked again."],
+    card: card.id,
     about: { kind: "card", id: card.id }
   }));
   const each = portfolio.projects.map((project) => projectRows(project, asked, now));
-  return [...waiting, ...each.flatMap((rows) => rows.moving), ...back, ...each.flatMap((rows) => rows.next), ...each.flatMap((rows) => rows.done)];
+  const unread: HeldRow[] = portfolio.projects
+    .filter((project) => project.unavailable)
+    .map((project) => ({ key: `${project.slug}:unavailable`, project: null, title: project.title, status: "unknown", glance: "Can't be read", said: [oneLine(project.unavailable)] }));
+  return [...waiting, ...unread, ...each.flatMap((rows) => rows.moving), ...back, ...each.flatMap((rows) => rows.next), ...each.flatMap((rows) => rows.done)];
 }

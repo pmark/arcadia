@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { About, DecisionCard, ProjectSummary } from "../contract/operator.ts";
-import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
+import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
@@ -22,6 +22,7 @@ import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
 import { CatchUpFab } from "../components/CatchUpFab.tsx";
 import { Line } from "../components/Companion.tsx";
+import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { MergeDock } from "../components/MergeDock.tsx";
@@ -29,13 +30,30 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import type { Cause } from "../design/causes.ts";
-import { askedPlainly, frontsOf, frontTitle, heldRows, pickFront, plainTitle, type Front, type HeldRow } from "./one.ts";
+import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
 import type { ZenChoice } from "./zen.ts";
 
 /** How many rows show before "Everything else". */
 const ROWS = 6;
 const LATER_KEY = "arcadia.one.later";
+const ABOUT_KEY = "arcadia.one.about";
+
+interface Subject {
+  slug: string;
+  about: About;
+  label: string;
+}
+
+/** Kept with the draft it belongs to, so a refresh never sends those words somewhere else. */
+function loadSubject(): Subject | null {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(ABOUT_KEY) ?? "null") as Subject | null;
+    return kept && typeof kept.slug === "string" && typeof kept.label === "string" && !!kept.about ? kept : null;
+  } catch {
+    return null;
+  }
+}
 
 function loadLater(): ReadonlySet<string> {
   try {
@@ -43,6 +61,14 @@ function loadLater(): ReadonlySet<string> {
     return new Set(Array.isArray(kept) ? kept.filter((key): key is string => typeof key === "string") : []);
   } catch {
     return new Set();
+  }
+}
+
+function saveLater(keys: ReadonlySet<string>): void {
+  try {
+    sessionStorage.setItem(LATER_KEY, JSON.stringify([...keys]));
+  } catch {
+    // Storage off: it is put off while this page is open.
   }
 }
 
@@ -58,7 +84,15 @@ export function One() {
   const [showing, setShowing] = useState<string | null>(null);
   const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
-  const [about, setAbout] = useState<{ slug: string; about: About; label: string } | null>(null);
+  const [about, setAbout] = useState<Subject | null>(loadSubject);
+  useEffect(() => {
+    try {
+      if (about) sessionStorage.setItem(ABOUT_KEY, JSON.stringify(about));
+      else sessionStorage.removeItem(ABOUT_KEY);
+    } catch {
+      // Storage off: it lasts while this page is open.
+    }
+  }, [about]);
   const box = useRef<HTMLTextAreaElement>(null);
 
   const p = portfolio.data;
@@ -71,14 +105,34 @@ export function One() {
   useEffect(() => {
     if (ready) setShowing(frontKey);
   }, [ready, frontKey]);
+  // Focus follows the operator's own move to the next thing, never an arrival while they are elsewhere on the page.
+  const moved = useRef(false);
+  const before = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    const left = before.current !== null && document.activeElement === document.body;
+    if (before.current !== frontKey && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
+    moved.current = false;
+    before.current = frontKey;
+  }, [ready, frontKey]);
+  // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
+  const keys = fronts.map((item) => item.key).join("\n");
+  useEffect(() => {
+    if (!live || !ready) return;
+    const now = new Set(keys.split("\n"));
+    dropFailedAnswers((key) => !now.has(key) && !now.has(`card:${key}`));
+    setLater((kept) => {
+      const next = new Set([...kept].filter((key) => now.has(key)));
+      if (next.size === kept.size) return kept;
+      saveLater(next);
+      return next;
+    });
+  }, [live, ready, keys]);
 
   const keepLater = (next: ReadonlySet<string>) => {
     setLater(next);
-    try {
-      sessionStorage.setItem(LATER_KEY, JSON.stringify([...next]));
-    } catch {
-      // Storage off: it is put off while this page is open.
-    }
+    saveLater(next);
+    moved.current = true;
   };
   const putOff = (key: string) => {
     keepLater(new Set([...later, key]));
@@ -106,7 +160,7 @@ export function One() {
         ) : front ? (
           <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
         ) : (
-          <Plain title={fronts.length > 0 ? "Nothing else needs you." : "Nothing needs you."} line={projects.length === 0 ? "No projects yet." : ""} />
+          <Plain title={restWords(p, fronts.length, held.length)} line={projects.length === 0 ? "No projects yet." : ""} />
         )}
         <Reply projects={projects} />
       </div>
@@ -122,7 +176,7 @@ export function One() {
           }}
         />
       )}
-      <Dock projects={projects} about={about} onClearAbout={() => setAbout(null)} field={box} />
+      <Dock projects={projects} about={about} onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))} field={box} />
       {/* The merge sheet, opened by the front's own link; its floating button stays off this screen. */}
       <MergeDock button={false} />
     </div>
@@ -132,7 +186,7 @@ export function One() {
 function Plain({ title, line = "", busy = false }: { title: string; line?: string; busy?: boolean }) {
   return (
     <section className="panel zen-panel stack" aria-busy={busy || undefined}>
-      <h1 className="t-title zen-sentence">{title}</h1>
+      <h1 className="t-title zen-sentence" tabIndex={-1}>{title}</h1>
       {line && <p className="zen-line">{line}</p>}
     </section>
   );
@@ -144,17 +198,17 @@ function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Fr
     return <ZenAsk key={`${card.id}:${card.selectionRevision ?? ""}`} card={card} left={0} project={projectOf(card.project)} projects={projects} onBack={onLater} later onRefused={onRefused} />;
   }
   if (front.kind === "cause") return <OneCause key={front.key} cause={front.cause} projectOf={projectOf} onLater={onLater} />;
-  const project = front.kind === "work" ? projectOf(front.work.project) : null;
+  const project = projectOf(frontProject(front));
   return (
     <Scope kind="project" brand={project?.brand ?? null}>
       <section className="panel zen-panel stack" aria-labelledby="one-front">
         {project && <Where project={project} />}
-        <h1 id="one-front" className="t-title zen-sentence">
+        <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
           {frontTitle(front)}
         </h1>
         <div className="stack zen-choices">
-          <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : "#/merge"}>
-            {front.kind === "work" ? "Open it" : "Look at it"}
+          <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
+            {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
           </a>
         </div>
         <div className="row one-quiet">
@@ -166,6 +220,8 @@ function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Fr
     </Scope>
   );
 }
+
+const cardHref = (id: string) => href({ name: "board", step: null, focus: { kind: "card", id } });
 
 function Where({ project }: { project: ProjectSummary }) {
   return (
@@ -180,7 +236,8 @@ function Where({ project }: { project: ProjectSummary }) {
  * One cause behind several requests: where to deal with it, and one "It's
  * fixed" that gives each request its own answer for that. The requests it
  * answers are listed, so nothing is answered unseen. An answer that didn't
- * reach one of them says so, and trying again sends only what is left.
+ * reach one of them says so, and trying again answers what is still open then,
+ * shown on screen.
  */
 export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void }) {
   const source = useSource();
@@ -189,24 +246,22 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
   const key = `cause:${cause.id}`;
   const soon = usePendingAnswer(key);
   const count = cause.members.length;
+  const kind = soon?.kind ?? null;
+  const was = useRef(kind);
+  // Its own steps are heard: the result with its Undo, and the question again after Undo.
+  useEffect(() => {
+    if (was.current !== kind) document.getElementById("one-front")?.focus();
+    was.current = kind;
+  }, [kind]);
   const fixed = () => {
     const generation = homeReadGeneration();
     // What the operator saw when they said so: a request that arrives later asks for itself.
     const members = cause.members;
-    const through = new Set<string>();
-    let first = true;
     answerSoon({ cardId: key, optionId: "fixed", label: "It's fixed", consequence: "" }, async () => {
-      // A page that slept through the wait asks again rather than sending late; "Try again" is the operator saying so afresh.
-      const slept = first && generation !== homeReadGeneration();
-      first = false;
-      if (overHttp && (!homeReadsLive() || slept)) throw new Error("Refresh before answering.");
+      // A page that slept through the wait asks again rather than sending late.
+      if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering.");
       const results = await Promise.allSettled(
-        members
-          .filter(({ card }) => !through.has(card.id))
-          .map(async ({ card, optionId }) => {
-            await source.answerCard(card.id, { optionId, note: `${cause.title} The operator says it's fixed.`, expectedRevision: card.selectionRevision });
-            through.add(card.id);
-          })
+        members.map(({ card, optionId }) => source.answerCard(card.id, { optionId, note: "The operator says GitHub billing is fixed.", expectedRevision: card.selectionRevision }))
       );
       bump();
       notifyWrote();
@@ -215,12 +270,14 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
     });
   };
   const waiting = (
-    <details className="record">
+    <details className="record" open>
       <summary className="t-small">{count === 1 ? "One thing is waiting on this" : `${count} things are waiting on this`}</summary>
       <ul className="one-waiting t-small">
         {cause.members.map(({ card }) => (
           <li key={card.id}>
-            {projectOf(card.project)?.title ?? card.project}: {plainTitle(card.title)}
+            <a href={cardHref(card.id)}>
+              {projectOf(card.project)?.title ?? card.project}: {plainTitle(card.title)}
+            </a>
           </li>
         ))}
       </ul>
@@ -229,7 +286,7 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
   if (soon) {
     return (
       <section className="panel zen-panel stack" aria-labelledby="one-front">
-        <h1 id="one-front" className="t-title row zen-sentence">
+        <h1 id="one-front" className="t-title row zen-sentence" tabIndex={-1}>
           <StatusGlyph status={soon.kind === "failed" ? "failed" : "done"} size="lg" />
           <span role="status">{soon.kind === "failed" ? "That didn't go through." : count === 1 ? "Good. Arcadia tries it again now." : "Good. Arcadia tries them all again now."}</span>
         </h1>
@@ -240,12 +297,20 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
         )}
         {soon.kind === "failed" && (
           <>
-            <button type="button" className="btn btn-primary btn-large" onClick={() => void sendNow(key)}>
+            <button
+              type="button"
+              className="btn btn-primary btn-large"
+              onClick={() => {
+                fixed();
+                void sendNow(key);
+              }}
+            >
               Try again
             </button>
             <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
               Cancel
             </button>
+            {waiting}
           </>
         )}
       </section>
@@ -253,7 +318,7 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
   }
   return (
     <section className="panel zen-panel stack" aria-labelledby="one-front">
-      <h1 id="one-front" className="t-title zen-sentence">
+      <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
         {cause.title}
       </h1>
       <p className="zen-line">{cause.body}</p>
@@ -300,6 +365,11 @@ function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projec
                   {row.said.map((line) => (
                     <p key={line}>{line}</p>
                   ))}
+                  {row.card && (
+                    <a className="btn btn-quiet" href={cardHref(row.card)}>
+                      Look closer
+                    </a>
+                  )}
                   {row.about && (
                     <button type="button" className="btn btn-quiet" onClick={() => onTalk(row)}>
                       Talk about this
@@ -322,14 +392,20 @@ function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projec
 
 /** The newest exchange, answered here: the operator never leaves to read a reply. */
 function Reply({ projects }: { projects: ProjectSummary[] }) {
-  const { pending } = useTalk();
+  const { pending, error } = useTalk();
   const going = projects.find((project) => pending[project.slug])?.slug ?? null;
   const [slug, setSlug] = useState<string | null>(null);
   useEffect(() => {
     if (going) setSlug(going);
   }, [going]);
   const at = going ?? slug;
-  return at ? <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => setSlug(null)} /> : null;
+  if (!at) return error ? <Failed error={error.error} /> : null;
+  return (
+    <>
+      <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => setSlug(null)} />
+      {error?.slug === at && <Failed error={error.error} />}
+    </>
+  );
 }
 
 function Exchange({ slug, title, onClose }: { slug: string; title: string; onClose: () => void }) {
@@ -375,7 +451,7 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
   );
 }
 
-function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSummary[]; about: { slug: string; about: About; label: string } | null; onClearAbout: () => void; field: React.RefObject<HTMLTextAreaElement | null> }) {
+function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSummary[]; about: Subject | null; onClearAbout: (subject: Subject | null) => void; field: React.RefObject<HTMLTextAreaElement | null> }) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const people = useRead("personas", (s) => s.personas());
   const name = people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
@@ -394,8 +470,9 @@ function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSumma
           slug={slug}
           about={about?.about}
           aboutLabel={about?.label}
-          onClearAbout={onClearAbout}
-          onSent={onClearAbout}
+          onClearAbout={() => onClearAbout(about)}
+          // The subject these words were sent about: a newer one, picked while the reply came in, stays.
+          onSent={() => onClearAbout(about)}
           name={name}
           projectTitle={slug ? titleOf(slug) : undefined}
           titleOf={titleOf}
