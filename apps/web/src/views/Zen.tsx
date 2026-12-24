@@ -4,7 +4,7 @@ import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { go, href, usePlace } from "../client/router.ts";
 import { lastLooked, lastProject, setLastProject } from "../client/zen.ts";
-import { homeReadGeneration, homeReadsLive, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { askForPlan } from "../client/zenPlan.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -60,6 +60,7 @@ export function Zen() {
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
+  useHomeReadRetry(overHttp, useBump());
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const [selected, setSelected] = useState<SelectedRequest | null>(lastSelectedRequest);
   const [screen, setScreen] = useState<Screen>(selected ? "asks" : "home");

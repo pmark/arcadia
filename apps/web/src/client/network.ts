@@ -126,6 +126,42 @@ export function useHomeReadsLive(): boolean {
   return useSyncExternalStore(subscribe, homeReadsLive, () => false);
 }
 
+/** The device says it has a network and this page is in view, whether or not the host has answered. */
+const canAsk = () => navigator.onLine !== false && !document.hidden;
+const HOME_RETRY_MS = [1_000, 2_000, 4_000, 8_000];
+
+/**
+ * Asks again soon while the home reads aren't live. A device can say it is
+ * online a moment before requests get through, so the first reads after a
+ * reconnect may still be saved copies, and the next poll is 15 seconds off.
+ * It stops after the last delay (the poll carries on) and starts over after
+ * the reads were live, or the device was offline or hidden.
+ */
+export function useHomeReadRetry(on: boolean, ask: () => void): void {
+  const fresh = useHomeReadsLive();
+  const able = useSyncExternalStore(subscribe, canAsk, () => false);
+  const waiting = on && able && !fresh;
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!waiting) {
+      setTries(0);
+      return;
+    }
+    if (tries >= HOME_RETRY_MS.length) return;
+    const askWhenQuiet = () => {
+      // A slow host is still answering: asking again would only add to its load.
+      if (inFlight > 0) {
+        timer = setTimeout(askWhenQuiet, 250);
+        return;
+      }
+      setTries(tries + 1);
+      ask();
+    };
+    let timer = setTimeout(askWhenQuiet, HOME_RETRY_MS[tries]);
+    return () => clearTimeout(timer);
+  }, [waiting, tries, ask]);
+}
+
 /**
  * True while requests are in flight, after `showAfterMs` (quick polls never
  * flash) and for at least `holdMs` once shown (one full ping, never a flicker;
