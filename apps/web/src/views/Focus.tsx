@@ -961,7 +961,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
         <div id={`${id}-body`} className="stack" hidden={!expanded} style={{ gap: "var(--space-gap-related)", display: expanded ? undefined : "none" }}>
           {(project.goal || project.registered) && (
             <div className="row">
-              <span className="t-small grow">{project.goal}</span>
+              <span className="t-small grow">{project.goal}{project.goalMet ? ` ${project.goalMet}` : ""}</span>
               {project.registered && (
                 <a className="btn btn-quiet" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}>
                   Open project

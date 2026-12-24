@@ -67,13 +67,15 @@ export const PREPARED_STEPS_ENV = "ARCADIA_PREPARED_STEPS";
 
 /** The slice of LoopApi that refreshing the board needs. */
 export interface RefreshApiLike {
-  refreshBoard(reader: RefreshDeps["reader"], app?: { contains(commit: string): Promise<boolean> }): Promise<unknown>;
+  refreshBoard(reader: RefreshDeps["reader"], app?: { contains(commit: string): Promise<boolean> }, store?: RefreshDeps["store"]): Promise<unknown>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_REFRESH=1. */
 export interface RefreshDeps {
   /** Reads one pull request (src/loop/github.ts githubPrReader). */
   reader: (url: string) => Promise<unknown>;
+  /** What the App Store has live for the app in a checkout (src/loop/appStore.ts appStoreReader). */
+  store?: (repoPath: string) => Promise<unknown>;
   everyMinutes: number;
 }
 
@@ -260,7 +262,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const refresh =
     opts.refresh && refreshApi
       ? () => {
-          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader, runningApp).finally(() => {
+          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader, runningApp, opts.refresh!.store).finally(() => {
             inFlight = null;
           });
           return inFlight;

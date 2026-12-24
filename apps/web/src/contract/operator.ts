@@ -795,6 +795,8 @@ export interface BoardProject {
   slug: string;
   title: string;
   goal: string;
+  /** One sentence when the outside world already has what the goal asks for (src/loop/appStore.ts). */
+  goalMet?: string;
   stand: string[];
   /** owner/name on GitHub. */
   repo?: string;

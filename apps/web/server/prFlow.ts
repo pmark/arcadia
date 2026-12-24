@@ -144,7 +144,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const updated = new Set<string>();
   /** When the sweep last asked GitHub to run a head's refused checks again. */
   const reran = new Map<string, number>();
-  /** Drafts the sweep has tried to mark ready, and quiet ones it has mentioned, by head. */
+  /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
   const drafted = new Set<string>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
   const announced = new Set<string>();
@@ -272,9 +272,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       if (!pr.draft || !slug || drafted.has(once)) continue;
       const why = readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null, pr.review);
       if (why) {
-        drafted.add(once);
         try {
           await opts.pulls.markReady(pr.repo, pr.number);
+          drafted.add(once);
           resweepSoon = true;
           record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
           await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);

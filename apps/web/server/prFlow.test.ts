@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; refuseFix?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; refuseFix?: boolean; refuseReady?: number } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -88,6 +88,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
       },
       markReady: async (repo, n) => {
         calls.push(`ready ${repo}#${n}`);
+        if (calls.filter((call) => call.startsWith("ready")).length <= (opts.refuseReady ?? 0)) throw new Error("HTTP 502");
       },
       rerunChecks: async (repo, sha) => {
         calls.push(`rerun ${repo}@${sha}`);
@@ -386,6 +387,10 @@ describe("pull requests nobody is moving", () => {
     const reviewed = harness({ prs: [draft({ headRef: "claude/header" })] });
     await reviewed.flow.sweep();
     expect(reviewed.calls).toEqual(["ready acme/storefront#12"]);
+    // GitHub being down once doesn't leave the draft behind for good.
+    const flaky = harness({ prs: [draft()], author: "finished", refuseReady: 1 });
+    for (let i = 0; i < 3; i += 1) await flaky.flow.sweep();
+    expect(flaky.calls).toEqual(["ready acme/storefront#12", "ready acme/storefront#12"]);
   });
 
   it("sends no worker and asks GitHub hourly when it refused to start the checks", async () => {
