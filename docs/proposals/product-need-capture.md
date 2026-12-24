@@ -33,7 +33,8 @@ So nearly everything exists. What is missing is one agreed route and someone to 
 ## The route
 
 1. **Notice.** The operator says something like "Arcadia should do this", or an agent is about to write a
-   script a second product would also want.
+   script a second product would also want. An agent working in another Project asks the operator before
+   filing its own idea, because step 4 is public.
 2. **Sort it with one question:** would another Project want this unchanged? If not, it is product work and
    stays there. If unsure, treat it as product work and note the doubt with `arcadia learn`.
 3. **Look first.** Search Arcadia's open Issues, `docs/proposals/` and `docs/COMMANDS.md`. If it is there, add
@@ -41,7 +42,9 @@ So nearly everything exists. What is missing is one agreed route and someone to 
 4. **Capture it as one Issue in `pmark/arcadia`**, holding the need, the product moment that showed it, what
    the product does meanwhile, and the smallest version that would help. The repository is public, so the
    Issue describes the need in general terms: no unreleased product details, personal details or
-   customer data. If it can't be described that way, use a private Agent Ask instead.
+   customer data. If it can't be described that way, file nothing public. On the Mac, an inline `arcadia
+   agent-ask preview` keeps it in the private workspace. In a cloud session, tell the operator and stop:
+   a drafted Ask file would be committed to the repository.
 5. **Carry on with the product.** The product never waits unless the operator says so.
 6. **Turn it into work** the usual way. An Issue is a signal and grants nothing. A small, clear need can be
    built when the operator asks for it. One with a real choice in it gets a proposal here.
@@ -50,9 +53,19 @@ So nearly everything exists. What is missing is one agreed route and someone to 
 
 ## What would change
 
-One section in `docs/agent-guidance/proposals.md`, plus its triggers in the guidance index, so it reaches
-every adopting Project through the normal Way update. One line in `arcadia-idea-to-mvp` would send a need
-for Arcadia here instead of to the Lab. No new command, skill, label or store.
+Today's rules send a missing capability to other places, so they have to change together or agents will have
+several homes to choose from:
+
+- `docs/agent-guidance/proposals.md`: the route itself, plus its triggers in the guidance index. It now says to
+  file a document in the product's repository.
+- `docs/agents-context.md` (and the `AGENTS.md` text made from it) and `docs/agent-guidance/principles.md`: they
+  say a missing capability is a proposal.
+- `docs/relay-driven-operations.md`: it says a proposal Agent Ask.
+- `arcadia-idea-to-mvp`: one line sending a need for Arcadia here instead of to the Lab.
+
+The division would be: **an Issue is where a need starts; a proposal is written only when there is a real
+choice for the operator.** The changes reach adopting Projects through the normal Way update. No new
+command, skill, label or store.
 
 ## Left out on purpose
 

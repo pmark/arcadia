@@ -26,7 +26,8 @@ behaves for everyone. Two uses came up on the same day:
   "plugins" are only this, and should stay this.
 - **Capability modules** (`src/capabilities`) are the closest thing to plugins, but the list is fixed in code:
   Blogging and Rebuster. Adding one means editing core in more places than that list. Rebuster also appears
-  in `src/cli.ts`, `src/utils/id.ts`, `src/db/repositories.ts` and `src/dashboard/snapshot.ts`.
+  in `src/cli.ts`, `src/utils/id.ts`, `src/db/repositories.ts`, `src/dashboard/snapshot.ts` and the
+  dashboard's own screens, among others.
 - **The four-layer contract** already says how a module should be shaped: a library, a command that prints
   versioned JSON, an Arcadia layer holding all authority, and an optional MCP layer.
 
@@ -55,8 +56,9 @@ Screens are not included. A plugin's results appear in the cards, plans and arti
 
 ## The rules it holds to
 
-- **Core never loads plugin code into itself.** It runs the program and checks the JSON against a schema
-  committed in Arcadia. A broken or missing plugin shows as unavailable, and Arcadia runs without it.
+- **Core never loads plugin code into itself.** It runs the program and checks the JSON against one general
+  format kept in Arcadia, the same for every plugin. A plugin's own details travel inside it and are
+  described in the plugin's folder, so a new plugin changes nothing in core. A broken or missing plugin shows as unavailable, and Arcadia runs without it.
 - **A plugin returns findings and drafts. It holds no authority.** It can't approve, merge, publish, spend,
   message, answer a Decision, or loosen a gate or guard. Work it suggests goes through the usual Ask.
 - **An agent may write a plugin. Only the operator turns it on.** Turning it on records a fingerprint of its
@@ -95,7 +97,8 @@ Arcadia's [own rule](../agent-guidance/principles.md) is that a plugin point wai
    private Project kind) and fix whatever doesn't fit. No code.
 2. **On the trigger, in code:** the operator chooses to build one plugin that should not live in the public
    repository. Build only the parts it uses.
-3. **After it works:** consider moving Rebuster out of core, which would show that the format is enough.
+3. **After it works:** consider moving Rebuster out of core. That is a harder test: it has its own dashboard
+   panel, which this version of the format can't provide.
 
 ## Question for the operator
 

@@ -41,8 +41,9 @@ hold only files inside the repository today, so this needs a small addition ther
 
 ## Piece 1: the share folder
 
-- Preview, then create, one `Share` folder for the Project, beside its backups. **Depends on #3812** for the
-  place and naming.
+- Preview, then create, one share folder for the Project, outside the folder that holds its backups. A backup
+  set may itself be named "Share" or "Inbox", so putting them side by side could give editors a backup
+  folder. **Depends on #3812** for the place and naming.
 - Print its link and a prepared operator step: open it, press Share, add these people.
 - Putting a file in the share folder is publishing it to those people, so an agent does it only when the
   operator asked for that file to be shared. The key and sign-in file check from #3812 applies here too.
@@ -70,7 +71,7 @@ Add a person with view or edit access, list who has access, and take access away
 | Way | What it takes | Limits |
 |---|---|---|
 | **A. By hand in Google Drive** (recommended now) | Nothing | A few taps per person, once per folder. |
-| **B. Through a coding agent's own Google Drive connector** | The operator's existing sign-in there | Google's [`share_file` tool](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/share_file) adds people and raises their access. Its page describes no way to lower or remove it. Untested here. |
+| **B. Through a coding agent's own Google Drive connector** | The operator's existing sign-in there | Google's [`share_file` tool](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/share_file) adds people, raises their access and can set an end date. Its page describes no way to lower or remove access. It can also open a file to anyone with the link, which this proposal rules out. Untested here. |
 | **C. Arcadia signs in to Google** | A credential Decision | See below. |
 
 If C is chosen later:
@@ -81,8 +82,10 @@ If C is chosen later:
   "restricted" permission over every file the operator has, and is not proposed.
 - A Google app left in "Testing" [signs out after seven days](https://support.google.com/cloud/answer/15549945),
   so setup has to include publishing the app.
-- Every change shows the person, the folder and the access, and waits for the operator's yes. Removing
-  someone is as easy as adding them. "Anyone with the link" is never offered.
+- Removing someone is as easy as adding them.
+
+With B or C, every change shows the person, the folder and the access, and waits for the operator's yes.
+"Anyone with the link" is never offered.
 
 ## Revival trigger for piece 3
 
