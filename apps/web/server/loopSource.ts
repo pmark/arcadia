@@ -108,6 +108,8 @@ export interface LoopApiLike {
   cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   observeRequestWaits?(): void;
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard;
+  /** Brings back what is due before the order is read. */
+  refreshDue?(): void;
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
@@ -539,6 +541,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }),
 
     workPriority: () => Promise.resolve().then(() => {
+      // The first look on the day a step comes back must already offer it: "nothing needs you" can't wait for the next board read.
+      try {
+        api.refreshDue?.();
+      } catch {
+        // Another write holds the board: the order still answers from what is there, and the next read brings it back.
+      }
       const snapshot = api.workSnapshot?.();
       if (!snapshot) return null;
       const { projects, historyReadable } = snapshot;

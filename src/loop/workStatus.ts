@@ -37,7 +37,7 @@ export interface ProjectWorkStatus {
   moving: { taskId: string; title: string }[];
 }
 
-export type SharedWorkPriority = WorkPriority & { observedAt: string; uncertain: boolean; statuses: ProjectWorkStatus[] };
+export type SharedWorkPriority = WorkPriority & { observedAt: string; uncertain: boolean; /** A record behind this order couldn't be read, so nothing built on it may say all clear. */ unread: boolean; statuses: ProjectWorkStatus[] };
 
 const CHECK = { kind: "refresh", label: "Check again", consequence: "Reads the host again. Nothing starts or restarts." } as const;
 const list = (items: { title: string }[]) => items.length === 1 ? `“${items[0].title}”` : `“${items[0].title}” and ${items.length - 1} more`;
@@ -110,14 +110,16 @@ export function projectWorkStatus(p: SnapshotProject, ranked: readonly RankedWor
 }
 
 /** The shared order plus each project's status, under one revision both devices can compare. */
-export function withWorkStatus(rank: WorkPriority, snapshot: Pick<ReturnType<typeof projectWorkSnapshot>, "projects" | "observedAt" | "uncertain">): SharedWorkPriority {
+export function withWorkStatus(rank: WorkPriority, snapshot: Pick<ReturnType<typeof projectWorkSnapshot>, "projects" | "observedAt" | "uncertain" | "evidence">): SharedWorkPriority {
   // A project whose records couldn't be verified offers nothing: its work leaves the shared order Zen, Project and Focus all read.
   const stale = new Set(snapshot.projects.filter(staleEvidence).map((project) => project.slug));
   const ranked = rank.ranked.filter((item) => !stale.has(item.project));
   const statuses = snapshot.projects.map((project) => projectWorkStatus(project, ranked));
+  // "missing" is no failure: a board may list a project that isn't set up here yet.
+  const unread = [snapshot, ...snapshot.projects].some(({ evidence }) => evidence.some(({ state }) => state === "unverified" || state === "contradictory"));
   const revision = createHash("sha256").update(JSON.stringify([rank.revision, ranked, statuses])).digest("hex");
-  return { ...rank, ranked, revision, observedAt: snapshot.observedAt, uncertain: snapshot.uncertain, statuses };
+  return { ...rank, ranked, revision, observedAt: snapshot.observedAt, uncertain: snapshot.uncertain, unread, statuses };
 }
 
 /** What a host answers: older hosts send the order alone. */
-export type HostWorkPriority = WorkPriority & Partial<Pick<SharedWorkPriority, "observedAt" | "uncertain" | "statuses">>;
+export type HostWorkPriority = WorkPriority & Partial<Pick<SharedWorkPriority, "observedAt" | "uncertain" | "unread" | "statuses">>;

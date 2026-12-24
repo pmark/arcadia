@@ -30,6 +30,10 @@ describe("Zen words", () => {
     expect(state).toMatchObject({ sentence: "All calm.", line: "Two projects moving. Nothing needs you.", asks: [] });
     expect(zenState(portfolio([project("mo", "MIDI Opener", "done")]), []).line).toBe("Nothing needs you.");
     expect(zenState(portfolio([]), []).line).toBe("No projects yet.");
+    // A record that couldn't be read is never an all clear.
+    const unread = zenState(portfolio([project("mo", "MIDI Opener", "done")]), [], [], true);
+    expect(unread.sentence).toBe("Arcadia couldn't check everything.");
+    expect(unread.line).not.toContain("Nothing needs you");
   });
 
   it("puts one thing in front, in its plain words when it has them", () => {

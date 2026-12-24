@@ -106,7 +106,7 @@ describe("Zen's first read", () => {
     };
     root = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => root!.render(<SourceProvider source={source}><Zen /></SourceProvider>));
-    expect(heading()).toMatch(state === "unknown" ? /can't be reached/ : state === "needs help" ? /need.*you/ : /All calm/);
+    expect(heading()).toMatch(state === "unknown" ? /couldn't check everything/ : state === "needs help" ? /need.*you/ : /All calm/);
     if (state === "idle") expect(document.body.textContent).toContain("No projects yet.");
     expect(document.querySelectorAll(".zen-choices .btn-large").length).toBeLessThanOrEqual(2);
     expect(choice("Full view")?.classList.contains("btn-quiet")).toBe(true);
