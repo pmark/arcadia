@@ -33,6 +33,8 @@ export function anotherWay(step: Pick<BoardStep, "kind" | "doneAt" | "parked" | 
   if (reworded && step.cameBack && Date.parse(reworded) > Date.parse(step.cameBack.at)) return null;
   if (!canAsk) return "needed";
   const part = (step.instructions ?? []).find((_, i) => !ticks.includes(i));
+  // Brought back by hand, there is no "came back" to compare with: a message written for this part gets its look first.
+  if (reworded && !step.cameBack && part?.message) return null;
   if (part && !part.message && WRITES_TO_SOMEONE.test(part.text)) return "write";
   return times >= STILL_NEEDED_AFTER ? "needed" : "talk";
 }

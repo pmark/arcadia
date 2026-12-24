@@ -76,6 +76,10 @@ describe("another way", () => {
     const reworded = (at: string) => ({ revisions: [{ at, by: "rowan", why: "w", title: "t", detail: "d" }] });
     expect(anotherWay({ ...step(3), ...back, ...reworded("2026-12-24T09:00:00Z") }, [], true)).toBeNull();
     expect(anotherWay({ ...step(3), ...back, ...reworded("2026-12-23T09:00:00Z") }, [], true)).toBe("needed");
+    // Brought back by hand: a message just written gets its look first, but a part still without one can have it written.
+    const written = { instructions: [{ text: "Ask Kim.", message: { to: "Kim", body: "Hi" } }] };
+    expect(anotherWay({ ...step(2), ...written, ...reworded("2026-12-24T09:00:00Z") }, [], true)).toBeNull();
+    expect(anotherWay({ ...step(2, "Ask Kim."), ...reworded("2026-12-24T09:00:00Z") }, [], true)).toBe("write");
   });
 
   it("shows on the sheet beside Later at two, and sends the coordinator nothing until it is pressed", async () => {
