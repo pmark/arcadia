@@ -161,8 +161,9 @@ describe("waiting for a reply", () => {
     const { api, step } = setup();
     const before = JSON.stringify(step());
     expect(() => api.markBoardStep("A-1", { tick: { index: 1, checked: true }, park: { wake: TOMORROW, sentPart: 1 } })).toThrow(/no message on that part/);
-    expect(() => api.markBoardStep("A-1", { park: { wake: { kind: "someday" }, sentPart: 0 } })).toThrow(/Choose the day/);
-    expect(() => api.markBoardStep("A-1", { park: { wake: TOMORROW, sentPart: 0, group: true } })).toThrow(/not its group/);
+    expect(() => api.markBoardStep("A-1", { park: { wake: TOMORROW, sentPart: 0 } })).toThrow(/Tick that part/);
+    expect(() => api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: { kind: "someday" }, sentPart: 0 } })).toThrow(/Choose the day/);
+    expect(() => api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: TOMORROW, sentPart: 0, group: true } })).toThrow(/not its group/);
     expect(JSON.stringify(step())).toBe(before);
   });
 });

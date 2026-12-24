@@ -217,6 +217,45 @@ describe("operator steps in a plan", () => {
     expect(launcher.started.at(-1)?.task.id).toBe(deploy.id);
   });
 
+  it("undoes a let go before later work starts, and refuses once it has", async () => {
+    const { api, launcher, tick } = setup();
+    const { plan, dns, deploy } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    const code = operatorStepCode(dns.id);
+    const status = () => api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status;
+    api.markBoardStep(code, { letGo: { why: "Not doing it." } });
+    expect(status()).toBe("skipped");
+    api.markBoardStep(code, { done: false });
+    expect(status()).toBe("ready");
+    const step = api.board().steps.find((item) => item.code === code);
+    expect(step?.doneAt ?? null).toBeNull();
+    expect(step?.letGo).toBeUndefined();
+    api.markBoardStep(code, { letGo: {} });
+    await tick();
+    expect(launcher.started.at(-1)?.task.id).toBe(deploy.id);
+    expect(() => api.markBoardStep(code, { done: false })).toThrow(/has already started/);
+    expect(api.board().steps.find((item) => item.code === code)?.letGo).toBeDefined();
+  });
+
+  it("undoing the mark that finished a plan opens the plan again, let go or done", async () => {
+    for (const mark of [{ letGo: {} }, { done: true }]) {
+      const { api, tick } = setup();
+      const only = api.addPlan("ppn", { title: "One step", outcome: "The domain works" });
+      const { id } = api.addTask("ppn", { planId: only.id, title: "Point the domain", acceptance: ["It resolves"], owner: "operator", instructions: [{ text: "Point it." }] });
+      api.setPlanStatus("ppn", only.id, "approved");
+      await tick();
+      const status = () => api.getProject("ppn").plans.find((item) => item.id === only.id)?.status;
+      api.markBoardStep(operatorStepCode(id), mark);
+      expect(status()).toBe("done");
+      api.markBoardStep(operatorStepCode(id), { done: false });
+      expect(status()).toBe("approved");
+      expect(api.getProject("ppn").tasks.find((task) => task.id === id)?.status).toBe("ready");
+    }
+  });
+
   it("keeps the loop's operator steps through a board import", async () => {
     const { api, launcher, tick } = setup();
     const { plan, dns } = mixedPlan(api);
