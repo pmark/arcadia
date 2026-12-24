@@ -103,6 +103,7 @@ import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, tas
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
+import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -307,6 +308,25 @@ export class LoopApi {
   workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
     const now = this.clock();
     return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
+  }
+
+  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while ARCADIA_TRIAGE is off. Reads only. */
+  triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): TriageView | null {
+    const result = this.triagePass(snapshot, launch);
+    if (!result) return null;
+    const since = new Date(this.clock().getTime() - 24 * 3_600_000).toISOString();
+    try {
+      const entries = handledSince(readTriageRecord(this.store.stateDir), since);
+      return { ...result, handled: { since, count: entries.length, entries: entries.slice(0, HANDLED_SHOWN) } };
+    } catch {
+      return { ...result, handled: null };
+    }
+  }
+
+  /** The pass alone, without the record: what the shared order needs. Null while ARCADIA_TRIAGE is off. */
+  triagePass(snapshot: ReturnType<typeof readWorkSnapshot> = this.workSnapshot(), launch = true): Triage | null {
+    if (!triageOn(this.env)) return null;
+    return triage(snapshot, { ...triageFacts(this.store, snapshot.projects.map((project) => project.slug), this.env), launch });
   }
 
   observeRequestWaits(): void {

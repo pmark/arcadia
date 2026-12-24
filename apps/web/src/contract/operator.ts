@@ -1346,6 +1346,7 @@ export interface CardAnswerInput {
 }
 
 export type { RankedWork } from "../../../../src/loop/workPriority.ts";
+export type { TriageItem, TriageView } from "../../../../src/loop/triage.ts";
 export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
@@ -1356,6 +1357,8 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
+  /** Every open thing with its verdict, and what Arcadia handled by itself (src/loop/triage.ts). Null while ARCADIA_TRIAGE is off. */
+  triage?(): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;

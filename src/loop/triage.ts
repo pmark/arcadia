@@ -1,0 +1,477 @@
+/**
+ * One triage pass over everything the loop knows (docs/loop.md, "Triage").
+ *
+ * Each open thing in the work snapshot gets one verdict, from four questions:
+ * who can act, how urgent it is, how important it is, and so what happens.
+ * The pass is a pure projection: it reads the snapshot and the records behind
+ * it, starts nothing, answers nothing, sends nothing and allows nothing. The
+ * screens draw its list and never judge again.
+ *
+ * Importance comes from the North Star (finished work reaching customers):
+ *
+ *   1  a customer or money is being harmed now   (no source reports this yet)
+ *   2  stops a release reaching customers
+ *   3  stops other work
+ *   4  would be good
+ *
+ * A level is only given on evidence. Where the records can't say what an
+ * item holds up, the level is null and the reason says so; it is never
+ * guessed down to 4. An item whose records couldn't be read gets the verdict
+ * "unread", and nothing built on this list may then say all clear.
+ *
+ * The record (<stateDir>/triage.json) keeps what was seen, the verdict and
+ * how it ended, so that "Arcadia handled it" can be counted and opened.
+ * `ARCADIA_TRIAGE=1` turns the pass on; off, nothing here runs.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { BoardStep } from "./board.js";
+import { isDeployStep } from "./deployStep.js";
+import { notYours } from "./notYours.js";
+import { isSettled } from "./model.js";
+import { withFileLock, writeJsonAtomic, type LoopStore } from "./store.js";
+import type { DecisionCard, LoopProject, LoopTask } from "./types.js";
+import { readWorkBoard, readWorkProject } from "./workInputs.js";
+import { cardItemId, readWorkSnapshot, type projectWorkSnapshot, type WorkItem } from "./workSnapshot.js";
+
+export const TRIAGE_ENV = "ARCADIA_TRIAGE";
+export const TRIAGE_FILE = "triage.json";
+/** Ended entries kept in the record; the oldest go first. Open entries are never dropped. */
+export const TRIAGE_KEEP = 500;
+/** Without a known return time, harm landing within this many hours is told at once. */
+export const SOON_HOURS = 12;
+
+export const triageOn = (env: NodeJS.ProcessEnv = process.env): boolean => env[TRIAGE_ENV] === "1";
+
+type Snapshot = ReturnType<typeof projectWorkSnapshot>;
+
+export type TriageLevel = 1 | 2 | 3 | 4;
+export type TriageActor = "arcadia" | "operator" | "outside";
+/** When harm lands if nobody acts. "none" means the records hold no date, not that there is no deadline. */
+export type TriageUrgency = { kind: "now"; since: string } | { kind: "date"; at: string } | { kind: "none" };
+export type TriageVerdict = "handle" | "watch" | "tell-now" | "tell-brief" | "let-go" | "unread";
+
+export interface TriageItem {
+  /** Stable across passes: the work snapshot's item id. */
+  key: string;
+  /** Usually one. A shared cause names several; a host-wide one names none. */
+  projects: string[];
+  title: string;
+  actor: TriageActor;
+  urgency: TriageUrgency;
+  /** Null: the records don't establish what this holds up. */
+  level: TriageLevel | null;
+  verdict: TriageVerdict;
+  /** One plain sentence: why this verdict. */
+  why: string;
+  /** The snapshot's next move for it (the first member's, for a shared cause). */
+  move: WorkItem["move"];
+  /** What the screens act on: the request, card, tasks and steps behind this item. */
+  source: { itemIds: string[]; requestIds: string[]; cardIds: string[]; taskIds: string[]; stepCodes: string[] };
+  /** The card's recommended option, when it has one. */
+  recommended: string | null;
+  effortMinutes: number | null;
+}
+
+export interface Triage {
+  observedAt: string;
+  /** Something behind this list couldn't be read or trusted. Never show calm over it. */
+  unread: boolean;
+  /** Projects whose records were all read. Only their items can be said to have ended. */
+  readable: string[];
+  /** The whole portfolio was read and trusted, so a project that isn't in it is really gone. */
+  whole: boolean;
+  /** Everything open, most pressing first. */
+  items: TriageItem[];
+  /** Keys of the items that are the operator's, in the order to show them. */
+  forOperator: string[];
+  counts: Record<TriageVerdict, number>;
+  revision: string;
+}
+
+/** The records behind the snapshot, read by the caller. A project that couldn't be read is simply absent. */
+export interface TriageFacts {
+  projects: ReadonlyMap<string, LoopProject>;
+  cards: readonly DecisionCard[];
+  board: readonly BoardStep[];
+  /** When the operator is next expected, if known. */
+  expectedBackAt?: string | null;
+  /** False where the operator can't start agents' steps by hand (the app's launch switch is off): such a step is then not theirs to act on. */
+  launch?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-setup", "do-step", "check-launch", "review-task"]);
+const VERDICT_ORDER: Record<TriageVerdict, number> = { "unread": 0, "tell-now": 1, "tell-brief": 2, "let-go": 3, "watch": 4, "handle": 5 };
+const stable = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const releaseTask = (task: LoopTask | undefined) => task?.boardCode?.toUpperCase().startsWith("DEPLOY-") === true;
+
+function urgencyOf(item: WorkItem, now: number): TriageUrgency {
+  if (!item.consequenceAt) return { kind: "none" };
+  return Date.parse(item.consequenceAt) <= now ? { kind: "now", since: item.consequenceAt } : { kind: "date", at: item.consequenceAt };
+}
+
+/** Rank of an urgency: already happening, then the nearest date, then no date on record. */
+function urgencyRank(urgency: TriageUrgency): number {
+  return urgency.kind === "now" ? -Infinity : urgency.kind === "date" ? Date.parse(urgency.at) : Infinity;
+}
+
+function levelWords(level: TriageLevel | null, held: number): string {
+  return level === 2 ? "It stops a release reaching customers" :
+    level === 3 ? (held ? `It holds up ${plural(held, "other step")}` : "It stops other work") :
+    level === null ? "What it holds up isn't on record" : "Nothing else waits on it";
+}
+
+/** The operator's verdict and its reason, from the level and when harm lands. */
+function tell(level: TriageLevel | null, held: number, urgency: TriageUrgency, horizon: number): Pick<TriageItem, "verdict" | "why"> {
+  const words = levelWords(level, held);
+  const lands = urgency.kind === "now" || (urgency.kind === "date" && Date.parse(urgency.at) <= horizon);
+  return {
+    verdict: lands ? "tell-now" : "tell-brief",
+    why: urgency.kind === "now" ? `${words}, and its date has passed.` :
+      lands ? `${words}, and its date comes before you are next expected.` :
+      urgency.kind === "date" ? `${words}. It can wait until ${urgency.at.slice(0, 10)}.` : `${words}. No date is on record, so it waits for your next visit.`
+  };
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The pass. Settled items (nothing left to do) are left out: the record
+ * notes how they ended. `items` come from one snapshot, so a caller that
+ * holds a snapshot never reads twice.
+ */
+export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "projects">, facts: TriageFacts): Triage {
+  const now = Date.parse(snapshot.observedAt);
+  const horizon = facts.expectedBackAt && Number.isFinite(Date.parse(facts.expectedBackAt))
+    ? Math.max(Date.parse(facts.expectedBackAt), now) : now + SOON_HOURS * 3_600_000;
+  const cards = new Map(facts.cards.map((card) => [card.id, card]));
+  const steps = new Map(facts.board.map((step) => [`${step.project}:${step.code}`, step]));
+  const judged: TriageItem[] = [];
+  const heldCount = new Map<TriageItem, number>();
+
+  for (const project of snapshot.projects) {
+    const record = facts.projects.get(project.slug);
+    const tasks = new Map(record?.tasks.map((task) => [task.id, task]));
+    const merging = new Set(project.waits.map((wait) => wait.taskId));
+    for (const item of project.items) {
+      if (item.move === "none") continue;
+      const card = item.cardId ? cards.get(item.cardId) : undefined;
+      const linked = item.tasks.map((task) => tasks.get(task.id)).filter((task): task is LoopTask => !!task);
+      const board = item.steps.map((step) => steps.get(`${project.slug}:${step.code}`)).filter((step): step is BoardStep => !!step);
+      const held = (item.heldTaskIds ?? []).map((id) => tasks.get(id));
+      const last = linked.at(-1)?.attempts.at(-1);
+      const urgency = urgencyOf(item, now);
+
+      // How important, on evidence only.
+      const release = board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
+      const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
+      // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
+      const level: TriageLevel | null = release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
+      const holds = item.heldTaskIds?.length ?? 0;
+
+      // Who can act, and so the verdict.
+      const mine = notYours(last);
+      const usage = last?.usageLimited === true && linked.at(-1)?.status !== "running";
+      let actor: TriageActor;
+      let verdict: TriageVerdict;
+      let why: string;
+      if (item.freshness !== "fresh" && (item.withheld || item.move === "refresh")) {
+        actor = item.owner === "operator" ? "operator" : "arcadia";
+        verdict = "unread";
+        why = "Its records couldn't be read or disagree, so Arcadia can't say whether it needs you.";
+      } else if (item.move === "review-task" && mine) {
+        actor = "arcadia";
+        verdict = "handle";
+        why = mine === "recovering" ? "It failed and Arcadia is trying it again by itself." : "It failed for a reason that is Arcadia's to deal with, not yours.";
+      } else if (item.move === "check-launch" && (facts.launch === false || !item.recommendable)) {
+        // An agent's step nobody can start by hand right now: starts are off, paused, at their limit, or its turn hasn't come.
+        actor = "arcadia";
+        verdict = "watch";
+        why = "It is an agent's step that can't be started right now. Arcadia keeps it until it can.";
+      } else if (OPERATOR_MOVES.has(item.move)) {
+        actor = "operator";
+        ({ verdict, why } = tell(level, holds, urgency, horizon));
+      } else if (item.owner === "operator") {
+        actor = "operator";
+        verdict = "watch";
+        why = "It is your step, and its turn hasn't come yet. Arcadia shows it when it has.";
+      } else if (linked.some((task) => merging.has(task.id))) {
+        actor = "outside";
+        verdict = "watch";
+        why = "The work is done and waits for its pull request to merge. Arcadia checks again by itself.";
+      } else if (usage) {
+        actor = "outside";
+        verdict = "watch";
+        why = "The coding agent ran out of usage. Arcadia starts it again when usage returns.";
+      } else if (board.some((step) => step.parked)) {
+        actor = "arcadia";
+        verdict = "watch";
+        why = "It is on the back burner and comes back by itself.";
+      } else {
+        actor = "arcadia";
+        verdict = "handle";
+        why = linked.some((task) => task.status === "running") ? "An agent is working on it." : "It is Arcadia's to do, in its turn.";
+      }
+      const entry: TriageItem = {
+        // One broken setup keeps one key however many cards it is behind, so the record follows the cause, not a card.
+        key: card?.fixIt && verdict !== "unread" ? `fix:${card.fixIt.check}:${card.fixIt.cause}` : item.id,
+        projects: [project.slug], title: item.title, actor, urgency, level, verdict, why, move: item.move,
+        source: {
+          itemIds: [item.id], requestIds: item.request ? [item.request.id] : [], cardIds: item.cardId ? [item.cardId] : [],
+          taskIds: item.tasks.map((task) => task.id), stepCodes: item.steps.map((step) => step.code)
+        },
+        recommended: card?.recommended ?? null, effortMinutes: item.effortMinutes
+      };
+      heldCount.set(entry, holds);
+      judged.push(entry);
+    }
+  }
+
+  // One broken setup behind several cards is one thing to tell, naming every project it touches.
+  const merged = new Map<string, TriageItem>();
+  for (const entry of judged) {
+    const first = merged.get(entry.key);
+    if (!first) {
+      merged.set(entry.key, entry);
+      continue;
+    }
+    first.projects = [...new Set([...first.projects, ...entry.projects])].sort();
+    for (const field of ["itemIds", "requestIds", "cardIds", "taskIds", "stepCodes"] as const) first.source[field].push(...entry.source[field]);
+    // The most important established level wins; with none at 3 or above, one unknown member keeps the cause unknown.
+    const known = [first.level, entry.level].filter((value): value is TriageLevel => value !== null);
+    const top = known.length ? Math.min(...known) as TriageLevel : null;
+    first.level = top !== null && top <= 3 ? top : known.length === 2 ? top : null;
+    if (urgencyRank(entry.urgency) < urgencyRank(first.urgency)) first.urgency = entry.urgency;
+    heldCount.set(first, Math.max(heldCount.get(first) ?? 0, heldCount.get(entry) ?? 0));
+    // The verdict and its reason follow the merged level and date.
+    if (first.actor === "operator" && entry.actor === "operator" && (first.verdict === "tell-now" || first.verdict === "tell-brief")) {
+      Object.assign(first, tell(first.level, heldCount.get(first) ?? 0, first.urgency, horizon));
+    } else if (VERDICT_ORDER[entry.verdict] < VERDICT_ORDER[first.verdict]) {
+      Object.assign(first, { verdict: entry.verdict, why: entry.why, actor: entry.actor });
+    }
+  }
+  const items = [...merged.values()];
+
+  // With something that matters open, a nice-to-have with no date isn't shown: it stays in the record.
+  const pressing = items.some((entry) => (entry.verdict === "tell-now" || entry.verdict === "tell-brief") && (entry.level === null || entry.level <= 3));
+  if (pressing) {
+    for (const entry of items) {
+      if (entry.verdict !== "tell-brief" || entry.level !== 4 || entry.urgency.kind !== "none") continue;
+      entry.verdict = "let-go";
+      entry.why = "Nothing else waits on it and no date is on record. It is kept, and shown once the more important things are clear.";
+    }
+  }
+
+  // Unknown importance sorts after 3 and before 4: it may matter, and nothing shows that it does.
+  const levelRank = (level: TriageLevel | null) => level ?? 3.5;
+  items.sort((a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || levelRank(a.level) - levelRank(b.level) ||
+    (urgencyRank(a.urgency) === urgencyRank(b.urgency) ? 0 : urgencyRank(a.urgency) < urgencyRank(b.urgency) ? -1 : 1) || stable(a.key, b.key));
+  const counts: Record<TriageVerdict, number> = { "handle": 0, "watch": 0, "tell-now": 0, "tell-brief": 0, "let-go": 0, "unread": 0 };
+  for (const entry of items) counts[entry.verdict] += 1;
+  return {
+    observedAt: snapshot.observedAt,
+    unread: snapshot.uncertain || counts.unread > 0,
+    readable: snapshot.projects.filter((project) => !project.uncertain).map((project) => project.slug).sort(),
+    whole: !snapshot.uncertain,
+    items,
+    forOperator: items.filter((entry) => entry.verdict === "tell-now" || entry.verdict === "tell-brief").map((entry) => entry.key),
+    counts,
+    revision: createHash("sha256").update(JSON.stringify(items)).digest("hex")
+  };
+}
+
+/** The importance of each snapshot item, by its id, for the shared order (workPriority.ts). Shared causes give every member their level. */
+export function triageLevels(result: Triage): Map<string, TriageLevel | null> {
+  return new Map(result.items.flatMap((entry) => entry.source.itemIds.map((id) => [id, entry.level] as const)));
+}
+
+// ---- the record ----
+
+export type TriageEnding = "arcadia" | "operator" | "gone";
+
+export interface TriageEntry {
+  key: string;
+  projects: string[];
+  title: string;
+  firstSeenAt: string;
+  verdict: TriageVerdict;
+  level: TriageLevel | null;
+  why: string;
+  /** When the verdict or level last changed. */
+  changedAt: string;
+  /** Earlier verdicts, oldest first, at most ten. */
+  earlier: { verdict: TriageVerdict; until: string }[];
+  /** Whether it was ever the operator's to act on. */
+  reachedOperator: boolean;
+  /** Tasks this entry stood in for while it was the operator's (a question's tasks), by their keys: they reached the operator too. */
+  marks?: string[];
+  endedAt: string | null;
+  /** How it ended: Arcadia finished it, the operator did, or it left the records. */
+  ending: TriageEnding | null;
+}
+
+export interface TriageRecord {
+  schema: 1;
+  updatedAt: string;
+  entries: TriageEntry[];
+}
+
+export const triagePath = (stateDir: string): string => path.join(stateDir, TRIAGE_FILE);
+
+export function readTriageRecord(stateDir: string): TriageRecord {
+  const file = triagePath(stateDir);
+  if (!existsSync(file)) return { schema: 1, updatedAt: "", entries: [] };
+  const value = JSON.parse(readFileSync(file, "utf8")) as TriageRecord;
+  if (value?.schema !== 1 || !Array.isArray(value.entries)) throw new Error("The triage record isn't in a form Arcadia can read.");
+  return value;
+}
+
+const told = (verdict: TriageVerdict) => verdict === "tell-now" || verdict === "tell-brief" || verdict === "let-go";
+
+/**
+ * Folds one pass into the record. An entry ends when its item is no longer
+ * open. `endedBy` says who ended each key that left the list; a key it
+ * doesn't know is "gone". An entry ends only when every project it names
+ * was read in full: an item missing from a partial read may still be open.
+ *
+ * A task that asks a question leaves the list while its question stands in
+ * for it, and comes back after the answer. So a told item marks its tasks'
+ * entries as having reached the operator, and a key that returns keeps that
+ * mark: work the operator answered for is never counted as handled alone.
+ */
+export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: string) => TriageEnding | null): TriageRecord {
+  const at = result.observedAt;
+  const open = new Map(result.items.map((entry) => [entry.key, entry]));
+  const entries = record.entries.map((entry) => ({ ...entry, earlier: [...entry.earlier] }));
+  const live = new Map(entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry]));
+  // An operator's item nobody could read may have been theirs to act on all along: it reaches them too, so the count errs low.
+  const reaches = (item: TriageItem) => told(item.verdict) || (item.verdict === "unread" && item.actor === "operator");
+  const stoodFor = (item: TriageItem) => reaches(item) ? item.projects.flatMap((project) => item.source.taskIds.map((id) => `task:${project}:${id}`)) : [];
+  // The marks are kept on the told entry, so a task first seen after its question was answered is still known to have reached the operator.
+  const reached = new Set([
+    ...entries.filter((entry) => entry.reachedOperator).flatMap((entry) => [entry.key, ...(entry.marks ?? [])]),
+    ...result.items.flatMap(stoodFor)
+  ]);
+  for (const entry of entries) entry.reachedOperator ||= reached.has(entry.key);
+  for (const item of result.items) {
+    const entry = live.get(item.key);
+    if (!entry) {
+      entries.push({
+        key: item.key, projects: item.projects, title: item.title, firstSeenAt: at, verdict: item.verdict, level: item.level, why: item.why,
+        changedAt: at, earlier: [], reachedOperator: reaches(item) || reached.has(item.key), endedAt: null, ending: null,
+        ...(stoodFor(item).length ? { marks: stoodFor(item) } : {})
+      });
+      continue;
+    }
+    if (entry.verdict !== item.verdict) entry.earlier = [...entry.earlier, { verdict: entry.verdict, until: at }].slice(-10);
+    if (entry.verdict !== item.verdict || entry.level !== item.level) entry.changedAt = at;
+    Object.assign(entry, { projects: item.projects, title: item.title, verdict: item.verdict, level: item.level, why: item.why });
+    entry.reachedOperator ||= reaches(item);
+    const marks = [...new Set([...(entry.marks ?? []), ...stoodFor(item)])];
+    if (marks.length) entry.marks = marks;
+  }
+  const readable = new Set(result.readable);
+  for (const entry of live.values()) {
+    // A project missing from a whole, trusted portfolio read was removed: its entries end too.
+    if (open.has(entry.key) || !(result.whole || entry.projects.every((project) => readable.has(project)))) continue;
+    entry.endedAt = at;
+    entry.ending = endedBy(entry.key) ?? "gone";
+  }
+  const ended = entries.filter((entry) => entry.endedAt).sort((a, b) => stable(a.endedAt!, b.endedAt!));
+  const dropped = new Set(ended.slice(0, Math.max(0, ended.length - TRIAGE_KEEP)));
+  return { schema: 1, updatedAt: at, entries: entries.filter((entry) => !dropped.has(entry)) };
+}
+
+/** Writes one pass to the record under its own lock. A pass older than the record's last one is dropped: it would reopen what has ended. */
+export function recordTriage(stateDir: string, result: Triage, endedBy: (key: string) => TriageEnding | null): TriageRecord {
+  const file = triagePath(stateDir);
+  return withFileLock(file, () => {
+    const record = readTriageRecord(stateDir);
+    if (record.updatedAt && Date.parse(result.observedAt) < Date.parse(record.updatedAt)) return record;
+    const next = foldTriage(record, result, endedBy);
+    writeJsonAtomic(file, next);
+    return next;
+  });
+}
+
+/**
+ * What Arcadia dealt with since a time, without it ever being the operator's
+ * to act on. An entry last seen unread is left out: a pass that couldn't
+ * read a project lists its finished work too, and nothing shows Arcadia did
+ * anything about it. The count errs low, never high.
+ */
+export function handledSince(record: TriageRecord, since: string): TriageEntry[] {
+  const from = Date.parse(since);
+  return record.entries.filter((entry) => entry.endedAt && entry.ending === "arcadia" && !entry.reachedOperator && entry.verdict !== "unread" && Date.parse(entry.endedAt) >= from)
+    .sort((a, b) => stable(b.endedAt!, a.endedAt!));
+}
+
+/** The list with what Arcadia dealt with by itself in the last day. `handled` is null when the record couldn't be read. */
+export type TriageView = Triage & { handled: { since: string; count: number; entries: TriageEntry[] } | null };
+
+/** How many handled entries one read carries; the count is always whole. */
+export const HANDLED_SHOWN = 50;
+
+// ---- reading the host ----
+
+/** The records behind a snapshot. What can't be read is left out; the snapshot already says it couldn't be read. */
+export function triageFacts(store: LoopStore, slugs: readonly string[], env: NodeJS.ProcessEnv = process.env): TriageFacts {
+  const attempt = <T>(get: () => T, otherwise: T): T => {
+    try {
+      return get();
+    } catch {
+      return otherwise;
+    }
+  };
+  const projects = new Map<string, LoopProject>();
+  for (const slug of slugs) {
+    const project = attempt(() => readWorkProject(store, slug), null);
+    if (project) projects.set(slug, project);
+  }
+  return {
+    projects, env,
+    cards: attempt(() => store.readCards().cards, []),
+    board: attempt(() => readWorkBoard(store.stateDir).board?.steps ?? [], [])
+  };
+}
+
+/** Who ended an item that left the list, from the records: the operator's answer or own step, or Arcadia's finished work. */
+export function triageEnding(facts: TriageFacts): (key: string) => TriageEnding | null {
+  return (key) => {
+    const [kind, slug, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "fix") {
+      // slug is the check and the rest is the cause: Arcadia closes the card when the check passes, or the operator says it is fixed.
+      const answers = facts.cards.filter((card) => card.fixIt?.check === slug && card.fixIt.cause === id && card.answer).map((card) => card.answer!.by);
+      return answers.includes("operator") ? "operator" : answers.length ? "arcadia" : null;
+    }
+    if (kind === "question" || kind === "card") {
+      const answers = facts.cards.filter((card) => cardItemId(card) === key && card.answer).map((card) => card.answer!.by);
+      return answers.includes("operator") ? "operator" : answers.length ? "arcadia" : null;
+    }
+    if (kind === "task") {
+      const task = facts.projects.get(slug)?.tasks.find((entry) => entry.id === id);
+      if (!task || !isSettled(task)) return null;
+      return task.owner === "operator" ? "operator" : "arcadia";
+    }
+    if (kind === "step") {
+      const step = facts.board.find((entry) => entry.project === slug && entry.code === id);
+      if (!step?.doneAt) return null;
+      return step.doneBy === "merged" || step.doneBy === "deployed" ? "arcadia" : step.doneBy ? "operator" : null;
+    }
+    return null;
+  };
+}
+
+/** One pass over the host as it is now, written to the record. The loop's tick calls it; reading the list never writes. */
+export function recordTriagePass(store: LoopStore, env: NodeJS.ProcessEnv, now: Date): Triage {
+  const snapshot = readWorkSnapshot(store, env, now);
+  const facts = triageFacts(store, snapshot.projects.map((project) => project.slug), env);
+  const result = triage(snapshot, facts);
+  recordTriage(store.stateDir, result, triageEnding(facts));
+  return result;
+}

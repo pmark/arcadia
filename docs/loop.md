@@ -206,6 +206,31 @@ A recovery start holds every rail a loop start does: the OFF switch, the project
 
 **The work landed another way.** `arcadia loop finished <slug> <taskId> "<proof>"` marks an agent task done when another thread or a hand-made pull request already did it. The proof (a link, a commit, a check) is kept on the task as its last result, its open card closes, and the tasks after it can start. Arcadia keeps the proof as said and doesn't check it. A running task, an operator step and a withdrawn task are refused.
 
+### Triage: one verdict for everything open
+
+Off by default; `ARCADIA_TRIAGE=1` turns it on. `src/loop/triage.ts` reads the shared work snapshot and gives every open thing, across every project, one verdict from four questions. It starts nothing, answers nothing, sends nothing and allows nothing: the screens draw its list and never judge again.
+
+| Question | Answers | Taken from |
+| --- | --- | --- |
+| Who can act? | Arcadia, the operator, or someone outside | The item's next move; a failure that is Arcadia's own (`notYours.ts`); a pull request waiting to merge; a coding agent out of usage |
+| How urgent? | Already happening, a date, or no date on record | The step's `consequenceAt` |
+| How important? | 1 a customer or money is harmed now, 2 stops a release reaching customers, 3 stops other work, 4 would be good, or not established | A deploy step or task it is or holds; the steps it holds up; a fix-it card's `blocks` |
+
+| Verdict | When |
+| --- | --- |
+| `handle` | Arcadia can act: the work is running, waiting its turn or being tried again |
+| `watch` | Someone outside must act, it is on the back burner, it is the operator's step whose turn hasn't come, or it is an agent's step that can't be started by hand right now (starts off, paused, at their limit, or the app's launch switch off); Arcadia checks again by itself |
+| `tell-now` | Only the operator can act, and the harm has landed or lands before they are next expected (12 hours when that isn't known) |
+| `tell-brief` | Only the operator can act, and it can wait for their next visit |
+| `let-go` | Level 4 with no date while something the operator is being told about, at levels 1 to 3 or of unknown level, is open. Kept in the list and the record, not shown |
+| `unread` | Its records couldn't be read or disagree. Nothing built on the list may say all clear |
+
+A level is given only on evidence. Nothing reports level 1 yet: it needs facts from outside the loop (payments, a site being down). Where the records don't say what an item holds up, the level is "not established", sorted after 3 and before 4, never guessed down, so such an item is never let go. One broken setup behind several cards (the same fix-it check and cause) is one item, keyed `fix:<check>:<cause>`, naming every project it touches; it takes the nearest date among them and their most important level (unknown, when one is unknown and none is at 3 or above).
+
+With the switch on, the shared order (`workPriority.ts`) sorts by level before "unblocks the most steps", and `GET /triage` in the operator app returns the list with each item's key, projects, level, urgency, verdict, one-sentence reason, recommended option and the request, card, task and step ids behind it.
+
+**The record.** Each tick folds one pass into `<stateDir>/triage.json`: when a thing was first seen, its verdict and earlier verdicts, and how it ended (Arcadia finished it, the operator did, or it left the records). An entry ends only when every project it names was read in full, or the whole portfolio was read and the project is no longer in it (a removed project that still has cards or board steps stays in the portfolio as unread, and nothing ends while it does), so a project that can't be read keeps its entries open for as long as that lasts. An entry last seen unread is never counted as handled. The tick records agents' steps as startable by hand even where the app's launch switch is off, so on such a host the handled count can run low, never high. A pass older than the record's last one is dropped. An operator's item that couldn't be read counts as having reached them. A task that asked the operator a question is never counted as handled by Arcadia alone, though its question stood in for it on the list. If the record can't be read it is left as it is, the tick logs "Triage record not written", and the list answers with `handled: null`. The list carries what Arcadia finished in the last day without it ever being the operator's to act on, so "handled 14 things" can be counted and opened. Open entries are never dropped; the newest 500 ended ones are kept.
+
 ### Project skills: workers keep their own
 
 Borrowed from Hermes Agent (github.com/NousResearch/hermes-agent), whose agent writes and improves its own skills after hard tasks. Code: `src/loop/skills.ts`.
