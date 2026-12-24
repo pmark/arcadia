@@ -148,7 +148,8 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           preferencesFile: preferencesPath(opts.stateDir),
           learned,
           selfSlug,
-          drafts: opts.drafts
+          drafts: opts.drafts,
+          preparedSteps: env.ARCADIA_PREPARED_STEPS === "1"
         })
       : undefined;
   return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, outputs: opts.outputs, approvals: opts.approvals, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });

@@ -199,7 +199,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
     // The approval deadline no longer applies once the host has changed.
     // Bound missing supervision separately, allowing the full install and
     // build timeouts plus an idle window. Keep all completed receipts.
-    if (release.phase === "checking-app" && app?.running !== revision &&
+    if (release.phase === "checking-app" && app?.running !== revision && app?.pending() !== revision &&
         at.getTime() - Date.parse(release.checkingSince ?? attempt.startedAt) >= Math.max(deadline, 30 * 60_000)) {
       throw new Error("App verification timed out after host changes. Check the running revision before approving any further deployment.");
     }
@@ -210,6 +210,9 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
       if (app.pending() !== revision) throw new Error("A different app revision is already queued. Launch again after that update.");
       const problem = app.restart(revision, attempt.id);
       if (problem) throw new Error(problem);
+      // The supervising app still has this restart queued, perhaps behind an open permission request. Say so now and
+      // then, so the missing-supervision timeout only ends a release that no app is looking after.
+      if (release.phase === "checking-app" && at.getTime() - Date.parse(release.checkingSince ?? attempt.startedAt) >= 5 * 60_000) save("checking-app");
       return null;
     }
     const run: Run = (cmd, ...args) => host.run(project.repoPath, workspace, cmd, args);

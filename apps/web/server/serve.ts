@@ -28,6 +28,7 @@ import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { liveAskCount } from "../../../src/loop/liveAsks.ts";
 import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
@@ -61,6 +62,8 @@ export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 export const NEW_PROJECT_ENV = "ARCADIA_NEW_PROJECT";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
 export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
+/** "1": the operator's own steps carry prepared messages and their earlier wording (off until proven on a phone). */
+export const PREPARED_STEPS_ENV = "ARCADIA_PREPARED_STEPS";
 
 /** The slice of LoopApi that refreshing the board needs. */
 export interface RefreshApiLike {
@@ -278,7 +281,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           },
           logDir: join(opts.stateDir, "web", "dev-services")
         });
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
@@ -330,6 +333,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
+    // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
+    const asks = liveAskCount(store);
+    if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
     return out;
   };
   const selfRestart =

@@ -15,6 +15,8 @@ import { Scope } from "../components/Scope.tsx";
 import { SheetBack } from "../components/BackButton.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
+import { PreparedMessage, SentQuestion, WaitingForReply } from "../components/PreparedMessage.tsx";
+import { awaitedPart, sentPatch } from "../design/preparedMessage.ts";
 import { Failed } from "../components/Reading.tsx";
 import { KindTag, LAUNCH_COMMAND, LaunchProgressView, StepAction, StepGlyph, StepStatus, ago, latestLine, preparationFor, remembered, shownCode } from "./Focus.tsx";
 import { ticksAfterSave, ticksFromBoard, type Ticks } from "./ticks.ts";
@@ -61,7 +63,7 @@ function SelectedStepSheet({
   const { step, stale, review, adopt } = useStepSelection(code, board.steps.find((s) => s.code === code));
   const mark: MarkStep = async (source, patch) => {
     const saved = await source.markStep(code, { ...patch, expectedRevision: step?.selectionRevision });
-    adopt(saved);
+    adopt(saved, patch.restoreWording);
     return saved;
   };
   // Return to the place that opened the step, including Zen. A standalone link closes onto Focus.
@@ -77,6 +79,18 @@ function SelectedStepSheet({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // Sent, and waiting for someone's reply: the operator's part is over for now.
+  const waiting = !!board.preparedSteps && !!step?.parked?.waitingOn && !step.doneAt;
+  // Taking the send back, or a reply, swaps the closing screen for the step: focus lands on its title.
+  const wasWaiting = useRef(waiting);
+  useEffect(() => {
+    const title = wasWaiting.current && !waiting ? ref.current?.querySelector<HTMLElement>("#step-title") : null;
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+    wasWaiting.current = waiting;
+  }, [waiting]);
   const project = step ? board.projects.find((p) => p.slug === step.project) : undefined;
   const pending = usePendingLaunch(code);
   const launchedNow = step && pending ? launchProgress(step, pending) : null;
@@ -126,13 +140,15 @@ function SelectedStepSheet({
               )}
               <button type="button" className="btn" onClick={review}>Review this step again</button>
             </div>
+          ) : waiting ? (
+            <Waiting step={step} mark={mark} onClose={close} />
           ) : step.kind === "you" ? (
             <Instructions key={step.selectionRevision} step={step} board={board} mark={mark} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
-          {step && !stale && <ParkPanel key={`park-${step.code}`} step={step} board={board} onSaved={adopt} />}
+          {step && !stale && !waiting && <ParkPanel key={`park-${step.code}`} step={step} board={board} onSaved={adopt} />}
         </div>
       </Scope>
     </>
@@ -171,6 +187,30 @@ function StepAsk({ step, board, portfolio }: { step: BoardStep; board: Board; po
 
 type MarkStep = (source: OperatorSource, patch: StepPatch) => Promise<BoardStep>;
 
+/** The step's message went out: what it waits for, in place of its instructions. */
+function Waiting({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClose: () => void }) {
+  const { run, busy, error } = useWrite();
+  return <WaitingForReply step={step} busy={busy} error={error} onMark={(patch) => void run((s) => mark(s, patch))} onClose={onClose} />;
+}
+
+/** The last rewrite of this step, why, and the way back to the words before it. */
+function Reworded({ step, busy, onRestore }: { step: BoardStep; busy: boolean; onRestore: () => void }) {
+  const last = step.revisions?.at(-1);
+  if (!last || step.doneAt) return null;
+  return (
+    <details className="t-small">
+      <summary>This step was reworded</summary>
+      <div className="stack">
+        <p style={{ margin: 0 }}>{last.why}</p>
+        <p style={{ margin: 0 }}>Before: “{last.title}”</p>
+        <button type="button" className="btn" disabled={busy} onClick={onRestore}>
+          Put the earlier wording back
+        </button>
+      </div>
+    </details>
+  );
+}
+
 function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Board; ask: React.ReactNode; mark: MarkStep }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
@@ -184,6 +224,15 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
   const checked = new Set(ticks.ticks);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
+  const prepared = !!board?.preparedSteps && !step.doneAt;
+  // Back after waiting for a reply that may not have come: waiting longer is one tap away, and still not a postponement.
+  const awaited = prepared ? awaitedPart(step, ticks.ticks) : null;
+  const [waitLonger, setWaitLonger] = useState(false);
+  const noReply = useRef<HTMLButtonElement>(null);
+  const stopWaitLonger = () => {
+    setWaitLonger(false);
+    requestAnimationFrame(() => noReply.current?.focus());
+  };
   const list = useRef<HTMLOListElement>(null);
   const toggle = (i: number) => {
     // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
@@ -229,15 +278,29 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
 
       <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
-          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)} />
+          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)}
+            message={prepared && i === current && line.message ? <PreparedMessage code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
         ))}
       </ol>
+
+      {awaited !== null &&
+        (waitLonger ? (
+          <SentQuestion again who={lines[awaited].message!.to} busy={busy} onCancel={stopWaitLonger} onSent={(on) => void run((s) => mark(s, sentPatch(awaited, on)))} />
+        ) : (
+          <div className="row">
+            <button type="button" ref={noReply} className="btn" onClick={() => setWaitLonger(true)}>
+              No reply yet
+            </button>
+          </div>
+        ))}
 
       {error && (
         <p className="t-small" role="alert">
           <StatusGlyph status="failed" size="sm" /> {error.message}
         </p>
       )}
+
+      {prepared && <Reworded step={step} busy={busy} onRestore={() => void run((s) => mark(s, { restoreWording: true }))} />}
 
       {!step.doneAt && board && <Preparation step={step} board={board} />}
 
@@ -308,6 +371,7 @@ function Instruction({
   current,
   last,
   busy,
+  message,
   onToggle
 }: {
   line: BoardInstruction;
@@ -316,6 +380,8 @@ function Instruction({
   current: boolean;
   last: boolean;
   busy: boolean;
+  /** The part's prepared message, which takes the place of its "Done" button. */
+  message: React.ReactNode;
   onToggle: () => void;
 }) {
   const host = line.link ? safeHost(line.link) : null;
@@ -358,7 +424,8 @@ function Instruction({
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
-        {current && (
+        {message}
+        {current && !message && (
           <button type="button" className="btn btn-primary instruction-next" disabled={busy} onClick={onToggle}>
             {last ? "Done" : "Done, next part"}
             <span className="sr-only">: tick part {index + 1}</span>

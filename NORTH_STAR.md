@@ -1,65 +1,110 @@
 ---
 type: north_star
-target: The portfolio ships and earns every week on under an hour a day of the operator's time
+target: "Every week, finished work from my live products reaches customers, and my part is a few prepared minutes, even when it's hard to start."
 project: arcadia
-why: "Money and calm are what the operator wants. Unattended hours measured the engine, not the result: the engine is paused, headless runs may be metered, and the model vendors now bundle remote control, push, scheduling and voice. No vendor optimizes one maker's shipped, paid outcomes across a portfolio. Operator minutes per shipped change break ties."
-looks_like: "The Focus Board shows each week's releases and client deliveries across PPN, MIDI Opener and Number Trek, each tied to a customer or revenue number. The operator steers in under an hour a day, mostly by phone. Martin and two other makers do the same without his help, and some of them pay."
-updated: 2026-12-13
+why: "Building more doesn't help while finished work waits. What counts is work that reaches customers, and that takes follow-through as well as code. So Arcadia prepares the operator's part completely, and helps when a prepared step still doesn't happen."
+looks_like: "Each week shows which releases reached customers and from which product. Every step that needs the operator arrives ready: the words are written, the right page is open, and the time it takes is stated. If a prepared step still waits, Arcadia changes its approach instead of repeating the request. The whole portfolio stays under an hour a day, mostly by phone."
+updated: 2026-12-23
 gates:
-  - id: beats-a-claude-project
-    title: Arcadia matches or beats a Claude Project on the operator's real work
-    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#beta-side-by-side
+  - id: steps-arrive-ready
+    title: Every step that needs the operator arrives ready to do, and he finds nothing to fix in it
+    status: open
   - id: merged-means-shipped
     title: Merged work reaches users from the app through an Allow card
     action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#beta-merged-means-shipped
+  - id: weekly-releases
+    title: A release from a live product reaches customers every week
+    status: open
   - id: ppn-site-through-arcadia
     title: A paid PPN site (payment recorded) is delivered through Arcadia in eight operator hours or fewer
     action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#ppn-delivery-template
-  - id: outside-makers-stay
-    title: Martin keeps using it for a month (two strangers follow once the beta opens wider)
-    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#martins-month
-  - id: strangers-pay
-    title: At least three distinct non-friend payers pay for one named outcome before any paid tier is built
-    action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#strangers-pay-test
 ---
 
 # Arcadia North Star
 
+> Every week, finished work from my live products reaches customers, and my
+> part is a few prepared minutes, even when it's hard to start.
+
+"My" is the operator, who approved this wording on 2026-12-23.
+
 This is **Arcadia's own** target. The workspace `NORTH_STAR.md` stays the
-portfolio-wide target. Arcadia reads only the workspace file today, so this
-file is for people and agents until `support-per-project-north-star` teaches
-the loader to read it. It uses the same schema, so it becomes live without an
-edit. It deliberately omits the `arcadia: v1` marker: `docs sync` does not know
-the `north_star` type yet and would report this file as a schema error in
+portfolio-wide target. Arcadia's Now and Path screens read only the workspace
+file today; its Roadmap reads this one. `support-per-project-north-star` should
+teach the rest to read it. It uses the same schema, so it becomes live without
+an edit. It deliberately omits the `arcadia: v1` marker: `docs sync` does not
+know the `north_star` type yet and would report this file as a schema error in
 Arcadia's own repository. `support-per-project-north-star` should register the
 type and restore the marker.
 
 ## Right now
 
-The operator, 2026-12-13, 3:47 PM Pacific: "our exclusive focus should be on
-releasing the Operator app to beta testers by next Friday." The first two
-gates are also the beta's gates. Everything else in the plan waits until the
-beta ships on Friday 2026-12-18. The plan is
-[`docs/plans/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work.md`](docs/plans/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work.md).
+The operator's order, 2026-12-21: launch Number Trek, then PPN. Arcadia's own
+work gives way to both. In Arcadia, the first job is making the operator's
+steps arrive ready to do.
 
-## Why this target, and why now
+**Waiting until finished work reaches customers reliably every week:** the
+Operator app beta, makers outside the operator, and charging strangers. On
+2026-12-17 the operator put off the beta planned for 2026-12-18 until the app is
+radically better. Three gates moved here on 2026-12-23. Their Actions stay in the draft
+[beta plan](docs/plans/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work.md):
 
-The operator asked how Arcadia makes money, and then asked Mira (Investigator)
-for the most realistic conclusions. Those conclusions, the evidence and the
-experiments that could change them are in the ongoing study
-[`docs/strategy/studies/how-arcadia-makes-money.md`](docs/strategy/studies/how-arcadia-makes-money.md).
-In short:
+- `beats-a-claude-project` (Action `beta-side-by-side`)
+- `outside-makers-stay` (Action `martins-month`)
+- `strangers-pay` (Action `strangers-pay-test`)
 
-- Running coding agents is now free (T3 Code, Orca) or bundled by the vendors
-  (Claude Code's remote control, scheduled tasks, channels and voice; Codex in
-  the ChatGPT app). Arcadia shouldn't compete there.
-- The realistic money over the next 12 months is the portfolio (PPN first),
-  with Arcadia as the engine behind it. Arcadia stays free and open.
-- Arcadia's best kernel is a single step list shared by agents and the
-  operator. So far it is proven only for him.
+Anything that plan holds until one of these gates passes stays held. The plan
+also makes the paid PPN site depend on the beta. That dependency is out of date
+and needs an Agent Ask to remove.
 
-So the target measures shipped, paid outcomes and the operator's time, not
-unattended hours.
+## The bar for the operator's part
+
+The operator, 2026-12-23: "the preparation quality and UX must be perfect."
+
+A step is ready when the operator can finish it without looking anything up,
+rewriting anything or wondering what happens next:
+
+- Arcadia has already done every part that doesn't need him.
+- The words are written, and the link opens the exact page.
+- It states how long it takes and what happens afterwards.
+- Everything in it was checked just before it reached him.
+
+One wrong link, stale fact or missing detail means the step wasn't ready. That
+is Arcadia's defect to fix, not the operator's delay.
+
+**Preparation is necessary, but it isn't the whole answer.** A perfectly
+prepared step can still be hard to start. When one waits, Arcadia tries another
+way: a smaller first step, a rehearsal, a short conversation, or asking whether
+the task still matters. [`docs/design/OPERATOR-VISION.md`](docs/design/OPERATOR-VISION.md)
+says how, and when to leave him alone.
+
+## Measures
+
+- **Primary: releases that reach customers each week**, from the operator's
+  live products. Merged code, an internal deploy or a submission still in
+  review doesn't count until a customer can use it.
+- **Limit: the operator's time.** The whole portfolio stays under an hour a
+  day. A release that breaks the limit isn't a full success.
+- **Check: portfolio revenue each month.** It shows whether the releases were
+  worth finishing. It isn't the goal for any one week.
+- **Diagnosis: where finished work waits**, on the operator, on Arcadia or on
+  someone else, counted as `OPERATOR-VISION.md` describes.
+
+## The gates
+
+A gate that names an Action takes its status, and its thresholds, from that
+Action. `steps-arrive-ready` and `weekly-releases` name none yet, so their
+status is declared here. Link each one once a Plan holds its Action.
+
+## Why this target
+
+- **Finished work was waiting.** More building doesn't fix that. Releasing
+  does, and releasing often needs a few minutes that only the operator can give.
+- **The money conclusion still holds.** The realistic income over the next 12
+  months is the portfolio, with Arcadia as the free, open engine behind it. The
+  evidence is in
+  [`docs/strategy/studies/how-arcadia-makes-money.md`](docs/strategy/studies/how-arcadia-makes-money.md).
+- **Running agents is not the edge.** The vendors bundle that. Helping one
+  person follow through across a whole portfolio is what Arcadia adds.
 
 ## The larger vision this serves
 
@@ -73,20 +118,6 @@ What stays is a mostly hands-free voice mode, so the operator can keep a
 development flow going away from the screen. Accessible output still earns
 money where the buyer needs it (for example, accessible sites for PPN's clients).
 
-## Measures
-
-- operator minutes per shipped change
-- releases and deliveries per week
-- portfolio revenue per month
-- weekly active outside makers
-- paying strangers
-
-## The gates
-
-Each gate takes its status from the Action it names, so this list never needs
-maintaining by hand. Each gate's thresholds are that Action's acceptance
-criteria.
-
 ## History
 
 - **2026-11-18:** The one-click whole-Plan goal was retired as superseded.
@@ -98,5 +129,9 @@ criteria.
 - **2026-12-02:** He logged the broader vision as current thinking.
 - **2026-12-10:** He paused engine work indefinitely (`docs/strategy/current.md`).
 - **2026-12-13:** He asked for the North Star to be updated from the
-  monetization study. The unattended-stretches target was replaced by the one
-  above. The engine's records stay as they are, paused, not deleted.
+  monetization study. The unattended-stretches target was replaced by "The
+  portfolio ships and earns every week on under an hour a day of the operator's
+  time." The engine's records stay as they are, paused, not deleted.
+- **2026-12-23:** He approved the current target. It counts releases that reach
+  customers, makes his time a limit and revenue a check, and adds follow-through.
+  The side-by-side, outside-maker and paying-stranger gates moved to "Waiting".

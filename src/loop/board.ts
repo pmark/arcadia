@@ -13,11 +13,11 @@
 import { notYours, type NotYours } from "./notYours.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import type { BoardCameBack, BoardParked } from "./backBurner.js";
+import { followWait, type BoardCameBack, type BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
+import { keepMessages, MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
 import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
 import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
@@ -165,11 +165,23 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
   if (title !== undefined) step.title = title;
   if (detail !== undefined) step.detail = detail;
   if (instructions !== undefined) {
-    step.checked = ticksAfterRewrite(step.instructions ?? [], instructions, step.checked ?? []);
+    const earlier = { instructions: step.instructions ?? [], checked: step.checked ?? [] };
+    step.checked = ticksAfterRewrite(earlier.instructions, instructions, step.checked ?? []);
     step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
+    followWait(step, earlier, now.toISOString());
   }
   return step;
+}
+
+/**
+ * Puts a step's previous wording back, as one more rewrite, so nothing is lost
+ * and doing it twice returns to where it was.
+ */
+export function restoreWording(step: BoardStep, by: string, now: Date): BoardStep {
+  const before = step.revisions?.at(-1);
+  if (!before) throw new Error(`${step.code} has no earlier wording to put back.`);
+  return reviseStep(step, { title: before.title, detail: before.detail, ...(before.instructions?.length ? { instructions: before.instructions } : {}), why: "Put the earlier wording back.", by }, now);
 }
 
 /** A pull request as a refresh last read it. */
@@ -453,6 +465,8 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     before.delete(step.code.toUpperCase());
     report.updated.push(step.code);
     const kept: BoardStep = { ...step };
+    // A prepared message was written in Arcadia, not in the board file: it stays while its line does.
+    if (step.kind === "you" && step.instructions && old.instructions?.length) kept.instructions = keepMessages(old.instructions, step.instructions);
     if (old.taskId && old.project === step.project) kept.taskId = old.taskId;
     if (old.planTask && old.project === step.project) kept.planTask = old.planTask;
     if (old.doneAt) {
@@ -466,15 +480,16 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.live) kept.live = old.live;
     if (old.revisions?.length) kept.revisions = old.revisions;
     // The back burner is the operator's, not the board file's: an import never unparks or forgets.
-    if (old.parked) kept.parked = old.parked;
+    if (old.parked) kept.parked = structuredClone(old.parked);
     if (old.parkedTimes) kept.parkedTimes = old.parkedTimes;
-    if (old.cameBack) kept.cameBack = old.cameBack;
+    if (old.cameBack) kept.cameBack = structuredClone(old.cameBack);
     if (old.letGo) kept.letGo = old.letGo;
     // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).
-    if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], step.instructions ?? [], old.checked);
+    if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], kept.instructions ?? [], old.checked);
     if (old.checkedAt) kept.checkedAt = old.checkedAt;
+    if (step.kind === "you") followWait(kept, old, incoming.updatedAt);
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.

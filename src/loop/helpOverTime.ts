@@ -419,10 +419,13 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
     linked.some((task) => isSettled(task) || task.status === "done" || task.status === "skipped") || steps.some((entry) => entry.doneAt);
   const withdrawn = linked.some((task) => task.withdrawn) || steps.some((entry) => entry.letGo);
   const deferred = steps.some((entry) => entry.parked) || linked.some((task) => plans.get(task.planId)?.parked);
+  // Waiting for a reply isn't putting it off, so it isn't called the back burner.
+  const replyFrom = steps.find((entry) => entry.parked?.waitingOn)?.parked?.waitingOn?.who;
   const wait = item.wait;
   const suppressed: HelpSuppression | null =
     closed ? { cause: "closed", reason: "This request is closed, so no more help is prepared for it." } :
     withdrawn ? { cause: "withdrawn", reason: "This request was withdrawn or let go." } :
+    replyFrom ? { cause: "deferred", reason: `This request is waiting for ${replyFrom} to reply.` } :
     deferred ? { cause: "deferred", reason: "This request is on the back burner until it comes back." } :
     !scopeOk ? { cause: "changed", reason: "This request changed. Help starts over once the new wording has its own wait." } :
     item.freshness !== "fresh" || !request.eligible || !wait || wait.eligibleMs === null || !wait.assistanceTimingReady

@@ -173,6 +173,10 @@ The pair stays above the composer with its thread mark (tap the name to open the
 
 With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking about (`revise_step`, that step only): the earlier wording is kept on the step (`revisions`), its ticks clear when the instructions change, and a note says what changed and why. A later `loop board import` of your board file puts your words back and keeps the history.
 
+### Steps that arrive prepared (off by default)
+
+With `ARCADIA_PREPARED_STEPS=1`, a part of your own step can carry a message written for you: who it's for and every word, on the step. Change it if you like, then **Share** opens the phone's share sheet (**Copy** where there is none). Arcadia never sends it, and closing the share sheet changes nothing. When you say you sent it, the step waits for the reply until the day shown, leaves your next steps, and says nothing more is needed. It comes back once on that day; waiting never counts as putting it off. Rowan writes the message with `revise_step` (`message`, `message_to`, `message_part`), and **Put the earlier wording back** undoes any rewrite. In a board file it is `"message": { "to": "Sam", "body": "…" }` on an instruction. Turn the switch off and steps look as they did. Try it on fixtures: `?source=fixtures&prepared=1#/board/PPN-5`.
+
 ## Keep pull requests moving (PR flow, off by default)
 
 No pull request should sit ready and unmerged. With `ARCADIA_PR_FLOW=1` the app sweeps every open pull request in the registered Projects' repositories (plus `ARCADIA_PR_FLOW_REPOS` and `ARCADIA_COORDINATOR_REPOS`, comma-separated owner/name) every 10 minutes (`ARCADIA_PR_FLOW_MINUTES`) and sorts each into one stage with one move: needs a fix (Ellis), needs review (Sage), in review, checks running, draft, **ready to merge** or **stale** (untouched 7 days: archive). It starts the independent review a head needs on its own, once per head, two at a time, through the same review gate as the coordinator's merge verb.

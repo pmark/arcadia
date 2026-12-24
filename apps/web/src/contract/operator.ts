@@ -666,7 +666,12 @@ export interface BoardInstruction {
   undo?: string;
   /** What to have to hand before starting it. */
   materials?: string[];
+  /** A message this part asks the operator to send, written for them. Arcadia never sends it. */
+  message?: StepMessage;
 }
+
+export type { StepMessage } from "../../../../src/loop/types.ts";
+import type { StepMessage } from "../../../../src/loop/types.ts";
 
 /** A pull request as the board's last refresh read it. */
 export interface BoardPrState {
@@ -767,9 +772,14 @@ export interface StepPatch {
   checked?: number[];
   /** One part ticked or unticked, applied to the host's latest ticks. */
   tick?: { index: number; checked: boolean };
-  /** `group` parks the step's open group mates too, all or none. */
-  park?: { wake: ParkWake; why?: string; group?: boolean } | null;
+  /**
+   * `group` parks the step's open group mates too, all or none. `sentPart` says the operator sent
+   * that part's message: the step waits for the reply until its date, which isn't putting it off.
+   */
+  park?: { wake: ParkWake; why?: string; group?: boolean; sentPart?: number } | null;
   letGo?: { why?: string };
+  /** Puts the step's previous wording back, on its own. */
+  restoreWording?: boolean;
 }
 
 /** New words for a board step (OperatorSource.reviseStep); fields left out stay as they are. */
@@ -815,6 +825,8 @@ export interface Board {
   killed: boolean;
   /** Whether this host lets Launch start workers (ARCADIA_BOARD_LAUNCH=1), and why not. */
   launch: { on: boolean; reason: string | null };
+  /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): messages to share and wording to put back. Off or absent: neither shows. */
+  preparedSteps?: boolean;
 }
 
 /* ---------- App-owned shapes (not in the loop) ---------- */

@@ -62,6 +62,7 @@ import {
   prsLanded,
   readBoard,
   readPrs,
+  restoreWording,
   reviseStep,
   stepBusyReason,
   stepSelectionRevision,
@@ -77,13 +78,13 @@ import {
   type RunningApp,
   boardFile
 } from "./board.js";
-import { nextCheckedAt } from "./instructions.js";
+import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
-import { bringBack, letGo, park, planPark, wakeParked, type ParkWake } from "./backBurner.js";
+import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore, withFileLock } from "./store.js";
@@ -1584,7 +1585,7 @@ export class LoopApi {
   }
 
   /** The operator ticks instructions off, or marks a step done (or not done). */
-  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; tick?: { index: number; checked: boolean }; park?: { wake: ParkWake; why?: string; group?: boolean } | null; letGo?: { why?: string }; expectedRevision?: string }): BoardStep {
+  markBoardStep(code: string, patch: { done?: boolean; checked?: number[]; tick?: { index: number; checked: boolean }; park?: { wake: ParkWake; why?: string; group?: boolean; sentPart?: number } | null; letGo?: { why?: string }; restoreWording?: boolean; expectedRevision?: string }): BoardStep {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
     return updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
@@ -1607,6 +1608,10 @@ export class LoopApi {
     // Every check comes first: a refused mark changes neither the board nor the plan (#3730).
     const moves = [patch.park !== undefined, patch.letGo !== undefined, patch.done !== undefined].filter(Boolean).length;
     if (moves > 1) throw new Error("Park, let go and done are separate changes; send one at a time.");
+    if (patch.restoreWording) {
+      if (moves > 0 || patch.checked !== undefined || patch.tick !== undefined) throw new Error("Put the earlier wording back on its own, not with another change.");
+      return restoreWording(step, "operator", this.clock());
+    }
     if (patch.checked !== undefined && patch.tick !== undefined) throw new Error("Send either the whole list of ticks or one part's tick, not both.");
     const count = step.instructions?.length ?? 0;
     if ((patch.checked !== undefined || patch.tick !== undefined) && step.kind !== "you") throw new Error(`${step.code} is an agent's step; it has no instructions to tick.`);
@@ -1621,7 +1626,13 @@ export class LoopApi {
       return status === "running" || status === "needs-you";
     };
     let parking: BoardStep[] = [];
+    let waitingOn: ParkWaiting | undefined;
     if (patch.park) {
+      if (patch.park.sentPart !== undefined) {
+        const waiting = planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true);
+        if ("refusal" in waiting) throw new Error(waiting.refusal);
+        waitingOn = waiting.waitingOn;
+      }
       const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), this.clock());
       if ("refusal" in plan) throw new Error(plan.refusal);
       parking = plan.steps;
@@ -1645,7 +1656,7 @@ export class LoopApi {
       });
     }
     // One write for the whole group: every step passed before any is parked.
-    for (const s of parking) park(s, patch.park!.wake, patch.park!.why, "operator", at);
+    for (const s of parking) park(s, patch.park!.wake, patch.park!.why, "operator", at, waitingOn);
     if (patch.park === null) bringBack(step);
     if (patch.letGo) letGo(step, patch.letGo.why, at);
     if (patch.checked !== undefined) {
@@ -1699,7 +1710,7 @@ export class LoopApi {
     const board = readBoard(this.store.stateDir);
     const step = findStep(board, code);
     const now = this.clock();
-    reviseStep(step, input, now);
+    reviseStep(step, input.instructions ? { ...input, instructions: keepMessages(step.instructions ?? [], input.instructions) } : input, now);
     board!.updatedAt = now.toISOString();
     writeBoard(this.store.stateDir, board!);
     return step;

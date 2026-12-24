@@ -26,6 +26,14 @@ export interface BoardParked {
   wake: ParkWake;
   /** One line on why, optional. */
   why?: string;
+  /** Set when the operator sent this step's message: who it waits for, and the part (0-based) that sent it. Not a postponement. */
+  waitingOn?: ParkWaiting;
+}
+
+/** Whose reply a step waits for, and the part (0-based) whose message was sent. */
+export interface ParkWaiting {
+  who: string;
+  part: number;
 }
 
 /** Why a step came back, shown for a day after it does. */
@@ -34,6 +42,8 @@ export interface BoardCameBack {
   why: string;
   /** When its one return ping was taken to be sent (returns.ts); never sent twice for the same return. */
   pingedAt?: string;
+  /** Set when it came back from waiting for a reply: whose, and to which part's message. */
+  waitingOn?: ParkWaiting;
 }
 
 /** A Project is quiet with this many open (unparked) steps or fewer. */
@@ -125,14 +135,63 @@ export function wakeRefusal(wake: unknown): string | null {
   }
 }
 
-/** Parks a step. Mutates it. */
-export function park<S extends ParkableStep>(step: S, wake: ParkWake, why: string | undefined, by: "operator" | "arcadia", at: string): S {
+/** Parks a step. Waiting for someone's reply is not putting it off, so it doesn't count as a time parked. Mutates it. */
+export function park<S extends ParkableStep>(step: S, wake: ParkWake, why: string | undefined, by: "operator" | "arcadia", at: string, waitingOn?: ParkWaiting): S {
   const clean: ParkWake = wake.kind === "date" ? { kind: "date", on: new Date(wake.on).toISOString() } : wake.kind === "after" ? { kind: "after", step: wake.step } : { kind: wake.kind };
   const line = why?.replace(/\s+/g, " ").trim().slice(0, MAX_PARK_WHY);
-  step.parked = { at, by, wake: clean, ...(line ? { why: line } : {}) };
-  step.parkedTimes = (step.parkedTimes ?? 0) + 1;
+  step.parked = { at, by, wake: clean, ...(line ? { why: line } : {}), ...(waitingOn ? { waitingOn: { who: waitingOn.who, part: waitingOn.part } } : {}) };
+  if (!waitingOn) step.parkedTimes = (step.parkedTimes ?? 0) + 1;
   delete step.cameBack;
   return step;
+}
+
+/**
+ * Checks a "sent it" request: the part must carry a prepared message, and the
+ * wait needs a day to check back. Returns who it waits for, or the reason it's refused.
+ */
+export function planWaiting(step: { code: string; instructions?: readonly { message?: { to: string } }[] }, part: unknown, wake: unknown, group: boolean): { refusal: string } | { waitingOn: ParkWaiting } {
+  const message = Number.isInteger(part) ? step.instructions?.[part as number]?.message : undefined;
+  if (!message) return { refusal: `${step.code} has no message on that part, so there's no reply to wait for.` };
+  if ((wake as { kind?: unknown } | null)?.kind !== "date") return { refusal: "Choose the day to check back for a reply." };
+  if (group) return { refusal: "Waiting for a reply parks one step, not its group." };
+  return { waitingOn: { who: message.to, part: part as number } };
+}
+
+/** One line of a step, as far as waiting for a reply to it goes. */
+interface WaitLine {
+  text: string;
+  message?: { to: string; body: string } | undefined;
+}
+
+/**
+ * Keeps a wait for a reply on the message that was sent when the step's lines
+ * are rewritten. The message may have moved to another part, which stays
+ * ticked: it went. When it is gone or different, the wait no longer matches
+ * what the step says, so the step comes back quietly for a look. A part the
+ * operator had unticked was not sent after all, so nothing waits on it. Call it
+ * after the new lines and ticks are in place, with the lines and ticks from
+ * before. Mutates the step.
+ */
+export function followWait<S extends ParkableStep & { instructions?: WaitLine[]; checked?: number[] }>(step: S, before: { instructions?: readonly WaitLine[]; checked?: readonly number[] }, at: string): void {
+  const waiting = step.parked?.waitingOn ?? step.cameBack?.waitingOn;
+  if (!waiting) return;
+  if (!before.checked?.includes(waiting.part)) {
+    delete step.parked?.waitingOn;
+    delete step.cameBack?.waitingOn;
+    return;
+  }
+  const sent = before.instructions?.[waiting.part];
+  const same = (line: WaitLine | undefined) => !!sent?.message && line?.text === sent.text && line.message?.to === sent.message.to && line.message.body === sent.message.body;
+  const after = step.instructions ?? [];
+  const part = same(after[waiting.part]) ? waiting.part : after.findIndex(same);
+  if (part !== -1) {
+    waiting.part = part;
+    step.checked = [...new Set([...(step.checked ?? []), part])].sort((a, b) => a - b);
+  } else if (step.parked?.waitingOn) {
+    delete step.parked;
+    // The operator is told on the step itself, not with a ping.
+    step.cameBack = { at, why: `It was rewritten while waiting for ${waiting.who}.`, pingedAt: at };
+  } else delete step.cameBack?.waitingOn;
 }
 
 /** Brings a parked step back by hand. Mutates it. */
@@ -163,7 +222,8 @@ export function wakeReason<S extends ParkableStep>(step: S, steps: S[], now: Dat
   const wake = parked.wake;
   switch (wake.kind) {
     case "date":
-      return now.getTime() >= Date.parse(wake.on) ? "Its date came." : null;
+      if (now.getTime() < Date.parse(wake.on)) return null;
+      return parked.waitingOn ? `Time to see if ${parked.waitingOn.who} replied.` : "Its date came.";
     case "after": {
       const target = steps.find((s) => s.code.toUpperCase() === wake.step.toUpperCase());
       // An "after" never waits on nothing: a removed or let-go target brings the step back too.
@@ -195,8 +255,9 @@ export function wakeParked<S extends ParkableStep>(
   for (const step of steps) if (step.parked && done(step)) delete step.parked;
   const due = steps.filter(canWake).map((step) => [step, wakeReason(step, steps, now, done, running)] as const).filter(([, why]) => why !== null);
   for (const [step, why] of due) {
+    const waitingOn = step.parked?.waitingOn;
     delete step.parked;
-    step.cameBack = { at, why: why! };
+    step.cameBack = { at, why: why!, ...(waitingOn ? { waitingOn } : {}) };
   }
   return due.map(([step]) => step.code);
 }
