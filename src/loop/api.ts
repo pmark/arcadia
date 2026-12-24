@@ -973,7 +973,10 @@ export class LoopApi {
       task.status = "done";
       task.openCardId = null;
       task.pendingMerges = [];
+      task.mergedAt = at;
       task.updatedAt = at;
+      // Two tasks can wait on one question: it stays open for the other.
+      if (project.tasks.some((other) => other.openCardId === cardId)) cardId = null;
       settlePlanIfComplete(project, task.planId, new Date(at));
       return task;
     });
@@ -1799,12 +1802,12 @@ export class LoopApi {
       if (app && await app.contains(commit).catch(() => false)) running.add(commit);
     }
     const now = this.clock();
-    const releases = new Map<string, StoreRelease>();
+    const releases = new Map<string, { repoPath: string; live: StoreRelease | null }>();
     await Promise.all((store ? storeProjects(first.board) : []).map(async (slug) => {
       const repoPath = facts.projects.get(slug)?.repoPath;
       // A store that can't be read says nothing: the steps wait for the next refresh.
-      const live = repoPath ? await store!(repoPath).catch(() => null) : null;
-      if (live) releases.set(slug, { ...live, readAt: now.toISOString() });
+      const live = repoPath ? await store!(repoPath).catch(() => undefined) : undefined;
+      if (repoPath && live !== undefined) releases.set(slug, { repoPath, live: live && { ...live, readAt: now.toISOString() } });
     }));
     // Old report cards nobody read are filed, so they stop piling up as unanswered (written only when one is due).
     if (fileOldReports(structuredClone(this.store.readCards()), now) > 0) this.store.updateCards((file) => fileOldReports(file, now));
@@ -1818,7 +1821,9 @@ export class LoopApi {
       const current = new Map([...read].filter(([url]) => urls.has(url)));
       const report = applyRefresh(board, current, taskOf, now);
       const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, env: this.env }, now);
-      report.deployed = [...live.closed, ...closeLiveReleases(board, releases, taskOf, now)];
+      // A project moved to another folder meanwhile may be another app.
+      const stores = new Map([...releases].filter(([slug, found]) => facts.projects.get(slug)?.repoPath === found.repoPath).map(([slug, found]) => [slug, found.live]));
+      report.deployed = [...live.closed, ...closeLiveReleases(board, stores, taskOf, now)];
       report.trimmed = live.trimmed;
       foldDeploySteps(board);
       this.wakeVerifiedBoard(board, reserved, taskOf);

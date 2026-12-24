@@ -569,7 +569,7 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
     refreshedAt: board?.refreshedAt ?? null,
     refreshError: board?.refreshError ?? null,
     projects: (board?.projects ?? []).map((item) => {
-      const met = goalMet(item.goal ?? "", item.appStore);
+      const met = goalMet(item.goal ?? "", item.appStore, item.title);
       return { ...item, registered: project(item.slug) !== null, ...(met ? { goalMet: met } : {}) };
     }),
     steps: (board?.steps ?? [])

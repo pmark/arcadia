@@ -24,16 +24,18 @@ export interface StoreRelease {
 export type StoreReader = (repoPath: string) => Promise<Omit<StoreRelease, "readAt"> | null>;
 
 const RELEASE_VERB = /^(?:ship|submit|release|upload|publish|send)\b/i;
-/** A sentence that asks for more than the release is never settled by the release alone. */
-const MORE_THAN_ONE = /\b(?:and|then|after|plus)\b|[,;]|[.!?]\s+\S/i;
+const VERSION = /(?<![\d.$])v?(\d+(?:\.\d+){1,2})(?![\d.]*\d)/gi;
+/** What may surround the version. Any other word (screenshots, notes, "and", "then") asks for something the release alone doesn't settle. */
+const RELEASE_WORDS = /^(?:(?:the|our|a|an|new|app|version|build|update|release|to|on|in|for|review|\d+)\b\s*)*$/i;
 
-/** The version a sentence asks to ship to the App Store, when shipping it is all the sentence asks. */
-export function askedRelease(words: string): string | null {
+/** The version a sentence asks to ship to the App Store, when shipping it is all the sentence asks. `name`: the app's own, which it may say. */
+export function askedRelease(words: string, name = ""): string | null {
   const said = words.trim();
-  if (!RELEASE_VERB.test(said) || !/\bapp store\b/i.test(said) || MORE_THAN_ONE.test(said)) return null;
-  const own = said.replace(/\b(?:iOS|iPadOS|macOS|Xcode)\s+[\d.]+/gi, "");
-  const versions = [...own.matchAll(/(?<![\d.$])v?(\d+(?:\.\d+){1,2})(?![\d.]*\d)/gi)].map((match) => match[1]);
-  return versions.length === 1 ? versions[0] : null;
+  if (!RELEASE_VERB.test(said) || !/\bapp store\b/i.test(said)) return null;
+  const own = (name.trim() ? said.split(name.trim()).join(" ") : said).replace(/\b(?:iOS|iPadOS|macOS|Xcode)\s+[\d.]*\d/gi, " ");
+  const versions = [...own.matchAll(VERSION)].map((match) => match[1]);
+  const rest = own.replace(VERSION, " ").replace(RELEASE_VERB, "").replace(/\bapp store\b/i, " ").replace(/\(build \d+\)|\.$/gi, " ").trim();
+  return versions.length === 1 && RELEASE_WORDS.test(rest) ? versions[0] : null;
 }
 
 /** Whether the live version is the asked one or a later one. */
@@ -45,27 +47,29 @@ export function reached(live: string, asked: string): boolean {
 }
 
 /** One sentence when the store already has what the goal asks for, else null. */
-export function goalMet(goal: string, live: StoreRelease | undefined): string | null {
-  const asked = askedRelease(goal);
+export function goalMet(goal: string, live: StoreRelease | undefined, name?: string): string | null {
+  const asked = askedRelease(goal, name);
   return asked && live && reached(live.version, asked) ? `Reached: version ${live.version} is live on the App Store. This project is ready for its next goal.` : null;
 }
 
 /** Projects worth a lookup: the goal, or a step still open, asks for an App Store release. */
 export function storeProjects(board: BoardFile): string[] {
-  const waiting = new Set(board.steps.filter((step) => !step.doneAt && !step.keepOpen && askedRelease(step.title)).map((step) => step.project));
-  return board.projects.filter((project) => waiting.has(project.slug) || askedRelease(project.goal)).map((project) => project.slug);
+  return board.projects.filter((project) => askedRelease(project.goal, project.title)
+    || board.steps.some((step) => step.project === project.slug && !step.doneAt && !step.keepOpen && askedRelease(step.title, project.title))).map((project) => project.slug);
 }
 
-/** Writes what the store said onto the board and closes the steps it settles. Returns their codes. A step the operator reopened stays open. */
-export function closeLiveReleases(board: BoardFile, live: ReadonlyMap<string, StoreRelease>, taskOf: (step: BoardStep) => LoopTask | undefined, now: Date): string[] {
+/** Writes what the store said onto the board (null: it has no such app now) and closes the steps it settles. Returns their codes. A step the operator reopened stays open. */
+export function closeLiveReleases(board: BoardFile, live: ReadonlyMap<string, StoreRelease | null>, taskOf: (step: BoardStep) => LoopTask | undefined, now: Date): string[] {
   const closed: string[] = [];
   for (const project of board.projects) {
     const release = live.get(project.slug);
     if (release) project.appStore = release;
+    else if (release === null) delete project.appStore;
   }
+  const names = new Map(board.projects.map((project) => [project.slug, project.title]));
   for (const step of board.steps) {
     const release = live.get(step.project);
-    const asked = release && !step.doneAt && !step.keepOpen ? askedRelease(step.title) : null;
+    const asked = release && !step.doneAt && !step.keepOpen ? askedRelease(step.title, names.get(step.project)) : null;
     const status = taskOf(step)?.status;
     // A plan's own operator step is settled with its task, by the operator (operatorSteps.ts).
     if (!release || !asked || step.planTask || status === "running" || status === "needs-you" || !reached(release.version, asked)) continue;
@@ -80,10 +84,8 @@ export function closeLiveReleases(board: BoardFile, live: ReadonlyMap<string, St
 
 /** The app's bundle id from the project's own files: fastlane's Appfile, else the Xcode project's one app target. */
 export function bundleIdOf(files: { path: string; text: string }[]): string | null {
-  for (const file of files) {
-    const id = /Appfile$/.test(file.path) ? /^\s*app_identifier\s*\(?\s*["']([\w.-]+)["']/m.exec(file.text)?.[1] : undefined;
-    if (id) return id;
-  }
+  const named = new Set(files.filter((file) => /Appfile$/.test(file.path)).flatMap((file) => /^\s*app_identifier\s*\(?\s*["']([\w.-]+)["']/m.exec(file.text)?.[1] ?? []));
+  if (named.size > 0) return named.size === 1 ? [...named][0] : null;
   const ids = new Set(files.filter((file) => file.path.endsWith(".pbxproj"))
     .flatMap((file) => [...file.text.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([\w.-]+)"?;/g)].map((match) => match[1])));
   // Extensions and tests sit under the app's own id; two unrelated apps are a guess, so neither is used.
@@ -92,8 +94,8 @@ export function bundleIdOf(files: { path: string; text: string }[]): string | nu
 }
 
 export const appStoreReader: StoreReader = async (repoPath) => {
-  const { stdout } = await promisify(execFile)("git", ["-C", repoPath, "ls-files", "--", "*Appfile", "*project.pbxproj"], { encoding: "utf8", timeout: 30_000 });
-  const files = await Promise.all(stdout.split("\n").filter(Boolean).slice(0, 100).map(async (file) => ({ path: file, text: await readFile(path.join(repoPath, file), "utf8") })));
+  const { stdout } = await promisify(execFile)("git", ["-C", repoPath, "ls-files", "-z", "--", "*Appfile", "*project.pbxproj"], { encoding: "utf8", timeout: 30_000 });
+  const files = await Promise.all(stdout.split("\0").filter(Boolean).slice(0, 100).map(async (file) => ({ path: file, text: await readFile(path.join(repoPath, file), "utf8") })));
   const id = bundleIdOf(files);
   if (!id) return null;
   const response = await fetch(`https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(15_000) });

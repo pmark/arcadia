@@ -94,7 +94,9 @@ function workBoard(stateDir: string, writing = false) {
     const projects = board.projects.filter((entry) => (record(entry) && projectSlug(entry.slug) && string(entry.title) &&
       optional(entry.goal, string) && optional(entry.repo, string) &&
       (entry.stand === undefined || rows(entry.stand, string))) || reject(entry, "slug"))
-      .map((entry) => entry.stand === undefined ? { ...entry, stand: [] } : entry);
+      
+      // The same row, not a copy, so what a refresh writes on it is saved.
+      .map((entry) => entry.stand === undefined ? Object.assign(entry, { stand: [] }) : entry);
     const steps = board.steps.filter((step) => boardStep(step) || reject(step, "project"));
     return { stored: board, board: { ...board, projects, steps }, unknown, damagedProjects };
   } catch (error) {

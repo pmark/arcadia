@@ -2,7 +2,7 @@
  * An app's new version had been live on the App Store for days while its
  * board still said to ship the version before it: nothing ever asked the store.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -66,6 +66,27 @@ describe("a release the App Store already has", () => {
     }
   });
 
+  it("keeps what it read on an older board row, and drops it once the store has no such app", async () => {
+    const { api } = setup();
+    const file = path.join(api.store.stateDir, "board.json");
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    delete raw.projects[0].stand;
+    writeFileSync(file, JSON.stringify(raw));
+    await api.refreshBoard(noPrs, undefined, live("5.9"));
+    expect(api.board().projects[0].goalMet).toMatch(/5\.9/);
+    await api.refreshBoard(noPrs, undefined, async () => null);
+    expect(api.board().projects[0].goalMet).toBeUndefined();
+  });
+
+  it("ignores an answer read from a folder the project has since left", async () => {
+    const { api, open } = setup();
+    await api.refreshBoard(noPrs, undefined, async () => {
+      api.store.updateProject("tuner", (project) => { project.repoPath = "/somewhere/else"; }, new Date());
+      return { version: "5.9", releasedAt: null, url: null };
+    });
+    expect(open()).toHaveLength(4);
+  });
+
   it("leaves a step the operator reopened open", async () => {
     const { api, open } = setup();
     await api.refreshBoard(noPrs, undefined, live("5.9"));
@@ -86,7 +107,8 @@ describe("reading the words and the files", () => {
   it("takes one version from a sentence that asks only to ship it", () => {
     expect(askedRelease("Release v5.8.1 on the App Store")).toBe("5.8.1");
     expect(askedRelease("Submit 5.9 to the App Store for iOS 18.2")).toBe("5.9");
-    for (const words of ["Submit it to the App Store", "Send 5.9 to TestFlight", "Submit 5.8 or 5.9 to the App Store", "Submit 5.9 to the App Store, then buy it once", "Publish the $4.99 price on the App Store", "Check 5.9 on the App Store"]) {
+    expect(askedRelease("Ship Tuner Pro 5.9 to the App Store", "Tuner Pro")).toBe("5.9");
+    for (const words of ["Submit it to the App Store", "Send 5.9 to TestFlight", "Submit 5.8 or 5.9 to the App Store", "Submit 5.9 to the App Store, then buy it once", "Publish the $4.99 price on the App Store", "Upload screenshots for version 5.8 to the App Store", "Submit 5.8 release notes to the App Store", "Check 5.9 on the App Store"]) {
       expect(askedRelease(words), words).toBeNull();
     }
   });
@@ -100,6 +122,7 @@ describe("reading the words and the files", () => {
     expect(bundleIdOf([project("com.acme.tuner", "com.acme.tuner.widget", "com.acme.tunerTests")])).toBe("com.acme.tuner");
     expect(bundleIdOf([project("com.acme.a", "com.acme.b")])).toBeNull();
     expect(bundleIdOf([project("com.acme.a", "com.acme.b"), { path: "fastlane/Appfile", text: 'app_identifier("com.acme.a")' }])).toBe("com.acme.a");
+    expect(bundleIdOf(["a", "b"].map((app) => ({ path: `apps/${app}/fastlane/Appfile`, text: `app_identifier("com.acme.${app}")` })))).toBeNull();
   });
 });
 
@@ -125,6 +148,13 @@ describe("work that landed another way", () => {
     expect(done.attempts.at(-1)).toMatchObject({ outcome: "done", links: ["https://github.com/acme/tuner/pull/9"], summary: expect.stringContaining("Merged by hand") });
     expect(api.store.readCards().cards[0].answer).toMatchObject({ by: "arcadia" });
     expect(nextReadyTask(api.getProject("tuner"))?.task.id).toBe(next.id);
+  });
+
+  it("leaves a question open that another task still waits on", () => {
+    const { api, first, next } = stuckTask();
+    api.store.updateProject("tuner", (project) => { Object.assign(project.tasks.find((item) => item.id === next.id)!, { status: "needs-you", openCardId: "card_1" }); }, new Date());
+    expect(api.finishElsewhere("tuner", first.id, "Another thread shipped it.").mergedAt).toBeTruthy();
+    expect(api.store.readCards().cards[0].answer).toBeNull();
   });
 
   it("needs proof, and refuses a task a worker is on or one already done", () => {
