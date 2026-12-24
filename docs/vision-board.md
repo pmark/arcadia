@@ -133,3 +133,39 @@ reader to identify the selected promise, the urgent decision and the missing
 interval within five seconds. Keep that observation separate from the sample
 events. The built-app layout check is `node apps/web/scripts/check-focus-period.mjs`
 after `pnpm --filter arcadia-web build`.
+
+## Rehearse M2 · I can walk away (F07 F08 F12)
+
+In the app's sample projects, select `AR-1` and open **Rehearse walking away**.
+The rehearsal starts only after it replays the M1 focus period above and gets
+one alert and no missed urgent decisions. If that check fails, it shows "M2 waits
+for M1 proof" and offers no steps. Advance through these steps:
+
+1. **Say a passing idea** (16:40). Arcadia has capture consent, so the idea is
+   kept word for word. It shows the destination (Arcadia's back burner beside
+   the step) and the revival trigger ("When PR #12 merges"). Nothing is
+   classified or launched.
+2. **Say an idea for another project** (16:41). Private Practice Now has
+   capture consent off, so the save is refused, the reason is shown, and none
+   of the idea's text is kept.
+3. **Close the session abruptly** (16:52). No handoff is written.
+4. **Go off duty for the evening** (18:00–08:00). Only an agreed exception
+   alerts. Here that is the customer-facing outage at 22:15. The other three
+   events are held for the morning.
+5. **Come back the next morning** (09:00). The step's working record supplies
+   the hypothesis, the ruled-out paths, the evidence and the exact next action.
+   Next come the intervening changes, with the one that touches this thread
+   marked, and the M1 recheck on return.
+
+**I'm back on the thread** or **I lost the thread** records the reader's return
+time in the open dialog only. The view shows successful returns over attempts.
+The comparable baseline is shown as unknown because no return without recovery
+has been recorded. **Walk away again** adds an attempt. Code:
+`apps/web/src/views/walkAwayReplay.ts` and `WalkAway.tsx`. Tests:
+`walkAwayReplay.test.ts` and `apps/web/src/a11y/walkAway.test.tsx`. Built-app
+check: `node apps/web/scripts/check-walk-away.mjs` after
+`pnpm --filter arcadia-web build`.
+
+The rehearsal is sample-only. Live capture with consent, a stored working
+record and live off-duty routing aren't built. M2 isn't achieved until an
+observed return on real work is recorded and the operator recognizes it.
