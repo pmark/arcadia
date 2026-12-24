@@ -36,7 +36,7 @@ export function RecoveryRelease({ checkEarlier, onClose }: { checkEarlier: () =>
       <p>Follow a fictional Private Practice Now intake repair through one sample release. All records shown here are synthetic.</p>
       <section aria-label="Reproduction" className="stack">
         <h3>08:45 · Reproduce missing intake forms</h3>
-        <p>Sample support record · Three solo clinics reported forms missing from their intake queue.</p>
+        <p>Sample support record · Two solo clinics reported missing forms. The reproduction also covers a slow phone connection.</p>
         <ul>{intakeCases.map(({ id, reproduction }) => <li key={id}>{id} · {reproduction}</li>)}</ul>
       </section>
       {index >= 1 && <section aria-label="Regression tests" className="stack">
