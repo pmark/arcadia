@@ -37,13 +37,23 @@ interface KnownCause extends Omit<Cause, "members"> {
  * or a bill already dealt with, matches nothing.
  */
 const REFUSED_OVER_BILL: readonly RegExp[] = [
+  // GitHub's own note on a refused job.
+  /\bjobs? (?:was|were) not started because (?:recent account payments have failed|your spending limit)\b/i,
   /(?<!\bnot |\bnever |n['’]t |\bno longer )\bblocked by GitHub Actions billing\b(?![-_ ]\w)/i,
   /\bGitHub(?: Actions)? (?:won['’]t|will not|refuses to) (?:start|run)\b[^.\n]{0,160}\b(?:because of billing|payments? (?:have )?failed|failed payments?|spending[ -]limit)\b/i,
   /\bGitHub Actions blocked\b[^.\n]{0,120}\.\s[^.\n]{0,80}\bbilling or spending[ -]limit error\b/i
 ];
-/** "Not because of billing", "not a billing error": a report that rules the bill out is about something else. */
-const NOT_THE_BILL = /\b(?:(?:not|isn['’]t|wasn['’]t|never) (?:because|due|caused|a|an|about|over|related|the)|unrelated to|nothing to do with|rather than|no)\b[^.\n]{0,30}\b(?:billing|bill|payments?|spending[ -]limit)\b/i;
-const refusedOverBill = (text: string) => !NOT_THE_BILL.test(text) && REFUSED_OVER_BILL.some((words) => words.test(text));
+const BILL = /\b(?:billing|bill|payments?|spending[ -]limit)\b/i;
+/** The refusal itself is said with a "not" ("won't start", "was not started"); that one is no denial. */
+const REFUSAL = /\b(?:(?:wo|would|did|do|does|ca|could|was|were|is|are)n['’]t|(?:will|would|did|do|does|could|was|were|is|are) not|cannot)\s+(?:be\s+)?(?:start|run|begin)\w*/gi;
+const DENIAL = /\b(?:not|no|never|nothing|neither|nor|without|unrelated|unlikely|rather than|instead of|ruled out|rules out)\b|n['’]t\b/i;
+/** A sentence that names the bill and denies anything at all may be ruling it out, so the request asks for itself. */
+const deniesBill = (text: string) =>
+  text
+    .replace(REFUSAL, "")
+    .split(/[.;!?\n]/)
+    .some((sentence) => BILL.test(sentence) && DENIAL.test(sentence));
+const refusedOverBill = (text: string) => !deniesBill(text) && REFUSED_OVER_BILL.some((words) => words.test(text));
 
 /** Arcadia's own card for the same refusal (src/loop/fixIt.ts, check "github-jobs"). */
 const isGitHubBill = (card: DecisionCard) => (card.fixIt?.check as string | undefined) === "github-jobs";

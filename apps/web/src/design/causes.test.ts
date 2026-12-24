@@ -26,8 +26,12 @@ describe("requests with one cause", () => {
     expect(rest.map(({ id }) => id)).toEqual(["other"]);
   });
 
-  it("still knows the bill when the refusal itself is said with a not", () => {
-    expect(groupByCause([card("a", { body: "GitHub will not start jobs because of billing." })]).causes).toHaveLength(1);
+  it.each([
+    "GitHub will not start jobs because of billing.",
+    "GitHub Actions won't run the checks: recent payments have failed. The code itself is not at fault.",
+    "GitHub won't start this. The job was not started because recent account payments have failed or your spending limit needs to be increased."
+  ])("still knows the bill in %j", (body) => {
+    expect(groupByCause([card("a", { body })]).causes).toHaveLength(1);
   });
 
   it("takes in Arcadia's own fix-it card for the same bill", () => {
@@ -52,6 +56,9 @@ describe("requests with one cause", () => {
     "GitHub Actions passed after the billing issue was cleared; now lint fails.",
     "GitHub Actions won't start any jobs because the runner is offline, not because of billing.",
     "GitHub Actions blocked all jobs because the runner is offline. This is not a billing or spending-limit error.",
+    "GitHub Actions won't start any jobs; spending-limit is not the cause.",
+    "GitHub Actions won't start any jobs. A failed payment was ruled out.",
+    "PR #4 looked blocked by GitHub Actions billing, but it isn't.",
     "GitHub Actions blocked every job. That has nothing to do with the billing or spending-limit error."
   ])("leaves %j a request of its own", (body) => {
     expect(groupByCause([card("a", { body })]).causes).toEqual([]);
