@@ -192,6 +192,16 @@ describe("plain-language asks", () => {
       // A plain read of its own repository's address, at most filtered.
       expect(gh("gh api repos/pmark/arcadia/actions/runs --jq '.workflow_runs[0].status'").tier).toBe("routine");
       for (const command of ["gh api repos/pmark/arcadia/actions/secrets", "gh api repos/pmark/arcadia/../other/x", "gh api repos/pmark/arcadia/pulls --hostname evil.example", "gh api graphql -f query=x"]) expect(gh(command).tier, command).not.toBe("routine");
+      // A filter that starts with ".[" is a list filter, not a hidden folder.
+      for (const command of [
+        "gh api --paginate repos/pmark/arcadia/pulls/7/reviews --jq '.[] | {commit_id,state,author:.user.login,body}'",
+        "gh api repos/pmark/arcadia/pulls/7/reviews -q '.[0].state'",
+        "gh pr list --repo pmark/arcadia --json number --jq '.[].number'"
+      ]) expect(gh(command).tier, command).toBe("routine");
+      for (const command of [
+        "gh api repos/someone/else/pulls --jq '.[].number'", "gh api repos/pmark/arcadia/pulls --jq '.[] | env.GH_TOKEN'",
+        "gh api repos/pmark/arcadia/pulls --jq '.[].number' --input /etc/hosts", "gh api -X POST repos/pmark/arcadia/issues --jq '.[].number' -f title=x"
+      ]) expect(gh(command).tier, command).not.toBe("routine");
       // Chained with a piece that isn't routine: the whole command asks.
       expect(gh("gh run view 1 --repo pmark/arcadia && git push origin HEAD").tier).not.toBe("routine");
       asks("gh run view 1 --repo pmark/arcadia && git log -p", /Another part of this command/);

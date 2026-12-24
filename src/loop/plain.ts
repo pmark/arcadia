@@ -1755,6 +1755,11 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
       continue;
     }
     if (prose && /^--(message|body|title)=/.test(arg)) continue;
+    // gh's own jq filter (".[] | {state}") is never a file, however much it looks like a hidden folder.
+    if (program === "gh" && (arg === "--jq" || arg === "-q") && GH_JQ.test(args[index + 1] ?? "")) {
+      index += 1;
+      continue;
+    }
     const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
     if (value === "" || value === "-") continue;
     // Any word may name a secret file ("git add certs/server.pem", "git add api/.env").
