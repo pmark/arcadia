@@ -117,6 +117,10 @@ export async function startRecovery(deps: TickDeps, slug: string, report: Projec
 /** Gives back what Arcadia took over and can't go on with: the same card opens again. `all`: nothing may start now. */
 export function handBack(deps: Pick<TickDeps, "store" | "env">, slug: string, at: Date, all: boolean): void {
   const project = deps.store.requireProject(slug);
+  // Arcadia closed the card but stopped before it moved the task on: ask again rather than wait on a closed card.
+  const waitsOn = new Set(project.tasks.filter((task) => task.status === "needs-you").map((task) => task.openCardId));
+  const cutShort = (card: DecisionCard) => card.kind === "failed" && card.answer?.by === "arcadia" && waitsOn.has(card.id);
+  if (deps.store.readCards().cards.some(cutShort)) deps.store.updateCards((file) => file.cards.filter(cutShort).forEach((card) => { card.answer = null; }));
   const held = project.tasks.filter((task) => task.status === "failed" && task.attempts.at(-1)?.recovering);
   if (held.length === 0) return;
   const cardOf = failedCards(deps.store, slug);

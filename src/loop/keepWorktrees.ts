@@ -6,7 +6,7 @@
  * nothing to resume. Read from the loop's records each time, so a folder is
  * protected exactly as long as its task is open.
  */
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { LoopStore } from "./store.js";
 import type { LoopTask } from "./types.js";
@@ -33,7 +33,16 @@ export function neededWorktrees(stateDir: string): Map<string, string> {
   if (!existsSync(stateDir)) return out;
   const store = new LoopStore(stateDir);
   for (const slug of store.listProjectSlugs()) {
-    for (const task of store.requireProject(slug).tasks) {
+    let tasks: LoopTask[];
+    try {
+      tasks = store.requireProject(slug).tasks;
+    } catch {
+      // Whose folders these are can't be told, so none is tidied until the record reads again.
+      const runs = path.join(stateDir, "runs");
+      for (const worker of existsSync(runs) ? readdirSync(runs) : []) out.set(real(path.join(runs, worker, "worktree")), `The loop's record of "${slug}" can't be read.`);
+      continue;
+    }
+    for (const task of tasks) {
       for (const worker of neededWorkers(task)) out.set(real(path.join(stateDir, "runs", worker, "worktree")), `Its task is still open in the loop: "${task.title}" (${task.status}).`);
     }
   }

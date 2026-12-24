@@ -1342,9 +1342,10 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
         wakeProjectPlans(deps.store, slug, now());
         await settleStuck(deps, slug, now);
-        // Clearing a stuck task is the loop's own work, so it needs the loop on, unlike the watching above.
-        if (deps.store.readConfig().enabled && !deps.store.isKilled()) await recoverStuck(deps, slug, report, now);
-        else handBack(deps, slug, now(), true);
+        // Clearing a stuck task is the loop's own work, so it needs every loop switch on, unlike the watching above.
+        if (loopGate(deps.store, deps.env).state === "on") await recoverStuck(deps, slug, report, now);
+        // A process without ARCADIA_LOOP leaves alone what the timer's process took over; only a shared switch gives it back.
+        else if (!deps.store.readConfig().enabled || deps.store.isKilled()) handBack(deps, slug, now(), true);
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;
       }

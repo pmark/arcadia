@@ -98,7 +98,7 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
-import { recoveryOn } from "./recovery.js";
+import { recoveryFor, recoveryOn } from "./recovery.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -987,8 +987,8 @@ export class LoopApi {
           if (task.withdrawn || choice === "skip") task.status = "skipped";
           else if (choice === "escalate") {
             task.status = "failed";
-            // With recovery on, a fresh worker takes the blocker itself (recovery.ts); a proposal would only wait beside it.
-            if (recoveryOn(this.env) && this.store.readConfig().enabled) {
+            // A fresh worker takes the blocker itself when recovery may (recovery.ts); a proposal would only wait beside it.
+            if (recoveryOn(this.env) && this.store.readConfig().enabled && recoveryFor(project, task, card, this.env)) {
               task.updatedAt = at.toISOString();
               continue;
             }

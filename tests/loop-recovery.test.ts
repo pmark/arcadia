@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -229,6 +229,24 @@ describe("what stays the operator's", () => {
       await h.tick();
     }
     expect(h.launcher.started).toHaveLength(3);
+    // Past the ceiling no worker follows, so the blocker is kept as a proposal instead of vanishing.
+    expect(h.api.getProject("shop").proposals.map((item) => item.title)).toEqual(["Unblock: Ship it"]);
+  });
+
+  it("leaves a stuck task alone in a process without ARCADIA_LOOP, and asks again if a stop left its card closed", async () => {
+    const h = setup();
+    const { id } = h.add("Ship it");
+    await h.tick();
+    h.launcher.finish(1, blocked(SANDBOX));
+    const watcher = new LoopApi(h.state, {}, () => new Date("2026-12-24T12:05:00Z"));
+    await watcher.pollWorkers(h.deps);
+    expect(h.launcher.started).toHaveLength(1);
+    const cardId = h.task(id).openCardId;
+    // The card was closed for a new try, then the process stopped before the task moved on.
+    h.api.store.updateCards((file) => { file.cards.find((card) => card.id === cardId)!.answer = { optionId: null, note: null, answeredAt: "2026-12-24T12:05:00Z", by: "arcadia" }; });
+    await h.tick();
+    expect(h.task(id).status).toBe("running");
+    expect(h.launcher.started).toHaveLength(2);
   });
 
   it("does nothing by itself with ARCADIA_RECOVERY=0", async () => {
@@ -457,6 +475,9 @@ describe("tidy and a stopped worker's folder", () => {
     set("done");
     tidy();
     expect(existsSync(folder)).toBe(false);
+    // A record that can't be read keeps every folder, and tidy still runs.
+    writeFileSync(path.join(state, "projects", "shop.json"), "{");
+    expect([...neededWorktrees(state).keys()]).toEqual([folder]);
   });
 });
 
