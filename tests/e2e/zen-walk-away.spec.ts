@@ -6,6 +6,8 @@ import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
 import { OPERATOR_API_PREFIX } from "../../apps/web/src/contract/operator.ts";
 import { ALTERNATIVE, AT, CLIP, LISTEN, NEXT, RECAP, SETUP, VERIFY, walkAwayHost } from "./fixtures/walkAway.ts";
+// Register the rehearsal checks in the existing Operator CI entry point.
+import "./rehearsal-checks.ts";
 
 const run = promisify(execFile);
 const readout = (page: Page) => page.getByRole("complementary", { name: "Walk-away fixture" });

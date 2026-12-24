@@ -461,6 +461,52 @@ describe("vision checkpoints", () => {
   }, 40_000);
 });
 
+describe("built but not proven", () => {
+  it("stays open with Rowan as one follow-up per milestone after every step is done, until the operator recognizes the benefit", () => {
+    const { store, stateDir } = setUp();
+    let source = recovery();
+    const api = new LoopApi(stateDir, {}, checkpointTime, () => source);
+    const done = { status: "done" as const, mergedAt: "2026-12-18T15:00:00.000Z" };
+    plan(store, Object.entries(MILESTONE_MAP).map(([m, ids]) => task(m, `${m} · ${ids.join(" ")}`, done)));
+    const handoff = () => api.visionCheckpoints.run("handoff", { kind: "coordinator" });
+    const next = (id: string) => api.visionTrace(recovery()).intentions.find((i) => i.id === id)!.next;
+
+    const first = handoff();
+    expect(first.open.map((r) => [r.milestone, r.cause, r.owner])).toEqual(["M1", "M2", "M3", "M4", "M5"].map((m) => [m, "unproven", "rowan"]));
+    expect(first.lines.filter((l) => l.startsWith("Vision follow-up M"))).toHaveLength(5);
+    expect(api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: "M1" }).lines.join(" ")).not.toContain("unproven");
+    api.visionCheckpoints.acknowledge(first.occurrences);
+    expect(handoff()).toMatchObject({ changed: [], occurrences: [] });
+
+    // Partial proof briefs its own milestone again, and only that one.
+    const prove = (id: string) => {
+      rec(api, `reach-${id}`, { kind: "evidence", intention: id, stage: "reachable", ref: "http://127.0.0.1/#/focus", sourceRevision: FLOW.fingerprint }, rowanAgent);
+      rec(api, `use-${id}-seen`, { kind: "evidence", intention: id, stage: "in-use", ref: "the operator's focus period", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    };
+    prove("F10");
+    expect(next("F10")).toEqual({ kind: "proof", stage: "verified-in-use", owner: "rowan" });
+    expect(handoff().changed.map((r) => r.milestone)).toEqual(["M5"]);
+    const recognize = (id: string) => {
+      rec(api, `confirm-${id}`, { kind: "confirm", intention: id, observation: `use-${id}-seen` });
+      rec(api, `recognize-${id}`, { kind: "recognized", intention: id, ref: "It helped.", sourceRevision: FLOW.fingerprint });
+    };
+    recognize("F10");
+    expect(next("F10")).toEqual({ kind: "none" });
+    expect(handoff().open.map((r) => r.milestone)).toContain("M5"); // F11 is still unproven
+    prove("F11");
+    recognize("F11");
+    expect(handoff().open.map((r) => r.milestone)).toEqual(["M1", "M2", "M3", "M4"]);
+
+    // Losing the source proves nothing; a deferral takes the reminder's place.
+    source = { ...recovery(), status: "incomplete", intentions: [] } as unknown as VisionRecovery;
+    expect(handoff().open.filter((r) => r.cause === "unproven")).toHaveLength(4);
+    source = recovery();
+    for (const id of MILESTONE_MAP.M4) rec(api, `defer-${id}-later`, { kind: "deferral", intention: id, reason: "After launch.", wake: { kind: "date", on: "2027-02-01" } }, rowanAgent);
+    expect(handoff().open.map((r) => r.milestone)).toEqual(["M1", "M2", "M3"]);
+    expect(api.listCards()).toEqual([]);
+  });
+});
+
 describe("vision trace: F01–F14", () => {
   it("resolves every F ID to milestone, rationale, owner, next step or deferral, source revision, last review and proof from one source, and reading writes nothing", () => {
     const { api, store, ledgerFile, bytes, stateDir } = setUp();
@@ -489,10 +535,11 @@ describe("vision trace: F01–F14", () => {
       expect(it.rationale.recommendation).toContain(it.id);
       expect(it.source.revision).toBe(FLOW.fingerprint);
       expect(it.owner).toBeTruthy();
-      expect(["step", "deferred", "none"]).toContain(it.next.kind);
+      expect(["step", "deferred", "proof"]).toContain(it.next.kind);
     }
     const f01 = view.intentions.find((it) => it.id === "F01")!;
-    expect(f01).toMatchObject({ milestone: "M1", rationale: { promise: "Promise of M1." }, stage: "reachable", lastReview: { by: "claude" }, next: { kind: "none" } });
+    expect(f01).toMatchObject({ milestone: "M1", rationale: { promise: "Promise of M1." }, stage: "reachable", lastReview: { by: "claude" }, next: { kind: "proof", stage: "verified-in-use", owner: "rowan" } });
+    expect(view.intentions.find((it) => it.id === "F02")!.next).toEqual({ kind: "proof", stage: "reachable", owner: "rowan" });
     expect(f01.steps[0]).toMatchObject({ task: "t_m1", decisions: ["Use the Focus Board timer."] });
     expect(f01.proof).toEqual(["https://github.com/pmark/arcadia/pull/9001", "http://127.0.0.1:5173/focus"]);
     expect(view.intentions.find((it) => it.id === "F08")).toMatchObject({ owner: "nadia", next: { kind: "step", task: "t_m2", persona: "nadia" } });

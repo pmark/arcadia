@@ -128,6 +128,10 @@ export class TraceRefusal extends Error {
 
 interface LedgerFile { schema: typeof TRACE_SCHEMA; entries: LedgerEntry[]; receipts: Record<string, LedgerReceipt> }
 
+/** What building can't show: that it can be reached, was seen in use, and the operator found it helped. */
+const PROOF_STAGES = ["reachable", "verified-in-use", "recognized"] as const;
+export type ProofStage = (typeof PROOF_STAGES)[number];
+
 export interface TraceProblem { code: "missing-link" | "milestone-mismatch" | "missing-intention" | "unknown-intention" | "stale-evidence" | "invalid-trigger" | "deferral-due" | "regression-open" | "recovery-incomplete"; ref: string; owner: string; message: string }
 
 /**
@@ -154,6 +158,8 @@ export interface IntentionTrace {
     | { kind: "deferred"; reason: string; wake: DeferralWake; since: string; due: boolean; owner: string }
     | { kind: "disposed"; disposition: string; into: string | null }
     | { kind: "gap"; owner: string }
+    /** Built, but `stage` isn't shown yet: finished work isn't a kept promise. */
+    | { kind: "proof"; stage: ProofStage; owner: string }
     | { kind: "none" };
   /** Each stage separately, as it stands now; null where nothing trustworthy shows it. */
   stages: Record<Stage, StageEvidence | null>;
@@ -536,7 +542,8 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       if (own.length === 0) problems.push({ code: "missing-link", ref: it.id, owner: GAP_OWNER, message: `${it.id} has no Plan step that delivers it (its ID in the step's title), deferral or disposition; Rowan owns the gap.` });
       else if (own.every((s) => s.status === "skipped")) problems.push({ code: "missing-link", ref: it.id, owner: GAP_OWNER, message: `${it.id} has only skipped delivering steps and no deferral or disposition.` });
     } else {
-      next = { kind: "none" };
+      const unproven = stages.built ? PROOF_STAGES.find((s) => !stages[s]) : undefined;
+      next = unproven ? { kind: "proof", stage: unproven, owner: GAP_OWNER } : { kind: "none" };
     }
     const reviews = ofKind(entries, "review").filter((r) => r.intentions.includes(it.id));
     const lastReview = latest(reviews);
