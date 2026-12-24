@@ -13,7 +13,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { readBoard } from "../src/loop/board.js";
 import { buildCloseout, parseWorkReport } from "../src/loop/closeout.js";
 import { openNotBuilt } from "../src/loop/deployStep.js";
-import { partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
+import { cardGaps, partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
 import { operatorMergeReason, prGapHolds } from "../src/loop/prFlow.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -182,7 +182,11 @@ describe("a finished task resumed with a question", () => {
       expect(prGapHolds({ ...project, tasks: [resumed] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })[0]).toMatch(/leaves out part/);
       expect(buildCloseout({ ...project, tasks: [resumed] }, plan, new Date()).notBuilt).toHaveLength(1);
     }
-    expect(prGapHolds({ ...project, tasks: [next("done", parseWorkReport({ notBuilt: [] }))] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })).toEqual([]);
+    // The template's empty list is easy to copy, so it never hands the merge to Arcadia.
+    const cleared = next("done", parseWorkReport({ notBuilt: [] }));
+    expect(buildCloseout({ ...project, tasks: [cleared] }, plan, new Date()).notBuilt).toBeUndefined();
+    expect(prGapHolds({ ...project, tasks: [cleared] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })[0]).toMatch(/may leave out part/);
+    expect(cardGaps(plan, cleared, { summary: "Done.", report: { notBuilt: [] } }, false).lines).toEqual([expect.stringContaining(`Check that it is built: ${GAP.missing}`)]);
   });
 });
 

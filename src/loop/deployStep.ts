@@ -133,7 +133,7 @@ export function openNotBuilt(repoPath: string | null | undefined): string[] {
     // Built needs its pull request and proof, dropped its Decision: a bare status closes nothing, as in the release check.
     const closed = (item: { status?: unknown; builtBy?: { pr?: unknown; proof?: unknown }; decision?: unknown }) =>
       (item.status === "built" && Boolean(item.builtBy?.pr && item.builtBy.proof)) || (item.status === "dropped" && Boolean(item.decision));
-    return (items as (Parameters<typeof closed>[0] & { missing?: unknown })[]).filter((item) => !closed(item)).map((item) => String(item.missing));
+    return (items as (Parameters<typeof closed>[0] & { missing?: unknown })[]).filter((item) => !closed(item)).map((item) => String(item.missing ?? "an item that doesn't say what is missing"));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : unreadable;
   }

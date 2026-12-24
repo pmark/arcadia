@@ -107,6 +107,11 @@ export function standingGaps(task: LoopTask): NotBuiltItem[] {
   return [...task.attempts].reverse().find((attempt) => attempt.report?.notBuilt)?.report?.notBuilt ?? [];
 }
 
+/** What an earlier report left out and the latest one, with its empty list, says is built. Workers copy that empty list from their template, so the operator checks it. */
+function answeredGaps(task: LoopTask): NotBuiltItem[] {
+  return [...task.attempts].reverse().find((attempt) => attempt.report?.notBuilt?.length)?.report?.notBuilt ?? [];
+}
+
 export interface CardGaps {
   /** Added to the card's title: ", with something left out", or "" when there is nothing to say. */
   title: string;
@@ -122,6 +127,7 @@ export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: str
   const same = new Set(reported.map((item) => norm(item.missing)));
   const planned = (plan.leavesOut ?? []).filter((line) => !same.has(norm(line)));
   const known = reported.length > 0 || planned.length > 0;
+  const answered = reported.length > 0 ? [] : answeredGaps(task).filter((item) => !planned.some((line) => norm(line) === norm(item.missing)));
   const hints = known ? [] : partialHints(outcome.summary, ...(outcome.report?.deferred ?? []), task.title, ...task.acceptance, ...planTexts(plan));
   const rule = asksMerge ? matching([...task.acceptance, plan.outcome, ...(plan.acceptance ?? [])], NO_MERGE, 1) : [];
   const lines = [
@@ -129,10 +135,11 @@ export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: str
     ...(known ? ["This builds part of what you asked for."] : []),
     ...reported.flatMap(gapLines),
     ...planned.map((line) => `The plan leaves out: ${line}`),
+    ...answered.map((item) => `An earlier report said this wasn't built, and the latest says nothing is left out. Check that it is built: ${item.missing}`),
     ...(hints.length > 0 ? ["This may leave out part of what you asked for. The worker didn't say so, but these words suggest it:", ...hints.map((line) => `“${line}”`)] : [])
   ];
   return {
-    title: known ? ", with something left out" : hints.length > 0 ? ", and something may be left out" : "",
+    title: known ? ", with something left out" : hints.length > 0 || answered.length > 0 ? ", and something may be left out" : "",
     lines,
     missing: [...reported.map((item) => item.missing), ...planned]
   };
