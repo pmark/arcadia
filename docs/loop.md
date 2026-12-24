@@ -181,6 +181,19 @@ Borrowed from PAUL (github.com/ChristopherKahler/paul): its UNIFY close-out, its
 - **Blocked tasks.** The card recommends **Escalate the blocker**, which puts one fresh worker on the blocker, on another coding agent when one is on. With recovery or the loop off, it saves an exploring proposal in the plan’s module with the task ID, blocker, links, earlier answers and your note instead, and the task stays failed. After the fix, use `arcadia loop reset <slug> <taskId> ready`. On an open blocked card, **Try again** confirms the blocker is fixed. The loop rejects retry answers from older clients that lack this confirmation.
 - **Close-out.** When a plan's last step settles, the loop writes `plan.closeout` once, with no model call: the plan's and each step's Done when as the workers checked them (a line no worker checked reads "Not checked", never met), concerns, decisions, and one exploring proposal per deferred idea in the plan's module. The plan sheet shows it as "How it went" while the plan is done, and Rowan reports it once, on its own, when the plan closes (often when the last PR merges). A plan that closes again gets a fresh close-out; an idea already saved isn't saved twice.
 
+### What was asked for and isn't built
+
+A step can be done exactly as written and still deliver part of what the operator asked for, because it was narrowed when it was planned. Code: `src/loop/notBuilt.ts`.
+
+- **Before Start.** A plan that delivers less than was asked names the rest in `leavesOut` (`arcadia loop save-plan`, or `leaves_out` in Rowan's `draft_plan`). The "Start it?" card and the plan sheet show it, and the worker's brief carries it.
+- **Before the merge.** A worker reports `notBuilt`: what was asked (quoted, with its source), what exists and what doesn't. The card leads with it ("Ready to merge, with something left out") and quotes a plan that ruled out merging.
+- **When nobody says so.** A few phrases ("phase 1", "needs a later decision", "not built yet") in the plan, the worker's report or the pull request are quoted as a question ("something may be left out"). A pull request with one, or one that changes `docs/not-built.json`, always waits for the operator's merge. The line `Nothing asked for is left out: <why>` in its description clears the phrases.
+- **When the plan closes.** The close-out's headline starts with how many things asked for aren't built. An idea set aside in those words is still saved as a proposal, and counts here too.
+- **Before a release.** The Project's list, `docs/not-built.json`, holds each open item. A deploy step with gaps names them, and its worker must read the list and ask before any command. That is an instruction to the worker; the hard stop is `scripts/check-not-built.mjs`, a single file with no dependencies. **A Project is protected by it only once it copies the file and runs it first in whatever submits or deploys:** `node scripts/check-not-built.mjs --release ios-1.0`. It refuses while an item is open, while a line in `docs/*.md` uses one of those phrases unsettled, and when the list is missing or unreadable. The file's header gives the format.
+- **Releasing without something.** Only for one named release, through an approved Decision that names the item and the release, listed under the item's `waivers`. The item stays open. `status: "built"` needs the pull request and its proof; `status: "dropped"` needs a Decision.
+
+It can't see work cut without a trace, something expected but never said, or an untrue store claim.
+
 ### When a task gets stuck
 
 The operator hears about a stuck task only when Arcadia can't clear it, or when the step is really theirs. `src/loop/recovery.ts` names the situations and `src/loop/recoverStuck.ts` carries them out in every tick and, while the loop is on, in the app's worker watch. `ARCADIA_RECOVERY=0` turns it off: then every failure raises its card at once.

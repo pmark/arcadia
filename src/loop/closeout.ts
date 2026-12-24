@@ -12,6 +12,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { planNotBuilt } from "./notBuilt.js";
 import { listProjectSkills } from "./skills.js";
 import {
   FAILURE_CAUSES,
@@ -22,6 +23,7 @@ import {
   type LoopPlan,
   type LoopProject,
   type LoopTask,
+  type NotBuiltItem,
   type PlanCloseout,
   type SkillChange,
   type WorkReport
@@ -39,6 +41,18 @@ function lines(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((item): item is string => typeof item === "string").map((item) => clip(item.trim())).filter(Boolean).slice(0, MAX_ITEMS);
   return out.length > 0 ? out : undefined;
+}
+
+/** What a worker says it left unbuilt. An item needs what was asked, where, and what is missing; without a source it is an idea, not a gap. */
+function notBuiltItems(value: unknown): NotBuiltItem[] {
+  if (!Array.isArray(value)) return [];
+  const text = (item: Record<string, unknown>, key: string) => (typeof item[key] === "string" ? clip(item[key].trim()) : "");
+  return value
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    .map((item) => ({ asked: text(item, "asked"), askedSource: text(item, "askedSource"), built: text(item, "built"), missing: text(item, "missing"), share: text(item, "share") }))
+    .filter((item) => item.asked && item.askedSource && item.missing)
+    .map(({ share, ...item }) => ({ ...item, built: item.built || "not said", ...(share ? { share } : {}) }))
+    .slice(0, MAX_ITEMS);
 }
 
 /** A worker's report from its outcome line, keeping only well-formed parts; undefined when nothing usable is left. */
@@ -59,7 +73,9 @@ export function parseWorkReport(value: unknown): WorkReport | undefined {
       .map((item) => ({ name: String(item.name), action: item.action as SkillChange["action"], summary: clip(typeof item.summary === "string" ? item.summary.trim() : "", 200) }))
       .slice(0, MAX_ITEMS)
     : [];
+  const notBuilt = notBuiltItems(record.notBuilt);
   const report: WorkReport = {
+    ...(notBuilt.length > 0 ? { notBuilt } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(checks.length > 0 ? { checks } : {}),
     ...optional("concerns", lines(record.concerns)),
@@ -206,7 +222,10 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   );
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.length - done;
+  const notBuilt = planNotBuilt(plan, reports);
   const parts = [
+    // First, so "all steps done" is never read as "all of it is built".
+    ...(notBuilt.length > 0 ? [`${notBuilt.length} thing${notBuilt.length === 1 ? "" : "s"} you asked for ${notBuilt.length === 1 ? "isn't" : "aren't"} built`] : []),
     `${done} of ${steps.length} step${steps.length === 1 ? "" : "s"} done${skipped > 0 ? `, ${skipped} skipped` : ""}`,
     concerns.length > 0 ? `${concerns.length} concern${concerns.length === 1 ? "" : "s"}` : "no concerns",
     ...(skills.length > 0 ? [`${skills.length} skill${skills.length === 1 ? "" : "s"} learned`] : []),
@@ -220,6 +239,7 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
     concerns,
     decisions,
     deferred,
+    ...(notBuilt.length > 0 ? { notBuilt } : {}),
     ...(skills.length > 0 ? { skills } : {})
   };
 }

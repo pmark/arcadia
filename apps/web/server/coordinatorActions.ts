@@ -525,6 +525,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             description:
               "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Each step waits for the one before it."
           },
+          leaves_out: { type: "string", description: "Anything the operator asked for that this plan won't deliver, one per line, with a count where there is one. Required whenever you narrow what they asked for; they read it before Start. Omit it only when the plan delivers all of it." },
           sizes: {
             type: "string",
             description:
@@ -540,7 +541,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           quote: { ...QUOTE, description: `${QUOTE.description} Needed only to queue it (queued, first, or comes_back_as queued).` }
         },
         run: async (args) => {
-          const { title, outcome, done_when, steps, sizes, place, wake, comes_back_as, why, quote } = args;
+          const { title, outcome, done_when, steps, leaves_out, sizes, place, wake, comes_back_as, why, quote } = args;
           const to = typeof place === "string" && place.trim() ? place.trim().toLowerCase() : "draft";
           const attempt = { project: turn.slug, verb: "draft_plan", args: { title, steps: typeof steps === "string" ? steps.split(/\n/).length : 0, place: to }, quote: typeof quote === "string" ? redact(quote) : quote };
           try {
@@ -583,7 +584,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             const operatorWords = wantsQueue && quote !== undefined && !quoteRefused ? String(quote) : null;
             record({ ...attempt, outcome: "attempt" });
             const saved = await opts.source.savePlan(turn.slug, {
-              plan: { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)) },
+              plan: { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)), ...(lines(leaves_out).length > 0 ? { leavesOut: lines(leaves_out) } : {}) },
               place: {
                 to: to as "draft",
                 ...(to === "back-burner" ? { wake: parsePlanWakeArg(/^\d/.test(wakeText) ? `date:${wakeText}` : wakeText) } : {}),

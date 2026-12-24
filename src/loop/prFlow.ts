@@ -52,6 +52,8 @@ export interface OpenPr {
   mergeableState: string;
   /** Its labels' names; `arcadia:operator-merge` and `arcadia:auto-merge` steer who merges it. */
   labels?: string[];
+  /** Sentences in its title or description that say it may be part of something bigger (notBuilt.ts); absent when none do. */
+  partial?: string[];
 }
 
 /** The latest independent review of exactly this head. */
@@ -187,6 +189,7 @@ const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
   { test: /^\.github\//, why: "it changes CI or the repository's own rules" },
   { test: /(^|\/)(CONSTITUTION|AGENTS|CLAUDE)\.md$/, why: "it changes the rules agents work by" },
   { test: /^docs\/(decisions|strategy)\//, why: "it changes a Decision or the strategy" },
+  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" },
   { test: /(^|\/)migrations?\/|\.sql$/i, why: "it changes a database schema" },
   { test: /(^|[/._-])(auth|billing|payments?|secrets?|credentials?|paddle|stripe)([/._-]|$)/i, why: "it touches sign-in, payments or secrets" },
   { test: /(^|\/)(Dockerfile|fly\.toml|vercel\.json|netlify\.toml|wrangler\.toml)$|(^|\/)(infra|deploy|terraform)\/|\.tf$/i, why: "it changes how the app deploys" },
@@ -205,10 +208,11 @@ export const LARGE_PR_LINES = 1500;
  * labels first, then the paths it changes, then its size. Files that couldn't
  * be read (null) leave the merge to the operator.
  */
-export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = ""): string | null {
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = "", partial: string[] = []): string | null {
   const names = labels.map((l) => l.toLowerCase());
   if (WAY_UPDATE_BRANCH.test(headRef)) return "it updates the rules agents work by";
   if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
+  if (partial.length > 0) return `it may leave out part of what you asked for: “${partial[0]}”`;
   if (!files) return "Arcadia couldn't read which files it changes";
   // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
   for (const rule of names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL) {

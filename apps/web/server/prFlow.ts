@@ -349,7 +349,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
             files = null;
           }
         }
-        const reason = operatorMergeReason(files, pr.labels, pr.headRef);
+        const reason = operatorMergeReason(files, pr.labels, pr.headRef, pr.partial);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.
         if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;

@@ -23,6 +23,7 @@
  */
 import type { RaiseCardInput } from "./cards.js";
 import { nextReadyTask, nextReadyTaskIn, planQueue, setPlanStatus } from "./model.js";
+import { planGapLines } from "./notBuilt.js";
 import type { CardsFile } from "./store.js";
 import type { DecisionCard, LoopPlan, LoopProject } from "./types.js";
 
@@ -82,7 +83,11 @@ export function momentumCard(project: LoopProject, skip: ReadonlySet<string> = n
     body: [
       `Nothing is running in ${project.title} and nothing approved is left to start, so work has stopped. ${drafts.length === 1 ? "This plan is drafted and ready:" : "These plans are drafted and ready, in queue order:"}`,
       "",
-      ...lines
+      ...lines,
+      ...drafts.flatMap((plan) => {
+        const gaps = planGapLines(plan, project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn));
+        return gaps.length > 0 && drafts.length > 1 ? ["", `${plan.title}:`, ...gaps.slice(1)] : gaps;
+      })
     ].join("\n"),
     options,
     recommended: "start-all"
@@ -105,7 +110,7 @@ export function askedCard(project: LoopProject, planId: string): RaiseCardInput 
     kind: "needs-you",
     questionKey: `${ASKED_KEY}${plan.id}`,
     title: `Start "${plan.title}"?`,
-    body: `${plural(steps.length, "step")}. The first: ${first.title.replace(/[.]+$/, "")}.`,
+    body: [`${plural(steps.length, "step")}. The first: ${first.title.replace(/[.]+$/, "")}.`, ...planGapLines(plan, steps)].join("\n"),
     options: [
       { id: "start-all", label: "Start it", consequence: `"${plan.title}" is approved and its first step starts on the next tick.` },
       { id: "later", label: "Not now", consequence: "Nothing starts. The plan waits as a draft in Plans." }

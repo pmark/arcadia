@@ -128,6 +128,8 @@ export interface PlanDraftInput {
   /** Steps run one after another (each waits on the one before) unless false. */
   inOrder?: boolean;
   module?: string | null;
+  /** What the operator asked for that this plan doesn't deliver, one per line (notBuilt.ts). */
+  leavesOut?: string[];
 }
 
 export const MAX_PLAN_STEPS = 12;
@@ -144,6 +146,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   const isLines = (v: unknown) => Array.isArray(v) && v.every((line) => typeof line === "string");
   if (typeof input.title !== "string" || typeof input.outcome !== "string") throw new Error("A plan needs a title and an outcome, as text.");
   if (!isLines(input.acceptance)) throw new Error("\"Done when\" must be a list of lines.");
+  if (input.leavesOut !== undefined && !isLines(input.leavesOut)) throw new Error("What the plan leaves out must be a list of lines.");
   if (!Array.isArray(input.steps) || !input.steps.every((step) => step && typeof step.title === "string" && isLines(step.acceptance)))
     throw new Error("Each step needs a title and a list of criteria.");
   const title = requireText(input.title, "Plan title");
@@ -156,6 +159,9 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   if (acceptance.length === 0) throw new Error("A plan needs at least one \"Done when\" check.");
   if (acceptance.length > PLAN_LIMITS.checks) throw new Error(`A plan holds at most ${PLAN_LIMITS.checks} "Done when" checks.`);
   acceptance.forEach((line) => long(line, PLAN_LIMITS.line, "A \"Done when\" check"));
+  const leavesOut = (input.leavesOut ?? []).map((line) => line.trim()).filter(Boolean);
+  if (leavesOut.length > PLAN_LIMITS.checks) throw new Error(`Name at most ${PLAN_LIMITS.checks} things the plan leaves out.`);
+  leavesOut.forEach((line) => long(line, PLAN_LIMITS.line, "Something the plan leaves out"));
   if (input.steps.length === 0) throw new Error("A plan needs at least one step.");
   if (input.steps.length > MAX_PLAN_STEPS) throw new Error(`A plan holds at most ${MAX_PLAN_STEPS} steps; split it into two plans.`);
   input.steps.forEach((step, i) => {
@@ -179,6 +185,8 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
     empty.updatedAt = now.toISOString();
   }
   plan.acceptance = acceptance;
+  if (leavesOut.length > 0) plan.leavesOut = leavesOut;
+  else delete plan.leavesOut;
   plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {

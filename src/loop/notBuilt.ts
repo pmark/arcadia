@@ -1,0 +1,104 @@
+/**
+ * What the operator asked for that isn't built.
+ *
+ * A step can be done exactly as written and still deliver part of what the
+ * operator asked for, because the step was narrowed when it was planned. The
+ * rest then lives in a sentence ("needs a later decision") that nobody owns.
+ * This module keeps that rest in front of the operator: on the "Start it?"
+ * card, on the card that asks for the merge, in the plan's close-out and on
+ * the deploy step. A checked-in list, docs/not-built.json, carries it to the
+ * release, where scripts/check-not-built.mjs refuses while an item is open.
+ *
+ * Gaps come first from the people who know: the planner (`leavesOut`) and the
+ * worker (`report.notBuilt`). When both are silent, their own words are read
+ * for a few phrases that say "this is part of something bigger". Those are
+ * shown as a question, never as a fact. No model call.
+ *
+ * Pure: no files, no Node (deployStep.ts reads the list).
+ */
+import type { LoopPlan, LoopTask, NotBuiltItem, WorkReport } from "./types.js";
+
+/** The checked-in list, in the Project's own repository so every agent and release script reads the same one. */
+export const NOT_BUILT_FILE = "docs/not-built.json";
+
+/** Words that say "part of something bigger". Deliberately few; scripts/check-not-built.mjs carries the same list (a test keeps them equal). */
+export const PARTIAL_WORDS = /\bphase (?:1|one)\b|\bfirst phase\b|\b(?:needs?|awaits?|pending) a later decision\b|\bnot built yet\b|\bdesigned,? (?:but )?not built\b/i;
+
+/** A plan or step that rules out merging: "No merge", "do not merge", "No auto-merge". "No merge conflicts" isn't one. */
+const NO_MERGE = /\b(?:no|do not|don['’]t|never|without) (?:auto-?)?merg(?:e|ing)\b(?! (?:conflict|commit|marker))/i;
+
+/** A pull request's own statement that it delivers the whole of what was asked, with the reason. */
+const NOTHING_LEFT_OUT = /^\s*(?:[-*]\s*)?Nothing asked for is left out:\s*\S/im;
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+const sentences = (text: string) => text.split(/\n+|(?<=[.!?…])\s+/).map((line) => line.replace(/^[#>\s*-]+/, "").replace(/[*`]/g, "").trim()).filter(Boolean);
+
+function matching(texts: (string | null | undefined)[], pattern: RegExp, max = 3): string[] {
+  const found = texts.flatMap((text) => sentences(text ?? "")).filter((line) => pattern.test(line)).map((line) => clip(line, 240));
+  return [...new Set(found)].slice(0, max);
+}
+
+/** The sentences, at most three, in which a text says it is part of something bigger. */
+export function partialHints(...texts: (string | null | undefined)[]): string[] {
+  return matching(texts, PARTIAL_WORDS);
+}
+
+/** What in a pull request's title and description says it may be partial, unless it says nothing asked for is left out. */
+export function prHints(title: string, body: string): string[] {
+  return NOTHING_LEFT_OUT.test(body) ? [] : partialHints(title, body);
+}
+
+const planTexts = (plan: LoopPlan) => [plan.title, plan.outcome, ...(plan.acceptance ?? [])];
+
+/** The lines a "Start it?" card adds when the plan leaves out part of what was asked, or its words suggest it. Empty otherwise. */
+export function planGapLines(plan: LoopPlan, steps: LoopTask[]): string[] {
+  if (plan.leavesOut?.length) return ["", "This plan leaves out part of what you asked for:", ...plan.leavesOut.map((line) => `- ${line}`)];
+  const hints = partialHints(...planTexts(plan), ...steps.flatMap((step) => [step.title, ...step.acceptance]));
+  return hints.length > 0 ? ["", "This plan may leave out part of what you asked for. Its own words:", ...hints.map((line) => `- “${line}”`)] : [];
+}
+
+/** One gap as the operator reads it. */
+function gapLines(item: NotBuiltItem): string[] {
+  return [`You asked for: “${item.asked}”${item.askedSource ? ` (${item.askedSource})` : ""}`, `This builds: ${item.built}${item.share ? ` (${item.share})` : ""}`, `Not built: ${item.missing}`];
+}
+
+export interface CardGaps {
+  /** Added to the card's title: ", with something left out", or "" when there is nothing to say. */
+  title: string;
+  /** The card's first lines. */
+  lines: string[];
+  /** The missing parts, for the deploy step. */
+  missing: string[];
+}
+
+/** What a finished step's card says first: what is left out, what may be, and a plan that ruled out merging. */
+export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: string; report?: WorkReport }, asksMerge: boolean): CardGaps {
+  const reported = outcome.report?.notBuilt ?? [];
+  const planned = plan.leavesOut ?? [];
+  const known = reported.length > 0 || planned.length > 0;
+  const hints = known ? [] : partialHints(outcome.summary, ...(outcome.report?.deferred ?? []), task.title, ...task.acceptance, ...planTexts(plan));
+  const rule = asksMerge ? matching([...task.acceptance, plan.outcome, ...(plan.acceptance ?? [])], NO_MERGE, 1) : [];
+  const lines = [
+    ...rule.map((line) => `The plan says not to merge this: “${line}”`),
+    ...(known ? ["This builds part of what you asked for."] : []),
+    ...reported.flatMap(gapLines),
+    ...planned.map((line) => `The plan leaves out: ${line}`),
+    ...(hints.length > 0 ? ["This may leave out part of what you asked for. The worker didn't say so, but these words suggest it:", ...hints.map((line) => `“${line}”`)] : [])
+  ];
+  return {
+    title: known ? ", with something left out" : hints.length > 0 ? ", and something may be left out" : "",
+    lines,
+    missing: [...reported.map((item) => item.missing), ...planned]
+  };
+}
+
+/** Everything a closed plan leaves unbuilt, one line each: what the plan left out, what its workers reported, and set-aside items that read as promised work. */
+export function planNotBuilt(plan: LoopPlan, reports: (WorkReport | undefined)[]): string[] {
+  const lines = [
+    ...(plan.leavesOut ?? []),
+    ...reports.flatMap((report) => (report?.notBuilt ?? []).map((item) => `${item.missing} (you asked for: “${item.asked}”)`)),
+    ...reports.flatMap((report) => (report?.deferred ?? []).filter((idea) => PARTIAL_WORDS.test(idea)))
+  ];
+  return [...new Set(lines)];
+}
