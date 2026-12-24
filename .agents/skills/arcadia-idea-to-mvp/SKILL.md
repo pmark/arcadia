@@ -1,6 +1,6 @@
 ---
 name: arcadia-idea-to-mvp
-description: Take an operator's raw product idea through validation against existing solutions, a preliminary SWOT with a rough market size, a small design, and a working MVP in the Lab, in one pass. Use when the operator says "new app idea", "new idea", "validate this idea", "is there anything like this", "build an MVP of this", or names an idea and asks for an investigation, a design and a Lab build. Grants no authority.
+description: Take an operator's raw product idea through validation against existing solutions, a preliminary SWOT with a rough market size, a small design, and a working MVP in the Lab, in one pass. Use when the operator says "new app idea", "new idea" or "build an MVP of this", or names an idea and asks for an investigation, a design and a Lab build. For "validate this idea" or "is there anything like this" alone, run stages 1 and 2 and stop. Grants no authority.
 ---
 
 # Idea to MVP
@@ -9,17 +9,22 @@ One pass from a sentence of an idea to something the operator can open, with
 the evidence for whether it deserves more. Four stages, always in this order,
 each handed to the function that owns it:
 
-1. **Validate** (Mira, researcher): what exists, what is missing.
-2. **Size it** (Mira): a preliminary SWOT and a rough market size.
-3. **Design** (Iris, design help): the smallest thing that tests the gap.
-4. **Build** (Ellis, implementer): an experiment in the Lab, reviewed by a
-   separate reader.
+1. **Validate** (the researcher role; handle Mira): what exists, what is
+   missing.
+2. **Size it** (researcher): a preliminary SWOT and a rough market size.
+3. **Design** (design help; handle Iris): the smallest thing that tests the
+   gap.
+4. **Build** (the implementer role; handle Ellis): an experiment in the Lab,
+   reviewed by a separate reader.
 
-The names are handles over Arcadia's roles and change no authority. One
-session may carry all four stages; the reviewer stays a separate session.
+The handles are optional names for Arcadia's registered roles and change no
+authority. One session may carry all four stages. The independent review is
+run by a separate read-only session that the building session starts and
+that did not write the page.
 
-First proven 2026-12-24 on a one-sentence idea: about twenty minutes of agent
-time to a reviewed Lab pull request, with the operator needed only at the end.
+If the operator asked only whether the idea is worth pursuing, stop after
+stage 2 and hand over the findings. Design and build need the operator to
+have asked for something built.
 
 ## Before starting
 
@@ -99,7 +104,10 @@ Follow the Lab repository's own `AGENTS.md`. In addition:
 - Run one independent read-only review **before** telling the operator it is
   ready, briefed with the page's promises and asked to break them. Fix
   everything it finds in one push; list what you chose not to fix.
-- Open a pull request and stop there. In a Lab that deploys on merge,
+- Check that the Lab repository is private before opening a pull request
+  that describes the idea. If it is public, stop and ask the operator.
+- Open a pull request and stop there: as a draft when "Sensitive subjects"
+  applies, ready for review otherwise. In a Lab that deploys on merge,
   merging is publication: say so in the pull request, and leave it to the
   operator.
 
@@ -121,6 +129,21 @@ When the people the idea serves may be in a hard or unsafe situation:
   passes.
 - Nothing a person filled in may come back: not on reload, not on Back, not
   from the browser's page cache.
+- **State no domain facts without an expert.** If no qualified person has
+  read the content, the product asks and points; it does not explain what a
+  rule is or what an authority does. When a review finds such a statement
+  wrong, cut it to a plain prompt. Do not reword it: a reworded claim is a
+  new unreviewed claim.
+- Keep safety content apart by construction, with one marker that every
+  output path (print, export, copy) honors, and a check that reads the whole
+  output for it. Hiding items one by one misses the next one added.
+- Add a tripwire check that refuses the words such claims use, and say in
+  the readme that it is a tripwire and not proof.
+- **Stop reviewing when reviews stop converging.** If two reviews in a row
+  block on content while the mechanical promises hold, another machine
+  review is not the gate. Cut the content, name the human expert whose
+  reading is the gate, keep the pull request a draft, and tell the operator
+  that plainly.
 
 ## Hand it over
 
@@ -141,7 +164,8 @@ listen (`arcadia-narrate`).
 After handing over, capture what this run taught with `arcadia learn`, scoped
 to the project: one line each for what saved time, what was done twice, and
 where the operator was needed. Change this skill when the same lesson shows
-up in two runs. Lessons from the first run, already folded in above:
+up in two runs. Lessons from the first run (December 2026), already folded
+in above:
 
 - The brief arrived in three messages, so design was written before the SWOT
   was asked for. Take the whole brief first.
@@ -156,6 +180,12 @@ up in two runs. Lessons from the first run, already folded in above:
   subject one general review is not enough.
 - The quickest way for the operator to try the page on a phone was a private
   hosted copy, not the Lab preview, which needs the operator's machine.
+- Four reviews in a row blocked on domain wording, each finding new claims
+  in text the last fix had rewritten, while every mechanical promise held
+  from the second review on. Rewording never converged; cutting did.
+- The operator's direction changed after seeing the first build. A first
+  build that is small and honest about its limits is what drew out the real
+  brief, so do not polish it before showing it.
 
 ## Boundaries
 
