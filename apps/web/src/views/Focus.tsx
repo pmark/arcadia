@@ -32,6 +32,7 @@ import { SharedNext } from "../components/SharedNext.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
+import { FocusPeriod } from "./FocusPeriod.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -50,6 +51,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const people = useRead("personas", (s) => s.personas());
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
   const priority = useWorkPriority();
+  const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
 
@@ -145,7 +147,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       </header>
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
-      <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
+      {!periodStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
       {heldLine && <p className="panel t-small">{heldLine}</p>}
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
@@ -169,6 +171,12 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
         <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
       )}
+
+      {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
+        <button className="btn" onClick={() => setPeriodStep(stage.step)}>{samples ? "Rehearse a focus period" : "Protect this focus"}</button>
+      )}
+      {periodStep && <FocusPeriod step={periodStep} board={full} people={people.data ?? []} cards={allOpen}
+        cardsKnown={cardsKnown} rehearsal={samples} onClose={() => setPeriodStep(null)} />}
 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}

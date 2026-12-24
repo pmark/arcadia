@@ -107,3 +107,29 @@ Project, aspiration and milestone supersedes the earlier link in the view.
 The ledger keeps the earlier entry and operator choices. Sharing and consent
 are checked on every read, including before the next checkpoint. These checks
 run locally and add no worker launches, notifications or queue changes.
+
+## Rehearse M1 · I can concentrate without worrying
+
+On the Focus Board, select a step and open **Protect this focus**. The live view
+requires the M0.6 proof above. **Check status** shows other Projects’ open Board
+steps, the responsible person when recorded, back-burner wake conditions and
+links to open decisions. The board’s badges and arrival announcements stay
+behind the focus surface. The existing phone and Discord settings still govern
+background delivery. Current decision cards have no response deadline field.
+
+In the app’s sample projects, select `AR-1` and open **Rehearse a focus period**.
+Use **Check status** to see the other three rehearsed commitments. Advance the
+90-minute clock. A quiet result arrives at minute 15, a blocker can wait at
+minute 30, and only the decision at minute 45 raises an alert. It expires at
+minute 55. Coverage is missing from minute 60 to 75. At return, the tracks show
+one onscreen replay alert, zero known urgent decisions whose alert was missed,
+and unknown coverage in the gap. The rehearsal sends no notifications and
+records no attention or acknowledgment.
+
+The [M1 milestone](../apps/web/src/views/VisionLandmarks.tsx) reads benefit and
+next proof from the shared evidence. The rehearsal links there and to M2. For
+the next observation, use a physical phone after verified M0 proof and ask a
+reader to identify the selected promise, the urgent decision and the missing
+interval within five seconds. Keep that observation separate from the sample
+events. The built-app layout check is `node apps/web/scripts/check-focus-period.mjs`
+after `pnpm --filter arcadia-web build`.
