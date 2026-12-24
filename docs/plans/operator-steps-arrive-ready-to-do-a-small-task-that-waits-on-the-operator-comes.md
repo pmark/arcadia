@@ -31,11 +31,11 @@ actions:
     references: ["docs/design/OPERATOR-VISION.md"]
   - id: another-way
     title: Offer another way through a step that has been put off, and let the operator close one that is no longer needed. Responsibility agent, role implementer, size S, no operator gate.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Offer another way through a step that has been put off, and let the operator close one that is no longer needed. Responsibility agent, role implementer, size S, no operator gate.
+    next_action: Completed via Agent Ask complete-operator-steps-another-way-2026-12-24; no further action.
     expected_artifact: Evidence satisfying Agent Ask another-way
     clarification: clarified
     confidence: high
