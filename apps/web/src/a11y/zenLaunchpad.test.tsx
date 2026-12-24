@@ -152,6 +152,48 @@ describe("Zen's first read", () => {
     expect(fetcher.mock.calls.every(([address]) => /^\/api\/v1\//.test(address))).toBe(true);
   });
 
+  it("asks again soon when a reconnect's first reads still come from the saved shell, and stops asking when it can't help", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixtures = createFixtureSource({ latencyMs: 0 });
+      const payload = { portfolio: await vi.runAllTimersAsync().then(() => fixtures.portfolio()), cards: [], "work-priority": null };
+      // The browser says "online" before the network is back: the first reads get saved copies, the last a live answer.
+      let saved: string[] = [];
+      const fetcher = vi.fn(async (input: string) => {
+        const endpoint = new URL(input, location.href).pathname.split("/").at(-1) as keyof typeof payload;
+        return new Response(JSON.stringify(payload[endpoint]), { headers: saved.includes(endpoint) ? { "x-arcadia-saved": "1" } : {} });
+      });
+      const target = { fetch: fetcher as typeof fetch };
+      trackNetwork(target);
+      vi.stubGlobal("fetch", target.fetch);
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      root = createRoot(document.body.appendChild(document.createElement("div")));
+      await act(async () => root!.render(<SourceProvider source={createHttpSource()} overHttp pollMs={3_600_000}><Zen /></SourceProvider>));
+      await wait(0);
+      expect(heading()).toBe("All calm.");
+      const calm = fetcher.mock.calls.length;
+      await wait(60_000);
+      expect(fetcher.mock.calls.length).toBe(calm); // a live home asks for nothing extra
+
+      saved = ["portfolio", "cards"];
+      await refresh();
+      await wait(0);
+      expect(heading()).toBe("Checking for current work.");
+      saved = [];
+      await wait(1_000);
+      expect(heading()).toBe("All calm.");
+
+      saved = ["portfolio", "cards"];
+      const before = fetcher.mock.calls.length;
+      await refresh();
+      for (let second = 0; second < 60; second++) await wait(1_000);
+      expect(heading()).toBe("Checking for current work.");
+      expect(fetcher.mock.calls.length - before).toBe(3 * (1 + 4)); // the reconnect, then four tries; the poll takes over
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("revalidates Zen after suspension and 20 reconnects, without retaining stale controls or multiplying reads", async () => {
     const fixtures = createFixtureSource({ latencyMs: 0 });
     const payload = { portfolio: await fixtures.portfolio(), cards: await fixtures.cards({ open: true }), "work-priority": null };
