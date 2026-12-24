@@ -5,7 +5,7 @@ import type { VisionRecovery } from "../ask/visionRecovery.js";
 import { MomentClaims, type MomentClaimAnswer, type MomentClaimContext, type MomentClaimRequest } from "./milestoneMoments.js";
 import { isVisionBoardProof } from "./model.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
-import { GAP_OWNER, MILESTONE_MAP, portfolioTrace, suggestSynthesis, traceIntentions, verifiedLandmarks, type MilestoneAchievement, type MilestoneEvidence, type VisionLedger } from "./visionTrace.js";
+import { GAP_OWNER, MILESTONE_MAP, portfolioTrace, suggestSynthesis, traceIntentions, verifiedLandmarks, type IntentionTrace, type MilestoneAchievement, type MilestoneEvidence, type VisionLedger } from "./visionTrace.js";
 import type { DeclaredVisions } from "./visions.js";
 import type { LoopTask } from "./types.js";
 
@@ -24,6 +24,7 @@ const NEXT = {
   "unknown-intention": "Check the intention reference against its source.",
   "recovery-incomplete": "Recover the missing source before clearing existing follow-ups.",
   "unproven": "Done, not yet shown to help. Record that it landed and where it can be used, then what real use shows. Only the operator confirms or recognizes a benefit.",
+  "did-not-help": "The operator said it didn't help. Find out why from the observation, without asking again, and plan a fix or a deferral.",
   "portfolio-link": "Recheck the portfolio link against authorized current evidence.",
   "portfolio-divergence": "Review the cited divergence with Rowan at the normal briefing."
 } as const;
@@ -108,6 +109,16 @@ export class VisionCheckpoints {
     for (const item of intentions?.intentions ?? []) {
       if (item.next.kind === "step" && !item.next.persona?.trim()) add("missing-owner", this.projectSlug, item.id, null, item.id);
     }
+    /** One row covers a milestone's finished intentions. A partial recovery may be missing a sibling: keep the row as it was. */
+    const perMilestone = (cause: "unproven" | "did-not-help", covers: (next: Extract<IntentionTrace["next"], { kind: "proof" }>) => boolean) => {
+      for (const milestone of Object.keys(MILESTONE_MAP)) {
+        const items = (intentions?.intentions ?? []).flatMap(({ id, milestone: m, next, observation }) =>
+          m === milestone && next.kind === "proof" && covers(next) ? [[id, next.stage, next.owner, ...(next.answer ? [next.answer, observation?.requestId] : [])]] : []);
+        const key = fingerprint(this.projectSlug, milestone, cause);
+        if (items.length === 0 || (recovery?.status !== "complete" && rows.has(key))) continue;
+        rows.set(key, { key, cause, milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT[cause], version: fingerprint(items) });
+      }
+    };
     if (project && recovery?.status !== "complete") {
       // Loss of source access supplies no proof that a previous exception cleared.
       for (const row of prior.open) {
@@ -115,6 +126,7 @@ export class VisionCheckpoints {
       }
       if (!intentions && (portfolio.current || prior.open.length > 0)) add("recovery-incomplete", this.projectSlug, "recovery-incomplete", null);
     }
+    perMilestone("did-not-help", (next) => next.answer === "did-not-help");
     for (const aspiration of trace.aspirations) {
       for (const slug of new Set(aspiration.contributions.map((link) => link.project))) {
         const links = aspiration.contributions.filter((link) => link.project === slug);
@@ -128,15 +140,7 @@ export class VisionCheckpoints {
       }
     }
     // Last, so standing work never crowds an exception out of a brief.
-    for (const milestone of Object.keys(MILESTONE_MAP)) {
-      const unproven = (intentions?.intentions ?? []).flatMap((item) =>
-        item.milestone === milestone && item.next.kind === "proof" ? [[item.id, item.next.stage, item.next.owner]] : []);
-      if (unproven.length === 0) continue;
-      const key = fingerprint(this.projectSlug, milestone, "unproven");
-      // A partial recovery may be missing a sibling: keep the row as it was.
-      if (recovery?.status !== "complete" && rows.has(key)) continue;
-      rows.set(key, { key, cause: "unproven", milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT.unproven, version: fingerprint(unproven) });
-    }
+    perMilestone("unproven", (next) => next.answer !== "did-not-help");
     return { rows: [...rows.values()], intentions, portfolio, trace, synthesis, recovery };
   }
 

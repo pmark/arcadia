@@ -48,7 +48,7 @@ function projectRecords(api: VisionApi, slug: string) {
 
 /** The trusted Operator surface; request bodies cannot supply an author or ledger verb. */
 export function createVisionSource(api: VisionApi, recover?: () => VisionRecovery | undefined): Pick<OperatorSource,
-  "vision" | "saveVision" | "reviewSuggestion" | "prepareVisionBrief" | "acknowledgeVisionBrief" | "visionReleaseReview"> {
+  "vision" | "saveVision" | "answerMilestone" | "reviewSuggestion" | "prepareVisionBrief" | "acknowledgeVisionBrief" | "visionReleaseReview"> {
   return {
     prepareVisionBrief(slug) {
       const check = slug === VISION_PROJECT ? api.visionCheckpoints?.observe("handoff", { kind: "coordinator" }) : null;
@@ -123,6 +123,9 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
         if (input.baseRevision === 0) return api.visions.declare(scope, write);
         return api.visions.revise(scope, { ...write, baseRevision: input.baseRevision });
       });
+    },
+    async answerMilestone({ requestId, milestone, answer, observations }) {
+      return checked(() => api.recordVision({ kind: "answer", milestone, answer, observations }, { requestId, by: operator }));
     },
     async reviewSuggestion(input) {
       return checked(() => api.recordVision({ kind: "choice", suggestion: input.suggestion, choice: input.choice, text: input.text }, { requestId: input.requestId, by: operator }));

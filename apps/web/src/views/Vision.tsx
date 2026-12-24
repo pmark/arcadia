@@ -2,23 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AspirationLink, Suggestion } from "../../../../src/loop/visionTrace.ts";
 import type { VisionView } from "../../../../src/loop/visions.ts";
 import { useBump, useRead, useWrite } from "../client/data.tsx";
+import { useRequestId } from "../client/visionRequest.ts";
 import { useKeptText } from "../client/keptWords.ts";
 import { href, type VisionPlace } from "../client/router.ts";
 import { LANDMARKS, type LinkedMilestone, type ReviewSuggestion, type VisionBoard } from "../contract/vision.ts";
 import { VisionLandmarks } from "./VisionLandmarks.tsx";
-
-function requestId() {
-  return `vision-${Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join("")}`;
-}
-
-function useRequestId() {
-  const last = useRef<{ content: string; id: string } | null>(null);
-  return (input: object) => {
-    const content = JSON.stringify(input);
-    if (last.current?.content !== content) last.current = { content, id: requestId() };
-    return last.current.id;
-  };
-}
 
 export function Vision({ place }: { place: VisionPlace }) {
   const { project } = place;

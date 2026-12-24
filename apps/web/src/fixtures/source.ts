@@ -419,6 +419,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     saveVision: async () => {
       throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
     },
+    answerMilestone: async () => {
+      throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
+    },
     reviewSuggestion: async () => {
       throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
     },

@@ -7,6 +7,27 @@ import type { OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES } from "../src/contract/routes.ts";
 import { createVisionSource } from "./vision.ts";
 
+it("records the milestone answer as the operator's, whatever the request claims, and refuses a malformed one", async () => {
+  const root = mkdtempSync(join(tmpdir(), "arcadia-milestone-answer-"));
+  try {
+    const api = new LoopApi(join(root, "state"));
+    const source = createVisionSource(api) as OperatorSource;
+    api.recordVision({ kind: "evidence", intention: "F10", stage: "in-use", ref: "Observed use", sourceRevision: "rev" }, { requestId: "seen-in-use", by: { surface: "claude" } });
+    const send = (body: object) => (async () => ROUTES.answerMilestone.call(source, {}, new URLSearchParams(), body))();
+    const good = { requestId: "answer-request", milestone: "M5", answer: "did-not-help", observations: ["seen-in-use"] };
+    await expect(send({ ...good, answer: "maybe" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(send({ ...good, observations: "seen-in-use" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(send({ ...good, milestone: "M1" })).rejects.toMatchObject({ code: "invalid" });
+    await send({ ...good, by: { surface: "codex" } });
+    await expect(send(good)).resolves.toMatchObject({ replayed: true });
+    expect(api.visionLedger.entries().at(-1)).toMatchObject({ kind: "answer", answer: "did-not-help", by: { surface: "operator" } });
+    api.recordVision({ kind: "evidence", intention: "F10", stage: "in-use", ref: "Newer use", sourceRevision: "rev" }, { requestId: "seen-again", by: { surface: "claude" } });
+    await expect(send({ ...good, requestId: "late-answer", answer: "helped" })).rejects.toMatchObject({ code: "conflict" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("keeps independent statements and suggestion choices on restart and excludes revoked evidence", async () => {
   const root = mkdtempSync(join(tmpdir(), "arcadia-operator-vision-"));
   try {

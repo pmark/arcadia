@@ -67,13 +67,20 @@ Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
   `unproven` follow-up per milestone, briefed again when the open intentions or
   their missing stages change, and listed after every exception. A deferral or disposition
   replaces it.
+- **"Did this help you?"** A milestone's own page in Vision asks this once
+  something was seen in use and only the operator can say. It is optional: it
+  opens no card, sends nothing, and leaving it alone records nothing. **Yes**
+  confirms the observations shown and recognizes the benefit. **No** gives Rowan
+  a `did-not-help` follow-up. **Skip** is recorded as no answer. None of them is
+  asked again until something new is seen in use, and the operator can change an
+  answer there. An answer about an outdated observation is refused.
 - **Problems, each with an owner (Rowan for gaps):** missing-link,
   milestone-mismatch, unknown-intention, stale-evidence (checked against an
   older source revision; it counts for nothing), invalid-trigger,
   deferral-due, regression-open.
 - **Who records what.** Agents (`--agent`): evidence, deferrals (wake: date,
   after-step, after-intention), resume, reviews. The operator's terminal only:
-  confirm, recognized, disposition (merged/replaced/rejected/retired keep their
+  confirm, recognized, answer (also from Vision), disposition (merged/replaced/rejected/retired keep their
   links), aspiration, link (needs a shareable vision; keeps `slug@revision`),
   unlink, standalone, choice (adopt/edit/dismiss a suggestion). A request id
   replays; reused with other content it is refused.

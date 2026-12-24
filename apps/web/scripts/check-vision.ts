@@ -83,6 +83,7 @@ try {
   arcadia.plans.push({ id: "test-plan", moduleId: null, title: "Vision QA", outcome: "Prove the board", status: "approved", proposalId: null, priority: 0, approvedAt: at, createdAt: at, updatedAt: at });
   arcadia.tasks.push({ id: "blocked-focus", planId: "test-plan", title: "Deliver F01 F02 F05", acceptance: [], status: "needs-you", persona: "ellis", dependsOn: [], order: 0, attempts: [], openCardId: "decision-focus", createdAt: at, updatedAt: at });
   arcadia.tasks.push({ id: "verified-return", planId: "test-plan", title: "Deliver F07 F08 F12", acceptance: [], status: "done", persona: "ellis", dependsOn: [], order: 1, attempts: [], openCardId: null, createdAt: at, updatedAt: at, mergedAt: at });
+  arcadia.tasks.push({ id: "used-recovery", planId: "test-plan", title: "Deliver F10 F11", acceptance: [], status: "done", persona: "ellis", dependsOn: [], order: 2, attempts: [], openCardId: null, createdAt: at, updatedAt: at, mergedAt: at });
   api.store.writeProject(arcadia);
   for (const intention of MILESTONE_MAP.M2) {
     for (const stage of ["reachable", "in-use"] as const) api.recordVision({ kind: "evidence", intention, stage, sourceRevision: readFrom.fingerprint, ref: "Observed fixture return" }, { by: { surface: "codex" }, requestId: `fixture-${intention}-${stage}` });
@@ -180,6 +181,40 @@ try {
         proveM0(false);
         await page.reload();
         await expect(main.getByText("M2 waiting on M0", { exact: true })).toBeVisible();
+      }
+      if (landmark.id === "M5") {
+        // Seen in use: the milestone's own page asks one optional question, by touch and by keyboard.
+        const ask = main.getByRole("region", { name: "Did this help you?" });
+        const press = async (name: string) => {
+          const button = ask.getByRole("button", { name });
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+          if (isPhone) await button.tap();
+          else await button.press("Enter");
+        };
+        await expect(ask).toHaveCount(0);
+        for (const intention of MILESTONE_MAP.M5) {
+          for (const stage of ["reachable", "regression", "in-use"] as const) {
+            api.recordVision({ kind: "evidence", intention, stage, sourceRevision: readFrom.fingerprint, ref: `Fixture ${stage} at ${width}` }, { by: { surface: "codex" }, requestId: `question-${width}-${intention}-${stage}` });
+          }
+        }
+        proveM0(true);
+        await page.reload();
+        await expect(ask.getByText("Optional. Nothing waits on your answer.")).toBeVisible();
+        await expect(ask.getByText(`Fixture in-use at ${width}`, { exact: false })).toHaveCount(2);
+        expect(await page.locator(".vision-page").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        if (process.env.ARCADIA_VISION_SHOTS) await ask.screenshot({ path: join(process.env.ARCADIA_VISION_SHOTS, `question-${width}.png`) });
+        await press("Skip");
+        await expect(ask.getByText("No answer recorded.")).toBeVisible();
+        await expect(ask.getByRole("button", { name: "Yes, it helped" })).toHaveCount(0);
+        await expect(main.getByText("Achieved", { exact: true })).toHaveCount(0);
+        await press("Change answer");
+        await press("Yes, it helped");
+        await expect(ask.getByText("You said it helped.")).toBeVisible();
+        await expect(main.getByText("Achieved", { exact: true })).toBeVisible();
+        expect(api.listCards()).toEqual([]);
+        proveM0(false);
+        await page.reload();
+        await expect(ask).toHaveCount(0);
       }
       for (const id of landmark.intentionIds) {
         const mark = main.getByRole("link", { name: new RegExp(`^${id} Intention`) });

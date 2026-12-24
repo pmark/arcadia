@@ -1,5 +1,6 @@
 import type { IntentionTrace, StageEvidence } from "../../../../src/loop/visionTrace.ts";
 import { href, type VisionPlace } from "../client/router.ts";
+import { MilestoneQuestion } from "./MilestoneQuestion.tsx";
 import { INTENTIONS, LANDMARKS, type VisionEvidence } from "../contract/vision.ts";
 
 const UNKNOWN = "Unknown";
@@ -7,7 +8,9 @@ const achievement = (i: IntentionTrace) => i.stage === "recognized" && !i.regres
   && i.milestone === i.expectedMilestone && (i.next.kind === "none" || i.next.kind === "disposed");
 
 /** Who moves next, and on what, once an intention's steps are done. */
-function proofMove({ stage, owner }: Extract<IntentionTrace["next"], { kind: "proof" }>): string {
+function proofMove({ stage, owner, answer }: Extract<IntentionTrace["next"], { kind: "proof" }>): string {
+  if (answer === "did-not-help") return `You said it didn’t help. Find out why · ${owner}`;
+  if (answer === "skipped") return `You skipped the question. Look for another real use · ${owner}`;
   switch (stage) {
     case "built": return `Done. Show that it landed · ${owner}`;
     case "reachable": return `Built. Show where it can be used · ${owner}`;
@@ -75,6 +78,7 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
             <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>
             <dt>Next proof</dt><dd>{landmark?.demonstration ?? UNKNOWN}</dd>
           </dl>
+          {complete && !waiting && <MilestoneQuestion key={selected} milestone={selected} intentions={trace} />}
           {landmark && <details><summary>Landmark source</summary>
             <p>{evidence?.sources.board.readFrom?.requestId ?? UNKNOWN} · criterion {landmark.boardCriterionIndex + 1}</p>
           </details>}
