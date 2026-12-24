@@ -230,3 +230,29 @@ The rehearsal changes no Plan, priority, schedule or vision. Code:
 `node apps/web/scripts/check-walk-away.mjs` (after the build) checks M2–M4,
 including a reload. Real benefit on a real planning day and operator
 recognition still need their own evidence in Vision.
+
+## Rehearse M5 · My work improves my circumstances (F10 F11)
+
+1. In sample `AR-1`, complete M2 and a met M3 goal. In **Rehearse what matters**,
+   compare the clinic fallback assumption, return to **As recorded**, capture
+   or switch to the beta, and
+   choose **Plan the next cycle**. Open **Rehearse a recovery release**. M1–M4
+   are rechecked. If a recheck fails, the milestone stays open with Rowan.
+2. Read the three reproductions, the regression tests, and the sample release
+   approval and release record in order. **Check the customer evidence** shows
+   three green tests, two confirmed recoveries and one open issue. Find the
+   Private Practice Now release lead and the next-day 09:00 support check.
+3. Choose **Show sample trade-offs**. Compare the intake repair and MIDI
+   Opener beta on existing income at risk, time to market, ongoing cost and
+   future leverage. Each row gives its sample source and uncertainty. The
+   financial impact is unknown. **Hide sample trade-offs** hides the comparison.
+4. Read the portfolio outcome. The afternoon uses the same unit for each
+   Project: unique customer recovery cases. One recap repeats `intake-retry`,
+   which counts once. MIDI Opener’s recovery is visible alongside the open
+   Private Practice Now issue. Arcadia and NumberTrek have unknown customer
+   recovery. **M5 milestone proof** opens the shared Vision view.
+
+All records are synthetic. The walkthrough uses no external accounts or live
+releases. It leaves actual reachability, benefit and recognition to their own
+evidence in Vision. Run `node apps/web/scripts/check-walk-away.mjs` after
+`pnpm --filter arcadia-web build` to test the sample interaction in Chromium.

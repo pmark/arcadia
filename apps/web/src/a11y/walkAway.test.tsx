@@ -6,6 +6,7 @@ import { createFixtureSource } from "../fixtures/source.ts";
 import { WalkAway } from "../views/WalkAway.tsx";
 import { EnoughToday } from "../views/EnoughToday.tsx";
 import { WhatMatters } from "../views/WhatMatters.tsx";
+import { RecoveryRelease } from "../views/RecoveryRelease.tsx";
 
 const button = (host: HTMLElement, name: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === name);
 
@@ -78,6 +79,27 @@ describe("M2 walk-away rehearsal", () => {
         if (descriptor) Object.defineProperty(dialogPrototype, name, descriptor);
         else Reflect.deleteProperty(dialogPrototype, name);
       }
+    }
+  });
+});
+
+describe("M5 recovery rehearsal", () => {
+  it("requires M4 proof and hides the evidence again when any earlier check fails", async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const passed = { m1: true, m2: true, m3: true, m4: true };
+    const render = (proof: typeof passed) => act(async () => root.render(<RecoveryRelease checkEarlier={() => proof} onClose={() => {}} />));
+    try {
+      for (const id of ["m1", "m2", "m3", "m4"] as const) {
+        await render(passed);
+        expect(button(host, "Read the regression tests")).toBeDefined();
+        await render({ ...passed, [id]: false });
+        expect(host.textContent).toContain(`${id.toUpperCase()} recheck failed. The milestone stays open with Rowan.`);
+        expect(host.textContent).toContain("M5 waits for the earlier proof.");
+        expect(button(host, "Read the regression tests")).toBeUndefined();
+      }
+    } finally {
+      await act(async () => root.unmount());
     }
   });
 });
@@ -222,6 +244,40 @@ describe("M4 what-matters rehearsal", () => {
       expect(region("Next planning cycle")).toContain("first: Private Practice Now · Approve the intake repair release");
       expect(data.size).toBe(0);
       expect(host.querySelector('a[href="#/vision/milestone/M4"]')).not.toBeNull();
+
+      expect(button(host, "Rehearse a recovery release")).toBeUndefined();
+      await act(async () => host.querySelector<HTMLInputElement>('input[value="clinics-have-fallback"]')!.click());
+      await act(async () => host.querySelector<HTMLInputElement>('input[value="as-recorded"]')!.click());
+      await click("Capture it for later");
+      expect(button(host, "Rehearse a recovery release")).toBeUndefined();
+      await click("Plan the next cycle");
+      await click("Rehearse a recovery release");
+      expect(region("Earlier milestone rechecks")).toContain("M4 rechecked.");
+      expect(region("Reproduction")).toContain("intake-slow");
+      expect(region("Customer recovery")).toBe("");
+      await click("Read the regression tests");
+      expect(region("Regression tests")).toContain("3 of 3 regression tests passed");
+      expect(region("Customer recovery")).toBe("");
+      await click("Read the sample release record");
+      expect(region("Release record")).toContain("Sample release approval");
+      await click("Check the customer evidence");
+      expect(region("Customer recovery")).toContain("2 of 3 customer recoveries confirmed · 1 open issue");
+      expect(region("Customer recovery")).toContain("Private Practice Now release lead");
+      expect(region("Customer recovery")).toContain("tomorrow’s 09:00 support check");
+      expect(region("Economic trade-offs")).not.toContain("Existing income at risk");
+      await click("Show sample trade-offs");
+      for (const term of ["Existing income at risk", "Time to market", "Ongoing cost", "Future leverage",
+        "Financial impact is unknown for both options", "Intake repair", "MIDI Opener beta", "estimates", "hypothesis"]) {
+        expect(region("Economic trade-offs")).toContain(term);
+      }
+      expect(region("Economic trade-offs").match(/Source ·/g)).toHaveLength(4);
+      await click("Hide sample trade-offs");
+      expect(region("Economic trade-offs")).not.toContain("Existing income at risk");
+      expect(region("Portfolio outcome")).toContain("Portfolio follow-up stays open · Private Practice Now");
+      expect(region("Portfolio outcome")).toContain("Confirmed · midi-open");
+      expect(region("Portfolio outcome")).toContain("Open · intake-slow");
+      expect(region("Portfolio outcome")).toContain("Customer recovery unknown");
+      expect(host.querySelector('a[href="#/vision/milestone/M5"]')).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
       host.remove();
