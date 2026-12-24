@@ -12,10 +12,11 @@ import type { CardAnswerInput, DecisionCard, OperatorSource } from "../contract/
 import { adoptOneScreenLink, oneScreenOn } from "../client/oneScreen.ts";
 import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import type { HostWorkPriority } from "../../../../src/loop/workStatus.ts";
+import type { PrFlowRead } from "../client/prFlow.ts";
 import { UNDO_MS } from "../client/answerSoon.ts";
 
 // The sample portfolio has changes waiting to merge; these tests bring their own work.
-vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, act: vi.fn() }) }));
+vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, read: flow.read, act: vi.fn() }) }));
 
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
@@ -26,7 +27,9 @@ const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
   id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: `${id}-1`, ...extra
 });
 
-const flow: { view: PrFlowView } = { view: PR_FLOW_OFF };
+const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
+/** While true, reads keep answering with what was open before. */
+let stale = false;
 let root: Root | null = null;
 let open: DecisionCard[];
 let answers: [string, CardAnswerInput][];
@@ -53,7 +56,7 @@ async function draw() {
       if (open.find((item) => item.id === id)?.selectionRevision !== input.expectedRevision) throw new Error("This request changed.");
       answers.push([id, input]);
       const answered = open.find((item) => item.id === id)!;
-      open = open.filter((item) => item.id !== id);
+      if (!stale) open = open.filter((item) => item.id !== id);
       return answered;
     }
   };
@@ -67,6 +70,8 @@ beforeEach(() => {
   answers = [];
   priority = null;
   flow.view = PR_FLOW_OFF;
+  flow.read = "ready";
+  stale = false;
   refuse = new Set();
   open = [card("a"), card("b", { project: "midi" }), card("q", { kind: "needs-you", title: "Which blue should the header use?", body: "", options: [{ id: "x", label: "Sky", consequence: "" }, { id: "y", label: "Navy", consequence: "" }] })];
 });
@@ -172,6 +177,30 @@ describe("the one calm screen", () => {
     expect(document.querySelector(".one-front")?.textContent).toContain("Something may need you.");
   });
 
+  it("never calls it calm when finished changes couldn't be read", async () => {
+    open = [];
+    flow.read = "failed";
+    await draw();
+    expect(front()).toBe("Arcadia couldn't check everything.");
+  });
+
+  it("doesn't ask again while the next read still shows what was just answered", async () => {
+    open = [card("a"), card("b", { project: "midi" })];
+    stale = true;
+    await draw();
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers.map(([id]) => id)).toEqual(["a", "b"]);
+    expect(front()).toContain("Arcadia tries them all again now.");
+    expect(button("It's fixed")).toBeUndefined();
+    // One that arrives after the answer still asks for itself.
+    open = [...open, card("c")];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers.map(([id]) => id)).toEqual(["a", "b", "c"]);
+  });
+
   it("forgets an answer that fails after its cause has gone", async () => {
     open = [card("b")];
     refuse.add("b");
@@ -205,7 +234,10 @@ describe("the one calm screen", () => {
   it("keeps finished changes put off across a refresh, before they are read again", async () => {
     open = [];
     sessionStorage.setItem("arcadia.one.later", JSON.stringify(["merge"]));
+    flow.read = "reading";
     await draw();
+    expect(front()).toBe("One moment.");
+    flow.read = "ready";
     flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
     await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
     act(() => { window.dispatchEvent(new Event("offline")); });

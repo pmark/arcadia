@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, Portfolio, WorkPriority } from "../contract/operator.ts";
-import { frontsOf, heldRows, pickFront, plainTitle, restWords, shortSince } from "./one.ts";
+import { frontsOf, heldRows, inPlainWords, pickFront, plainTitle, restWords, shortSince } from "./one.ts";
 
 const off = { on: false, waiting: 0 };
 const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
@@ -81,6 +81,12 @@ describe("the list", () => {
     // A record behind the order couldn't be read: never calm, also with things put off or held back.
     expect([restWords(portfolio, 0, 0, true), restWords(portfolio, 1, 0, true), restWords(portfolio, 0, 1, true)]).toEqual(Array(3).fill("Arcadia couldn't check everything."));
     expect(heldRows(unread, [], [], null, [], NOW)[0]).toMatchObject({ title: "Lab", said: ["Its record is damaged."] });
+  });
+
+  it("shows technical words only when asked for", () => {
+    const row = heldRows({ projects: [{ slug: "g", title: "Garden", activeTasks: [{ id: "t9", title: "Fix src/app.ts for task_ab12", state: "building", lastOutput: "Ran `pnpm test`" }] }] } as unknown as Portfolio, [], [], null, [], NOW)[0];
+    expect(row).toMatchObject({ title: "A piece of work", said: ["Being worked on now."], exact: "Fix src/app.ts for task_ab12\nRan `pnpm test`" });
+    expect(inPlainWords("Water the beans", [], "x")).toEqual({ title: "Water the beans" });
   });
 
   it("reads titles without the loop's prefixes, and time in whole units", () => {

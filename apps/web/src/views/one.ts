@@ -7,7 +7,7 @@
 import type { About, DecisionCard, Portfolio, ProjectSummary, RankedWork, Status, WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { groupByCause, type Cause } from "../design/causes.ts";
-import { ZEN_UNCHECKED, zenAsks } from "./zen.ts";
+import { ZEN_UNCHECKED, zenAsks, zenWords } from "./zen.ts";
 
 export type Front =
   | { kind: "cause"; key: string; cause: Cause }
@@ -88,6 +88,16 @@ export function restWords(portfolio: Portfolio, putOff: number, held: number, un
   return putOff > 0 ? "Nothing else needs you." : held > 0 ? "Nothing needs you yet." : "Nothing needs you.";
 }
 
+/**
+ * A title in plain words (Zen design §6): the text when it is safe to show,
+ * else what kind of thing it is, with the text itself kept for "Exact words",
+ * so nothing is lost and nothing technical is in the way.
+ */
+export function inPlainWords(text: string, projects: Portfolio["projects"], fallback: string): { title: string; exact?: string } {
+  const title = zenWords(text, projects);
+  return title ? { title } : { title: fallback, exact: text };
+}
+
 export function mergeWords(count: number): string {
   return count === 1 ? "One finished change is ready for your OK." : `${count} finished changes are ready for your OK.`;
 }
@@ -107,6 +117,8 @@ export interface HeldRow {
   glance: string;
   /** What the open row says, one line each. */
   said: string[];
+  /** The words this row stands for, where they are too technical to show unasked. */
+  exact?: string;
   about?: About;
   /** The row is something for the operator: opening it brings it to the front. */
   front?: string;
@@ -158,6 +170,15 @@ function projectRows(project: ProjectSummary, asked: ReadonlySet<string>, now: n
   return { moving, next, done };
 }
 
+/** What a row says when its own words are too technical. */
+const UNSAID: Partial<Record<Status, { title: string; said: string }>> = {
+  working: { title: "A piece of work", said: "Being worked on now." },
+  blocked: { title: "A piece of work", said: "It stopped before it finished." },
+  idle: { title: "A plan", said: "" },
+  done: { title: "Finished work", said: "Finished." },
+  unknown: { title: "A project", said: "Its record can't be read." }
+};
+
 /** Everything Arcadia is holding besides the front: what waits for the operator, what is moving, what comes next, what finished today. */
 export function heldRows(portfolio: Portfolio, open: readonly DecisionCard[], fronts: readonly Front[], showing: Front | null, held: readonly DecisionCard[], now: number): HeldRow[] {
   const asked = new Set(open.flatMap((card) => (card.taskId && !card.answer && card.options.length > 0 ? [card.taskId] : [])));
@@ -178,5 +199,12 @@ export function heldRows(portfolio: Portfolio, open: readonly DecisionCard[], fr
   const unread: HeldRow[] = portfolio.projects
     .filter((project) => project.unavailable)
     .map((project) => ({ key: `${project.slug}:unavailable`, project: null, title: project.title, status: "unknown", glance: "Can't be read", said: [oneLine(project.unavailable)] }));
-  return [...waiting, ...unread, ...each.flatMap((rows) => rows.moving), ...back, ...each.flatMap((rows) => rows.next), ...each.flatMap((rows) => rows.done)];
+  const rows = [...waiting, ...unread, ...each.flatMap((rows) => rows.moving), ...back, ...each.flatMap((rows) => rows.next), ...each.flatMap((rows) => rows.done)];
+  return rows.map((row) => {
+    const unsaid = UNSAID[row.status] ?? { title: "Something for you", said: "" };
+    const { title, exact } = inPlainWords(row.title, portfolio.projects, row.about?.kind === "task" && row.status === "waiting" ? "A piece of work" : unsaid.title);
+    const said = row.said.map((line) => zenWords(line, portfolio.projects) ?? unsaid.said);
+    const hidden = [exact, ...row.said.filter((line, i) => line !== said[i])].filter(Boolean).join("\n");
+    return { ...row, title, said: said.filter(Boolean), ...(hidden ? { exact: hidden } : {}) };
+  });
 }

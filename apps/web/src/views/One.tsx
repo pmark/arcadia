@@ -16,7 +16,6 @@ import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
-import { PR_FLOW_OFF } from "../contract/prFlow.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
@@ -31,7 +30,7 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import type { Cause } from "../design/causes.ts";
-import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
+import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, inPlainWords, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
 import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
 
@@ -77,7 +76,7 @@ export function One() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
-  const { view: flow } = usePrFlow();
+  const { view: flow, read: flowAnswer } = usePrFlow();
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
@@ -122,7 +121,7 @@ export function One() {
   // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
   const keys = fronts.map((item) => item.key).join("\n");
   const failedKeys = useFailedAnswers();
-  const flowRead = flow !== PR_FLOW_OFF;
+  const flowRead = flowAnswer === "ready";
   useEffect(() => {
     if (!live || !ready || !open) return;
     const now = new Set(keys.split("\n"));
@@ -155,8 +154,8 @@ export function One() {
 
   const projects = p?.projects ?? [];
   const projectOf = (slug: string | null) => projects.find((project) => project.slug === slug) ?? null;
-  // A record behind the order couldn't be read: not knowing is never drawn as calm.
-  const unchecked = !!priority.data?.unread;
+  // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
+  const unchecked = !!priority.data?.unread || flowAnswer === "failed";
   const rows = ready ? heldRows(p, open, fronts, front, held, Date.now()) : [];
 
   return (
@@ -170,6 +169,8 @@ export function One() {
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
         ) : front ? (
           <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
+        ) : flowAnswer === "reading" ? (
+          <Plain title="One moment." busy />
         ) : (
           <Plain title={restWords(p, fronts.length, held.length, unchecked)} line={projects.length === 0 ? "No projects yet." : unchecked ? "Something may need you." : ""} />
         )}
@@ -208,14 +209,15 @@ function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Fr
     const card = askedPlainly(front.card);
     return <ZenAsk key={`${card.id}:${card.selectionRevision ?? ""}`} card={card} left={0} project={projectOf(card.project)} projects={projects} onBack={onLater} later onRefused={onRefused} />;
   }
-  if (front.kind === "cause") return <OneCause key={front.key} cause={front.cause} projectOf={projectOf} onLater={onLater} />;
+  if (front.kind === "cause") return <OneCause key={front.key} cause={front.cause} projects={projects} projectOf={projectOf} onLater={onLater} />;
   const project = projectOf(frontProject(front));
+  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's work ready to review." : "Something needs setting up.");
   return (
     <Scope kind="project" brand={project?.brand ?? null}>
       <section className="panel zen-panel stack" aria-labelledby="one-front">
         {project && <Where project={project} />}
         <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
-          {frontTitle(front)}
+          {title}
         </h1>
         <div className="stack zen-choices">
           <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
@@ -227,8 +229,21 @@ function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Fr
             Not now
           </button>
         </div>
+        {exact && <Exact words={exact} />}
       </section>
     </Scope>
+  );
+}
+
+/** The technical words behind a plain title, closed until asked for. */
+function Exact({ words }: { words: string }) {
+  return (
+    <details className="record zen-exact">
+      <summary className="t-small">Exact words</summary>
+      <code className="plain-command t-small" tabIndex={0}>
+        {words}
+      </code>
+    </details>
   );
 }
 
@@ -243,6 +258,8 @@ function Where({ project }: { project: ProjectSummary }) {
   );
 }
 
+const answeredAs = (card: DecisionCard) => `${card.id}:${card.selectionRevision ?? ""}`;
+
 /**
  * One cause behind several requests: where to deal with it, and one "It's
  * fixed" that gives each request its own answer for that. The requests it
@@ -250,10 +267,15 @@ function Where({ project }: { project: ProjectSummary }) {
  * reach one of them says so, and trying again answers what is still open then,
  * shown on screen.
  */
-export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void }) {
+export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause: Cause; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void }) {
   const source = useSource();
   const overHttp = useOverHttp();
   const bump = useBump();
+  // What already took its answer never asks again, though the next read hasn't dropped it yet.
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const left = whole.members.filter(({ card }) => !answered.has(answeredAs(card)));
+  const over = left.length === 0;
+  const cause = over ? whole : { ...whole, members: left };
   const key = `cause:${cause.id}`;
   const soon = usePendingAnswer(key);
   const count = cause.members.length;
@@ -274,6 +296,7 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
       const results = await Promise.allSettled(
         members.map(({ card, optionId }) => source.answerCard(card.id, { optionId, note: "The operator says GitHub billing is fixed.", expectedRevision: card.selectionRevision }))
       );
+      setAnswered((before) => new Set([...before, ...members.filter((_, i) => results[i].status === "fulfilled").map(({ card }) => answeredAs(card))]));
       bump();
       notifyWrote();
       const failed = results.find((result) => result.status === "rejected");
@@ -287,26 +310,26 @@ export function OneCause({ cause, projectOf, onLater }: { cause: Cause; projectO
         {cause.members.map(({ card }) => (
           <li key={card.id}>
             <a href={cardHref(card.id)}>
-              {projectOf(card.project)?.title ?? card.project}: {plainTitle(card.title)}
+              {projectOf(card.project)?.title ?? "A project"}: {inPlainWords(plainTitle(card.title), projects, "a piece of work").title}
             </a>
           </li>
         ))}
       </ul>
     </details>
   );
-  if (soon) {
+  if (soon || over) {
     return (
       <section className="panel zen-panel stack" aria-labelledby="one-front">
         <h1 id="one-front" className="t-title row zen-sentence" tabIndex={-1}>
-          <StatusGlyph status={soon.kind === "failed" ? "failed" : "done"} size="lg" />
-          <span role="status">{soon.kind === "failed" ? "That didn't go through." : count === 1 ? "Good. Arcadia tries it again now." : "Good. Arcadia tries them all again now."}</span>
+          <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
+          <span role="status">{soon?.kind === "failed" ? "That didn't go through." : count === 1 ? "Good. Arcadia tries it again now." : "Good. Arcadia tries them all again now."}</span>
         </h1>
-        {soon.kind === "waiting" && (
+        {soon?.kind === "waiting" && (
           <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
             Undo
           </button>
         )}
-        {soon.kind === "failed" && (
+        {soon?.kind === "failed" && (
           <>
             <button
               type="button"
@@ -376,6 +399,7 @@ function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projec
                   {row.said.map((line) => (
                     <p key={line}>{line}</p>
                   ))}
+                  {row.exact && <Exact words={row.exact} />}
                   {row.card && (
                     <a className="btn btn-quiet" href={cardHref(row.card)}>
                       Look closer
