@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { BenefitAnswer, IntentionTrace } from "../../../../src/loop/visionTrace.ts";
 import { useWrite } from "../client/data.tsx";
 import { useRequestId } from "../client/visionRequest.ts";
@@ -38,36 +38,38 @@ export function MilestoneQuestion({ milestone, intentions }: { milestone: string
   const done = () => { setSaved(true); heading.current?.focus(); };
   return <section aria-labelledby="milestone-question" className="vision-inset">
     <h4 id="milestone-question" ref={heading} tabIndex={-1}>Did this help you?</h4>
-    {unasked.length > 0 && <Group key="ask" milestone={milestone} about={unasked} onSaved={done} />}
-    {[...answers].map(([id, about]) => <Group key={id} milestone={milestone} about={about} said={about[0].observation!.answer!.answer} onSaved={done} />)}
+    {unasked.length > 0 && <Group key="ask" milestone={milestone} about={unasked} onStart={() => setSaved(false)} onSaved={done} />}
+    {[...answers].map(([id, about]) => <Group key={id} milestone={milestone} about={about} said={about[0].observation!.answer!.answer} onStart={() => setSaved(false)} onSaved={done} />)}
     <p role="status">{saved ? "Saved." : ""}</p>
   </section>;
 }
 
 /** The observations asked about together, or answered together, with the choices or the answer. */
-function Group({ milestone, about, said, onSaved }: { milestone: string; about: IntentionTrace[]; said?: BenefitAnswer; onSaved: () => void }) {
+function Group({ milestone, about, said, onStart, onSaved }: { milestone: string; about: IntentionTrace[]; said?: BenefitAnswer; onStart: () => void; onSaved: () => void }) {
   const write = useWrite();
+  const list = useId();
   const idFor = useRequestId();
   const [changing, setChanging] = useState(false);
   const choices = useRef<HTMLDivElement>(null);
   const change = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (changing) choices.current?.focus(); }, [changing]);
   const choose = async (answer: BenefitAnswer) => {
+    onStart();
     const input = { milestone, answer, observations: about.map((i) => i.observation!.requestId) };
     const receipt = await write.run((s) => s.answerMilestone!({ ...input, requestId: idFor({ ...input, after: about.map((i) => i.observation!.answer?.requestId) }) }));
     if (receipt) { setChanging(false); onSaved(); }
   };
   const keep = () => { setChanging(false); requestAnimationFrame(() => change.current?.focus()); };
   return <>
-    <ul className="vision-list">{about.map((i) => {
+    <ul className="vision-list" id={list}>{about.map((i) => {
       const seen = i.observation!;
       return <li key={i.id}>{i.name} · seen in use {seen.at.slice(0, 10)} · {seen.ref}
-        {!said && seen.answer && <p>Before this, on {seen.answer.at.slice(0, 10)}: {seen.answer.answer === "did-not-help" ? "you said it didn’t help." : "no answer recorded."}</p>}
+        {seen.answer && seen.answer.about !== seen.ref && <p>Your last answer was on {seen.answer.at.slice(0, 10)}, about {seen.answer.about}{said ? "." : `: ${SAID[seen.answer.answer]}`}</p>}
       </li>;
     })}</ul>
     {said && !changing ? <>
       <p>{SAID[said]}</p>
-      <button type="button" ref={change} className="btn btn-quiet" onClick={() => setChanging(true)}>Change answer</button>
+      <button type="button" ref={change} aria-describedby={list} className="btn btn-quiet" onClick={() => { onStart(); setChanging(true); }}>Change answer</button>
     </> : <>
       {!said && <p>Optional. Nothing waits on your answer.</p>}
       <div className="vision-marks" role="group" aria-labelledby="milestone-question" ref={choices} tabIndex={-1}>

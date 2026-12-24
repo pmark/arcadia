@@ -174,7 +174,7 @@ export interface IntentionTrace {
   wins: Array<StageEvidence & { stage: "verified-in-use" | "recognized" }>;
   regression: (StageEvidence & { owner: string }) | null;
   /** The newest in-use observation that still counts, and the operator's standing answer. `current` is false once something new was seen. */
-  observation: (StageEvidence & { answer: { answer: BenefitAnswer; at: string; requestId: string; current: boolean } | null }) | null;
+  observation: (StageEvidence & { answer: { answer: BenefitAnswer; at: string; requestId: string; about: string; current: boolean } | null }) | null;
   disposition: { disposition: string; into: string | null; reason: string; at: string } | null;
   /** Intentions merged into or replaced by this one; their links stay traceable here and on their own rows. */
   absorbed: string[];
@@ -375,7 +375,9 @@ export class VisionLedger {
           if (seen?.kind !== "evidence" || seen.stage !== "in-use" || !intentions.includes(seen.intention)) throw new TraceRefusal("invalid", `No in-use observation ${String(id)} for ${input.milestone}.`);
           // The answer is about what was on screen: a newer observation or a regression asks afresh.
           const newest = ofKind(entries, "evidence").filter((e) => e.intention === seen.intention && (e.stage === "regression" || (e.stage === "in-use" && e.sourceRevision === seen.sourceRevision))).at(-1);
-          if (newest?.requestId !== id) throw new TraceRefusal("stale", `Something newer was recorded for ${seen.intention}. Look again before you answer.`);
+          // A page left open across a source change must not reopen what was answered since.
+          const answeredSince = ofKind(entries, "answer").some((a) => a.observations.some((o) => entries.findIndex((e) => e.requestId === o && e.kind === "evidence" && e.intention === seen.intention) > entries.indexOf(seen)));
+          if (newest?.requestId !== id || answeredSince) throw new TraceRefusal("stale", `Something newer was recorded for ${seen.intention}. Look again before you answer.`);
         }
         return { kind: "answer", milestone: input.milestone, answer: input.answer, observations };
       }
@@ -450,12 +452,13 @@ function citingSteps(project: LoopProject | null): Map<string, IntentionStep[]> 
   return steps;
 }
 
-type StandingAnswer = { entry: Of<"answer">; seen: Of<"evidence"> };
+/** `seen` is what the answer was about; `through` is the last observation the operator has responded to, even with a skip. */
+type StandingAnswer = { entry: Of<"answer">; seen: Of<"evidence">; through: Of<"evidence"> };
 
 /**
  * The operator's latest answer about each intention, and the ledger as those answers leave it. "Yes" both confirms the
  * observation and recognizes the benefit. The latest word stands: a later answer withdraws an earlier one, and "no" also
- * withdraws a recognition recorded in the terminal. A regression or a new source revision closes what came before it,
+ * withdraws a recognition recorded in the terminal. A skip is no answer, so it never replaces a yes or a no. A regression or a new source revision closes what came before it,
  * so a dated win earned earlier is kept.
  */
 function applyAnswers(entries: LedgerEntry[]): { entries: LedgerEntry[]; standing: Map<string, StandingAnswer> } {
@@ -476,9 +479,13 @@ function applyAnswers(entries: LedgerEntry[]): { entries: LedgerEntry[]; standin
       for (const seen of covered(e)) {
         const { intention, sourceRevision } = seen;
         const prior = standing.get(intention);
+        if (e.answer === "skipped" && prior?.seen.sourceRevision === sourceRevision && prior.entry.answer !== "skipped") {
+          standing.set(intention, { ...prior, through: seen });
+          continue;
+        }
         if (prior?.seen.sourceRevision === sourceRevision) withdrawn.add(word(prior.entry, intention));
         if (e.answer === "did-not-help") for (const r of recognized.get(intention) ?? []) if (r.sourceRevision === sourceRevision) withdrawn.add(word(r, intention));
-        standing.set(intention, { entry: e, seen });
+        standing.set(intention, { entry: e, seen, through: seen });
       }
     }
   }
@@ -587,7 +594,8 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
     const said = standing.get(it.id);
     const observation: IntentionTrace["observation"] = seen && { ...ev(seen), answer: said?.seen.sourceRevision === revision
       // The same observation recorded twice is nothing new.
-      ? { answer: said.entry.answer, at: said.entry.at, requestId: said.entry.requestId, current: said.seen.ref === seen.ref } : null };
+      ? { answer: said.entry.answer, at: said.entry.at, requestId: said.entry.requestId, about: said.seen.ref,
+          current: fresh.every((e) => e.stage !== "in-use" || order(e) <= order(said.through) || e.ref === said.through.ref || e.ref === said.seen.ref) } : null };
 
     const disposed = latest(dispositions.filter((d) => d.intention === it.id));
     const deferral = latest(ofKind(mine, "deferral"));

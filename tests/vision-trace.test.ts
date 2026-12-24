@@ -610,6 +610,18 @@ describe("Did this help?", () => {
     evidence("F11", "in-use", "second");
     expect(of("F11")).toMatchObject({ next: { owner: "operator" }, observation: { answer: { answer: "did-not-help", current: false } } });
 
+    // An older observation recorded again doesn't hide the question about the newer one.
+    rec(api, "in-use-F11-recopy", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Observed first", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(of("F11").next).toMatchObject({ owner: "operator" });
+    // A skip is no answer: the question rests, and the earlier no still stands.
+    answer("skip-f11", "skipped", ["in-use-F11-recopy"]);
+    expect(of("F11")).toMatchObject({ next: { owner: "rowan", answer: "did-not-help" }, observation: { answer: { requestId: "no-for-f11", current: true } } });
+
+    // A page left open on an older source can't undo what was answered about the newer one.
+    rec(api, "in-use-F11-newer", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Newer source", sourceRevision: "next-revision" }, rowanAgent);
+    answer("yes-newer", "helped", ["in-use-F11-newer"]);
+    expect(refusal(() => answer("late-no-old", "did-not-help", ["in-use-F11-recopy"])).code).toBe("stale");
+
     store.updateProject("arcadia", (p) => { p.tasks[1].status = "backlog"; p.plans.forEach((x) => { x.status = "draft"; }); });
     evidence("F10", "regression", "broke");
     evidence("F10", "in-use", "fixed");

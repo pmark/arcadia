@@ -75,11 +75,11 @@ Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
   skip it asks again only when something new is seen in use, and shows the
   earlier answer beside it; the follow-up then waits on the new answer. The
   operator can change any standing answer there, and the latest one stands: a no
-  withdraws an earlier yes, but a win dated before a regression is kept. An
+  withdraws an earlier yes, a skip replaces neither, and a win dated before a regression is kept. An
   answer about an outdated observation is refused. The app records it as the
-  operator with the same trust as every other write in the Operator app: the
-  request must come from an allowed host and the app's own origin. That is not
-  a sign-in, so a program running on the host could send it too.
+  operator with the same trust as every other write in the Operator app: an
+  allowed host, and for a browser the app's own origin. That is not a sign-in,
+  so a program running on the host could send it too.
 - **Problems, each with an owner (Rowan for gaps):** missing-link,
   milestone-mismatch, unknown-intention, stale-evidence (checked against an
   older source revision; it counts for nothing), invalid-trigger,
