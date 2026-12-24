@@ -128,7 +128,8 @@ export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch
   const waiting = file.cards.filter((card) => card.batchId === null);
   // A question already closed before it was delivered (a worker's that ended, say) needs no ping.
   // So does a fix-it card whose check passed again before anyone heard of it.
-  const closed = waiting.filter((card) => (card.kind === "needs-you" || card.kind === "fix-it") && card.answer !== null);
+  // And a failure Arcadia took over (recovery.ts) or settled itself: it pings only if it comes back.
+  const closed = waiting.filter((card) => card.answer !== null && (card.kind === "needs-you" || card.kind === "fix-it" || (card.kind === "failed" && card.answer.by === "arcadia")));
   const pending = waiting.filter((card) => !closed.includes(card));
   if (pending.length === 0) {
     for (const card of closed) card.batchId = "closed-before-delivery";

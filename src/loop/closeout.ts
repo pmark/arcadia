@@ -101,9 +101,9 @@ export function skillLines(report: WorkReport | undefined): string[] {
   return (report?.skills ?? []).map((skill) => `Skill ${skill.action}: ${skill.name}${skill.summary ? ` (${skill.summary})` : ""}`);
 }
 
-export function blockedOptions(resumeConsequence: string): CardOption[] {
+export function blockedOptions(resumeConsequence: string, recovers = false): CardOption[] {
   return [
-    { id: "escalate", label: "Escalate the blocker", consequence: "Save a proposal to fix the blocker. This task and its dependents wait until you restart it." },
+    { id: "escalate", label: "Escalate the blocker", consequence: recovers ? "Arcadia puts a fresh worker on the blocker itself, and comes back only with a step that is really yours." : "Save a proposal to fix the blocker. This task and its dependents wait until you restart it." },
     { id: "unblocked", label: "Try again", consequence: `You confirm the blocker is fixed. ${resumeConsequence}` },
     { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
   ];

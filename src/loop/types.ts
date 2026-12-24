@@ -13,6 +13,7 @@ import type { AgentRouter } from "./agents.js";
 import type { BoardCameBack } from "./backBurner.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
+import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
 
@@ -137,7 +138,13 @@ export interface TaskAttempt {
   usageLimited?: boolean;
   /** An explicit reset has already decided what to do about this failure. */
   resetByOperator?: boolean;
-  /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
+  /** The failure said another try wouldn't help (retryable: false). */
+  final?: boolean;
+  /** Arcadia's own fresh try at a stuck task (recovery.ts): what was wrong, and the attempt it follows. */
+  recovery?: { situation: Situation; of: string };
+  /** Arcadia closed this failure's card and starts the next worker itself; cleared once it does, or hands it back. */
+  recovering?: boolean;
+  /** Set on the one automatic restart after a stall; a second stall is Arcadia's to recover (recovery.ts). */
   afterStall?: boolean;
   /** The worker's own account of planned against actual (WorkReport); absent when it gave none. */
   report?: WorkReport;
@@ -320,6 +327,8 @@ export interface LoopTask {
    * withdrawn task never runs again; a worker already on it may finish.
    */
   withdrawn?: boolean;
+  /** Why Arcadia set a stuck task aside without asking (recoverStuck.ts), in one line. */
+  clearedBecause?: string;
   /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
   size?: TaskSize | null;
   /**
@@ -584,7 +593,7 @@ export interface LoopProject {
 export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
 
 /** The setup checks that raise fix-it cards, one open card each at most. */
-export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
 
 /**
  * A fix-it card's one action. A copyable step when only the operator may do

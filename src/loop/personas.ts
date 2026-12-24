@@ -201,7 +201,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     persona.mutates && task.sourceId?.startsWith("pr-flow:")
       ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
       : persona.mutates
-      ? "You may change code on a new branch and open one pull request. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
+      ? "You may change code on a new branch and open one pull request, ready for review rather than a draft. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
       : "Do not change code or push. Report in words only.",
     "",
     "## You are a loop worker",
@@ -257,7 +257,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     "{\"kind\":\"needs-you\",\"summary\":\"…\",\"question\":\"…\",\"questionKey\":\"short-stable-key\",\"options\":[{\"id\":\"a\",\"label\":\"…\",\"consequence\":\"…\"}],\"recommended\":\"a\"}",
     "or, when you could not finish:",
     "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true,\"cause\":\"code\"}",
-    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Every failed task goes to the operator.",
+    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Arcadia sends another worker after most failures and shows the rest to the operator, so say exactly what you tried and what is left.",
     "A check you can't run from here only because it needs a real device (the operator's phone, an installed app, a Tailnet preview) or a browser or network step Arcadia turned down is not a failure when the rest of the work is built and tested: finish done, mark that criterion met partly with what you did verify, and put the exact device check in concerns as numbered steps the operator can follow. Fail as blocked only when the work itself can't be built or tested.",
     `Attempt id: ${input.attemptId}`
   );

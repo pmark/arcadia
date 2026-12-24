@@ -50,7 +50,7 @@ import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type Veloci
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
-import { hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type FlowLedger, type FlowPr } from "./prFlow.js";
+import { draftAuthor, hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   BOARD_SCHEMA,
   applyRefresh,
@@ -99,6 +99,7 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
+import { recoveryFor, recoveryOn } from "./recovery.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -993,6 +994,11 @@ export class LoopApi {
           if (task.withdrawn || choice === "skip") task.status = "skipped";
           else if (choice === "escalate") {
             task.status = "failed";
+            // A fresh worker takes the blocker itself when recovery may (recovery.ts); a proposal would only wait beside it.
+            if (recoveryOn(this.env) && this.store.readConfig().enabled && recoveryFor(project, task, card, this.env)) {
+              task.updatedAt = at.toISOString();
+              continue;
+            }
             const plan = requirePlan(project, task.planId);
             const answers = answersForTask(this.store.readCards(), card.project, task.id, task.askedKeys);
             addProposal(project, {
@@ -1856,6 +1862,11 @@ export class LoopApi {
   /** True when this head already has a fix task in this project, in any state. */
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean {
     return hasFixTask(this.store.readProject(slug), pr);
+  }
+
+  /** Whether the worker that opened a draft is still on it. */
+  prDraftAuthor(slug: string, pr: { headRef: string }): DraftAuthor {
+    return draftAuthor(this.store.readProject(slug), pr.headRef, this.clock());
   }
 
   /** True when a fix worker is on this head in this project. */

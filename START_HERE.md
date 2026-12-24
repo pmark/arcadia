@@ -122,7 +122,7 @@ To rehearse the glance test without real projects, open `?source=fixtures&projec
 
 ## The Focus Board: launch work from one screen
 
-When a task fails, look in **Needs you**. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to keep the task on hold and save a proposal.
+When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to have Arcadia put a fresh worker on it.
 
 For Arcadia’s shared host, open **Deploys waiting** after all the listed pull requests merge. Press **Launch**, check the revision, workspace and commands, then **Allow once**. The loop updates clean main and runs the approved broker install, service restart or supervised app update. The result lists the changes and command receipts. Declining leaves the host alone. A retry needs a fresh Allow.
 
@@ -181,7 +181,7 @@ What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts
 
 **Finding Settings.** On a phone, the More menu (⋯) → **Settings**; how often you're pinged is its **Ping at most** row, and the push channels sit above it. On a desk, open `#/settings` or a project's Views › Settings. While a question is on the page, the bottom corner (the merge button and Rowan) sits on its own strip, so no choice, explanation or Undo is ever under them.
 
-**When a task is blocked.** Choose **Escalate the blocker** to save a proposal with the worker’s findings and your earlier answers. The task stays unfinished. Once the blocker clears, run `arcadia loop reset <project> <taskId> ready` with the task ID from the proposal. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
+**When a task is blocked.** Choose **Escalate the blocker** and Arcadia puts a fresh worker on the blocker, with the earlier findings and your answers. It comes back only with a step that is really yours. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
 
 **Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on the coding agents installed on this computer, Claude Code and Codex, and says whether one goes first or they take turns. Press Save and it applies from the next worker start; when one runs out of usage, the next takes over. A command run with `--harness`, `--provider` or `--worker` ignores the setting. Details: [docs/loop.md](docs/loop.md) ("Coding agents").
 

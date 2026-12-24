@@ -1026,7 +1026,7 @@ function gh(args: string[], timeout = 60_000): Promise<string> {
 }
 
 /** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
-export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void>; updateBranch(repo: string, number: number, headSha: string): Promise<void> } = {
+export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void>; updateBranch(repo: string, number: number, headSha: string): Promise<void>; rerunChecks(repo: string, headSha: string): Promise<void> } = {
   async read(repo, number) {
     const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref}"]);
     const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string };
@@ -1044,6 +1044,11 @@ export const ghPullRequests: PullRequests & { close(repo: string, number: number
   /** Merges the base branch into the pull request's branch on GitHub; refuses if the head moved or it conflicts. */
   async updateBranch(repo, number, headSha) {
     await gh(["api", "-X", "PUT", `repos/${repo}/pulls/${number}/update-branch`, "-f", `expected_head_sha=${headSha}`]);
+  },
+  /** Asks GitHub to run a head's failed jobs again. */
+  async rerunChecks(repo, headSha) {
+    const ids = (await gh(["api", `repos/${repo}/actions/runs?head_sha=${headSha}&per_page=100`, "--jq", '.workflow_runs[] | select(.conclusion == "failure" or .conclusion == "startup_failure") | .id'])).split("\n").filter((id) => /^\d+$/.test(id));
+    for (const id of ids) await gh(["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`]);
   },
   /** Closes a pull request and leaves its branch alone (the PR flow's Archive). */
   async close(repo, number) {

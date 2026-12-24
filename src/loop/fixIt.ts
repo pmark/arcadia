@@ -1,7 +1,7 @@
 /**
  * Fix-it cards for broken setup (docs/design/fix-it-cards/README.md).
  *
- * Four host checks (Claude sign-in, GitHub token, ntfy, tailnet) run at each
+ * Host checks (Claude sign-in, GitHub token and jobs, ntfy, tailnet) run at each
  * tick. A failing check raises one fix-it card, keyed `fixit:<check>`: what
  * broke, what it blocks, and exactly one action. While that card is open a
  * failing check only updates it, never raises a second. When the check passes,
@@ -15,6 +15,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { FIX_IT_CHECK_WRONG, FIX_IT_FIXED, raiseCard } from "./cards.js";
+import { readLedger } from "./prFlow.js";
 import { withFileLock, writeJsonAtomic, type CardsFile, type LoopConfig } from "./store.js";
 import type { DecisionCard, FixIt, FixItAction, FixItCheckId } from "./types.js";
 
@@ -70,6 +71,14 @@ export function fixItWords(result: Extract<FixItResult, { ok: false }>): CardWor
         closesWhen: "GitHub accepts the sign-in",
         command: "gh auth status"
       };
+    case "github-jobs":
+      return {
+        title: "GitHub has stopped running your checks",
+        blocks: ["merges that wait for checks"],
+        action: { kind: "link", label: "Fix the payment or raise the limit", url: "https://github.com/settings/billing" },
+        closesWhen: "GitHub starts the checks again; Arcadia asks it to every hour",
+        command: "GitHub's own note on each job it refused"
+      };
     case "ntfy":
       return {
         title: "Pings to your phone aren't arriving",
@@ -112,6 +121,7 @@ export function fixItWords(result: Extract<FixItResult, { ok: false }>): CardWor
 const FIXED: Record<FixItCheckId, string> = {
   "claude-signin": "Fixed: Claude is signed in",
   "github-token": "Fixed: GitHub accepts the sign-in",
+  "github-jobs": "Fixed: GitHub runs your checks again",
   ntfy: "Fixed: pings reach your phone",
   tailnet: TAILNET_FIXED
 };
@@ -271,6 +281,14 @@ export async function checkGitHub(run: Runner = runCommand): Promise<FixItResult
   return result.code === 0 ? { check: "github-token", ok: true } : { check: "github-token", ok: false, cause: "signed-out", output: result.output };
 }
 
+/** Read from the PR flow's last sweep, which sees the refusals. No sweep yet: can't tell. */
+export function checkGitHubJobs(stateDir: string): FixItResult {
+  const { sweptAt, checksRefused } = readLedger(stateDir);
+  if (!sweptAt) return { check: "github-jobs", ok: null };
+  if (!checksRefused?.length) return { check: "github-jobs", ok: true };
+  return { check: "github-jobs", ok: false, cause: "billing", output: `GitHub says recent payments failed or the Actions spending limit was reached. Refused in ${checksRefused.join(", ")}.` };
+}
+
 /** The last ntfy send, recorded by the push guard (push.ts guardedBackends). */
 export interface NtfyHealth {
   ok: boolean;
@@ -381,7 +399,7 @@ export async function checkTailnet(appUrl: string | null, run: Runner = runComma
 export function hostFixItChecks(readConfig: () => LoopConfig, stateDir: string, run: Runner = runCommand): () => Promise<FixItResult[]> {
   return async () => {
     const config = readConfig();
-    const results = await Promise.all([checkClaude(run), checkGitHub(run), Promise.resolve(checkNtfy(config, stateDir)), checkTailnet(config.appUrl, run)]);
+    const results = await Promise.all([checkClaude(run), checkGitHub(run), Promise.resolve(checkGitHubJobs(stateDir)), Promise.resolve(checkNtfy(config, stateDir)), checkTailnet(config.appUrl, run)]);
     return results.filter((result): result is FixItResult => result !== null);
   };
 }

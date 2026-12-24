@@ -28,6 +28,8 @@ import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShap
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
+import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
+import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -126,11 +128,18 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         await resolveMergedFailures(deps, slug, now);
         // A parked plan whose time came is back before anything starts, so it can start this tick.
         wakeProjectPlans(deps.store, slug, now());
+        await settleStuck(deps, slug, now);
         if (gate.state === "killed") {
+          handBack(deps, slug, now(), true);
           report.skipped = gate.reason;
           continue;
         }
+        // A stuck task is older than anything still in the queue, so it goes first; one start per project per tick either way.
+        await recoverStuck({ ...deps, spendCheck }, slug, report, now);
+        if (report.started) continue;
         await maybeStart(deps, slug, report, spendCheck, now);
+        // A worker that didn't start just now is Arcadia's to try again before anyone hears of it.
+        await takeOver(deps, slug, now);
       } catch (error) {
         // One project's problem never stops the others or the card batch.
         report.skipped = `error: ${(error as Error).message}`;
@@ -156,7 +165,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
 
 async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date, watchingSince: Date): Promise<void> {
   const project = deps.store.requireProject(slug);
-  recoverFailureCards(deps.store, project, now());
+  recoverFailureCards(deps.store, project, now(), deps.env);
   for (const task of project.tasks.filter((item) => item.status === "running")) {
     let attempt = task.attempts.at(-1);
     let outcome: WorkerOutcome | null;
@@ -602,7 +611,8 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
       id: attemptId, persona: item.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [],
       ...(old.launchedBy === "operator" ? { launchedBy: "operator" as const } : {}),
       ...(resume ? { sessionId: resume.sessionId, resumedFrom: old.id } : {}),
-      ...(!usageLimited || old.afterStall ? { afterStall: true } : {})
+      ...(!usageLimited || old.afterStall ? { afterStall: true } : {}),
+      ...(old.recovery ? { recovery: old.recovery } : {})
     });
     item.updatedAt = at.toISOString();
     fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
@@ -628,9 +638,9 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
  * the operator's setting decides when the launcher has one (agents.ts), else
  * the launcher's own. `only` asks about the agent a session already ran on.
  */
-function chooseAgent(deps: Pick<TickDeps, "provider" | "model" | "spendCheck"> & { launcher?: WorkerLauncher }, at: Date, only?: string): { ok: true; agent?: string } | { ok: false; reason: string } {
+export function chooseAgent(deps: Pick<TickDeps, "provider" | "model" | "spendCheck"> & { launcher?: WorkerLauncher }, at: Date, only?: string, avoid?: string): { ok: true; agent?: string } | { ok: false; reason: string } {
   const spendCheck = deps.spendCheck ?? defaultSpendCheck;
-  return deps.launcher?.agents ? deps.launcher.agents.choose(spendCheck, at, only) : spendCheck(deps.provider, deps.model);
+  return deps.launcher?.agents ? deps.launcher.agents.choose(spendCheck, at, only, avoid) : spendCheck(deps.provider, deps.model);
 }
 
 /** The latest earlier attempt that had a worker, for a fresh start to build on. */
@@ -756,7 +766,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
         nextStatus = "needs-you";
         cardId = failureCard(store, slug, task, {
           summary: byHelp ? `${outcome.summary}${helpEnded}` : `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
-        }, at).id;
+        }, at, env).id;
       } else {
         nextStatus = "ready";
       }
@@ -769,7 +779,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     nextStatus = "ready";
   } else {
     nextStatus = "needs-you";
-    cardId = failureCard(store, slug, task, byHelp && usageLimited ? { ...outcome, summary: `${outcome.summary}${helpEnded}` } : outcome, at).id;
+    cardId = failureCard(store, slug, task, byHelp && usageLimited ? { ...outcome, summary: `${outcome.summary}${helpEnded}` } : outcome, at, env).id;
     showArtifacts(cardId);
   }
 
@@ -882,7 +892,8 @@ async function resolveMergedFailures(deps: TickDeps, slug: string, now: () => Da
   const open = new Map(deps.store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.kind === "failed").map((card) => [card.id, card]));
   const repo = projectRepo(deps, slug)?.toLowerCase() ?? null;
   if (!repo) return;
-  for (const task of project.tasks.filter((item) => item.status === "needs-you" && item.openCardId && open.has(item.openCardId))) {
+  // One on hold (escalated, or Arcadia's to try again) has no open card; its pull request may still have merged.
+  for (const task of project.tasks.filter((item) => item.openCardId ? item.status === "needs-you" && open.has(item.openCardId) : item.status === "failed" && !item.withdrawn)) {
     const attempt = task.attempts.at(-1);
     // Only a worker stopped by something outside the work (blocked), and only pull requests on the project's own repository.
     if (attempt?.outcome !== "failed" || attempt.cause !== "blocked") continue;
@@ -904,10 +915,10 @@ async function resolveMergedFailures(deps: TickDeps, slug: string, now: () => Da
     }
     if (!merged) continue;
     const at = now();
-    const cardId = task.openCardId!;
+    const cardId = task.openCardId;
     const note = prs.length === 1 ? "Its pull request merged, so there was nothing left to unblock." : "Its pull requests merged, so there was nothing left to unblock.";
     // The operator may have answered while GitHub was asked: then his answer stands and nothing else changes.
-    const filed = deps.store.updateCards((file) => {
+    const filed = cardId === null || deps.store.updateCards((file) => {
       const card = file.cards.find((item) => item.id === cardId);
       if (!card || card.answer) return false;
       card.answer = { optionId: null, note, answeredAt: at.toISOString(), by: "arcadia" };
@@ -916,7 +927,8 @@ async function resolveMergedFailures(deps: TickDeps, slug: string, now: () => Da
     if (!filed) continue;
     deps.store.updateProject(slug, (fresh) => {
       const target = fresh.tasks.find((item) => item.id === task.id);
-      if (!target || target.status !== "needs-you" || target.openCardId !== cardId) return;
+      if (!target || target.status !== task.status || target.openCardId !== cardId) return;
+      delete target.attempts.at(-1)?.recovering;
       target.status = "done";
       target.openCardId = null;
       target.pendingMerges = [];
@@ -935,21 +947,22 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   attempt.links = outcome.links ?? [];
   if (outcome.report) attempt.report = outcome.report;
   if (outcome.kind === "failed" && outcome.cause) attempt.cause = outcome.cause;
+  if (outcome.kind === "failed" && outcome.retryable === false) attempt.final = true;
   if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
   if (outcome.usage) attempt.usage = outcome.usage;
 }
 
-function failureKey(task: LoopTask): string {
+export function failureKey(task: LoopTask): string {
   return `task:${task.id}:failed:${task.attempts.at(-1)?.id ?? "none"}`;
 }
 
-function failureCard(store: LoopStore, slug: string, task: LoopTask, failure: {
+export function failureCard(store: LoopStore, slug: string, task: LoopTask, failure: {
   summary: string; links?: string[]; cause?: TaskAttempt["cause"]; retryable?: boolean;
-}, at: Date): DecisionCard {
+}, at: Date, env: NodeJS.ProcessEnv = process.env): DecisionCard {
   const questionKey = failureKey(task);
   const blocked = failure.cause === "blocked";
   const resume = task.attempts.at(-1)?.launchedBy === "operator"
-    ? "It's ready to launch again; press Launch when you want a fresh worker on it."
+    ? "Arcadia puts a fresh worker on it, or press Launch to start one now."
     : "The task goes back in the queue for a fresh worker.";
   const words = causeWords(failure.cause, task.title);
   const pick = failure.cause === "spec" ? null : failure.retryable === false || failure.cause === "intent" ? "skip" : "retry";
@@ -960,7 +973,7 @@ function failureCard(store: LoopStore, slug: string, task: LoopTask, failure: {
     return raiseCard(file, {
       project: slug, taskId: task.id, kind: "failed", questionKey,
       title: words.title, body: words.line ? `${words.line}\n${failure.summary}` : failure.summary, links: failure.links,
-      options: blocked ? blockedOptions(resume) : [
+      options: blocked ? blockedOptions(resume, recoveryOn(env)) : [
         { id: "retry", label: "Try again", consequence: resume },
         { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
       ],
@@ -970,7 +983,7 @@ function failureCard(store: LoopStore, slug: string, task: LoopTask, failure: {
 }
 
 /** Older loops could leave a failed attempt ready for a silent retry. Repair it before scheduling. */
-function recoverFailureCards(store: LoopStore, project: LoopProject, at: Date): void {
+function recoverFailureCards(store: LoopStore, project: LoopProject, at: Date, env?: NodeJS.ProcessEnv): void {
   let failures: Map<string, DecisionCard> | undefined;
   for (const task of project.tasks) {
     if (task.withdrawn || !["ready", "failed", "needs-you"].includes(task.status)) continue;
@@ -986,7 +999,7 @@ function recoverFailureCards(store: LoopStore, project: LoopProject, at: Date): 
     if (existing?.answer || (existing && task.status === "needs-you" && task.openCardId === existing.id)) continue;
     const card = existing ?? failureCard(store, project.slug, task, {
       summary: attempt.summary ?? "The worker failed.", links: attempt.links, cause: attempt.cause
-    }, at);
+    }, at, env);
     store.updateProject(project.slug, (fresh) => {
       const target = fresh.tasks.find((item) => item.id === task.id);
       if (!target || target.status !== task.status || target.attempts.at(-1)?.id !== attempt.id) return;
@@ -995,6 +1008,14 @@ function recoverFailureCards(store: LoopStore, project: LoopProject, at: Date): 
       target.updatedAt = at.toISOString();
     }, at);
   }
+}
+
+/** Takes over the failures Arcadia can clear, starts the first one whose turn it is, and hands back what it can't. */
+async function recoverStuck(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date): Promise<void> {
+  await takeOver(deps, slug, now);
+  report.started = await startRecovery(deps, slug, report, now);
+  // That start may itself have failed: it goes back on Arcadia's own list, not to the operator, until its tries are used up.
+  await takeOver(deps, slug, now);
 }
 
 async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickReport, spendCheck: SpendCheck, now: () => Date): Promise<void> {
@@ -1067,7 +1088,7 @@ function closeStaleMomentum(deps: TickDeps, project: LoopProject, at: Date): voi
  * Claims a ready task and starts its worker. Returns what started, or null
  * (with report.skipped saying why) when the claim or the start failed.
  */
-async function startTask(
+export async function startTask(
   deps: TickDeps,
   slug: string,
   planId: string,
@@ -1078,11 +1099,13 @@ async function startTask(
   agent?: string,
   requestKey?: string,
   recheck?: (fresh: LoopProject, at: Date) => void,
-  hold?: CommitHold
+  hold?: CommitHold,
+  recovery?: Recovery
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
-  const task = project.tasks.find((item) => item.id === taskId);
+  const found = project.tasks.find((item) => item.id === taskId);
+  const task = found && recovery?.persona ? { ...found, persona: recovery.persona } : found;
   if (!task) {
     report.skipped = `Task ${taskId} is gone.`;
     return null;
@@ -1097,7 +1120,7 @@ async function startTask(
     return null;
   }
   const attemptId = newId("att");
-  const brief = briefFor(deps, project, plan, task, attemptId);
+  const brief = `${briefFor(deps, project, plan, task, attemptId)}${recovery ? `\n\n${recoveryNote(recovery)}` : ""}`;
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
@@ -1131,7 +1154,7 @@ async function startTask(
       }
       // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
       recheck?.(fresh, at);
-      claim(fresh, task.id, attemptId, at, launchedBy, requestKey);
+      claim(fresh, task.id, attemptId, at, launchedBy, requestKey, recovery);
     }, stamp));
   } catch (error) {
     report.skipped = (error as Error).message;
@@ -1293,9 +1316,10 @@ export async function launchTask(deps: TickDeps, slug: string, taskId: string, l
 /**
  * Polls every running worker and settles merged pull requests. It starts no
  * new work, so it runs whatever the loop's switches say: a hand-launched
- * worker is still watched while the loop is off. The one exception is the
- * single restart of a worker that went quiet, which holds the OFF switch,
- * pause, daily cap and spend guard. Takes the tick lock; returns null when a
+ * worker is still watched while the loop is off. The two exceptions hold the
+ * OFF switch, pause, daily cap and spend guard: the single restart of a worker
+ * that went quiet, and, only while the loop is on, Arcadia's own next try at a
+ * task that got stuck (recovery.ts). Takes the tick lock; returns null when a
  * tick holds it.
  */
 export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] | null> {
@@ -1317,6 +1341,11 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         await resolveMergedFailures(deps, slug, now);
         // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
         wakeProjectPlans(deps.store, slug, now());
+        await settleStuck(deps, slug, now);
+        // Clearing a stuck task is the loop's own work, so it needs every loop switch on, unlike the watching above.
+        if (loopGate(deps.store, deps.env).state === "on") await recoverStuck(deps, slug, report, now);
+        // A process without ARCADIA_LOOP leaves alone what the timer's process took over; only a shared switch gives it back.
+        else if (!deps.store.readConfig().enabled || deps.store.isKilled()) handBack(deps, slug, now(), true);
       } catch (error) {
         report.skipped = `error: ${(error as Error).message}`;
       }
@@ -1589,11 +1618,15 @@ function handLaunchHeld(project: LoopProject, taskId: string, at: Date): void {
   if (!cap.ok) throw new Error(`${project.title} can't start another worker: ${cap.reason}.`);
 }
 
-function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: LaunchOrigin = "loop", requestKey?: string): void {
+function claim(project: LoopProject, taskId: string, attemptId: string, at: Date, launchedBy: LaunchOrigin = "loop", requestKey?: string, recovery?: Recovery): void {
   const task = project.tasks.find((item) => item.id === taskId);
-  if (!task || task.status !== "ready") throw new Error(`Task ${taskId} is no longer ready.`);
+  const last = task?.attempts.at(-1);
+  // A recovery starts from the failure it takes over, in the same write, so the queue never sees it as ready.
+  if (!task || (task.status !== "ready" && !(recovery && task.status === "failed"))) throw new Error(`Task ${taskId} is no longer ready.`);
+  if (last) delete last.recovering;
+  if (recovery?.persona) task.persona = recovery.persona;
   task.status = "running";
-  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}) });
+  task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}), ...(recovery && last ? { recovery: { situation: recovery.situation, of: last.id } } : {}) });
   task.updatedAt = at.toISOString();
   const day = localDay(at, project.settings.timeZone);
   project.startsByDay = { [day]: (project.startsByDay[day] ?? 0) + 1 };

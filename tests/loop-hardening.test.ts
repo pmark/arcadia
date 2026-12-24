@@ -170,7 +170,7 @@ describe("stalled workers", () => {
   it("raises a card for a loop-started task whose restart the rails refuse", async () => {
     const state = tempDir();
     let now = new Date("2026-12-11T12:00:00Z");
-    const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => now);
+    const api = new LoopApi(state, { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => now);
     api.registerProject({ slug: "ppn", title: "PPN", repoPath: tempDir(), settings: { maxStartsPerDay: 1 } });
     api.setEnabled(true);
     const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
@@ -370,7 +370,7 @@ describe("worker launcher", () => {
     const first = await launcher.start({ project, plan, task, attemptId: "att_1", brief: "Do it" });
     expect(priorWork(repo, "loop/tsk_1-att_1")).toBeNull();
     git(path.join(runs, first.id, "worktree"), "commit", "-q", "--allow-empty", "-m", "half done");
-    expect(priorWork(repo, "loop/tsk_1-att_1")).toEqual({ branch: "loop/tsk_1-att_1", commits: 1 });
+    expect(priorWork(repo, "loop/tsk_1-att_1")).toEqual({ branch: "loop/tsk_1-att_1", commits: 1, behind: 0 });
 
     const second = await launcher.start({ project, plan, task, attemptId: "att_2", brief: "Do it", prior: { attemptId: "att_1", workerId: first.id, links: ["https://github.com/o/r/pull/7"] } });
     expect(git(path.join(runs, second.id, "worktree"), "log", "--format=%s", "-1")).toBe("half done");
