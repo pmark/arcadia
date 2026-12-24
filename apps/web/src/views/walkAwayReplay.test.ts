@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capture, captureAttempts, eveningEvents, interveningChanges, offDuty, recheckM1, returnsLine, SAMPLE_CONSENT, threadRecord } from "./walkAwayReplay.ts";
+import { capture, captureAttempts, eveningEvents, interveningChanges, offDuty, recheckM1, recheckM2, returnsLine, SAMPLE_CONSENT, threadRecord } from "./walkAwayReplay.ts";
 
 const projects = ["Private Practice Now", "MIDI Opener", "NumberTrek"];
 
@@ -35,6 +35,11 @@ describe("M2 walk-away rehearsal", () => {
 
   it("rechecks M1 by replaying its focus period", () => {
     expect(recheckM1(projects)).toEqual({ passed: true, alerts: 1, missed: 0 });
+  });
+
+  it("rechecks M2 for the restored sample thread", () => {
+    expect(recheckM2("Get the open PRs ready to merge", "Arcadia")).toBe(true);
+    expect(recheckM2("Get the open PRs ready to merge", "Missing project")).toBe(false);
   });
 
   it("reports returns over attempts against an unknown baseline", () => {

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { WalkAway } from "../views/WalkAway.tsx";
+import { EnoughToday } from "../views/EnoughToday.tsx";
 
 const button = (host: HTMLElement, name: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === name);
 
@@ -25,6 +26,7 @@ describe("M2 walk-away rehearsal", () => {
       expect(host.querySelector("h2")?.textContent).toBe(step.title);
       expect(host.textContent).toContain("M1 proof rechecked · 1 replay alert, 0 missed urgent decisions");
       expect(host.textContent).toContain("Observed time to resume: unknown");
+      expect(button(host, "Rehearse a shorter day")).toBeUndefined();
 
       await act(async () => button(host, "Say a passing idea")?.click());
       const idea = host.querySelector('[aria-label="Captured idea"]')!;
@@ -56,6 +58,7 @@ describe("M2 walk-away rehearsal", () => {
       clock = 12_400;
       await act(async () => button(host, "I’m back on the thread")?.click());
       expect(host.textContent).toContain("Observed time to resume: 12 s · successful returns: 1 of 1 · comparable baseline: unknown");
+      expect(button(host, "Rehearse a shorter day")).toBeDefined();
 
       await act(async () => button(host, "Walk away again")?.click());
       for (const name of ["Say a passing idea", "Say an idea for another project", "Close the session abruptly", "Go off duty for the evening", "Come back the next morning"]) {
@@ -64,6 +67,7 @@ describe("M2 walk-away rehearsal", () => {
       clock = 60_000;
       await act(async () => button(host, "I lost the thread")?.click());
       expect(host.textContent).toContain("successful returns: 1 of 2 · comparable baseline: unknown");
+      expect(button(host, "Rehearse a shorter day")).toBeUndefined();
       expect(host.querySelector('a[href="#/vision/milestone/M2"]')).not.toBeNull();
       expect(host.querySelector('a[href="#/vision/milestone/M1"]')).not.toBeNull();
     } finally {
@@ -73,6 +77,64 @@ describe("M2 walk-away rehearsal", () => {
         if (descriptor) Object.defineProperty(dialogPrototype, name, descriptor);
         else Reflect.deleteProperty(dialogPrototype, name);
       }
+    }
+  });
+});
+
+describe("M3 shorter-day rehearsal", () => {
+  it("batches explicit decisions, carries work past both stops and counts only stopped sample days", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const click = async (label: string) => {
+      const control = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim().startsWith(label));
+      expect(control, label).toBeDefined();
+      await act(async () => control?.click());
+    };
+    const decisions = () => host.querySelector('[aria-label="Decisions at this break"]');
+    const outcomes = () => host.querySelector('[aria-label="Decision outcomes"]')?.textContent;
+    try {
+      await act(async () => root.render(<EnoughToday checkEarlier={() => ({ m1: true, m2: false })} onClose={() => {}} />));
+      expect(host.textContent).toContain("M2 recheck failed");
+      expect(host.textContent).not.toContain("Set this goal");
+      await act(async () => root.render(<EnoughToday checkEarlier={() => ({ m1: true, m2: true })} onClose={() => {}} />));
+      await click("Set this goal and stop by 09:45");
+      expect(decisions()).toBeNull();
+      await click("Work until the next break (minute 25)");
+      expect(decisions()?.querySelectorAll("h4")).toHaveLength(2);
+      for (const detail of ["reviewer needs to know which build", "11:00 today", "14:00 today", "Release the slot", "A later review needs a new slot", "13:30"]) {
+        expect(decisions()?.textContent).toContain(detail);
+      }
+      await click("Keep the slot");
+      await click("Defer · Returns when the revised outline arrives");
+      expect(decisions()?.querySelectorAll("button")).toHaveLength(0);
+      await click("Return to the goal");
+      await click("Confirm the next step and stop");
+      expect(outcomes()).toContain("Keep the slot. The reviewer prepares the current build.");
+      expect(outcomes()).toContain("Deferred. Returns when the revised outline arrives");
+      expect(host.textContent).toContain("1 of 1 observed sample days");
+
+      await click("Rehearse another day");
+      await click("Set this goal and stop by 09:05");
+      await click("Work until the next break (minute 3)");
+      await click("Return to the goal");
+      await click("Confirm the next step and stop");
+      expect(outcomes()?.match(/Unanswered\. Returns /g)).toHaveLength(2);
+      expect(host.querySelectorAll('[aria-label="What carries forward"] li')).toHaveLength(3);
+      expect(host.textContent).toContain("At the next desktop work block");
+      expect(host.textContent).toContain("2 of 2 observed sample days");
+      expect(host.textContent).toContain("M1 rechecked");
+      expect(host.textContent).toContain("M2 rechecked");
+      expect(button(host, "Confirm the next step and stop")).toBeUndefined();
+
+      await click("Rehearse another day");
+      await click("Set this goal and stop by 09:05");
+      await click("Stop with the goal still open");
+      expect(host.textContent).toContain("goal stays open for your next Arcadia focus block");
+      expect(host.textContent).toContain("2 of 3 observed sample days");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
     }
   });
 });

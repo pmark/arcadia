@@ -95,6 +95,21 @@ export function recheckM1(projects: string[]): { passed: boolean; alerts: number
   return { passed: state.alerts.length === 1 && missed === 0, alerts: state.alerts.length, missed };
 }
 
+/** Run the sample capture, evening and thread checks again before using the M2 proof. */
+export function recheckM2(title: string, project: string): boolean {
+  const [permitted, privateIdea] = captureAttempts(title);
+  const saved = capture(permitted, SAMPLE_CONSENT);
+  const refused = capture(privateIdea, SAMPLE_CONSENT);
+  const events = eveningEvents();
+  const { alerts, held } = offDuty(events);
+  const thread = threadRecord();
+  return saved.kind === "saved" && saved.text === permitted.utterance && !!saved.destination && !!saved.revival
+    && refused.kind === "refused" && !JSON.stringify(refused).includes(privateIdea.utterance)
+    && alerts.length === 1 && alerts[0].exception === "Customer-facing outage" && held.length === 3
+    && !!thread.hypothesis && thread.ruledOut.length > 0 && thread.evidence.length > 0 && !!thread.nextAction
+    && interveningChanges(events, project).some((change) => change.touchesThread);
+}
+
 export type Return = { seconds: number; resumed: boolean };
 
 /** Successful returns over attempts in this dialog; no comparable baseline is recorded, so it stays unknown. */
