@@ -47,7 +47,8 @@ class FakeLauncher implements WorkerLauncher {
   }
 }
 
-const ON = { ARCADIA_LOOP: "1" };
+// These cover the operator's card itself; what Arcadia does before raising it is tests/loop-recovery.test.ts.
+const ON = { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" };
 const clear = () => ({ ok: true as const });
 
 function setup(env: NodeJS.ProcessEnv = ON) {

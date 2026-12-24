@@ -46,6 +46,8 @@ export interface OpenPr {
   createdAt: string;
   updatedAt: string;
   checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  /** Its failing checks never ran: GitHub refused to start them (the account's billing). No fix worker can help. */
+  checksRefused?: boolean;
   /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
   mergeableState: string;
   /** Its labels' names; `arcadia:operator-merge` and `arcadia:auto-merge` steer who merges it. */
@@ -108,9 +110,42 @@ export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "base
   );
 }
 
+/** What the loop knows about a draft's author: its worker is still on it, or finished and left it. */
+export type DraftAuthor = "working" | "finished" | null;
+
+/** How long after its worker finished a draft counts as left behind: its last push and its task settle minutes apart. */
+export const DRAFT_LEFT_MS = 2 * 60 * 60_000;
+/** A draft nobody has touched for this long is mentioned in its Project's conversation. */
+export const DRAFT_QUIET_MS = DAY;
+
+/**
+ * Why Arcadia should mark a draft ready itself, or null to leave it alone. A
+ * draft is skipped by review and merge, so one whose author is gone waits for
+ * ever, and everything that depends on it waits too. Ready isn't merged: it
+ * still needs its fix, its review, green checks and the operator where those
+ * rules ask for one. A title that says it isn't ready is believed.
+ */
+export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview): string | null {
+  if (!pr.draft || !fixable(pr) || author === "working" || /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i.test(pr.title)) return null;
+  if (author === "finished") return "the worker that wrote it has finished";
+  return review.state === "pass" ? "it passed its review" : null;
+}
+
+/** The loop task whose worker opened this branch (loop/<task>-<attempt>), or null. */
+export function draftAuthor(project: LoopProject | null, headRef: string, now: Date): DraftAuthor {
+  const task = project?.tasks.find((item) => headRef.startsWith(`loop/${item.id}-`));
+  if (!task) return null;
+  if (task.status !== "done" && task.status !== "skipped") return "working";
+  const ended = Date.parse(task.attempts.at(-1)?.endedAt ?? task.updatedAt);
+  return now.getTime() - ended >= DRAFT_LEFT_MS ? "finished" : "working";
+}
+
 function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
   if (pr.draft) return { stage: "draft", owner: "author", move: "wait", why: "Still a draft." };
   if (pr.mergeableState === "dirty") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It has merge conflicts with its base branch." };
+  if (pr.checks === "failing" && pr.checksRefused) {
+    return { stage: "checking", owner: "github", move: "wait", why: "GitHub isn't starting this repository's checks because of the account's billing. Its code isn't at fault, and Arcadia asks for them again every hour." };
+  }
   if (pr.checks === "failing") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "A check is failing." };
   if (pr.mergeableState === "behind") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It is behind its base branch and must be updated." };
   if (review.state === "blocking") return { stage: "needs-fix", owner: "ellis", move: "fix", why: `Its review found a blocker: ${review.summary}` };
@@ -198,6 +233,8 @@ export interface FlowLedger {
   /** The escalation rung last pinged, and when; reset when nothing waits on the operator. */
   escalation: { rung: number; at: string | null; keys: string[] };
   sweptAt: string | null;
+  /** The repositories whose checks GitHub refuses to start (the account's billing); its setup card reads this (fixIt.ts). */
+  checksRefused?: string[];
 }
 
 const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
@@ -209,7 +246,7 @@ export function readLedger(stateDir: string): FlowLedger {
   if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
-    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null };
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}) };
   } catch {
     // A torn file starts the clocks again; it never stops the sweep.
     return structuredClone(EMPTY_LEDGER);
@@ -399,5 +436,5 @@ export function hasFixTask(project: LoopProject | null, pr: { repo: string; numb
 /** True when a fix worker is running on (or waiting on the operator for) this head. */
 export function isFixing(project: LoopProject | null, pr: { repo: string; number: number; headSha: string }): boolean {
   const sourceId = fixSourceId(pr);
-  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you"));
+  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you" || task.attempts.at(-1)?.recovering === true));
 }

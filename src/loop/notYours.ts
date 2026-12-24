@@ -9,8 +9,8 @@
  */
 import type { TaskAttempt } from "./types.js";
 
-/** Why a failure isn't the operator's: Arcadia's sandbox stopped it, it was stood down, or he already accepted it. */
-export type NotYours = "sandbox" | "stood-down" | "accepted";
+/** Why a failure isn't the operator's: Arcadia is trying it again, its sandbox stopped it, it was stood down, or he already accepted it. */
+export type NotYours = "sandbox" | "stood-down" | "accepted" | "recovering";
 
 // Only the coding agent's own sandbox refusing a write: the word "sandbox" beside a refusal, or Git's lock file it couldn't create.
 const SANDBOX = /\bsandbox\b[^.\n]{0,80}\b(?:read-only|denied|refused|blocked)\b|\b(?:read-only|denied|refused|blocked)\b[^.\n]{0,80}\bsandbox\b|\bcould not create\b[^.\n]{0,80}\bindex\.lock\b/i;
@@ -26,7 +26,8 @@ const ACCEPTED = /\bthe operator accepted (?:the |a )?partial (?:proof|result)\b
  * stays his. A failure still asking on an open card is "needs-you", not
  * "failed", so it never gets here.
  */
-export function notYours(attempt: Pick<TaskAttempt, "outcome" | "summary" | "cause"> | null | undefined): NotYours | null {
+export function notYours(attempt: Pick<TaskAttempt, "outcome" | "summary" | "cause" | "recovering"> | null | undefined): NotYours | null {
+  if (attempt?.recovering) return "recovering";
   if (attempt?.outcome !== "failed" || attempt.cause !== "blocked") return null;
   const summary = attempt.summary ?? "";
   if (ACCEPTED.test(summary)) return "accepted";
@@ -37,6 +38,7 @@ export function notYours(attempt: Pick<TaskAttempt, "outcome" | "summary" | "cau
 
 /** The board's one line for such a failure. */
 export function notYoursLine(why: NotYours): string {
+  if (why === "recovering") return "Arcadia is trying this again by itself. Nothing for you to do.";
   if (why === "sandbox") return "Arcadia's sandbox stopped this worker. That's Arcadia's to fix, not yours.";
   if (why === "stood-down") return "Set aside: it was stood down on purpose. Nothing for you to do.";
   return "Set aside: you already accepted it as it is. Nothing for you to do.";

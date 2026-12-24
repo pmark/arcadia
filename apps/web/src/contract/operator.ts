@@ -524,7 +524,7 @@ export interface LoopProject {
 /** fix-it: a broken setup; no options. Arcadia closes it when its check passes; the operator may answer "fixed" (checked again at once) or "check-wrong" (mirror src/loop/types.ts). */
 export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
 
-export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
 
 /** A fix-it card's one action (mirror src/loop/types.ts FixItAction). */
 export type FixItAction =
@@ -690,8 +690,8 @@ export interface BoardTaskState {
   openCardId: string | null;
   attempts: number;
   last: TaskAttempt | null;
-  /** A failure that isn't the operator's to unblock (src/loop/notYours.ts): Arcadia's sandbox stopped it, it was stood down, or he accepted it. */
-  notYours?: "sandbox" | "stood-down" | "accepted" | null;
+  /** A failure that isn't the operator's to unblock (src/loop/notYours.ts): Arcadia is trying it again, its sandbox stopped it, it was stood down, or he accepted it. */
+  notYours?: "sandbox" | "stood-down" | "accepted" | "recovering" | null;
 }
 
 export interface BoardStep {

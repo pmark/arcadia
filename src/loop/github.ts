@@ -88,6 +88,26 @@ export async function headChecks(repo: string, sha: string): Promise<BoardPrStat
   }
 }
 
+/** GitHub's own words on a job it never started because of the account's billing. */
+const JOBS_REFUSED = /recent account payments have failed|spending limit needs to be increased/i;
+
+/** True when every failed job of a commit was refused by GitHub before it started, so nothing in the code failed. */
+export async function checksRefused(repo: string, sha: string, read: (apiPath: string) => Promise<unknown> = ghJson): Promise<boolean> {
+  try {
+    const list = (await read(`repos/${repo}/commits/${sha}/check-runs?per_page=100`)) as { check_runs?: { id: number; conclusion?: string | null; output?: { annotations_count?: number } }[] };
+    const failed = (list.check_runs ?? []).filter((run) => ["failure", "timed_out", "startup_failure", "action_required"].includes(run.conclusion ?? ""));
+    // One job that did run and fail is enough for this to be the code's.
+    if (failed.length === 0 || failed.some((run) => !run.output?.annotations_count)) return false;
+    for (const run of failed.slice(0, 5)) {
+      const notes = (await read(`repos/${repo}/check-runs/${run.id}/annotations`)) as { message?: string }[];
+      if (!notes.some((item) => JOBS_REFUSED.test(item.message ?? ""))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The default pull request reader for Focus Board refreshes: state, draft,
  * merge time, mergeability and the head commit's checks, through the gh CLI.
@@ -175,6 +195,8 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
       } catch {
         // Unknown keeps it out of "ready"; the next sweep reads it again.
       }
+      // Checks of the head this listing names, so checks and head can't come from two different pushes.
+      const checks = item.head?.sha ? await headChecks(repo, item.head.sha) : details.checks;
       return {
         repo: repo.toLowerCase(),
         number: item.number,
@@ -188,8 +210,8 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         baseRef: item.base?.ref ?? "",
         createdAt: item.created_at,
         updatedAt: item.updated_at,
-        // Checks of the head this listing names, so checks and head can't come from two different pushes.
-        checks: item.head?.sha ? await headChecks(repo, item.head.sha) : details.checks,
+        checks,
+        ...(checks === "failing" && item.head?.sha && (await checksRefused(repo, item.head.sha)) ? { checksRefused: true } : {}),
         mergeableState,
         labels: (item.labels ?? []).map((l) => String(l.name ?? "")).filter(Boolean)
       } satisfies OpenPr;

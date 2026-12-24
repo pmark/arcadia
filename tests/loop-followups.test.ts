@@ -47,7 +47,7 @@ function setup(start = "2026-12-10T12:00:00Z") {
   mkdirSync(path.join(repo, ".git"));
   writeFileSync(path.join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/ppn.git\n');
   let now = new Date(start);
-  const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => now);
+  const api = new LoopApi(state, { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => now);
   api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
   api.setEnabled(true);
   api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });
@@ -185,7 +185,7 @@ describe("done means merged", () => {
     const repo = tempDir();
     mkdirSync(path.join(repo, ".git"));
     writeFileSync(path.join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/ppn.git\n');
-    const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => new Date("2026-12-10T12:00:00Z"));
+    const api = new LoopApi(state, { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => new Date("2026-12-10T12:00:00Z"));
     api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
     api.setEnabled(true);
     api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });

@@ -40,7 +40,7 @@ class FakeLauncher implements WorkerLauncher {
 
 function setup() {
   const now = new Date("2026-12-13T12:00:00Z");
-  const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1" }, () => now);
+  const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => now);
   api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
   api.setEnabled(true);
   const launcher = new FakeLauncher();
