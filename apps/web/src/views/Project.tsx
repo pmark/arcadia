@@ -96,7 +96,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
     return () => window.removeEventListener("arcadia:pane", on);
   }, [tab, slug, sheet]);
 
-  if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" />;
+  if (!project.data) return project.state === "error" ? <Failed error={project.error} /> : <Reading what="the project" card="wide" />;
   const p = project.data;
   const crew: Persona[] = people.data ?? [];
   const health = projectHealth(p);
