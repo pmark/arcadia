@@ -32,10 +32,10 @@ One pure function decides all of it, for the scene and the words alike:
 | A gold beam at home base | It needs the operator and belongs to no one project, such as finished changes to merge | the same |
 | A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
 | In a crevasse | It waits for an answer or a step from the operator | a request there |
-| At a steep hill, slipping back | The same work has failed three times or more | `tries` |
+| At a steep hill, slipping back | The same work has failed three times or more, not counting questions it asked | `tries` |
 | Smoke, a wheel off | Something broke | a failure |
 | A bubble with a robot in it | Ready, but no agent is free | cause `capacity` |
-| Panels folded, head down | The operator paused it | `paused` |
+| Panels folded, head down | The operator paused it, or Arcadia's own work is switched off; the words say which | `paused`, or cause `off` |
 | At its landmark | Every step of the goal is finished | cause `complete`, or all steps done |
 | A trail with no lamps | The project has no current goal | no milestone |
 | A dust storm over it | Arcadia can't read this project | `unavailable`, or cause `stale` |
@@ -53,8 +53,9 @@ and come back out, the ground closes and the rover drives on.
 - It never looks calm when something couldn't be read: it says so in words.
 - It answers nothing. A tap says what is happening there; **Open it** opens
   the one calm screen, with its own Undo, revision checks and confirmations.
-- It makes no claim of its own. With more than twelve projects it draws what
-  needs the operator, then what is stuck or moving, and the details name the rest.
+- It makes no claim of its own. The scene has room for twelve projects. With
+  more, it draws every one that needs the operator now, then what is stuck or
+  moving; the details name them all and say how many aren't drawn.
 - No sound, no flashing, and it moves no control.
 
 ## Without the scene

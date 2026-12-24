@@ -39,8 +39,12 @@ const HOME = "";
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
 const smooth = THREE.MathUtils.smoothstep;
-/** Trail position after `n` of `total` steps. A project with no goal waits partway along a trail with no lamps. */
-const along = (n: number, total: number) => (total > 0 ? 0.04 + 0.94 * (n / total) : 0.35);
+/** Trail position after `n` of `total` steps. */
+const along = (n: number, total: number) => 0.04 + 0.94 * (n / total);
+/** A project with no goal waits partway along a trail with no lamps; one that reached its goal stands at its landmark. */
+const NO_GOAL = 0.35;
+const placeOf = (rover: Rover) => (rover.total > 0 ? along(rover.done, rover.total) : rover.state === "arrived" ? 0.98 : NO_GOAL);
+const startOf = (rover: Rover) => (rover.total > 0 ? along(rover.from, rover.total) : rover.justArrived ? NO_GOAL : placeOf(rover));
 const PALETTE = ["#ff7d5e", "#5fd0b5", "#a98bff", "#6cb4ff", "#c5d86d", "#ff9fc0", "#f0b46a"];
 const DUST = "#f0c3ad";
 
@@ -101,7 +105,6 @@ export class RoverScene {
     this.units.forEach((unit, i) => this.fit(unit, world.rovers[i]));
     this.shape();
     this.home.pads(world.rovers.reduce((n, rover) => n + rover.bots, 0));
-    if (this.options.still) this.settle();
     this.run();
   }
 
@@ -163,7 +166,7 @@ export class RoverScene {
       const landmark = makeLandmark(i, color, signOf(rover.brand, rover.name));
       landmark.scale.setScalar(scale);
       landmark.position.set(trail.end.x, groundAt(trail.end.x, trail.end.z, []) - 0.15, trail.end.z);
-      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], hit: hitArea(rover.slug, 2.5), landmark, rover, t: along(replay ? rover.from : rover.done, rover.total), feature: null, hop: 0 };
+      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], hit: hitArea(rover.slug, 2.5), landmark, rover, t: replay ? startOf(rover) : placeOf(rover), feature: null, hop: 0 };
       this.scene.add(model.group, unit.beacon.group, unit.storm, unit.crew, unit.hit, landmark);
       return unit;
     });
@@ -194,7 +197,7 @@ export class RoverScene {
       if (rover.state === "short") unit.crew.add(wishFor(this.wish));
     }
     const kind = rover.state === "crevasse" || rover.state === "hill" ? rover.state : null;
-    if (kind && (unit.feature?.kind !== kind || before.done !== rover.done || before.total !== rover.total)) unit.feature = featureAt(kind, unit.trail, along(rover.done, rover.total));
+    if (kind && (unit.feature?.kind !== kind || before.done !== rover.done || before.total !== rover.total)) unit.feature = featureAt(kind, unit.trail, placeOf(rover));
   }
 
   private features = () => this.units.flatMap(({ feature }) => (feature && feature.k > 0 ? [feature] : []));
@@ -299,7 +302,7 @@ export class RoverScene {
     const { state } = rover;
     const jump = dt > 1;
     const still = this.options.still;
-    const goal = along(rover.done, rover.total);
+    const goal = placeOf(rover);
     const step = goal - unit.t;
     const go = jump ? step : Math.sign(step) * Math.min(Math.abs(step), dt * Math.max(0.05, Math.abs(step) * 0.6));
     unit.t += go;

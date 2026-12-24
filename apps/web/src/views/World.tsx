@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { useOverHttp } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
-import { MERGE_HASH } from "../components/MergeDock.tsx";
+import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
 import type { RoverScene } from "../world/scene.ts";
 import { One } from "./One.tsx";
@@ -46,6 +46,8 @@ const wasAway = () => Date.now() - (lastSeen() ?? 0) > AWAY_MS;
 
 /** Inside the one calm screen, and on what; null in the world. Kept with the browser's own Back. */
 type Inside = { front: string | null } | null;
+/** Back in the world without the operator's own Back: this place in the browser's history forgets what was open. */
+const forget = () => insideNow() && window.history.replaceState(null, "");
 const insideNow = (): Inside => (window.history.state as { world?: Inside } | null)?.world ?? null;
 
 export function World() {
@@ -53,6 +55,12 @@ export function World() {
   const [inside, setInside] = useState<Inside>(() => (window.location.hash === MERGE_HASH ? { front: null } : wasAway() ? null : insideNow()));
   /** The scene as last shown on this visit, so coming back out shows what changed. */
   const shown = useRef<Facts | null>(null);
+  const cameOut = useRef(false);
+  const isInside = !!inside;
+  useEffect(() => {
+    if (isInside) cameOut.current = true;
+    else forget();
+  }, [isInside]);
 
   useEffect(() => {
     // The merge sheet opens over whichever of the two is on the page.
@@ -83,6 +91,7 @@ export function World() {
       key={visit.n}
       since={visit.since}
       shown={shown}
+      cameOut={cameOut}
       onOpen={(front) => {
         window.history.pushState({ world: { front } }, "");
         setInside({ front });
@@ -91,7 +100,7 @@ export function World() {
   );
 }
 
-function Outside({ since, shown, onOpen }: { since: number | null; shown: React.RefObject<Facts | null>; onOpen: (front: string | null) => void }) {
+function Outside({ since, shown, cameOut, onOpen }: { since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
   const facts = useOneFacts();
   const [later, keepLater] = useLater(facts);
   const { portfolio, priority, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
@@ -101,6 +110,11 @@ function Outside({ since, shown, onOpen }: { since: number | null; shown: React.
   const [paused, setPaused] = useState(() => read(STILL_KEY) === "1");
   const overHttp = useOverHttp();
   const words = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // Back from inside: the page says where the operator is now.
+    if (cameOut.current) words.current?.focus();
+    cameOut.current = false;
+  }, [cameOut]);
 
   const known = ready && live && flowAnswer !== "reading";
   const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked }) : null;
@@ -115,6 +129,11 @@ function Outside({ since, shown, onOpen }: { since: number | null; shown: React.
   const base = close === HOME ? world?.home ?? null : null;
 
   // Focus goes to what was opened, and back to the scene's own words when it is closed or over.
+  const facing = flat && !lost ? world : null;
+  useEffect(() => {
+    // Without the scene the list is what was seen, so time away counts the same.
+    if (facing) shown.current = facing;
+  });
   const opened = rover || base ? close : null;
   const was = useRef(opened);
   useEffect(() => {
@@ -143,12 +162,13 @@ function Outside({ since, shown, onOpen }: { since: number | null; shown: React.
     setClose(null);
   };
   const listed = details || flat;
+  const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
 
   return (
     <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
       {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost} still={paused} close={opened} shown={shown} onPick={setClose} onFail={() => setFlat(true)} />}
       <h1 ref={words} className={lost || flat || world?.unchecked || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
-        <span role="status">{!lost && world?.rovers.length === 0 ? "No projects yet." : sentence}</span>
+        <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
       {listed && world && (
         <section id="world-details" className="panel world-details" aria-label="Every project">
@@ -176,7 +196,7 @@ function Outside({ since, shown, onOpen }: { since: number | null; shown: React.
               </ul>
             </div>
           ))}
-          {!flat && left > 0 && <p className="t-small world-group">{left === 1 ? "One quiet project isn't drawn." : `${left} quiet projects aren't drawn.`}</p>}
+          {!flat && left > 0 && <p className="t-small world-group">{left === 1 ? "One project here isn't in the scene." : `${left} projects here aren't in the scene.`}</p>}
         </section>
       )}
       {rover && <Close rover={rover} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
@@ -209,6 +229,8 @@ function Outside({ since, shown, onOpen }: { since: number | null; shown: React.
           </button>
         )}
       </div>
+      {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
+      <MergeDock button={false} />
     </div>
   );
 }

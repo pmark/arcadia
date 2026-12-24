@@ -50,6 +50,8 @@ export interface Rover {
   total: number;
   /** Steps finished when the operator last looked: where the replay starts. */
   from: number;
+  /** The goal was reached since then. The host names no goal once every step is done, so it is known by its last finished task. */
+  justArrived: boolean;
   said: string;
   exact?: string;
   lastDoneAt: string | null;
@@ -91,6 +93,13 @@ const slugsOf = (front: Front): string[] => {
   return slug ? [slug] : [];
 };
 
+/** What a state alone would get wrong: work held back by a setting is neither paused here nor simply quiet. */
+function saidOf(state: RoverState, project: ProjectSummary, status: ProjectWorkStatus | undefined): string {
+  if (state === "parked" && !project.paused && status?.cause === "off") return "Resting, because Arcadia's own work is switched off.";
+  if (state === "still" && status?.cause === "starts-off") return "Ready to go. Starting by itself is switched off.";
+  return SAID[state];
+}
+
 /** How stuck a request leaves its project. A shared outside cause is the operator's step, however often it was tried. */
 function yours(front: Front, tries: Record<string, number>): RoverState {
   if (front.kind === "fix") return "broken";
@@ -121,9 +130,12 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
     const state = unread ? "storm" : front ? yours(front, project.tries ?? {}) : own(project, status, bots);
     const goal = status?.milestone ?? null;
     const done = goal ? Math.min(goal.done, goal.total) : 0;
+    // Work still waiting to merge isn't a finished step yet.
+    const pending = new Set((project.activeTasks ?? []).map((task) => task.id));
+    const finished = since ? (project.recentTasks ?? []).filter((task) => task.outcome === "done" && !pending.has(task.id) && Date.parse(task.endedAt) > Date.parse(since)) : [];
     // Only this goal's own finished steps move its rover; on an older host, which doesn't say, nothing replays.
-    const lately = goal && since ? (project.recentTasks ?? []).filter((task) => task.outcome === "done" && task.planId === goal.planId && Date.parse(task.endedAt) > Date.parse(since)).length : 0;
-    const words = front ? inPlainWords(frontTitle(front), portfolio.projects, SAID[state]) : { title: SAID[state] };
+    const lately = goal ? finished.filter((task) => task.planId === goal.planId).length : 0;
+    const words = front ? inPlainWords(frontTitle(front), portfolio.projects, SAID[state]) : { title: saidOf(state, project, status) };
     return {
       slug: project.slug,
       name: project.title,
@@ -138,6 +150,7 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
       done,
       total: goal?.total ?? 0,
       from: Math.max(0, done - lately),
+      justArrived: state === "arrived" && !goal && finished.length > 0,
       // A project Arcadia can't see says so, also when an older request of its own is still open.
       said: unread && front ? `${SAID.storm} ${words.title}` : words.title,
       ...("exact" in words && words.exact ? { exact: words.exact } : {}),
@@ -164,15 +177,16 @@ export function worldWords({ rovers, home, unchecked }: World): string {
   return unchecked ? `${said} Arcadia couldn't check everything.` : said;
 }
 
-/** How many places the scene has room for. */
+/** How many places the scene has room for. More are made only for projects that need the operator now. */
 export const DRAWN = 12;
 
-/** The rovers that are drawn, in the portfolio's order. With more projects than places, the quiet ones are left to the details. */
+/** The rovers that are drawn, in the portfolio's order. With more projects than places, the quietest are left to the details. */
 export function drawnRovers(rovers: readonly Rover[]): Rover[] {
-  if (rovers.length <= DRAWN) return [...rovers];
+  const room = Math.max(DRAWN, rovers.filter((rover) => rover.you && !rover.later).length);
+  if (rovers.length <= room) return [...rovers];
   const quiet: RoverState[] = ["still", "arrived", "parked"];
   const rank = (rover: Rover) => (rover.you && !rover.later ? 0 : rover.you ? 2 : quiet.includes(rover.state) ? 4 : rover.state === "drive" ? 3 : 1);
-  const chosen = new Set([...rovers].sort((a, b) => rank(a) - rank(b)).slice(0, DRAWN));
+  const chosen = new Set([...rovers].sort((a, b) => rank(a) - rank(b)).slice(0, room));
   return rovers.filter((rover) => chosen.has(rover));
 }
 

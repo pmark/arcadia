@@ -24,7 +24,7 @@ import { Line } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Markdown } from "../components/Markdown.tsx";
-import { MergeDock } from "../components/MergeDock.tsx";
+import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref } from "../components/WorkPriority.tsx";
@@ -71,27 +71,37 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
     }
   }, [about]);
   const box = useRef<HTMLTextAreaElement>(null);
+  // "Say anything" in the rover world leads straight to the box.
+  const says = useRef(!!onWorld && start === null && window.location.hash !== MERGE_HASH);
+  useEffect(() => {
+    if (!says.current || !box.current) return;
+    says.current = false;
+    box.current.focus();
+  });
   /** The Project last written to: its exchange shows until Done, also when the words were only stored. */
   const [sentTo, setSentTo] = useState<string | null>(null);
 
   const p = portfolio.data;
   const open = cards.data;
-  const front = pickFront(fronts, showing, later);
+  // Finished changes are read apart from the rest: what the rover world asked to open waits for them rather than giving way to another request.
+  const settled = ready && !(start !== null && showing === start && flowAnswer === "reading" && !fronts.some(({ key }) => key === start));
+  const front = settled ? pickFront(fronts, showing, later) : null;
   const frontKey = front?.key ?? null;
   // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
   useEffect(() => {
-    if (ready) setShowing(frontKey);
-  }, [ready, frontKey]);
+    if (settled) setShowing(frontKey);
+  }, [settled, frontKey]);
   // Focus follows the operator's own move to the next thing, never an arrival while they are elsewhere on the page.
-  const moved = useRef(false);
+  // Coming in from the rover world is such a move.
+  const moved = useRef(start !== null);
   const before = useRef<string | null>(null);
   useEffect(() => {
-    if (!ready) return;
+    if (!settled) return;
     const left = before.current !== null && document.activeElement === document.body;
     if (before.current !== frontKey && !(document.activeElement instanceof HTMLTextAreaElement) && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
     moved.current = false;
     before.current = frontKey;
-  }, [ready, frontKey]);
+  }, [settled, frontKey]);
   const putOff = (key: string) => {
     keepLater(new Set([...later, key]));
     moved.current = true;

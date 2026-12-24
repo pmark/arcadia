@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DecisionCard, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import type { DecisionCard, LoopTask, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import { triesOf } from "../design/activeTasks.ts";
 import { frontsOf, type Front } from "./one.ts";
 import { DRAWN, drawnRovers, worldGroups, worldOf, worldWords } from "./world.ts";
 
@@ -82,5 +83,38 @@ describe("a portfolio larger than the scene", () => {
     expect(drawn).toHaveLength(DRAWN);
     expect(drawn.slice(-2)).toEqual(["p13", "p14"]);
     expect(drawn).toEqual([...drawn].sort((a, b) => names.indexOf(a) - names.indexOf(b)));
+  });
+
+  it("draws every project that needs the operator now, however many", () => {
+    const names = Array.from({ length: 15 }, (_, i) => `p${i}`);
+    const { rovers } = world(names.map((slug) => project(slug)), [], fronts(...names.slice(1).map((slug) => card(slug, slug))));
+    expect(drawnRovers(rovers).map(({ slug }) => slug)).toEqual(names.slice(1));
+  });
+});
+
+describe("what the host can't say by itself", () => {
+  const done = { id: "t", title: "Last step", persona: "ellis" as const, outcome: "done" as const, startedAt: "2026-12-24T09:00:00Z", endedAt: "2026-12-24T10:00:00Z", summary: "", links: [], session: false } as unknown as NonNullable<ProjectSummary["recentTasks"]>[number];
+
+  it("knows a goal reached while away, though a finished goal has no name", () => {
+    const facts = (since: string) => world([project("a", { recentTasks: [done] })], [status("a", "complete", { milestone: null })], [], { since }).rovers[0];
+    expect(facts("2026-12-24T08:00:00Z")).toMatchObject({ state: "arrived", justArrived: true });
+    expect(facts("2026-12-24T11:00:00Z").justArrived).toBe(false);
+  });
+
+  it("doesn't replay a step that still waits to merge", () => {
+    const at = { ...done, planId: "p" };
+    const facts = (extra: Partial<ProjectSummary>) => world([project("a", { recentTasks: [at], ...extra })], [status("a", "waiting")], [], { since: "2026-12-24T08:00:00Z" }).rovers[0].from;
+    expect(facts({})).toBe(1);
+    expect(facts({ activeTasks: [{ ...working, state: "review" }] })).toBe(2);
+  });
+
+  it("says why work is held back", () => {
+    const { rovers } = world([project("a"), project("b"), project("c", { paused: true })], [status("a", "off"), status("b", "starts-off"), status("c", "paused")]);
+    expect(rovers.map(({ said }) => said)).toEqual(["Resting, because Arcadia's own work is switched off.", "Ready to go. Starting by itself is switched off.", "Resting, because you paused it."]);
+  });
+
+  it("counts only failures as tries, never a question or running out of usage", () => {
+    const task = { id: "t", status: "needs-you", attempts: [{ outcome: "needs-you" }, { outcome: "needs-you" }, { outcome: "failed", usageLimited: {} }, { outcome: "failed" }] } as unknown as LoopTask;
+    expect(triesOf([task, { ...task, id: "u", withdrawn: true }])).toEqual({ t: 1 });
   });
 });

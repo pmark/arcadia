@@ -159,18 +159,21 @@ export function makeHome() {
   const lamp = new THREE.PointLight("#9beeff", 0, 14, 1.6);
   lamp.position.y = 2.4;
   const pads = new THREE.Group();
+  const pad = tube(0.5, 0.55, 0.14, 16);
+  const dark = solid(DARK);
   group.add(part(tube(3.1, 3.4, 0.35, 28), solid(WHITE), 0, 0.1, 0), part(new THREE.IcosahedronGeometry(1.9, 2), solid("#dff6ff", { roughness: 0.15, transparent: true, opacity: 0.55 }), 0, 0.3, 0), core, part(tube(0.5, 0.7, 0.5), solid(GREY), 0, 0.5, 0), lamp, pads);
   return {
     group,
     pads(out: number) {
       const count = Math.min(out, 8);
       if (pads.children.length === count) return;
+      // One shape and one material serve every pad, so changing their number makes and leaks nothing.
       pads.clear();
       for (let i = 0; i < count; i++) {
         const angle = Math.PI / 2 + (i - (count - 1) / 2) * 0.45;
         const x = Math.cos(angle) * 3.95;
         const z = Math.sin(angle) * 3.95;
-        pads.add(part(tube(0.5, 0.55, 0.14, 16), solid(DARK), x, groundAt(x, z, []) + 0.1, z));
+        pads.add(part(pad, dark, x, groundAt(x, z, []) + 0.1, z));
       }
     },
     step(clock: number, night: number) {

@@ -141,18 +141,49 @@ describe("the rover world", () => {
     expect(drawn.calls[0]).toEqual(["made", true]);
   });
 
-  it("starts at the world again after time away, even from inside", async () => {
+  it("starts at the world again after time away, and one press goes back out next time", async () => {
+    drawn.on = true;
     await draw();
     await press("Say anything");
     localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
-    // jsdom draws nothing, so nothing was seen and the operator stays where they are.
-    expect(document.querySelector(".one")).not.toBeNull();
-    drawn.on = true;
-    await press("Back to the rovers");
-    await press("Say anything");
-    localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
-    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
     expect(document.querySelector(".world")).not.toBeNull();
+    await press("Say anything");
+    await press("Back to the rovers");
+    expect(document.querySelector(".world")).not.toBeNull();
+  });
+
+  it("opens finished changes even when they are read last", async () => {
+    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+    await draw();
+    await press("2 finished changes");
+    flow.view = PR_FLOW_OFF;
+    flow.read = "reading";
+    await press("Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toBe("One moment.");
+    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+    flow.read = "ready";
+    await act(async () => { window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online")); await settle(); });
+    await act(settle);
+    expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
+  });
+
+  it("opens the merge sheet from its link", async () => {
+    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 1 };
+    await draw();
+    await act(async () => { window.location.hash = "#/merge"; await settle(); });
+    expect(document.querySelector(".world")).not.toBeNull();
+    expect(document.querySelector("[role=dialog]")).not.toBeNull();
+  });
+
+  it("puts focus where the operator went, both ways", async () => {
+    await draw();
+    await press("MIDI Opener");
+    await press("Open it");
+    expect(document.activeElement).toBe(document.querySelector(".one-front h1"));
+    await press("Back to the rovers");
+    expect(document.activeElement).toBe(document.querySelector(".world h1"));
+    await press("Say anything");
+    expect(document.activeElement).toBe(document.querySelector(".one-dock textarea"));
   });
 });

@@ -1070,7 +1070,7 @@ export interface ProjectSummary {
   activeTasks?: ActiveTask[];
   /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
   recentTasks?: RecentTask[];
-  /** How often each unfinished, stopped task has been tried (design/activeTasks.ts triesOf). Absent from older hosts. */
+  /** How often each stopped task has failed (design/activeTasks.ts triesOf). Absent from older hosts. */
   tries?: Record<string, number>;
   slug: string;
   title: string;
