@@ -96,6 +96,8 @@ export function One() {
     }
   }, [about]);
   const box = useRef<HTMLTextAreaElement>(null);
+  /** The Project last written to: its exchange shows until Done, also when the words were only stored. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
   const p = portfolio.data;
   const open = cards.data;
@@ -168,7 +170,7 @@ export function One() {
         ) : (
           <Plain title={restWords(p, fronts.length, held.length)} line={projects.length === 0 ? "No projects yet." : ""} />
         )}
-        <Reply projects={projects} />
+        <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
       </div>
       {rows.length > 0 && (
         <Holding
@@ -182,7 +184,7 @@ export function One() {
           }}
         />
       )}
-      <Dock projects={projects} about={about} onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))} field={box} />
+      <Dock onSent={setSentTo} projects={projects} about={about} onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))} field={box} />
       {/* The merge sheet, opened by the front's own link; its floating button stays off this screen. */}
       <MergeDock button={false} />
     </div>
@@ -397,18 +399,17 @@ function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projec
 }
 
 /** The newest exchange, answered here: the operator never leaves to read a reply. */
-function Reply({ projects }: { projects: ProjectSummary[] }) {
+function Reply({ projects, slug, onSlug }: { projects: ProjectSummary[]; slug: string | null; onSlug: (slug: string | null) => void }) {
   const { pending, error } = useTalk();
   const going = projects.find((project) => pending[project.slug])?.slug ?? null;
-  const [slug, setSlug] = useState<string | null>(null);
   useEffect(() => {
-    if (going) setSlug(going);
-  }, [going]);
+    if (going) onSlug(going);
+  }, [going, onSlug]);
   const at = going ?? slug;
   if (!at) return error ? <Failed error={error.error} /> : null;
   return (
     <>
-      <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => setSlug(null)} />
+      <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => onSlug(null)} />
       {error && <Failed error={error.error} />}
     </>
   );
@@ -422,9 +423,21 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
   const messages = thread.data ?? [];
   const last = messages.map((message) => message.from.kind).lastIndexOf("operator");
   const kept = turn || last < 0 ? [] : messages.slice(last);
+  // Each message sent is brought into view once, clear of the box; the reply grows below it without moving the page.
+  const section = useRef<HTMLElement>(null);
+  const saidId = turn ? turn.said?.id : kept[0]?.id;
+  useEffect(() => {
+    // Newer browsers answer with a promise, which an effect must not return.
+    void section.current?.scrollIntoView?.({ block: "start" });
+  }, [saidId]);
   return (
-    <section className="panel zen-panel stack" aria-label={`Your conversation about ${title}`}>
+    <section ref={section} className="panel zen-panel stack one-exchange" aria-label={`Your conversation about ${title}`}>
       <ol className="companion-thread">
+        {turn && !turn.said && turn.words && (
+          <li className="companion-line" data-from="operator">
+            <div className="companion-bubble">{turn.words}</div>
+          </li>
+        )}
         {turn?.said && <Line message={turn.said} people={people.data ?? []} cardTitle={words} />}
         {turn?.reply && <Line message={turn.reply} people={people.data ?? []} cardTitle={words} />}
         {turn && !turn.reply && (
@@ -457,7 +470,7 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
   );
 }
 
-function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSummary[]; about: Subject | null; onClearAbout: (subject: Subject | null) => void; field: React.RefObject<HTMLTextAreaElement | null> }) {
+function Dock({ projects, about, onClearAbout, onSent, field }: { projects: ProjectSummary[]; onSent: (slug: string) => void; about: Subject | null; onClearAbout: (subject: Subject | null) => void; field: React.RefObject<HTMLTextAreaElement | null> }) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const people = useRead("personas", (s) => s.personas());
   const name = people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
@@ -478,7 +491,8 @@ function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSumma
           aboutLabel={about?.label}
           onClearAbout={() => onClearAbout(about)}
           // Runs once the reply is in: a newer subject, or a second message already begun about this one, stays.
-          onSent={() => {
+          onSent={(to) => {
+            onSent(to);
             if (!field.current?.value.trim()) onClearAbout(about);
           }}
           name={name}
@@ -486,6 +500,7 @@ function Dock({ projects, about, onClearAbout, field }: { projects: ProjectSumma
           titleOf={titleOf}
           field={field}
           rows={1}
+          placeholder="Say anything"
           draftKey="one"
         />
         {picks && (

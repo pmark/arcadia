@@ -197,6 +197,28 @@ describe("the one calm screen", () => {
     expect(sessionStorage.getItem("arcadia.one.later")).toContain("merge");
   });
 
+  it("shows what was sent, brings it into view, and keeps it until Done", async () => {
+    const seen = vi.fn(() => Promise.resolve()); // as newer browsers do
+    Element.prototype.scrollIntoView = seen as unknown as () => void;
+    try {
+      open = [];
+      await draw();
+      const box = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "What shipped today?");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { box.form!.requestSubmit(); await vi.advanceTimersByTimeAsync(100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(document.querySelector(".one-exchange")?.textContent).toContain("What shipped today?");
+      expect(seen.mock.instances.at(-1)).toBe(document.querySelector(".one-exchange"));
+      await press("Done");
+      expect(document.querySelector(".one-exchange")).toBeNull();
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
   it("sends a broken setup to its own card, and moves focus with the operator", async () => {
     open = [card("f", { kind: "fix-it", title: "Claude is signed out", options: [], fixIt: { check: "claude-signin" } as unknown as DecisionCard["fixIt"] }), card("a")];
     await draw();

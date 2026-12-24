@@ -80,6 +80,14 @@
 .one-more {
   width: 100%;
 }
+/* Brought into view when a message is sent: clear of the header above it. */
+.one-exchange {
+  scroll-margin-top: calc(2 * var(--size-target-min));
+}
+.one-box textarea::placeholder {
+  color: var(--color-ink-secondary);
+  opacity: 1;
+}
 /* The box stays in reach at the bottom, over whatever scrolls behind it. */
 .one-dock {
   position: sticky;
