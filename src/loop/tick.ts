@@ -421,7 +421,7 @@ export const ASK_WAITER_GONE_MS = 10 * 60_000;
 /** The asker touches its question every minute; two missed touches with its process gone means nobody waits. */
 export const ASK_TOUCH_GONE_MS = 2.5 * 60_000;
 
-function waiterGone(dir: string, ask: PermitAsk): boolean {
+export function waiterGone(dir: string, ask: PermitAsk): boolean {
   let age: number;
   try {
     age = Date.now() - statSync(path.join(dir, `${ask.id}.json`)).mtimeMs;
