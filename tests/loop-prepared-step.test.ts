@@ -157,6 +157,32 @@ describe("waiting for a reply", () => {
     expect(step().parkedTimes).toBe(1);
   });
 
+  it("putting a step off twice sends one notice per return and no more, and a closed step is never offered again", () => {
+    const { api, step, move, advance, clock } = setup();
+    const notices: string[] = [];
+    const look = () => {
+      api.board();
+      notices.push(...takeReturnPings(api.store, clock(), null).map((p) => p.message));
+    };
+    for (let i = 0; i < 2; i++) {
+      api.markBoardStep("A-1", { park: { wake: { kind: "date", on: new Date(clock().getTime() + 3_600_000).toISOString() } } });
+      advance(2);
+      look();
+      look();
+    }
+    expect(step().parkedTimes).toBe(2);
+    expect(notices).toHaveLength(2);
+    expect(move()).toBe("do-step");
+    api.markBoardStep("A-1", { letGo: { why: "Not doing it." } });
+    api.markBoardStep("A-2", { done: true });
+    api.importBoard(BOARD);
+    advance(24);
+    look();
+    expect([move("A-1"), move("A-2")]).not.toContain("do-step");
+    expect(step().letGo).toMatchObject({ why: "Not doing it." });
+    expect(notices).toHaveLength(2);
+  });
+
   it("is refused where there is no message, no day or a whole group, and changes nothing", () => {
     const { api, step } = setup();
     const before = JSON.stringify(step());

@@ -1424,8 +1424,8 @@ export class LoopApi {
     return task && isOperatorTask(task) && !task.withdrawn ? task : null;
   }
 
-  /** `wasLetGo`: the board step was let go, so taking it back also undoes the skip that made in its plan. */
-  private setOperatorTask(slug: string, taskId: string, done: boolean, wasLetGo = false): LoopTask {
+  /** `letGoSkipped`: letting the board step go is what skipped it in its plan, so taking it back undoes that too. A skip made elsewhere stays. */
+  private setOperatorTask(slug: string, taskId: string, done: boolean, letGoSkipped = false): LoopTask {
     const at = this.clock();
     return this.mutate(slug, (project) => {
       const task = requireTask(project, taskId);
@@ -1440,7 +1440,7 @@ export class LoopApi {
         task.operatorCompletedAt = at.toISOString();
         settlePlanIfComplete(project, task.planId, at);
       } else {
-        if (task.status !== "done" && !(wasLetGo && task.status === "skipped")) return task;
+        if (task.status !== "done" && !(letGoSkipped && task.status === "skipped")) return task;
         // A plan this very mark finished opens again with it; one that finished any other way stays done.
         if (plan.status === "done" && plan.updatedAt === task.updatedAt) plan.status = "approved";
         if (plan.status === "done") throw new Error(`"${plan.title}" is done; its steps can't be reopened.`);
@@ -1647,7 +1647,7 @@ export class LoopApi {
 
     // A plan's operator step: the operator's mark moves the plan step first, so its own refusal leaves the board as it was.
     const planTask = this.operatorTaskOf(step);
-    if (planTask && patch.done !== undefined) this.setOperatorTask(step.project, planTask.id, patch.done, !!step.letGo);
+    if (planTask && patch.done !== undefined) this.setOperatorTask(step.project, planTask.id, patch.done, step.letGo?.at === planTask.updatedAt);
     if (planTask && patch.letGo && planTask.status === "ready") {
       // Letting it go sets it aside in its plan, so the agent steps after it move on without it.
       this.mutate(step.project, (project) => {

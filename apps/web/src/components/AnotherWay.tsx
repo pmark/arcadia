@@ -5,7 +5,13 @@ import { useTalk } from "../client/talk.tsx";
 import { ASK_WORDS, type AnotherWay } from "../design/anotherWay.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
-type Asked = { state: "asking" } | { state: "failed" } | { state: "answered"; storedOnly: boolean };
+type Asked = { state: "asking" } | { state: "failed" } | { state: "sent"; outcome: "answered" | "unread" | "unanswered" };
+
+const SENT_WORDS = {
+  answered: "There's an answer in the conversation.",
+  unread: "Saved in the conversation. The coordinator is off right now, so nobody has read it yet.",
+  unanswered: "Saved in the conversation. No answer came back yet."
+};
 
 /**
  * One different way through a step that has been put off twice, beside Later.
@@ -13,7 +19,7 @@ type Asked = { state: "asking" } | { state: "failed" } | { state: "answered"; st
  * is written, the step itself changes and the sheet shows it.
  */
 export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { step: BoardStep; at: number; way: AnotherWay; busy: boolean; /** The sheet's own Later, drawn beside the offer. */ later: ReactNode; onNotDoing: () => void }) {
-  const { send, error } = useTalk();
+  const { send, error, pending } = useTalk();
   const [asked, setAsked] = useState<Asked | null>(null);
   const ask = async (kind: "write" | "talk") => {
     setAsked({ state: "asking" });
@@ -21,10 +27,15 @@ export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { st
     // Talking happens in the Project's room, where the answer is already arriving.
     if (kind === "talk") openRoom(step.project);
     const result = await sent;
-    setAsked(result ? { state: "answered", storedOnly: result.storedOnly } : { state: "failed" });
+    setAsked(result ? { state: "sent", outcome: result.storedOnly ? "unread" : result.reply ? "answered" : "unanswered" } : { state: "failed" });
   };
+  // The question may already be on its way from an earlier look at this step: asking again would cut it off.
+  const turn = pending[step.project];
+  const about = turn?.about;
+  const underway = !!turn && !turn.reply && about?.kind === "step" && about.code === step.code;
+  const asking = underway || asked?.state === "asking";
 
-  const open = asked?.state !== "asking" && asked?.state !== "answered";
+  const open = !asking && asked?.state !== "sent";
   if (way === "needed")
     return (
       <section className="another-way stack" aria-label="Is this still needed?">
@@ -41,8 +52,8 @@ export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { st
     <section className="another-way stack" aria-label="Another way">
       {open && <p>{way === "write" ? "Writing it is often the slow part. Arcadia can do that for you." : "This has come back a couple of times. There may be an easier way."}</p>}
       <div role="status">
-        {asked?.state === "asking" && <p>{way === "write" ? "Being written now. You can leave; it will be waiting here." : "Asking now."}</p>}
-        {asked?.state === "answered" && <p>{asked.storedOnly ? "Saved in the conversation. The coordinator is off right now, so nobody has read it yet." : "There's an answer in the conversation."}</p>}
+        {asking && <p>{turn?.said && way === "write" ? "Being written now. You can leave and come back." : "Asking now."}</p>}
+        {!asking && asked?.state === "sent" && <p>{SENT_WORDS[asked.outcome]}</p>}
       </div>
       <div className="another-way-choices">
         {open && (
@@ -50,14 +61,14 @@ export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { st
             {way === "write" ? "Write it for me" : "Talk it through"}
           </button>
         )}
-        {asked?.state === "answered" && (
+        {!asking && asked?.state === "sent" && (
           <button type="button" className="btn" onClick={() => openRoom(step.project)}>
             Open the conversation
           </button>
         )}
         {later}
       </div>
-      {asked?.state === "failed" && (
+      {!asking && asked?.state === "failed" && (
         <p className="t-small" role="alert">
           <StatusGlyph status="failed" size="sm" /> {error?.slug === step.project ? error.error.message : "That didn't go through. Try again."}
         </p>
