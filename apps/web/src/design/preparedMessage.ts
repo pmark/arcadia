@@ -8,7 +8,7 @@
  * the wait. Waiting for a reply is a park with a day to check back, and it
  * is not a postponement (src/loop/backBurner.ts).
  */
-import type { BoardStep, StepPatch } from "../contract/operator.ts";
+import type { BoardStep, StepMessage, StepPatch } from "../contract/operator.ts";
 
 export interface CheckBack {
   key: string;
@@ -52,9 +52,16 @@ export function waitingWords(who: string, on: string): string {
 
 /** The part whose message was sent and whose reply is still the next thing, or null: where "wait longer" makes sense. */
 export function awaitedPart(step: Pick<BoardStep, "instructions" | "cameBack" | "doneAt" | "parked">, ticks: readonly number[]): number | null {
-  if (step.doneAt || step.parked || !step.cameBack) return null;
-  const lines = step.instructions ?? [];
-  const next = lines.findIndex((_, i) => !ticks.includes(i));
-  const before = (next === -1 ? lines.length : next) - 1;
-  return lines[before]?.message ? before : null;
+  // Only a wait that ended: a part ticked by hand, then put off, was never a wait for a reply.
+  const part = step.cameBack?.waitingOn?.part;
+  if (step.doneAt || step.parked || part === undefined || !step.instructions?.[part]?.message || !ticks.includes(part)) return null;
+  // Once a later part is ticked, the reply came.
+  return ticks.some((tick) => tick > part) ? null : part;
+}
+
+/** Where a message's unsent edits are kept: any change to who it is for or what it says starts fresh, so old words never cover new ones. */
+export function editsKey(code: string, index: number, message: StepMessage): string {
+  let hash = 5381;
+  for (const char of `${message.to}\n${message.body}`) hash = (Math.imul(hash, 33) ^ char.codePointAt(0)!) >>> 0;
+  return `step-message:${code}:${index}:${message.body.length}:${hash.toString(36)}`;
 }

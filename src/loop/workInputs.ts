@@ -19,9 +19,11 @@ const projectSlug = (value: unknown) => typeof value === "string" && /^[a-z0-9][
 const planStatuses = new Set(["draft", "approved", "paused", "done"]);
 const taskStatuses = new Set(["ready", "running", "needs-you", "done", "failed", "skipped"]);
 
+const replyWait = (value: unknown) => optional(value, (waiting) => record(waiting) && string(waiting.who) && Number.isInteger(waiting.part));
+
 function parked(value: unknown, after: "plan" | "step"): boolean {
   if (!record(value) || !string(value.at) || !optional(value.why, string) || !record(value.wake)) return false;
-  if (!optional(value.waitingOn, (waiting) => record(waiting) && string(waiting.who) && Number.isInteger(waiting.part))) return false;
+  if (!replyWait(value.waitingOn)) return false;
   const wake = value.wake;
   return wake.kind === "room" || wake.kind === "someday" ||
     (wake.kind === "date" && string(wake.on)) || (wake.kind === "after" && string(wake[after]));
@@ -63,7 +65,7 @@ export function readWorkProject(store: LoopStore, slug: string) {
 function boardStep(step: unknown): boolean {
   return record(step) && projectSlug(step.project) && string(step.code) && string(step.title) && string(step.group) && string(step.detail) &&
     (step.kind === "you" || step.kind === "agent" || step.kind === "agent-mac") &&
-    optional(step.parked, (value) => parked(value, "step")) && optional(step.instructions, instructions) &&
+    optional(step.parked, (value) => parked(value, "step")) && optional(step.cameBack, (back) => record(back) && replyWait(back.waitingOn)) && optional(step.instructions, instructions) &&
     optional(step.checked, (checks) => rows(checks, Number.isInteger)) &&
     optional(step.taskId, string) && optional(step.planTask, string) && optional(step.doneAt, string) &&
     optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url) && optional(pr.title, string))) &&

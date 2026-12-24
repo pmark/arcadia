@@ -24,7 +24,7 @@ export function readAbout(about: About, ctx: { slug: string; project: LoopProjec
     const step = ctx.board?.steps.find((s) => s.code.toUpperCase() === about.code.toUpperCase());
     if (!step) throw new OperatorError("not_found", `${about.code} isn't on the Focus Board.`);
     if (step.project !== ctx.slug) throw new OperatorError("invalid", `${step.code} belongs to ${step.project}, not ${ctx.slug}.`);
-    return stepLines(step, about.at);
+    return stepLines(step, about.at, !!ctx.board?.preparedSteps);
   }
   if (about.kind === "card") {
     const card = ctx.cards.find((c) => c.id === about.id);
@@ -60,7 +60,7 @@ export function readAbout(about: About, ctx: { slug: string; project: LoopProjec
   };
 }
 
-function stepLines(step: BoardStep, at: number | undefined): AboutRead {
+function stepLines(step: BoardStep, at: number | undefined, prepared: boolean): AboutRead {
   const lines: string[] = [];
   const whose = step.kind === "you" ? "the operator's own step" : step.kind === "agent-mac" ? "an agent's step that runs on the operator's Mac" : "an agent's step";
   const state = step.doneAt ? "done" : step.task ? `its task is ${step.task.status}` : "not started";
@@ -72,7 +72,7 @@ function stepLines(step: BoardStep, at: number | undefined): AboutRead {
   if (list.length) {
     lines.push("Its instructions:");
     list.forEach((line, i) => {
-      const extra = [line.command ? `text to copy: ${line.command}` : "", line.link ? `link: ${line.link}` : "", line.message ? `message ready for ${line.message.to}: ${JSON.stringify(clip(line.message.body, 600))}` : ""].filter(Boolean).join("; ");
+      const extra = [line.command ? `text to copy: ${line.command}` : "", line.link ? `link: ${line.link}` : "", prepared && line.message ? `message ready for ${line.message.to}: ${JSON.stringify(clip(line.message.body, 600))}` : ""].filter(Boolean).join("; ");
       const mark = ticked.has(i) ? " [ticked]" : "";
       const here = i === focus ? "  <- the operator is on this one" : "";
       lines.push(`${i + 1}. ${line.text}${extra ? ` (${extra})` : ""}${mark}${here}`);

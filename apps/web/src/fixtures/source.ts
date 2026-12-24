@@ -49,7 +49,7 @@ import { digestFor, markSeen } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
+import { bringBack, followWait, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
 import { keepMessages, nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
@@ -297,9 +297,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     if (revision.title !== undefined) step.title = revision.title;
     if (revision.detail !== undefined) step.detail = revision.detail;
     if (revision.instructions !== undefined) {
-      step.checked = ticksAfterRewrite(step.instructions ?? [], revision.instructions, step.checked ?? []);
+      const earlier = step.instructions ?? [];
+      step.checked = ticksAfterRewrite(earlier, revision.instructions, step.checked ?? []);
       step.checkedAt = nextCheckedAt(step, new Date(now()));
       step.instructions = revision.instructions;
+      followWait(step, earlier, now());
     }
   }
 

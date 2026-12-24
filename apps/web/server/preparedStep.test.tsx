@@ -123,6 +123,43 @@ describe("the prepared message", () => {
     expect(again.field().value).toBe(original);
   });
 
+  it("shows a corrected message, not edits made to the old one, even when only one late word changed", async () => {
+    const source = createFixtureSource({ preparedSteps: true });
+    const step = (await source.board()).steps.find((s) => s.code === "PPN-5")!;
+    const { to, body } = step.instructions![0].message!;
+    const first = await open(source);
+    await first.type("Edited, with the wrong day");
+    first.close();
+    const corrected = `${body.slice(0, -1)}.`;
+    expect(corrected).toHaveLength(body.length);
+    await source.reviseStep!("PPN-5", { why: "The wrong day.", instructions: step.instructions!.map((line, i) => (i === 0 ? { ...line, message: { to, body: corrected } } : line)) });
+    expect((await open(source)).field().value).toBe(corrected);
+  });
+
+  it("keeps the edits and says why when the send couldn't be recorded", async () => {
+    const source = createFixtureSource({ preparedSteps: true });
+    const app = await open(source);
+    await app.type("My own words");
+    source.markStep = () => Promise.reject(new Error("The Mac can't be reached."));
+    await app.press("I already sent it");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Did you send it to Sam?");
+    await app.press("Yes, I sent it");
+    expect(app.sheet().querySelector("[role=alert]")?.textContent).toContain("The Mac can't be reached.");
+    expect(app.sheet().textContent).not.toContain("Sent to Sam");
+    expect(app.field().value).toBe("My own words");
+    expect((await app.step()).parked ?? null).toBeNull();
+    await app.press("Not yet");
+    expect(document.activeElement).toBe(app.find("I already sent it"));
+  });
+
+  it("offers no longer wait on a part that was ticked by hand and then put off", async () => {
+    let now = new Date();
+    const source = createFixtureSource({ preparedSteps: true, now: () => now.toISOString() });
+    await source.markStep("PPN-5", { tick: { index: 0, checked: true }, park: { wake: { kind: "date", on: new Date(now.getTime() + 3_600_000).toISOString() } } });
+    now = new Date(now.getTime() + 2 * 3_600_000);
+    expect((await open(source)).find("No reply yet")).toBeUndefined();
+  });
+
   it("takes back a send, and moves on when the person replied", async () => {
     const app = await open();
     await app.press("I already sent it");
@@ -131,6 +168,7 @@ describe("the prepared message", () => {
     expect(await app.step()).toMatchObject({ checked: [] });
     expect((await app.step()).parked ?? null).toBeNull();
     expect(app.field()).toBeTruthy();
+    expect(document.activeElement?.id).toBe("step-title");
     await app.press("I already sent it");
     await app.press("Yes, I sent it");
     await app.press("Sam replied");
@@ -179,6 +217,10 @@ describe("writing it", () => {
     await app.press("Put the earlier wording back");
     expect((await app.step()).instructions![0].text).toBe("Open the hosting dashboard and sign in.");
     expect(app.sheet().textContent).not.toContain("This step changed");
+    await revise.run({ why: "Ask Kim.", message: "Hi Kim", message_to: "Kim" });
+    expect((await app.step()).instructions![0].message).toEqual({ to: "Kim", body: "Hi Kim" });
+    await revise.run({ why: "No need.", message: "" });
+    expect((await app.step()).instructions![0].message).toBeUndefined();
     expect(await revise.run({ why: "w", message: "Hi" })).toMatch(/^Not done/);
     expect(await revise.run({ why: "w", message: "Hi", message_to: "Kim", message_part: "9" })).toMatch(/message_part must be from 1/);
   });

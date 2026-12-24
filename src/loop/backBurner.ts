@@ -42,6 +42,8 @@ export interface BoardCameBack {
   why: string;
   /** When its one return ping was taken to be sent (returns.ts); never sent twice for the same return. */
   pingedAt?: string;
+  /** Set when it came back from waiting for a reply: whose, and to which part's message. */
+  waitingOn?: ParkWaiting;
 }
 
 /** A Project is quiet with this many open (unparked) steps or fewer. */
@@ -155,6 +157,36 @@ export function planWaiting(step: { code: string; instructions?: readonly { mess
   return { waitingOn: { who: message.to, part: part as number } };
 }
 
+/** One line of a step, as far as waiting for a reply to it goes. */
+interface WaitLine {
+  text: string;
+  message?: { to: string; body: string } | undefined;
+}
+
+/**
+ * Keeps a wait for a reply on the message that was sent when the step's lines
+ * are rewritten. The message may have moved to another part, which stays
+ * ticked: it went. When it is gone or different, the wait no longer matches
+ * what the step says, so the step comes back quietly for a look. Call it after
+ * the new lines and ticks are in place. Mutates the step.
+ */
+export function followWait<S extends ParkableStep & { instructions?: WaitLine[]; checked?: number[] }>(step: S, before: readonly WaitLine[], at: string): void {
+  const waiting = step.parked?.waitingOn ?? step.cameBack?.waitingOn;
+  if (!waiting) return;
+  const sent = before[waiting.part];
+  const same = (line: WaitLine | undefined) => !!sent?.message && line?.text === sent.text && line.message?.to === sent.message.to && line.message.body === sent.message.body;
+  const after = step.instructions ?? [];
+  const part = same(after[waiting.part]) ? waiting.part : after.findIndex(same);
+  if (part !== -1) {
+    waiting.part = part;
+    step.checked = [...new Set([...(step.checked ?? []), part])].sort((a, b) => a - b);
+  } else if (step.parked?.waitingOn) {
+    delete step.parked;
+    // The operator is told on the step itself, not with a ping.
+    step.cameBack = { at, why: `It was rewritten while waiting for ${waiting.who}.`, pingedAt: at };
+  } else delete step.cameBack?.waitingOn;
+}
+
 /** Brings a parked step back by hand. Mutates it. */
 export function bringBack<S extends ParkableStep>(step: S): S {
   delete step.parked;
@@ -216,8 +248,9 @@ export function wakeParked<S extends ParkableStep>(
   for (const step of steps) if (step.parked && done(step)) delete step.parked;
   const due = steps.filter(canWake).map((step) => [step, wakeReason(step, steps, now, done, running)] as const).filter(([, why]) => why !== null);
   for (const [step, why] of due) {
+    const waitingOn = step.parked?.waitingOn;
     delete step.parked;
-    step.cameBack = { at, why: why! };
+    step.cameBack = { at, why: why!, ...(waitingOn ? { waitingOn } : {}) };
   }
   return due.map(([step]) => step.code);
 }

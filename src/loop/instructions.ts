@@ -40,6 +40,8 @@ export function parseStepInstructions(value: unknown, what: string): StepInstruc
     const materials = materialList(entry.materials, `${label} materials`);
     if (materials.length > 0) out.materials = materials;
     if (entry.message !== undefined && entry.message !== null) out.message = parseStepMessage(entry.message, `${label} message`);
+    // null takes a message away, and stays said until keepMessages has read it.
+    else if (entry.message === null) out.message = undefined;
     return out;
   });
 }
@@ -58,13 +60,24 @@ export function parseStepMessage(value: unknown, what: string): StepMessage {
 
 /**
  * Prepared messages carried onto rewritten instructions: a line whose words
- * stayed keeps its message unless the rewrite brings its own.
+ * stayed keeps its message unless the rewrite brings its own, or takes it away
+ * (`message` given with nothing in it). Lines that read the same are matched
+ * in order, so one person's message never lands on another's line.
  */
 export function keepMessages(before: readonly StepInstruction[], after: readonly StepInstruction[]): StepInstruction[] {
+  const left = [...before];
   return after.map((line) => {
-    const message = line.message ?? before.find((old) => old.message && old.text === line.text)?.message;
-    return message ? { ...line, message } : line;
+    const at = left.findIndex((old) => old.text === line.text);
+    const old = at === -1 ? undefined : left.splice(at, 1)[0];
+    const { message: own, ...rest } = line;
+    const message = own ?? ("message" in line ? undefined : old?.message);
+    return message ? { ...rest, message } : rest;
   });
+}
+
+/** Whether two prepared messages say the same thing to the same person. */
+export function sameMessage(a: StepMessage | undefined, b: StepMessage | undefined): boolean {
+  return a?.to === b?.to && a?.body === b?.body;
 }
 
 /** The stamp for a change to a step's ticks: now, or just after the last stamp when the clock hasn't moved past it. */
@@ -89,12 +102,13 @@ function materialList(value: unknown, what: string): string[] {
  * answered "this line is done" for the words it saw, and later lines build on
  * earlier ones, so every tick from the first changed line on must be checked
  * again. Ticks on the unchanged lines before it are kept. A prepared message
- * changes how a line is done, not what it asks, so it clears nothing.
+ * changes how a line is done, not what it asks, so it clears no other line. A
+ * new or different message does open its own line again: nobody has sent it.
  */
 export function ticksAfterRewrite(before: readonly StepInstruction[], after: readonly StepInstruction[], checked: readonly number[]): number[] {
   let same = 0;
   while (same < before.length && same < after.length && sameInstruction(before[same], after[same])) same++;
-  return [...new Set(checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < same).sort((a, b) => a - b);
+  return [...new Set(checked)].filter((index) => Number.isInteger(index) && index >= 0 && index < same && (!after[index].message || sameMessage(before[index].message, after[index].message))).sort((a, b) => a - b);
 }
 
 function sameInstruction(a: StepInstruction, b: StepInstruction): boolean {

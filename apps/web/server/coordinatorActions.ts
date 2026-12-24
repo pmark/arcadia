@@ -685,7 +685,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         ? [
             {
               name: "revise_step",
-              description: `Rewrite the words of Focus Board step ${turn.stepCode}, the step the operator is asking about this turn, when they are wrong or unclear (a missing setting, a wrong place to look, a step that can't work as written). The earlier wording is kept on the step and can be put back. Never changes whether it is done, its ticks' meaning or its task. Only this step; needs no quote. Tell the operator what changed.`,
+              description: `Rewrite the words of Focus Board step ${turn.stepCode}, the step the operator is asking about this turn, when they are wrong or unclear (a missing setting, a wrong place to look, a step that can't work as written). The earlier wording is kept on the step and can be put back. Never changes whether it is done, its ticks' meaning or its task. Only this step; needs no quote. Tell the operator what changed.${opts.preparedSteps ? " When a part asks them to contact someone, write the whole message for them too, so all that is left is to read it and send it." : ""}`,
               params: {
                 why: { type: "string", description: "Why it changes, in one plain sentence." },
                 title: { type: "string", description: "A new title, if it changes.", optional: true },
@@ -698,7 +698,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                 },
                 ...(opts.preparedSteps
                   ? {
-                      message: { type: "string", description: "When a part asks the operator to contact someone: the whole message, ready to send in the operator's own voice, covering every question at once. The operator reads, edits and sends it; you never do. State only facts you know.", optional: true },
+                      message: { type: "string", description: "When a part asks the operator to contact someone: the whole message, ready to send in the operator's own voice, covering every question at once. The operator reads, edits and sends it; you never do. State only facts you know. Empty text takes the message away.", optional: true },
                       message_to: { type: "string", description: "Who the message is for: a name, never an address or number.", optional: true },
                       message_part: { type: "string", description: "Which instruction the message belongs to, counted from 1 in the list as it will read. Default 1.", optional: true }
                     }
@@ -720,7 +720,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                     const lines = revision.instructions ?? (await opts.source.board()).steps.find((s) => s.code === code)?.instructions ?? [];
                     const index = (part === undefined ? 1 : Number(part)) - 1;
                     if (!lines[index]) throw new Error(`message_part must be from 1 to ${lines.length}.`);
-                    const prepared = parseStepMessage({ to, body: message }, "The message");
+                    const prepared = message === "" ? undefined : parseStepMessage({ to, body: message }, "The message");
                     revision.instructions = lines.map((line, i) => (i === index ? { ...line, message: prepared } : line));
                   }
                   record({ ...attempt, outcome: "attempt" });

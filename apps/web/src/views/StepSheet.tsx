@@ -81,6 +81,16 @@ function SelectedStepSheet({
   }, []);
   // Sent, and waiting for someone's reply: the operator's part is over for now.
   const waiting = !!board.preparedSteps && !!step?.parked?.waitingOn && !step.doneAt;
+  // Taking the send back, or a reply, swaps the closing screen for the step: focus lands on its title.
+  const wasWaiting = useRef(waiting);
+  useEffect(() => {
+    const title = wasWaiting.current && !waiting ? ref.current?.querySelector<HTMLElement>("#step-title") : null;
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+    wasWaiting.current = waiting;
+  }, [waiting]);
   const project = step ? board.projects.find((p) => p.slug === step.project) : undefined;
   const pending = usePendingLaunch(code);
   const launchedNow = step && pending ? launchProgress(step, pending) : null;
@@ -218,6 +228,11 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
   // Back after waiting for a reply that may not have come: waiting longer is one tap away, and still not a postponement.
   const awaited = prepared ? awaitedPart(step, ticks.ticks) : null;
   const [waitLonger, setWaitLonger] = useState(false);
+  const noReply = useRef<HTMLButtonElement>(null);
+  const stopWaitLonger = () => {
+    setWaitLonger(false);
+    requestAnimationFrame(() => noReply.current?.focus());
+  };
   const list = useRef<HTMLOListElement>(null);
   const toggle = (i: number) => {
     // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
@@ -270,10 +285,10 @@ function Instructions({ step, board, ask, mark }: { step: BoardStep; board?: Boa
 
       {awaited !== null &&
         (waitLonger ? (
-          <SentQuestion again who={lines[awaited].message!.to} busy={busy} onCancel={() => setWaitLonger(false)} onSent={(on) => void run((s) => mark(s, sentPatch(awaited, on)))} />
+          <SentQuestion again who={lines[awaited].message!.to} busy={busy} onCancel={stopWaitLonger} onSent={(on) => void run((s) => mark(s, sentPatch(awaited, on)))} />
         ) : (
           <div className="row">
-            <button type="button" className="btn" onClick={() => setWaitLonger(true)}>
+            <button type="button" ref={noReply} className="btn" onClick={() => setWaitLonger(true)}>
               No reply yet
             </button>
           </div>

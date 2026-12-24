@@ -72,6 +72,47 @@ describe("a prepared message", () => {
   });
 });
 
+describe("a message that changes", () => {
+  it("opens its own part again when the words are new, so a follow-up is never hidden", () => {
+    const { api, step } = setup();
+    api.markBoardStep("A-1", { checked: [0, 1] });
+    const followUp = { to: "Sam", body: "Hi Sam, any news?" };
+    api.reviseBoardStep("A-1", { instructions: [{ text: ASK.text, message: followUp }, { text: "Pass the answers on." }], why: "A follow-up.", by: "rowan" });
+    expect(step().instructions![0].message).toEqual(followUp);
+    expect(step().checked).toEqual([1]);
+    // An import with a new message opens it the same way.
+    api.markBoardStep("A-1", { checked: [0] });
+    api.importBoard({ ...BOARD, steps: [{ ...BOARD.steps[0], instructions: [ASK, "Pass the answers on."] }, BOARD.steps[1]] });
+    expect(step().checked).toEqual([]);
+  });
+
+  it("keeps each message on its own line when two lines read the same, and can be taken away", () => {
+    const { api, step } = setup();
+    const two = [{ text: "Write to them.", message: { to: "Sam", body: "Hi Sam" } }, { text: "Write to them.", message: { to: "Kim", body: "Hi Kim" } }, { text: "Write to them." }];
+    api.reviseBoardStep("A-1", { instructions: two, why: "Two people.", by: "rowan" });
+    api.reviseBoardStep("A-1", { instructions: two.map(({ text }) => ({ text })), why: "Same lines.", by: "rowan" });
+    expect(step().instructions).toEqual(two);
+    api.reviseBoardStep("A-1", { instructions: [{ text: two[0].text, message: undefined }, { text: two[1].text }], why: "Not Sam.", by: "rowan" });
+    expect(step().instructions).toEqual([{ text: two[0].text }, two[1]]);
+  });
+
+  it("a wait follows its message to another part, and ends quietly when the message is gone", () => {
+    const { api, step, clock, state } = setup();
+    api.markBoardStep("A-1", { tick: { index: 0, checked: true }, park: { wake: TOMORROW, sentPart: 0 } });
+    api.reviseBoardStep("A-1", { instructions: [{ text: "Find Sam's address." }, { text: ASK.text }, { text: "Pass the answers on." }], why: "One more part.", by: "rowan" });
+    expect(step().parked?.waitingOn).toEqual({ who: "Sam", part: 1 });
+    expect(step().checked).toEqual([1]);
+    api.importBoard(BOARD);
+    expect(step().parked?.waitingOn).toEqual({ who: "Sam", part: 0 });
+    api.reviseBoardStep("A-1", { instructions: [{ text: "Call Sam." }], why: "A call.", by: "rowan" });
+    expect(step().parked ?? null).toBeNull();
+    expect(step().cameBack).toMatchObject({ why: "It was rewritten while waiting for Sam." });
+    expect(step().cameBack?.waitingOn).toBeUndefined();
+    expect(takeReturnPings(api.store, clock(), null)).toEqual([]);
+    expect(readWorkBoard(state).unknown).toBeFalsy();
+  });
+});
+
 describe("waiting for a reply", () => {
   it("leaves the next-step list until its day, never counts as putting it off, and comes back once with its reason", () => {
     const { api, step, move, advance, state, clock } = setup();
@@ -86,7 +127,7 @@ describe("waiting for a reply", () => {
     advance(24);
     api.board();
     expect(step().parked ?? null).toBeNull();
-    expect(step().cameBack?.why).toBe("Time to see if Sam replied.");
+    expect(step().cameBack).toMatchObject({ why: "Time to see if Sam replied.", waitingOn: { who: "Sam", part: 0 } });
     expect(move()).toBe("do-step");
     expect(takeReturnPings(api.store, clock(), null).map((p) => p.message)).toEqual([expect.stringContaining("Time to see if Sam replied.")]);
     expect(takeReturnPings(api.store, clock(), null)).toEqual([]);

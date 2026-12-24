@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardStep, StepMessage, StepPatch } from "../contract/operator.ts";
 import { keepDraft, recoverKept } from "../client/keptWords.ts";
-import { checkBackDays, DEFAULT_CHECK_BACK, notSentPatch, sentPatch, waitingWords } from "../design/preparedMessage.ts";
+import { checkBackDays, DEFAULT_CHECK_BACK, editsKey, notSentPatch, sentPatch, waitingWords } from "../design/preparedMessage.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 type Mark = (patch: StepPatch) => void;
@@ -14,11 +14,17 @@ const canShare = () => typeof navigator !== "undefined" && typeof navigator.shar
  * device. Nothing here sends anything, and only "I sent it" moves the step.
  */
 export function PreparedMessage({ code, index, message, busy, onMark }: { code: string; index: number; message: StepMessage; busy: boolean; onMark: Mark }) {
-  const key = `step-message:${code}:${index}:${message.body.length}:${message.body.slice(0, 40)}`;
+  const key = editsKey(code, index, message);
   const [text, setText] = useState(() => recoverKept(key).text || message.body);
   const [asking, setAsking] = useState(false);
   const [said, setSaid] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
+  const already = useRef<HTMLButtonElement>(null);
+  // "Not yet" goes away with its question: focus returns to the button that asks it.
+  const notYet = () => {
+    setAsking(false);
+    requestAnimationFrame(() => already.current?.focus());
+  };
   const share = canShare();
   const id = `message-${code}-${index}`;
 
@@ -82,10 +88,10 @@ export function PreparedMessage({ code, index, message, busy, onMark }: { code: 
         {said}
       </p>
       {asking ? (
-        <SentQuestion who={message.to} busy={busy} onCancel={() => setAsking(false)} onSent={(on) => onMark(sentPatch(index, on))} />
+        <SentQuestion who={message.to} busy={busy} onCancel={notYet} onSent={(on) => onMark(sentPatch(index, on))} />
       ) : (
         <div className="row">
-          <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>
+          <button type="button" ref={already} className="btn btn-quiet" onClick={() => setAsking(true)}>
             I already sent it
           </button>
         </div>
@@ -101,10 +107,12 @@ export function SentQuestion({ who, busy, again = false, onSent, onCancel }: { w
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // In braces: some browsers return a promise here, and an effect may only return its cleanup.
+    // The question takes focus, so a screen reader hears it and the keyboard starts there.
+    box.current?.focus({ preventScroll: true });
     void box.current?.scrollIntoView?.({ block: "nearest" });
   }, []);
   return (
-    <div className="stack" ref={box} role="group" aria-label={again ? `Wait longer for ${who}` : `Did you send it to ${who}?`}>
+    <div className="stack" ref={box} role="group" tabIndex={-1} aria-label={again ? `Wait longer for ${who}` : `Did you send it to ${who}?`}>
       <strong>{again ? `Wait longer for ${who}?` : `Did you send it to ${who}?`}</strong>
       <div className="park-kind" role="radiogroup" aria-label="When should Arcadia check back?">
         <span className="t-small">Check back for a reply</span>

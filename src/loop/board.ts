@@ -13,7 +13,7 @@
 import { notYours, type NotYours } from "./notYours.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import type { BoardCameBack, BoardParked } from "./backBurner.js";
+import { followWait, type BoardCameBack, type BoardParked } from "./backBurner.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
@@ -165,9 +165,11 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
   if (title !== undefined) step.title = title;
   if (detail !== undefined) step.detail = detail;
   if (instructions !== undefined) {
-    step.checked = ticksAfterRewrite(step.instructions ?? [], instructions, step.checked ?? []);
+    const earlier = step.instructions ?? [];
+    step.checked = ticksAfterRewrite(earlier, instructions, step.checked ?? []);
     step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
+    followWait(step, earlier, now.toISOString());
   }
   return step;
 }
@@ -478,15 +480,16 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.live) kept.live = old.live;
     if (old.revisions?.length) kept.revisions = old.revisions;
     // The back burner is the operator's, not the board file's: an import never unparks or forgets.
-    if (old.parked) kept.parked = old.parked;
+    if (old.parked) kept.parked = structuredClone(old.parked);
     if (old.parkedTimes) kept.parkedTimes = old.parkedTimes;
-    if (old.cameBack) kept.cameBack = old.cameBack;
+    if (old.cameBack) kept.cameBack = structuredClone(old.cameBack);
     if (old.letGo) kept.letGo = old.letGo;
     // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).
-    if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], step.instructions ?? [], old.checked);
+    if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], kept.instructions ?? [], old.checked);
     if (old.checkedAt) kept.checkedAt = old.checkedAt;
+    if (step.kind === "you") followWait(kept, old.instructions ?? [], incoming.updatedAt);
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.
