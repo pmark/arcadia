@@ -28,6 +28,7 @@ import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { liveAskCount } from "../../../src/loop/liveAsks.ts";
 import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
@@ -332,6 +333,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
+    // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
+    const asks = liveAskCount(store);
+    if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
     return out;
   };
   const selfRestart =
