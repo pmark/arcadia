@@ -2,6 +2,7 @@
 import { runSpendCheckCommand } from "./commands/spend.js";
 import { registerLoopCommands } from "./commands/loop.js";
 import { registerAssetCommands } from "./commands/asset.js";
+import { registerBackupCommands } from "./commands/backup.js";
 import { registerDraftReportCommands } from "./commands/draftReport.js";
 import { registerBugCommand } from "./commands/bug.js";
 import { registerLocalCommands } from "./commands/local.js";
@@ -768,6 +769,7 @@ export function buildProgram(): Command {
 
   registerLoopCommands(program);
   registerAssetCommands(program);
+  registerBackupCommands(program);
   registerBugCommand(program);
   registerLocalCommands(program);
 

@@ -131,6 +131,15 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
     ])
   ),
   ...Object.fromEntries(
+    ["backup configure", "backup run", "backup links"].map((verb) => [
+      verb,
+      guarded(
+        "Copies a Project's files to the operator's real Google Drive, or changes where they go.",
+        "Test backups against a temporary folder, as tests/project-backup.test.ts does."
+      )
+    ])
+  ),
+  ...Object.fromEntries(
     ["report deliver", "report open", "report list", "report history", "report check"].map((verb) => [
       verb,
       guarded(

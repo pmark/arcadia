@@ -3404,6 +3404,19 @@ Install or repair the symlink with:
 ln -sf "$(pwd)/scripts/arcadia" ~/.local/bin/arcadia
 ```
 
+### Backing up a Project's files
+
+`arcadia backup` copies files a Project keeps out of Git, such as store videos
+and screenshots, to Google Drive and prints their links. The Project lists them
+in `.arcadia/backup.json`; see `docs/project-backups.md`:
+
+```sh
+arcadia backup configure     # once: choose the Google Drive folder
+arcadia backup run           # preview this Project's backup
+arcadia backup run --apply   # make a new dated copy
+arcadia backup links         # links to the latest copy
+```
+
 ### Cleaning up worktrees and branches
 
 Agent sessions leave worktrees and branches behind. `arcadia tidy` quarantines
