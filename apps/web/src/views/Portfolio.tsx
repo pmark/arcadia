@@ -28,7 +28,7 @@ export function Portfolio() {
   // With the voice preview on, the Card the operator is talking about comes to the front.
   const focusId = useVoice()?.focusCardId ?? null;
 
-  if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" wide />;
+  if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" card="wide" />;
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
   const asking = (cards.data ?? []).filter(needsYouNow);
@@ -41,7 +41,7 @@ export function Portfolio() {
       <a className="btn" href={href({ name: "display" })}>Room display</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
-      {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
+      {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
       <section aria-label="Projects">
         <BarKey />
         <div className="portfolio-grid">

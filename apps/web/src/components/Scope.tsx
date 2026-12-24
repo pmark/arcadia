@@ -9,7 +9,7 @@ import { brandStyle } from "../design/brand.ts";
 export function Scope({ kind, brand, children, className, as = "div" }: { kind: "portfolio" | "project"; brand: Brand | null; children: ReactNode; className?: string; as?: "div" | "section" | "header" }) {
   const Tag = as;
   return (
-    <Tag data-scope={kind} data-room-sky={brand?.sky ?? "mars-sol"} data-branded={brand ? "" : undefined} style={brandStyle(brand)} className={className}>
+    <Tag data-scope={kind} data-room-sky={brand ? brand.sky ?? "mars-sol" : undefined} data-branded={brand ? "" : undefined} style={brandStyle(brand)} className={className}>
       {children}
     </Tag>
   );

@@ -19,17 +19,18 @@ describe("card patterns", () => {
   });
 
   it("keeps the wide loading announcement alongside its shimmer", () => {
-    const html = renderToStaticMarkup(<Reading what="the portfolio" wide />);
+    const html = renderToStaticMarkup(<Reading what="the portfolio" card="wide" />);
     expect(html).toContain('<span class="card-shimmer" data-wide="" aria-hidden="true"></span><p class="reading" role="status">');
     expect(html).toContain("Reading the portfolio…");
+    expect(renderToStaticMarkup(<Reading what="activity" />)).not.toContain("card-shimmer");
   });
 
-  it("passes the room sky through and resets an unthemed nested scope to Mars sol", () => {
+  it("passes the room sky through and leaves an unbranded child to inherit it", () => {
     const html = renderToStaticMarkup(
       <Scope kind="project" brand={ROOM_THEMES.ppn}><Scope kind="project" brand={null}>Fallback</Scope></Scope>
     );
     expect(html).toContain('data-room-sky="morning-calm"');
-    expect(html).toContain('data-room-sky="mars-sol">Fallback');
+    expect(html).toContain('<div data-scope="project">Fallback');
   });
 
   it("uses three SVG alpha masks with matching repeat and size in both property families", () => {
