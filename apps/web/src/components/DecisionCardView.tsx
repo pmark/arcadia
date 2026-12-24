@@ -9,6 +9,7 @@ import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
+import { CardPattern } from "./CardPattern.tsx";
 import { askAbout, askMark } from "../client/composer.ts";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -119,7 +120,8 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   };
 
   const body = (
-    <article className="panel card stack" data-kind={card.kind} data-permission={permit ? "" : undefined} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
+    <article className="panel card stack card-surface" data-kind={card.kind} data-permission={permit ? "" : undefined} data-sealed={sealed ? "" : undefined} aria-labelledby={qid}>
+      <CardPattern loading={busy || soon?.kind === "sending"} />
       <div className="row">
         <StatusGlyph status={status} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
@@ -358,7 +360,7 @@ function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: Fi
   } Closes itself when ${fixIt.closesWhen}.`;
   return (
     <article
-      className="panel card stack fix-it"
+      className="panel card stack fix-it card-surface"
       data-kind="fix-it"
       data-check={fixIt.check}
       data-sealed={sealed ? "" : undefined}
@@ -366,6 +368,7 @@ function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: Fi
       aria-labelledby={qid}
       aria-description={sealed ? undefined : sentence}
     >
+      <CardPattern loading={busy} />
       <div className="row">
         <StatusGlyph status={sealed ? "done" : "failed"} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} />}

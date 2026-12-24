@@ -1,12 +1,16 @@
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { CardPattern } from "./CardPattern.tsx";
 
 /** DESIGN.md §6.6: the place changes at once, with a line saying what it is reading. */
-export function Reading({ what }: { what: string }) {
+export function Reading({ what, wide = false }: { what: string; wide?: boolean }) {
   return (
-    <p className="reading" role="status">
-      <StatusGlyph status="working" size="md" label="Reading" />
-      Reading {what}…
-    </p>
+    <div className="panel card-surface reading-card">
+      <CardPattern loading wide={wide} />
+      <p className="reading" role="status">
+        <StatusGlyph status="working" size="md" label="Reading" />
+        Reading {what}…
+      </p>
+    </div>
   );
 }
 
