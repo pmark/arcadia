@@ -1800,12 +1800,12 @@ export class LoopApi {
     }
     const now = this.clock();
     const releases = new Map<string, StoreRelease>();
-    for (const slug of store ? storeProjects(first.board) : []) {
+    await Promise.all((store ? storeProjects(first.board) : []).map(async (slug) => {
       const repoPath = facts.projects.get(slug)?.repoPath;
       // A store that can't be read says nothing: the steps wait for the next refresh.
       const live = repoPath ? await store!(repoPath).catch(() => null) : null;
       if (live) releases.set(slug, { ...live, readAt: now.toISOString() });
-    }
+    }));
     // Old report cards nobody read are filed, so they stop piling up as unanswered (written only when one is due).
     if (fileOldReports(structuredClone(this.store.readCards()), now) > 0) this.store.updateCards((file) => fileOldReports(file, now));
     // Recheck the board and its registered projects under the lock after GitHub returns.

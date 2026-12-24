@@ -93,7 +93,7 @@ export function bundleIdOf(files: { path: string; text: string }[]): string | nu
 
 export const appStoreReader: StoreReader = async (repoPath) => {
   const { stdout } = await promisify(execFile)("git", ["-C", repoPath, "ls-files", "--", "*Appfile", "*project.pbxproj"], { encoding: "utf8", timeout: 30_000 });
-  const files = await Promise.all(stdout.split("\n").filter(Boolean).slice(0, 10).map(async (file) => ({ path: file, text: await readFile(path.join(repoPath, file), "utf8") })));
+  const files = await Promise.all(stdout.split("\n").filter(Boolean).slice(0, 100).map(async (file) => ({ path: file, text: await readFile(path.join(repoPath, file), "utf8") })));
   const id = bundleIdOf(files);
   if (!id) return null;
   const response = await fetch(`https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(15_000) });
