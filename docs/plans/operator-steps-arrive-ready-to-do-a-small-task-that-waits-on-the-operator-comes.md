@@ -3,7 +3,7 @@ arcadia: v1
 type: plan
 slug: operator-steps-arrive-ready-to-do-a-small-task-that-waits-on-the-operator-comes
 project: arcadia
-status: draft
+status: complete
 milestone: "Operator steps arrive ready to do: a small task that waits on the operator comes with its words written, takes a tap or two, offers another way once it has been put off, and says plainly when the operator can put the phone down."
 token_impact: medium
 token_budget: Deterministic management and validation; one bounded implementation pass and scoped review per Action after activation. Additional attempts require a named failure and a finite repair budget.
@@ -49,11 +49,11 @@ actions:
     references: ["docs/design/OPERATOR-VISION.md"]
   - id: prove-on-phone
     title: Prove the whole journey on a phone against the old one. Responsibility agent, role qa, size S, independent of the implementer, no operator gate.
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: Prove the whole journey on a phone against the old one. Responsibility agent, role qa, size S, independent of the implementer, no operator gate.
+    next_action: Completed via Agent Ask complete-operator-steps-prove-on-phone-2026-12-24-v2; no further action.
     expected_artifact: Evidence satisfying Agent Ask prove-on-phone
     clarification: clarified
     confidence: high
