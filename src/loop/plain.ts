@@ -1436,6 +1436,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   // "command -v gh" says where a program is, and runs nothing.
   if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
+  // Which local models are installed: "ollama run", "pull" and "rm" still ask.
+  if (name === "ollama" && args.length === 1 && (args[0] === "list" || args[0] === "ps")) return { kind: "look", routine: true };
   if (name === "mktemp") return mktempPiece(args, where);
   if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh", "codex", "claude"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
   if (name === "tar") return tarPiece(args, where);
@@ -1612,6 +1614,11 @@ function arcadiaRead(args: string[], where: Where): boolean {
       return false;
     }
     return true;
+  }
+  // The name every agent must look up before it commits (AGENTS.md): it prints an identity and never writes Git's settings.
+  if (args[0] === "identity" && (args[1] === "resolve" || args[1] === "roster")) {
+    const rest = args.slice(2).filter((arg) => arg !== "--json");
+    return rest.length % 2 === 0 && rest.every((arg, index) => index % 2 === 0 ? args[1] === "resolve" && /^--(agent|tier|model|effort|role)$/.test(arg) : /^[A-Za-z0-9][\w.:-]{0,80}$/.test(arg));
   }
   // Where a picture its own Project keeps is stored, or which ones there are: "asset add" copies files in, so it still asks.
   if (args[0] === "asset" && (args[1] === "path" || args[1] === "list")) {
