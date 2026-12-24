@@ -146,6 +146,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const reran = new Map<string, number>();
   /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
   const drafted = new Set<string>();
+  /** Refusals to mark a head ready; after three it is mentioned once and left. */
+  const draftRefusals = new Map<string, number>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
   const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
@@ -280,6 +282,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);
         } catch (error) {
           opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
+          const refusals = (draftRefusals.get(once) ?? 0) + 1;
+          draftRefusals.set(once, refusals);
+          if (refusals >= 3) {
+            drafted.add(once);
+            await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
+          }
         }
       } else if (at.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS && opts.api.prDraftAuthor?.(slug, pr) !== "working") {
         drafted.add(once);
