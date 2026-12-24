@@ -13,7 +13,7 @@ gates:
     title: Merged work reaches users from the app through an Allow card
     action: plan/release-the-operator-app-beta-and-aim-arcadia-at-shipped-work#beta-merged-means-shipped
   - id: weekly-releases
-    title: A release from a live product reaches customers every week (proposed test, four weeks in a row)
+    title: A release from a live product reaches customers every week
     status: open
   - id: ppn-site-through-arcadia
     title: A paid PPN site (payment recorded) is delivered through Arcadia in eight operator hours or fewer
@@ -88,9 +88,6 @@ says how, and when to leave him alone.
   worth finishing. It isn't the goal for any one week.
 - **Diagnosis: where finished work waits**, on the operator, on Arcadia or on
   someone else, counted as `OPERATOR-VISION.md` describes.
-
-The four-week test in the third gate is proposed. The operator has not approved
-a number for it.
 
 ## The gates
 
