@@ -18,6 +18,7 @@ import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
+import { cardGaps } from "./notBuilt.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
@@ -754,13 +755,16 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     nextStatus = "done";
     // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
     const noted = deployNote(outcome.summary);
+    // Done as written isn't all that was asked: what is left out comes before anything else (notBuilt.ts).
+    const gaps = cardGaps(plan, task, outcome, prs.length > 0);
+    const gapText = gaps.lines.length > 0 ? `${gaps.lines.join("\n")}\n\n` : "";
     // The loop's own operator app pulls merged main and restarts itself: no step to launch, nothing to Allow.
     const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted, env);
     const ship = selfShips ? null : noted;
     let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : "";
     if (ship) {
       try {
-        addDeployStep(store.stateDir, project, task, ship, prs, at);
+        addDeployStep(store.stateDir, project, task, ship, prs, at, gaps.missing);
         deployLine = `${deployCardLine(ship, prs.length > 0)}\n`;
       } catch (error) {
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
@@ -773,8 +777,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const kept = skillLines(outcome.report);
     const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
-      body: `${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
+      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${gaps.title}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
+      body: `${gapText}${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
       links
     }, at));
     if (done.kind === "raised") showArtifacts(done.card.id);
@@ -1509,7 +1513,7 @@ export function resumeBrief(message: string, attemptId: string, lead = "The oper
     "",
     message.trim(),
     "",
-    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line.",
+    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line. If anything the operator asked for is still not built, list it under notBuilt again: an empty list says it is built.",
     `Attempt id: ${attemptId}`
   ].join("\n");
 }

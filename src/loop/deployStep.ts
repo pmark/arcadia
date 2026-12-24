@@ -7,8 +7,11 @@
  * operator launches it (and Allows the exact command on its card) instead of
  * finding out later that nothing shipped.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { BOARD_SCHEMA, readBoard, writeBoard, type BoardDeploy, type BoardFile, type BoardStep } from "./board.js";
 import type { BoardPrState } from "./board.js";
+import { NOT_BUILT_FILE } from "./notBuilt.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
 const DEPLOY_NOTE = /merging (?:doesn['’]t|does not) deploy (?:this|it)[^:\n]*?;?\s*to ship it:\s*([^\n]+)/i;
@@ -106,6 +109,37 @@ export function stepDeploys(step: BoardStep): BoardDeploy[] {
 
 /** A deploy step's words for the changes it ships: one change reads as before; several read as one deploy of all of them. */
 export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "detail" | "acceptance"> {
+  const words = plainDeployWords(deploys);
+  const leftOut = [...new Set(deploys.flatMap((deploy) => deploy.leftOut ?? []))];
+  if (leftOut.length === 0) return words;
+  const named = leftOut.map((line) => line.replace(/[.\s]+$/, "")).join("; ").slice(0, 900);
+  return {
+    title: words.title,
+    detail: `When this was added, something you asked for wasn't built: ${named}. Check it is settled before you launch this. ${words.detail}`.slice(0, 2000),
+    acceptance: [
+      `Before any deploy command: read ${NOT_BUILT_FILE} on the merged main branch. While an item is open and not waived for this release, stop and ask the operator, naming what is missing. When this was added: ${named}.`,
+      ...(words.acceptance ?? [])
+    ]
+  };
+}
+
+/** What the Project's checked-in list says isn't built. An unreadable list is a gap of its own: it can't be taken as "nothing". */
+export function openNotBuilt(repoPath: string | null | undefined): string[] {
+  if (!repoPath) return [];
+  const unreadable = [`${NOT_BUILT_FILE} couldn't be read`];
+  try {
+    const items = (JSON.parse(readFileSync(path.join(repoPath, NOT_BUILT_FILE), "utf8")) as { items?: unknown }).items;
+    if (!Array.isArray(items)) return unreadable;
+    // Built needs its pull request and proof, dropped its Decision: a bare status closes nothing, as in the release check.
+    const closed = (item: { status?: unknown; builtBy?: { pr?: unknown; proof?: unknown }; decision?: unknown }) =>
+      (item.status === "built" && Boolean(item.builtBy?.pr && item.builtBy.proof)) || (item.status === "dropped" && Boolean(item.decision));
+    return (items as (Parameters<typeof closed>[0] & { missing?: unknown })[]).filter((item) => !closed(item)).map((item) => String(item.missing ?? "an item that doesn't say what is missing"));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : unreadable;
+  }
+}
+
+function plainDeployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "detail" | "acceptance"> {
   if (deploys.length === 1) {
     const [only] = deploys;
     const after = only.prs.length > 0 ? `once ${only.prs.join(", ")} merges` : "when you're ready";
@@ -167,7 +201,7 @@ export function foldDeploySteps(board: BoardFile): string[] {
  * step: a new change joins it rather than adding a row. Returns the step that
  * carries it, and whether this call added it. Never launches anything.
  */
-export function addDeployStep(stateDir: string, project: LoopProject, task: LoopTask, ship: string, prs: string[], now: Date): { step: BoardStep; added: boolean } {
+export function addDeployStep(stateDir: string, project: LoopProject, task: LoopTask, ship: string, prs: string[], now: Date, missing: string[] = []): { step: BoardStep; added: boolean } {
   const at = now.toISOString();
   const board = readBoard(stateDir) ?? { schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: at };
   const code = deployStepCode(task.id);
@@ -177,7 +211,8 @@ export function addDeployStep(stateDir: string, project: LoopProject, task: Loop
     board.projects.push({ slug: project.slug, title: project.title.slice(0, 120), goal: "", stand: [] });
   }
   foldDeploySteps(board);
-  const change: BoardDeploy = { taskId: task.id, title: task.title, ship, prs };
+  const leftOut = [...new Set([...missing, ...openNotBuilt(project.repoPath)])];
+  const change: BoardDeploy = { taskId: task.id, title: task.title, ship, prs, ...(leftOut.length > 0 ? { leftOut } : {}) };
   const waiting = board.steps.find((step) => step.project === project.slug && isWaitingDeploy(step));
   let step: BoardStep;
   if (waiting) {

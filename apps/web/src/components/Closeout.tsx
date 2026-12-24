@@ -57,6 +57,7 @@ export function Closeout({ slug, closeout, proposals }: { slug: string; closeout
         How it went
       </h3>
       <p style={{ margin: 0 }}>{closeout.headline}</p>
+      <List title="Asked for, not built" items={closeout.notBuilt ?? []} />
       {closeout.checks.length > 0 && <Checks checks={closeout.checks} label="Done when, as checked" />}
       {/* Unmet checks show under their step below; here only the workers' own doubts, so nothing is said twice. */}
       <List title="Concerns" items={closeout.steps.flatMap((step) => step.concerns.map((concern) => `${step.title}: ${concern}`))} />

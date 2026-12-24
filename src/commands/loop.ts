@@ -364,7 +364,7 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`"${plan.title}" is on the back burner (${plan.status}); it comes back ${plan.parked!.wake.kind === "date" ? "at " : ""}${planWakeWords(project, plan.parked!)}.`]);
     })());
 
-  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
+  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?, leavesOut?: [what they asked for that this plan doesn't deliver]}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
     .addOption(new Option("--to <where>", "Where it goes").choices(["draft", "queued", "first", "back-burner"]).makeOptionMandatory())
     .option("--wake <wake>", "The back burner's way back: date:<2026-12-20 | 2026-12-20T09:30 (the project's zone) | ISO time>, after:<planId>, room or someday")
     .addOption(new Option("--comes-back-as <status>", "What a back-burner plan comes back as (queued needs --words)").choices(["draft", "queued"]))

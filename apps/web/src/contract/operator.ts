@@ -229,6 +229,8 @@ export interface LoopPlan {
   approvedAt: string | null;
   /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
   source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
+  /** What was asked for that this plan doesn't deliver (src/loop/notBuilt.ts). */
+  leavesOut?: string[];
   /** Planned against actual, written when the plan closes (src/loop/closeout.ts); absent on open and older plans. */
   closeout?: PlanCloseout;
   createdAt?: string;
@@ -286,6 +288,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (src/loop/notBuilt.ts). */
+  notBuilt?: string[];
   skills?: SkillChange[];
   proposalIds: string[];
 }

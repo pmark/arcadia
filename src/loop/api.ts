@@ -51,7 +51,7 @@ import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type Veloci
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
-import { draftAuthor, hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
+import { draftAuthor, hasFixTask, isFixing, prepareFixTask, prGapHolds, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   BOARD_SCHEMA,
   applyRefresh,
@@ -1084,7 +1084,12 @@ export class LoopApi {
     const input = askedCard(this.store.requireProject(slug), planId);
     if (!input) return null;
     const at = this.clock();
-    return this.store.updateCards((file) => raiseCardInFile(file, input, at));
+    return this.store.updateCards((file) => {
+      const raised = raiseCardInFile(file, input, at);
+      // The plan may have been saved again since the card was raised: its words, and what it leaves out, are the plan's now.
+      if (raised.kind === "reused-open") Object.assign(raised.card, { title: input.title, body: input.body });
+      return raised;
+    });
   }
 
   /**
@@ -1930,6 +1935,11 @@ export class LoopApi {
   /** True when this head already has a fix task in this project, in any state. */
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean {
     return hasFixTask(this.store.readProject(slug), pr);
+  }
+
+  /** Why this pull request waits for the operator's merge because of what it leaves out. */
+  prGapHolds(slug: string, pr: { url: string; headRef: string }): string[] {
+    return prGapHolds(this.store.readProject(slug), pr);
   }
 
   /** Whether the worker that opened a draft is still on it. */
