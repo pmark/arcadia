@@ -115,6 +115,12 @@ When the people the idea serves may be in a hard or unsafe situation:
 - Anything about safety stays out of printed or saved copies.
 - State on the page and in the readme that no professional has reviewed it,
   and name the reviews needed before real use.
+- Run a second independent review of the fixed build, briefed only on safety
+  and on every factual statement in the domain content, for every input at
+  which each statement can appear. Keep the pull request a draft until it
+  passes.
+- Nothing a person filled in may come back: not on reload, not on Back, not
+  from the browser's page cache.
 
 ## Hand it over
 
@@ -145,6 +151,11 @@ up in two runs. Lessons from the first run, already folded in above:
   review on a promise the checks did not cover (leaving the page inside a
   preview frame) and on content that was wrong for some inputs. Review before
   announcing, and test promises where the page will really run.
+- A second review, aimed only at safety and the domain statements, still
+  found seven real problems after the first review's fixes. For a sensitive
+  subject one general review is not enough.
+- The quickest way for the operator to try the page on a phone was a private
+  hosted copy, not the Lab preview, which needs the operator's machine.
 
 ## Boundaries
 
