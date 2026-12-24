@@ -199,7 +199,8 @@ export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
 /** Changed paths no label hands to Arcadia: a release can go ahead on them (scripts/check-not-built.mjs), so the operator always merges them. */
 const ALWAYS_OPERATOR: { test: RegExp; why: string }[] = [
   { test: /^docs\/decisions\//, why: "it changes a Decision" },
-  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" }
+  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" },
+  { test: /^scripts\/check-not-built\.mjs$/, why: "it changes the check that stops a release" }
 ];
 
 /** Changed paths whose merge is consequential: the operator merges these himself. */

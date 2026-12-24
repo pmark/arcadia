@@ -12,7 +12,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { planNotBuilt } from "./notBuilt.js";
+import { planNotBuilt, standingGaps } from "./notBuilt.js";
 import { listProjectSkills } from "./skills.js";
 import {
   FAILURE_CAUSES,
@@ -75,7 +75,8 @@ export function parseWorkReport(value: unknown): WorkReport | undefined {
     : [];
   const notBuilt = notBuiltItems(record.notBuilt);
   const report: WorkReport = {
-    ...(notBuilt.length > 0 ? { notBuilt } : {}),
+    // An empty list is kept: it says nothing is left out, where silence says nothing (notBuilt.ts, standingGaps).
+    ...(notBuilt.length > 0 || (Array.isArray(record.notBuilt) && record.notBuilt.length === 0) ? { notBuilt } : {}),
     ...(skills.length > 0 ? { skills } : {}),
     ...(checks.length > 0 ? { checks } : {}),
     ...optional("concerns", lines(record.concerns)),
@@ -222,7 +223,7 @@ export function buildCloseout(project: LoopProject, plan: LoopPlan, at: Date, sa
   );
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.length - done;
-  const notBuilt = planNotBuilt(plan, reports);
+  const notBuilt = planNotBuilt(plan, tasks.filter((task) => task.status !== "skipped").map((task) => ({ notBuilt: standingGaps(task), deferred: lastReport(task).report?.deferred })));
   const parts = [
     // First, so "all steps done" is never read as "all of it is built".
     ...(notBuilt.length > 0 ? [`${notBuilt.length} thing${notBuilt.length === 1 ? "" : "s"} you asked for ${notBuilt.length === 1 ? "isn't" : "aren't"} built`] : []),

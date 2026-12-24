@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { readBoard } from "../src/loop/board.js";
-import { parseWorkReport } from "../src/loop/closeout.js";
+import { buildCloseout, parseWorkReport } from "../src/loop/closeout.js";
 import { openNotBuilt } from "../src/loop/deployStep.js";
 import { partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
@@ -160,6 +160,22 @@ describe("a pull request whose plan or worker names a gap", () => {
   });
 });
 
+describe("a finished task resumed with a question", () => {
+  it("keeps the gap it reported until a later report answers it", async () => {
+    const { api, finish } = setup();
+    await finish({ notBuilt: [GAP] });
+    const project = api.getProject("trail");
+    const task = project.tasks[0];
+    const plan = project.plans[0];
+    const next = (outcome: "done" | null, report?: WorkerOutcome["report"]) => ({ ...task, acceptance: ["12 stops in order"], attempts: [...task.attempts, { ...task.attempts[0], id: "att_2", outcome, summary: outcome && "Tested on a phone.", links: [], report }] });
+    for (const resumed of [next(null), next("done"), next("done", { concerns: ["Slow"] })]) {
+      expect(prGapHolds({ ...project, tasks: [resumed] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })[0]).toMatch(/leaves out part/);
+      expect(buildCloseout({ ...project, tasks: [resumed] }, plan, new Date()).notBuilt).toHaveLength(1);
+    }
+    expect(prGapHolds({ ...project, tasks: [next("done", parseWorkReport({ notBuilt: [] }))] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })).toEqual([]);
+  });
+});
+
 describe("when the plan closes", () => {
   it("leads with what isn't built, whether it was reported or only set aside", async () => {
     for (const report of [{ notBuilt: [GAP] }, { deferred: [LATER, "Trim the bundle"] }]) {
@@ -194,7 +210,9 @@ describe("a gap named in the plan", () => {
 describe("reading what a worker reports", () => {
   it("keeps only items that quote what was asked and where", () => {
     expect(parseWorkReport({ notBuilt: [GAP, { missing: "A nicer sky" }, "later", { ...GAP, askedSource: " " }] })).toEqual({ notBuilt: [GAP] });
-    expect(parseWorkReport({ notBuilt: [] })).toBeUndefined();
+    // An empty list says nothing is left out; a list with nothing usable says nothing.
+    expect(parseWorkReport({ notBuilt: [] })).toEqual({ notBuilt: [] });
+    expect(parseWorkReport({ notBuilt: ["later"] })).toBeUndefined();
   });
 
   it("reads a few phrases and nothing broader", () => {
@@ -203,7 +221,7 @@ describe("reading what a worker reports", () => {
   });
 
   it("sees a phrase through wrapping, emphasis and odd spaces", () => {
-    for (const text of ["The rest needs a\nlater decision.", "It is **not built** yet.", "It is not  built\u00a0yet.", "> The rest needs a\n> later decision."]) expect(partialHints(text), text).toHaveLength(1);
+    for (const text of ["The rest needs a\nlater decision.", "It is **not built** yet.", "It is not  built\u00a0yet.", "__Phase 1__ of it.", "Phase-1 of it.", "phase&nbsp;1", "It needs a [later decision](x.md).", "> The rest needs a\n> later decision."]) expect(partialHints(text), text).toHaveLength(1);
   });
 
   it("uses the same phrases as the release check", () => {
@@ -261,7 +279,10 @@ describe("before a release", () => {
     expect(release(waived, decision("Release ios-1.0 without NB-1.", "open")).status).toBe(1);
     expect(release(waived, decision("Release ios-1.0 without NB-10.")).status).toBe(1);
     expect(release(waived, decision("Release ios-1.0.1 without NB-1.")).status).toBe(1);
-    expect(release(waived, decision('"Release ios-1.0 without NB-2, NB-1."')).status).toBe(0);
+    const other = { ...item, id: "NB-2", status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests" } };
+    expect(release({ items: [...waived.items, other] }, decision('"Release ios-1.0 without NB-2, NB-1."')).status).toBe(0);
+    expect(release(waived, decision(">-\n  Release ios-1.0\n  without NB-1 (recommended)")).status).toBe(0);
+    for (const no of ["Release ios-1.0 without NB-1, but hold until I say so", "Release ios-1.0 without NB-1 and hold", "Release ios-1.0 without NB-1\n  only if legal agrees"]) expect(release(waived, decision(no)).status, no).toBe(1);
     // Approved only means answered: the answer decides, never the options or the text around it.
     for (const no of ["Hold the release", "Drop NB-1", "Don't Release ios-1.0 without NB-1"]) expect(release(waived, decision(no)).status, no).toBe(1);
     expect(release(waived).status).toBe(1);
@@ -273,6 +294,7 @@ describe("before a release", () => {
     expect(release({ items: [{ ...item, status: "dropped" }] }).status).toBe(1);
     expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Drop NB-1.")).status).toBe(0);
     expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Release ios-1.0 without NB-1")).status).toBe(1);
+    expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Drop NB-1, but only from the preview")).status).toBe(1);
   });
 
   it("feeds the deploy step, and never reads a broken list as nothing", () => {

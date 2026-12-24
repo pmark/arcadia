@@ -22,7 +22,7 @@ import type { LoopPlan, LoopTask, NotBuiltItem, WorkReport } from "./types.js";
 export const NOT_BUILT_FILE = "docs/not-built.json";
 
 /** Words that say "part of something bigger". Deliberately few; scripts/check-not-built.mjs carries the same list (a test keeps them equal). */
-export const PARTIAL_WORDS = /\bphase (?:1|one)\b|\bfirst phase\b|\b(?:needs?|awaits?|pending) a later decision\b|\bnot built yet\b|\bdesigned,? (?:but )?not built\b/i;
+export const PARTIAL_WORDS = /\bphase[ -](?:1|one)\b|\bfirst phase\b|\b(?:needs?|awaits?|pending) a later decision\b|\bnot built yet\b|\bdesigned,? (?:but )?not built\b/i;
 
 /** A plan or step whose result isn't to be merged: "No merge", "No auto-merge". Telling the worker "do not merge it" is ordinary, and isn't one. */
 const NO_MERGE = /\bno (?:auto-?)?merg(?:e|ing)\b(?! (?:conflict|commit|marker))/i;
@@ -46,7 +46,7 @@ export function sentences(text: string): { line: number; text: string }[] {
       const lead = /^\s*/.exec(part)![0];
       const start = line + (lead.match(/\n/g) ?? []).length;
       line += (part.match(/\n/g) ?? []).length;
-      const words = part.replace(/^[\s#>*+-]+/, "").replace(/\n[ \t]*>+/g, " ").replace(/[*`]|\b_|_\b/g, "").replace(/[\s\u00a0]+/g, " ").trim();
+      const words = part.replace(/^[\s#>*+-]+/, "").replace(/\n[ \t]*>+/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/&nbsp;|<br\s*\/?>/gi, " ").replace(/[*`]|\b_+|_+\b/g, "").replace(/[\s\u00a0]+/g, " ").trim();
       if (words) found.push({ line: start, text: words });
     }
     block = "";
@@ -98,6 +98,15 @@ function gapLines(item: NotBuiltItem): string[] {
   return [`You asked for: “${item.asked}”${item.askedSource ? ` (${item.askedSource})` : ""}`, `This builds: ${item.built}${item.share ? ` (${item.share})` : ""}`, `Not built: ${item.missing}`];
 }
 
+/**
+ * What a task's workers last said it leaves unbuilt. Resuming a finished task to
+ * ask it something adds an attempt that may report nothing: only a later report
+ * that speaks to it, even with an empty list, replaces what an earlier one said.
+ */
+export function standingGaps(task: LoopTask): NotBuiltItem[] {
+  return [...task.attempts].reverse().find((attempt) => attempt.outcome === "done" && attempt.report?.notBuilt)?.report?.notBuilt ?? [];
+}
+
 export interface CardGaps {
   /** Added to the card's title: ", with something left out", or "" when there is nothing to say. */
   title: string;
@@ -109,7 +118,7 @@ export interface CardGaps {
 
 /** What a finished step's card says first: what is left out, what may be, and a plan that ruled out merging. */
 export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: string; report?: WorkReport }, asksMerge: boolean): CardGaps {
-  const reported = outcome.report?.notBuilt ?? [];
+  const reported = outcome.report?.notBuilt ?? standingGaps(task);
   const same = new Set(reported.map((item) => norm(item.missing)));
   const planned = (plan.leavesOut ?? []).filter((line) => !same.has(norm(line)));
   const known = reported.length > 0 || planned.length > 0;
@@ -130,7 +139,7 @@ export function cardGaps(plan: LoopPlan, task: LoopTask, outcome: { summary: str
 }
 
 /** Everything a closed plan leaves unbuilt, one line each: what the plan left out, what its workers reported, and set-aside items that read as promised work. */
-export function planNotBuilt(plan: LoopPlan, reports: (WorkReport | undefined)[]): string[] {
+export function planNotBuilt(plan: LoopPlan, reports: (Pick<WorkReport, "notBuilt" | "deferred"> | undefined)[]): string[] {
   // Workers repeat what the plan leaves out, with its source: one gap, told once, in the fuller words.
   const lines = new Map<string, string>();
   for (const line of plan.leavesOut ?? []) lines.set(norm(line), line);
@@ -145,8 +154,10 @@ export function planNotBuilt(plan: LoopPlan, reports: (WorkReport | undefined)[]
  * own card says is partial. Null when nothing is left out.
  */
 export function mergeHold(plan: LoopPlan, task: LoopTask): string | null {
-  const last = task.attempts.at(-1);
-  const gaps = cardGaps(plan, task, { summary: last?.summary ?? "", report: last?.report }, true);
+  // Every finished attempt's words count: a later answer to a question unsays none of them.
+  const done = task.attempts.filter((attempt) => attempt.outcome === "done");
+  const deferred = done.flatMap((attempt) => attempt.report?.deferred ?? []);
+  const gaps = cardGaps(plan, task, { summary: done.map((attempt) => attempt.summary ?? "").join("\n\n"), report: { deferred } }, true);
   if (gaps.missing.length > 0) return `it leaves out part of what you asked for: “${clip(gaps.missing[0], 240)}”`;
   if (gaps.title) return "it may leave out part of what you asked for; its card quotes why";
   return gaps.lines[0] ? `${gaps.lines[0].replace(/^The/, "the")}` : null;

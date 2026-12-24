@@ -41,7 +41,7 @@ import { fileURLToPath } from "node:url";
 
 export const LIST = "docs/not-built.json";
 /** The same words as src/loop/notBuilt.ts PARTIAL_WORDS; tests/loop-not-built.test.ts keeps them equal. */
-export const PARTIAL_WORDS = /\bphase (?:1|one)\b|\bfirst phase\b|\b(?:needs?|awaits?|pending) a later decision\b|\bnot built yet\b|\bdesigned,? (?:but )?not built\b/i;
+export const PARTIAL_WORDS = /\bphase[ -](?:1|one)\b|\bfirst phase\b|\b(?:needs?|awaits?|pending) a later decision\b|\bnot built yet\b|\bdesigned,? (?:but )?not built\b/i;
 /** Arcadia's own procedures talk about phases of planning, not of the product. */
 const PROCEDURES = new Set(["planning-process.md", "managed-documents.md", "working-copy-safety.md"]);
 
@@ -49,7 +49,7 @@ const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isList = (value) => value === undefined || Array.isArray(value);
 
 /** Why a Decision doesn't settle this, or null when it does. */
-function decisionProblem(repo, file, id, release) {
+function decisionProblem(repo, file, id, known, release) {
   if (!isText(file) || !/^docs\/decisions\/[^/]+\.md$/.test(file)) return "it names no Decision under docs/decisions";
   let text;
   try {
@@ -59,11 +59,14 @@ function decisionProblem(repo, file, id, release) {
   }
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
   if (!/^status:\s*["']?approved["']?\s*$/m.test(front)) return `${file} isn't approved`;
-  const answer = (/^answer:[ \t]*(.+)$/m.exec(front)?.[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2").replace(/\.$/, "");
-  const said = release ? /^Release (\S+) without (.+)$/i.exec(answer) : /^(Drop) (.+)$/i.exec(answer);
-  const ids = (said?.[2] ?? "").split(/\s*,\s*|\s+and\s+/);
-  if (said && (!release || said[1] === release) && ids.includes(id)) return null;
-  return `the answer in ${file} isn't "${release ? `Release ${release} without ${id}` : `Drop ${id}`}"`;
+  // YAML may carry an answer over indented lines, so all of it is read: the rest can take the first line back.
+  const answer = (/^answer:[ \t]*((?:.*)(?:\r?\n[ \t]+.*)*)/m.exec(front)?.[1] ?? "").replace(/^[>|][+-]?(?=\s)/, "").replace(/\s+/g, " ").trim()
+    .replace(/^(["'])(.*)\1$/, "$2").replace(/ \(recommended\)$/i, "").replace(/\.$/, "");
+  const start = release ? `Release ${release} without ` : "Drop ";
+  const ids = answer.startsWith(start) ? answer.slice(start.length).split(/\s*,\s*(?:and\s+)?|\s+and\s+/) : [];
+  // Nothing but ids from the list: "NB-1, but hold until I say so" isn't a yes.
+  if (ids.includes(id) && ids.every((word) => known.has(word))) return null;
+  return `the answer in ${file} isn't exactly "${start}${id}"`;
 }
 
 /**
@@ -80,7 +83,7 @@ export function sentences(text) {
       const lead = /^\s*/.exec(part)[0];
       const start = line + (lead.match(/\n/g) ?? []).length;
       line += (part.match(/\n/g) ?? []).length;
-      const words = part.replace(/^[\s#>*+-]+/, "").replace(/\n[ \t]*>+/g, " ").replace(/[*`]|\b_|_\b/g, "").replace(/[\s\u00a0]+/g, " ").trim();
+      const words = part.replace(/^[\s#>*+-]+/, "").replace(/\n[ \t]*>+/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/&nbsp;|<br\s*\/?>/gi, " ").replace(/[*`]|\b_+|_+\b/g, "").replace(/[\s\u00a0]+/g, " ").trim();
       if (words) found.push({ line: start, text: words });
     }
     block = "";
@@ -124,6 +127,7 @@ export function check(repo, release) {
     list = undefined;
   }
   const seen = new Set();
+  const known = new Set((list?.items ?? []).map((item) => item?.id));
   for (const item of list?.items ?? []) {
     const lacking = ["id", "asked", "askedSource", "built", "missing"].filter((key) => !isText(item?.[key]));
     if (lacking.length > 0 || !isList(item.waivers) || seen.has(item.id)) {
@@ -136,12 +140,12 @@ export function check(repo, release) {
       if (isText(item.builtBy?.pr) && isText(item.builtBy?.proof)) continue;
       lines.push("It is marked built, but builtBy names no pull request and proof.");
     } else if (item.status === "dropped") {
-      const problem = decisionProblem(repo, item.decision, item.id);
+      const problem = decisionProblem(repo, item.decision, item.id, known);
       if (!problem) continue;
       lines.push(`It is marked dropped, but ${problem}.`);
     } else {
       const waiver = (item.waivers ?? []).find((entry) => entry?.release === release);
-      const problem = waiver ? decisionProblem(repo, waiver.decision, item.id, release) : null;
+      const problem = waiver ? decisionProblem(repo, waiver.decision, item.id, known, release) : null;
       if (waiver && !problem) {
         waived.push(`${item.id}: ${item.missing}`);
         continue;
