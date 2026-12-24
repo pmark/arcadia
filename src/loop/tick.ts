@@ -1489,7 +1489,7 @@ export function resumeBrief(message: string, attemptId: string, lead = "The oper
     "",
     message.trim(),
     "",
-    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line.",
+    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line. If anything the operator asked for is still not built, list it under notBuilt again: an empty list says it is built.",
     `Attempt id: ${attemptId}`
   ].join("\n");
 }

@@ -104,7 +104,7 @@ function gapLines(item: NotBuiltItem): string[] {
  * that speaks to it, even with an empty list, replaces what an earlier one said.
  */
 export function standingGaps(task: LoopTask): NotBuiltItem[] {
-  return [...task.attempts].reverse().find((attempt) => attempt.outcome === "done" && attempt.report?.notBuilt)?.report?.notBuilt ?? [];
+  return [...task.attempts].reverse().find((attempt) => attempt.report?.notBuilt)?.report?.notBuilt ?? [];
 }
 
 export interface CardGaps {
@@ -159,6 +159,6 @@ export function mergeHold(plan: LoopPlan, task: LoopTask): string | null {
   const deferred = done.flatMap((attempt) => attempt.report?.deferred ?? []);
   const gaps = cardGaps(plan, task, { summary: done.map((attempt) => attempt.summary ?? "").join("\n\n"), report: { deferred } }, true);
   if (gaps.missing.length > 0) return `it leaves out part of what you asked for: “${clip(gaps.missing[0], 240)}”`;
-  if (gaps.title) return "it may leave out part of what you asked for; its card quotes why";
+  if (gaps.title) return "it may leave out part of what you asked for, by its plan's or worker's own words";
   return gaps.lines[0] ? `${gaps.lines[0].replace(/^The/, "the")}` : null;
 }

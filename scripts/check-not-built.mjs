@@ -59,8 +59,8 @@ function decisionProblem(repo, file, id, known, release) {
   }
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
   if (!/^status:\s*["']?approved["']?\s*$/m.test(front)) return `${file} isn't approved`;
-  // YAML may carry an answer over indented lines, so all of it is read: the rest can take the first line back.
-  const answer = (/^answer:[ \t]*((?:.*)(?:\r?\n[ \t]+.*)*)/m.exec(front)?.[1] ?? "").replace(/^[>|][+-]?(?=\s)/, "").replace(/\s+/g, " ").trim()
+  // YAML carries an answer over indented and blank lines, so all of it is read: the rest can take the first line back.
+  const answer = (/^answer:[ \t]*(.*(?:\r?\n(?:[ \t].*)?)*)/m.exec(front)?.[1] ?? "").replace(/^[>|][+-]?(?=\s)/, "").replace(/\s+/g, " ").trim()
     .replace(/^(["'])(.*)\1$/, "$2").replace(/ \(recommended\)$/i, "").replace(/\.$/, "");
   const start = release ? `Release ${release} without ` : "Drop ";
   const ids = answer.startsWith(start) ? answer.slice(start.length).split(/\s*,\s*(?:and\s+)?|\s+and\s+/) : [];

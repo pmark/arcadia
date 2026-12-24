@@ -282,7 +282,7 @@ describe("before a release", () => {
     const other = { ...item, id: "NB-2", status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests" } };
     expect(release({ items: [...waived.items, other] }, decision('"Release ios-1.0 without NB-2, NB-1."')).status).toBe(0);
     expect(release(waived, decision(">-\n  Release ios-1.0\n  without NB-1 (recommended)")).status).toBe(0);
-    for (const no of ["Release ios-1.0 without NB-1, but hold until I say so", "Release ios-1.0 without NB-1 and hold", "Release ios-1.0 without NB-1\n  only if legal agrees"]) expect(release(waived, decision(no)).status, no).toBe(1);
+    for (const no of ["Release ios-1.0 without NB-1, but hold until I say so", "Release ios-1.0 without NB-1 and hold", "Release ios-1.0 without NB-1\n  only if legal agrees", ">-\n  Release ios-1.0 without NB-1\n\n  But hold until I say so", "|-\n  Release ios-1.0 without NB-1\n\n\n  But hold"]) expect(release(waived, decision(no)).status, no).toBe(1);
     // Approved only means answered: the answer decides, never the options or the text around it.
     for (const no of ["Hold the release", "Drop NB-1", "Don't Release ios-1.0 without NB-1"]) expect(release(waived, decision(no)).status, no).toBe(1);
     expect(release(waived).status).toBe(1);
