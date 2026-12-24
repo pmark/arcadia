@@ -175,6 +175,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     vision: (project) => call("vision", {}, { project }),
     saveVision: (project, input) => call("saveVision", {}, { project }, input),
     reviewSuggestion: (input) => call("reviewSuggestion", {}, {}, input),
+    answerMilestone: (input) => call("answerMilestone", {}, {}, input),
     weather: () => call("weather"),
     portfolio: () => call("portfolio"),
     activity: (query) => call("activity", {}, { ...query }),

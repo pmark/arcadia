@@ -6,7 +6,7 @@
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
-import type { ReviewSuggestion, SaveVision } from "./vision.ts";
+import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
@@ -213,6 +213,16 @@ function checkSuggestion(body: unknown): ReviewSuggestion {
   return { requestId: b.requestId, suggestion: b.suggestion, choice: b.choice, text: b.choice === "edit" ? b.text : undefined };
 }
 
+function checkAnswer(body: unknown): AnswerMilestone {
+  const b = body as Partial<AnswerMilestone> | null;
+  if (!b || typeof b.requestId !== "string" || typeof b.milestone !== "string"
+    || (b.answer !== "helped" && b.answer !== "did-not-help" && b.answer !== "skipped")
+    || !Array.isArray(b.observations) || !b.observations.every((id) => typeof id === "string")) {
+    throw new OperatorError("invalid", "Answer yes, no or skip for one milestone.");
+  }
+  return { requestId: b.requestId, milestone: b.milestone, answer: b.answer, observations: b.observations };
+}
+
 export const ROUTES = {
   // One verb per route: a Project's board is `?project=<slug>`; without it, the portfolio's.
   vision: { method: "GET", path: "/vision", call: (s, _pr, q) => {
@@ -226,6 +236,10 @@ export const ROUTES = {
   reviewSuggestion: { method: "POST", path: "/vision/choice", call: (s, _pr, _q, b) => {
     if (!s.reviewSuggestion) throw new OperatorError("unavailable", VISION_OFF);
     return s.reviewSuggestion(checkSuggestion(b));
+  } },
+  answerMilestone: { method: "POST", path: "/vision/answer", call: (s, _pr, _q, b) => {
+    if (!s.answerMilestone) throw new OperatorError("unavailable", VISION_OFF);
+    return s.answerMilestone(checkAnswer(b));
   } },
   weather: { method: "GET", path: "/weather", call: (s) => s.weather() },
   portfolio: { method: "GET", path: "/portfolio", call: (s) => s.portfolio() },

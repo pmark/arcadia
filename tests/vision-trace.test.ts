@@ -510,6 +510,125 @@ describe("built but not proven", () => {
   });
 });
 
+describe("Did this help?", () => {
+  function seen() {
+    const s = setUp();
+    const api = new LoopApi(s.stateDir, {}, () => new Date(Date.UTC(2026, 11, 19, 10, tick++)), recovery);
+    plan(s.store, [proofTask("yes"), task("M5", "M5 · F10 F11", { status: "done", mergedAt: "2026-12-18T15:00:00.000Z" })]);
+    const evidence = (id: string, stage: "reachable" | "in-use" | "regression", suffix = "first") =>
+      rec(api, `${stage}-${id}-${suffix}`, { kind: "evidence", intention: id, stage, ref: `Observed ${suffix}`, sourceRevision: FLOW.fingerprint }, rowanAgent);
+    for (const id of MILESTONE_MAP.M5) { evidence(id, "reachable"); evidence(id, "in-use"); }
+    const of = (id: string) => api.visionTrace(recovery()).intentions.find((i) => i.id === id)!;
+    const milestones = () => { const e = api.visionCheckpoints.milestoneEvidence("arcadia"); return e.status === "verified" ? e.achievements.map((a) => a.milestone) : []; };
+    const followUps = () => api.visionCheckpoints.run("handoff", { kind: "coordinator" }).open.filter((r) => r.milestone).map((r) => [r.milestone, r.cause]);
+    const answer = (requestId: string, answer: "helped" | "did-not-help" | "skipped", observations = ["in-use-F10-first", "in-use-F11-first"], by: Parameters<typeof rec>[3] = operator) =>
+      rec(api, requestId, { kind: "answer", milestone: "M5", answer, observations }, by);
+    return { ...s, api, evidence, of, milestones, followUps, answer };
+  }
+
+  it("counts only a yes, records no and skip as they are, and lets the operator change it", () => {
+    const { api, of, milestones, followUps, answer } = seen();
+    expect(of("F10").next).toEqual({ kind: "proof", stage: "verified-in-use", owner: "operator" });
+    expect(followUps()).toEqual([["M5", "unproven"]]);
+
+    answer("answer-skip", "skipped");
+    expect(of("F10")).toMatchObject({ next: { owner: "rowan", answer: "skipped" }, wins: [], observation: { answer: { answer: "skipped" } } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "unproven"]]]);
+
+    answer("answer-no-1", "did-not-help");
+    expect(of("F11")).toMatchObject({ next: { owner: "rowan", answer: "did-not-help" }, wins: [], stages: { "verified-in-use": null, recognized: null } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "did-not-help"]]]);
+
+    expect(answer("answer-yes", "helped").replayed).toBe(false);
+    expect(answer("answer-yes", "helped").replayed).toBe(true);
+    expect(of("F10")).toMatchObject({ next: { kind: "none" }, stage: "recognized" });
+    expect([milestones(), followUps()]).toEqual([["M5", "M0"], []]);
+
+    // A mistaken yes can be taken back.
+    answer("answer-no-2", "did-not-help");
+    expect([milestones(), of("F10").wins]).toEqual([["M0"], []]);
+    expect(api.listCards()).toEqual([]);
+  });
+
+  it("belongs to the operator, covers only what was shown, and asks again only when something new is seen", () => {
+    const { evidence, of, answer, bytes, ledgerFile } = seen();
+    const before = bytes(ledgerFile);
+    expect(refusal(() => answer("agent-answer", "helped", undefined, rowanAgent)).code).toBe("not-operator");
+    expect(refusal(() => answer("wrong-evidence", "helped", ["reachable-F10-first"])).code).toBe("invalid");
+    expect(refusal(() => answer("no-evidence", "helped", [])).code).toBe("invalid");
+    expect(bytes(ledgerFile)).toBe(before);
+
+    answer("answer-f10", "helped", ["in-use-F10-first"]);
+    expect(of("F10").next).toEqual({ kind: "none" });
+    expect(of("F11").next).toMatchObject({ owner: "operator" });
+    evidence("F10", "in-use", "second");
+    expect(of("F10").next).toEqual({ kind: "none" }); // already recognized, so not asked again
+
+    answer("answer-f11-no", "did-not-help", ["in-use-F11-first"]);
+    evidence("F11", "in-use", "second");
+    expect(of("F11").next).toEqual({ kind: "proof", stage: "verified-in-use", owner: "operator" });
+    expect(refusal(() => answer("answer-old", "helped", ["in-use-F11-first"])).code).toBe("stale");
+
+    evidence("F10", "regression", "broke");
+    expect(of("F10")).toMatchObject({ observation: null, regression: { ref: "Observed broke" }, stages: { recognized: null } });
+    expect(refusal(() => answer("answer-broken", "helped", ["in-use-F10-second"])).code).toBe("stale");
+
+    // Seen working again: the regression stays open until the operator says yes.
+    evidence("F10", "in-use", "fixed");
+    expect(of("F10")).toMatchObject({ regression: { ref: "Observed broke" }, next: { kind: "proof", owner: "operator" } });
+    answer("answer-fixed", "helped", ["in-use-F10-fixed"]);
+    expect(of("F10")).toMatchObject({ regression: null, next: { kind: "none" }, stage: "recognized" });
+  });
+
+  it("lets a later no withdraw a yes after newer observations, and keeps a win dated before a regression", () => {
+    const { api, evidence, of, milestones, followUps, answer } = seen();
+    answer("yes-first", "helped");
+    for (const id of MILESTONE_MAP.M5) evidence(id, "in-use", "second");
+    expect(of("F10")).toMatchObject({ next: { kind: "none" }, observation: { answer: { answer: "helped", current: false } } });
+    answer("no-later", "did-not-help", ["in-use-F10-second", "in-use-F11-second"]);
+    expect(of("F10")).toMatchObject({ wins: [], next: { owner: "rowan", answer: "did-not-help" } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "did-not-help"]]]);
+
+    // The terminal's recognition is the operator's word too: the latest one stands, either way.
+    rec(api, "terminal-yes", { kind: "recognized", intention: "F10", ref: "msg:yes", sourceRevision: FLOW.fingerprint });
+    expect(of("F10")).toMatchObject({ stages: { recognized: { requestId: "terminal-yes" } }, observation: { answer: null } });
+    answer("no-again", "did-not-help", ["in-use-F10-second"]);
+    expect(of("F10")).toMatchObject({ wins: [], stages: { recognized: null }, next: { answer: "did-not-help" } });
+
+    answer("yes-again", "helped", ["in-use-F10-second"]);
+    evidence("F10", "regression", "broke");
+    evidence("F10", "in-use", "third");
+    answer("no-after-fix", "did-not-help", ["in-use-F10-third"]);
+    expect(of("F10")).toMatchObject({ wins: [{ stage: "verified-in-use" }, { stage: "recognized" }], stages: { recognized: null }, regression: { ref: "Observed broke" } });
+  });
+
+  it("treats the same observation recorded twice as nothing new, and never leaves a regression without a next step", () => {
+    const { api, store, evidence, of, answer } = seen();
+    answer("no-for-f11", "did-not-help", ["in-use-F11-first"]);
+    rec(api, "in-use-F11-copy", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Observed first", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(of("F11").next).toMatchObject({ owner: "rowan", answer: "did-not-help" });
+    evidence("F11", "in-use", "second");
+    expect(of("F11")).toMatchObject({ next: { owner: "operator" }, observation: { answer: { answer: "did-not-help", current: false } } });
+
+    // An older observation recorded again doesn't hide the question about the newer one.
+    rec(api, "in-use-F11-recopy", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Observed first", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(of("F11").next).toMatchObject({ owner: "operator" });
+    // A skip is no answer: the question rests, and the earlier no still stands.
+    answer("skip-f11", "skipped", ["in-use-F11-recopy"]);
+    expect(of("F11")).toMatchObject({ next: { owner: "rowan", answer: "did-not-help" }, observation: { answer: { requestId: "no-for-f11", current: true } } });
+
+    // A page left open on an older source can't undo what was answered about the newer one.
+    rec(api, "in-use-F11-newer", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Newer source", sourceRevision: "next-revision" }, rowanAgent);
+    answer("yes-newer", "helped", ["in-use-F11-newer"]);
+    expect(refusal(() => answer("late-no-old", "did-not-help", ["in-use-F11-recopy"])).code).toBe("stale");
+
+    store.updateProject("arcadia", (p) => { p.tasks[1].status = "backlog"; p.plans.forEach((x) => { x.status = "draft"; }); });
+    evidence("F10", "regression", "broke");
+    evidence("F10", "in-use", "fixed");
+    expect(of("F10")).toMatchObject({ regression: { ref: "Observed broke" }, next: { kind: "gap", owner: "rowan" } });
+  });
+});
+
 describe("done but not landed", () => {
   it("stays open when a done step has no merge on record, such as the operator's own step", () => {
     const { store, api } = setUp();
