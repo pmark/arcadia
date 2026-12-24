@@ -172,6 +172,30 @@ describe("a failure Arcadia can clear", () => {
     expect(h.api.getProject("shop").proposals).toEqual([]);
   });
 
+  it.each([
+    ["has no acceptance criteria", { acceptance: [] }],
+    ["belongs to the operator", { owner: "operator" }]
+  ] satisfies [string, Partial<LoopTask>][])("files an Unblock proposal when the task %s", async (_reason, change) => {
+    const h = setup();
+    const { id } = h.add("Read the build log");
+    await h.tick();
+    h.launcher.finish(1, blocked("The spending limit was reached."));
+    await h.tick();
+    const [card] = h.open();
+    h.api.store.updateProject("shop", (project) => { Object.assign(project.tasks[0], change); });
+
+    h.api.answerCard(card.id, { optionId: "escalate", note: "The log is in the build folder." });
+    await h.tick();
+
+    expect(h.task(id)).toMatchObject({ status: "failed", openCardId: null });
+    expect(h.open()).toEqual([]);
+    expect(h.launcher.started).toHaveLength(1);
+    expect(h.api.getProject("shop").proposals).toEqual([expect.objectContaining({
+      title: "Unblock: Read the build log",
+      body: expect.stringContaining("The log is in the build folder.")
+    })]);
+  });
+
   it("carries out Try again on work from a paused hand-started plan", async () => {
     const h = setup();
     const { id } = h.add("Add patterns");
