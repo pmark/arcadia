@@ -1,0 +1,145 @@
+/**
+ * The one calm screen over the whole app in jsdom: off, Operator opens on Zen
+ * as before; on, one cause is asked once and answered once for every request
+ * behind it, with Undo; and nothing pulls the operator out of their writing.
+ */
+import "./dom.ts";
+import { act } from "react";
+import axe from "axe-core";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CardAnswerInput, DecisionCard, OperatorSource } from "../contract/operator.ts";
+import { adoptOneScreenLink, oneScreenOn } from "../client/oneScreen.ts";
+import { PR_FLOW_OFF } from "../contract/prFlow.ts";
+import { UNDO_MS } from "../client/answerSoon.ts";
+
+// The sample portfolio has changes waiting to merge; these tests bring their own work.
+vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: PR_FLOW_OFF, act: vi.fn() }) }));
+
+const { App } = await import("../App.tsx");
+const { SourceProvider } = await import("../client/data.tsx");
+const { useBump } = await import("../client/data.tsx");
+const { createFixtureSource } = await import("../fixtures/source.ts");
+
+const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
+  id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, ...extra
+});
+
+let root: Root | null = null;
+let open: DecisionCard[];
+let answers: [string, CardAnswerInput][];
+let refuse: Set<string>;
+const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.trim() === words);
+const press = (words: string) => act(async () => button(words)!.click());
+const front = () => document.querySelector(".one-front h1")?.textContent;
+
+let bump = () => {};
+function Refresh() {
+  bump = useBump();
+  return null;
+}
+
+async function draw() {
+  const fixtures = createFixtureSource({ latencyMs: 0 });
+  const source: OperatorSource = {
+    ...fixtures,
+    cards: async () => open,
+    workPriority: async () => null,
+    answerCard: async (id, input) => {
+      if (refuse.has(id)) throw new Error("Host is busy");
+      answers.push([id, input]);
+      const answered = open.find((item) => item.id === id)!;
+      open = open.filter((item) => item.id !== id);
+      return answered;
+    }
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(<SourceProvider source={source}><Refresh /><App labs={false} /></SourceProvider>));
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  answers = [];
+  refuse = new Set();
+  open = [card("a"), card("b", { project: "midi" }), card("q", { kind: "needs-you", title: "Which blue should the header use?", body: "", options: [{ id: "x", label: "Sky", consequence: "" }, { id: "y", label: "Navy", consequence: "" }] })];
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  vi.useRealTimers();
+  document.body.replaceChildren();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe("the switch", () => {
+  it("is off until the link turns it on, and off again", async () => {
+    expect(oneScreenOn()).toBe(false);
+    await draw();
+    expect(document.querySelector(".one")).toBeNull();
+    expect(document.querySelector(".zen")).not.toBeNull();
+    adoptOneScreenLink("?one=1");
+    adoptOneScreenLink("");
+    expect(oneScreenOn()).toBe(true);
+    adoptOneScreenLink("?one=0");
+    expect(oneScreenOn()).toBe(false);
+  });
+});
+
+describe("the one calm screen", () => {
+  beforeEach(() => adoptOneScreenLink("?one=1"));
+
+  it("puts one thing in front, passes axe, and waits in the list when put off", async () => {
+    await draw();
+    expect(document.querySelectorAll("main h1")).toHaveLength(1);
+    expect(front()).toBe("Which blue should the header use?");
+    const { violations } = await (vi.useRealTimers(), axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } }));
+    expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
+    await press("Not now");
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+    await press("Not now");
+    expect(front()).toBe("Nothing else needs you.");
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".one-row")].find((el) => el.textContent?.includes("Which blue"))!;
+    await act(async () => row.click());
+    expect(front()).toBe("Which blue should the header use?");
+  });
+
+  it("answers every request behind one cause once, and nothing when undone", async () => {
+    open = open.slice(0, 2);
+    await draw();
+    await press("It's fixed");
+    await press("Undo");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers).toEqual([]);
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers.map(([id, { optionId }]) => [id, optionId])).toEqual([["a", "unblocked"], ["b", "unblocked"]]);
+  });
+
+  it("says when one answer didn't go, and trying again sends only that one", async () => {
+    open = open.slice(0, 2);
+    refuse.add("b");
+    await draw();
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(front()).toContain("That didn't go through.");
+    refuse.clear();
+    await press("Try again");
+    expect(answers.map(([id]) => id)).toEqual(["a", "b"]);
+  });
+
+  it("leaves the operator writing when a new request comes to the front", async () => {
+    const arriving = open[2];
+    open = [];
+    await draw();
+    expect(front()).toBe("Nothing needs you.");
+    const box = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    box.focus();
+    open = [arriving];
+    // Coming back to the page reads everything again.
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("Which blue should the header use?");
+    expect(document.activeElement).toBe(box);
+  });
+});

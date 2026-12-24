@@ -300,7 +300,7 @@ function ZenHome({
  * the plan a draft): said in plain words, and held until the operator taps OK,
  * so nobody waits for work that never begins.
  */
-function ZenRefused({ card, choice, project, projects, onDone }: { card: DecisionCard; choice: ZenChoice; project: ProjectSummary | null; projects: ProjectSummary[]; onDone: () => void }) {
+export function ZenRefused({ card, choice, project, projects, onDone }: { card: DecisionCard; choice: ZenChoice; project: ProjectSummary | null; projects: ProjectSummary[]; onDone: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -334,12 +334,13 @@ function ZenRefused({ card, choice, project, projects, onDone }: { card: Decisio
  * Undo, exactly as in the full app (client/answerSoon.ts), then goes through
  * the same answerCard call.
  */
-function ZenAsk({
+export function ZenAsk({
   card,
   left,
   project,
   projects,
   onBack,
+  later = false,
   onRefused,
   onSent
 }: {
@@ -348,6 +349,8 @@ function ZenAsk({
   project: ProjectSummary | null;
   projects: ProjectSummary[];
   onBack: () => void;
+  /** On the one calm screen (views/One.tsx) there is nowhere to go back to: "Not now" under the choices puts the ask off instead. */
+  later?: boolean;
   /** A Start the host refused (answer.refused): Zen holds it on its own screen until the operator has heard it. */
   onRefused: (answered: DecisionCard, choice: ZenChoice) => void;
   onSent?: () => void;
@@ -360,7 +363,9 @@ function ZenAsk({
   const [others, setOthers] = useState(false);
   const [asking, setAsking] = useState<ZenChoice | null>(null);
   const [chosen, setChosen] = useState<ZenChoice | null>(null);
-  const view = zenAskView(card, projects);
+  const plainly = zenAskView(card, projects);
+  // On the one calm screen a fact nobody knows isn't worth a line.
+  const view = later ? { ...plainly, facts: plainly.facts.filter((fact) => fact.value !== "Unknown") } : plainly;
   useEffect(() => {
     setOthers(false);
     setAsking(null);
@@ -370,6 +375,8 @@ function ZenAsk({
   const confirming = asking !== null;
   const answered = chosen !== null;
   useEffect(() => {
+    // Never out of a message being written (the one calm screen keeps its box beside the ask).
+    if (document.activeElement instanceof HTMLTextAreaElement) return;
     heading.current?.focus();
   }, [card.id, confirming, answered]);
   const more = moreAfter(left);
@@ -471,11 +478,16 @@ function ZenAsk({
   }
 
   const list = others ? view.other : view.big;
+  const othersButton = (
+    <button type="button" className="btn btn-quiet zen-others" aria-expanded={others} onClick={() => setOthers(!others)}>
+      {others ? "‹ The suggested choices" : "Other choices"}
+    </button>
+  );
   return (
     <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
       <Scope kind="project" brand={project?.brand ?? null}>
         <div className="panel zen-panel stack">
-          {top}
+          {!later && top}
           {whereRow}
           <h1 id="zen-ask-sentence" className="t-title" ref={heading} tabIndex={-1}>
             {view.sentence}
@@ -508,16 +520,20 @@ function ZenAsk({
                 Look closer
               </button>
             )}
-            {view.lookCloser && view.big.length === 0 && (
+            {!later && view.lookCloser && view.big.length === 0 && (
               <button type="button" className="btn btn-large" onClick={onBack}>
                 Not now
               </button>
             )}
           </div>
-          {view.other.length > 0 && (
-            <button type="button" className="btn btn-quiet zen-others" aria-expanded={others} onClick={() => setOthers(!others)}>
-              {others ? "‹ The suggested choices" : "Other choices"}
-            </button>
+          {!later && view.other.length > 0 && othersButton}
+          {later && (
+            <div className="row one-quiet">
+              {view.other.length > 0 && othersButton}
+              <button type="button" className="btn btn-quiet" onClick={onBack}>
+                Not now
+              </button>
+            </div>
           )}
           {view.exact && (
             <details className="record zen-exact">

@@ -45,6 +45,8 @@ import { OfflineBar } from "./components/OfflineBar.tsx";
 import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
+import { One } from "./views/One.tsx";
+import { oneScreenOn } from "./client/oneScreen.ts";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
@@ -102,6 +104,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
     place.name === "project" ? (portfolio.data?.projects.find((p) => p.slug === place.slug)?.brand ?? null) : null;
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
   const calm = isZenHome(place, useSavedHome());
+  // The one calm screen stands in for Zen's home while its switch is on (client/oneScreen.ts); Zen's planning draft keeps its place.
+  const one = calm && oneScreenOn() && !(place.name === "board" && place.home === "start");
   // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
   useCardAnnouncements();
   // Each coordinator message too, on every place: not only where the companion is drawn.
@@ -118,7 +122,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
       <Scope kind="portfolio" brand={portfolio.data?.brand ?? null} className="shell">
         <Scope kind="project" brand={brand} as="header" className="chrome">
           <Places />
-          <ChromeTools labs={labs} />
+          <ChromeTools labs={labs} one={one} />
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name === "lab" && place.experiment ? `lab/${place.experiment}` : place.name}data-labs={labs ? "" : undefined}>
@@ -126,6 +130,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             {asRemote && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
             {holding ? (
               <Held label={holding.label} />
+            ) : one ? (
+              <One />
             ) : calm ? (
               <Zen />
             ) : place.name === "board" ? (
@@ -171,7 +177,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && <CatchUpFab />}
+        {place.name !== "remote" && !one && <CatchUpFab />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && <FollowStage />}
@@ -272,8 +278,9 @@ function Places() {
  * read-back, colour scheme, the remote) fold into one menu, so the places
  * never collide with them.
  */
-function ChromeTools({ labs }: { labs: boolean }) {
-  const phone = usePhone();
+function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
+  // The one calm screen keeps every tool in the one menu, on a desk too.
+  const phone = usePhone() || one;
   const update = useAppUpdate();
   return (
     <div className="chrome-tools">
@@ -292,7 +299,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <VoiceButtons readAloud={!phone} />}
       <BringToPhoneButton phone={phone} />
       <PairChip phone={phone} />
-      {phone ? <MoreMenu labs={labs} update={update} /> : <SchemeSwitch />}
+      {phone ? <MoreMenu labs={labs} update={update} places={one} /> : <SchemeSwitch />}
     </div>
   );
 }
@@ -351,7 +358,7 @@ function Weather() {
 }
 
 /** The phone header's menu: one button, a short list behind it. */
-function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof useAppUpdate> }) {
+function MoreMenu({ labs, update, places = false }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -385,6 +392,19 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
           <UpdateButton update={update} menu />
+          {places && (
+            <>
+              <a className="btn btn-quiet menu-item" href={href({ name: "portfolio" })} onClick={() => close(false)}>
+                <span className="grow">Projects</span>
+              </a>
+              <a className="btn btn-quiet menu-item" href={href({ name: "board", step: null, home: "full" })} onClick={() => close(false)}>
+                <span className="grow">Focus</span>
+              </a>
+              <a className="btn btn-quiet menu-item" href={href({ name: "activity" })} onClick={() => close(false)}>
+                <span className="grow">Activity</span>
+              </a>
+            </>
+          )}
           <div className="menu-line" title={w ? w.reasons.join("\n") : undefined}>
             <StatusGlyph status={w?.health ?? "unknown"} size="md" label={w ? w.line : "Reading health"} />
             <span className="t-small grow" aria-hidden="true">

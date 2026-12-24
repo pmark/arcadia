@@ -1,0 +1,166 @@
+/**
+ * The one calm screen's order and words: what stands in front, and the list of
+ * everything else Arcadia is holding. Pure, so the same choices are tested and
+ * drawn. It invents nothing: a row says only what the host's own records say,
+ * and never promises a time.
+ */
+import type { About, DecisionCard, Portfolio, ProjectSummary, RankedWork, Status, WorkPriority } from "../contract/operator.ts";
+import type { PrFlowView } from "../contract/prFlow.ts";
+import { groupByCause, type Cause } from "../design/causes.ts";
+import { zenAsks } from "./zen.ts";
+
+export type Front =
+  | { kind: "cause"; key: string; cause: Cause }
+  | { kind: "ask"; key: string; card: DecisionCard }
+  /** Something the host ranks that isn't a request, such as an operator step. */
+  | { kind: "work"; key: string; work: RankedWork }
+  | { kind: "merge"; key: string; count: number };
+
+/** A title without the loop's own prefixes: "Blocked: Fix PR #12: Tidy the header" is "Tidy the header". */
+export function plainTitle(title: string): string {
+  const bare = title.replace(/^(?:(?:Failed|Blocked|Stuck):\s*|Fix PR #\d+:\s*)+/i, "").trim();
+  return bare || title;
+}
+
+/** A stopped task's request, titled by the work instead of the loop's prefixes. Its options and its answer are unchanged. */
+export function askedPlainly(card: DecisionCard): DecisionCard {
+  if (card.kind !== "failed") return card;
+  return { ...card, title: `This is stuck: ${plainTitle(card.title).replace(/[.?!]*$/, "")}` };
+}
+
+/**
+ * Everything that needs the operator, most useful first: the host's shared
+ * order when it has one, else questions before failures. Requests with one
+ * cause come together, where the first of them stood. Requests the host is
+ * holding back are left out here and counted by `held`.
+ */
+export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority | null, flow: Pick<PrFlowView, "on" | "waiting">): { fronts: Front[]; held: DecisionCard[] } {
+  const { causes, rest } = groupByCause(open);
+  const causeOf = new Map(causes.flatMap((cause) => cause.members.map(({ card }) => [card.id, cause] as const)));
+  const byId = new Map(rest.map((card) => [card.id, card]));
+  const fronts: Front[] = [];
+  const placed = new Set<string>();
+  const place = (front: Front) => {
+    if (placed.has(front.key)) return;
+    placed.add(front.key);
+    fronts.push(front);
+  };
+  const placeCard = (id: string) => {
+    const cause = causeOf.get(id);
+    const card = byId.get(id);
+    if (cause) place({ kind: "cause", key: `cause:${cause.id}`, cause });
+    else if (card) place({ kind: "ask", key: `card:${card.id}`, card });
+  };
+  if (priority) {
+    for (const work of priority.ranked) {
+      if (work.target.kind === "card") placeCard(work.target.id);
+      else place({ kind: "work", key: `${work.target.kind}:${work.target.id}`, work });
+    }
+  } else for (const card of zenAsks(open)) placeCard(card.id);
+  // A shared cause is certain and only the operator can clear it, so it is asked even while its requests are held back.
+  for (const cause of causes) place({ kind: "cause", key: `cause:${cause.id}`, cause });
+  if (flow.on && flow.waiting > 0) place({ kind: "merge", key: "merge", count: flow.waiting });
+  return { fronts, held: rest.filter((card) => !placed.has(`card:${card.id}`)) };
+}
+
+/**
+ * Which one stands in front. What the operator is already looking at stays put
+ * while it still needs them, whatever arrives; things put off for later wait
+ * in the list and never come forward by themselves.
+ */
+export function pickFront(fronts: readonly Front[], showing: string | null, later: ReadonlySet<string>): Front | null {
+  return fronts.find((front) => front.key === showing) ?? fronts.find((front) => !later.has(front.key)) ?? null;
+}
+
+export function frontProject(front: Front): string | null {
+  if (front.kind === "ask") return front.card.project;
+  if (front.kind === "work") return front.work.project;
+  return null;
+}
+
+export function mergeWords(count: number): string {
+  return count === 1 ? "One finished change is ready for your OK." : `${count} finished changes are ready for your OK.`;
+}
+
+export function frontTitle(front: Front): string {
+  if (front.kind === "cause") return front.cause.title;
+  if (front.kind === "ask") return plainTitle(front.card.plain?.request ? front.card.plain.sentence : front.card.title);
+  if (front.kind === "work") return plainTitle(front.work.title);
+  return mergeWords(front.count);
+}
+
+export interface HeldRow {
+  key: string;
+  project: string | null;
+  title: string;
+  status: Status;
+  glance: string;
+  /** What the open row says, one line each. */
+  said: string[];
+  about?: About;
+  /** The row is something for the operator: opening it brings it to the front. */
+  front?: string;
+}
+
+/** "12 min", "3 h", "2 days": whole units only (DESIGN.md §5a). */
+export function shortSince(at: string | undefined, now: number): string {
+  const ms = at ? now - Date.parse(at) : NaN;
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.floor(hours / 24)} days`;
+}
+
+function oneLine(text: string | null | undefined): string {
+  const line = (text ?? "").trim().split("\n")[0]?.trim() ?? "";
+  return line.length > 200 ? `${line.slice(0, 199).trimEnd()}…` : line;
+}
+
+function projectRows(project: ProjectSummary, asked: ReadonlySet<string>, now: number): { moving: HeldRow[]; next: HeldRow[]; done: HeldRow[] } {
+  const row = (id: string, title: string, rest: Omit<HeldRow, "key" | "project" | "title">): HeldRow => ({ key: `${project.slug}:${id}`, project: project.slug, title: plainTitle(title), ...rest });
+  const moving = (project.activeTasks ?? [])
+    .filter((task) => !asked.has(task.id))
+    .map((task) => {
+      const about: About = { kind: "task", id: task.id };
+      const since = shortSince(task.startedAt, now);
+      if (task.state === "review") return row(task.id, task.title, { status: "waiting", glance: "Being checked", said: ["The work is done. It goes out once it has been checked and merged."], about });
+      if (task.state === "stuck") return row(task.id, task.title, { status: "blocked", glance: "Stuck", said: [oneLine(task.lastOutput) || "It stopped before it finished."], about });
+      return row(task.id, task.title, { status: "working", glance: since === "now" ? "Just started" : since || "Working", said: [oneLine(task.lastOutput) || "Being worked on now."], about });
+    });
+  const next = [
+    ...(project.plans?.next ?? []).map((plan) =>
+      row(`plan:${plan.id}`, plan.title, {
+        status: "idle",
+        glance: plan.paused || project.paused ? "Paused" : "Up next",
+        said: [plan.paused || project.paused ? "It waits until you start it again." : "Arcadia starts it when there's room."]
+      })
+    ),
+    ...(project.plans?.toStart ?? []).map((plan) => row(`plan:${plan.id}`, plan.title, { status: "idle", glance: "Draft", said: ["Nothing starts until you say so."] }))
+  ];
+  const done = (project.recentTasks ?? [])
+    .filter((task) => task.outcome === "done")
+    .map((task) => row(`done:${task.id}`, task.title, { status: "done", glance: "Done", said: [oneLine(task.summary) || "Finished."], about: { kind: "task", id: task.id } }));
+  return { moving, next, done };
+}
+
+/** Everything Arcadia is holding besides the front: what waits for the operator, what is moving, what comes next, what finished today. */
+export function heldRows(portfolio: Portfolio, open: readonly DecisionCard[], fronts: readonly Front[], showing: Front | null, held: readonly DecisionCard[], now: number): HeldRow[] {
+  const asked = new Set(open.flatMap((card) => (card.taskId && !card.answer && card.options.length > 0 ? [card.taskId] : [])));
+  const waiting: HeldRow[] = fronts
+    .filter((front) => front.key !== showing?.key)
+    .map((front) => ({ key: front.key, project: frontProject(front), title: frontTitle(front), status: "waiting", glance: "For you", said: [], front: front.key }));
+  const back: HeldRow[] = held.map((card) => ({
+    key: `card:${card.id}`,
+    project: card.project,
+    title: plainTitle(card.title),
+    status: "waiting",
+    glance: "Not yet",
+    said: ["Something else has to finish before this needs you."],
+    about: { kind: "card", id: card.id }
+  }));
+  const each = portfolio.projects.map((project) => projectRows(project, asked, now));
+  return [...waiting, ...each.flatMap((rows) => rows.moving), ...back, ...each.flatMap((rows) => rows.next), ...each.flatMap((rows) => rows.done)];
+}
