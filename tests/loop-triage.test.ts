@@ -176,6 +176,8 @@ describe("triage pass", () => {
       "task:a:mine": ["operator", "watch"], "refused launch": ["arcadia", "watch"], "launch": ["operator", "tell-brief"]
     });
     expect(run(items, { tasks: [mine] }).forOperator).toEqual(["launch"]);
+    // A step the operator can't act on yet never hides one they can.
+    expect(verdicts(run([items[0], item("nice")], { tasks: [mine] }))).toEqual({ "task:a:mine": "watch", nice: "tell-brief" });
     // Where the app can't start agents' steps, none of them is the operator's.
     expect(pick(run(items, { tasks: [mine], launch: false })).launch).toEqual(["arcadia", "watch"]);
   });
@@ -257,6 +259,36 @@ describe("triage record", () => {
     record = foldTriage(record, pass([], nextWeek), () => "arcadia");
     expect(record.entries.filter((entry) => entry.ending === "arcadia")).toHaveLength(1);
     expect(handledSince(record, yesterday)).toEqual([]);
+  });
+
+  it("knows a task reached the operator even when its question was open before the task was first seen", () => {
+    const work = task("work", { status: "needs-you" });
+    const asking = item("question:a:q", { tasks: linked(work), heldTaskIds: ["x"] });
+    const back = item("task:a:work", { owner: "agent", move: "wait", tasks: linked(work) });
+    let record = foldTriage(empty, pass([asking], at, [work]), () => null);
+    expect(record.entries[0].marks).toEqual(["task:a:work"]);
+    record = foldTriage(record, pass([back], inAnHour, [work]), () => "operator");
+    record = foldTriage(record, pass([], nextWeek), () => "arcadia");
+    expect(record.entries.map((entry) => [entry.key, entry.ending, entry.reachedOperator])).toEqual([
+      ["question:a:q", "operator", true], ["task:a:work", "arcadia", true]
+    ]);
+    expect(handledSince(record, yesterday)).toEqual([]);
+  });
+
+  it("never counts what it only saw on a pass that couldn't read the project", () => {
+    const torn = item("task:a:old", { owner: "agent", freshness: "stale", move: "refresh" });
+    let record = foldTriage(empty, { ...run([torn], {}, { uncertain: true }), observedAt: at }, () => null);
+    expect(record.entries[0]).toMatchObject({ verdict: "unread", endedAt: null });
+    record = foldTriage(record, pass([], inAnHour), () => "arcadia");
+    expect(record.entries[0]).toMatchObject({ ending: "arcadia", reachedOperator: false });
+    expect(handledSince(record, yesterday)).toEqual([]);
+  });
+
+  it("ends a removed project's entries only when the whole portfolio was read", () => {
+    const record = foldTriage(empty, pass([item("step:a:S-1", { move: "do-step" })], at), () => null);
+    const elsewhere = (whole: boolean) => ({ ...run([]), observedAt: inAnHour, readable: ["b"], whole });
+    expect(foldTriage(record, elsewhere(false), () => null).entries[0].endedAt).toBeNull();
+    expect(foldTriage(record, elsewhere(true), () => null).entries[0]).toMatchObject({ endedAt: inAnHour, ending: "gone" });
   });
 
   it("keeps every open entry and only the newest ended ones", () => {

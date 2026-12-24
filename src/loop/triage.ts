@@ -80,6 +80,8 @@ export interface Triage {
   unread: boolean;
   /** Projects whose records were all read. Only their items can be said to have ended. */
   readable: string[];
+  /** The whole portfolio was read and trusted, so a project that isn't in it is really gone. */
+  whole: boolean;
   /** Everything open, most pressing first. */
   items: TriageItem[];
   /** Keys of the items that are the operator's, in the order to show them. */
@@ -255,7 +257,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
   const items = [...merged.values()];
 
   // With something that matters open, a nice-to-have with no date isn't shown: it stays in the record.
-  const pressing = items.some((entry) => entry.actor === "operator" && entry.verdict !== "unread" && (entry.level === null || entry.level <= 3));
+  const pressing = items.some((entry) => (entry.verdict === "tell-now" || entry.verdict === "tell-brief") && (entry.level === null || entry.level <= 3));
   if (pressing) {
     for (const entry of items) {
       if (entry.verdict !== "tell-brief" || entry.level !== 4 || entry.urgency.kind !== "none") continue;
@@ -274,6 +276,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
     observedAt: snapshot.observedAt,
     unread: snapshot.uncertain || counts.unread > 0,
     readable: snapshot.projects.filter((project) => !project.uncertain).map((project) => project.slug).sort(),
+    whole: !snapshot.uncertain,
     items,
     forOperator: items.filter((entry) => entry.verdict === "tell-now" || entry.verdict === "tell-brief").map((entry) => entry.key),
     counts,
@@ -304,6 +307,8 @@ export interface TriageEntry {
   earlier: { verdict: TriageVerdict; until: string }[];
   /** Whether it was ever the operator's to act on. */
   reachedOperator: boolean;
+  /** Tasks this entry stood in for while it was the operator's (a question's tasks), by their keys: they reached the operator too. */
+  marks?: string[];
   endedAt: string | null;
   /** How it ended: Arcadia finished it, the operator did, or it left the records. */
   ending: TriageEnding | null;
@@ -343,18 +348,20 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
   const open = new Map(result.items.map((entry) => [entry.key, entry]));
   const entries = record.entries.map((entry) => ({ ...entry, earlier: [...entry.earlier] }));
   const live = new Map(entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry]));
-  const reached = new Set(entries.filter((entry) => entry.reachedOperator).map((entry) => entry.key));
-  for (const item of result.items) {
-    if (!told(item.verdict)) continue;
-    for (const project of item.projects) for (const id of item.source.taskIds) reached.add(`task:${project}:${id}`);
-  }
+  const stoodFor = (item: TriageItem) => told(item.verdict) ? item.projects.flatMap((project) => item.source.taskIds.map((id) => `task:${project}:${id}`)) : [];
+  // The marks are kept on the told entry, so a task first seen after its question was answered is still known to have reached the operator.
+  const reached = new Set([
+    ...entries.filter((entry) => entry.reachedOperator).flatMap((entry) => [entry.key, ...(entry.marks ?? [])]),
+    ...result.items.flatMap(stoodFor)
+  ]);
   for (const entry of entries) entry.reachedOperator ||= reached.has(entry.key);
   for (const item of result.items) {
     const entry = live.get(item.key);
     if (!entry) {
       entries.push({
         key: item.key, projects: item.projects, title: item.title, firstSeenAt: at, verdict: item.verdict, level: item.level, why: item.why,
-        changedAt: at, earlier: [], reachedOperator: told(item.verdict) || reached.has(item.key), endedAt: null, ending: null
+        changedAt: at, earlier: [], reachedOperator: told(item.verdict) || reached.has(item.key), endedAt: null, ending: null,
+        ...(stoodFor(item).length ? { marks: stoodFor(item) } : {})
       });
       continue;
     }
@@ -362,10 +369,13 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
     if (entry.verdict !== item.verdict || entry.level !== item.level) entry.changedAt = at;
     Object.assign(entry, { projects: item.projects, title: item.title, verdict: item.verdict, level: item.level, why: item.why });
     entry.reachedOperator ||= told(item.verdict);
+    const marks = [...new Set([...(entry.marks ?? []), ...stoodFor(item)])];
+    if (marks.length) entry.marks = marks;
   }
   const readable = new Set(result.readable);
   for (const entry of live.values()) {
-    if (open.has(entry.key) || !entry.projects.every((project) => readable.has(project))) continue;
+    // A project missing from a whole, trusted portfolio read was removed: its entries end too.
+    if (open.has(entry.key) || !(result.whole || entry.projects.every((project) => readable.has(project)))) continue;
     entry.endedAt = at;
     entry.ending = endedBy(entry.key) ?? "gone";
   }
@@ -386,10 +396,15 @@ export function recordTriage(stateDir: string, result: Triage, endedBy: (key: st
   });
 }
 
-/** What Arcadia dealt with since a time, without it ever being the operator's to act on. */
+/**
+ * What Arcadia dealt with since a time, without it ever being the operator's
+ * to act on. An entry last seen unread is left out: a pass that couldn't
+ * read a project lists its finished work too, and nothing shows Arcadia did
+ * anything about it. The count errs low, never high.
+ */
 export function handledSince(record: TriageRecord, since: string): TriageEntry[] {
   const from = Date.parse(since);
-  return record.entries.filter((entry) => entry.endedAt && entry.ending === "arcadia" && !entry.reachedOperator && Date.parse(entry.endedAt) >= from)
+  return record.entries.filter((entry) => entry.endedAt && entry.ending === "arcadia" && !entry.reachedOperator && entry.verdict !== "unread" && Date.parse(entry.endedAt) >= from)
     .sort((a, b) => stable(b.endedAt!, a.endedAt!));
 }
 
