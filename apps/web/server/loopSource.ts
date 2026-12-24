@@ -240,6 +240,8 @@ export interface LoopSourceOptions {
   refreshEveryMinutes?: number;
   /** Serve the New project flow (on unless the host sets ARCADIA_NEW_PROJECT=0). */
   newProjects?: boolean;
+  /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): messages to share and wording to put back show on the operator's own steps. */
+  preparedSteps?: boolean;
   /** Where the operator's last visit is kept (server/visits.ts). Absent: in memory, lost on restart. */
   visitsFile?: string;
   /** The workspace asset store (<workspace>/assets). Present: Docs lists and opens the Project's draft reports kept there. */
@@ -367,7 +369,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       ? guard(() => api.board!())
       : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
     // An older loop's view has no refresh times.
-    return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState };
+    return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState, ...(opts.preparedSteps ? { preparedSteps: true } : {}) };
   };
   /** A Project's board steps, for naming its step threads; none when the board can't be read (a step's thread is then titled by its code). */
   const projectSteps = (slug: string): BoardStep[] => {
