@@ -160,8 +160,8 @@ export function WaitingForReply({ step, busy, error, onMark, onClose }: { step: 
       <button type="button" className="btn btn-primary btn-large" onClick={onClose}>
         Done for now
       </button>
-      <div className="row">
-        <button type="button" className="btn" disabled={busy} onClick={() => onMark({ park: null })}>
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => onMark({ park: null })}>
           {who} replied
         </button>
         <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => onMark(notSentPatch(part))}>

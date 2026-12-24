@@ -43,7 +43,8 @@ class FakeLauncher implements WorkerLauncher {
 function setup(slug = "ppn") {
   const state = tempDir();
   const repo = tempDir();
-  const now = new Date("2026-12-16T18:00:00Z");
+  let now = new Date("2026-12-16T18:00:00Z");
+  const advance = (minutes: number) => (now = new Date(now.getTime() + minutes * 60_000));
   const api = new LoopApi(state, { ARCADIA_LOOP: "1" }, () => now);
   api.registerProject({ slug, title: slug === "ppn" ? "PPN" : "Arcadia", repoPath: repo, settings: { maxStartsPerDay: 10, maxConcurrent: 3 } });
   api.setEnabled(true);
@@ -51,7 +52,7 @@ function setup(slug = "ppn") {
   const launcher = new FakeLauncher();
   const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "merged" as const };
   const tick = () => api.tick(deps);
-  return { api, launcher, deps, tick, repo };
+  return { api, launcher, deps, tick, repo, advance };
 }
 
 /** Build, then the operator's DNS step, then a deploy that needs the DNS. */
@@ -215,6 +216,77 @@ describe("operator steps in a plan", () => {
     expect(api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status).toBe("skipped");
     await tick();
     expect(launcher.started.at(-1)?.task.id).toBe(deploy.id);
+  });
+
+  it("undoes a let go before later work starts, and refuses once it has", async () => {
+    const { api, launcher, tick } = setup();
+    const { plan, dns, deploy } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    const code = operatorStepCode(dns.id);
+    const status = () => api.getProject("ppn").tasks.find((task) => task.id === dns.id)?.status;
+    api.markBoardStep(code, { letGo: { why: "Not doing it." } });
+    expect(status()).toBe("skipped");
+    // Something else about the plan step changed in between: the undo still finds its own skip.
+    api.store.updateProject("ppn", (project) => {
+      project.tasks.find((task) => task.id === dns.id)!.updatedAt = "2026-12-16T18:01:00.000Z";
+    });
+    api.markBoardStep(code, { done: false });
+    expect(status()).toBe("ready");
+    const step = api.board().steps.find((item) => item.code === code);
+    expect(step?.doneAt ?? null).toBeNull();
+    expect(step?.letGo).toBeUndefined();
+    api.markBoardStep(code, { letGo: {} });
+    await tick();
+    expect(launcher.started.at(-1)?.task.id).toBe(deploy.id);
+    expect(() => api.markBoardStep(code, { done: false })).toThrow(/has already started/);
+    expect(api.board().steps.find((item) => item.code === code)?.letGo).toBeDefined();
+  });
+
+  it("undoing the mark that finished a plan opens the plan again, let go or done", async () => {
+    for (const mark of [{ letGo: {} }, { done: true }]) {
+      const { api, tick } = setup();
+      const only = api.addPlan("ppn", { title: "One step", outcome: "The domain works" });
+      const { id } = api.addTask("ppn", { planId: only.id, title: "Point the domain", acceptance: ["It resolves"], owner: "operator", instructions: [{ text: "Point it." }] });
+      api.setPlanStatus("ppn", only.id, "approved");
+      await tick();
+      const status = () => api.getProject("ppn").plans.find((item) => item.id === only.id)?.status;
+      api.markBoardStep(operatorStepCode(id), mark);
+      expect(status()).toBe("done");
+      api.markBoardStep(operatorStepCode(id), { done: false });
+      expect(status()).toBe("approved");
+      expect(api.getProject("ppn").tasks.find((task) => task.id === id)?.status).toBe("ready");
+    }
+  });
+
+  it("undo never touches a skip made elsewhere, nor reopens a plan that something else finished", async () => {
+    const { api, tick, advance } = setup();
+    const plan = api.addPlan("ppn", { title: "Two steps", outcome: "Both settled" });
+    const step = (title: string) => api.addTask("ppn", { planId: plan.id, title, acceptance: ["Done"], owner: "operator", instructions: [{ text: title }] });
+    const [first, second] = [step("Point the domain"), step("Tell Kim")];
+    const task = (id: string) => api.getProject("ppn").tasks.find((item) => item.id === id)!;
+    const planStatus = () => api.getProject("ppn").plans.find((item) => item.id === plan.id)!.status;
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    // Skipped in its plan first; letting the board step go adds nothing there, so neither does undoing it.
+    await api.resetTask("ppn", first.id, "skipped");
+    advance(1);
+    api.markBoardStep(operatorStepCode(first.id), { letGo: {} });
+    api.markBoardStep(operatorStepCode(first.id), { done: false });
+    expect(task(first.id).status).toBe("skipped");
+    // The second step is let go, and the plan is finished by that; later its record moves on without it.
+    await tick();
+    api.markBoardStep(operatorStepCode(second.id), { letGo: {} });
+    expect(planStatus()).toBe("done");
+    advance(1);
+    api.store.updateProject("ppn", (project) => {
+      project.plans.find((item) => item.id === plan.id)!.updatedAt = "2026-12-16T18:05:00.000Z";
+    });
+    expect(() => api.markBoardStep(operatorStepCode(second.id), { done: false })).toThrow(/is done; its steps can't be reopened/);
+    expect(planStatus()).toBe("done");
+    expect(task(second.id).status).toBe("skipped");
   });
 
   it("keeps the loop's operator steps through a board import", async () => {

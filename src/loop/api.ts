@@ -213,6 +213,11 @@ export interface HelpAdvance {
 /** A deliberate press's key from the operator app (LoopApi.launchBoardStep). */
 const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
+/** Whether a part stands ticked once this change is made. */
+function ticksPart(step: BoardStep, patch: { checked?: number[]; tick?: { index: number; checked: boolean } }, part: number): boolean {
+  return patch.tick?.index === part ? patch.tick.checked : (patch.checked ?? step.checked ?? []).includes(part);
+}
+
 export class LoopApi {
   readonly store: LoopStore;
   private readonly waits: WaitClock;
@@ -933,6 +938,7 @@ export class LoopApi {
       if (attempt?.outcome === "failed") attempt.resetByOperator = true;
       task.status = to;
       task.openCardId = null;
+      delete task.letGoAt;
       task.updatedAt = at.toISOString();
       if (to === "skipped") settlePlanIfComplete(project, task.planId, at);
       return task;
@@ -1419,7 +1425,8 @@ export class LoopApi {
     return task && isOperatorTask(task) && !task.withdrawn ? task : null;
   }
 
-  private setOperatorTask(slug: string, taskId: string, done: boolean): LoopTask {
+  /** `letGoAt`: when the board step was let go. Taking it back undoes the skip that made in its plan; a skip made elsewhere stays. */
+  private setOperatorTask(slug: string, taskId: string, done: boolean, letGoAt?: string): LoopTask {
     const at = this.clock();
     return this.mutate(slug, (project) => {
       const task = requireTask(project, taskId);
@@ -1434,13 +1441,16 @@ export class LoopApi {
         task.operatorCompletedAt = at.toISOString();
         settlePlanIfComplete(project, task.planId, at);
       } else {
-        if (task.status !== "done") return task;
+        if (task.status !== "done" && !(letGoAt !== undefined && task.status === "skipped" && task.letGoAt === letGoAt)) return task;
+        // A plan this very mark finished opens again with it; one that finished any other way stays done.
+        if (plan.status === "done" && plan.updatedAt === (task.letGoAt ?? task.operatorCompletedAt)) plan.status = "approved";
         if (plan.status === "done") throw new Error(`"${plan.title}" is done; its steps can't be reopened.`);
         const later = project.tasks.find((other) => other.planId === task.planId && other.order > task.order && (other.status === "running" || other.status === "needs-you" || other.status === "done"));
         if (later) throw new Error(`"${later.title}", after this step, has already started; it can't be taken back now.`);
         task.status = "ready";
         task.updatedAt = at.toISOString();
         delete task.operatorCompletedAt;
+        delete task.letGoAt;
       }
       return task;
     });
@@ -1623,7 +1633,7 @@ export class LoopApi {
     let waitingOn: ParkWaiting | undefined;
     if (patch.park) {
       if (patch.park.sentPart !== undefined) {
-        const waiting = planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true);
+        const waiting = planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true, ticksPart(step, patch, patch.park.sentPart));
         if ("refusal" in waiting) throw new Error(waiting.refusal);
         waitingOn = waiting.waitingOn;
       }
@@ -1639,14 +1649,15 @@ export class LoopApi {
 
     // A plan's operator step: the operator's mark moves the plan step first, so its own refusal leaves the board as it was.
     const planTask = this.operatorTaskOf(step);
-    if (planTask && patch.done !== undefined) this.setOperatorTask(step.project, planTask.id, patch.done);
+    if (planTask && patch.done !== undefined) this.setOperatorTask(step.project, planTask.id, patch.done, step.letGo?.at);
     if (planTask && patch.letGo && planTask.status === "ready") {
       // Letting it go sets it aside in its plan, so the agent steps after it move on without it.
       this.mutate(step.project, (project) => {
         const task = requireTask(project, planTask.id);
         task.status = "skipped";
+        task.letGoAt = at;
         task.updatedAt = at;
-        settlePlanIfComplete(project, task.planId, this.clock());
+        settlePlanIfComplete(project, task.planId, new Date(at));
       });
     }
     // One write for the whole group: every step passed before any is parked.

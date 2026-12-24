@@ -125,6 +125,24 @@ a.btn-answer {
   resize: none;
   overflow: hidden;
 }
+/* One other way through a step put off twice (components/AnotherWay.tsx), beside Later. */
+.another-way p {
+  margin: 0;
+}
+.another-way-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+/* Later, once opened, takes the whole width under the offer. */
+.another-way-choices > .later-open {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.later-open:focus {
+  outline: none;
+}
 .sheet-wide {
   width: min(720px, calc(100vw - var(--space-gap-group)));
 }
