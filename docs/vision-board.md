@@ -169,3 +169,25 @@ check: `node apps/web/scripts/check-walk-away.mjs` after
 The rehearsal is sample-only. Live capture with consent, a stored working
 record and live off-duty routing aren't built. M2 isn't achieved until an
 observed return on real work is recorded and the operator recognizes it.
+
+## Rehearse M3 · My time belongs to me (F06 F09 F13)
+
+1. Run M2 on sample step `AR-1`. After **I’m back on the thread** and the
+   replay checks pass, choose **Rehearse a shorter day**.
+2. Turn the planned four-project day into 45 minutes. Agree to confirm the
+   next step on Arcadia’s PR #12 and stop by 09:45. Work to the next break.
+   Two decisions appear together with their reasons, deadlines and choices.
+   Keep the review slot and defer the puzzle scope. The deferral shows when
+   it comes back. Returning to the goal leaves any unanswered decision open.
+3. Confirm the next step and stop. Check the work carried forward and its
+   return conditions. M1 and M2 are checked again, and the replay shows one
+   goal met by the chosen stop over one observed sample day.
+4. Choose **Rehearse another day** and try the five-minute phone window.
+   Complete the goal with both decisions unanswered, then try an early stop.
+   The count is two of three observed sample days. The early stop keeps the
+   Arcadia goal open as well as the displaced work.
+
+The count covers the sample days stopped in this dialog. Reachability on a
+real phone, benefit on a real day and operator recognition need their own
+evidence in Vision. Run the M2 and M3 built-app checks with
+`node apps/web/scripts/check-walk-away.mjs` after `pnpm --filter arcadia-web build`.
