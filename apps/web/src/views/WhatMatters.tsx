@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { href } from "../client/router.ts";
+import { RecoveryRelease } from "./RecoveryRelease.tsx";
 import {
   applyChoice, ASSUMPTION_LABEL, candidates, explainChange, FACTOR_LABEL, loadChoice, PORTFOLIO_VISION, planCycle, plannedDay,
   recommend, saveChoice, type Assumption, type Choice
@@ -18,6 +19,8 @@ export function WhatMatters({ checkEarlier, onClose, store = window.localStorage
   const [restored] = useState(() => choice);
   const [cycle, setCycle] = useState(() => choice?.cycle ?? 1);
   const [assumption, setAssumption] = useState<Assumption>("as-recorded");
+  const [compared, setCompared] = useState(false);
+  const [rehearseRecovery, setRehearseRecovery] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, [cycle]);
 
@@ -26,11 +29,20 @@ export function WhatMatters({ checkEarlier, onClose, store = window.localStorage
   const rec = recommend(assumption);
   const [repair, beta] = candidates(assumption);
   const later = cycle > 1 ? planCycle(cycle, choice, assumption) : null;
-  const { day, backBurner } = applyChoice(plannedDay(), choice, assumption);
+  const originalDay = plannedDay();
+  const { day, backBurner } = applyChoice(originalDay, choice, assumption);
   const choose = (next: Choice | null) => {
     saveChoice(store, next);
     setChoice(next);
   };
+
+  const protectedBlock = originalDay.find(({ kind }) => kind === "protected");
+  const keptBlock = day.find(({ kind }) => kind === "protected");
+  const m4 = compared && Boolean(choice && later && later.cycle > choice.cycle
+    && later.first.id === (choice.kind === "switch" ? beta.id : rec.pick.id)
+    && keptBlock && protectedBlock && keptBlock.work === protectedBlock.work && keptBlock.at === protectedBlock.at);
+
+  if (rehearseRecovery) return <RecoveryRelease checkEarlier={() => ({ ...checkEarlier(), m4 })} onClose={onClose} />;
 
   return <div className="stack">
     <header>
@@ -46,7 +58,10 @@ export function WhatMatters({ checkEarlier, onClose, store = window.localStorage
       <fieldset>
         <legend>Assumption</legend>
         {ASSUMPTIONS.map((value) => <label key={value} className="row">
-          <input type="radio" name="m4-assumption" value={value} checked={assumption === value} onChange={() => setAssumption(value)} />
+          <input type="radio" name="m4-assumption" value={value} checked={assumption === value} onChange={() => {
+            setAssumption(value);
+            if (recommend(value).pick.id !== recommend("as-recorded").pick.id) setCompared(true);
+          }} />
           {ASSUMPTION_LABEL[value]}
         </label>)}
       </fieldset>
@@ -97,6 +112,7 @@ export function WhatMatters({ checkEarlier, onClose, store = window.localStorage
         <p className="t-small">The protected block stays as you set it. No recommendation, switch or capture moves it.</p>
       </section>
       <button type="button" className="btn" onClick={() => setCycle(cycle + 1)}>Plan the next cycle</button>
+      {m4 && <button type="button" className="btn" onClick={() => setRehearseRecovery(true)}>Rehearse a recovery release</button>}
     </>}
     <p className="t-small">This rehearsal changes no Plan, priority, schedule or vision. Only your choice is kept, in this browser.</p>
     <button type="button" className="btn" onClick={onClose}>Return to Focus Board</button>

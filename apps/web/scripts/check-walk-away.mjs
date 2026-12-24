@@ -1,4 +1,4 @@
-// Build arcadia-web first. This checks the built app's M2, M3 and M4 rehearsals with sample data and opens no port.
+// Build arcadia-web first. This checks the built app's M2–M5 rehearsals with sample data and opens no port.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -134,9 +134,32 @@ try {
   assert.match(await region("Next planning cycle"), /first: Private Practice Now/);
   assert.equal(await page.evaluate(() => localStorage.getItem("arcadia.rehearsal.m4.choice")), null);
   assert.equal(await dialog.getByRole("link", { name: "M4 milestone proof" }).getAttribute("href"), "#/vision/milestone/M4");
+
+  assert.equal(await dialog.getByRole("button", { name: "Rehearse a recovery release" }).count(), 0);
+  await dialog.getByRole("radio", { name: /clinics have a working phone fallback/ }).check();
+  await dialog.getByRole("radio", { name: /As recorded/ }).check();
+  await click(/^Capture it for later/);
+  await click("Plan the next cycle");
+  await click("Rehearse a recovery release");
+  for (const id of ["M1", "M2", "M3", "M4"]) assert.ok((await region("Earlier milestone rechecks")).includes(`${id} rechecked.`));
+  assert.match(await region("Reproduction"), /missing intake forms/i);
+  await click("Read the regression tests");
+  assert.match(await region("Regression tests"), /3 of 3 regression tests passed/);
+  await click("Read the sample release record");
+  assert.match(await region("Release record"), /Sample release approval/);
+  await click("Check the customer evidence");
+  assert.match(await region("Customer recovery"), /2 of 3 customer recoveries confirmed · 1 open issue/);
+  assert.match(await region("Customer recovery"), /Private Practice Now release lead.*tomorrow’s 09:00 support check/);
+  assert.doesNotMatch(await region("Economic trade-offs"), /Existing income at risk/);
+  await click("Show sample trade-offs");
+  assert.match(await region("Economic trade-offs"), /Financial impact is unknown for both options/);
+  assert.match(await region("Portfolio outcome"), /Confirmed · midi-open/);
+  assert.match(await region("Portfolio outcome"), /Portfolio follow-up stays open · Private Practice Now/);
+  assert.equal(await dialog.getByRole("link", { name: "M5 milestone proof" }).getAttribute("href"), "#/vision/milestone/M5");
+  assert.equal(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
   await dialog.getByRole("button", { name: "Return to Focus Board" }).click();
   assert.equal(await page.getByRole("dialog").count(), 0);
-  console.log("iPhone 13 emulation passed M2, M3 and M4: earlier wins rechecked, one decision resolved, one deferred, two timed windows completed, early stop retained unfinished work; the recommendation changed with one assumption, capture and a deliberate switch kept the protected block, and the switch held across a reload and the next planning cycle. Real-world benefit remains unobserved.");
+  console.log("iPhone 13 emulation passed M2–M5, including M4 choice recovery after a reload and M5’s three passing tests, two confirmed recoveries, one assigned issue and permission to view sample trade-offs. Real-world benefit remains unobserved.");
 } finally {
   await browser.close();
 }
