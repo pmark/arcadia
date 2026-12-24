@@ -11,11 +11,11 @@ updated: 2026-12-24
 actions:
   - id: prepared-step
     title: "Let an operator step carry a ready message, share it in one tap, and wait quietly for the reply. Precondition: the launch condition is recorded as met. Responsibility agent, role implementer, size M, no operator gate."
-    status: open
+    status: done
     responsibility: agent
     execution: build
     effort: session
-    next_action: "Let an operator step carry a ready message, share it in one tap, and wait quietly for the reply. Precondition: the launch condition is recorded as met. Responsibility agent, role implementer, size M, no operator gate."
+    next_action: Completed via Agent Ask complete-operator-steps-prepared-step-2026-12-24; no further action.
     expected_artifact: Evidence satisfying Agent Ask prepared-step
     clarification: clarified
     confidence: high
