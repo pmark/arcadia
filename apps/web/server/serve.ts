@@ -332,7 +332,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
     // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
-    const asks = opts.launch ? liveAskCount(store, opts.launch.launcher) : 0;
+    const asks = liveAskCount(store);
     if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
     return out;
   };

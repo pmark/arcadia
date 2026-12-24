@@ -47,7 +47,8 @@ describe("arcadia loop serve", () => {
 
   it("holds a supervised restart while a running worker's permission request can still be answered, and only then", async () => {
     const { api, stateDir } = loop();
-    const asks = mkdtempSync(join(tmpdir(), "asks-"));
+    const asks = join(stateDir, "runs", "w1", "asks");
+    mkdirSync(asks, { recursive: true });
     const plan = api.addPlan("demo", { title: "P", outcome: "o" });
     const task = api.addTask("demo", { planId: plan.id, title: "T", acceptance: ["works"] });
     const setTask = (status: "running" | "failed", endedAt: string | null) =>
@@ -62,13 +63,11 @@ describe("arcadia loop serve", () => {
       const at = new Date(Date.now() - untouchedMs);
       utimesSync(file, at, at);
     };
-    const launcher = Object.assign(new FakeLauncher(), { asksDir: (handle: WorkerHandle) => (handle.id === "w1" ? asks : null) });
     const supervisor = vi.spyOn(restart, "createSelfRestart");
     try {
       const served = await serveOperatorApp({
-        api, stateDir, port: 0, watchEveryMs: 60 * 60_000,
-        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" },
-        launch: { launcher, provider: "claude" }
+        api, stateDir, port: 0,
+        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" }
       });
       try {
         const [opts] = supervisor.mock.calls[0];
