@@ -30,6 +30,7 @@ import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } fro
 import { buildPersonaBrief, personaName } from "./personas.js";
 import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
+import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -160,6 +161,13 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
 
   await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
+  if (triageOn(deps.env)) {
+    try {
+      recordTriagePass(deps.store, deps.env ?? process.env, now());
+    } catch {
+      // The record is a view of the tick's work; trouble writing it never fails the tick.
+    }
+  }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
 

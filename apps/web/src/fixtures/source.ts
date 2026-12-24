@@ -438,6 +438,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     ...fixtureDirectSessions(),
     activity: async (query) => activityHistory([...projects.values()], cards, query, new Date(FIXTURE_NOW), (task) => FIXTURE_AGENTS[task.id] ?? null),
     workPriority: () => Promise.resolve(null),
+    triage: () => Promise.resolve(null),
     portfolio: () =>
       wait({ id: "pmark", title: "Portfolio", brand: PORTFOLIO_BRAND, projects: [...projects.values()].map(summary) }),
     // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.
