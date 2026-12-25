@@ -1,0 +1,294 @@
+/**
+ * The one calm screen over the whole app in jsdom: off, Operator opens on Zen
+ * as before; on, one cause is asked once and answered once for every request
+ * behind it, with Undo; and nothing pulls the operator out of their writing.
+ */
+import "./dom.ts";
+import { act } from "react";
+import axe from "axe-core";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CardAnswerInput, DecisionCard, OperatorSource } from "../contract/operator.ts";
+import { adoptOneScreenLink, oneScreenOn } from "../client/oneScreen.ts";
+import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
+import type { HostWorkPriority } from "../../../../src/loop/workStatus.ts";
+import type { PrFlowRead } from "../client/prFlow.ts";
+import { UNDO_MS } from "../client/answerSoon.ts";
+
+// The sample portfolio has changes waiting to merge; these tests bring their own work.
+vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, read: flow.read, act: vi.fn() }) }));
+
+const { App } = await import("../App.tsx");
+const { SourceProvider } = await import("../client/data.tsx");
+const { useBump } = await import("../client/data.tsx");
+const { createFixtureSource } = await import("../fixtures/source.ts");
+
+const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
+  id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: `${id}-1`, ...extra
+});
+
+const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
+/** While true, reads keep answering with what was open before. */
+let stale = false;
+let root: Root | null = null;
+let open: DecisionCard[];
+let answers: [string, CardAnswerInput][];
+let refuse: Set<string>;
+let priority: HostWorkPriority | null = null;
+const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.trim() === words);
+const press = (words: string) => act(async () => button(words)!.click());
+const front = () => document.querySelector(".one-front h1")?.textContent;
+
+let bump = () => {};
+function Refresh() {
+  bump = useBump();
+  return null;
+}
+
+async function draw() {
+  const fixtures = createFixtureSource({ latencyMs: 0 });
+  const source: OperatorSource = {
+    ...fixtures,
+    cards: async () => open,
+    workPriority: async () => priority,
+    answerCard: async (id, input) => {
+      if (refuse.has(id)) throw new Error("Host is busy");
+      if (open.find((item) => item.id === id)?.selectionRevision !== input.expectedRevision) throw new Error("This request changed.");
+      answers.push([id, input]);
+      const answered = open.find((item) => item.id === id)!;
+      if (!stale) open = open.filter((item) => item.id !== id);
+      return answered;
+    }
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(<SourceProvider source={source}><Refresh /><App labs={false} /></SourceProvider>));
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  answers = [];
+  priority = null;
+  flow.view = PR_FLOW_OFF;
+  flow.read = "ready";
+  stale = false;
+  refuse = new Set();
+  open = [card("a"), card("b", { project: "midi" }), card("q", { kind: "needs-you", title: "Which blue should the header use?", body: "", options: [{ id: "x", label: "Sky", consequence: "" }, { id: "y", label: "Navy", consequence: "" }] })];
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  vi.useRealTimers();
+  document.body.replaceChildren();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe("the switch", () => {
+  it("is off until the link turns it on, and off again", async () => {
+    expect(oneScreenOn()).toBe(false);
+    await draw();
+    expect(document.querySelector(".one")).toBeNull();
+    expect(document.querySelector(".zen")).not.toBeNull();
+    adoptOneScreenLink("?one=1");
+    adoptOneScreenLink("");
+    expect(oneScreenOn()).toBe(true);
+    adoptOneScreenLink("?one=0");
+    expect(oneScreenOn()).toBe(false);
+  });
+});
+
+describe("the one calm screen", () => {
+  beforeEach(() => adoptOneScreenLink("?one=1"));
+
+  it("puts one thing in front, passes axe, and waits in the list when put off", async () => {
+    await draw();
+    expect(document.querySelectorAll("main h1")).toHaveLength(1);
+    expect(front()).toBe("Which blue should the header use?");
+    const { violations } = await (vi.useRealTimers(), axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } }));
+    expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
+    await press("Not now");
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+    await press("Not now");
+    expect(front()).toBe("Nothing else needs you.");
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".one-row")].find((el) => el.textContent?.includes("Which blue"))!;
+    await act(async () => row.click());
+    expect(front()).toBe("Which blue should the header use?");
+  });
+
+  it("answers every request behind one cause once, and nothing when undone", async () => {
+    open = open.slice(0, 2);
+    await draw();
+    await press("It's fixed");
+    await press("Undo");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers).toEqual([]);
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers.map(([id, { optionId }]) => [id, optionId])).toEqual([["a", "unblocked"], ["b", "unblocked"]]);
+  });
+
+  it("says when one answer didn't go, and trying again sends only that one", async () => {
+    open = open.slice(0, 2);
+    refuse.add("b");
+    await draw();
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(front()).toContain("That didn't go through.");
+    refuse.clear();
+    await press("Try again");
+    expect(answers.map(([id]) => id)).toEqual(["a", "b"]);
+  });
+
+  it("keeps an answer and its Undo when the operator looks at something else meanwhile", async () => {
+    await draw();
+    await press("Sky");
+    const row = (words: string) => [...document.querySelectorAll<HTMLButtonElement>(".one-row")].find((el) => el.textContent?.includes(words))!;
+    await act(async () => row("GitHub needs").click());
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+    await act(async () => row("Which blue").click());
+    expect(button("Navy")).toBeUndefined();
+    await press("Undo");
+    expect(button("Navy")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers).toEqual([]);
+  });
+
+  it("forgets a failed answer once its cause is gone, so a new one asks afresh", async () => {
+    const again = card("new");
+    open = [card("b")];
+    refuse.add("b");
+    await draw();
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    open = [];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("Nothing needs you.");
+    open = [again];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("never says nothing needs you when a record couldn't be read", async () => {
+    open = [];
+    priority = { revision: "r", rotationAvailable: false, ranked: [], unread: true };
+    await draw();
+    expect(front()).toBe("Arcadia couldn't check everything.");
+    expect(document.querySelector(".one-front")?.textContent).toContain("Something may need you.");
+  });
+
+  it("never calls it calm when finished changes couldn't be read", async () => {
+    open = [];
+    flow.read = "failed";
+    await draw();
+    expect(front()).toBe("Arcadia couldn't check everything.");
+  });
+
+  it("doesn't ask again while the next read still shows what was just answered", async () => {
+    open = [card("a"), card("b", { project: "midi" })];
+    stale = true;
+    await draw();
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers.map(([id]) => id)).toEqual(["a", "b"]);
+    expect(front()).toContain("Arcadia tries them all again now.");
+    expect(button("It's fixed")).toBeUndefined();
+    // One that arrives after the answer still asks for itself.
+    open = [...open, card("c")];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    await press("It's fixed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers.map(([id]) => id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("forgets an answer that fails after its cause has gone", async () => {
+    open = [card("b")];
+    refuse.add("b");
+    await draw();
+    await press("It's fixed");
+    open = [];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    open = [card("new")];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("never takes the cursor out of the box when a grouped answer goes", async () => {
+    open = [card("a")];
+    await draw();
+    await press("It's fixed");
+    const box = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    box.focus();
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(front()).toBe("Nothing needs you.");
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("keeps a request put off while it is open, even when it isn't one to bring forward now", async () => {
+    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["card:a", "card:gone"]));
+    await draw(); // "a" is open, inside the shared cause
+    expect(sessionStorage.getItem("arcadia.one.later")).toBe(JSON.stringify(["card:a"]));
+  });
+
+  it("keeps finished changes put off across a refresh, before they are read again", async () => {
+    open = [];
+    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["merge"]));
+    flow.read = "reading";
+    await draw();
+    expect(front()).toBe("One moment.");
+    flow.read = "ready";
+    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(front()).toBe("Nothing else needs you.");
+    expect(sessionStorage.getItem("arcadia.one.later")).toContain("merge");
+  });
+
+  it("shows what was sent, brings it into view, and keeps it until Done", async () => {
+    const seen = vi.fn((): unknown => Promise.resolve()); // as newer browsers do
+    Element.prototype.scrollIntoView = seen;
+    try {
+      open = [];
+      await draw();
+      const box = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "What shipped today?");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { box.form!.requestSubmit(); await vi.advanceTimersByTimeAsync(100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(document.querySelector(".one-exchange")?.textContent).toContain("What shipped today?");
+      expect(seen.mock.instances.at(-1)).toBe(document.querySelector(".one-exchange"));
+      await press("Done");
+      expect(document.querySelector(".one-exchange")).toBeNull();
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it("sends a broken setup to its own card, and moves focus with the operator", async () => {
+    open = [card("f", { kind: "fix-it", title: "Claude is signed out", options: [], fixIt: { check: "claude-signin" } as unknown as DecisionCard["fixIt"] }), card("a")];
+    await draw();
+    expect(front()).toBe("Claude is signed out");
+    expect(document.querySelector<HTMLAnchorElement>(".one-front .btn-primary")?.getAttribute("href")).toBe("#/focus/card/f");
+    expect(button("Got it")).toBeUndefined();
+    await press("Not now");
+    expect(document.activeElement?.textContent).toBe("GitHub needs a payment sorted out.");
+  });
+
+  it("leaves the operator writing when a new request comes to the front", async () => {
+    const arriving = open[2];
+    open = [];
+    await draw();
+    expect(front()).toBe("Nothing needs you.");
+    const box = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    box.focus();
+    open = [arriving];
+    // Coming back to the page reads everything again.
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("Which blue should the header use?");
+    expect(document.activeElement).toBe(box);
+  });
+});

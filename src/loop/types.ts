@@ -93,6 +93,8 @@ export interface LoopPlan {
    * save queued it. Absent on plans queued in the app or never queued so.
    */
   operatorWords?: { text: string; at: string } | null;
+  /** What the operator asked for that this plan doesn't deliver, in the planner's words (notBuilt.ts). Shown before Start. */
+  leavesOut?: string[];
 }
 
 export interface TaskAttempt {
@@ -198,8 +200,22 @@ export interface WorkReport {
   decisions?: string[];
   /** Things it saw that are worth doing but out of this step's scope. Each becomes a proposal when the plan closes. */
   deferred?: string[];
+  /** What the operator asked for that the work doesn't deliver, even when the step was written that way (notBuilt.ts). */
+  notBuilt?: NotBuiltItem[];
   /** Project skills it created or updated in its change (skills.ts). */
   skills?: SkillChange[];
+}
+
+/** Part of what the operator asked for that isn't built (notBuilt.ts). */
+export interface NotBuiltItem {
+  /** The operator's words, or a record they approved, quoted. */
+  asked: string;
+  /** Where those words are: a file and line, a message, a Decision. */
+  askedSource: string;
+  built: string;
+  missing: string;
+  /** How much is built, when it can be counted: "12 of 48". */
+  share?: string;
 }
 
 /** A project skill a worker wrote, in its own pull request (skills.ts). */
@@ -236,6 +252,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (notBuilt.ts); absent when nothing is, and on older close-outs. */
+  notBuilt?: string[];
   /** Project skills the plan's workers created or updated; absent on older close-outs. */
   skills?: SkillChange[];
   /** The exploring proposals opened for the deferred items. */

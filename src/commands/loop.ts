@@ -22,6 +22,7 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
+import { appStoreReader } from "../loop/appStore.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -363,7 +364,7 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`"${plan.title}" is on the back burner (${plan.status}); it comes back ${plan.parked!.wake.kind === "date" ? "at " : ""}${planWakeWords(project, plan.parked!)}.`]);
     })());
 
-  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
+  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?, leavesOut?: [what they asked for that this plan doesn't deliver]}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
     .addOption(new Option("--to <where>", "Where it goes").choices(["draft", "queued", "first", "back-burner"]).makeOptionMandatory())
     .option("--wake <wake>", "The back burner's way back: date:<2026-12-20 | 2026-12-20T09:30 (the project's zone) | ISO time>, after:<planId>, room or someday")
     .addOption(new Option("--comes-back-as <status>", "What a back-burner plan comes back as (queued needs --words)").choices(["draft", "queued"]))
@@ -524,6 +525,12 @@ export function registerLoopCommands(program: Command): void {
       print(options, task, () => [`Task ${task.id} is ${task.status}.`]);
     })());
 
+  common(loop.command("finished <slug> <taskId> <proof>").description("Mark an agent task done because its work landed another way; the proof (a link, a commit, a check) stays on the task"))
+    .action((slug: string, taskId: string, proof: string, options: Opts) => run(() => {
+      const task = api(options).finishElsewhere(slug, taskId, proof);
+      print(options, task, () => [`Task ${task.id} is done. Kept on it: ${task.attempts.at(-1)?.summary}`]);
+    })());
+
   common(loop.command("enable").description("Set config enabled (still needs ARCADIA_LOOP=1)")).action((options: Opts) => run(() => {
     print(options, api(options).setEnabled(true).gate, () => ["Loop config enabled."]);
   })());
@@ -608,7 +615,7 @@ export function registerLoopCommands(program: Command): void {
     })());
   common(board.command("refresh").description("Read every step's pull requests from GitHub (read-only) and mark steps whose pull requests merged as done"))
     .action((options: Opts) => run(async () => {
-      const report = await api(options).refreshBoard(githubPrReader);
+      const report = await api(options).refreshBoard(githubPrReader, undefined, appStoreReader);
       print(options, report, () => [
         `Read ${report.checked} pull ${report.checked === 1 ? "request" : "requests"}.${report.merged.length > 0 ? ` Done because they merged: ${report.merged.join(", ")}.` : ""}`,
         ...report.unreadable.map((item) => `  couldn't read ${item.url}: ${item.error}`)
@@ -814,7 +821,7 @@ export function registerLoopCommands(program: Command): void {
               returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
               notifyOn: () => digestDeliverable(loopApi) }
           : undefined,
-        refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
+        refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, everyMinutes: boardRefreshMinutes() } : undefined,
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
               list: githubOpenPrs,
@@ -1015,7 +1022,7 @@ interface OperatorAppModule {
     port: number;
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
-    refresh?: { reader: typeof githubPrReader; everyMinutes: number };
+    refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */

@@ -10,6 +10,7 @@
 import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { rankReadyWork } from "../../../src/loop/workPriority.ts";
+import { triageLevels } from "../../../src/loop/triage.ts";
 import { withWorkStatus } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
@@ -115,6 +116,9 @@ export interface LoopApiLike {
   /** Brings back what is due before the order is read. */
   refreshDue?(): void;
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
+  /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
+  triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").TriageView | null;
+  triagePass?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").Triage | null;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
@@ -568,8 +572,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       if (!snapshot) return null;
       const { projects, historyReadable } = snapshot;
       const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-      return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable), snapshot);
+      // With triage on, its importance leads the order; off, the order is as it was.
+      const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
+      return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined), snapshot);
     }),
+
+    triage: () => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch) ?? null),
 
     cards: (o) => Promise.resolve().then(() => {
       const query = { project: o?.project, open: o?.open === true ? true : undefined };

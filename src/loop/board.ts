@@ -14,6 +14,7 @@ import { notYours, type NotYours } from "./notYours.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { followWait, type BoardCameBack, type BoardParked } from "./backBurner.js";
+import { goalMet, type StoreRelease } from "./appStore.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
@@ -96,7 +97,7 @@ export interface BoardStep {
    * one merged) a refresh marks the step done.
    */
   prs?: string[];
-  /** Who marked it done: the operator, a refresh that saw its pull requests merge, a refresh that saw its deploy live (deployStep.ts), or the operator letting it go. */
+  /** Who marked it done: the operator, a refresh that saw its pull requests merge, a refresh that saw it live (deployStep.ts, appStore.ts), or the operator letting it go. */
   doneBy?: "operator" | "merged" | "deployed" | "let-go" | null;
   /** The operator took a merge-marked step back to not done: refreshes leave it open. */
   keepOpen?: boolean;
@@ -125,6 +126,8 @@ export interface BoardDeploy {
   ship: string;
   /** The task's pull requests. */
   prs: string[];
+  /** What the operator asked for that this change leaves unbuilt (notBuilt.ts); absent when nothing is. */
+  leftOut?: string[];
 }
 
 /** A step's words before a rewrite, and who rewrote them and why. */
@@ -218,6 +221,8 @@ export interface BoardProject {
   stand: string[];
   /** Set when the project was renamed in Arcadia; a later board import keeps that name. */
   renamedAt?: string;
+  /** What a refresh last saw live on the App Store (appStore.ts). */
+  appStore?: StoreRelease;
 }
 
 export interface BoardFile {
@@ -274,7 +279,7 @@ export interface BoardView {
   refreshedAt: string | null;
   refreshError: string | null;
   unavailable?: string;
-  projects: (BoardProject & { registered: boolean })[];
+  projects: (BoardProject & { registered: boolean; goalMet?: string })[];
   steps: BoardStepView[];
   /** The loop's OFF switch: when set, nothing new starts, hand launches included. */
   killed: boolean;
@@ -508,9 +513,11 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
   }
   // A name given in Arcadia (rename_project, the app's settings) outlives a re-import of the board file.
   const renamed = new Map((existing?.projects ?? []).filter((project) => project.renamedAt).map((project) => [project.slug, project]));
+  const stores = new Map((existing?.projects ?? []).map((project) => [project.slug, project.appStore]));
   const projects = incoming.projects.map((project) => {
     const old = renamed.get(project.slug);
-    return old ? { ...project, title: old.title, renamedAt: old.renamedAt } : project;
+    const appStore = stores.get(project.slug);
+    return { ...project, ...(old ? { title: old.title, renamedAt: old.renamedAt } : {}), ...(appStore ? { appStore } : {}) };
   });
   const board: BoardFile = { ...incoming, projects, steps };
   if (existing?.refreshedAt) board.refreshedAt = existing.refreshedAt;
@@ -563,7 +570,10 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
     updatedAt: board?.updatedAt ?? null,
     refreshedAt: board?.refreshedAt ?? null,
     refreshError: board?.refreshError ?? null,
-    projects: (board?.projects ?? []).map((item) => ({ ...item, registered: project(item.slug) !== null })),
+    projects: (board?.projects ?? []).map((item) => {
+      const met = goalMet(item.goal ?? "", item.appStore, item.title);
+      return { ...item, registered: project(item.slug) !== null, ...(met ? { goalMet: met } : {}) };
+    }),
     steps: (board?.steps ?? [])
       // An operator step of a plan on the back burner leaves Focus with its plan until the plan comes back (planBurner.ts).
       .filter((step) => !(step.planTask && planParkedFor(project(step.project), step.planTask)))

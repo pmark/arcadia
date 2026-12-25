@@ -30,6 +30,12 @@ describe("operator routes", () => {
     await expect(ROUTES.workPriority.call(createFixtureSource())).resolves.toBeNull();
   });
 
+  it("exposes triage as a read that answers null while its switch is off", async () => {
+    expect(matchRoute("GET", "/triage")?.name).toBe("triage");
+    expect(matchRoute("POST", "/triage")).toBeNull();
+    await expect(ROUTES.triage.call(createFixtureSource())).resolves.toBeNull();
+  });
+
   it("refuses unknown paths and methods", () => {
     expect(matchRoute("GET", "/nope")).toBeNull();
     expect(matchRoute("DELETE", "/portfolio")).toBeNull();

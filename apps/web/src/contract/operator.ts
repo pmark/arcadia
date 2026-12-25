@@ -246,6 +246,8 @@ export interface LoopPlan {
   approvedAt: string | null;
   /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
   source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
+  /** What was asked for that this plan doesn't deliver (src/loop/notBuilt.ts). */
+  leavesOut?: string[];
   /** Planned against actual, written when the plan closes (src/loop/closeout.ts); absent on open and older plans. */
   closeout?: PlanCloseout;
   createdAt?: string;
@@ -303,6 +305,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (src/loop/notBuilt.ts). */
+  notBuilt?: string[];
   skills?: SkillChange[];
   proposalIds: string[];
 }
@@ -812,6 +816,8 @@ export interface BoardProject {
   slug: string;
   title: string;
   goal: string;
+  /** One sentence when the outside world already has what the goal asks for (src/loop/appStore.ts). */
+  goalMet?: string;
   stand: string[];
   /** owner/name on GitHub. */
   repo?: string;
@@ -1363,6 +1369,7 @@ export interface CardAnswerInput {
 }
 
 export type { RankedWork } from "../../../../src/loop/workPriority.ts";
+export type { TriageItem, TriageView } from "../../../../src/loop/triage.ts";
 export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
@@ -1373,6 +1380,8 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
+  /** Every open thing with its verdict, and what Arcadia handled by itself (src/loop/triage.ts). Null while ARCADIA_TRIAGE is off. */
+  triage?(): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;

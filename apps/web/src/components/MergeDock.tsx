@@ -26,7 +26,8 @@ import { useSheetFocus } from "./useSheetFocus.ts";
 
 const MERGE_HASH = "#/merge";
 
-export function MergeDock() {
+/** `button={false}`: only the sheet, for a screen that says itself that something waits (views/One.tsx). */
+export function MergeDock({ button = true }: { button?: boolean } = {}) {
   const { view, act } = usePrFlow();
   const [open, setOpen] = useState(() => window.location.hash === MERGE_HASH);
   useEffect(() => {
@@ -46,7 +47,7 @@ export function MergeDock() {
   return (
     <>
       {/* Kept mounted under the sheet, so closing it gives focus back to this same button. */}
-      {view.prs.length > 0 && <MergeFab view={view} hidden={open} onOpen={() => setOpen(true)} />}
+      {button && view.prs.length > 0 && <MergeFab view={view} hidden={open} onOpen={() => setOpen(true)} />}
       {open && <MergeSheet view={view} act={act} onClose={close} />}
     </>
   );

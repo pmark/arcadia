@@ -190,6 +190,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
     answerCard: (id, input) => call("answerCard", { id }, {}, input),
     workPriority: () => call("workPriority"),
+    triage: () => call("triage"),
     addTask: (slug, oneLine) => call("addTask", { slug }, {}, { oneLine }),
     addProposal: (slug, draft) => call("addProposal", { slug }, {}, draft),
     promoteProposal: (slug, id) => call("promoteProposal", { slug, id }),

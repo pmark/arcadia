@@ -1,0 +1,159 @@
+/* ---------- The one calm screen (views/One.tsx, ?one=1) ---------- */
+.one {
+  display: grid;
+  gap: var(--space-gap-group);
+  align-items: start;
+  padding-top: var(--space-gap-related);
+  /* Fills the page under the header, so the box rests at the bottom even when little is held. */
+  min-height: calc(100dvh - 3 * var(--size-target-min));
+  grid-template-rows: auto 1fr auto;
+}
+.one-front {
+  min-width: 0;
+  gap: var(--space-gap-group);
+}
+.one-front .zen {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.one-front .zen-panel {
+  max-width: none;
+}
+.one-held {
+  min-width: 0;
+  padding: var(--space-gap-tight);
+}
+.one-held ul,
+.one-waiting {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.one-held li[data-open] {
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+}
+.one-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-group);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.one-row:focus-visible {
+  outline: medium solid var(--color-line-focus);
+  outline-offset: -1px;
+}
+.one-row .glyph {
+  flex: none;
+}
+.one-row-words {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.one-glance {
+  flex: none;
+  color: var(--color-ink-secondary);
+}
+.one-said {
+  padding: 0 var(--space-inset-control) var(--space-gap-related);
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+}
+.one-said p {
+  margin: 0;
+}
+.one-said .btn {
+  margin-left: calc(-1 * var(--space-inset-control));
+}
+.one-more {
+  width: 100%;
+}
+/* Brought into view when a message is sent: clear of the header above it. */
+.one-exchange {
+  scroll-margin-top: calc(2 * var(--size-target-min));
+}
+.one-box textarea::placeholder {
+  color: var(--color-ink-secondary);
+  opacity: 1;
+}
+/* The box stays in reach at the bottom, over whatever scrolls behind it. */
+.one-dock {
+  position: sticky;
+  z-index: var(--elevation-overlay-z);
+  bottom: 0;
+  align-self: end;
+  min-width: 0;
+  padding-bottom: max(var(--space-gap-related), env(safe-area-inset-bottom));
+}
+.one-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-related);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-card);
+  /* The raised surface over the canvas: solid, so the list never shows through the words. */
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.one-box .ask-box {
+  flex: 1;
+  min-width: 0;
+}
+.one-box .companion-composer {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* Only on a host that can't work out the project: a line of its own, so the words keep theirs. */
+.one-to {
+  flex: 1 0 100%;
+}
+.one-quiet {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.one-box .catchup {
+  position: relative;
+  z-index: auto;
+  left: auto;
+  bottom: auto;
+}
+.one-box .catchup-fab {
+  justify-content: center;
+  width: var(--size-target-min);
+  min-height: var(--size-target-min);
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.one-box .catchup-words {
+  display: none;
+}
+@media (min-width: 901px) {
+  .one {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+    grid-template-rows: 1fr auto;
+  }
+  .one-dock {
+    grid-column: 1 / -1;
+  }
+}
+/* No floating buttons here, so no room kept for them under the box. */
+.main:has(.one) {
+  padding-bottom: 0;
+}

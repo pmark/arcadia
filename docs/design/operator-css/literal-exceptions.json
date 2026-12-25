@@ -1,5 +1,12 @@
 {
   "$comment": "Raw values already in the operator stylesheets at the extraction (baseline bbb00ea6). Each is scoped to its file, conditions, selector list and property. Remove an entry when its rule moves to a token (node apps/web/scripts/css-literals.mjs --prune). Adding one needs a reason in the PR; see docs/design/operator-css/README.md.",
+  "src/styles/card-pattern.css": {
+    "- › :root, [data-room-sky] › --card-pattern-size": ["32px", "48px"],
+    "- › [data-room-sky=\"morning-calm\"], [data-room-sky=\"encore\"] › --card-pattern-size": ["36px", "56px"],
+    "- › [data-room-sky=\"olivine\"], [data-room-sky=\"trail\"] › --card-pattern-size": ["48px", "56px"],
+    "- › .card-shimmer::before › animation": ["1.8s"],
+    "- › .card-shimmer[data-wide]::before › animation-duration": ["2.4s"]
+  },
   "src/styles/app/020-base.css": {
     "- › :focus-visible › outline": [
       "2px"

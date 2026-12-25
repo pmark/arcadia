@@ -34,6 +34,7 @@ import {
   settlePlanIfComplete,
   taskSize,
   isOperatorTask,
+  newId,
   isSelfProject,
   operatorStepsDue,
   operatorWaitReason,
@@ -50,7 +51,7 @@ import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type Veloci
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
-import { draftAuthor, hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
+import { draftAuthor, hasFixTask, isFixing, prepareFixTask, prGapHolds, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   BOARD_SCHEMA,
   applyRefresh,
@@ -79,6 +80,8 @@ import {
   boardFile
 } from "./board.js";
 import { keepMessages, nextCheckedAt } from "./instructions.js";
+import { closeCard } from "./recoverStuck.js";
+import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
 import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -100,6 +103,7 @@ import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, tas
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
+import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -304,6 +308,25 @@ export class LoopApi {
   workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
     const now = this.clock();
     return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
+  }
+
+  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while ARCADIA_TRIAGE is off. Reads only. */
+  triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): TriageView | null {
+    const result = this.triagePass(snapshot, launch);
+    if (!result) return null;
+    const since = new Date(this.clock().getTime() - 24 * 3_600_000).toISOString();
+    try {
+      const entries = handledSince(readTriageRecord(this.store.stateDir), since);
+      return { ...result, handled: { since, count: entries.length, entries: entries.slice(0, HANDLED_SHOWN) } };
+    } catch {
+      return { ...result, handled: null };
+    }
+  }
+
+  /** The pass alone, without the record: what the shared order needs. Null while ARCADIA_TRIAGE is off. */
+  triagePass(snapshot: ReturnType<typeof readWorkSnapshot> = this.workSnapshot(), launch = true): Triage | null {
+    if (!triageOn(this.env)) return null;
+    return triage(snapshot, { ...triageFacts(this.store, snapshot.projects.map((project) => project.slug), this.env), launch });
   }
 
   observeRequestWaits(): void {
@@ -951,6 +974,41 @@ export class LoopApi {
     });
   }
 
+  /**
+   * Records an agent task whose work landed another way (another thread, a
+   * hand-made pull request) as done, with what proves it, so its followers
+   * start. Nothing here checks the proof: it is kept as said, on the task.
+   */
+  finishElsewhere(slug: string, taskId: string, proof: string): LoopTask {
+    const said = proof.trim();
+    if (said.length < 10 || said.length > 1000) throw new Error("Say how it was finished and what shows it (a link, a commit, a check), in 10 to 1,000 characters.");
+    const refuse = (task: LoopTask) => {
+      if (isOperatorTask(task)) throw new Error(`"${task.title}" is the operator's step; mark it with \`loop step-done\`.`);
+      if (task.withdrawn) throw new Error(`"${task.title}" was taken out of its plan.`);
+      if (task.status === "running") throw new Error(`"${task.title}" has a worker on it now. Stop it first: loop reset ${slug} ${task.id} ready.`);
+      if (task.status === "done") throw new Error(`"${task.title}" is already done.`);
+      return task;
+    };
+    const at = this.clock().toISOString();
+    let cardId: string | null = null;
+    const finished = this.mutate(slug, (project) => {
+      const task = refuse(requireTask(project, taskId));
+      cardId = task.openCardId;
+      task.attempts.push({ id: newId("att"), persona: task.persona, workerId: null, startedAt: at, endedAt: at, outcome: "done", summary: `Finished another way: ${said}`, links: said.match(/https:\/\/[^\s<>()"']+[^\s<>()"'.,;]/g) ?? [], launchedBy: "operator" });
+      task.status = "done";
+      task.openCardId = null;
+      task.pendingMerges = [];
+      task.mergedAt = at;
+      task.updatedAt = at;
+      // Two tasks can wait on one question: it stays open for the other.
+      if (project.tasks.some((other) => other.openCardId === cardId)) cardId = null;
+      settlePlanIfComplete(project, task.planId, new Date(at));
+      return task;
+    });
+    if (cardId) closeCard(this.store, cardId, "Its task was finished another way.", new Date(at));
+    return finished;
+  }
+
   // ---- cards ----
 
   /**
@@ -1031,7 +1089,12 @@ export class LoopApi {
     const input = askedCard(this.store.requireProject(slug), planId);
     if (!input) return null;
     const at = this.clock();
-    return this.store.updateCards((file) => raiseCardInFile(file, input, at));
+    return this.store.updateCards((file) => {
+      const raised = raiseCardInFile(file, input, at);
+      // The plan may have been saved again since the card was raised: its words, and what it leaves out, are the plan's now.
+      if (raised.kind === "reused-open") Object.assign(raised.card, { title: input.title, body: input.body });
+      return raised;
+    });
   }
 
   /**
@@ -1745,10 +1808,11 @@ export class LoopApi {
    * Reads every step's pull requests from GitHub (read-only) and writes what
    * it found onto the board, with the time it read them. A step whose pull
    * requests all merged is marked done, and a deploy step whose deploy already
-   * happened closes (deployStep.ts closeLiveDeploys). Report cards unread for a
+   * happened closes (deployStep.ts closeLiveDeploys), as does a release the
+   * App Store already has (appStore.ts). Report cards unread for a
    * week are filed. Never starts or changes any work.
    */
-  async refreshBoard(reader: PrReader, app?: RunningApp): Promise<BoardRefreshReport> {
+  async refreshBoard(reader: PrReader, app?: RunningApp, store?: StoreReader): Promise<BoardRefreshReport> {
     const first = readWorkBoard(this.store.stateDir);
     if (first.unknown) throw new Error(FOCUS_UNAVAILABLE);
     if (!first.board) throw new Error("There's no Focus Board yet. Load one with: pnpm arcadia loop board import <board.json>");
@@ -1768,6 +1832,13 @@ export class LoopApi {
       if (app && await app.contains(commit).catch(() => false)) running.add(commit);
     }
     const now = this.clock();
+    const releases = new Map<string, { repoPath: string; live: StoreRelease | null }>();
+    await Promise.all((store ? storeProjects(first.board) : []).map(async (slug) => {
+      const repoPath = facts.projects.get(slug)?.repoPath;
+      // A store that can't be read says nothing: the steps wait for the next refresh.
+      const live = repoPath ? await store!(repoPath).catch(() => undefined) : undefined;
+      if (repoPath && live !== undefined) releases.set(slug, { repoPath, live: live && { ...live, readAt: now.toISOString() } });
+    }));
     // Old report cards nobody read are filed, so they stop piling up as unanswered (written only when one is due).
     if (fileOldReports(structuredClone(this.store.readCards()), now) > 0) this.store.updateCards((file) => fileOldReports(file, now));
     // Recheck the board and its registered projects under the lock after GitHub returns.
@@ -1780,7 +1851,9 @@ export class LoopApi {
       const current = new Map([...read].filter(([url]) => urls.has(url)));
       const report = applyRefresh(board, current, taskOf, now);
       const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, env: this.env }, now);
-      report.deployed = live.closed;
+      // A project moved to another folder meanwhile may be another app.
+      const stores = new Map([...releases].filter(([slug, found]) => facts.projects.get(slug)?.repoPath === found.repoPath).map(([slug, found]) => [slug, found.live]));
+      report.deployed = [...live.closed, ...closeLiveReleases(board, stores, taskOf, now)];
       report.trimmed = live.trimmed;
       foldDeploySteps(board);
       this.wakeVerifiedBoard(board, reserved, taskOf);
@@ -1867,6 +1940,11 @@ export class LoopApi {
   /** True when this head already has a fix task in this project, in any state. */
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean {
     return hasFixTask(this.store.readProject(slug), pr);
+  }
+
+  /** Why this pull request waits for the operator's merge because of what it leaves out. */
+  prGapHolds(slug: string, pr: { url: string; headRef: string }): string[] {
+    return prGapHolds(this.store.readProject(slug), pr);
   }
 
   /** Whether the worker that opened a draft is still on it. */

@@ -1434,6 +1434,10 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
+  // "command -v gh" says where a program is, and runs nothing.
+  if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
+  // Which local models are installed: "ollama run", "pull" and "rm" still ask.
+  if (name === "ollama" && args.length === 1 && (args[0] === "list" || args[0] === "ps")) return { kind: "look", routine: true };
   if (name === "mktemp") return mktempPiece(args, where);
   if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh", "codex", "claude"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
   if (name === "tar") return tarPiece(args, where);
@@ -1611,6 +1615,18 @@ function arcadiaRead(args: string[], where: Where): boolean {
     }
     return true;
   }
+  // The name every agent must look up before it commits (AGENTS.md): it prints an identity and never writes Git's settings.
+  if (args[0] === "identity" && (args[1] === "resolve" || args[1] === "roster")) {
+    const rest = args.slice(2).filter((arg) => arg !== "--json");
+    return rest.length % 2 === 0 && rest.every((arg, index) => index % 2 === 0 ? args[1] === "resolve" && /^--(agent|tier|model|effort|role)$/.test(arg) : /^[A-Za-z0-9][\w.:-]{0,80}$/.test(arg));
+  }
+  // Where a picture its own Project keeps is stored, or which ones there are: "asset add" copies files in, so it still asks.
+  if (args[0] === "asset" && (args[1] === "path" || args[1] === "list")) {
+    const [name, ...rest] = args.slice(2).filter((arg) => arg !== "--json");
+    if (rest.length > 0 || (name ?? "").includes("..")) return false;
+    if (args[1] === "list") return name === undefined || /^[\w][\w./-]{0,200}$/.test(name);
+    return Boolean(where.slug) && (name ?? "").startsWith(`asset:${where.slug}/`) && /^asset:[\w./-]{1,300}$/.test(name);
+  }
   if (args[0] === "loop" && args[1] === "draft") {
     const showing = args[2] === "show";
     const shown = showing ? args.slice(3) : args.slice(2);
@@ -1755,6 +1771,11 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
       continue;
     }
     if (prose && /^--(message|body|title)=/.test(arg)) continue;
+    // gh's own jq filter (".[] | {state}") is never a file, however much it looks like a hidden folder.
+    if (program === "gh" && (arg === "--jq" || arg === "-q") && GH_JQ.test(args[index + 1] ?? "")) {
+      index += 1;
+      continue;
+    }
     const value = arg.startsWith("--") ? (arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : "") : arg.startsWith("-") ? arg.slice(2) : arg;
     if (value === "" || value === "-") continue;
     // Any word may name a secret file ("git add certs/server.pem", "git add api/.env").
@@ -2075,12 +2096,16 @@ function ownRepoRead(args: string[], where: Where): boolean {
     if (arg === "--jq" || arg === "-q") {
       if (!GH_JQ.test(args[++index] ?? "")) return false;
     } else if ((arg === "-X" || arg === "--method") && (args[index + 1] ?? "").toUpperCase() === "GET") index += 1;
-    else if (arg === "--paginate") continue;
+    else if (arg === "--paginate" || arg === "--allow-escape-sequences") continue;
     else if (!arg.startsWith("-") && address === "") address = arg;
     else return false;
   }
   const own = `repos/${where.repo.toLowerCase()}/`;
-  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !address.includes("..") && !/\/(graphql|secrets|keys|hooks|invitations|logs|artifacts|environments|variables)(\/|$)/i.test(address)
+  // "compare/main...<commit>": those three dots join two versions, they don't climb.
+  const climbs = address.replace(/(\/compare\/[\w-][\w./-]*?[\w-])\.\.\.(?=[\w-][^/]*$)/, "$1").includes("..");
+  return address.toLowerCase().startsWith(own) && /^[\w./-]{1,300}$/.test(address) && !climbs
+    // One job's log is what "gh run view --log" already prints.
+    && !/\/(graphql|secrets|keys|hooks|invitations|(?<!\/actions\/jobs\/\d+\/)logs|artifacts|environments|variables)(\/|$)/i.test(address)
     // A file's contents through the API is still that file: never a key.
     && !(/\/contents\//i.test(address) && secretFile(address.slice(address.toLowerCase().indexOf("/contents/") + "/contents/".length)));
 }

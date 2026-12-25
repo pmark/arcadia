@@ -34,11 +34,15 @@ export function httpPrFlow(base = ""): PrFlowClient {
 
 let fixture: PrFlowClient | null = null;
 
+/** Whether `view` is the host's own answer: not asked yet, answered, or the newest ask failed (the view is then the one before it). */
+export type PrFlowRead = "reading" | "ready" | "failed";
+
 /** The PR flow, polled while the page is visible. Fixtures in the browser get an invented flow. */
-export function usePrFlow(pollMs = 30_000): { view: PrFlowView; act: (input: PrActInput) => Promise<PrActResult> } {
+export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead; act: (input: PrActInput) => Promise<PrActResult> } {
   const overHttp = useOverHttp();
   const client = useRef<PrFlowClient>(overHttp ? httpPrFlow() : (fixture ??= createFixturePrFlow()));
   const [view, setView] = useState<PrFlowView>(PR_FLOW_OFF);
+  const [answered, setAnswered] = useState<PrFlowRead>("reading");
   useEffect(() => {
     let live = true;
     let off = false;
@@ -51,8 +55,11 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; act: (input: PrA
           if (!live) return;
           off = !v.on;
           setView(v);
+          setAnswered("ready");
         })
-        .catch(() => {});
+        .catch(() => {
+          if (live) setAnswered("failed");
+        });
     };
     read();
     const timer = setInterval(read, pollMs);
@@ -66,7 +73,8 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; act: (input: PrA
   const act = useCallback(async (input: PrActInput) => {
     const result = await client.current.act(input);
     setView(result.view);
+    setAnswered("ready");
     return result;
   }, []);
-  return { view, act };
+  return { view, read: answered, act };
 }

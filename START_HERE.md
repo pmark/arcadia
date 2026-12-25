@@ -100,6 +100,8 @@ Open Operator from your Home Screen or an ordinary bookmark to see Zen. **Show m
 
 Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=1` or `?zen=0` link still selects its home view. Project, card, step and pairing links open their own destinations.
 
+To try the one calm screen in place of Zen on this device, open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
+
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
 ### The room display
@@ -3400,6 +3402,19 @@ Install or repair the symlink with:
 
 ```sh
 ln -sf "$(pwd)/scripts/arcadia" ~/.local/bin/arcadia
+```
+
+### Backing up a Project's files
+
+`arcadia backup` copies files a Project keeps out of Git, such as store videos
+and screenshots, to Google Drive and prints their links. The Project lists them
+in `.arcadia/backup.json`; see `docs/project-backups.md`:
+
+```sh
+arcadia backup configure     # once: choose the Google Drive folder
+arcadia backup run           # preview this Project's backup
+arcadia backup run --apply   # make a new dated copy
+arcadia backup links         # links to the latest copy
 ```
 
 ### Cleaning up worktrees and branches

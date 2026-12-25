@@ -164,7 +164,7 @@ describe("the import graph", () => {
     expect(css).not.toMatch(/--color-surface-canvas:/); // tokens.css's definitions stay in tokens.css
     const banners = [...css.matchAll(/\/\* -{10} (.+?) -{10} \*\//g)].map((m) => m[1]);
     expect(banners[0]).toMatch(/^Scope/);
-    expect(banners.at(-1)).toMatch(/^The room display/);
+    expect(banners.at(-1)).toMatch(/^The one calm screen/);
     expect(css.indexOf("---------- The room (views/Room.tsx)")).toBeLessThan(css.indexOf("---------- A thread (views/ThreadView.tsx)"));
   });
 });

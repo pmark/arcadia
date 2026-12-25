@@ -21,6 +21,9 @@ const tokens = (file: string) => JSON.parse(readFileSync(join(docs, "tokens", fi
 const LIGHT = tokens("base.tokens.json");
 const DARK = { ...LIGHT, ...tokens("base.dark.tokens.json") };
 const SCHEMES = { light: LIGHT, dark: DARK } as const;
+const patternCss = readFileSync(join(here, "../styles/card-pattern.css"), "utf8");
+const patternAlpha = Number(patternCss.match(/\.card-pattern \{[^}]*opacity:\s*([\d.]+);/)?.[1]);
+const shimmerAlpha = Number(patternCss.match(/var\(--color-ink-inverse\)\s+(\d+)%, transparent/)?.[1]) / 100;
 
 const val = (scheme: "light" | "dark", group: string, role: string) => {
   const v = (SCHEMES[scheme][group] ?? LIGHT[group])[role].$value as { hex: string; alpha?: number };
@@ -41,17 +44,18 @@ function skyColours(sky: SkyName, dark: boolean): RGB[] {
 }
 
 /** The lowest contrast of `fg` over each surface the room puts over its sky, with its tint. */
-function worst(slug: string, scheme: "light" | "dark", fg: (vars: Record<string, string>) => RGB): number {
+function worst(slug: string, scheme: "light" | "dark", fg: (vars: Record<string, string>) => RGB, decorationAlpha = 0): number {
   const room = ROOM_THEMES[slug];
   const vars = deriveBrand(room)[scheme];
   const accent = hexToRgb(vars["--scope-accent"]);
   const tint = Math.min(TINT_ALPHA_MAX, room.tintAlpha ?? 0);
+  const inverse = val(scheme, "ink", "inverse").rgb;
   let min = Infinity;
   for (const sky of skyColours(room.sky, scheme === "dark")) {
     for (const s of SURFACES) {
       const { rgb, alpha } = val(scheme, "surface", s);
       const bg = over(accent, tint, over(rgb, alpha, sky));
-      min = Math.min(min, contrast(fg(vars), bg));
+      min = Math.min(min, contrast(fg(vars), over(inverse, decorationAlpha, bg)));
     }
   }
   return min;
@@ -85,6 +89,16 @@ describe("rooms: colour, mark and sky for each current Project", () => {
 
     it.each(["light", "dark"] as const)("%s: accent-coloured text reads at 4.5:1 there too", (scheme) => {
       expect(worst(slug, scheme, (v) => hexToRgb(v["--scope-accent-text"]))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it.each(["light", "dark"] as const)("%s: text stays at 4.5:1 over the pattern and the brightest part of the shimmer", (scheme) => {
+      for (const alpha of [patternAlpha, shimmerAlpha, 1 - (1 - patternAlpha) * (1 - shimmerAlpha)]) {
+        expect(alpha).toBeGreaterThan(0);
+        for (const ink of INKS) {
+          expect(worst(slug, scheme, () => val(scheme, "ink", ink).rgb, alpha), ink).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(worst(slug, scheme, (v) => hexToRgb(v["--scope-accent-text"]), alpha)).toBeGreaterThanOrEqual(4.5);
+      }
     });
 
     it.each(["light", "dark"] as const)("%s: the accent edge reads at 3:1 there", (scheme) => {

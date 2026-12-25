@@ -10,6 +10,7 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
+import { CardPattern } from "../components/CardPattern.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { VelocityHomeRow } from "./Velocity.tsx";
 import { portfolioSettingsHref } from "../design/settingsRows.ts";
@@ -27,7 +28,7 @@ export function Portfolio() {
   // With the voice preview on, the Card the operator is talking about comes to the front.
   const focusId = useVoice()?.focusCardId ?? null;
 
-  if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" />;
+  if (!portfolio.data) return portfolio.state === "error" ? <Failed error={portfolio.error} /> : <Reading what="the portfolio" card="wide" />;
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
   const asking = (cards.data ?? []).filter(needsYouNow);
@@ -40,14 +41,15 @@ export function Portfolio() {
       <a className="btn" href={href({ name: "display" })}>Room display</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
-      {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" />}
+      {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
       <section aria-label="Projects">
         <BarKey />
         <div className="portfolio-grid">
           {projects.map((proj) => (
             <ProjectTile key={proj.slug} project={proj} />
           ))}
-          <a className="panel tile tile-new" href={href({ name: "new" })}>
+          <a className="panel tile tile-new card-surface" href={href({ name: "new" })}>
+            <CardPattern />
             <span className="tile-head">
               <span className="mark sz-lg tile-new-plus" aria-hidden="true">
                 +
@@ -110,7 +112,8 @@ export function ProjectTile({ project }: { project: ProjectSummary }) {
   const parts = barParts(project.counts);
   return (
     <Scope kind="project" brand={project.brand}>
-      <a className="panel tile" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })} data-paused={project.paused ? "" : undefined} aria-label={tileLabel(project)}>
+      <a className="panel tile card-surface" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })} data-paused={project.paused ? "" : undefined} aria-label={tileLabel(project)}>
+        <CardPattern />
         <div className="tile-head">
           <Mark brand={project.brand} size="lg" fallback={project.title} project={project.slug} decorative />
           <div className="grow">

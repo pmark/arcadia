@@ -176,9 +176,15 @@ With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking a
 
 ### Steps that arrive prepared (off by default)
 
+With `ARCADIA_TRIAGE=1`, Arcadia judges every open thing across the portfolio in one pass: who can act, how urgent, how important, and so whether to handle it, watch it, tell you now, hold it for your next visit or let it go (docs/loop.md, "Triage"). The shared order then leads with importance, and `GET /triage` serves the list and what Arcadia handled by itself in the last day. No screen shows it yet. Turn the switch off and the order is as it was.
+
 With `ARCADIA_PREPARED_STEPS=1`, a part of your own step can carry a message written for you: who it's for and every word, on the step. Change it if you like, then **Share** opens the phone's share sheet (**Copy** where there is none). Arcadia never sends it, and closing the share sheet changes nothing. When you say you sent it, the step waits for the reply until the day shown, leaves your next steps, and says nothing more is needed. It comes back once on that day; waiting never counts as putting it off. Rowan writes the message with `revise_step` (`message`, `message_to`, `message_part`), and **Put the earlier wording back** undoes any rewrite. In a board file it is `"message": { "to": "Sam", "body": "…" }` on an instruction. Turn the switch off and steps look as they did. Try it on fixtures: `?source=fixtures&prepared=1#/board/PPN-5`.
 
 The same switch puts everything about not doing a step now in one place. **Later** says when it comes back. Once you have put a step off twice, one other way sits beside it: **Write it for me** when the part asks you to contact someone and no message is written, **Talk it through** otherwise, and from the third time the question whether it is still needed. Nothing is asked and no notice is sent until you press it. **Not doing it** and **Already done** close the step in one tap, say so, and offer **Undo**; undoing also puts the step back in its plan, unless later work has started. A step finished anywhere says so and asks nothing more.
+
+### The one calm screen (off by default)
+
+**The one calm screen** (`?one=1`, remembered on this browser; `?one=0` turns it off). In place of Zen's home: one thing in front, finished where it stands, or "Nothing needs you"; everything else Arcadia is holding in one list; and one box for anything you want to say. Requests with one outside cause, such as an unpaid GitHub bill, are asked once, and "It's fixed" gives each its own "try again". What you put off with **Not now** waits in the list for this tab. Every other place is in the ••• menu. Try it on fixtures: `?source=fixtures&one=1`.
 
 ## Keep pull requests moving (PR flow, off by default)
 

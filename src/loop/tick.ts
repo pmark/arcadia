@@ -18,6 +18,7 @@ import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
+import { cardGaps } from "./notBuilt.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
@@ -30,6 +31,7 @@ import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } fro
 import { buildPersonaBrief, personaName } from "./personas.js";
 import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
+import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -160,6 +162,14 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
 
   await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
+  if (triageOn(deps.env)) {
+    try {
+      recordTriagePass(deps.store, deps.env ?? process.env, now());
+    } catch (error) {
+      // The record is a view of the tick's work; trouble writing it never fails the tick.
+      console.error(`Triage record not written: ${(error as Error).message}`);
+    }
+  }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
 
@@ -295,6 +305,22 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
   } catch {
     return;
   }
+  const judge = (ask: PermitAsk, options: ReturnType<typeof askOptions>) => {
+    const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
+      project: projectTitle(deps, slug),
+      slug,
+      workspace: worktreeFor(deps, workerId),
+      shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
+      repo: projectRepo(deps, slug),
+      isolatedBrowser: isolatedBrowserFor(deps, workerId)
+    }, options));
+    // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
+    // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
+    const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
+    // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
+    const allowed = plain?.tier === "routine" && auto && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete);
+    return { plain, auto, allowed };
+  };
   for (const ask of asks) {
     try {
       if (ask.answer === null && ask.cardId === null) {
@@ -315,14 +341,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const { action, detail } = describeAsk(ask.tool, ask.input);
         const who = personaName(task.persona);
         const options = askOptions(ask.tool, ask.input);
-        const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
-          project: projectTitle(deps, slug),
-          slug,
-          workspace: worktreeFor(deps, workerId),
-          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
-          repo: projectRepo(deps, slug),
-          isolatedBrowser: isolatedBrowserFor(deps, workerId)
-        }, options));
+        const { plain, auto, allowed } = judge(ask, options);
         // A rule the operator saved with "Always allow requests like this" answers it, in any Project, auto mode or not,
         // unless the request now reads as always-ask or its card would offer no allow.
         const standing = plain && plain.tier !== "always-ask" && options.some((option) => option.id === "allow") ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId)) : null;
@@ -330,11 +349,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
           continue;
         }
-        // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
-        // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
-        const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
-        // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
-        if (plain?.tier === "routine" && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete) && auto) {
+        if (plain && allowed) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
           continue;
         }
@@ -388,7 +403,15 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const standing = card.answer || card.plain?.tier === "always-ask" || !card.options.some((option) => option.id === "allow") ? null : standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId));
         if (standing) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
-          closeAskCardAllowed(deps.store, card.id, `Allowed by your rule "${standing.label}".`, at);
+          closeAskCardAllowed(deps.store, card.id, STANDING_OPTION, `Allowed by your rule "${standing.label}".`, at);
+          continue;
+        }
+        // Arcadia learned since this card went up that the request is routine (an update, or auto mode turned on): it no longer needs the operator.
+        const now = card.answer || ended ? null : judge(ask, askOptions(ask.tool, ask.input));
+        if (now?.plain && now.allowed) {
+          // Another answer may have got there first: then the next poll closes the card with that one.
+          const delivered = writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${now.plain.sentence}`, by: "auto" });
+          if (delivered) closeAskCardAllowed(deps.store, card.id, "allow", "Arcadia now knows this is routine, so it went ahead without you.", at);
           continue;
         }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
@@ -396,9 +419,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           if (shape) addStanding(deps.store.stateDir, { ...shape, from: { project: slug, cardId: card.id } }, at);
         }
         if (card.answer) {
-          const answer = card.answer.by === "arcadia"
+          // Two asks can share a card (a twin): one Arcadia allowed is allowed for both.
+          const wentAhead = card.answer.by === "arcadia" && (card.answer.optionId === "allow" || card.answer.optionId === STANDING_OPTION);
+          const answer = card.answer.by === "arcadia" && !wentAhead
             ? { behavior: "deny" as const, message: "Arcadia closed this question, so nothing was allowed.", by: "arcadia" as const }
-            : answerForOption(card.answer.optionId, card.answer.note);
+            : { ...answerForOption(card.answer.optionId, card.answer.note), ...(wentAhead ? { by: "auto" as const } : {}) };
           const delivered = writeAskAnswer(dir, ask.id, answer);
           // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
           if (!delivered && answer.behavior === "allow") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
@@ -542,10 +567,10 @@ function standingContext(deps: TickDeps, slug: string, workerId: string) {
 }
 
 /** Closes a card whose request a standing rule allowed. */
-function closeAskCardAllowed(store: LoopStore, cardId: string, note: string, at: Date): void {
+function closeAskCardAllowed(store: LoopStore, cardId: string, optionId: string, note: string, at: Date): void {
   store.updateCards((file) => {
     const card = file.cards.find((item) => item.id === cardId);
-    if (card && !card.answer) card.answer = { optionId: STANDING_OPTION, note, answeredAt: at.toISOString(), by: "arcadia" };
+    if (card && !card.answer) card.answer = { optionId, note, answeredAt: at.toISOString(), by: "arcadia" };
   });
 }
 
@@ -730,13 +755,16 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     nextStatus = "done";
     // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
     const noted = deployNote(outcome.summary);
+    // Done as written isn't all that was asked: what is left out comes before anything else (notBuilt.ts).
+    const gaps = cardGaps(plan, task, outcome, prs.length > 0);
+    const gapText = gaps.lines.length > 0 ? `${gaps.lines.join("\n")}\n\n` : "";
     // The loop's own operator app pulls merged main and restarts itself: no step to launch, nothing to Allow.
     const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted, env);
     const ship = selfShips ? null : noted;
     let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : "";
     if (ship) {
       try {
-        addDeployStep(store.stateDir, project, task, ship, prs, at);
+        addDeployStep(store.stateDir, project, task, ship, prs, at, gaps.missing);
         deployLine = `${deployCardLine(ship, prs.length > 0)}\n`;
       } catch (error) {
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
@@ -749,8 +777,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const kept = skillLines(outcome.report);
     const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
-      body: `${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
+      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${gaps.title}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
+      body: `${gapText}${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
       links
     }, at));
     if (done.kind === "raised") showArtifacts(done.card.id);
@@ -1485,7 +1513,7 @@ export function resumeBrief(message: string, attemptId: string, lead = "The oper
     "",
     message.trim(),
     "",
-    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line.",
+    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line. If anything the operator asked for is still not built, list it under notBuilt again: an empty list says it is built.",
     `Attempt id: ${attemptId}`
   ].join("\n");
 }

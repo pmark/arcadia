@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import type { DecisionCard, Portfolio, WorkPriority } from "../contract/operator.ts";
+import { frontsOf, heldRows, inPlainWords, pickFront, plainTitle, restWords, shortSince } from "./one.ts";
+
+const off = { on: false, waiting: 0 };
+const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
+  id, project: "garden", taskId: null, kind: "needs-you", questionKey: id, title: `Question ${id}?`, body: "", links: [], options: [{ id: "a", label: "A", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, ...extra
+});
+const billed = (id: string) => card(id, { kind: "failed", title: `Blocked: Fix PR #1: ${id}`, body: "Blocked by GitHub Actions billing.", options: [{ id: "unblocked", label: "Try again", consequence: "" }] });
+const ranked = (...targets: [("card" | "step"), string][]) =>
+  ({ revision: "r", rotationAvailable: true, ranked: targets.map(([kind, id]) => ({ id, project: "garden", title: id, target: { kind, id }, explanation: "", impact: null, consequenceAt: null, actionableAt: null, effortMinutes: null })) }) as unknown as WorkPriority;
+const NOW = Date.parse("2026-12-20T12:00:00Z");
+
+describe("what stands in front", () => {
+  it("follows the host's order, puts one cause where its first request stood and keeps the rest held", () => {
+    const { fronts, held } = frontsOf([card("a"), billed("b"), billed("c"), card("d")], ranked(["step", "S-1"], ["card", "c"], ["card", "a"], ["card", "b"]), off);
+    expect(fronts.map(({ key }) => key)).toEqual(["step:S-1", "cause:github-bill", "card:a"]);
+    expect(held.map(({ id }) => id)).toEqual(["d"]);
+  });
+
+  it("asks everything in Zen's order when the shared order is missing, and merges last", () => {
+    const { fronts, held } = frontsOf([card("f", { kind: "failed" }), card("a")], null, { on: true, waiting: 2 });
+    expect(fronts.map(({ key }) => key)).toEqual(["card:a", "card:f", "merge"]);
+    expect(held).toEqual([]);
+  });
+
+  it("loses no open request: each is in front, inside a cause, or held", () => {
+    const open = [card("a"), billed("b"), card("c"), billed("d"), card("e"), card("f", { kind: "fix-it", options: [] })];
+    const { fronts, held } = frontsOf(open, ranked(["card", "e"]), off);
+    const shown = fronts.flatMap((front) => (front.kind === "cause" ? front.cause.members.map((m) => m.card.id) : front.kind === "ask" || front.kind === "fix" ? [front.card.id] : []));
+    expect([...shown, ...held.map(({ id }) => id)].sort()).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(frontsOf(open, null, off).fronts.find(({ key }) => key === "card:f")?.kind).toBe("fix");
+  });
+
+  it("keeps what the operator is looking at when something more pressing arrives, and never brings back what they put off", () => {
+    const { fronts } = frontsOf([card("a"), card("b")], ranked(["card", "b"], ["card", "a"]), off);
+    expect(pickFront(fronts, "card:a", new Set())?.key).toBe("card:a");
+    expect(pickFront(fronts, null, new Set(["card:b"]))?.key).toBe("card:a");
+    expect(pickFront(fronts, "card:gone", new Set(["card:a", "card:b"]))).toBeNull();
+  });
+});
+
+describe("the list", () => {
+  const portfolio = {
+    brand: null,
+    projects: [
+      {
+        slug: "garden", title: "Garden", paused: false,
+        activeTasks: [
+          { id: "t1", title: "Fix PR #9: Water the beans", persona: "ellis", state: "working", startedAt: "2026-12-20T11:20:00Z", pending: [] },
+          { id: "t2", title: "Asked already", persona: "ellis", state: "stuck", pending: [] }
+        ],
+        recentTasks: [
+          { id: "t3", title: "Prune the roses", persona: "ellis", outcome: "done", startedAt: "", endedAt: "", summary: "Pruned.\nMore.", links: [], session: false },
+          { id: "t4", title: "Failed one", persona: "ellis", outcome: "failed", startedAt: "", endedAt: "", summary: null, links: [], session: false }
+        ],
+        plans: { toStart: [{ id: "p2", title: "Build a shed" }], running: 1, next: [{ id: "p1", title: "Plant garlic", paused: false }] }
+      }
+    ]
+  } as unknown as Portfolio;
+
+  it("holds what waits, moves, comes next and finished, and says a stuck task once", () => {
+    const open = [card("a"), card("b", { taskId: "t2" }), card("h")];
+    const { fronts, held } = frontsOf(open, ranked(["card", "a"], ["card", "b"]), off);
+    const rows = heldRows(portfolio, open, fronts, fronts[0], held, NOW);
+    expect(rows.map(({ title, glance }) => [title, glance])).toEqual([
+      ["Question b?", "For you"],
+      ["Water the beans", "40 min"],
+      ["Question h?", "Not yet"],
+      ["Plant garlic", "Up next"],
+      ["Build a shed", "Draft"],
+      ["Prune the roses", "Done"]
+    ]);
+    expect(rows.at(-1)?.said).toEqual(["Pruned."]);
+    expect(new Set(rows.map(({ key }) => key)).size).toBe(rows.length);
+  });
+
+  it("never calls it calm while a project can't be read, and lists that project", () => {
+    const unread = { ...portfolio, projects: [...portfolio.projects, { slug: "lab", title: "Lab", unavailable: "Its record is damaged." }] } as unknown as Portfolio;
+    expect([restWords(portfolio, 0, 0), restWords(portfolio, 1, 0), restWords(portfolio, 0, 1), restWords(unread, 0, 0)]).toEqual(["Nothing needs you.", "Nothing else needs you.", "Nothing needs you yet.", "One project can't be read right now."]);
+    // A record behind the order couldn't be read: never calm, also with things put off or held back.
+    expect([restWords(portfolio, 0, 0, true), restWords(portfolio, 1, 0, true), restWords(portfolio, 0, 1, true)]).toEqual(Array(3).fill("Arcadia couldn't check everything."));
+    expect(heldRows(unread, [], [], null, [], NOW)[0]).toMatchObject({ title: "Lab", said: ["Its record is damaged."] });
+  });
+
+  it("shows technical words only when asked for", () => {
+    const row = heldRows({ projects: [{ slug: "g", title: "Garden", activeTasks: [{ id: "t9", title: "Fix src/app.ts for task_ab12", state: "building", lastOutput: "Ran `pnpm test`" }] }] } as unknown as Portfolio, [], [], null, [], NOW)[0];
+    expect(row).toMatchObject({ title: "A piece of work", said: ["Being worked on now."], exact: "Fix src/app.ts for task_ab12\nRan `pnpm test`" });
+    expect(inPlainWords("Water the beans", [], "x")).toEqual({ title: "Water the beans" });
+  });
+
+  it("reads titles without the loop's prefixes, and time in whole units", () => {
+    expect(plainTitle("Blocked: Fix PR #12: Tidy the header")).toBe("Tidy the header");
+    expect(plainTitle("Fix PR #12:")).toBe("Fix PR #12:");
+    expect(plainTitle("Tidy the header")).toBe("Tidy the header");
+    const ago = (minutes: number) => shortSince(new Date(NOW - minutes * 60_000).toISOString(), NOW);
+    expect([ago(0), ago(59), ago(61), ago(47 * 60), ago(72 * 60), shortSince(undefined, NOW), ago(-5)]).toEqual(["now", "59 min", "1 h", "47 h", "3 days", "", ""]);
+  });
+});
