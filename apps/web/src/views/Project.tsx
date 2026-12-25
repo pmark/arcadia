@@ -25,7 +25,7 @@ import { ProjectVelocity } from "./Velocity.tsx";
 import { LibraryList } from "./Library.tsx";
 import { SettingsView } from "./Settings.tsx";
 
-export type FullProject = LoopProject & { brand: Brand | null };
+export type FullProject = LoopProject & { brand: Brand | null; icon?: string | null };
 
 /**
  * What Pause affects, and what it leaves alone, as the loop applies it
@@ -106,7 +106,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
       <Stale read={project} />
       <header className="project-head row panel">
         <span className="project-head-mark">
-          <Mark brand={p.brand} size="xl" fallback={p.title} />
+          <Mark brand={p.brand} size="xl" fallback={p.title} icon={p.icon} project={p.slug} />
         </span>
         <div className="grow">
           <h1 className="t-title project-title">{p.title}</h1>

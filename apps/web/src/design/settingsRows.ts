@@ -11,7 +11,7 @@
  *   #/settings                        the portfolio's Settings (shared by every project)
  *   #/settings/:row[/:field]          one of its rows open, optionally one field
  */
-export const ROOM_ROWS = ["name", "instructions", "repository", "review", "push", "caps", "look", "links"] as const;
+export const ROOM_ROWS = ["name", "instructions", "repository", "review", "push", "caps", "look", "icon", "links"] as const;
 export type RoomRow = (typeof ROOM_ROWS)[number];
 
 export const CAPS_FIELDS = ["at-once", "starts", "tries", "quiet", "longest", "auto", "pause", "day"] as const;
@@ -25,6 +25,7 @@ export const ROW_FIELDS: { readonly [R in RoomRow]: readonly string[] } = {
   push: ["choice", "ntfy", "pushover", "discord"],
   caps: CAPS_FIELDS,
   look: ["colour", "mark"],
+  icon: ["choice", "path"],
   links: ["address"]
 };
 

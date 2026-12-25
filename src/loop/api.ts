@@ -120,7 +120,7 @@ import type {
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
-import { DIGEST_MAX_MINUTES, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
+import { DIGEST_MAX_MINUTES, iconChoiceProblem, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
 import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFilePath, withPushSecrets } from "./push.js";
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
@@ -631,6 +631,11 @@ export class LoopApi {
       const problem = reviewSkillProblem(settings.reviewSkill);
       if (problem) throw new Error(problem);
       settings = { ...settings, reviewSkill: settings.reviewSkill.trim() };
+    }
+    if (settings.icon !== undefined) {
+      const problem = typeof settings.icon === "string" ? iconChoiceProblem(settings.icon) : "icon must be text.";
+      if (problem) throw new Error(problem);
+      settings = { ...settings, icon: settings.icon.trim().replace(/\\/g, "/") };
     }
     if (settings.timeZone !== undefined) {
       let ok = typeof settings.timeZone === "string" && settings.timeZone.trim().length > 0;

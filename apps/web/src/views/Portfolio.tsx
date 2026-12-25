@@ -115,7 +115,7 @@ export function ProjectTile({ project }: { project: ProjectSummary }) {
       <a className="panel tile card-surface" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })} data-paused={project.paused ? "" : undefined} aria-label={tileLabel(project)}>
         <CardPattern />
         <div className="tile-head">
-          <Mark brand={project.brand} size="lg" fallback={project.title} decorative />
+          <Mark brand={project.brand} size="lg" fallback={project.title} project={project.slug} decorative />
           <div className="grow">
             <div className="t-heading tile-title">{project.title}</div>
             <StatusPair status={project.health} size="sm" word={tileStatusWord(project)} />

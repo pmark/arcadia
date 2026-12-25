@@ -31,6 +31,8 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /** Which of its own icons the Project shows (ICON_AUTO, unset: the first found; ICON_NONE: the room mark; else a repo-relative image file). */
+  icon?: string;
   /**
    * Auto mode; unset means on. Routine worker steps (look, test, build inside
    * its own copy) are approved with no card; going live, deleting, keys and
@@ -61,7 +63,7 @@ export type RoomPush = "follow" | "quiet" | PushChannel[];
 export const INSTRUCTIONS_MAX = 2_000;
 
 /** What a project's Settings view may change in one save (LoopApi.updateSettings). */
-export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links"] as const;
+export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links", "icon"] as const;
 export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
 
 /** A room's look, changed from its Settings (LoopApi.setTheme): one accent and one emoji mark (empty: the name's first letter). */
@@ -74,6 +76,21 @@ export interface ThemeInput {
 
 /** The mark that keeps (or puts back) the room's own drawn .svg mark (docs/design/themes/README.md). */
 export const DRAWN_MARK = "drawn";
+
+/** The Project's icon setting (LoopSettings.icon): the first icon found in its folder. Mirrors src/loop/types.ts. */
+export const ICON_AUTO = "auto";
+/** The Project's icon setting: no icon, the room's own mark. */
+export const ICON_NONE = "none";
+
+/** A Project's own icons, as its Settings offers them (apps/web/server/projectIcon.ts). */
+export interface ProjectIcons {
+  /** The setting: ICON_AUTO, ICON_NONE or a repo-relative file. */
+  choice: string;
+  /** The icon the rooms show now, or null for the room mark. */
+  current: { path: string; url: string } | null;
+  /** Icon files found in the usual places, best first, each with a preview address. */
+  found: { path: string; url: string }[];
+}
 
 /** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
 export interface ProjectMove {
@@ -1075,6 +1092,8 @@ export interface ProjectSummary {
   slug: string;
   title: string;
   brand: Brand | null;
+  /** The address of the Project's own app icon (apps/web/server/projectIcon.ts), or null for the room mark. Absent from older hosts. */
+  icon?: string | null;
   /** The one-sentence summary DESIGN.md §5 allows a screen. */
   summary: string;
   /** A wait must stay readable in full, including on compact tiles. */
@@ -1384,7 +1403,9 @@ export interface OperatorSource {
   watchSessions?(agent: SessionAgent, on: boolean): Promise<DirectSessionsView>;
   /** The operator links a session to a Project and, optionally, a task. Grants the session nothing. */
   linkSession?(input: SessionLink): Promise<DirectSessionsView>;
-  project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
+  project(slug: string): Promise<LoopProject & { brand: Brand | null; icon?: string | null }>;
+  /** The Project's own icons found in its folder, for its Settings. Absent on older hosts. */
+  projectIcons?(slug: string): Promise<ProjectIcons>;
   personas(): Promise<Persona[]>;
 
   /** With `about` (a thread key, e.g. task:t1), only that thread's messages. */
@@ -1564,6 +1585,8 @@ export interface OperatorSource {
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
   readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+  /** Server side only: the Project's icon bytes (its chosen or found icon, or `path` for a Settings preview), or null. */
+  readProjectIcon?(slug: string, path?: string | null): Promise<{ bytes: Uint8Array; type: string } | null>;
 }
 
 /** Every picture file an artifact names (mirror src/loop/artifacts.ts). */

@@ -37,6 +37,7 @@ import type { PrFlow } from "./prFlow.ts";
 import { APP_UPDATE_OFF, APP_UPDATE_PATH } from "../src/contract/appUpdate.ts";
 import type { SelfRestart } from "./selfRestart.ts";
 import { ASSET_ROUTE, type AssetReader } from "./workspaceAssets.ts";
+import { PROJECT_ICON_PATH } from "./projectIcon.ts";
 import { ASK_ROUTE_PATH, MAX_PICTURES, MAX_PICTURE_BYTES, PICTURES_PATH, checkTurnInput } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
 import type { AskRouter } from "./askRoute.ts";
@@ -394,6 +395,8 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (path === LAB_ASK_PATH) return send(res, 200, await opts.lab.ask(check(checkLabAsk(body))));
         return send(res, 200, await opts.lab.graduate(check(checkGraduate(body))));
       }
+      const icon = req.method === "GET" ? PROJECT_ICON_PATH.exec(path) : null;
+      if (icon) return await sendProjectIcon(res, source, icon[1], url.searchParams.get("path"), url.searchParams.has("v"));
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
       const library = req.method === "GET" ? LIBRARY_ROUTE.exec(path) : null;
@@ -465,6 +468,23 @@ async function sendArtifact(res: ServerResponse, source: OperatorSource, cardId:
   res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("cache-control", "private, max-age=300");
+  res.end(found.bytes);
+}
+
+/**
+ * A Project's own icon (projectIcon.ts): an image file inside its folder,
+ * never one outside it. Same guards as a card picture, so an SVG opened on
+ * its own can't run in the app's origin. An address with `v` names one
+ * version of the file, so the browser may keep it for a day.
+ */
+async function sendProjectIcon(res: ServerResponse, source: OperatorSource, slug: string, path: string | null, versioned: boolean): Promise<void> {
+  const found = source.readProjectIcon ? await source.readProjectIcon(slug, path) : null;
+  if (!found) return send(res, 404, { error: "not_found", message: "This project has no such icon" });
+  res.statusCode = 200;
+  res.setHeader("content-type", found.type);
+  res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("cache-control", versioned ? "private, max-age=86400" : "private, max-age=300");
   res.end(found.bytes);
 }
 

@@ -124,7 +124,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
       <CardPattern loading={busy || soon?.kind === "sending"} />
       <div className="row">
         <StatusGlyph status={status} size="lg" />
-        {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
+        {project && <Mark brand={project.brand} size="md" fallback={project.title} project={card.project} />}
         <h3 id={qid} className="t-heading grow">
           {plain ? plain.sentence : card.title}
         </h3>
@@ -371,7 +371,7 @@ function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: Fi
       <CardPattern loading={busy} />
       <div className="row">
         <StatusGlyph status={sealed ? "done" : "failed"} size="lg" />
-        {project && <Mark brand={project.brand} size="md" fallback={project.title} />}
+        {project && <Mark brand={project.brand} size="md" fallback={project.title} project={card.project} />}
         <h3 id={qid} className="t-heading grow">
           {sealed ? sealedTitle : card.title}
         </h3>

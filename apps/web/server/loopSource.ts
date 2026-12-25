@@ -16,9 +16,13 @@ import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { findProjectIcon, ICON_MAX_BYTES, iconCandidates, iconPathProblem, projectIconUrl, readProjectIcon } from "./projectIcon.ts";
 import {
+  ICON_AUTO,
+  ICON_NONE,
   OperatorError,
   artifactPath,
+  type ProjectIcons,
   type Board,
   type TaskAttempt,
   type BoardStep,
@@ -220,6 +224,8 @@ export interface LoopSourceOptions {
   portfolio?: { id: string; title: string; brand: Brand | null };
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
+  /** Override where a Project's own icon is looked for; default its folder (projectIcon.ts). */
+  iconRoot?: (project: LoopProject) => string;
   now?: () => Date;
   /** Absent (the default): Launch is refused with the reason below. */
   launch?: BoardLauncher;
@@ -283,6 +289,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const threads = opts.threadsFile ? new ThreadStore(opts.threadsFile) : null;
   const visits = new VisitStore(opts.visitsFile);
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
+  const iconRoot = opts.iconRoot ?? ((p: LoopProject) => p.repoPath);
+  // The Project's own app icon, by address; a fault in its folder is no icon, never a broken room.
+  const iconFor = (p: LoopProject): string | null => {
+    try {
+      const file = findProjectIcon(iconRoot(p), p.settings.icon);
+      return file ? projectIconUrl(p.slug, file) : null;
+    } catch {
+      return null;
+    }
+  };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
@@ -440,7 +456,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const cards = api.listCards({ open: true });
         const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
           if (s.unavailable) return {
-            slug: s.slug, title: s.title, brand: null, summary: s.unavailable, unavailable: s.unavailable,
+            slug: s.slug, title: s.title, brand: null, icon: null, summary: s.unavailable, unavailable: s.unavailable,
             health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null,
             milestoneEvidence: { status: "unknown" }
           };
@@ -454,6 +470,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             slug: s.slug,
             title: s.title,
             brand: brandFor(p),
+            icon: iconFor(p),
             summary: p.settings.paused ? "Paused." : (wait ?? active?.outcome ?? s.blockedBy ?? "Nothing planned."),
             summaryIsWait: !!wait,
             health: needsYou ? "attention" : projectHealth(p),
@@ -488,7 +505,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         const p = api.readableProject ? guard(() => api.readableProject!(slug)) : project(slug);
         const launchers = opts.devServices?.list(slug) ?? [];
-        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
+        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), icon: iconFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
       }),
 
     personas: () =>
@@ -711,7 +728,39 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         })
       ),
     // The Settings view: every row writes through the loop's own verbs and checks.
-    updateSettings: (slug, patch) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, patch))),
+    updateSettings: (slug, patch) =>
+      Promise.resolve().then(() => {
+        // A chosen icon file must be an icon inside the Project's own folder before it is kept.
+        const icon = patch.icon?.trim().replace(/\\/g, "/");
+        if (icon && icon !== ICON_AUTO && icon !== ICON_NONE) {
+          const problem = iconPathProblem(icon);
+          if (problem) throw new OperatorError("invalid", problem);
+          if (!findProjectIcon(iconRoot(project(slug)), icon))
+            throw new OperatorError("invalid", `${icon} isn't an image inside the project's folder (at most ${ICON_MAX_BYTES / 1024} KB).`);
+        }
+        return guard(() => api.updateSettings(slug, icon ? { ...patch, icon } : patch));
+      }),
+    projectIcons: (slug) =>
+      Promise.resolve().then((): ProjectIcons => {
+        const p = project(slug);
+        const root = iconRoot(p);
+        const choice = p.settings.icon?.trim() || ICON_AUTO;
+        const current = findProjectIcon(root, choice);
+        return {
+          choice,
+          current: current ? { path: current.path, url: projectIconUrl(p.slug, current) } : null,
+          found: iconCandidates(root, { fresh: true }).map((f) => ({ path: f.path, url: projectIconUrl(p.slug, f, true) }))
+        };
+      }),
+    readProjectIcon: async (slug, path) => {
+      let p: LoopProject;
+      try {
+        p = api.getProject(slug);
+      } catch {
+        return null;
+      }
+      return readProjectIcon(iconRoot(p), p.settings.icon, path ?? null);
+    },
     moveProject: (slug, input) =>
       guardAsync(async () => {
         if (!api.moveProject) throw new OperatorError("unavailable", "This loop can't move a project's folder yet; update the Arcadia checkout.");

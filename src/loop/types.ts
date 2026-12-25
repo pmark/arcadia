@@ -389,6 +389,12 @@ export interface LoopProjectSettings {
    */
   reviewSkill?: string;
   /**
+   * Which of its own icons the Project shows in the Operator app: "auto"
+   * (unset; the first found in its folder), "none" (the room's drawn mark),
+   * or a repo-relative image file. Arcadia only reads the file.
+   */
+  icon?: string;
+  /**
    * Auto mode (unset means on): routine worker requests are approved without
    * a card. Claude Code workers run with its own auto mode (a classifier
    * approves low-risk steps), and Arcadia approves asks its plain-language
@@ -573,6 +579,18 @@ export function pushAllows(choice: RoomPush | undefined, channel: string): boole
 }
 
 export const REVIEW_SKILL_AUTO = "auto";
+
+/** The icon setting's values besides a file (LoopProjectSettings.icon). */
+export const ICON_AUTO = "auto";
+export const ICON_NONE = "none";
+
+/** null when an icon setting is usable; otherwise why not. The app checks the file itself before saving. */
+export function iconChoiceProblem(value: string): string | null {
+  const v = value.trim().replace(/\\/g, "/");
+  if (v === ICON_AUTO || v === ICON_NONE) return null;
+  if (/\.(png|jpe?g|webp|gif|svg|ico)$/i.test(v) && !v.startsWith("/") && !/^[a-z]:/i.test(v) && !v.split("/").includes("..") && !v.includes("\0") && v.length <= 300) return null;
+  return 'icon must be "auto", "none", or a repo-relative image file like public/icon.png.';
+}
 
 /** null when a reviewSkill setting is usable; otherwise why not. */
 export function reviewSkillProblem(value: string): string | null {

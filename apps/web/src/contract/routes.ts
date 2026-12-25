@@ -33,6 +33,8 @@ export function checkSettingsPatch(body: unknown): SettingsPatch {
       if (typeof value !== "string" || !validZone(value)) throw new OperatorError("invalid", "timeZone must be an IANA time zone, like America/Los_Angeles");
     } else if (key === "reviewSkill") {
       if (typeof value !== "string" || value.length > 200) throw new OperatorError("invalid", "reviewSkill must be text");
+    } else if (key === "icon") {
+      if (typeof value !== "string" || !value.trim() || value.length > 300) throw new OperatorError("invalid", 'icon must be "auto", "none" or a file inside the project\'s folder');
     } else if (key === "instructions") {
       if (typeof value !== "string" || value.trim().length > INSTRUCTIONS_MAX) throw new OperatorError("invalid", `Standing instructions are at most ${INSTRUCTIONS_MAX} characters`);
     } else if (key === "push") {
@@ -496,6 +498,14 @@ export const ROUTES = {
       }
       if (!input.repoPath && !input.memoryIndex) throw new OperatorError("invalid", "Give repoPath or memoryIndex");
       return s.moveProject(p(pr, "slug"), input);
+    }
+  },
+  projectIcons: {
+    method: "GET",
+    path: "/projects/:slug/icons",
+    call: (s, pr) => {
+      if (!s.projectIcons) throw new OperatorError("unavailable", SETTINGS_OFF);
+      return s.projectIcons(p(pr, "slug"));
     }
   },
   setTheme: {
