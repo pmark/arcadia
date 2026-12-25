@@ -87,6 +87,19 @@ describe("finding a Project's own icon, read-only", () => {
     expect(findProjectIcon(h.broken, "public/logo.svg")).toBeNull();
   });
 
+  it("takes an SVG whose <svg> comes after a long prolog, comment or metadata block", () => {
+    const h = host();
+    const long = `<?xml version="1.0" encoding="UTF-8"?>\n<!-- ${"made by a drawing app; ".repeat(200)} -->\n<!DOCTYPE svg>\n${SVG}`;
+    expect(long.indexOf("<svg")).toBeGreaterThan(4096);
+    put(h.plain, "public/icon.svg", long);
+    expect(iconCandidates(h.plain, { fresh: true }).map((f) => f.path)).toEqual(["public/icon.svg"]);
+    expect(findProjectIcon(h.plain, "public/icon.svg")).toMatchObject({ type: "image/svg+xml" });
+    expect(readProjectIcon(h.plain, null, "public/icon.svg")?.bytes.toString()).toBe(long);
+    // A long file that never holds an <svg> is still no icon.
+    put(h.broken, "public/long.svg", `<html>${" ".repeat(8000)}</html>`);
+    expect(findProjectIcon(h.broken, "public/long.svg")).toBeNull();
+  });
+
   it("reads only image files inside the folder, at most the cap", () => {
     const h = host();
     for (const bad of ["../secret.png", "/etc/hosts", "README.md", "ios/App/App/Assets.xcassets/AppIcon.appiconset/huge.png", "public/../../secret.png", "missing.png"])

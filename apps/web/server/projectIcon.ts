@@ -98,7 +98,10 @@ function open(repoPath: string, rel: string, bytes = false): (IconFile & { bytes
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size === 0 || stat.size > ICON_MAX_BYTES) return null;
-    const length = bytes ? stat.size : Math.min(stat.size, 1024);
+    // An SVG's <svg> may follow a long prolog, comment or metadata block, so
+    // its whole (capped) file is read; the binary formats announce themselves
+    // in their first bytes.
+    const length = bytes || type === "image/svg+xml" ? stat.size : Math.min(stat.size, 1024);
     const buf = Buffer.alloc(length);
     let read = 0;
     while (read < length) {
@@ -106,7 +109,7 @@ function open(repoPath: string, rel: string, bytes = false): (IconFile & { bytes
       if (n === 0) break;
       read += n;
     }
-    const head = buf.subarray(0, Math.min(read, 1024));
+    const head = buf.subarray(0, type === "image/svg+xml" ? read : Math.min(read, 1024));
     // An .svg must hold an <svg>; any other must be the very format its extension names.
     if (sniff(head) !== type) return null;
     return { path, type, size: stat.size, mtimeMs: stat.mtimeMs, ...(bytes ? { bytes: buf.subarray(0, read) } : {}) };
