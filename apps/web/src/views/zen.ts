@@ -3,9 +3,11 @@
  * portfolio, a smaller line under it, and the asks in the order Zen shows
  * them. Pure, so the same words are tested, shown and spoken.
  */
-import type { CardOption, DecisionCard, Portfolio, ProjectSummary } from "../contract/operator.ts";
+import { PERSONA_IDS, type CardOption, type DecisionCard, type Portfolio, type ProjectSummary } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { waitFacts } from "../design/waitFacts.ts";
+import { personaName } from "../contract/personaNames.ts";
 
 const NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
@@ -29,6 +31,8 @@ export function zenAsks(open: readonly DecisionCard[]): DecisionCard[] {
   return [...asking.filter((card) => card.kind === "needs-you"), ...asking.filter((card) => card.kind !== "needs-you")];
 }
 
+export const ZEN_UNCHECKED = "Arcadia couldn't check everything.";
+
 export interface ZenState {
   /** The page heading: "All calm." or "One thing needs you." */
   sentence: string;
@@ -37,11 +41,17 @@ export interface ZenState {
   asks: DecisionCard[];
 }
 
-export function zenState(portfolio: Portfolio, open: readonly DecisionCard[]): ZenState {
-  const asks = zenAsks(open);
+/** `unread`: a record behind the order couldn't be read, so with nothing to show it says so. Not knowing isn't calm. */
+export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[], unread = false): ZenState {
+  const asks = ranked ?? zenAsks(open);
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";
+  const unavailable = portfolio.projects.filter((project) => project.unavailable).length;
+  const unavailableLine = unavailable === 0 ? "" :
+    `${cap(count(unavailable))} ${unavailable === 1 ? "project is" : "projects are"} unavailable.`;
   if (asks.length === 0) {
+    if (unavailableLine) return { sentence: unavailableLine, line: movingLine, asks };
+    if (unread) return { sentence: ZEN_UNCHECKED, line: [movingLine, "Something may need you."].filter(Boolean).join(" "), asks };
     const line = portfolio.projects.length === 0 ? "No projects yet." : [movingLine, "Nothing needs you."].filter(Boolean).join(" ");
     return { sentence: "All calm.", line, asks };
   }
@@ -49,7 +59,7 @@ export function zenState(portfolio: Portfolio, open: readonly DecisionCard[]): Z
   const where = portfolio.projects.find((project) => project.slug === asks[0].project);
   // Plain words only (§6): the ask's own words, or Arcadia's when they would leak.
   const words = zenWords(askWords(asks[0]), portfolio.projects) ?? ZEN_UNEXPLAINED;
-  const line = `${where ? `${zenProjectName(where, portfolio.projects)}: ` : ""}${words}`;
+  const line = [`${where ? `${zenProjectName(where, portfolio.projects)}: ` : ""}${words}`, unavailableLine].filter(Boolean).join(" ");
   return { sentence, line, asks };
 }
 
@@ -115,6 +125,9 @@ export function zenWords(text: string | null | undefined, projects: readonly Pic
   const t = (text ?? "").trim();
   if (!t) return null;
   if (LEAKS.some((re) => re.test(t))) return null;
+  // A name the operator gave an agent in Settings is a persona name too.
+  const chosen = PERSONA_IDS.map(personaName).filter((name) => !PERSONA_NAMES.includes(name));
+  if (chosen.some((name) => new RegExp(`(?<![\\p{L}\\d_-])${escapeRe(name)}(?![\\p{L}\\d_-])`, "u").test(t))) return null;
   for (const p of projects) {
     if (p.slug === p.title.toLowerCase()) continue;
     if (new RegExp(`(?<![\\w-])${escapeRe(p.slug)}(?![\\w-])`).test(t)) return null;
@@ -174,7 +187,7 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
   const permit = card.questionKey.startsWith("permit:");
   const exact = plain?.request ?? (permit ? card.body.trim() || null : null);
   const choice = (o: CardOption, suggested: boolean): ZenChoice => ({ optionId: o.id, label: o.label, consequence: o.consequence, suggested });
-  const facts = plain
+  const details = plain
     ? [
         { term: "Happens", value: plain.happens },
         { term: "Undo", value: plain.undo },
@@ -185,6 +198,8 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
         return value ? [{ term: f.term, value }] : [];
       })
     : [];
+  const timing = card.kind === "needs-you" || card.wait ? waitFacts(card.wait) : [];
+  const facts = [...details, ...timing];
   const words = zenWords(plain ? plain.sentence : card.title, projects) ?? (isStartCard(card) ? startFallback(card, projects) : null);
   const safeId = plain?.safe.optionId ?? null;
   const safe = card.options.find((o) => o.id === safeId) ?? null;
@@ -194,7 +209,7 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
     return {
       sentence: words ? words.replace(/[.?!]*$/, ".") : ZEN_UNEXPLAINED,
       line: words ? "" : "Look closer?",
-      facts: words ? facts : [],
+      facts: words ? facts : timing,
       big: safe && zenWords(safe.label, projects) ? [choice(safe, false)] : [],
       other: [],
       lookCloser: true,

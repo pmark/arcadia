@@ -1,0 +1,348 @@
+/* ---------- Activity (#/activity, views/Activity.tsx): who works on what, and what moved ---------- */
+/* DESIGN.md §5a: a list screen's column, every word on a panel, one-line rows that open in place. */
+.activity-page {
+  max-width: var(--size-column-list);
+  width: 100%;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.activity-page :is(h2, h3, p) {
+  margin: 0;
+}
+.activity-head,
+.activity-section {
+  gap: var(--space-gap-related);
+}
+.activity-section-head {
+  min-height: var(--size-target-min);
+}
+.activity-section-head > .t-small {
+  white-space: nowrap;
+}
+/* Counts: glyph and number, the word beside it; zeros are never drawn. */
+.activity-counts {
+  gap: var(--space-gap-tight) var(--space-gap-group);
+}
+.activity-counts strong {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  color: var(--color-ink-primary);
+}
+.activity-count-glyph {
+  display: inline-flex;
+}
+.activity-count-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  min-height: var(--size-target-min);
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-control);
+}
+.activity-count-link:hover strong {
+  text-decoration: underline;
+}
+/* Filters: one compact control row inside the panel it filters. */
+.activity-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.activity-filter {
+  display: grid;
+  gap: var(--space-gap-tight);
+  min-width: 0;
+}
+/* Lists: one panel of rows; each row a sunken line that opens in place. */
+.activity-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.activity-item {
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+}
+.activity-item-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  padding: calc(var(--space-gap-tight) / 2) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  list-style: none;
+  cursor: pointer;
+}
+.activity-item-line::-webkit-details-marker {
+  display: none;
+}
+.activity-item-line:hover .step-title {
+  text-decoration: underline;
+}
+.activity-item-line .step-title {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.activity-item > details[open] > .activity-item-line .chevron,
+details.activity-item[open] > .activity-item-line .chevron,
+.activity-earlier[open] > .activity-fold .chevron {
+  transform: rotate(45deg);
+}
+.activity-fold {
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-secondary);
+  list-style: none;
+  cursor: pointer;
+}
+.activity-fold::-webkit-details-marker {
+  display: none;
+}
+.activity-earlier[open] > .activity-fold {
+  margin-bottom: var(--space-gap-tight);
+}
+/* An open row shows its whole title. */
+.activity-item details[open] > .activity-item-line .step-line,
+details.activity-item[open] > .activity-item-line .step-line {
+  white-space: normal;
+  flex-wrap: wrap;
+  column-gap: var(--space-gap-tight);
+}
+.activity-item details[open] > .activity-item-line .step-latest {
+  flex: 1 1 auto;
+}
+.activity-item details[open] > .activity-item-line .step-title {
+  overflow: visible;
+  text-overflow: clip;
+}
+.activity-glance {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.activity-detail {
+  gap: var(--space-gap-tight);
+  padding: 0 var(--space-inset-control) var(--space-gap-related);
+  /* Line up under the title, past the glyph. */
+  padding-inline-start: calc(var(--space-inset-control) + var(--size-glyph-mark) + var(--space-gap-related) - var(--space-gap-tight));
+  color: var(--color-ink-secondary);
+}
+.activity-output {
+  display: grid;
+  gap: calc(var(--space-gap-tight) / 2);
+  color: var(--color-ink-primary);
+}
+.activity-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-gap-tight);
+  /* Quiet buttons line their words up with the text above. */
+  margin-inline-start: calc(-1 * var(--space-inset-control));
+}
+.activity-links > .muted {
+  padding-inline: var(--space-inset-control);
+}
+.activity-link-form > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+}
+.activity-link-form > summary::-webkit-details-marker {
+  display: none;
+}
+.activity-link-form[open] {
+  flex-basis: 100%;
+  padding-inline-start: var(--space-inset-control);
+}
+.activity-link-form form {
+  align-items: end;
+}
+.activity-link-submit {
+  align-self: end;
+}
+/* History: a feed grouped by day, one still line per event. */
+.activity-day {
+  gap: var(--space-gap-tight);
+}
+.activity-day + .activity-day {
+  margin-top: var(--space-gap-related);
+}
+.activity-time {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.activity-more {
+  justify-self: start;
+  align-self: flex-start;
+}
+.activity-gaps {
+  margin: 0;
+  padding-inline-start: 1.1em;
+}
+/* Watching each coding agent's sessions: the operator's consent, one button each, wrapping on a phone. */
+.activity-watch {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+@media (max-width: 700px) {
+  /* On a phone the Project name gives way to the title while the row is closed; the open row says it. */
+  details:not([open]) > .activity-item-line .step-latest {
+    display: none;
+  }
+  /* Titles show in full over two lines, as Focus's rows do on a phone. */
+  .activity-item-line .step-line {
+    white-space: normal;
+  }
+  /* Open on a phone: the mark and the whole title share the first line; the Project takes the next. */
+  .activity-item details[open] > .activity-item-line .step-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .activity-item details[open] > .activity-item-line .step-latest {
+    flex: 1 0 100%;
+  }
+  details:not([open]) > .activity-item-line .step-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: var(--type-small-line-height);
+  }
+  .activity-detail {
+    padding-inline-start: var(--space-inset-control);
+  }
+  /* History keeps what happened, where and by whom for a screen reader when the phone hides it from the eye. */
+  .activity-day .step-row.compact .step-latest {
+    display: inline;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* The Lab's idea board (views/IdeaBoard.tsx): calm, folded, never a wall of text. */
+.idea-board-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.idea-setting {
+  gap: var(--space-gap-tight);
+  max-width: 22rem;
+}
+.idea-range {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.idea-list,
+.idea-requests {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-related);
+}
+.idea,
+.idea-request {
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  gap: var(--space-gap-tight);
+}
+.idea-request[data-kind="suggestion"] {
+  border-style: dashed;
+}
+.idea-row {
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+}
+.idea-words {
+  overflow-wrap: anywhere;
+}
+.idea-more {
+  align-self: flex-start;
+}
+.idea-tag {
+  white-space: nowrap;
+}
+.idea-add[data-dragging] {
+  outline: 2px dashed var(--color-line-subtle);
+  outline-offset: 4px;
+}
+
+
+/* The Zen composer (components/ZenComposer.tsx): one calm full screen for saying or writing a message. */
+.zen-composer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--elevation-overlay-z) + 1);
+  background: var(--color-surface-canvas);
+  color: var(--color-ink-primary);
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  padding: max(env(safe-area-inset-top), var(--space-gap-related)) var(--space-inset-card) max(env(safe-area-inset-bottom), var(--space-gap-related));
+}
+.zen-composer-inner {
+  width: 100%;
+  max-width: 46rem;
+  min-height: 100%;
+  gap: var(--space-gap-related);
+}
+.zen-composer-top {
+  align-items: center;
+}
+.zen-composer-page {
+  flex: 1 1 auto;
+  min-height: 40vh;
+  width: 100%;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--type-title-size);
+  line-height: 1.5;
+}
+.zen-composer-page:focus-visible {
+  box-shadow: inset 0 -2px 0 var(--color-line-subtle);
+}
+.zen-composer-heard {
+  min-height: 1.5em;
+  color: var(--color-ink-muted);
+}
+.zen-composer-reply {
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-left: 3px solid var(--color-line-subtle);
+  color: var(--color-ink-secondary);
+  max-height: 30vh;
+  overflow: auto;
+}
+.zen-composer-actions {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.zen-composer-foot {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-related);
+  color: var(--color-ink-muted);
+}
+.zen-composer-help {
+  color: var(--color-ink-muted);
+}

@@ -1,0 +1,16 @@
+/* ---------- Route (progress as stops) ---------- */
+.route {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-height: var(--space-gap-group);
+}
+.route-leg {
+  flex: 1;
+  min-width: var(--space-gap-tight);
+  height: 2px;
+  background: var(--color-line-subtle);
+}
+.route-leg[data-done] {
+  background: var(--color-status-done);
+}

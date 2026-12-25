@@ -4,8 +4,10 @@ import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { DecisionDetails, DecisionScope, isDeliberate, PendingStrip, ReplyTiming } from "./DecisionCardView.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
+import { CardPattern } from "./CardPattern.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
+import { namedCard } from "../contract/personaNames.ts";
 
 /**
  * A question, opened in place in the room's thread list: an amber edge, ▲,
@@ -15,7 +17,9 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
  * seconds with Undo, then it goes). One that must always be asked keeps the
  * deliberate form: pick, then ✓, with the exact request in view.
  */
-export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker: PersonaId; people: Persona[] }) {
+export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard; asker: PersonaId; people: Persona[] }) {
+  // Read with the operator's agent names; answers go by the stored card's ids.
+  const card = namedCard(stored);
   const source = useSource();
   const bump = useBump();
   const { run, busy, error } = useWrite();
@@ -46,7 +50,8 @@ export function ThreadCard({ card, asker, people }: { card: DecisionCard; asker:
     });
 
   return (
-    <article className="thread-card stack" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
+    <article className="thread-card stack card-surface" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
+      <CardPattern loading={busy || soon?.kind === "sending"} />
       <div className="row thread-card-head">
         <StatusGlyph status="attention" size="md" label="Needs you" />
         <Insignia persona={asker} size="md" plate people={people} />

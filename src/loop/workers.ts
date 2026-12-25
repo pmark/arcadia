@@ -10,16 +10,19 @@
  *   exit         the exit code, written when the process ends
  */
 import { parseFailureCause, parseWorkReport } from "./closeout.js";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { agentIdentityEnvironment, resolveAgentIdentity } from "../codingAgents/agentIdentity.js";
 import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { lastBusy, readProcesses, type ReadProcesses } from "./busy.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
+import { repoFromRemote } from "./bug.js";
 import { newId } from "./model.js";
 import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
+import { BROWSER_FILE } from "./harness/codex.js";
 import { harnessById } from "./harness/index.js";
 import { usageResetAt } from "./harness/limits.js";
 import { cleanAllowTools } from "./harness/policy.js";
@@ -28,6 +31,7 @@ import type { AgentRouter } from "./agents.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
+import { freshBase } from "./syncMain.js";
 import type { AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
@@ -35,6 +39,9 @@ export { AUTO_MODE_MIN_CLAUDE, claudeKnowsAutoMode, claudeVersionAtLeast, defaul
 
 /** A run folder with no pid file this long after it was made never started its process. */
 const START_GRACE_MS = 60_000;
+/** A git step under the tick lock that takes longer than this is stuck: fail it rather than hold every project. */
+const GIT_TIMEOUT_MS = 120_000;
+const execFileAsync = promisify(execFile);
 
 /** Finds the last line of output that parses as a worker outcome. */
 export function parseWorkerOutcome(output: string): WorkerOutcome | null {
@@ -51,6 +58,58 @@ export function parseWorkerOutcome(output: string): WorkerOutcome | null {
     if (outcome) return outcome;
   }
   return null;
+}
+
+/** Recover a JSON object surrounded by prose or inline Markdown. */
+function inlineWorkerOutcome(output: string): WorkerOutcome | null {
+  let depth = 0;
+  let start = 0;
+  let outcome: WorkerOutcome | null = null;
+  for (const token of output.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)) {
+    if (token[0] === "{") {
+      if (depth === 0) start = token.index;
+      depth += 1;
+    } else if (token[0] === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          outcome = validateOutcome(JSON.parse(output.slice(start, token.index + 1))) ?? outcome;
+        } catch {
+          // Prose can contain braces too.
+        }
+      }
+    }
+  }
+  return outcome;
+}
+
+/** Closing brackets a worker may drop from the end of its outcome before Arcadia stops guessing. */
+const MAX_REPAIRED_CLOSERS = 3;
+
+/**
+ * Reads an outcome whose only fault is that its last closing brackets are
+ * missing (a long report ended one "}" short, and a finished task was filed as
+ * failed). Only brackets are added, and only at the very end: anything cut off
+ * inside a word, a string or a list entry still fails to parse.
+ */
+export function repairedWorkerOutcome(output: string): WorkerOutcome | null {
+  const text = output.trimEnd();
+  const start = text.lastIndexOf('{"kind"');
+  if (start < 0 || !/[}\]]$/.test(text)) return null;
+  const open: string[] = [];
+  for (const token of text.slice(start).matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}[\]]/g)) {
+    if (token[0] === "{") open.push("}");
+    else if (token[0] === "[") open.push("]");
+    else if (token[0] === "}" || token[0] === "]") {
+      if (open.pop() !== token[0]) return null;
+    }
+  }
+  if (open.length === 0 || open.length > MAX_REPAIRED_CLOSERS) return null;
+  try {
+    return validateOutcome(JSON.parse(text.slice(start) + open.reverse().join("")));
+  } catch {
+    return null;
+  }
 }
 
 function validateOutcome(value: unknown): WorkerOutcome | null {
@@ -181,6 +240,15 @@ export class CliWorkerLauncher implements WorkerLauncher {
     return null;
   }
 
+  isolatedBrowser(workerId: string): boolean {
+    if (!/^[A-Za-z0-9_-]+$/.test(workerId) || this.options.command) return false;
+    try {
+      return JSON.parse(readFileSync(path.join(this.options.runsDir, workerId, BROWSER_FILE), "utf8"))?.isolated === true;
+    } catch {
+      return false;
+    }
+  }
+
   shellStartsInWorktree(workerId: string): boolean {
     if (!/^[A-Za-z0-9_-]+$/.test(workerId) || this.options.command) return false;
     const dir = path.join(this.options.runsDir, workerId);
@@ -256,10 +324,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
       cwd = path.join(dir, "worktree");
       const branch = `loop/${request.task.id}-${request.attemptId}`;
       // A retry starts where the earlier attempt stopped, when it left commits, so its work isn't redone.
-      const earlier = request.prior ? priorWork(request.project.repoPath, `loop/${request.task.id}-${request.prior.attemptId}`) : null;
-      const result = spawnSync("git", ["-C", request.project.repoPath, "worktree", "add", "-b", branch, cwd, earlier?.branch ?? "HEAD"], { encoding: "utf8" });
+      // Everything else starts from the newest merged code, wherever this checkout happens to stand.
+      const base = await freshBase(request.project.repoPath);
+      const earlier = request.prior ? priorWork(request.project.repoPath, `loop/${request.task.id}-${request.prior.attemptId}`, base.commit) : null;
+      const result = spawnSync("git", ["-C", request.project.repoPath, "worktree", "add", "--no-track", "-b", branch, cwd, earlier?.branch ?? base.commit], { encoding: "utf8", timeout: GIT_TIMEOUT_MS });
       if (result.status !== 0) throw new Error(`git worktree add failed: ${(result.stderr || result.stdout).trim()}`);
-      if (earlier) appendFileSync(path.join(dir, "brief.md"), `\n\n${continuationNote(earlier, request.prior?.links ?? [])}\n`, "utf8");
+      if (earlier) appendFileSync(path.join(dir, "brief.md"), `\n\n${continuationNote(earlier, request.prior?.links ?? [], base)}\n`, "utf8");
     }
 
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts), made before the harness sandboxes it.
@@ -396,7 +466,16 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // Measured from the agent's own record, never from the worker's outcome line (which can't set it).
     const usage = this.measuredUsage(dir, handle);
     const measured = usage ? { usage } : {};
-    const outcome = parseWorkerOutcome(this.options.command ? output : this.harnessOf(dir).outcomeText(dir));
+    const answer = this.options.command ? output : this.harnessOf(dir).outcomeText(dir);
+    let outcome = parseWorkerOutcome(answer);
+    if (!outcome && code === 0) {
+      outcome = inlineWorkerOutcome(answer) ?? repairedWorkerOutcome(answer);
+      if (outcome?.kind === "done" && !outcome.links?.some((link) => /\/pull\/\d+\/?$/.test(link))) {
+        const cwd = this.worktreeOf(handle.id);
+        const delivery = cwd ? await recoverDeliveredWork(cwd, this.options.env ?? process.env) : null;
+        if (delivery?.kind === "done") outcome.links = [...new Set([...(outcome.links ?? []), ...(delivery.links ?? [])])];
+      }
+    }
     if (outcome) return { ...outcome, ...(outcome.artifacts ? { artifactsDir: path.join(dir, "artifacts") } : {}), ...measured };
     // Only with the picker: without it nothing would keep the next retry off the same spent agent.
     const ranOn = this.agents && !this.options.command ? this.harnessOf(dir) : null;
@@ -405,6 +484,14 @@ export class CliWorkerLauncher implements WorkerLauncher {
       return { kind: "failed", summary: `${ranOn.label} ran out of usage: ${limit.slice(0, 300)}`, retryable: true, usageLimited: { agent: ranOn.id, until: usageResetAt(limit, statSync(exitFile).mtime).toISOString() }, ...measured };
     }
     const tail = output.trim().split("\n").slice(-3).join(" ").slice(0, 300);
+    if (code === 0) {
+      const cwd = this.worktreeOf(handle.id);
+      if (cwd) {
+        const recovered = await recoverDeliveredWork(cwd, this.options.env ?? process.env);
+        if (recovered.kind === "failed" && tail) recovered.summary += ` ${tail}`;
+        return { ...recovered, ...measured };
+      }
+    }
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true, ...measured };
   }
 
@@ -435,6 +522,43 @@ export class CliWorkerLauncher implements WorkerLauncher {
     } catch {
       return this.harness;
     }
+  }
+}
+
+/** Only a PR carrying this branch's current commit can stand in for its missing outcome. */
+async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promise<WorkerOutcome> {
+  const failed = (reason: string): WorkerOutcome => ({
+    kind: "failed", summary: `Worker exited with code 0 and no outcome line. ${reason}`, retryable: true
+  });
+  const git = (...args: string[]): Promise<string> => execFileAsync("git", args, { cwd, timeout: GIT_TIMEOUT_MS })
+    .then(({ stdout }) => stdout.trim(), () => "");
+  const [branch, commit, remote] = await Promise.all([
+    git("symbolic-ref", "--quiet", "--short", "HEAD"),
+    git("rev-parse", "--verify", "HEAD"),
+    git("remote", "get-url", "origin")
+  ]);
+  const repo = repoFromRemote(remote);
+  if (!branch || !commit) return failed("The worker's branch or commit could not be read.");
+  if (!repo) return failed(`Branch ${branch} has no GitHub origin for pull request lookup.`);
+
+  const head = `${branch} at ${commit.slice(0, 12)}`;
+  try {
+    const { stdout } = await execFileAsync("gh", [
+      "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
+      "--json", "headRefOid,isCrossRepository,isDraft,state,title,url"
+    ], { cwd, env, timeout: 30_000 });
+    const prs = JSON.parse(stdout) as Array<{
+      headRefOid: string; isCrossRepository: boolean; isDraft: boolean; state: string; title: string; url: string;
+    }>;
+    const matching = prs.filter((pr) => pr.headRefOid === commit && !pr.isCrossRepository && !pr.isDraft &&
+      (pr.state === "OPEN" || pr.state === "MERGED") && pr.url.startsWith(`https://github.com/${repo}/pull/`));
+    if (matching.length === 1) {
+      const pr = matching[0];
+      return { kind: "done", summary: `${pr.title} (recovered from the pull request for ${head}).`, links: [pr.url] };
+    }
+    return failed(`No unique open or merged, non-draft pull request matches ${head}.`);
+  } catch {
+    return failed(`GitHub pull requests could not be verified for ${head}.`);
   }
 }
 
@@ -508,22 +632,25 @@ function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resume
   }
 }
 
-/** An earlier attempt's branch, when it has commits the checkout's HEAD lacks. */
-export function priorWork(repoPath: string, branch: string): { branch: string; commits: number } | null {
-  const exists = spawnSync("git", ["-C", repoPath, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { encoding: "utf8" });
-  if (exists.status !== 0) return null;
-  const count = spawnSync("git", ["-C", repoPath, "rev-list", "--count", `HEAD..refs/heads/${branch}`], { encoding: "utf8" });
-  const commits = Number.parseInt(count.stdout.trim(), 10);
-  return count.status === 0 && commits > 0 ? { branch, commits } : null;
+/** An earlier attempt's branch, when it has commits the base lacks, and how far the base has moved on without it. */
+export function priorWork(repoPath: string, branch: string, base = "HEAD"): { branch: string; commits: number; behind: number } | null {
+  const git = (...args: string[]) => spawnSync("git", ["-C", repoPath, ...args], { encoding: "utf8", timeout: GIT_TIMEOUT_MS });
+  if (git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).status !== 0) return null;
+  const count = git("rev-list", "--left-right", "--count", `${base}...refs/heads/${branch}`);
+  const [behind, commits] = (count.stdout ?? "").trim().split(/\s+/).map(Number);
+  return count.status === 0 && commits > 0 ? { branch, commits, behind } : null;
 }
 
 /** What a retry's brief says about the work an earlier attempt left. */
-export function continuationNote(earlier: { branch: string; commits: number }, links: readonly string[]): string {
+export function continuationNote(earlier: { branch: string; commits: number; behind?: number }, links: readonly string[], base?: { commit: string; name: string }): string {
   const prs = links.filter((link) => /\/pull\/\d+/.test(link));
   return [
     "## Earlier work on this task",
     "",
     `An earlier attempt stopped before finishing. Its ${earlier.commits} commit${earlier.commits === 1 ? "" : "s"} on branch \`${earlier.branch}\` are already in your worktree: build on them, don't redo them.`,
+    ...(base && earlier.behind
+      ? [`That branch is ${earlier.behind} commit${earlier.behind === 1 ? "" : "s"} behind ${base.name}. Before anything else, bring it up to date: \`git merge --no-edit ${base.commit}\`, and resolve any conflict by keeping what both sides meant.`]
+      : []),
     prs.length > 0
       ? `It opened ${prs.join(", ")}. Push your work to that pull request's branch (\`git push origin HEAD:<its branch>\`) instead of opening another.`
       : `Before opening a pull request, look for one an earlier attempt opened: \`gh pr list --state open --json headRefName,url --jq '.[] | select(.headRefName | startswith("${earlier.branch.replace(/-[^-/]+$/, "-")}"))'\`. If there is one, push to its branch (\`git push origin HEAD:<its branch>\`) instead of opening another.`

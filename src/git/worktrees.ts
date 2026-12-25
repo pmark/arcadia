@@ -232,7 +232,7 @@ function netDiffStillPresent(cwd: string, base: string, branch: string): boolean
  * Bounded by age and count; an older squash still needs the pull-request proof.
  * Null when git can't answer, which every caller reads as "no proof".
  */
-export function baseSquashIndex(cwd: string, base: string, options: { sinceDays?: number; maxCommits?: number } = {}): Set<string> | null {
+export function baseSquashIndex(cwd: string, base: string, options: { sinceDays?: number; maxCommits?: number; verbatim?: boolean } = {}): Set<string> | null {
   const sinceDays = options.sinceDays ?? 120;
   const maxCommits = options.maxCommits ?? 4000;
   if (tryGit(cwd, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]) === null) return null;
@@ -240,8 +240,8 @@ export function baseSquashIndex(cwd: string, base: string, options: { sinceDays?
   const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-squash-index-"));
   let result: SpawnSyncReturns<string>;
   try {
-    const script = 'git log --no-merges --no-color --no-ext-diff -p -n "$2" --since="$3" "$1" -- > "$4" || exit 3; git patch-id --stable < "$4"';
-    result = spawnSync("sh", ["-c", script, "sh", base, String(maxCommits), `${sinceDays} days ago`, path.join(scratch, "log")], {
+    const script = 'git log --no-merges --no-color --no-ext-diff -p -n "$2" --since="$3" "$1" -- > "$4" || exit 3; git patch-id $5 < "$4"';
+    result = spawnSync("sh", ["-c", script, "sh", base, String(maxCommits), `${sinceDays} days ago`, path.join(scratch, "log"), patchIdMode(options.verbatim)], {
       cwd,
       encoding: "utf8",
       timeout: 10 * 60_000,
@@ -267,15 +267,29 @@ export function baseSquashIndex(cwd: string, base: string, options: { sinceDays?
  * later commit took it back out.
  */
 export function isSquashEquivalent(cwd: string, base: string, revision: string, index: Set<string> | null): boolean {
-  if (!index || index.size === 0) return false;
   try {
-    const mergeBase = tryGit(cwd, ["merge-base", base, revision]);
-    if (!mergeBase) return false;
+    const mergeBase = squashedInto(cwd, base, revision, index);
+    return mergeBase !== null && netDiffStillPresent(cwd, base, revision) && modesStillPresent(cwd, base, mergeBase, revision);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether `revision`'s whole change since it left `base` landed on `base` as one commit at some point,
+ * by patch-id alone: later commits may have changed or even removed it since. Returns the merge base
+ * when it did, null when it didn't or git couldn't say.
+ */
+export function squashedInto(cwd: string, base: string, revision: string, index: Set<string> | null, options: { verbatim?: boolean } = {}): string | null {
+  if (!index || index.size === 0) return null;
+  try {
+    const mergeBase = tryGit(cwd, ["merge-base", base, revision])?.trim();
+    if (!mergeBase) return null;
     const scratch = mkdtempSync(path.join(tmpdir(), "arcadia-squash-diff-"));
     let result: SpawnSyncReturns<string>;
     try {
-      const script = 'git diff --no-color --no-ext-diff "$1" "$2" -- > "$3" || exit 3; git patch-id --stable < "$3"';
-      result = spawnSync("sh", ["-c", script, "sh", mergeBase.trim(), revision, path.join(scratch, "diff")], {
+      const script = 'git diff --no-color --no-ext-diff "$1" "$2" -- > "$3" || exit 3; git patch-id $4 < "$3"';
+      result = spawnSync("sh", ["-c", script, "sh", mergeBase, revision, path.join(scratch, "diff"), patchIdMode(options.verbatim)], {
         cwd,
         encoding: "utf8",
         timeout: 120_000,
@@ -285,13 +299,21 @@ export function isSquashEquivalent(cwd: string, base: string, revision: string, 
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
-    if (result.status !== 0 || result.error) return false;
+    if (result.status !== 0 || result.error) return null;
     const id = result.stdout.trim().split(/\s+/)[0];
-    if (!id || !index.has(id)) return false;
-    return netDiffStillPresent(cwd, base, revision) && modesStillPresent(cwd, base, mergeBase.trim(), revision);
+    return id && index.has(id) ? mergeBase : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * `--stable` alone ignores whitespace, which the squash proof can afford because a reverse-apply check
+ * follows it. A patch-id that is the only proof keeps whitespace (`--verbatim`, git 2.39+; an older git
+ * fails and that reads as no proof). `--verbatim` is stable already, and git refuses the two together.
+ */
+function patchIdMode(verbatim: boolean | undefined): string {
+  return verbatim ? "--verbatim" : "--stable";
 }
 
 /**

@@ -1,0 +1,322 @@
+/**
+ * Replays the incident behind notBuilt.ts, reworded: the operator chose a trail
+ * of 48 stops in six regions; the plan cut it to a two-region preview and left
+ * the rest to "a later decision"; the worker did the step as written, the card
+ * said "Ready to merge (then deploy)", and nothing stopped the release.
+ */
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { readBoard } from "../src/loop/board.js";
+import { buildCloseout, parseWorkReport } from "../src/loop/closeout.js";
+import { openNotBuilt } from "../src/loop/deployStep.js";
+import { cardGaps, partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
+import { buildPersonaBrief } from "../src/loop/personas.js";
+import { operatorMergeReason, prGapHolds } from "../src/loop/prFlow.js";
+import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+// @ts-expect-error plain-node script without type declarations
+import { PARTIAL_WORDS as SCRIPT_WORDS, sentences as scriptSentences } from "../scripts/check-not-built.mjs";
+
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const tempDir = () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-not-built-"));
+  temporary.push(dir);
+  return dir;
+};
+
+class FakeLauncher implements WorkerLauncher {
+  readonly name = "fake";
+  results = new Map<string, WorkerOutcome | null>();
+  async start(_request: WorkerStartRequest): Promise<WorkerHandle> {
+    const id = `w${this.results.size + 1}`;
+    this.results.set(id, null);
+    return { id };
+  }
+  async poll(handle: WorkerHandle): Promise<WorkerOutcome | null> {
+    return this.results.get(handle.id) ?? null;
+  }
+}
+
+const ASKED = "One trail across six regions and 48 stops.";
+const GAP = { asked: ASKED, askedSource: "docs/design.md:24", built: "A trail for regions one and two.", missing: "The trail for regions three to six: 36 stops.", share: "12 of 48" };
+const SUMMARY = "Built the two-region trail with 12 stops. https://github.com/acme/trail/pull/45\nMerging doesn't deploy this; to ship it: npm run release";
+const LATER = "Expansion to six regions needs a later decision.";
+
+function setup(planText: { outcome?: string; leavesOut?: string[] } = {}) {
+  const now = new Date("2026-12-15T08:00:00Z");
+  const repo = tempDir();
+  const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => now);
+  api.registerProject({ slug: "trail", title: "Trail", repoPath: repo, settings: { maxStartsPerDay: 10 } });
+  api.setEnabled(true);
+  const plan = api.draftPlan("trail", {
+    title: "The trail",
+    outcome: planText.outcome ?? "Children can walk the trail.",
+    acceptance: ["Two regions are playable on a phone"],
+    steps: [{ title: "Build the trail", acceptance: ["12 stops in order", "No merge, deployment or publication"] }],
+    ...(planText.leavesOut ? { leavesOut: planText.leavesOut } : {})
+  });
+  const launcher = new FakeLauncher();
+  const tick = () => api.tick({ launcher, provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "merged" as const });
+  const finish = async (report?: WorkerOutcome["report"]) => {
+    api.setPlanStatus("trail", plan.id, "approved");
+    await tick();
+    launcher.results.set("w1", { kind: "done", summary: SUMMARY, links: ["https://github.com/acme/trail/pull/45"], ...(report ? { report } : {}) });
+    await tick();
+    return api.listCards({}).find((card) => card.kind === "done")!;
+  };
+  return { api, repo, plan, finish };
+}
+
+describe("before Start", () => {
+  it("says what the plan leaves out, when the planner names it", () => {
+    const { api, plan } = setup({ leavesOut: [GAP.missing] });
+    api.askToStartPlan("trail", plan.id);
+    const card = api.listCards({ open: true })[0];
+    expect(card.body).toContain("This plan leaves out part of what you asked for:");
+    expect(card.body).toContain(GAP.missing);
+    const project = api.getProject("trail");
+    expect(buildPersonaBrief({ project, plan: project.plans[0], task: project.tasks[0], attemptId: "a", memoryIndex: null })).toContain(`The plan leaves out, of what the operator asked for: ${GAP.missing}`);
+  });
+
+  it("shows a gap added after the card was raised", () => {
+    const { api, plan } = setup();
+    api.askToStartPlan("trail", plan.id);
+    api.store.updateProject("trail", (project) => { project.plans[0].leavesOut = [GAP.missing]; });
+    api.askToStartPlan("trail", plan.id);
+    const cards = api.listCards({ open: true });
+    expect(cards).toHaveLength(1);
+    expect(cards[0].body).toContain(GAP.missing);
+  });
+
+  it("quotes the plan's own words when the planner didn't", () => {
+    const { api, plan } = setup({ outcome: `A two-region preview for review. ${LATER}` });
+    api.askToStartPlan("trail", plan.id);
+    const { body } = api.listCards({ open: true })[0];
+    expect(body).toContain("may leave out part of what you asked for");
+    expect(body).toContain(LATER);
+    expect(body).not.toContain("preview for review");
+  });
+
+  it("adds nothing to an ordinary plan", () => {
+    const { api, plan } = setup();
+    api.askToStartPlan("trail", plan.id);
+    expect(api.listCards({ open: true })[0].body).toBe("1 step. The first: Build the trail.");
+  });
+});
+
+describe("before the merge", () => {
+  it("puts a reported gap, and the plan's rule against merging, ahead of everything else", async () => {
+    const { api, finish } = setup();
+    const card = await finish({ notBuilt: [GAP] });
+    expect(card.title).toBe("Ready to merge (then deploy), with something left out: Build the trail");
+    expect(card.body.split("\n").slice(0, 5)).toEqual([
+      "The plan says not to merge this: “No merge, deployment or publication”",
+      "This builds part of what you asked for.",
+      `You asked for: “${ASKED}” (docs/design.md:24)`,
+      "This builds: A trail for regions one and two. (12 of 48)",
+      `Not built: ${GAP.missing}`
+    ]);
+    const step = readBoard(api.store.stateDir)!.steps[0];
+    expect(step.detail).toMatch(/^When this was added, something you asked for wasn't built: The trail for regions three to six/);
+    expect(step.acceptance?.[0]).toMatch(/stop and ask the operator/);
+  });
+
+  it("asks, when the worker stayed silent but the words give it away", async () => {
+    const { finish } = setup();
+    const card = await finish({ deferred: [LATER] });
+    expect(card.title).toContain(", and something may be left out");
+    expect(card.body).toContain(`“${LATER}”`);
+  });
+
+  it("leaves the merge to the operator, unless the pull request says nothing is left out", () => {
+    const files = [{ filename: "src/trail.js", additions: 9, deletions: 1 }];
+    const body = "**Draft.** Phase 1 of the trail: a two-region preview.";
+    expect(prHints("The trail", body)).toEqual(["Phase 1 of the trail: a two-region preview."]);
+    expect(operatorMergeReason(files, [], "", ["it leaves out regions three to six"])).toBe("it leaves out regions three to six");
+    expect(operatorMergeReason(files, ["arcadia:auto-merge"], "", prHints("The trail", body))).not.toBeNull();
+    expect(prHints("The trail", `${body}\n\nNothing asked for is left out: only one phase was asked for.`)).toEqual([]);
+    expect(prHints("The trail", `${body}\n\nNothing asked for is left out:\n\nTests pass.`)).toHaveLength(1);
+    for (const label of [[], ["arcadia:auto-merge"]]) {
+      expect(operatorMergeReason([{ ...files[0], filename: "docs/not-built.json" }], label)).toMatch(/isn't built/);
+      expect(operatorMergeReason([{ ...files[0], filename: "docs/decisions/0002-x.md" }], label)).toMatch(/Decision/);
+    }
+    expect(operatorMergeReason(files, [], "", prHints("Fix the trail", "The first of two commits, with a Cloudflare preview."))).toBeNull();
+  });
+});
+
+describe("a pull request whose plan or worker names a gap", () => {
+  const pr = { url: "https://github.com/acme/trail/pull/45", headRef: "feature" };
+  it("waits for the operator even when its own description says nothing", async () => {
+    const cases: [Parameters<typeof setup>[0], WorkerOutcome["report"], RegExp][] = [
+      [{}, { notBuilt: [GAP] }, /leaves out part of what you asked for: “The trail for regions three to six/],
+      [{ leavesOut: [GAP.missing] }, undefined, /leaves out part/],
+      [{}, { deferred: [LATER] }, /may leave out part/],
+      [{}, undefined, /the plan says not to merge this/]
+    ];
+    for (const [planText, report, why] of cases) {
+      const { api, finish } = setup(planText);
+      await finish(report);
+      expect(api.prGapHolds("trail", pr)[0]).toMatch(why);
+      const task = api.getProject("trail").tasks[0];
+      expect(prGapHolds(api.getProject("trail"), { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` })).toHaveLength(1);
+      expect(api.prGapHolds("trail", { ...pr, url: "https://github.com/acme/trail/pull/4" })).toEqual([]);
+    }
+  });
+});
+
+describe("a finished task resumed with a question", () => {
+  it("keeps the gap it reported until a later report answers it", async () => {
+    const { api, finish } = setup();
+    await finish({ notBuilt: [GAP] });
+    const project = api.getProject("trail");
+    const task = project.tasks[0];
+    const plan = project.plans[0];
+    const next = (outcome: "done" | null, report?: WorkerOutcome["report"]) => ({ ...task, acceptance: ["12 stops in order"], attempts: [...task.attempts, { ...task.attempts[0], id: "att_2", outcome, summary: outcome && "Tested on a phone.", links: [], report }] });
+    for (const resumed of [next(null), next("done"), next("done", { concerns: ["Slow"] })]) {
+      expect(prGapHolds({ ...project, tasks: [resumed] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })[0]).toMatch(/leaves out part/);
+      expect(buildCloseout({ ...project, tasks: [resumed] }, plan, new Date()).notBuilt).toHaveLength(1);
+    }
+    // The template's empty list is easy to copy, so it never hands the merge to Arcadia.
+    const cleared = next("done", parseWorkReport({ notBuilt: [] }));
+    expect(buildCloseout({ ...project, tasks: [cleared] }, plan, new Date()).notBuilt).toBeUndefined();
+    expect(prGapHolds({ ...project, tasks: [cleared] }, { url: "https://github.com/acme/trail/pull/45", headRef: "x" })[0]).toMatch(/may leave out part/);
+    expect(cardGaps(plan, cleared, { summary: "Done.", report: { notBuilt: [] } }, false).lines).toEqual([expect.stringContaining(`Check that it is built: ${GAP.missing}`)]);
+  });
+});
+
+describe("when the plan closes", () => {
+  it("leads with what isn't built, whether it was reported or only set aside", async () => {
+    for (const report of [{ notBuilt: [GAP] }, { deferred: [LATER, "Trim the bundle"] }]) {
+      const { api, finish } = setup();
+      await finish(report);
+      await api.tick({ launcher: new FakeLauncher(), provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "merged" as const });
+      const closeout = api.getProject("trail").plans[0].closeout;
+      expect(closeout?.headline).toMatch(/^1 thing you asked for isn't built; 1 of 1 step done/);
+      expect(closeout?.notBuilt).toHaveLength(1);
+    }
+  });
+});
+
+describe("a gap named in the plan", () => {
+  it("is counted once when the worker repeats it", async () => {
+    const { api, finish } = setup({ leavesOut: [GAP.missing] });
+    const card = await finish({ notBuilt: [GAP] });
+    expect(card.body.split(GAP.missing)).toHaveLength(2);
+    await api.tick({ launcher: new FakeLauncher(), provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "merged" as const });
+    expect(api.getProject("trail").plans[0].closeout?.headline).toMatch(/^1 thing you asked for isn't built/);
+  });
+
+  it("survives saving the draft again, until it is cleared", () => {
+    const { api } = setup();
+    const save = (extra: object) => api.savePlan("trail", { plan: { title: "Second", outcome: "It works.", acceptance: ["It works"], steps: [{ title: "Do it", acceptance: ["Done"] }], ...extra }, place: { to: "draft" } }).plan.leavesOut;
+    expect(save({ leavesOut: [GAP.missing] })).toEqual([GAP.missing]);
+    expect(save({})).toEqual([GAP.missing]);
+    expect(save({ leavesOut: [] })).toBeUndefined();
+  });
+});
+
+describe("reading what a worker reports", () => {
+  it("keeps every item that says what is missing, even without its source", () => {
+    expect(parseWorkReport({ notBuilt: [GAP, { missing: "A nicer sky" }, "later", { asked: "No missing part" }, { ...GAP, askedSource: " " }] })).toEqual({
+      notBuilt: [GAP, { asked: "not said", askedSource: "no source given", built: "not said", missing: "A nicer sky" }, { ...GAP, askedSource: "no source given" }]
+    });
+    // An empty list says nothing is left out; a list with nothing usable says nothing.
+    expect(parseWorkReport({ notBuilt: [] })).toEqual({ notBuilt: [] });
+    expect(parseWorkReport({ notBuilt: ["later"] })).toBeUndefined();
+  });
+
+  it("reads a few phrases and nothing broader", () => {
+    expect(partialHints("## Trail (phase 1: two regions)", "The ending is designed, not built yet.")).toHaveLength(2);
+    expect(partialHints("Phase 10 is done. The later decision stands. The first of two commits. It was not built with care.")).toEqual([]);
+  });
+
+  it("sees a phrase through wrapping, emphasis and odd spaces", () => {
+    for (const text of ["The rest needs a\nlater decision.", "It is **not built** yet.", "It is not  built\u00a0yet.", "__Phase 1__ of it.", "Phase-1 of it.", "phase&nbsp;1", "It needs a [later decision](x.md).", "> The rest needs a\n> later decision."]) expect(partialHints(text), text).toHaveLength(1);
+  });
+
+  it("uses the same phrases as the release check", () => {
+    expect(String(SCRIPT_WORDS)).toBe(String(PARTIAL_WORDS));
+    const text = "# Phase 1\nIntro that\nwraps. Next one.\r\n\r\n- a **b**\n  c\n- d\n> quoted\n> line\n| t | u |\n\n\u00a0 End";
+    expect(scriptSentences(text)).toEqual(sentences(text));
+    expect(sentences(text).slice(0, 5)).toEqual([{ line: 1, text: "Phase 1" }, { line: 2, text: "Intro that wraps." }, { line: 3, text: "Next one." }, { line: 5, text: "a b c" }, { line: 7, text: "d quoted line" }]);
+  });
+});
+
+describe("before a release", () => {
+  const script = path.resolve("scripts/check-not-built.mjs");
+  const item = { id: "NB-1", ...GAP, status: "open" };
+  function release(list: unknown, files: Record<string, string> = {}, name = "ios-1.0", ...flags: string[]) {
+    const repo = tempDir();
+    mkdirSync(path.join(repo, "docs/decisions"), { recursive: true });
+    if (list !== undefined) writeFileSync(path.join(repo, "docs/not-built.json"), typeof list === "string" ? list : JSON.stringify({ schema: "arcadia-not-built-v1", ...(list as object) }));
+    for (const [file, text] of Object.entries(files)) writeFileSync(path.join(repo, file), text);
+    const run = spawnSync(process.execPath, [script, "--repo", repo, "--release", name, ...flags], { encoding: "utf8" });
+    return { repo, status: run.status, text: run.stdout + run.stderr };
+  }
+  const decision = (answer: string, status = "approved") => ({ "docs/decisions/0002-x.md": `---\nid: "0002"\nstatus: ${status}\noptions:\n  - label: Release ios-1.0 without NB-1\n  - label: Drop NB-1\nanswer: ${answer}\n---\nRelease ios-1.0 without NB-1. Drop NB-1.\n` });
+  const waived = { items: [{ ...item, waivers: [{ release: "ios-1.0", decision: "docs/decisions/0002-x.md" }] }] };
+
+  it("stops while an item is open, and says so in the operator's words", () => {
+    const { status, text } = release({ items: [item] });
+    expect(status).toBe(1);
+    expect(text).toContain("Stop before you release ios-1.0");
+    expect(text).toContain(ASKED);
+    expect(text).toContain("36 stops");
+    expect(release({ items: [item] }, {}, "ios-1.0", "--warn").status).toBe(0);
+  });
+
+  it("stops on a gap nobody listed, from the project's own docs, until it is settled", () => {
+    const line = "The trail (phase 1: regions one and two)";
+    const docs = { "docs/trail.md": `# ${line}\n` };
+    expect(release({ items: [] }, docs)).toMatchObject({ status: 1, text: expect.stringContaining("docs/trail.md:1") });
+    expect(release({ items: [], reviewed: [{ file: "docs/trail.md", quote: line }] }, docs).status).toBe(1);
+    const why = "Only one phase was asked for.";
+    expect(release({ items: [], reviewed: [{ file: "docs/other.md", quote: line, why }] }, docs).status).toBe(1);
+    expect(release({ items: [], reviewed: [{ file: "docs/trail.md", quote: line, why }] }, docs).status).toBe(0);
+    expect(release({ items: [] }, { "docs/trail.md": "The rest needs a\nlater decision.\n" }).status).toBe(1);
+  });
+
+  it("fails closed on a missing, broken or incomplete list", () => {
+    for (const list of [undefined, "{", "null", { items: {} }, { schema: "other", items: [] }, { items: [null] }, { items: [{ id: "NB-1", missing: "x" }] }, { items: [{ ...item, waivers: {} }] }, { items: [], reviewed: {} }]) {
+      expect(release(list).status, JSON.stringify(list)).toBe(1);
+    }
+    expect(release({ items: [] }).status).toBe(0);
+  });
+
+  it("lets one release go on an approved Decision that names the item and the release", () => {
+    expect(release(waived, decision("Release ios-1.0 without NB-1."))).toMatchObject({ status: 0, text: expect.stringContaining("Released without, by your Decision") });
+    expect(release(waived, decision("Release ios-1.0 without NB-1."), "mac-1.0").status).toBe(1);
+    expect(release(waived, decision("Release ios-1.0 without NB-1.", "open")).status).toBe(1);
+    expect(release(waived, decision("Release ios-1.0 without NB-10.")).status).toBe(1);
+    expect(release(waived, decision("Release ios-1.0.1 without NB-1.")).status).toBe(1);
+    const other = { ...item, id: "NB-2", status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests" } };
+    expect(release({ items: [...waived.items, other] }, decision('"Release ios-1.0 without NB-2, NB-1."')).status).toBe(0);
+    expect(release(waived, decision(">-\n  Release ios-1.0\n  without NB-1 (recommended)")).status).toBe(0);
+    for (const no of ["Release ios-1.0 without NB-1, but hold until I say so", "Release ios-1.0 without NB-1 and hold", "Release ios-1.0 without NB-1\n  only if legal agrees", ">-\n  Release ios-1.0 without NB-1\n\n  But hold until I say so", "|-\n  Release ios-1.0 without NB-1\n\n\n  But hold"]) expect(release(waived, decision(no)).status, no).toBe(1);
+    // Approved only means answered: the answer decides, never the options or the text around it.
+    for (const no of ["Hold the release", "Drop NB-1", "Don't Release ios-1.0 without NB-1"]) expect(release(waived, decision(no)).status, no).toBe(1);
+    expect(release(waived).status).toBe(1);
+  });
+
+  it("clears an item only with proof it was built, or a Decision to drop it", () => {
+    expect(release({ items: [{ ...item, status: "built" }] }).status).toBe(1);
+    expect(release({ items: [{ ...item, status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests count 48 stops" } }] }).status).toBe(0);
+    expect(release({ items: [{ ...item, status: "dropped" }] }).status).toBe(1);
+    expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Drop NB-1.")).status).toBe(0);
+    expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Release ios-1.0 without NB-1")).status).toBe(1);
+    expect(release({ items: [{ ...item, status: "dropped", decision: "docs/decisions/0002-x.md" }] }, decision("Drop NB-1, but only from the preview")).status).toBe(1);
+  });
+
+  it("feeds the deploy step, and never reads a broken list as nothing", () => {
+    expect(openNotBuilt(release({ items: [item, { ...item, id: "NB-2", status: "built", builtBy: { pr: "https://github.com/acme/trail/pull/60", proof: "tests" } }] }).repo)).toEqual([GAP.missing]);
+    expect(openNotBuilt(release({ items: [{ ...item, status: "built" }, { ...item, status: "dropped" }] }).repo)).toHaveLength(2);
+    expect(openNotBuilt(release("{").repo)).toHaveLength(1);
+    expect(openNotBuilt(release(undefined).repo)).toEqual([]);
+  });
+});

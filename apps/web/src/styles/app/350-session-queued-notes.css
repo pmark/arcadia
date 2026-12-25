@@ -1,0 +1,56 @@
+/* ---------- Session: queued notes above the field, latest steps first ---------- */
+.msg[data-note="queued"] .bubble {
+  border-style: dashed;
+}
+.note-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+}
+.btn-small {
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-gap-related);
+}
+.composer.note-edit {
+  position: static;
+  flex-wrap: wrap;
+  box-shadow: none;
+  z-index: auto;
+}
+.composer.note-edit textarea {
+  flex-basis: 100%;
+}
+.session-more {
+  align-self: center;
+}
+/* Clear of the sticky field below when it scrolls into view. */
+.msg[data-note="queued"],
+.composer.note-edit {
+  scroll-margin-bottom: calc(var(--size-target-min) * 3);
+}
+/* Each tool call in an opened run: its output folded under it, trimmed, scrolling inside its box. */
+.session-steps {
+  list-style: none;
+  margin: var(--space-gap-tight) 0 0;
+  padding-left: var(--space-gap-related);
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.session-steps summary {
+  cursor: pointer;
+}
+.session-step-name {
+  overflow-wrap: anywhere;
+}
+.session-output {
+  margin: var(--space-gap-tight) 0 0;
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: calc(var(--type-small-size) * 0.9);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16lh;
+  overflow-y: auto;
+}

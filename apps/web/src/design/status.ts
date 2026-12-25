@@ -95,6 +95,8 @@ export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "check
     case "done":
       return task.pendingMerges.length > 0 ? { status: "waiting", word: "To merge" } : { status: "done", word: "Done" };
     case "failed":
+      // Arcadia's sandbox stopped it, or it was stood down or accepted: nothing for the operator, so not red (src/loop/notYours.ts).
+      if (task.notYours) return { status: "idle", word: task.notYours === "recovering" ? "Trying again" : task.notYours === "sandbox" ? "Arcadia's to fix" : "Set aside" };
       return { status: "failed", word: "Failed" };
     case "skipped":
       return { status: "idle", word: "Set aside" };
@@ -106,4 +108,9 @@ export function boardStepStatus(step: Pick<BoardStep, "kind" | "doneAt" | "check
 /** Steps that are finished, by hand or by a merged task. */
 export function isStepDone(step: Pick<BoardStep, "kind" | "doneAt" | "checked" | "task"> & Partial<Pick<BoardStep, "live">>): boolean {
   return boardStepStatus(step).status === "done";
+}
+
+/** A step whose task failed in a way the operator can act on: not one Arcadia's sandbox stopped, stood down or he accepted. */
+export function failedForYou(step: { task?: { status: string; notYours?: string | null } | null }): boolean {
+  return step.task?.status === "failed" && !step.task.notYours;
 }

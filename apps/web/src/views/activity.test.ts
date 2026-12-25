@@ -118,7 +118,7 @@ describe("Activity view", () => {
     expect(html).toContain('href="https://github.com/pmark/example/pull/3399"');
     // Recent work from the last day, and what needs the operator leads to Focus, its own place.
     expect(html).toContain("Last 24 hours");
-    expect(html).toContain('href="#/"');
+    expect(html).toContain('href="#/focus"');
   });
 
   it("says recent work is unknown on a host that doesn't report it", async () => {

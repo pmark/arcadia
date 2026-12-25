@@ -118,7 +118,8 @@ export async function askOperator({ asksDir, tool, input, waitMinutes: wait = wa
   const id = `ask_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
   const questionFile = path.join(asksDir, `${id}.json`);
   const answerFile = path.join(asksDir, `${id}.answer.json`);
-  writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString() })}\n`, "utf8");
+  // pid: the process that waits for the answer, so the loop can tell a live waiter from one that has gone.
+  writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString(), pid: process.pid })}\n`, "utf8");
   onQuestion?.(answerFile);
   const asked = Date.now();
   const deadline = Math.min(Date.now() + wait * 60_000, Number.isNaN(until) ? Infinity : until);

@@ -111,6 +111,20 @@ describe("Focus Board shared-host deploys", () => {
     expect(h.writes).toHaveLength(3);
   });
 
+  it("keeps a release alive while its app holds the queued restart, even for a poll that can't see the app", async () => {
+    const h = setup();
+    await h.launch();
+    h.answer();
+    await h.poll();
+    h.api.store.updateProject("arcadia", (p) => { p.tasks.at(-1)!.attempts[0].hostDeploy!.checkingSince = "2000-01-01T00:00:00Z"; });
+    h.deployApp.pending = () => revision;
+    await h.poll();
+    expect(h.task().status).toBe("running");
+    await h.api.pollWorkers({ ...h.deps, deployApp: undefined });
+    expect(h.task().status).toBe("running");
+    expect(h.writes).toHaveLength(3);
+  });
+
   it("ships five merged changes once, across an app restart, even without worker permission cards", async () => {
     const h = setup();
     await h.launch();

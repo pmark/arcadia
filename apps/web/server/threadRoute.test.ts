@@ -244,6 +244,14 @@ describe("8. a follow-up within 10 minutes of work the room started goes to that
     expect(followUpTask("what's on the roadmap", c)).toBeNull();
   });
 
+  it("isn't sure which task 'make it bigger' means when one turn started several", () => {
+    const at = Date.parse("2026-12-13T10:27:00.000Z");
+    const twin = { ...backTask, id: "task_twin", title: "Fix the copy" };
+    const twinNote: ConversationMessage = { ...backButton[1], id: "twin-note", about: { kind: "task", id: twin.id } };
+    const c = ctx({ now: at, messages: [...backButton, twinNote], tasks: [backTask, twin], threads: [summary("topic:general", "General")] });
+    expect(followUpTask("make it bigger", c)).toBeNull();
+  });
+
   it("on a live host, the follow-up lands in the task's thread and Rowan passes it to the running worker with tell_worker", async () => {
     const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
     const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };

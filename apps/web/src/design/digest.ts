@@ -3,8 +3,12 @@
  * Pure, so the host, the fixtures, the screen and the voice share one set of
  * numbers and words.
  *
- * - **Seen:** Focus in the foreground moves `lastSeenAt` (the host keeps it,
- *   so the phone and the laptop share one visit).
+ * - **Seen:** only the operator's deliberate "Got it" moves `lastSeenAt` (the
+ *   host keeps it, so the phone and the laptop share one visit). Having Focus
+ *   open, visible, paired, scrolled or idle on a timer records nothing.
+ * - **Got it:** acknowledges the recap that was shown, through the time it was
+ *   composed (`Digest.at`), and nothing newer: a row that arrived after that
+ *   stays unread on every device until the next "Got it". It resolves nothing.
  * - **Return:** a look 30 or more minutes after `lastSeenAt`. Its digest
  *   starts at that `lastSeenAt` and is frozen as `digestSince`, so moving
  *   `lastSeenAt` while the operator reads never makes it vanish; "Got it"
@@ -13,6 +17,7 @@
  *   things stand now (need you is the badge's number), with rows that
  *   arrived after `since` marked new.
  */
+import { notYours } from "../../../../src/loop/notYours.ts";
 import type { DecisionCard, Digest, DigestRow, LoopProject, Status, VisitMarks } from "../contract/operator.ts";
 import { needsYouNow } from "./attention.ts";
 
@@ -40,9 +45,50 @@ export function sinceOf(marks: VisitMarks, now: Date): string | null {
   return marks.digestSince;
 }
 
-/** The marks after a look at `now`; `ack` ("Got it") folds the digest away. */
-export function markSeen(marks: VisitMarks, now: Date, ack = false): VisitMarks {
-  return { lastSeenAt: now.toISOString(), digestSince: ack ? null : sinceOf(marks, now) };
+/**
+ * The marks after a look at `now`. `ack` ("Got it") acknowledges the recap as
+ * it was shown, through `through` (its `Digest.at`; `now` when absent, never
+ * later than `now`): what arrived after that stays in the next digest.
+ */
+export function markSeen(marks: VisitMarks, now: Date, ack = false, through?: string | null): VisitMarks {
+  const kept = marks.ackedThrough ? { ackedThrough: marks.ackedThrough } : {};
+  if (!ack) return { lastSeenAt: now.toISOString(), digestSince: sinceOf(marks, now), ...kept };
+  const asked = ms(through ?? null);
+  let at = Math.min(asked ?? now.getTime(), now.getTime());
+  const before = ms(marks.ackedThrough ?? null);
+  if (before !== null && before > at) at = before;
+  const iso = new Date(at).toISOString();
+  return { lastSeenAt: iso, digestSince: iso, ackedThrough: iso };
+}
+
+/** With nothing ever acknowledged, the first recap covers this much, read-only. */
+export const FIRST_WINDOW_MS = 12 * 3_600_000;
+
+/**
+ * Where the digest for these marks starts. A host where nothing was ever
+ * acknowledged gets a read-only first window, so its first recap shows and can
+ * be acknowledged without any read seeding a mark.
+ */
+export function digestStart(marks: VisitMarks, now: Date): string | null {
+  if (marks.lastSeenAt === null && !marks.ackedThrough) return new Date(now.getTime() - FIRST_WINDOW_MS).toISOString();
+  return sinceOf(marks, now);
+}
+
+/**
+ * The digest for the kept marks at `now`, stamped with when it was composed
+ * (`at`, what its "Got it" acknowledges). Rows at or before the last "Got it"
+ * were acknowledged and drop out; when none is left the digest is folded.
+ */
+export function digestFor(marks: VisitMarks, projects: Pick<LoopProject, "slug" | "tasks">[], cards: DecisionCard[], now: Date): Digest {
+  const at = now.toISOString();
+  const since = digestStart(marks, now);
+  const digest = composeDigest(since === null ? [] : projects, since === null ? [] : cards, since);
+  const acked = ms(marks.ackedThrough ?? null);
+  if (acked === null || digest.since === null) return { ...digest, at };
+  const unread = (rows: DigestRow[]) => rows.filter((r) => after(r.at, acked));
+  const left = { merged: unread(digest.merged), stuck: unread(digest.stuck), needYou: unread(digest.needYou) };
+  if (left.merged.length + left.stuck.length + left.needYou.length === 0) return { since: null, merged: [], stuck: [], needYou: [], at };
+  return { since: digest.since, ...left, at };
 }
 
 const after = (at: string | null, since: number) => {
@@ -65,7 +111,8 @@ export function composeDigest(projects: Pick<LoopProject, "slug" | "tasks">[], c
     for (const t of p.tasks) {
       if (t.mergedAt && after(t.mergedAt, from)) merged.push({ kind: "task", id: t.id, project: p.slug, title: t.title, status: "done", at: t.mergedAt, new: true });
       // A task that gave up and raised a card is counted once, under need you.
-      if (t.status === "failed" && !t.withdrawn && !(t.openCardId && askingIds.has(t.openCardId))) {
+      // A failure Arcadia's sandbox caused, or one stood down or already accepted, isn't stuck on the operator (notYours.ts).
+      if (t.status === "failed" && !t.withdrawn && !notYours(t.attempts.at(-1)) && !(t.openCardId && askingIds.has(t.openCardId))) {
         const at = t.attempts.at(-1)?.endedAt ?? t.updatedAt ?? null;
         stuck.push({ kind: "task", id: t.id, project: p.slug, title: t.title, status: "failed", at, new: after(at, from) });
       }

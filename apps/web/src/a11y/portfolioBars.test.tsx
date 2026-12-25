@@ -68,6 +68,14 @@ describe("the bar's words come from the project's counts", () => {
 });
 
 describe("a project tile", () => {
+  it("keeps every blocker visible outside the clipped desktop-only summary and in the spoken name", () => {
+    const summary = '"M0.6" (needs-you) holds 6 tasks, "Build" (failed) holds 2 tasks';
+    const box = document.createElement("div");
+    box.innerHTML = renderToStaticMarkup(createElement(ProjectTile, { project: project({ summary, summaryIsWait: true }) }));
+    expect(box.querySelector(".tile-wait")?.textContent).toBe(summary);
+    expect(box.querySelector(".tile")?.getAttribute("aria-label")).toContain(summary);
+  });
+
   const long = "A very long project name that keeps going well past the width of a phone screen at 360 points";
   const states: [string, Partial<ProjectSummary>][] = [
     ["zero", { counts: { ...zero } }],
@@ -151,7 +159,7 @@ for (const scheme of ["light", "dark"] as const) {
       expect(document.querySelectorAll("main .count")).toHaveLength(0);
       // The Needs you row goes to Focus and says the same total in words.
       const row = document.querySelector<HTMLAnchorElement>("a.needs-row")!;
-      expect(row.getAttribute("href")).toBe("#/");
+      expect(row.getAttribute("href")).toBe("#/focus");
       expect(row.querySelector(".needs-total")!.textContent).toBe(`${global} ${global === 1 ? "card" : "cards"}`);
       // Each tile's status line carries its own project's total.
       for (const p of portfolio.projects) {

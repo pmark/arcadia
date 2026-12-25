@@ -3,7 +3,7 @@
  * when a look is a return, and what it counts since the last visit.
  */
 import { describe, expect, it } from "vitest";
-import { AWAY_MS, composeDigest, digestRows, digestSentence, markSeen, sinceClock, sinceOf } from "./digest.ts";
+import { AWAY_MS, FIRST_WINDOW_MS, composeDigest, digestFor, digestRows, digestSentence, digestStart, markSeen, sinceClock, sinceOf } from "./digest.ts";
 import type { DecisionCard, LoopTask, VisitMarks } from "../contract/operator.ts";
 
 const NOW = new Date("2026-12-14T17:00:00Z");
@@ -34,12 +34,49 @@ describe("the last visit", () => {
     expect(AWAY_MS).toBe(30 * 60_000);
   });
 
-  it("folds away on Got it until the next return", () => {
+  it("Got it acknowledges the shown recap through its snapshot time, and nothing newer", () => {
     const back = markSeen({ lastSeenAt: ago(120), digestSince: null }, NOW);
-    const ack = markSeen(back, NOW, true);
-    expect(ack.digestSince).toBeNull();
-    expect(sinceOf(ack, new Date(NOW.getTime() + 10 * 60_000))).toBeNull();
-    expect(sinceOf(ack, new Date(NOW.getTime() + 31 * 60_000))).toBe(NOW.toISOString());
+    const shownAt = ago(5);
+    const ack = markSeen(back, NOW, true, shownAt);
+    expect(ack).toEqual({ lastSeenAt: shownAt, digestSince: shownAt, ackedThrough: shownAt });
+    // Never later than now, and never back before an earlier Got it.
+    expect(markSeen(back, NOW, true, new Date(NOW.getTime() + 60_000).toISOString()).ackedThrough).toBe(NOW.toISOString());
+    expect(markSeen(ack, NOW, true, ago(60)).ackedThrough).toBe(shownAt);
+    // An older client that sends no snapshot acknowledges through now.
+    expect(markSeen(back, NOW, true).ackedThrough).toBe(NOW.toISOString());
+  });
+});
+
+describe("the digest after Got it", () => {
+  const shownAt = ago(20);
+  const asking = card("c-old", { createdAt: ago(60) });
+  const newer = card("c-new", { createdAt: ago(10) });
+  const projects = [{ slug: "trek", tasks: [task("m-before", { mergedAt: ago(40) }), task("m-after", { mergedAt: ago(15) })] }];
+
+  it("folds away when nothing arrived after the acknowledged snapshot", () => {
+    const marks = markSeen({ lastSeenAt: ago(120), digestSince: ago(120) }, NOW, true, shownAt);
+    const d = digestFor(marks, [{ slug: "trek", tasks: [task("m-before", { mergedAt: ago(40) })] }], [asking], NOW);
+    expect(d).toEqual({ since: null, merged: [], stuck: [], needYou: [], at: NOW.toISOString() });
+    // Got it resolves nothing: the card is still open and asking.
+    expect(asking.answer).toBeNull();
+  });
+
+  it("keeps a newer arrival unread, on every device that reads the host's marks", () => {
+    const marks = markSeen({ lastSeenAt: ago(120), digestSince: ago(120) }, NOW, true, shownAt);
+    const d = digestFor(marks, projects, [asking, newer], NOW);
+    expect(d.since).toBe(shownAt);
+    expect(d.at).toBe(NOW.toISOString());
+    expect(d.needYou.map((r) => r.id)).toEqual(["c-new"]);
+    expect(d.merged.map((r) => r.id)).toEqual(["m-after"]);
+    // The same answer 40 minutes on (a "return"): what came after the Got it is still there.
+    expect(digestFor(marks, projects, [asking, newer], new Date(NOW.getTime() + 40 * 60_000)).needYou.map((r) => r.id)).toEqual(["c-new"]);
+  });
+
+  it("gives a host where nothing was ever acknowledged a read-only first recap", () => {
+    const d = digestFor(none, projects, [asking], NOW);
+    expect(d.since).toBe(new Date(NOW.getTime() - FIRST_WINDOW_MS).toISOString());
+    expect(d.needYou.map((r) => r.id)).toEqual(["c-old"]);
+    expect(digestStart(none, NOW)).toBe(d.since);
   });
 });
 

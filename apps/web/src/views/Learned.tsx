@@ -14,6 +14,7 @@ import { learnedChanged, useLearned } from "../client/learned.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 /* ---------- Glyphs ---------- */
 
@@ -258,7 +259,7 @@ export function LearnedMarks({ marks, slug }: { marks: LearnedMark[]; slug: stri
 /* ---------- S4 + S5: the Learned views ---------- */
 
 function SourceLine({ learning: l, title }: { learning: Learning; title: (slug: string) => string }) {
-  const who = l.source.by === "operator" ? "You" : l.source.by === "rowan" ? "Rowan" : l.source.by === "imported" ? "Imported" : l.source.by.replace(/^worker:/, "").replace(/^\w/, (c) => c.toUpperCase());
+  const who = l.source.by === "operator" ? "You" : l.source.by === "rowan" ? coordinatorName() : l.source.by === "imported" ? "Imported" : l.source.by.replace(/^worker:/, "").replace(/^\w/, (c) => c.toUpperCase());
   const how = l.source.how === "asked" ? "asked" : l.source.how === "noticed" ? "noticed" : "brought in";
   const place = l.source.ref.importedFrom ? `from ${l.source.ref.importedFrom}` : `in ${title(l.source.ref.project)}`;
   const task = l.followUp?.taskId ?? l.source.ref.taskId;
@@ -439,7 +440,7 @@ export function LearnedList({ slug }: { slug: string }) {
     <LearningRow key={`${l.id}:${l.text}`} learning={l} open={open === l.id} onToggle={() => setOpen(open === l.id ? null : l.id)} act={act} title={title} readOnly={readOnly} slug={slug} />
   );
   if (toConfirm.length + inUse.length + everywhere.length + quiet.length + retired.length === 0) {
-    return <p className="panel learned-empty">Nothing learned here yet. Say “remember…” and Rowan keeps it.</p>;
+    return <p className="panel learned-empty">Nothing learned here yet. Say “remember…” and {coordinatorName()} keeps it.</p>;
   }
   return (
     <div className="learned stack" aria-label={`Learned in ${title(slug)}`}>
@@ -517,7 +518,7 @@ export function LearnedPortfolio() {
         )}
       </header>
       {live.length === 0 ? (
-        <p className="panel learned-empty">Nothing learned yet. In any project, say “remember…” and Rowan keeps it.</p>
+        <p className="panel learned-empty">Nothing learned yet. In any project, say “remember…” and {coordinatorName()} keeps it.</p>
       ) : (
         <div className="panel learned stack">
           <Section title="To confirm" count={toConfirm.length} startOpen>

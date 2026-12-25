@@ -119,7 +119,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "provider-usage": exempt("Reads host provider telemetry only; no workspace database, credential mutation, model call or activity record."),
   "spend check": exempt("Reads the process environment, local settings files and two sign-in status commands only; no workspace database, model call or activity record."),
   ...Object.fromEntries(
-    ["status", "register", "review-skill", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "discord", "notify status", "notify ntfy", "notify pushover", "enable", "disable", "off", "on", "board show", "board import", "board refresh", "board done", "step-done", "park", "unpark", "save-plan", "size", "velocity", "module", "draft show", "draft submit", "draft consent"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
+    ["status", "register", "review-skill", "import", "add", "propose", "promote", "plan", "task", "cards", "answer", "attach", "reset", "finished", "discord", "notify status", "notify ntfy", "notify pushover", "enable", "disable", "off", "on", "board show", "board import", "board refresh", "board done", "step-done", "park", "unpark", "save-plan", "size", "velocity", "module", "draft show", "draft submit", "draft consent"].map((verb) => [`loop ${verb}`, LOOP_STATE]),
   ),
   ...Object.fromEntries(
     ["asset add", "asset list", "asset path"].map((verb) => [
@@ -127,6 +127,15 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
       guarded(
         "Reads and writes the workspace asset store under the resolved workspace (<workspace>/assets).",
         "Pass --workspace <disposable workspace> to keep stored assets inside the experiment."
+      )
+    ])
+  ),
+  ...Object.fromEntries(
+    ["backup configure", "backup run", "backup links"].map((verb) => [
+      verb,
+      guarded(
+        "Copies a Project's files to the operator's real Google Drive, or changes where they go.",
+        "Test backups against a temporary folder, as tests/project-backup.test.ts does."
       )
     ])
   ),

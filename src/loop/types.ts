@@ -13,6 +13,7 @@ import type { AgentRouter } from "./agents.js";
 import type { BoardCameBack } from "./backBurner.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
+import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
 
@@ -92,9 +93,13 @@ export interface LoopPlan {
    * save queued it. Absent on plans queued in the app or never queued so.
    */
   operatorWords?: { text: string; at: string } | null;
+  /** What the operator asked for that this plan doesn't deliver, in the planner's words (notBuilt.ts). Shown before Start. */
+  leavesOut?: string[];
 }
 
 export interface TaskAttempt {
+  /** This completed attempt verified every check on explicitly requested work. */
+  verifiedPreparationAt?: string;
   /** A hand-launched shared-host release is driven by the loop, without a worker session. */
   hostDeploy?: {
     cardId: string;
@@ -116,10 +121,11 @@ export interface TaskAttempt {
   links: string[];
   /**
    * Who started it. "operator": a hand launch (the Focus Board's Launch
-   * button or `arcadia loop launch`), whose first failure is put in front of
-   * the operator at once instead of being retried quietly. Absent: the loop.
+   * button or `arcadia loop launch`). Absent: the loop.
    */
-  launchedBy?: "loop" | "operator";
+  launchedBy?: "loop" | "operator" | "help";
+  /** The operator app's key for the one deliberate press that claimed this attempt; a repeat of that key recovers it. */
+  requestKey?: string;
   /**
    * The coding agent's own session id (a Claude Code session UUID), so the
    * operator app can read the worker's transcript and resume it. Absent for
@@ -132,7 +138,15 @@ export interface TaskAttempt {
   stalled?: boolean;
   /** Set on an attempt that ended because its coding agent ran out of usage; it never counts as a failure of the task. */
   usageLimited?: boolean;
-  /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
+  /** An explicit reset has already decided what to do about this failure. */
+  resetByOperator?: boolean;
+  /** The failure said another try wouldn't help (retryable: false). */
+  final?: boolean;
+  /** Arcadia's own fresh try at a stuck task (recovery.ts): what was wrong, and the attempt it follows. */
+  recovery?: { situation: Situation; of: string };
+  /** Arcadia closed this failure's card and starts the next worker itself; cleared once it does, or hands it back. */
+  recovering?: boolean;
+  /** Set on the one automatic restart after a stall; a second stall is Arcadia's to recover (recovery.ts). */
   afterStall?: boolean;
   /** The worker's own account of planned against actual (WorkReport); absent when it gave none. */
   report?: WorkReport;
@@ -159,7 +173,7 @@ export interface AttemptUsage {
  * - "spec": the step's "Done when" is wrong or missing something; it must change before a retry helps.
  * - "intent": the step asks for the wrong thing; the plan needs rethinking.
  * - "blocked": something outside the work stops it (access, a missing tool, a broken service).
- * Only "code" is retried quietly; the rest go to the operator at once.
+ * The cause guides the recommendation on the failure card.
  */
 export const FAILURE_CAUSES = ["code", "spec", "intent", "blocked"] as const;
 export type FailureCause = typeof FAILURE_CAUSES[number];
@@ -186,8 +200,22 @@ export interface WorkReport {
   decisions?: string[];
   /** Things it saw that are worth doing but out of this step's scope. Each becomes a proposal when the plan closes. */
   deferred?: string[];
+  /** What the operator asked for that the work doesn't deliver, even when the step was written that way (notBuilt.ts). */
+  notBuilt?: NotBuiltItem[];
   /** Project skills it created or updated in its change (skills.ts). */
   skills?: SkillChange[];
+}
+
+/** Part of what the operator asked for that isn't built (notBuilt.ts). */
+export interface NotBuiltItem {
+  /** The operator's words, or a record they approved, quoted. */
+  asked: string;
+  /** Where those words are: a file and line, a message, a Decision. */
+  askedSource: string;
+  built: string;
+  missing: string;
+  /** How much is built, when it can be counted: "12 of 48". */
+  share?: string;
 }
 
 /** A project skill a worker wrote, in its own pull request (skills.ts). */
@@ -224,6 +252,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (notBuilt.ts); absent when nothing is, and on older close-outs. */
+  notBuilt?: string[];
   /** Project skills the plan's workers created or updated; absent on older close-outs. */
   skills?: SkillChange[];
   /** The exploring proposals opened for the deferred items. */
@@ -249,6 +279,17 @@ export interface StepInstruction {
   check?: string;
   /** How to undo it. */
   undo?: string;
+  /** What to have to hand before starting it, e.g. "USB cable". */
+  materials?: string[];
+  /** A message this part asks the operator to send, written for them. Arcadia never sends it. */
+  message?: StepMessage;
+}
+
+/** A message ready for the operator to read, edit and send from their own app. */
+export interface StepMessage {
+  /** Who it is for, as the operator knows them. A name, never an address. */
+  to: string;
+  body: string;
 }
 
 export interface LoopTask {
@@ -263,6 +304,12 @@ export interface LoopTask {
    * marks it done. Later steps in its plan wait for it. Absent means an agent's.
    */
   owner?: TaskOwner;
+  /** This operator step was created with host wait observation available. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
+  /** Host revision of this task's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** An operator step's instructions, in order. */
   instructions?: StepInstruction[];
   persona: PersonaId;
@@ -298,6 +345,8 @@ export interface LoopTask {
    * withdrawn task never runs again; a worker already on it may finish.
    */
   withdrawn?: boolean;
+  /** Why Arcadia set a stuck task aside without asking (recoverStuck.ts), in one line. */
+  clearedBecause?: string;
   /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
   size?: TaskSize | null;
   /**
@@ -305,6 +354,10 @@ export interface LoopTask {
    * finished done without one. Absent on older tasks and unfinished ones.
    */
   mergedAt?: string | null;
+  /** Confirmed manual completion, written only when this operator task becomes done. */
+  operatorCompletedAt?: string;
+  /** Set when letting its board step go is what skipped it, at that moment: undoing the let go undoes this skip and no other. */
+  letGoAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -314,7 +367,7 @@ export interface LoopProjectSettings {
   maxConcurrent: number;
   /** Max worker starts per UTC day. */
   maxStartsPerDay: number;
-  /** Attempts before a task is marked failed. */
+  /** Base for the repeated-question cap (three times this many attempts). */
   maxAttempts: number;
   /**
    * A worker with no output (no transcript or log write) for this many
@@ -456,6 +509,16 @@ export interface PortfolioSettings {
   keysProblem: string | null;
   /** Which coding agents workers run on, and how tasks are split between them. */
   agents: AgentSettingsView;
+  /** Each persona's shown name: the id stays fixed, only `name` is the operator's to change. */
+  personaNames: PersonaNameRow[];
+}
+
+/** One "Agent names" row: a fixed persona id, its job, its shipped name and the name shown now. */
+export interface PersonaNameRow {
+  id: PersonaId;
+  role: string;
+  defaultName: string;
+  name: string;
 }
 
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
@@ -466,6 +529,8 @@ export interface PortfolioSettingsPatch {
   pushover?: { enabled?: boolean };
   discord?: { enabled?: boolean; channel?: string | null };
   agents?: AgentSettings;
+  /** Display names by persona id; null or blank goes back to the shipped name. */
+  personaNames?: Partial<Record<PersonaId, string | null>>;
 }
 
 /** "in-order": the first agent that can run takes the task. "take-turns": the one after whoever went last. */
@@ -546,7 +611,7 @@ export interface LoopProject {
 export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
 
 /** The setup checks that raise fix-it cards, one open card each at most. */
-export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
 
 /**
  * A fix-it card's one action. A copyable step when only the operator may do
@@ -632,6 +697,10 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** Requests raised with host wait observation available. Older cards have no such proof. */
+  observeWait?: true;
+  /** Host revision of the material request, independent of eligibility. */
+  waitScopeRevision?: string;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;
@@ -653,6 +722,8 @@ export interface CardAnswer {
    * couldn't be approved (src/loop/momentum.ts). The plans stay drafts.
    */
   refused?: string[];
+  /** The host confirmed that this Start answer approved at least one plan. */
+  startApplied?: true;
 }
 
 export interface CardBatch {
@@ -758,6 +829,8 @@ export interface WorkerLauncher {
   worktreeOf?(workerId: string): string | null;
   /** Relative Bash edits can be verified when each command starts in the worker's worktree. */
   shellStartsInWorktree?(workerId: string): boolean;
+  /** The worker's test browser is its own fresh, private one (Codex workers, BROWSER_FILE): looking at it needs no card. */
+  isolatedBrowser?(workerId: string): boolean;
   /**
    * The folder this running worker takes the operator's notes from (notes.ts),
    * or null. A launcher without it has workers that can't be written to while

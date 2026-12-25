@@ -47,7 +47,8 @@ class FakeLauncher implements WorkerLauncher {
   }
 }
 
-const ON = { ARCADIA_LOOP: "1" };
+// These cover the operator's card itself; what Arcadia does before raising it is tests/loop-recovery.test.ts.
+const ON = { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" };
 const clear = () => ({ ok: true as const });
 
 function setup(env: NodeJS.ProcessEnv = ON) {
@@ -223,27 +224,96 @@ describe("the loop", () => {
     expect(launcher.started).toHaveLength(3);
   });
 
-  it("retries a failure up to maxAttempts, then raises a failed card whose answer re-queues or skips", async () => {
+  // 2026-12-18 status check. Exercise both live polling and records left by an older loop.
+  describe.each([
+    { slug: "number-trek", id: "task_86cff727de", summary: "Worker exited with code 1 and no outcome line.", cause: undefined },
+    { slug: "arcadia", id: "task_827214a431", summary: "The sandbox blocked the command.", cause: "blocked" as const }
+  ])("$slug $id", ({ slug, id, summary, cause }) => {
+    it.each(["running", "ready", "failed", "needs-you"] as const)("raises one card from %s across ticks and restart", async (status) => {
+      const { api, state, launcher, tick } = setup();
+      api.registerProject({ slug, title: slug, repoPath: tempDir() });
+      const { plan } = api.addQuickTask(slug, "Check the build");
+      api.store.updateProject(slug, (project) => { project.tasks[0].id = id; });
+      api.setPlanStatus(slug, plan.id, "approved");
+      await tick();
+      const task = () => api.getProject(slug).tasks[0];
+      const attempt = task().attempts[0];
+      if (status === "running") {
+        launcher.finish(1, { kind: "failed", summary, cause, retryable: true });
+      } else {
+        api.store.updateProject(slug, (project) => {
+          const target = project.tasks[0];
+          target.status = status;
+          Object.assign(target.attempts[0], { outcome: "failed", endedAt: attempt.startedAt, summary, cause });
+        });
+      }
+
+      await tick();
+      const [card] = api.listCards({ open: true });
+      expect(card).toMatchObject({ project: slug, taskId: id, kind: "failed", questionKey: `task:${id}:failed:${attempt.id}` });
+      expect(card.body).toContain(summary);
+      expect(card.options.map((o) => o.label)).toEqual(expect.arrayContaining(["Try again", "Skip it"]));
+      expect(task()).toMatchObject({ status: "needs-you", openCardId: card.id });
+      await tick();
+      const restarted = new LoopApi(state, ON);
+      await restarted.tick({ launcher, provider: "claude", spendCheck: clear });
+      expect(restarted.listCards()).toEqual([card]);
+      expect(launcher.started).toHaveLength(1);
+      restarted.answerCard(card.id, { optionId: "skip" });
+      await tick();
+      expect(task().status).toBe("skipped");
+      expect(api.listCards()).toHaveLength(1);
+    });
+  });
+
+  it("reuses the saved card if the loop restarts before the task write", async () => {
+    const { api, state, launcher, tick } = setup();
+    approvedPlanWithTasks(api, ["Build"]);
+    await tick();
+    const running = api.getProject("ppn").tasks[0];
+    launcher.finish(1, { kind: "failed", summary: "No outcome line." });
+    await tick();
+    const [card] = api.listCards({ open: true });
+    api.store.updateProject("ppn", (project) => { project.tasks[0] = running; });
+    const restarted = new LoopApi(state, ON);
+    await restarted.pollWorkers({ launcher, provider: "claude", spendCheck: clear });
+    expect(restarted.listCards()).toEqual([card]);
+    expect(restarted.getProject("ppn").tasks[0]).toMatchObject({ status: "needs-you", openCardId: card.id });
+  });
+
+  it("respects a reset to ready before an old failure can be backfilled", async () => {
+    const { api, launcher, tick } = setup();
+    const { tasks: [task] } = approvedPlanWithTasks(api, ["Build"]);
+    await tick();
+    launcher.finish(1, { kind: "failed", summary: "Build failed." });
+    await tick();
+    api.store.updateCards((file) => { file.cards = []; });
+    await api.resetTask("ppn", task.id, "ready");
+    await tick();
+    expect(launcher.started).toHaveLength(2);
+    expect(api.listCards()).toHaveLength(0);
+  });
+
+  it("waits for Try again before retrying and lets Skip settle the plan on a later failure", async () => {
     const { api, launcher, tick } = setup();
     approvedPlanWithTasks(api, ["Flaky"]);
     api.updateSettings("ppn", { maxAttempts: 2 });
     await tick();
     launcher.finish(1, { kind: "failed", summary: "tests red" });
-    await tick();
-    expect(launcher.started).toHaveLength(2);
-    expect(launcher.started[1].brief).toContain("ended failed: tests red");
-    launcher.finish(2, { kind: "failed", summary: "still red" });
     const report = await tick();
+    expect(launcher.started).toHaveLength(1);
     expect(report.batch?.headline).toBe("Arcadia: 1 failed");
     const [card] = api.listCards({ open: true });
     expect(card.options.map((option) => option.id)).toEqual(["retry", "skip"]);
 
     api.answerCard(card.id, { optionId: "retry" });
     await tick();
-    expect(launcher.started).toHaveLength(3);
-    launcher.finish(3, { kind: "failed", summary: "nope", retryable: false });
+    expect(launcher.started).toHaveLength(2);
+    expect(launcher.started[1].brief).toContain("ended failed: tests red");
+    launcher.finish(2, { kind: "failed", summary: "nope", retryable: false });
     await tick();
     const [second] = api.listCards({ open: true });
+    expect(second.id).not.toBe(card.id);
     expect(second.recommended).toBe("skip");
     api.answerCard(second.id, { optionId: "skip" });
     const project = api.getProject("ppn");
@@ -258,7 +328,8 @@ describe("the loop", () => {
     const report = await tick();
     expect(report.projects[0].skipped).toBe("worker failed to start");
     const task = api.getProject("ppn").tasks[0];
-    expect(task.status).toBe("ready");
+    expect(task.status).toBe("needs-you");
+    expect(api.listCards({ open: true })).toMatchObject([{ id: task.openCardId, kind: "failed" }]);
     expect(task.attempts[0]).toMatchObject({ outcome: "failed", summary: "The worker did not start: no agent" });
   });
 

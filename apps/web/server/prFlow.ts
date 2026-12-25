@@ -25,12 +25,15 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   DEFAULT_FLOW_SETTINGS,
+  DRAFT_QUIET_MS,
   escalate,
   fixable,
   operatorMergeReason,
   placePrs,
   prKey,
+  readyDraftReason,
   waitsOnOperator,
+  type DraftAuthor,
   type FlowLedger,
   type FlowPing,
   type FlowPr,
@@ -53,8 +56,15 @@ export interface PrFlowApiLike {
   prFixing(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
   /** This head already has a fix task in any state. */
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
+  /** Whether the worker that opened a draft is still on it; absent: unknown. */
+  prDraftAuthor?(slug: string, pr: { headRef: string }): DraftAuthor;
+  /** Why it waits for the operator because of what it leaves out (src/loop/notBuilt.ts). */
+  prGapHolds?(slug: string, pr: { url: string; headRef: string }): string[];
   launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
+
+/** How often GitHub is asked to run checks it refused to start. */
+const RERUN_REFUSED_MS = 60 * 60_000;
 
 export interface PrFlowOptions {
   api: PrFlowApiLike;
@@ -69,6 +79,8 @@ export interface PrFlowOptions {
     close(repo: string, number: number): Promise<void>;
     /** Merges the base into the head on GitHub (no conflicts), pinned to the head seen; absent means a fix worker does it. */
     updateBranch?(repo: string, number: number, headSha: string): Promise<void>;
+    /** Asks GitHub to run a head's failed jobs again, when it had refused to start them. */
+    rerunChecks?(repo: string, headSha: string): Promise<void>;
   };
   /** Launch deps (ARCADIA_BOARD_LAUNCH=1); without them Fix is off. */
   launch?: unknown;
@@ -132,6 +144,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const toldWay = new Set<string>();
   /** Heads the sweep has asked GitHub to update from their base. */
   const updated = new Set<string>();
+  /** When the sweep last asked GitHub to run a head's refused checks again. */
+  const reran = new Map<string, number>();
+  /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
+  const drafted = new Set<string>();
+  /** Refusals to mark a head ready; after three it is mentioned once and left. */
+  const draftRefusals = new Map<string, number>();
   /** Heads the sweep has told GitHub are waiting for a reviewer. */
   const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
@@ -240,8 +258,44 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
     const ledger = opts.api.prFlowLedger();
+    let resweepSoon = false;
     let prs = placePrs(ledger, found, at, settings, unread);
     const slugOf = new Map(found.map((f) => [prKey(f.pr), f.slug]));
+
+    const refused = new Set([...prs.filter((pr) => pr.checksRefused).map((pr) => pr.repo), ...(ledger.checksRefused ?? []).filter((repo) => unread.includes(repo))]);
+    if (refused.size) ledger.checksRefused = [...refused].sort();
+    else delete ledger.checksRefused;
+    for (const pr of prs) {
+      const slug = slugOf.get(prKey(pr)) ?? null;
+      const once = `${prKey(pr)}@${pr.headSha}`;
+      // GitHub refused these checks before they started: ask again, so they run as soon as it allows it.
+      if (pr.checksRefused && slug && opts.pulls.rerunChecks && at.getTime() - (reran.get(once) ?? -Infinity) >= RERUN_REFUSED_MS) {
+        reran.set(once, at.getTime());
+        await opts.pulls.rerunChecks(pr.repo, pr.headSha).catch((error: unknown) => opts.onLog?.(`PR flow: couldn't re-run checks on ${pr.repo}#${pr.number}: ${error instanceof Error ? error.message : String(error)}`));
+      }
+      if (!pr.draft || !slug || drafted.has(once)) continue;
+      const why = readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null, pr.review);
+      if (why) {
+        try {
+          await opts.pulls.markReady(pr.repo, pr.number);
+          drafted.add(once);
+          resweepSoon = true;
+          record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
+          await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);
+        } catch (error) {
+          opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
+          const refusals = (draftRefusals.get(once) ?? 0) + 1;
+          draftRefusals.set(once, refusals);
+          if (refusals >= 3) {
+            drafted.add(once);
+            await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
+          }
+        }
+      } else if (at.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS && opts.api.prDraftAuthor?.(slug, pr) !== "working") {
+        drafted.add(once);
+        await note(slug, `${pr.repo}#${pr.number} “${pr.title}” has been a draft for over a day with nobody working on it, so review and merge skip it. Mark it ready or close it.`);
+      }
+    }
 
     // Keep review moving: start one per head that needs it, a few at a time.
     let reviewing = prs.filter((pr) => pr.stage === "reviewing").length;
@@ -282,7 +336,6 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       );
     }
 
-    let resweepSoon = false;
     // Who merges: Arcadia merges a ready pull request itself unless the merge is consequential.
     if (opts.autoMerge) {
       for (const pr of prs) {
@@ -298,7 +351,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
             files = null;
           }
         }
-        const reason = operatorMergeReason(files, pr.labels, pr.headRef);
+        const owned = slugOf.get(prKey(pr));
+        const holds = [
+          ...((owned && opts.api.prGapHolds?.(owned, pr)) || []),
+          ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
+        ];
+        const reason = operatorMergeReason(files, pr.labels, pr.headRef, holds);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.
         if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;
@@ -372,6 +430,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           record({ move: "fix", by: "sweep", repo: next.repo, number: next.number, headSha: next.headSha, outcome: "done", task: started.taskId });
           opts.onLog?.(`PR flow: Ellis started on ${next.repo}#${next.number}.`);
         } catch (error) {
+          // Refused before a task was made (a cap, a pause, another start under way): the next sweep tries again.
+          if (!opts.api.prFixTried(slug, next)) autoFixed.delete(`${prKey(next)}@${next.headSha}`);
           opts.onLog?.(`PR flow: couldn't start Ellis on ${next.repo}#${next.number}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }

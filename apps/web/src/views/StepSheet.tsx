@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, Persona, Portfolio } from "../contract/operator.ts";
+import { HelpOverTime } from "../components/HelpOverTime.tsx";
+import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
+import { backTarget, useTrail } from "../client/back.ts";
 import { go, href } from "../client/router.ts";
 import { boardStepStatus } from "../design/status.ts";
 import { prLine, prStatus } from "../design/prs.ts";
@@ -13,15 +15,26 @@ import { Scope } from "../components/Scope.tsx";
 import { SheetBack } from "../components/BackButton.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
+import { PreparedMessage, SentQuestion, WaitingForReply } from "../components/PreparedMessage.tsx";
+import { AnotherWayOffer } from "../components/AnotherWay.tsx";
+import { anotherWay, NOT_DOING } from "../design/anotherWay.ts";
+import { awaitedPart, sentPatch } from "../design/preparedMessage.ts";
 import { Failed } from "../components/Reading.tsx";
-import { KindTag, LAUNCH_COMMAND, StepAction, StepGlyph, StepStatus, ago, latestLine, remembered, shownCode } from "./Focus.tsx";
-import { ticksFromBoard, ticksFromSave, toggled, type Ticks } from "./ticks.ts";
+import { KindTag, LAUNCH_COMMAND, LaunchProgressView, StepAction, StepGlyph, StepStatus, ago, latestLine, preparationFor, remembered, shownCode } from "./Focus.tsx";
+import { ticksAfterSave, ticksFromBoard, type Ticks } from "./ticks.ts";
+import { launchProgress, useLaunchRefusal, usePendingLaunch } from "../client/launchProgress.ts";
 import { InlineAsk } from "../components/InlineAsk.tsx";
 import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
-import { ParkPanel } from "../components/BackBurner.tsx";
+import { BackMark, ParkPanel, ParkQuestion } from "../components/BackBurner.tsx";
+import { cameBackRecently } from "../../../../src/loop/backBurner.ts";
+import { waitFacts } from "../design/waitFacts.ts";
+import { useStepSelection } from "../client/stepSelection.ts";
+import { useHandoff } from "../client/handoff.ts";
+import { useVoice } from "../voice/VoiceProvider.tsx";
+import { cantDoNow, deferralPatch, keepsSentence } from "../design/cantDoNow.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -29,24 +42,36 @@ import { ParkPanel } from "../components/BackBurner.tsx";
  * in focus at a time; an agent's step shows what done means, its latest
  * news, its card if it has one, and Launch.
  */
-export function StepSheet({
-  code,
-  board,
-  brand,
-  people,
-  cards,
-  portfolio
-}: {
+export function StepSheet(props: StepSheetProps) {
+  return <SelectedStepSheet key={props.code} {...props} />;
+}
+
+type StepSheetProps = {
   code: string;
   board: Board;
   brand: Brand | null;
   people: Persona[];
   cards: DecisionCard[];
   portfolio: Portfolio | null;
-}) {
-  const step = board.steps.find((s) => s.code === code);
-  // Closing returns to the board as it was, with whatever the operator had on the stage.
-  const close = () => go({ name: "board", step: null, focus: remembered.focus });
+};
+
+function SelectedStepSheet({
+  code,
+  board,
+  brand,
+  people,
+  cards,
+  portfolio
+}: StepSheetProps) {
+  const { step, stale, review, adopt } = useStepSelection(code, board.steps.find((s) => s.code === code));
+  const mark: MarkStep = async (source, patch) => {
+    const saved = await source.markStep(code, { ...patch, expectedRevision: step?.selectionRevision });
+    adopt(saved, patch.restoreWording);
+    return saved;
+  };
+  // Return to the place that opened the step, including Zen. A standalone link closes onto Focus.
+  const previous = backTarget(useTrail());
+  const close = () => go(previous.name === "board" && !previous.step ? previous : { name: "board", step: null, focus: remembered.focus, home: "full" });
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -57,7 +82,27 @@ export function StepSheet({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // Sent, and waiting for someone's reply: the operator's part is over for now.
+  const waiting = !!board.preparedSteps && !!step?.parked?.waitingOn && !step.doneAt;
+  // Finished, here or by someone else: it says so and asks nothing more.
+  const ended = !!board.preparedSteps && step?.kind === "you" && !!step.doneAt;
+  // Taking the send back, a reply, or Undo swaps the closing screen for the step: focus lands on its title.
+  const closing = waiting || ended;
+  const wasClosing = useRef(closing);
+  useEffect(() => {
+    const title = wasClosing.current && !closing ? ref.current?.querySelector<HTMLElement>("#step-title") : null;
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+    wasClosing.current = closing;
+  }, [closing]);
   const project = step ? board.projects.find((p) => p.slug === step.project) : undefined;
+  const pending = usePendingLaunch(code);
+  const launchedNow = step && pending ? launchProgress(step, pending) : null;
+  const launched = launchedNow?.attempt ? launchedNow : null;
+  // The host's refusal of this page's last press, kept when the refusal itself changed the step (an OFF switch, say).
+  const refused = useLaunchRefusal(code);
   return (
     <>
       <div className="scrim" onClick={close} aria-hidden="true" />
@@ -79,18 +124,60 @@ export function StepSheet({
               </svg>
             </button>
           </div>
+          <SheetShowOnBigScreen />
           {!step ? (
             <Failed error={new Error(`${code} isn't on the board any more.`)} />
+          ) : ended ? (
+            <Ended step={step} mark={mark} onClose={close} />
+          ) : stale ? (
+            <div className="stack" role={launched ? undefined : "status"}>
+              {launched ? (
+                <>
+                  {/* This device's own launch, matched to its attempt: shown read-only, while any new press still waits for review. */}
+                  <h2 id="step-title">{step.title}</h2>
+                  <LaunchProgressView progress={launched} full />
+                  <p className="t-small" style={{ margin: 0 }}>The step moved on since you pressed. Review it again before doing anything more.</p>
+                </>
+              ) : (
+                <h2 id="step-title">This step changed.</h2>
+              )}
+              {refused && (
+                <p className="t-small" role="alert">
+                  <StatusGlyph status="failed" size="sm" /> {refused}
+                </p>
+              )}
+              <button type="button" className="btn" onClick={review}>Review this step again</button>
+            </div>
+          ) : waiting ? (
+            <Waiting step={step} mark={mark} onClose={close} />
           ) : step.kind === "you" ? (
-            <Instructions key={step.code} step={step} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
+            <Instructions key={step.selectionRevision} step={step} board={board} mark={mark} canAsk={!!portfolio?.projects.some((p) => p.slug === step.project)} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           ) : (
-            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
+            <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
-          {step && <ParkPanel key={`park-${step.code}`} step={step} board={board} />}
+          {step && !stale && !closing && <ParkPanel key={`park-${step.code}`} step={step} board={board} offer={!board.preparedSteps || step.kind !== "you"} onSaved={adopt} />}
         </div>
       </Scope>
     </>
+  );
+}
+
+/**
+ * On a paired phone, the sheet covers the app's own "Show on big screen" bar, so the
+ * sheet carries the same move inside its dialog (zen-handoffs). Moving the view reads
+ * only: it ticks, answers and acknowledges nothing.
+ */
+function SheetShowOnBigScreen() {
+  const handoff = useHandoff();
+  const voice = useVoice();
+  if (handoff.side !== "remote" || handoff.viewOn !== "phone") return null;
+  return (
+    <div className="row" role="group" aria-label="Big screen">
+      <button type="button" className="btn" onClick={() => voice?.say(handoff.move("stage"))}>
+        Show on big screen <span aria-hidden="true">↑</span>
+      </button>
+    </div>
   );
 }
 
@@ -106,23 +193,116 @@ function StepAsk({ step, board, portfolio }: { step: BoardStep; board: Board; po
 
 /* ---------- The operator's own step: the instruction view ---------- */
 
-function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) {
+type MarkStep = (source: OperatorSource, patch: StepPatch) => Promise<BoardStep>;
+
+/** The step's message went out: what it waits for, in place of its instructions. */
+function Waiting({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClose: () => void }) {
+  const { run, busy, error } = useWrite();
+  return <WaitingForReply step={step} busy={busy} error={error} onMark={(patch) => void run((s) => mark(s, patch))} onClose={onClose} />;
+}
+
+/** The step is finished, or let go: what that means, what it asked, and the way back. */
+function Ended({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClose: () => void }) {
+  const { run, busy, error } = useWrite();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The pressed button went away: the reader lands on what it did.
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  const letGo = !!step.letGo;
+  return (
+    <section className="stack" aria-labelledby="step-title">
+      <h2 id="step-title" className="t-title" tabIndex={-1} ref={heading}>
+        {step.title}
+      </h2>
+      <div role="status" className="stack">
+        <span className="row-tight">
+          <StatusGlyph status={letGo ? "idle" : "done"} size="lg" label={letGo ? "Let go" : "Done"} />
+          <strong>{letGo ? (step.letGo!.why ?? "Let go.").replace(/\.$/, "") : `Done ${ago(step.doneAt!)}`}</strong>
+        </span>
+        <p style={{ margin: 0 }}>
+          {letGo ? `Arcadia won't bring this up again.${step.planTask ? " Its plan carries on without it." : ""}` : "Nothing more is needed from you on this."}
+        </p>
+      </div>
+      <button type="button" className="btn btn-primary btn-large" onClick={onClose}>
+        Close
+      </button>
+      <div className="row">
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: false }))}>
+          Undo
+        </button>
+      </div>
+      {!!step.instructions?.length && (
+        <details className="t-small">
+          <summary>What it asked</summary>
+          <ol>
+            {step.instructions.map((line, i) => (
+              <li key={i}>{line.text}</li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {error && (
+        <p className="t-small" role="alert">
+          <StatusGlyph status="failed" size="sm" /> {error.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The last rewrite of this step, why, and the way back to the words before it. */
+function Reworded({ step, busy, onRestore }: { step: BoardStep; busy: boolean; onRestore: () => void }) {
+  const last = step.revisions?.at(-1);
+  if (!last || step.doneAt) return null;
+  return (
+    <details className="t-small">
+      <summary>This step was reworded</summary>
+      <div className="stack">
+        <p style={{ margin: 0 }}>{last.why}</p>
+        <p style={{ margin: 0 }}>Before: “{last.title}”</p>
+        <button type="button" className="btn" disabled={busy} onClick={onRestore}>
+          Put the earlier wording back
+        </button>
+      </div>
+    </details>
+  );
+}
+
+function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; board?: Board; ask: React.ReactNode; canAsk: boolean; mark: MarkStep }) {
   const { run, busy, error } = useWrite();
   const lines = step.instructions ?? [];
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
-  const serverTicks = JSON.stringify(step.checked ?? []);
-  const [ticks, setTicks] = useState<Ticks>(() => ticksFromBoard(null, step.checked ?? []));
-  useEffect(() => setTicks((prev) => ticksFromBoard(prev, JSON.parse(serverTicks) as number[])), [serverTicks]);
+  const serverTicks = JSON.stringify([step.checked ?? [], step.checkedAt ?? null]);
+  const [ticks, setTicks] = useState<Ticks>(() => ticksFromBoard(null, step.checked ?? [], step.checkedAt));
+  useEffect(() => {
+    const [fromBoard, at] = JSON.parse(serverTicks) as [number[], string | null];
+    setTicks((prev) => ticksFromBoard(prev, fromBoard, at));
+  }, [serverTicks]);
   const checked = new Set(ticks.ticks);
   const current = lines.findIndex((_, i) => !checked.has(i));
   const allDone = current === -1;
+  const prepared = !!board?.preparedSteps && !step.doneAt;
+  // Back after waiting for a reply that may not have come: waiting longer is one tap away, and still not a postponement.
+  const awaited = prepared ? awaitedPart(step, ticks.ticks) : null;
+  // Put off twice already: one different way, beside Later. Not while a reply is what's missing.
+  const way = prepared && awaited === null ? anotherWay(step, ticks.ticks, canAsk) : null;
+  const later = !step.doneAt && board ? <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} /> : null;
+  const notDoing = () => void run((s) => mark(s, NOT_DOING));
+  const [waitLonger, setWaitLonger] = useState(false);
+  const noReply = useRef<HTMLButtonElement>(null);
+  const stopWaitLonger = () => {
+    setWaitLonger(false);
+    requestAnimationFrame(() => noReply.current?.focus());
+  };
   const list = useRef<HTMLOListElement>(null);
   const toggle = (i: number) => {
     // The pressed "Done" goes away with its part: keep focus on the next part's Done, or this part's tick.
     const fromDone = document.activeElement?.classList.contains("instruction-next") ?? false;
-    void run((s) => s.markStep(step.code, { checked: toggled(ticks.ticks, i) })).then((updated) => {
+    // One part's tick, applied on the host to its latest ticks: another device's ticks are never undone from here.
+    void run((s) => mark(s, { tick: { index: i, checked: !checked.has(i) } })).then((updated) => {
       if (!updated) return;
-      setTicks(ticksFromSave(updated.checked ?? []));
+      setTicks((prev) => ticksAfterSave(prev, updated.checked ?? [], updated.checkedAt));
       if (fromDone)
         requestAnimationFrame(() => {
           const el = list.current;
@@ -142,7 +322,15 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
           {step.title}
         </h2>
         {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
+        {step.planTask && !step.doneAt && (
+          <dl className="plain-facts t-small">
+            {waitFacts(step.wait).map(({ term, value }) => (
+              <div className="plain-fact" key={term}><dt>{term}</dt><dd>{value}</dd></div>
+            ))}
+          </dl>
+        )}
         <p className="t-small" style={{ margin: 0 }}>
+          {`Owner: you${step.planTask ? ", in its plan" : ""} · `}
           {step.minutes ? `About ${step.minutes} min · ` : ""}
           {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}
           <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
@@ -150,9 +338,31 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
         <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Part ${i + 1}` }))} label="Its parts" />
       </header>
 
+      {prepared && step.cameBack && cameBackRecently(step, new Date()) && (
+        <p className="t-small row-tight came-back" style={{ margin: 0 }}>
+          <BackMark step={step} now={new Date()} />
+          <span>{step.cameBack.why}</span>
+        </p>
+      )}
+
+      {awaited !== null &&
+        (waitLonger ? (
+          <SentQuestion again who={lines[awaited].message!.to} busy={busy} onCancel={stopWaitLonger} onSent={(on) => void run((s) => mark(s, sentPatch(awaited, on)))} />
+        ) : (
+          <div className="row">
+            <button type="button" ref={noReply} className="btn" onClick={() => setWaitLonger(true)}>
+              No reply yet
+            </button>
+          </div>
+        ))}
+
+      {/* Before the parts: on a long step it would sit below them all, out of sight. */}
+      {way && <AnotherWayOffer step={step} at={current} way={way} busy={busy} later={later} onNotDoing={notDoing} />}
+
       <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
-          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)} />
+          <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)}
+            message={prepared && i === current && line.message ? <PreparedMessage code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
         ))}
       </ol>
 
@@ -161,6 +371,14 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
           <StatusGlyph status="failed" size="sm" /> {error.message}
         </p>
       )}
+
+      {prepared && <Reworded step={step} busy={busy} onRestore={() => void run((s) => mark(s, { restoreWording: true }))} />}
+
+      {!step.doneAt && board && <Preparation step={step} board={board} />}
+
+      {!step.doneAt && <HelpOverTime help={step.help} />}
+
+      {!way && later}
 
       {ask}
 
@@ -171,30 +389,59 @@ function Instructions({ step, ask }: { step: BoardStep; ask: React.ReactNode }) 
               <StatusGlyph status="done" size="lg" />
               <span>Done {ago(step.doneAt)}.</span>
             </span>
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false }))}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: false }))}>
               Not done after all
             </button>
           </>
         ) : (
           <>
-            {allDone ? <span className="t-small">That's every step.</span> : <span aria-hidden="true" />}
+            {prepared && way !== "needed" && !allDone ? (
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={notDoing}>
+                Not doing it
+              </button>
+            ) : allDone ? (
+              <span className="t-small">That's every step.</span>
+            ) : (
+              <span aria-hidden="true" />
+            )}
             <button
               type="button"
               className={`btn ${allDone ? "btn-primary btn-large" : ""}`}
               disabled={busy}
               onClick={() =>
-                void run((s) => s.markStep(step.code, { done: true })).then((updated) => {
+                void run((s) => mark(s, { done: true })).then((updated) => {
                   // Close only once it's saved; a failure stays on screen with its reason.
-                  if (updated) go({ name: "board", step: null });
+                  // A prepared step stays to say it's done, with Undo.
+                  if (updated && !prepared) go({ name: "board", step: null });
                 })
               }
             >
-              {shownCode(step.code) ? `Mark ${step.code} done` : "Mark done"}
+              {prepared ? (allDone ? "Mark done" : "Already done") : shownCode(step.code) ? `Mark ${step.code} done` : "Mark done"}
             </button>
           </>
         )}
       </footer>
     </>
+  );
+}
+
+/**
+ * The operator does this step on their own device. An agent may prepare for it
+ * only where the board lists a separate agent step that prepares it: that step
+ * opens on its own sheet and launches under its own rails. Otherwise nothing is offered.
+ */
+function Preparation({ step, board }: { step: BoardStep; board: Board }) {
+  const prep = preparationFor(step, board);
+  if (!prep) return null;
+  return (
+    <section className="panel-sunken stack" aria-label="Independent preparation">
+      <p className="t-small" style={{ margin: 0 }}>
+        You do this one yourself. An agent can get it ready first, as its own step: {prep.title}.
+      </p>
+      <a className="btn" href={href({ name: "board", step: prep.code })}>
+        Open the preparation
+      </a>
+    </section>
   );
 }
 
@@ -205,6 +452,7 @@ function Instruction({
   current,
   last,
   busy,
+  message,
   onToggle
 }: {
   line: BoardInstruction;
@@ -213,12 +461,24 @@ function Instruction({
   current: boolean;
   last: boolean;
   busy: boolean;
+  /** The part's prepared message, which takes the place of its "Done" button. */
+  message: React.ReactNode;
   onToggle: () => void;
 }) {
   const host = line.link ? safeHost(line.link) : null;
   // One step at a time: the current one is featured with its own "Done" button; later ones wait, attenuated;
   // finished ones fold to a ticked line (their copy and link stay one tap away on the tick).
   const state = checked ? "done" : current ? "current" : "later";
+  // Later parts show only their number: one instruction at a time, the rest wait their turn.
+  if (state === "later")
+    return (
+      <li className="instruction" data-state="later">
+        <button type="button" className="tick" role="checkbox" aria-checked={false} disabled={busy} onClick={onToggle} aria-label={`Part ${index + 1}: not done`}>
+          <span aria-hidden="true">{index + 1}</span>
+        </button>
+        <p className="instruction-text t-small muted">Part {index + 1}, later</p>
+      </li>
+    );
   return (
     <li className="instruction" data-state={state} data-checked={checked ? "" : undefined} aria-current={current ? "step" : undefined}>
       <button type="button" className="tick" role="checkbox" aria-checked={checked} disabled={busy} onClick={onToggle} aria-label={`Part ${index + 1}: ${checked ? "done" : "not done"}`}>
@@ -235,6 +495,7 @@ function Instruction({
           {line.text}
           {line.minutes ? <span className="t-small"> (about {line.minutes} min)</span> : null}
         </p>
+        {!checked && line.materials?.length ? <p className="t-small instruction-materials">You'll need: {line.materials.join(", ")}</p> : null}
         {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
         {!checked && line.check && <p className="t-small">It worked if: {line.check}</p>}
         {!checked && line.undo && <p className="t-small">To undo: {line.undo}</p>}
@@ -244,7 +505,8 @@ function Instruction({
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
-        {current && (
+        {message}
+        {current && !message && (
           <button type="button" className="btn btn-primary instruction-next" disabled={busy} onClick={onToggle}>
             {last ? "Done" : "Done, next part"}
             <span className="sr-only">: tick part {index + 1}</span>
@@ -252,6 +514,116 @@ function Instruction({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * "I can't do this now" (design/cantDoNow.ts): a safe alternative and an
+ * explicit way back, then one park that keeps the blocker, the saved ticks
+ * and the parts still to do. Never skipped, abandoned or done.
+ */
+function CantDoNowPanel(props: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[] }) {
+  const { step, board } = props;
+  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  if (!cantDoNow(step, board, new Date(), props.ticks)) return null;
+  if (!open)
+    return (
+      <div className="row">
+        <button type="button" ref={button} className="btn btn-quiet" onClick={() => setOpen(true)}>
+          {board.preparedSteps ? "Later" : "I can't do this now"}
+        </button>
+      </div>
+    );
+  const close = () => {
+    setOpen(false);
+    setMore(false);
+    if (board.preparedSteps) requestAnimationFrame(() => button.current?.focus());
+  };
+  if (!board.preparedSteps) return <NotNow {...props} onCancel={close} />;
+  return (
+    <FocusHere key={more ? "more" : "later"}>
+      {more ? <ParkQuestion step={step} board={board} now={new Date()} onDone={close} /> : <NotNow {...props} onCancel={close} onMore={() => setMore(true)} />}
+    </FocusHere>
+  );
+}
+
+/** Takes focus and comes into view once: the button that opened it is gone. */
+function FocusHere({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true });
+    void box.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  return (
+    <div ref={box} className="later-open" tabIndex={-1}>
+      {children}
+    </div>
+  );
+}
+
+function NotNow({ step, board, mark, ticks, onCancel, onMore }: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[]; onCancel: () => void; onMore?: () => void }) {
+  const { run, busy, error } = useWrite();
+  const [choice, setChoice] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  // The same reconciled ticks the sheet shows, so the blocked part named here is the one on screen.
+  const plan = cantDoNow(step, board, new Date(), ticks);
+  if (!plan) return null;
+  const picked = plan.returns.find((r) => r.key === choice) ?? null;
+  const submit = () => {
+    if (!picked) return;
+    void run((s) => mark(s, deferralPatch(plan, picked, reason, undefined))).then((saved) => saved && go({ name: "board", step: null }));
+  };
+  return (
+    <section className="park-question stack" aria-labelledby={`cant-${step.code}`}>
+      <h3 id={`cant-${step.code}`} className="t-heading" style={{ margin: 0 }}>
+        Not now{plan.part !== null ? `: part ${plan.part}` : ""}
+      </h3>
+      <p className="t-small" style={{ margin: 0 }}>{keepsSentence(plan)}</p>
+      <p className="t-small" style={{ margin: 0 }}>
+        Safe instead:{" "}
+        {plan.alternative.kind === "step" ? (
+          <a href={href({ name: "board", step: plan.alternative.code })}>{plan.alternative.title}</a>
+        ) : (
+          "leave it as it is. Nothing here is half-changed by stopping."
+        )}
+      </p>
+      <div className="park-kinds stack" role="radiogroup" aria-label="When should it come back?">
+        <span className="t-label">When should it come back?</span>
+        <span className="park-chips">
+          {plan.returns.map((r) => (
+            <button key={r.key} type="button" role="radio" aria-checked={choice === r.key} className="park-chip" onClick={() => setChoice(r.key)}>
+              {r.label}
+            </button>
+          ))}
+        </span>
+      </div>
+      {onMore && (
+        <div className="row">
+          <button type="button" className="btn btn-quiet" onClick={onMore}>
+            More choices
+          </button>
+        </div>
+      )}
+      <label className="park-why">
+        <span className="sr-only">What stops you, in a few words (optional)</span>
+        <input type="text" maxLength={160} placeholder="What stops you (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <div className="row">
+        <button type="button" className={`btn btn-primary grow${board.preparedSteps ? " btn-wrap" : ""}`} disabled={!picked || busy} onClick={submit}>
+          {picked ? `Put it off: ${picked.label.toLowerCase()}` : "Choose when it comes back"}
+        </button>
+        <button type="button" className="btn btn-quiet" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      {error && (
+        <p className="t-small" role="alert">
+          <StatusGlyph status="failed" size="sm" /> {error.message}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -266,7 +638,10 @@ function safeHost(url: string): string | null {
 
 /* ---------- An agent's step ---------- */
 
-function AgentStep({ step, board, people, cards, portfolio, ask }: { step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null; ask: React.ReactNode }) {
+function AgentStep({ step, board, people, cards, portfolio, ask, mark, onSaved }: {
+  step: BoardStep; board: Board; people: Persona[]; cards: DecisionCard[]; portfolio: Portfolio | null; ask: React.ReactNode;
+  mark: MarkStep; onSaved: (step: BoardStep) => void;
+}) {
   const { run, busy, error } = useWrite();
   const project = board.projects.find((p) => p.slug === step.project);
   const task = step.task;
@@ -351,18 +726,18 @@ function AgentStep({ step, board, people, cards, portfolio, ask }: { step: Board
             </a>
           )}
           {step.doneAt ? (
-            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: false }))}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: false }))}>
               Not done after all
             </button>
           ) : (
             task?.status !== "running" && (
-              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { done: true }))}>
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: true }))}>
                 Already done
               </button>
             )
           )}
         </span>
-        {!card && !step.parked && <StepAction step={step} board={board} large />}
+        {!card && !step.parked && <StepAction step={step} board={board} large onSaved={onSaved} />}
       </footer>
       {error && (
         <p className="t-small" role="alert">

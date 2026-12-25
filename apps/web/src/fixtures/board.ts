@@ -57,6 +57,25 @@ const STEPS: Seed[] = [
     ]
   },
   {
+    code: "PPN-5",
+    project: "ppn",
+    group: "Announce the website",
+    kind: "you",
+    title: "Ask Sam two things",
+    detail: "Sam's answers finish the contact page.",
+    minutes: 2,
+    instructions: [
+      {
+        text: "Send Sam both questions.",
+        message: {
+          to: "Sam",
+          body: "Hi Sam, two quick questions so I can finish your contact page:\n\n1. Should we show your opening hours?\n2. Is the page OK to publish as it is now?\n\nA short yes or no to each is plenty. Thank you!"
+        }
+      },
+      { text: "Tell the coordinator what Sam said." }
+    ]
+  },
+  {
     code: "MO-1",
     project: "midi",
     group: "Ship it",

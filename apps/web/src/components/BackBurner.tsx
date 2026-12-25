@@ -272,7 +272,7 @@ export function cantPark(step: BoardStep): string | null {
  * Bring back and Let go; otherwise a quiet Back burner button opens the one
  * question, "When should it come back?".
  */
-export function ParkPanel({ step, board, now = new Date() }: { step: BoardStep; board: Board; now?: Date }) {
+export function ParkPanel({ step, board, now = new Date(), offer = true, onSaved }: { step: BoardStep; board: Board; now?: Date; /** False where the sheet has its own Later, so why it came back and putting it off are each in one place. */ offer?: boolean; onSaved?: (step: BoardStep) => void }) {
   const { run, busy, error } = useWrite();
   const [asking, setAsking] = useState(false);
   const back = cameBackRecently(step, now) && step.cameBack;
@@ -289,14 +289,17 @@ export function ParkPanel({ step, board, now = new Date() }: { step: BoardStep; 
           </span>
         </p>
         <div className="row">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run((s) => s.markStep(step.code, { park: null }))}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(async (s) => {
+            const saved = await s.markStep(step.code, { park: null, expectedRevision: step.selectionRevision });
+            onSaved?.(saved);
+          })}>
             Bring back
           </button>
           <button
             type="button"
             className="btn"
             disabled={busy}
-            onClick={() => void run((s) => s.markStep(step.code, { letGo: {} })).then((done) => done && go({ name: "board", step: null }))}
+            onClick={() => void run((s) => s.markStep(step.code, { letGo: {}, expectedRevision: step.selectionRevision })).then((done) => done && go({ name: "board", step: null }))}
           >
             Let go
           </button>
@@ -312,13 +315,13 @@ export function ParkPanel({ step, board, now = new Date() }: { step: BoardStep; 
   const refusal = cantPark(step);
   return (
     <>
-      {back && (
+      {offer && back && (
         <p className="t-small row-tight came-back" style={{ margin: 0 }}>
           <BackMark step={step} now={now} />
           <span>Came back: {step.cameBack!.why}</span>
         </p>
       )}
-      {!refusal && !asking && (
+      {offer && !refusal && !asking && (
         <div className="row">
           <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>
             <BurnerGlyph />
@@ -340,7 +343,7 @@ function Problem({ error }: { error: Error }) {
 }
 
 /** The one question: "When should it come back?" Nothing parks until it is answered. */
-function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
+export function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
   const { run, busy, error } = useWrite();
   const dates = dateChoices(now);
   const mates = groupMates(step, board);
@@ -375,7 +378,7 @@ function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Bo
     if (!shown) return;
     const reason = why.trim() || undefined;
     // One request: the whole group parks, or none of it does.
-    void run((s) => s.markStep(step.code, { park: { wake: shown, ...(reason ? { why: reason } : {}), ...(whole ? { group: true } : {}) } })).then((done) => {
+    void run((s) => s.markStep(step.code, { park: { wake: shown, ...(reason ? { why: reason } : {}), ...(whole ? { group: true } : {}) }, expectedRevision: step.selectionRevision })).then((done) => {
       if (done) {
         onDone();
         go({ name: "board", step: null });

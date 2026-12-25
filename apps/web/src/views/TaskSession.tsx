@@ -11,6 +11,7 @@ import { inline, Markdown } from "../components/Markdown.tsx";
 import { ChecklistList } from "../components/Checklist.tsx";
 import { recipientWords, workerOutcome, workerOutcomeWords, type WorkerOutcome } from "../design/delivery.ts";
 import { useKeptText } from "../client/keptWords.ts";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 /**
  * A task's worker session (docs/design/task-session/README.md): the worker's
@@ -557,7 +558,7 @@ const GROUP: Record<string, string> = {
  * next step ("Tell {who}"); once it has stopped, Resume starts a new attempt
  * that picks the same session back up. Both go through resumeTask.
  */
-function Resume({ slug, task, who, session, coordinator = "Rowan" }: { slug: string; task: LoopTask; who: string; session: TaskSession; coordinator?: string }) {
+function Resume({ slug, task, who, session, coordinator = coordinatorName() }: { slug: string; task: LoopTask; who: string; session: TaskSession; coordinator?: string }) {
   const { run, busy, error } = useWrite();
   const { text, setText, sending, done } = useKeptText(`task:${slug}:${task.id}`);
   /** What the last send did, read from the task the host handed back (design/delivery.ts). */

@@ -19,6 +19,7 @@ import { Graduate, PullRow, Report, useAction } from "./Lab.tsx";
 import { useKeptText } from "../client/keptWords.ts";
 import { PictureTray, usePictures } from "../components/PictureTray.tsx";
 import { IdeaBoard } from "./IdeaBoard.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 export function ExperimentPage({ name }: { name: string }) {
   const { view, state, client, reload } = useLab();
@@ -96,7 +97,7 @@ export function statusLine(x: LabExperiment, tasks: LabTask[], pulls: LabPull[])
   const parts: string[] = [];
   if (count("needs-you")) parts.push(`${count("needs-you")} ${count("needs-you") === 1 ? "task needs" : "tasks need"} you`);
   if (count("failed")) parts.push(`${count("failed")} stuck`);
-  if (count("running")) parts.push("Rowan's crew is changing it");
+  if (count("running")) parts.push(`${coordinatorName()}'s crew is changing it`);
   if (count("ready")) parts.push(`${count("ready")} waiting to start`);
   if (pulls.length) parts.push(`${pulls.length} waiting to merge`);
   if (parts.length === 0) parts.push(x.graduated ? `Now a project: ${x.graduated.title}` : "Nothing under way");
@@ -158,7 +159,7 @@ function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperimen
       onDrop={pictures.onDrop}
     >
       <h2 className="t-heading" id="x-ask-head">
-        Tell Rowan what to change
+        Tell {coordinatorName()} what to change
       </h2>
       <label className="stack">
         <span className="t-label">Your words about {x.title}</span>
@@ -167,7 +168,7 @@ function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperimen
       <PictureTray pictures={pictures} disabled={action.busy} />
       <div className="row">
         <button type="submit" className="btn btn-primary" disabled={action.busy || pictures.adding || !(words.trim() || pictures.ready.length)}>
-          {action.busy ? "Sending…" : "Send to Rowan"}
+          {action.busy ? "Sending…" : `Send to ${coordinatorName()}`}
         </button>
       </div>
       <Report report={action.report} error={action.error} />

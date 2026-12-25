@@ -6,8 +6,8 @@
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
-import type { ReviewSuggestion, SaveVision } from "./vision.ts";
-import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
+import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
+import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
 type Params = Record<string, string>;
@@ -75,7 +75,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents"], "shared");
+  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
@@ -106,7 +106,19 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     if (!split) throw new OperatorError("invalid", `agents.split must be one of ${AGENT_SPLITS.join(", ")}`);
     out.agents = { order: n.order as string[], split };
   }
+  if (raw.personaNames !== undefined) {
+    const n = object(raw.personaNames, "personaNames");
+    const names: Record<string, string | null> = {};
+    for (const [id, value] of Object.entries(n)) {
+      if (!(PERSONA_IDS as readonly string[]).includes(id)) throw new OperatorError("invalid", `Not an agent: ${id}`);
+      if (value !== null && (typeof value !== "string" || value.length > 100)) throw new OperatorError("invalid", `personaNames.${id} must be a name or null`);
+      names[id] = value;
+    }
+    if (!Object.keys(names).length) throw new OperatorError("invalid", "Nothing to change");
+    out.personaNames = names;
+  }
   if (!Object.keys(out).length) throw new OperatorError("invalid", "Nothing to change");
+  // JSON keeps a null name: it is the reset.
   return JSON.parse(JSON.stringify(out)) as PortfolioSettingsPatch;
 }
 
@@ -201,6 +213,16 @@ function checkSuggestion(body: unknown): ReviewSuggestion {
   return { requestId: b.requestId, suggestion: b.suggestion, choice: b.choice, text: b.choice === "edit" ? b.text : undefined };
 }
 
+function checkAnswer(body: unknown): AnswerMilestone {
+  const b = body as Partial<AnswerMilestone> | null;
+  if (!b || typeof b.requestId !== "string" || typeof b.milestone !== "string"
+    || (b.answer !== "helped" && b.answer !== "did-not-help" && b.answer !== "skipped")
+    || !Array.isArray(b.observations) || !b.observations.every((id) => typeof id === "string")) {
+    throw new OperatorError("invalid", "Answer yes, no or skip for one milestone.");
+  }
+  return { requestId: b.requestId, milestone: b.milestone, answer: b.answer, observations: b.observations };
+}
+
 export const ROUTES = {
   // One verb per route: a Project's board is `?project=<slug>`; without it, the portfolio's.
   vision: { method: "GET", path: "/vision", call: (s, _pr, q) => {
@@ -214,6 +236,10 @@ export const ROUTES = {
   reviewSuggestion: { method: "POST", path: "/vision/choice", call: (s, _pr, _q, b) => {
     if (!s.reviewSuggestion) throw new OperatorError("unavailable", VISION_OFF);
     return s.reviewSuggestion(checkSuggestion(b));
+  } },
+  answerMilestone: { method: "POST", path: "/vision/answer", call: (s, _pr, _q, b) => {
+    if (!s.answerMilestone) throw new OperatorError("unavailable", VISION_OFF);
+    return s.answerMilestone(checkAnswer(b));
   } },
   weather: { method: "GET", path: "/weather", call: (s) => s.weather() },
   portfolio: { method: "GET", path: "/portfolio", call: (s) => s.portfolio() },
@@ -287,8 +313,10 @@ export const ROUTES = {
   answerCard: {
     method: "POST",
     path: "/cards/:id/answer",
-    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000) })
+    call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
+  workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
+  triage: { method: "GET", path: "/triage", call: (s) => s.triage?.() ?? Promise.resolve(null) },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {
     method: "POST",
@@ -537,7 +565,9 @@ export const ROUTES = {
       if (!s.seen) throw new OperatorError("unavailable", DIGEST_OFF);
       const ack = (b as Record<string, unknown> | null)?.ack;
       if (ack !== undefined && typeof ack !== "boolean") throw new OperatorError("invalid", "ack must be true or false");
-      return s.seen({ ack: ack === true });
+      const through = (b as Record<string, unknown> | null)?.through;
+      if (through !== undefined && (typeof through !== "string" || Number.isNaN(Date.parse(through)))) throw new OperatorError("invalid", "through must be a time");
+      return s.seen({ ack: ack === true, ...(typeof through === "string" ? { through } : {}) });
     }
   },
   board: { method: "GET", path: "/board", call: (s) => s.board() },
@@ -592,7 +622,10 @@ export const ROUTES = {
       return s.setLoop(on);
     }
   },
-  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr) => s.launchStep(p(pr, "code")) },
+  launchStep: { method: "POST", path: "/board/:code/launch", call: (s, pr, _q, b) => {
+    const key = optStr(b, "requestKey", 64);
+    return key === undefined ? s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) : s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64), key);
+  } },
   setUpProject: {
     method: "POST",
     path: "/board/projects/:slug/set-up",
@@ -608,6 +641,7 @@ export const ROUTES = {
     call: (s, pr, _q, b) => {
       const body = (b ?? {}) as Record<string, unknown>;
       const patch: StepPatch = {};
+      if (body.expectedRevision !== undefined) patch.expectedRevision = optStr(body, "expectedRevision", 64);
       if (body.park !== undefined) {
         if (body.park === null) patch.park = null;
         else {
@@ -617,7 +651,8 @@ export const ROUTES = {
           if (wrong) throw new OperatorError("invalid", wrong);
           if (park.why !== undefined && (typeof park.why !== "string" || park.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
           if (park.group !== undefined && typeof park.group !== "boolean") throw new OperatorError("invalid", "group must be true or false");
-          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}) };
+          if (park.sentPart !== undefined && (!Number.isInteger(park.sentPart) || (park.sentPart as number) < 0 || (park.sentPart as number) >= 100)) throw new OperatorError("invalid", "sentPart must be a part number");
+          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}), ...(park.sentPart !== undefined ? { sentPart: park.sentPart as number } : {}) };
         }
       }
       if (body.letGo !== undefined) {
@@ -636,7 +671,19 @@ export const ROUTES = {
         }
         patch.checked = body.checked as number[];
       }
-      if (patch.done === undefined && patch.checked === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
+      if (body.tick !== undefined && body.checked !== undefined) throw new OperatorError("invalid", "Send either checked or tick, not both");
+      if (body.tick !== undefined) {
+        const tick = body.tick as Record<string, unknown> | null;
+        if (!tick || typeof tick !== "object" || !Number.isInteger(tick.index) || (tick.index as number) < 0 || (tick.index as number) >= 100 || typeof tick.checked !== "boolean") {
+          throw new OperatorError("invalid", "tick must be { index, checked }");
+        }
+        patch.tick = { index: tick.index as number, checked: tick.checked };
+      }
+      if (body.restoreWording !== undefined) {
+        if (body.restoreWording !== true) throw new OperatorError("invalid", "restoreWording must be true");
+        patch.restoreWording = true;
+      }
+      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined && !patch.restoreWording) throw new OperatorError("invalid", "Nothing to change");
       return s.markStep(p(pr, "code"), patch);
     }
   },

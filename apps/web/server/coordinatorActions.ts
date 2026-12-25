@@ -25,13 +25,15 @@ import { GENERAL_TOPIC, ownAbout, taskOfPr } from "../src/contract/threads.ts";
 import { nameIds, readNames } from "../src/contract/names.ts";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
-import { OperatorError, isOpenCard, TASK_WORKERS, type About, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, isOpenCard, TASK_WORKERS, type About, type BoardInstruction, type ConversationMessage, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
 import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
+import { parseStepMessage } from "../../../src/loop/instructions.ts";
 import { randomUUID } from "node:crypto";
+import { personaName } from "../../../src/loop/personas.ts";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -54,7 +56,7 @@ export interface ActionTurn {
   onLearned?: (mark: LearnedMark) => void;
   /** The thread this turn is in; a verb's note joins it unless the verb names its own item. */
   about?: About;
-  /** Told of each task a verb starts this turn (start_task, launch_step), so the turn moves into the first one's thread. */
+  /** Told of each task a verb starts this turn (start_task, launch_step): one takes the turn into its thread; several are listed under the reply. */
   onStarted?: (taskId: string) => void;
   /** The operator's message this turn answers: what a draft item points back to (its "Why"). */
   messageId?: string;
@@ -106,6 +108,8 @@ export interface CoordinatorActionsOptions {
   settleMs?: number;
   /** Each Project's shared draft. With one, read_draft, keep_in_draft and correct_draft are offered. */
   drafts?: CoordinatorDrafts;
+  /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): revise_step can write the message a part asks the operator to send. */
+  preparedSteps?: boolean;
 }
 
 export type ActionsFactory = (turn: ActionTurn) => CoordinatorAction[];
@@ -521,6 +525,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             description:
               "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Each step waits for the one before it."
           },
+          leaves_out: { type: "string", description: "Anything the operator asked for that this plan won't deliver, one per line, with a count where there is one. Required whenever you narrow what they asked for; they read it before Start. Omit it when the plan delivers all of it; write \"none\" to clear what an earlier save of this draft said it leaves out." },
           sizes: {
             type: "string",
             description:
@@ -536,7 +541,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           quote: { ...QUOTE, description: `${QUOTE.description} Needed only to queue it (queued, first, or comes_back_as queued).` }
         },
         run: async (args) => {
-          const { title, outcome, done_when, steps, sizes, place, wake, comes_back_as, why, quote } = args;
+          const { title, outcome, done_when, steps, leaves_out, sizes, place, wake, comes_back_as, why, quote } = args;
           const to = typeof place === "string" && place.trim() ? place.trim().toLowerCase() : "draft";
           const attempt = { project: turn.slug, verb: "draft_plan", args: { title, steps: typeof steps === "string" ? steps.split(/\n/).length : 0, place: to }, quote: typeof quote === "string" ? redact(quote) : quote };
           try {
@@ -579,7 +584,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             const operatorWords = wantsQueue && quote !== undefined && !quoteRefused ? String(quote) : null;
             record({ ...attempt, outcome: "attempt" });
             const saved = await opts.source.savePlan(turn.slug, {
-              plan: { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)) },
+              plan: { title: title.trim(), outcome: outcome.trim(), acceptance: checks, steps: parsed.map((step, i) => (sized[i] ? { ...step, size: sized[i] } : step)), ...(lines(leaves_out).length > 0 ? { leavesOut: lines(leaves_out).filter((line) => !/^none\.?$/i.test(line)) } : {}) },
               place: {
                 to: to as "draft",
                 ...(to === "back-burner" ? { wake: parsePlanWakeArg(/^\d/.test(wakeText) ? `date:${wakeText}` : wakeText) } : {}),
@@ -681,7 +686,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         ? [
             {
               name: "revise_step",
-              description: `Rewrite the words of Focus Board step ${turn.stepCode}, the step the operator is asking about this turn, when they are wrong or unclear (a missing setting, a wrong place to look, a step that can't work as written). The earlier wording is kept on the step and can be put back. Never changes whether it is done, its ticks' meaning or its task. Only this step; needs no quote. Tell the operator what changed.`,
+              description: `Rewrite the words of Focus Board step ${turn.stepCode}, the step the operator is asking about this turn, when they are wrong or unclear (a missing setting, a wrong place to look, a step that can't work as written). The earlier wording is kept on the step and can be put back. Never changes whether it is done, its ticks' meaning or its task. Only this step; needs no quote. Tell the operator what changed.${opts.preparedSteps ? " When a part asks them to contact someone, write the whole message for them too, so all that is left is to read it and send it." : ""}`,
               params: {
                 why: { type: "string", description: "Why it changes, in one plain sentence." },
                 title: { type: "string", description: "A new title, if it changes.", optional: true },
@@ -691,20 +696,34 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                   description:
                     "The operator's step only: the whole new list of instructions, one per line, in order. A line may end with ' | copy: <text to copy>' and/or ' | link: <https URL>'. Replaces every line, so include the unchanged ones too.",
                   optional: true
-                }
+                },
+                ...(opts.preparedSteps
+                  ? {
+                      message: { type: "string", description: "When a part asks the operator to contact someone: the whole message, ready to send in the operator's own voice, covering every question at once. The operator reads, edits and sends it; you never do. State only facts you know. Empty text takes the message away.", optional: true },
+                      message_to: { type: "string", description: "Who the message is for: a name, never an address or number. Leave it out to keep the one it has.", optional: true },
+                      message_part: { type: "string", description: "Which instruction the message belongs to, counted from 1 in the list as it will read. Default 1.", optional: true }
+                    }
+                  : {})
               },
               run: async (args: Record<string, unknown>) => {
                 const code = turn.stepCode!;
                 const attempt = { project: turn.slug, verb: "revise_step", args: { ...args, code } };
                 try {
-                  const { why, title, detail, instructions } = args;
+                  const { why, title, detail, instructions, message, message_to: to, message_part: part } = args;
                   if (typeof why !== "string" || !why.trim()) throw new Error("why is required.");
                   const revision = {
                     why: why.trim(),
                     ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
                     ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}),
-                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) } : {})
+                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) as BoardInstruction[] } : {})
                   };
+                  if (opts.preparedSteps && (message !== undefined || to !== undefined)) {
+                    const lines = revision.instructions ?? (await opts.source.board()).steps.find((s) => s.code === code)?.instructions ?? [];
+                    const index = (part === undefined ? 1 : Number(part)) - 1;
+                    if (!lines[index]) throw new Error(`message_part must be from 1 to ${lines.length}.`);
+                    const prepared = message === "" ? undefined : parseStepMessage({ to: to ?? lines[index].message?.to, body: message }, "The message");
+                    revision.instructions = lines.map((line, i) => (i === index ? { ...line, message: prepared } : line));
+                  }
                   record({ ...attempt, outcome: "attempt" });
                   const step = await opts.source.reviseStep!(code, revision);
                   safeRecord({ ...attempt, outcome: "done" });
@@ -998,10 +1017,6 @@ function draftVerbs(drafts: CoordinatorDrafts, turn: ActionTurn, persona: Person
   ];
 }
 
-function personaName(id: PersonaId): string {
-  return id.charAt(0).toUpperCase() + id.slice(1);
-}
-
 function gh(args: string[], timeout = 60_000): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile("gh", args, { encoding: "utf8", timeout }, (error, stdout, stderr) => {
@@ -1012,7 +1027,7 @@ function gh(args: string[], timeout = 60_000): Promise<string> {
 }
 
 /** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
-export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void>; updateBranch(repo: string, number: number, headSha: string): Promise<void> } = {
+export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void>; updateBranch(repo: string, number: number, headSha: string): Promise<void>; rerunChecks(repo: string, headSha: string): Promise<void> } = {
   async read(repo, number) {
     const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref}"]);
     const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string };
@@ -1030,6 +1045,14 @@ export const ghPullRequests: PullRequests & { close(repo: string, number: number
   /** Merges the base branch into the pull request's branch on GitHub; refuses if the head moved or it conflicts. */
   async updateBranch(repo, number, headSha) {
     await gh(["api", "-X", "PUT", `repos/${repo}/pulls/${number}/update-branch`, "-f", `expected_head_sha=${headSha}`]);
+  },
+  /** Asks GitHub to run a head's failed jobs again. */
+  async rerunChecks(repo, headSha) {
+    const ids = (await gh(["api", `repos/${repo}/actions/runs?head_sha=${headSha}&per_page=100`, "--jq", '.workflow_runs[] | select(.conclusion == "failure" or .conclusion == "startup_failure") | .id'])).split("\n").filter((id) => /^\d+$/.test(id));
+    // Each run is asked for on its own: GitHub refusing one says nothing about the others.
+    const asked = await Promise.allSettled(ids.map((id) => gh(["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`])));
+    const refused = asked.find((result) => result.status === "rejected");
+    if (refused) throw refused.reason;
   },
   /** Closes a pull request and leaves its branch alone (the PR flow's Archive). */
   async close(repo, number) {

@@ -17,6 +17,7 @@ import { rowSource, TaskRow } from "../components/TaskRow.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { JumpToEnd } from "../components/JumpToEnd.tsx";
 import { ThreadMark } from "../components/ThreadMark.tsx";
+import { StartedThreads } from "../components/StartedThreads.tsx";
 import type { ThreadSummary } from "../contract/threads.ts";
 import { readThreads, threadsKey } from "../client/threads.ts";
 import { markedMessages, type MarkEntry } from "../design/thread.ts";
@@ -270,6 +271,8 @@ export function Part({ part, project, cards, people, anchor }: { part: MessagePa
       return <LearnedMarks marks={part.marks} slug={project.slug} />;
     case "outputs":
       return <OutputsPart items={part.items} project={project.slug} people={people} />;
+    case "started":
+      return <StartedThreads slug={project.slug} taskIds={part.tasks} tasks={project.tasks} />;
     default:
       return null;
   }

@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { VisionRecovery } from "../ask/visionRecovery.js";
+import { MomentClaims, type MomentClaimAnswer, type MomentClaimContext, type MomentClaimRequest } from "./milestoneMoments.js";
+import { isVisionBoardProof } from "./model.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
-import { GAP_OWNER, MILESTONE_MAP, portfolioTrace, suggestSynthesis, traceIntentions, type VisionLedger } from "./visionTrace.js";
+import { GAP_OWNER, MILESTONE_MAP, portfolioTrace, suggestSynthesis, traceIntentions, verifiedLandmarks, type IntentionTrace, type MilestoneAchievement, type MilestoneEvidence, type VisionLedger } from "./visionTrace.js";
 import type { DeclaredVisions } from "./visions.js";
 import type { LoopTask } from "./types.js";
 
@@ -21,6 +23,8 @@ const NEXT = {
   "missing-intention": "Recover the missing intention from its source.",
   "unknown-intention": "Check the intention reference against its source.",
   "recovery-incomplete": "Recover the missing source before clearing existing follow-ups.",
+  "unproven": "Done, not yet shown to help. Record that it landed and where it can be used, then what real use shows. Only the operator confirms or recognizes a benefit.",
+  "did-not-help": "The operator said it didn't help. Find out why from the observation, without asking again, and plan a fix or a deferral.",
   "portfolio-link": "Recheck the portfolio link against authorized current evidence.",
   "portfolio-divergence": "Review the cited divergence with Rowan at the normal briefing."
 } as const;
@@ -30,6 +34,8 @@ export interface VisionFollowUp {
   key: string;
   cause: Cause;
   intention?: string;
+  /** Unproven work only: one row covers the milestone's built intentions. */
+  milestone?: string;
   project: string;
   owner: string;
   task?: string;
@@ -39,9 +45,23 @@ export interface VisionFollowUp {
 interface Candidate extends VisionFollowUp { version: string }
 interface OpenFollowUp extends Candidate { occurrence: number; briefed: boolean }
 interface CheckpointState { sequence: number; open: OpenFollowUp[] }
+interface MilestoneEvent { id: string; achievement: MilestoneAchievement }
+interface MilestoneHistory {
+  baselineAt: number;
+  observed: Record<string, { current: string | null; latestAt: number; revisions: string[] }>;
+  events: MilestoneEvent[];
+}
 const fingerprint = (...value: unknown[]) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const publicRow = ({ key, cause, intention, project, owner, task, next }: Candidate): VisionFollowUp =>
-  ({ key, cause, ...(intention ? { intention } : {}), project, owner, ...(task ? { task } : {}), next });
+const publicRow = ({ key, cause, intention, milestone, project, owner, task, next }: Candidate): VisionFollowUp =>
+  ({ key, cause, ...(intention ? { intention } : {}), ...(milestone ? { milestone } : {}), project, owner, ...(task ? { task } : {}), next });
+
+function milestoneRecapLines(
+  current: Array<MilestoneAchievement & { eventId?: string }>, events: MilestoneEvent[], since: string
+): string[] {
+  return events.filter(({ id, achievement }) => Date.parse(achievement.at) > Date.parse(since)
+    && current.some((item) => item.eventId === id)).map(({ achievement }) =>
+    `Arcadia ${achievement.milestone} · Milestone verified on ${achievement.at.slice(0, 10)} UTC.`);
+}
 
 /** The M0.2 projections plus a durable, content-free routing index. */
 export class VisionCheckpoints {
@@ -89,6 +109,16 @@ export class VisionCheckpoints {
     for (const item of intentions?.intentions ?? []) {
       if (item.next.kind === "step" && !item.next.persona?.trim()) add("missing-owner", this.projectSlug, item.id, null, item.id);
     }
+    /** One row covers a milestone's finished intentions. A partial recovery may be missing a sibling: keep the row as it was. */
+    const perMilestone = (cause: "unproven" | "did-not-help", covers: (next: Extract<IntentionTrace["next"], { kind: "proof" }>) => boolean) => {
+      for (const milestone of Object.keys(MILESTONE_MAP)) {
+        const items = (intentions?.intentions ?? []).flatMap(({ id, milestone: m, next, observation }) =>
+          m === milestone && next.kind === "proof" && covers(next) ? [[id, next.stage, next.owner, ...(next.answer ? [next.answer, observation?.answer?.requestId] : [])]] : []);
+        const key = fingerprint(this.projectSlug, milestone, cause);
+        if (items.length === 0 || (recovery?.status !== "complete" && rows.has(key))) continue;
+        rows.set(key, { key, cause, milestone, project: this.projectSlug, owner: GAP_OWNER, next: NEXT[cause], version: fingerprint(items) });
+      }
+    };
     if (project && recovery?.status !== "complete") {
       // Loss of source access supplies no proof that a previous exception cleared.
       for (const row of prior.open) {
@@ -96,6 +126,7 @@ export class VisionCheckpoints {
       }
       if (!intentions && (portfolio.current || prior.open.length > 0)) add("recovery-incomplete", this.projectSlug, "recovery-incomplete", null);
     }
+    perMilestone("did-not-help", (next) => next.answer === "did-not-help");
     for (const aspiration of trace.aspirations) {
       for (const slug of new Set(aspiration.contributions.map((link) => link.project))) {
         const links = aspiration.contributions.filter((link) => link.project === slug);
@@ -108,6 +139,8 @@ export class VisionCheckpoints {
         }
       }
     }
+    // Last, so standing work never crowds an exception out of a brief.
+    perMilestone("unproven", (next) => next.answer !== "did-not-help");
     return { rows: [...rows.values()], intentions, portfolio, trace, synthesis, recovery };
   }
 
@@ -117,11 +150,96 @@ export class VisionCheckpoints {
     return { ...view, followUps: rows.map(publicRow) };
   }
 
-  judgmentLines(): string[] {
+  /** Observe current proof and record recap events together, once per host across all clients. */
+  private milestoneSnapshot() {
+    const file = path.join(this.store.stateDir, "visions", "milestone-events.json");
+    return withFileLock(file, () => {
+      const recovery = this.recover();
+      const project = this.store.readProject(this.projectSlug);
+      if (recovery?.status !== "complete" || recovery.project !== this.projectSlug || !project) {
+        // Source loss corrects the display but cannot establish a new baseline or a reopening.
+        return { current: [], events: [] };
+      }
+      const prior = existsSync(file) ? readFileSync(file, "utf8") : null;
+      const state: MilestoneHistory = prior ? JSON.parse(prior) as MilestoneHistory
+        : { baselineAt: this.now().getTime(), observed: {}, events: [] };
+      const previous = JSON.stringify(state);
+      const proofs = verifiedLandmarks(traceIntentions(recovery, project, this.ledger.entries(), this.now()));
+      const current = proofs.map((achievement) => {
+        const { project, milestone, revision, at } = achievement;
+        const id = fingerprint(project, milestone, revision);
+        const when = Date.parse(at);
+        const observed = state.observed[milestone] ?? { current: null, latestAt: state.baselineAt, revisions: [] };
+        if (!observed.revisions.includes(revision)) {
+          if (prior && observed.current === null && when >= observed.latestAt) state.events.push({ id, achievement });
+          observed.revisions.push(revision);
+          observed.latestAt = Math.max(observed.latestAt, when);
+        }
+        observed.current = revision;
+        state.observed[milestone] = observed;
+        return state.events.some((event) => event.id === id) ? { ...achievement, eventId: id } : achievement;
+      }).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+      for (const [milestone, observed] of Object.entries(state.observed)) {
+        if (!proofs.some((proof) => proof.milestone === milestone)) observed.current = null;
+      }
+      if (prior === null || previous !== JSON.stringify(state)) writeJsonAtomic(file, state, 0o600);
+      return { current, events: state.events };
+    });
+  }
+
+  milestoneEvidence(slug: string): MilestoneEvidence {
+    if (slug === this.projectSlug) {
+      try {
+        const { current } = this.milestoneSnapshot();
+        if (current.length) return { status: "verified", achievements: current };
+      } catch {
+        // The read must remain available if proof or the recap store cannot be read.
+      }
+    }
+    return { status: "unknown" };
+  }
+
+  /**
+   * REQ-11: one durable presentation claim per current win (milestoneMoments.ts).
+   * Only wins that still hold and have a recap event can be claimed; any
+   * failure to read proof or the ledger leaves the recap only.
+   */
+  claimMoment(request: MomentClaimRequest, context: MomentClaimContext): MomentClaimAnswer {
+    if (request.project !== this.projectSlug) return { status: "recap-only", win: request.win, reason: "unknown" };
+    let wins;
     try {
-      const { intentions, synthesis } = this.view();
-      const at = intentions?.m0.provedAt;
-      const wins = at ? [`M0 · Nothing is lost. M0.6 proof passed on ${at.slice(0, 10)} UTC.`] : [];
+      const { current } = this.milestoneSnapshot();
+      wins = current.flatMap((item) => "eventId" in item
+        ? [{ id: item.eventId, project: item.project, milestone: item.milestone, at: item.at }] : []);
+    } catch {
+      return { status: "recap-only", win: request.win, reason: "storage" };
+    }
+    const file = path.join(this.store.stateDir, "visions", "milestone-moments.json");
+    return new MomentClaims(file, this.now).claim(wins, request, context);
+  }
+
+  milestoneRecap(slug: string, since: string): string[] {
+    if (slug !== this.projectSlug) return [];
+    try {
+      const { current, events } = this.milestoneSnapshot();
+      return milestoneRecapLines(current, events, since);
+    } catch {
+      return [];
+    }
+  }
+
+  judgmentLines(since = new Date(0).toISOString()): string[] {
+    const wins: string[] = [];
+    try {
+      const { current, events } = this.milestoneSnapshot();
+      wins.push(...milestoneRecapLines(current, events, since));
+      const m0 = current.find((item) => item.milestone === "M0");
+      if (m0 && !("eventId" in m0)) wins.push(`M0 · Nothing is lost. M0.6 proof passed on ${m0.at.slice(0, 10)} UTC.`);
+    } catch {
+      // A missing achievement snapshot doesn't affect other portfolio judgments.
+    }
+    try {
+      const { synthesis } = this.view();
       if (!synthesis.declared.portfolioVision) return wins;
       const strains = new Set(synthesis.observed.filter((l) => !l.stale && l.stance === "strains").map((l) => l.requestId));
       return wins.concat(synthesis.suggested.filter((s) => s.status === "suggested"
@@ -129,7 +247,7 @@ export class VisionCheckpoints {
         && s.citations.some((c) => c.link && strains.has(c.link)))
         .slice(0, 3).map((s) => `Portfolio judgment in Vision. ${s.text}`));
     } catch {
-      return [];
+      return wins;
     }
   }
 
@@ -157,8 +275,13 @@ export class VisionCheckpoints {
           && row.project === audience.project && row.task === audience.task).slice(0, 6);
       const state = { sequence, open };
       if (JSON.stringify(state) !== JSON.stringify(prior)) writeJsonAtomic(this.file, state, 0o600);
+      const workerProject = audience?.kind === "worker" && audience.project === this.projectSlug
+        ? this.store.readProject(this.projectSlug) : null;
+      const task = audience?.kind === "worker" ? workerProject?.tasks.find((item) => item.id === audience.task) : undefined;
+      const plan = workerProject?.plans.find((item) => item.id === task?.planId);
+      const freshProof = !!(workerProject && task && isVisionBoardProof(workerProject.slug, plan?.title, task));
       const context = audience && (audience.kind === "coordinator" || audience.project === this.projectSlug)
-        && current.intentions ? visionLines(current.recovery) : [];
+        && current.intentions ? visionLines(current.recovery, freshProof) : [];
       return { kind, changed: changed.map(publicRow), open: open.map(publicRow),
         lines: [...context, ...brief.map(followUpLine)], occurrences: brief.map((row) => row.occurrence) };
     });
@@ -182,14 +305,17 @@ export class VisionCheckpoints {
 }
 
 /** Stable context accompanies each handoff, independently of exception receipts. */
-function visionLines(recovery?: VisionRecovery): string[] {
+function visionLines(recovery: VisionRecovery | undefined, freshProof: boolean): string[] {
   if (recovery?.status !== "complete" || !recovery.vision) return [];
   const sources = Object.values(recovery.sources).map(({ requested, readFrom }) =>
     readFrom ? `${requested.requestId}${requested.requestId === readFrom.requestId ? "" : " → " + readFrom.requestId} (${readFrom.proposalId})` : requested.requestId);
   return [
-    `Arcadia vision · ${recovery.vision.lessonId} v${recovery.vision.version}`,
+    freshProof ? "Arcadia vision for comparison with clean Project recovery" : `Arcadia vision · ${recovery.vision.lessonId} v${recovery.vision.version}`,
     recovery.vision.text,
-    `Source records · ${sources.join(" · ")}`,
+    ...(freshProof ? [
+      "Resolve the source records from Project context. Report one structured check per approved criterion with its result and evidence.",
+      ...recovery.landmarks.map(({ id, title }) => `${id} · ${title}`)
+    ] : [`Source records · ${sources.join(" · ")}`]),
     ...recovery.intentions.map((i) => `${i.id} (${i.milestone}) ${i.name}`)
   ];
 }
@@ -200,5 +326,5 @@ function isIntentionCause(cause: Cause): boolean {
 
 function followUpLine(row: VisionFollowUp): string {
   // Briefs carry the next step only. Titles, quotes, evidence and reasons stay on the authorized board.
-  return `Vision follow-up ${row.intention ?? row.project} (${row.cause}, ${row.owner}). ${row.next}`;
+  return `Vision follow-up ${row.intention ?? row.milestone ?? row.project} (${row.cause}, ${row.owner}). ${row.next}`;
 }

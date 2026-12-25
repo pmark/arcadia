@@ -210,6 +210,7 @@ export function closeoutReport(plan: ClosedPlan): CoordinatorReport {
   const { closeout } = plan;
   const facts = [
     `The plan “${plan.title}” is finished: ${closeout.headline}`,
+    ...(closeout.notBuilt?.length ? [`Asked for and not built (say this first, plainly): ${closeout.notBuilt.map((line) => clip(line, 200)).join("; ")}`] : []),
     ...(closeout.concerns.length ? [`Concerns: ${closeout.concerns.map((line) => clip(line, 200)).join("; ")}`] : []),
     ...(closeout.decisions.length ? [`Decisions: ${closeout.decisions.map((line) => clip(line, 200)).join("; ")}`] : []),
     ...(closeout.skills?.length ? [`Skills learned: ${closeout.skills.map((skill) => `${skill.name} (${skill.action})`).join(", ")}`] : []),

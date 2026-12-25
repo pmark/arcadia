@@ -1,0 +1,242 @@
+/* ---------- Focus Board ---------- */
+.focus {
+  max-width: var(--size-column-list);
+  margin: 0 auto;
+  width: 100%;
+}
+.btn-large {
+  min-height: calc(var(--size-target-min) * 1.25);
+  padding: 0 var(--space-inset-card);
+  font-size: var(--type-heading-size);
+}
+a.btn {
+  text-decoration: none;
+  color: inherit;
+}
+a.btn-primary {
+  color: var(--color-brand-accent-ink);
+}
+a.btn-answer {
+  color: var(--color-ink-inverse);
+}
+.next-up {
+  border-width: 2px;
+  border-color: var(--color-brand-accent);
+  /* The one featured panel: its own calm tint (DESIGN.md §2, surface.featured), never amber. */
+  background: var(--color-surface-featured);
+}
+.stand summary {
+  cursor: pointer;
+  min-height: var(--size-target-min);
+  display: flex;
+  align-items: center;
+}
+.stand ul {
+  margin: 0;
+  padding-left: var(--space-inset-card);
+}
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.step-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--space-gap-related);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+}
+.step-row[data-done] {
+  opacity: var(--state-stale);
+}
+.step-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: var(--size-target-min);
+  justify-content: center;
+  text-decoration: none;
+  color: inherit;
+  border-radius: var(--radius-control);
+}
+.step-main:hover .step-title {
+  text-decoration: underline;
+}
+.step-title {
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+.step-row[data-done] .step-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--color-line-strong);
+}
+.step-error {
+  margin: 0;
+  max-width: var(--space-measure);
+  text-align: right;
+}
+.kind-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-gap-tight);
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+  color: var(--color-ink-secondary);
+}
+.kind-tag[data-kind="you"] {
+  border-color: var(--color-ink-primary);
+  color: var(--color-ink-primary);
+}
+.copy-block {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  padding-left: var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-sunken);
+  min-width: 0;
+}
+.copy-block code {
+  font-family: var(--font-mono);
+  font-size: var(--type-small-size);
+  overflow-wrap: anywhere;
+  padding-block: var(--space-gap-tight);
+  user-select: all;
+}
+/* A message written for the operator to send (components/PreparedMessage.tsx): the whole text, editable in place. */
+.prepared-message textarea {
+  width: 100%;
+  padding: var(--space-inset-control);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-panel);
+  line-height: var(--type-body-line-height);
+  resize: none;
+  overflow: hidden;
+}
+/* One other way through a step put off twice (components/AnotherWay.tsx), beside Later. */
+.another-way p {
+  margin: 0;
+}
+.another-way-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+/* Later, once opened, takes the whole width under the offer. */
+.another-way-choices > .later-open {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.later-open:focus {
+  outline: none;
+}
+.sheet-wide {
+  width: min(720px, calc(100vw - var(--space-gap-group)));
+}
+.instructions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.instruction {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-gap-related);
+  align-items: start;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-panel);
+}
+/* The step you're on: the featured surface (not the brand's colour, which can read as an alarm) and its own Done. */
+.instruction[data-state="current"] {
+  border: 2px solid var(--color-line-strong);
+  background: var(--color-surface-featured);
+}
+/* Steps still to come: there to read ahead, quietly. Muted ink still passes AA. */
+.instruction[data-state="later"] {
+  background: transparent;
+  border-style: dashed;
+}
+.instruction[data-state="later"] .instruction-text {
+  color: var(--color-ink-muted);
+  font-size: var(--type-body-size);
+}
+.instruction[data-state="later"] .tick {
+  border-style: dashed;
+  color: var(--color-ink-muted);
+}
+/* Finished steps: ticked, folded to one quiet line. */
+.instruction[data-checked] {
+  background: var(--color-surface-sunken);
+  border-color: transparent;
+  align-items: center;
+  padding-block: var(--space-gap-tight);
+}
+.instruction[data-checked] .instruction-text {
+  color: var(--color-ink-muted);
+  font-size: var(--type-body-size);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.instruction[data-checked] .instruction-body {
+  min-width: 0;
+}
+.instruction-next {
+  align-self: flex-start;
+}
+.tick {
+  display: inline-grid;
+  place-items: center;
+  width: var(--size-target-min);
+  height: var(--size-target-min);
+  border-radius: var(--radius-round);
+  border: 2px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  cursor: pointer;
+}
+.instruction[data-checked] .tick {
+  background: var(--color-status-done);
+  border-color: transparent;
+  color: var(--color-ink-inverse);
+}
+.instruction-text {
+  margin: 0;
+  font-size: var(--type-heading-size);
+  line-height: var(--type-body-line-height);
+  max-width: var(--space-measure);
+}
+.instruction-link {
+  align-self: flex-start;
+}
+@media (max-width: 700px) {
+  .step-row {
+    grid-template-columns: auto 1fr;
+  }
+  .step-action {
+    grid-column: 1 / -1;
+    align-items: stretch !important;
+  }
+}
+.step-code,
+.kind-tag {
+  white-space: nowrap;
+}

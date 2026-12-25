@@ -43,8 +43,10 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
   switch (place.name) {
     case "portfolio":
       return "Portfolio";
+    case "display":
+      return "the room display";
     case "board":
-      return place.step ? `Focus step ${place.step}` : "Focus";
+      return place.step ? `Focus step ${place.step}` : place.home === "start" ? "Start something" : place.home === "zen" ? "Zen" : place.home === "full" || place.focus ? "Focus" : "Home";
     case "new":
       return "New project";
     case "remote":
@@ -55,6 +57,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Learned";
     case "lab":
       return place.experiment ? `Lab experiment ${place.experiment}` : "Lab";
+    case "health":
+      return "Health & Status";
     case "velocity":
       return "Velocity";
     case "voice-menu":

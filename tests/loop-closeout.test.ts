@@ -40,7 +40,7 @@ class FakeLauncher implements WorkerLauncher {
 
 function setup() {
   const now = new Date("2026-12-13T12:00:00Z");
-  const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1" }, () => now);
+  const api = new LoopApi(tempDir(), { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => now);
   api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
   api.setEnabled(true);
   const launcher = new FakeLauncher();
@@ -121,6 +121,7 @@ describe("failure causes", () => {
     expect(card.title).toBe("Blocked: Prove it from a real chat");
     expect(card.body).toContain(summary);
     expect(card.options.map((o) => o.id)).toEqual(["escalate", "unblocked", "skip"]);
+    expect(card.options.map((o) => o.label)).toContain("Try again");
     expect(card.recommended).toBe("escalate");
     expect(() => api.answerCard(card.id, { optionId: "retry" })).toThrow(/not on card/);
     api.answerCard(card.id, { optionId: "escalate", note: "Check the mount." });
@@ -166,14 +167,14 @@ describe("failure causes", () => {
     expect(api.getProject("ppn").tasks[0].status).toBe("skipped");
   });
 
-  it("retries a code failure quietly, but sends a spec failure to the operator at once", async () => {
+  it("asks on the first code or spec failure and only recommends a retry for code", async () => {
     const { api, launcher, tick } = setup();
     plan(api, ["A"]);
     await tick();
     launcher.finish(1, { kind: "failed", summary: "Tests fail.", retryable: true, cause: "code" });
     await tick();
-    expect(api.getProject("ppn").tasks[0]?.status).not.toBe("needs-you");
-    expect(api.listCards({ open: true })).toHaveLength(0);
+    expect(api.getProject("ppn").tasks[0]?.status).toBe("needs-you");
+    expect(api.listCards({ open: true })).toMatchObject([{ kind: "failed", recommended: "retry" }]);
 
     const other = setup();
     plan(other.api, ["B"]);

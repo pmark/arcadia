@@ -22,6 +22,7 @@ import { canStart, planState, startBlock, STATE_WORD } from "../design/plans.ts"
 import { QueueControls, STATE_STATUS, StartButton, startConsequence } from "./Plans.tsx";
 import { PlanRevise } from "./PlanRevise.tsx";
 import { canRevise } from "../design/revise.ts";
+import { coordinatorName } from "../contract/personaNames.ts";
 
 
 /** A record opened over the Project, in the Overlay layer. Esc or the scrim closes it. */
@@ -110,7 +111,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
           </ul>
         ) : (
           <p className="t-small" style={{ margin: 0 }}>
-            No criteria yet. Rowan adds them before the task starts.
+            No criteria yet. {coordinatorName()} adds them before the task starts.
           </p>
         )}
       </section>
@@ -204,6 +205,18 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
       <h2 className="t-title" style={{ margin: 0 }}>{plan.title}</h2>
       {plan.outcome && plan.outcome !== plan.title && <p style={{ margin: 0 }}>{plan.outcome}</p>}
       {from && <span className="t-small muted">{from}</span>}
+      {!(plan.status === "done" && plan.closeout) && plan.leavesOut && plan.leavesOut.length > 0 && (
+        <section className="stack" aria-label="Left out of this plan">
+          <h3 className="t-label" style={{ margin: 0 }}>
+            Left out of this plan
+          </h3>
+          <ul className="plan-checks">
+            {plan.leavesOut.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {/* A done plan shows how it went; one running again (a step resumed) shows its Done when as before. */}
       {plan.status === "done" && plan.closeout && <Closeout slug={project.slug} closeout={plan.closeout} proposals={project.proposals} />}
       {editing && <PlanRevise slug={project.slug} plan={plan} tasks={project.tasks} onDone={() => setRevising(false)} />}

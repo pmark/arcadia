@@ -20,6 +20,7 @@ import { AllThreads, RoomView, ThreadRow, routedPair } from "./Room.tsx";
 import { findMessages } from "./Conversation.tsx";
 import { ViewsMenu, type FullProject } from "./Project.tsx";
 import { ageWords, roomPage, roomThreads, seenMark, threadGroups, ROOM_FIRST, shippedThreads, answeredByYou } from "../design/room.ts";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const SLUG = "ppn";
 
@@ -166,7 +167,7 @@ describe("2. rows: insignia plate, what, bold while unseen, age, dot, amber only
     // Bold while unseen and amber only where a question waits: the row carries the state, the stylesheet draws it.
     const unseen = d.threads.find((t) => t.unseen > 0 && !t.openCardId)!;
     expect(html).toMatch(new RegExp(`<div class="thread-row" data-unseen=""(?![^>]*data-asks)[^>]*><button[^>]*aria-label="[^"]*${unseen.title.slice(0, 20)}`));
-    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    const css = appCss();
     expect(css).toMatch(/\.thread-row\[data-unseen\] \.thread-title,\s*\.thread-row\[data-asks\] \.thread-title \{\s*font-weight: var\(--type-heading-weight\)/);
     const amber = [...css.matchAll(/([^{}]+)\{[^}]*--color-status-attention[^}]*\}/g)].map((m) => m[1].trim()).filter((sel) => /thread|room/.test(sel));
     // The thread mark's ▲ (ThreadMark) is drawn only while a question waits in its thread.
@@ -437,7 +438,7 @@ describe("7. a recipient-aware prompt; labelled head; tokens only; 44 targets; n
     // The room puts the arrival on its chip in an effect; on a static render, the way back shows with the long title.
     const { html } = await room();
     expect(html).toContain(`aria-label="Return to task: ${long}"`);
-    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    const css = appCss();
     expect(css).toMatch(/\.room-composer \.ask-about-text \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;[^}]*-webkit-line-clamp: 2;/s);
   });
 
@@ -452,7 +453,7 @@ describe("7. a recipient-aware prompt; labelled head; tokens only; 44 targets; n
   });
 
   it("gives every room control a 44-unit target", () => {
-    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    const css = appCss();
     const room = css.slice(css.indexOf("/* ---------- The room (views/Room.tsx)"));
     expect(room).toMatch(/\.thread-open \{[^}]*min-height: calc\(var\(--size-target-min\) \+ var\(--size-glyph-status\)\)/);
     expect(room).toMatch(/\.room-all,\s*\.room-more,\s*\.room-undo \.btn,\s*\.room-shipped-clear \{[^}]*min-width: var\(--size-target-min\)/);

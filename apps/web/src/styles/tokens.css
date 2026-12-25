@@ -102,6 +102,7 @@
   --motion-duration-quick: 160ms;
   --motion-duration-settle: 320ms;
   --motion-duration-arrival: 5000ms;
+  --motion-duration-moment: 6000ms;
   --motion-duration-ambient: 12000ms;
   --motion-duration-sol: 600000ms;
   --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);

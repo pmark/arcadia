@@ -1,0 +1,337 @@
+/* ---------- The room display (views/Ambient.tsx) ---------- */
+/* The whole portfolio over the sky, legible across a room. Type grows with the
+   screen (vmin) but never below the app's own sizes, so zoom still enlarges it.
+   Nothing here moves but a milestone moment (six seconds, once; below): the sky behind is the
+   only lasting motion, and it carries no meaning. */
+.ambient {
+  position: relative;
+  z-index: var(--elevation-view-z);
+  color: var(--color-ink-primary);
+  font-size: max(var(--type-small-size), 2.1vmin);
+  line-height: var(--type-body-line-height);
+}
+/* The first screen: the cue and every project, filling the window and no more at normal zoom. */
+.ambient-screen {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--space-gap-related);
+  min-height: 100dvh;
+  padding: max(var(--space-gap-related), env(safe-area-inset-top)) max(var(--space-gap-related), env(safe-area-inset-right))
+    max(var(--space-gap-related), env(safe-area-inset-bottom)) max(var(--space-gap-related), env(safe-area-inset-left));
+}
+/* Edge to edge: the fallback where full screen isn't offered or was refused. */
+.ambient[data-edge] .ambient-screen {
+  gap: 1px;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.ambient-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+}
+/* Half the row as its basis (it grows into the rest), so the controls keep their place beside it
+   rather than taking a row of their own. On a 1024px landscape screen the cue may then wrap, so it
+   is set tight (heading line height, small block padding): nine places stay whole on the first screen. */
+.ambient-cue {
+  flex: 1 1 50%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight) var(--space-gap-group);
+  margin: 0;
+  padding: var(--space-gap-related) var(--space-inset-card);
+  list-style: none;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-panel);
+  font-family: var(--type-heading-family);
+  font-size: max(var(--type-heading-size), 2.6vmin);
+  font-weight: var(--type-heading-weight);
+  line-height: var(--type-heading-line-height);
+}
+.ambient-cue li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.ambient-cue li[data-urgent] {
+  color: var(--color-ink-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--color-status-attention);
+  text-decoration-thickness: max(1px, 0.4vmin);
+  text-underline-offset: 0.2lh;
+}
+.ambient-shape {
+  display: inline-flex;
+  flex: none;
+}
+.ambient-shape .glyph {
+  width: max(var(--size-glyph-status), 3vmin);
+  height: max(var(--size-glyph-status), 3vmin);
+}
+.ambient-shape .glyph.sz-sm {
+  width: max(var(--size-glyph-status), 2vmin);
+  height: max(var(--size-glyph-status), 2vmin);
+}
+
+/* Controls: still, in one place, receding when nobody is using them. */
+.ambient-controls {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+  transition: opacity var(--motion-duration-settle) var(--motion-ease-standard);
+}
+.ambient-controls[data-idle] {
+  opacity: 0.25;
+}
+.ambient-controls .btn[aria-pressed="true"] {
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-line-strong);
+}
+.ambient-control-note {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+}
+.ambient-control-note:empty {
+  display: none;
+}
+.ambient-reading,
+.ambient-stale,
+.ambient-empty {
+  margin: 0;
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-panel);
+}
+.ambient-empty {
+  align-self: center;
+  justify-self: center;
+  font-size: max(var(--type-title-size), 4vmin);
+}
+
+/* Each project's place. The urgent one keeps its place and is told apart by shape, words and a still ring. */
+.ambient-place {
+  display: flex;
+  min-width: 0;
+}
+.ambient-place > * {
+  flex: 1;
+  min-width: 0;
+}
+.ambient-place[data-urgent] > * {
+  outline: max(1px, 0.5vmin) solid var(--color-status-attention);
+  outline-offset: -1px;
+}
+.ambient-code {
+  font-family: var(--font-mono);
+  font-weight: var(--type-heading-weight);
+  letter-spacing: 0.04ch;
+}
+
+/* Up to nine: named tiles, filling the first screen. */
+.ambient-named {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ambient-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  line-height: var(--type-small-line-height);
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.ambient-tile-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-width: 0;
+}
+.ambient-tile-head .mark.sz-lg {
+  flex: none;
+  width: max(var(--size-glyph-mark), 4.4vmin);
+  height: max(var(--size-glyph-mark), 4.4vmin);
+  font-size: max(calc(var(--size-glyph-mark) * 0.6), 2.6vmin);
+}
+.ambient-tile-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--type-title-family);
+  font-size: max(var(--type-heading-size), 3.1vmin);
+  font-weight: var(--type-title-weight);
+  line-height: var(--type-title-line-height);
+}
+.ambient-code-small {
+  flex: none;
+  color: var(--color-ink-secondary);
+}
+.ambient-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  font-family: var(--type-heading-family);
+  font-size: max(var(--type-heading-size), 2.5vmin);
+  font-weight: var(--type-heading-weight);
+}
+.ambient-line {
+  color: var(--color-ink-secondary);
+}
+.ambient-heartbeat {
+  margin-top: auto;
+  font-size: max(var(--type-small-size), 1.8vmin);
+  color: var(--color-ink-muted);
+}
+
+/* Ten or more: one mark per project, all on the first screen, the index below. */
+.ambient-dense {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--space-gap-tight);
+  min-height: 0;
+}
+.ambient-field {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: max(1px, 0.7vmin);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ambient-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: var(--size-target-min);
+  padding: 1px;
+  color: inherit;
+  text-decoration: none;
+  font-size: max(var(--type-small-size), 2.3vmin);
+}
+.ambient-cell .ambient-shape .glyph {
+  width: max(var(--size-glyph-status), 3vmin);
+  height: max(var(--size-glyph-status), 3vmin);
+}
+.ambient-index-link {
+  justify-self: start;
+}
+.ambient-index {
+  position: relative;
+  margin: 0 var(--space-gap-related) var(--space-gap-section);
+}
+.ambient-index ol {
+  columns: 3 24ch;
+  column-gap: var(--space-gap-section);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ambient-index li {
+  break-inside: avoid;
+  padding-block: 1px;
+}
+.ambient-index li[data-urgent] {
+  outline: max(1px, 0.4vmin) solid var(--color-status-attention);
+}
+.ambient-index-more {
+  color: var(--color-ink-secondary);
+}
+
+/* Milestone moments (REQ-11, views/ambientMoment.ts): once, on one screen, for a verified win.
+   The place brightens in one slow rise and fall (no flashing) while a soft light traces a short
+   arc up into the sky, then everything is still again. Nothing covers or takes a press. */
+.ambient-place[data-moment] {
+  position: relative;
+}
+.ambient-place[data-moment] > .panel {
+  animation: ambient-moment-glow var(--motion-duration-moment) var(--motion-ease-standard) 1 both;
+}
+.ambient-place[data-moment] > .ambient-moment-arc {
+  position: absolute;
+  z-index: 1;
+  top: 40%;
+  left: 50%;
+  flex: none;
+  width: max(var(--size-glyph-status), 1.6vmin);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  outline: none;
+  background: var(--color-status-done);
+  box-shadow: 0 0 max(var(--size-glyph-status), 2vmin) var(--color-status-done);
+  opacity: 0;
+  pointer-events: none;
+  animation: ambient-moment-arc var(--motion-duration-moment) var(--motion-ease-standard) 1 both;
+}
+@keyframes ambient-moment-glow {
+  0%,
+  100% {
+    filter: none;
+    box-shadow: none;
+  }
+  45% {
+    filter: brightness(1.15);
+    box-shadow: 0 0 0 1px var(--color-status-done), 0 0 4vmin var(--color-status-done);
+  }
+}
+@keyframes ambient-moment-arc {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.6);
+  }
+  25% {
+    opacity: 0.9;
+    transform: translate(-30%, -20vh) scale(1);
+  }
+  60% {
+    opacity: 0.7;
+    transform: translate(40%, -45vh) scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(160%, -60vh) scale(0.4);
+  }
+}
+
+/* The quiet recap below the first screen: every verified win, read when wanted. */
+.ambient-recap {
+  margin: 0 var(--space-gap-related) var(--space-gap-section);
+}
+.ambient-recap ol,
+.ambient-recap ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ambient-recap > ol > li + li {
+  margin-top: var(--space-gap-tight);
+  padding-top: var(--space-gap-tight);
+  border-top: 1px solid var(--color-line-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-controls {
+    transition: none;
+  }
+  /* Reduced motion: no moment at all, even if one was asked for. The recap still says it. */
+  .ambient-place[data-moment] > .panel {
+    animation: none;
+  }
+  .ambient-place[data-moment] > .ambient-moment-arc {
+    display: none;
+  }
+}

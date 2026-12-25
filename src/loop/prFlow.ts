@@ -21,6 +21,7 @@
  * Pure apart from the ledger file: GitHub reads, reviews, merges and pings
  * are the host's (apps/web/server/prFlow.ts).
  */
+import { mergeHold } from "./notBuilt.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { addPlan, addTask } from "./model.js";
@@ -46,10 +47,14 @@ export interface OpenPr {
   createdAt: string;
   updatedAt: string;
   checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  /** Its failing checks never ran: GitHub refused to start them (the account's billing). No fix worker can help. */
+  checksRefused?: boolean;
   /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
   mergeableState: string;
   /** Its labels' names; `arcadia:operator-merge` and `arcadia:auto-merge` steer who merges it. */
   labels?: string[];
+  /** Sentences in its title or description that say it may be part of something bigger (notBuilt.ts); absent when none do. */
+  partial?: string[];
 }
 
 /** The latest independent review of exactly this head. */
@@ -108,9 +113,53 @@ export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "base
   );
 }
 
+/** What the loop knows about a draft's author: its worker is still on it, or finished and left it. */
+export type DraftAuthor = "working" | "finished" | null;
+
+/** How long after its worker finished a draft counts as left behind: its last push and its task settle minutes apart. */
+export const DRAFT_LEFT_MS = 2 * 60 * 60_000;
+/** A draft nobody has touched for this long is mentioned in its Project's conversation. */
+export const DRAFT_QUIET_MS = DAY;
+
+/**
+ * Why Arcadia should mark a draft ready itself, or null to leave it alone. A
+ * draft is skipped by review and merge, so one whose author is gone waits for
+ * ever, and everything that depends on it waits too. Ready isn't merged: it
+ * still needs its fix, its review, green checks and the operator where those
+ * rules ask for one. A title that says it isn't ready is believed.
+ */
+export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview): string | null {
+  if (!pr.draft || !fixable(pr) || author === "working" || /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i.test(pr.title)) return null;
+  if (author === "finished") return "the worker that wrote it has finished";
+  return review.state === "pass" ? "it passed its review" : null;
+}
+
+/** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
+export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
+  const plain = (link: string) => link.toLowerCase().replace(/\/$/, "");
+  return (project?.tasks ?? [])
+    .filter((task) => pr.headRef.startsWith(`loop/${task.id}-`) || task.attempts.some((attempt) => attempt.links.some((link) => plain(link) === plain(pr.url))))
+    .flatMap((task) => {
+      const plan = project!.plans.find((item) => item.id === task.planId);
+      return (plan && mergeHold(plan, task)) ?? [];
+    });
+}
+
+/** The loop task whose worker opened this branch (loop/<task>-<attempt>), or null. */
+export function draftAuthor(project: LoopProject | null, headRef: string, now: Date): DraftAuthor {
+  const task = project?.tasks.find((item) => headRef.startsWith(`loop/${item.id}-`));
+  if (!task) return null;
+  if (task.status !== "done" && task.status !== "skipped") return "working";
+  const ended = Date.parse(task.attempts.at(-1)?.endedAt ?? task.updatedAt);
+  return now.getTime() - ended >= DRAFT_LEFT_MS ? "finished" : "working";
+}
+
 function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
   if (pr.draft) return { stage: "draft", owner: "author", move: "wait", why: "Still a draft." };
   if (pr.mergeableState === "dirty") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It has merge conflicts with its base branch." };
+  if (pr.checks === "failing" && pr.checksRefused) {
+    return { stage: "checking", owner: "github", move: "wait", why: "GitHub isn't starting this repository's checks because of the account's billing. Its code isn't at fault, and Arcadia asks for them again every hour." };
+  }
   if (pr.checks === "failing") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "A check is failing." };
   if (pr.mergeableState === "behind") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It is behind its base branch and must be updated." };
   if (review.state === "blocking") return { stage: "needs-fix", owner: "ellis", move: "fix", why: `Its review found a blocker: ${review.summary}` };
@@ -147,11 +196,18 @@ export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
 /** A label that lets Arcadia merge it even where the path rules below would ask the operator (not past the size limit). */
 export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
 
+/** Changed paths no label hands to Arcadia: a release can go ahead on them (scripts/check-not-built.mjs), so the operator always merges them. */
+const ALWAYS_OPERATOR: { test: RegExp; why: string }[] = [
+  { test: /^docs\/decisions\//, why: "it changes a Decision" },
+  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" },
+  { test: /^scripts\/check-not-built\.mjs$/, why: "it changes the check that stops a release" }
+];
+
 /** Changed paths whose merge is consequential: the operator merges these himself. */
 const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
   { test: /^\.github\//, why: "it changes CI or the repository's own rules" },
   { test: /(^|\/)(CONSTITUTION|AGENTS|CLAUDE)\.md$/, why: "it changes the rules agents work by" },
-  { test: /^docs\/(decisions|strategy)\//, why: "it changes a Decision or the strategy" },
+  { test: /^docs\/strategy\//, why: "it changes the strategy" },
   { test: /(^|\/)migrations?\/|\.sql$/i, why: "it changes a database schema" },
   { test: /(^|[/._-])(auth|billing|payments?|secrets?|credentials?|paddle|stripe)([/._-]|$)/i, why: "it touches sign-in, payments or secrets" },
   { test: /(^|\/)(Dockerfile|fly\.toml|vercel\.json|netlify\.toml|wrangler\.toml)$|(^|\/)(infra|deploy|terraform)\/|\.tf$/i, why: "it changes how the app deploys" },
@@ -170,13 +226,15 @@ export const LARGE_PR_LINES = 1500;
  * labels first, then the paths it changes, then its size. Files that couldn't
  * be read (null) leave the merge to the operator.
  */
-export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = ""): string | null {
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = "", holds: string[] = []): string | null {
   const names = labels.map((l) => l.toLowerCase());
   if (WAY_UPDATE_BRANCH.test(headRef)) return "it updates the rules agents work by";
   if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
+  // What it leaves out (notBuilt.ts), known from its plan and worker or suggested by its own words: no label clears it.
+  if (holds.length > 0) return holds[0];
   if (!files) return "Arcadia couldn't read which files it changes";
   // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
-  for (const rule of names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL) {
+  for (const rule of [...ALWAYS_OPERATOR, ...(names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL)]) {
     for (const f of files) {
       const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
       if (path) return `${rule.why} (${path})`;
@@ -198,6 +256,8 @@ export interface FlowLedger {
   /** The escalation rung last pinged, and when; reset when nothing waits on the operator. */
   escalation: { rung: number; at: string | null; keys: string[] };
   sweptAt: string | null;
+  /** The repositories whose checks GitHub refuses to start (the account's billing); its setup card reads this (fixIt.ts). */
+  checksRefused?: string[];
 }
 
 const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
@@ -209,7 +269,7 @@ export function readLedger(stateDir: string): FlowLedger {
   if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
-    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null };
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}) };
   } catch {
     // A torn file starts the clocks again; it never stops the sweep.
     return structuredClone(EMPTY_LEDGER);
@@ -399,5 +459,5 @@ export function hasFixTask(project: LoopProject | null, pr: { repo: string; numb
 /** True when a fix worker is running on (or waiting on the operator for) this head. */
 export function isFixing(project: LoopProject | null, pr: { repo: string; number: number; headSha: string }): boolean {
   const sourceId = fixSourceId(pr);
-  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you"));
+  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you" || task.attempts.at(-1)?.recovering === true));
 }

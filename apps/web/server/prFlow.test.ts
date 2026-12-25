@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import type { DraftAuthor, FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { PullState } from "./coordinatorActions.ts";
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
-import { createPrFlow, type PrFlowApiLike } from "./prFlow.ts";
+import { createPrFlow, type PrFlowApiLike, type PrFlowOptions } from "./prFlow.ts";
 import type { ReviewGate, ReviewReceipt, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -65,12 +65,16 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     },
     prFixing: () => opts.fixing ?? false,
     prFixTried: () => false,
+    prDraftAuthor: () => opts.author ?? null,
+    prGapHolds: () => opts.gaps ?? [],
     launchPrFix: async (slug, pr, _deps, by) => {
+      if (opts.refuseFix) throw new Error("paused");
       fixes.push(`${slug} ${pr.repo}#${pr.number}${by ? ` ${by}` : ""}`);
       return { taskId: "t1", persona: "ellis" };
     }
   };
   const pings: FlowPing[] = [];
+  const notes: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
   let clock = NOW;
   const flow = createPrFlow({
@@ -84,7 +88,13 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
         calls.push(`read ${repo}#${n}`);
         return { ...pull };
       },
-      markReady: async () => {},
+      markReady: async (repo, n) => {
+        calls.push(`ready ${repo}#${n}`);
+        if (calls.filter((call) => call.startsWith("ready")).length <= (opts.refuseReady ?? 0)) throw new Error("HTTP 502");
+      },
+      rerunChecks: async (repo, sha) => {
+        calls.push(`rerun ${repo}@${sha}`);
+      },
       merge: async (repo, n, sha) => {
         calls.push(`merge ${repo}#${n}@${sha}`);
       },
@@ -111,9 +121,10 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     },
     appUrl: "http://mac.local:3031",
     logFile: join(dir, "log.jsonl"),
+    log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
     now: () => clock
   });
-  return { flow, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -315,6 +326,15 @@ describe("PR flow auto-merge", () => {
     expect(view.waiting).toBe(1);
   });
 
+  it("leaves a pull request that leaves something out to the operator", async () => {
+    for (const from of [{ gaps: ["it leaves out part of what you asked for: “36 stops”"] }, { prs: [open({ mergeableState: "clean", labels: ["arcadia:auto-merge"], partial: ["36 stops"] })] }]) {
+      const h = harness({ autoMerge: true, ...from });
+      const view = await h.flow.sweep();
+      expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+      expect(view.prs[0].why).toMatch(/needs your merge because it (?:may leave|leaves) out part of what you asked for: “36 stops”/);
+    }
+  });
+
   it("follows a label added after the first sweep on the same head", async () => {
     const pr = open({ mergeableState: "clean" });
     const h = harness({ autoMerge: true, prs: [pr], pull: { mergeableState: "blocked" }, republishSends: false });
@@ -361,5 +381,54 @@ describe("PR flow auto-merge", () => {
     const view = await h.flow.sweep();
     expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
     expect(view.prs[0].owner).toBe("operator");
+  });
+});
+
+describe("pull requests nobody is moving", () => {
+  const draft = (over: Partial<OpenPr> = {}) => open({ draft: true, mergeableState: "dirty", headRef: "loop/task_1-att_1", ...over });
+
+  it("marks a finished worker's draft ready, once, and leaves one that is being written or says it isn't ready", async () => {
+    const h = harness({ prs: [draft()], author: "finished" });
+    await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.calls.filter((c) => c.startsWith("ready"))).toEqual(["ready acme/storefront#12"]);
+    for (const quiet of [harness({ prs: [draft()], author: "working" }), harness({ prs: [draft({ title: "WIP: header" })], author: "finished" }), harness({ prs: [draft({ headRepo: "someone/storefront" })], author: "finished" }), harness({ prs: [draft({ headRef: "claude/header" })], verdicts: {} })]) {
+      await quiet.flow.sweep();
+      expect(quiet.calls).toEqual([]);
+    }
+    const reviewed = harness({ prs: [draft({ headRef: "claude/header" })] });
+    await reviewed.flow.sweep();
+    expect(reviewed.calls).toEqual(["ready acme/storefront#12"]);
+    // GitHub being down once doesn't leave the draft behind for good.
+    const flaky = harness({ prs: [draft()], author: "finished", refuseReady: 1 });
+    for (let i = 0; i < 3; i += 1) await flaky.flow.sweep();
+    expect(flaky.calls).toEqual(["ready acme/storefront#12", "ready acme/storefront#12"]);
+    // One it always refuses is mentioned once and left.
+    const refused = harness({ prs: [draft()], author: "finished", refuseReady: 99 });
+    for (let i = 0; i < 5; i += 1) await refused.flow.sweep();
+    expect(refused.calls).toHaveLength(3);
+    expect(refused.notes.filter((line) => line.includes("refused three times"))).toHaveLength(1);
+  });
+
+  it("sends no worker and asks GitHub hourly when it refused to start the checks", async () => {
+    const h = harness({ prs: [open({ checks: "failing", checksRefused: true, mergeableState: "unstable" })], launch: true, autoFix: true });
+    const view = await h.flow.sweep();
+    expect(view.prs[0]).toMatchObject({ stage: "checking", owner: "github", move: "wait" });
+    expect(h.fixes).toEqual([]);
+    expect(h.getLedger().checksRefused).toEqual(["acme/storefront"]);
+    await h.flow.sweep();
+    h.setClock(new Date(NOW.getTime() + 61 * 60_000));
+    await h.flow.sweep();
+    expect(h.calls).toEqual(["rerun acme/storefront@abc1234", "rerun acme/storefront@abc1234"]);
+  });
+
+  it("tries a fix again next sweep when its start was refused", async () => {
+    const h = { opts: { prs: [open({ checks: "failing" })], launch: true, autoFix: true, refuseFix: true } };
+    const flow = harness(h.opts);
+    await flow.flow.sweep();
+    expect(flow.fixes).toEqual([]);
+    h.opts.refuseFix = false;
+    await flow.flow.sweep();
+    expect(flow.fixes).toEqual(["storefront acme/storefront#12 loop"]);
   });
 });

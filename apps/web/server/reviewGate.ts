@@ -19,7 +19,7 @@
  * PR or the host (`--setting-sources ""`). Every review ends with the same
  * verdict line, so swapping the skill never changes the gate.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -499,8 +499,10 @@ export function cliReviewRunner(opts: CliReviewRunnerOptions): ReviewRunner {
       const procedure = resolveProcedure(setting, repoPath);
       // A private clone that borrows the host checkout's objects (--shared) and writes nothing into it:
       // reviewers never add worktrees, check out or fetch in a live checkout (docs/agent-guidance/pull-requests.md).
-      const git = (args: string[], cwd?: string) => spawnSync("git", cwd ? ["-C", cwd, ...args] : args, { encoding: "utf8", timeout: 180_000 });
-      const origin = git(["remote", "get-url", "origin"], repoPath).stdout.trim();
+      // Never spawnSync here: a clone and checkout of a large repository on a busy host takes minutes,
+      // and a synchronous call would stop the app answering any page meanwhile (2026-12-18, 28 minutes).
+      const git = (args: string[], cwd?: string) => gitAsync(cwd ? ["-C", cwd, ...args] : args, 180_000);
+      const origin = (await git(["remote", "get-url", "origin"], repoPath)).stdout.trim();
       if (!origin) throw new Error(`The checkout of ${request.repo} has no origin remote.`);
       const steps: string[][] = [
         ["clone", "--quiet", "--shared", "--no-checkout", repoPath, clone],
@@ -509,7 +511,7 @@ export function cliReviewRunner(opts: CliReviewRunnerOptions): ReviewRunner {
         ["-C", clone, "checkout", "--quiet", "--detach", request.headSha]
       ];
       for (const step of steps) {
-        const result = git(step);
+        const result = await git(step);
         if (result.status !== 0) throw new Error(`Couldn't check out the PR's head: ${(result.stderr || result.stdout || "").trim().slice(0, 300)}`);
       }
       for (const rel of REVIEWER_CONFIG_PATHS) rmSync(join(clone, rel), { recursive: true, force: true });
@@ -539,6 +541,16 @@ export function cliReviewRunner(opts: CliReviewRunnerOptions): ReviewRunner {
  * SIGTERM, then SIGKILL; the result comes on exit (plus a short grace for
  * output), so a leftover grandchild holding the pipes can't hang the review.
  */
+/** One git command off the app's event loop, with spawnSync's result shape. */
+function gitAsync(args: string[], timeoutMs: number): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile("git", args, { encoding: "utf8", timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const code = error ? (typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : 1) : 0;
+      resolve({ status: code, stdout: stdout ?? "", stderr: stderr || (error && !stderr ? error.message : "") });
+    });
+  });
+}
+
 function run(command: string[], cwd: string, env: NodeJS.ProcessEnv, stdin: string, timeoutMs: number): Promise<{ text: string; code: number | null; timedOut: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(command[0], command.slice(1), { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });

@@ -59,13 +59,34 @@ Code: `src/loop/visionTrace.ts`; tests: `tests/vision-trace.test.ts`.
   in use (an observation the operator confirmed; a PR or commit is refused as
   proof of use) and recognized (the operator's own entry). A regression keeps
   the dated wins and reopens the intention with its owner.
+- **Done isn't proven.** Once an intention's steps are done, its next step is
+  its first missing stage: built (landed), reachable, verified in use, then
+  recognized. The owner is Rowan, or the operator when only their confirmation
+  or recognition is missing. "No next step" means the operator recognized the
+  benefit, or a step waits outside an approved Plan. Until then Rowan holds one
+  `unproven` follow-up per milestone, briefed again when the open intentions or
+  their missing stages change, and listed after every exception. A deferral or disposition
+  replaces it.
+- **"Did this help you?"** A milestone's own page in Vision asks this once
+  something was seen in use and only the operator can say. It is optional: it
+  opens no card, sends nothing, and leaving it alone records nothing. **Yes**
+  confirms the observations shown and recognizes the benefit. **No** gives Rowan
+  a `did-not-help` follow-up. **Skip** is recorded as no answer. After a no or a
+  skip it asks again only when something new is seen in use, and shows the
+  earlier answer beside it; the follow-up then waits on the new answer. The
+  operator can change any standing answer there, and the latest one stands: a no
+  withdraws an earlier yes, a skip replaces neither, and a win dated before a regression is kept. An
+  answer about an outdated observation is refused. The app records it as the
+  operator with the same trust as every other write in the Operator app: an
+  allowed host, and for a browser the app's own origin. That is not a sign-in,
+  so a program running on the host could send it too.
 - **Problems, each with an owner (Rowan for gaps):** missing-link,
   milestone-mismatch, unknown-intention, stale-evidence (checked against an
   older source revision; it counts for nothing), invalid-trigger,
   deferral-due, regression-open.
 - **Who records what.** Agents (`--agent`): evidence, deferrals (wake: date,
   after-step, after-intention), resume, reviews. The operator's terminal only:
-  confirm, recognized, disposition (merged/replaced/rejected/retired keep their
+  confirm, recognized, answer (also from Vision), disposition (merged/replaced/rejected/retired keep their
   links), aspiration, link (needs a shareable vision; keeps `slug@revision`),
   unlink, standalone, choice (adopt/edit/dismiss a suggestion). A request id
   replays; reused with other content it is refused.
@@ -107,3 +128,152 @@ Project, aspiration and milestone supersedes the earlier link in the view.
 The ledger keeps the earlier entry and operator choices. Sharing and consent
 are checked on every read, including before the next checkpoint. These checks
 run locally and add no worker launches, notifications or queue changes.
+
+## Rehearse M1 · I can concentrate without worrying
+
+On the Focus Board, select a step and open **Protect this focus**. The live view
+requires the M0.6 proof above. **Check status** shows other Projects’ open Board
+steps, the responsible person when recorded, back-burner wake conditions and
+links to open decisions. The board’s badges and arrival announcements stay
+behind the focus surface. The existing phone and Discord settings still govern
+background delivery. Current decision cards have no response deadline field.
+
+In the app’s sample projects, select `AR-1` and open **Rehearse a focus period**.
+Use **Check status** to see the other three rehearsed commitments. Advance the
+90-minute clock. A quiet result arrives at minute 15, a blocker can wait at
+minute 30, and only the decision at minute 45 raises an alert. It expires at
+minute 55. Coverage is missing from minute 60 to 75. At return, the tracks show
+one onscreen replay alert, zero known urgent decisions whose alert was missed,
+and unknown coverage in the gap. The rehearsal sends no notifications and
+records no attention or acknowledgment.
+
+The [M1 milestone](../apps/web/src/views/VisionLandmarks.tsx) reads benefit and
+next proof from the shared evidence. The rehearsal links there and to M2. For
+the next observation, use a physical phone after verified M0 proof and ask a
+reader to identify the selected promise, the urgent decision and the missing
+interval within five seconds. Keep that observation separate from the sample
+events. The built-app layout check is `node apps/web/scripts/check-focus-period.mjs`
+after `pnpm --filter arcadia-web build`.
+
+## Rehearse M2 · I can walk away (F07 F08 F12)
+
+In the app's sample projects, select `AR-1` and open **Rehearse walking away**.
+The rehearsal starts only after it replays the M1 focus period above and gets
+one alert and no missed urgent decisions. If that check fails, it shows "M2 waits
+for M1 proof" and offers no steps. Advance through these steps:
+
+1. **Say a passing idea** (16:40). Arcadia has capture consent, so the idea is
+   kept word for word. It shows the destination (Arcadia's back burner beside
+   the step) and the revival trigger ("When PR #12 merges"). Nothing is
+   classified or launched.
+2. **Say an idea for another project** (16:41). Private Practice Now has
+   capture consent off, so the save is refused, the reason is shown, and none
+   of the idea's text is kept.
+3. **Close the session abruptly** (16:52). No handoff is written.
+4. **Go off duty for the evening** (18:00–08:00). Only an agreed exception
+   alerts. Here that is the customer-facing outage at 22:15. The other three
+   events are held for the morning.
+5. **Come back the next morning** (09:00). The step's working record supplies
+   the hypothesis, the ruled-out paths, the evidence and the exact next action.
+   Next come the intervening changes, with the one that touches this thread
+   marked, and the M1 recheck on return.
+
+**I'm back on the thread** or **I lost the thread** records the reader's return
+time in the open dialog only. The view shows successful returns over attempts.
+The comparable baseline is shown as unknown because no return without recovery
+has been recorded. **Walk away again** adds an attempt. Code:
+`apps/web/src/views/walkAwayReplay.ts` and `WalkAway.tsx`. Tests:
+`walkAwayReplay.test.ts` and `apps/web/src/a11y/walkAway.test.tsx`. Built-app
+check: `node apps/web/scripts/check-walk-away.mjs` after
+`pnpm --filter arcadia-web build`.
+
+The rehearsal is sample-only. Live capture with consent, a stored working
+record and live off-duty routing aren't built. M2 isn't achieved until an
+observed return on real work is recorded and the operator recognizes it.
+
+## Rehearse M3 · My time belongs to me (F06 F09 F13)
+
+1. Run M2 on sample step `AR-1`. After **I’m back on the thread** and the
+   replay checks pass, choose **Rehearse a shorter day**.
+2. Turn the planned four-project day into 45 minutes. Agree to confirm the
+   next step on Arcadia’s PR #12 and stop by 09:45. Work to the next break.
+   Two decisions appear together with their reasons, deadlines and choices.
+   Keep the review slot and defer the puzzle scope. The deferral shows when
+   it comes back. Returning to the goal leaves any unanswered decision open.
+3. Confirm the next step and stop. Check the work carried forward and its
+   return conditions. M1 and M2 are checked again, and the replay shows one
+   goal met by the chosen stop over one observed sample day.
+4. Choose **Rehearse another day** and try the five-minute phone window.
+   Complete the goal with both decisions unanswered, then try an early stop.
+   The count is two of three observed sample days. The early stop keeps the
+   Arcadia goal open as well as the displaced work.
+
+The count covers the sample days stopped in this dialog. Reachability on a
+real phone, benefit on a real day and operator recognition need their own
+evidence in Vision. Run the M2 and M3 built-app checks with
+`node apps/web/scripts/check-walk-away.mjs` after `pnpm --filter arcadia-web build`.
+
+## Rehearse M4 · I am working on what matters (F03 F04 F14)
+
+1. Finish M3 with a met goal, then choose **Rehearse what matters**. M1, M2
+   and M3 are rechecked first; if one fails, Rowan owns it and nothing else
+   shows.
+2. The recommendation for the next block is Private Practice Now · Approve the
+   intake repair release. Every factor is explained for both pieces of work:
+   customer harm, cost of delay, leverage, capacity (60 minutes, medium
+   energy) and human-only judgment. Factors are compared in order, never added
+   up, and the first that differs decides (here customer harm).
+3. **Change one assumption:** clinics have a working phone fallback. The
+   recommendation changes to MIDI Opener's beta and says why: customer harm no
+   longer separates them, so cost of delay decides. The repair stays
+   committed and its return is shown.
+4. **Traced to both visions.** The operator's declared portfolio vision and
+   each Project vision are quoted as declared. Arcadia's reading is labelled
+   as a suggestion: the MIDI Opener beta serves its Project's vision (why it is
+   attractive), and shipping it this week takes the review slot the repair
+   needs, undermining "repair harm before starting a new launch".
+5. **Side work.** Capture it (the day is unchanged and the beta waits on the
+   back burner until the repair ships) or switch deliberately (the beta takes
+   the slot, both moved blocks are marked *Changed by your choice*, and the
+   displaced repair stays visible with its return). Your day marks every block
+   **Planned** or **Protected · creative block**; the NumberTrek creative block
+   never moves under any choice or assumption. No wording judges a motive.
+6. **Restart and the next cycle.** The choice is kept in this browser
+   (`arcadia.rehearsal.m4.choice`), so after a reload and the walk back in it
+   reads "Kept from before the restart". **Plan the next cycle** rechecks
+   earlier wins again and keeps your switch first while Arcadia's differing
+   recommendation stays visible and isn't asked again. **Release my choice**
+   clears it.
+
+The rehearsal changes no Plan, priority, schedule or vision. Code:
+`apps/web/src/views/priorityReplay.ts` and `WhatMatters.tsx`. Tests:
+`priorityReplay.test.ts` and the M4 case in `apps/web/src/a11y/walkAway.test.tsx`.
+`node apps/web/scripts/check-walk-away.mjs` (after the build) checks M2–M4,
+including a reload. Real benefit on a real planning day and operator
+recognition still need their own evidence in Vision.
+
+## Rehearse M5 · My work improves my circumstances (F10 F11)
+
+1. In sample `AR-1`, complete M2 and a met M3 goal. In **Rehearse what matters**,
+   compare the clinic fallback assumption, return to **As recorded**, capture
+   or switch to the beta, and
+   choose **Plan the next cycle**. Open **Rehearse a recovery release**. M1–M4
+   are rechecked. If a recheck fails, the milestone stays open with Rowan.
+2. Read the three reproductions, the regression tests, and the sample release
+   approval and release record in order. **Check the customer evidence** shows
+   three green tests, two confirmed recoveries and one open issue. Find the
+   Private Practice Now release lead and the next-day 09:00 support check.
+3. Choose **Show sample trade-offs**. Compare the intake repair and MIDI
+   Opener beta on existing income at risk, time to market, ongoing cost and
+   future leverage. Each row gives its sample source and uncertainty. The
+   financial impact is unknown. **Hide sample trade-offs** hides the comparison.
+4. Read the portfolio outcome. The afternoon uses the same unit for each
+   Project: unique customer recovery cases. One recap repeats `intake-retry`,
+   which counts once. MIDI Opener’s recovery is visible alongside the open
+   Private Practice Now issue. Arcadia and NumberTrek have unknown customer
+   recovery. **M5 milestone proof** opens the shared Vision view.
+
+All records are synthetic. The walkthrough uses no external accounts or live
+releases. It leaves actual reachability, benefit and recognition to their own
+evidence in Vision. Run `node apps/web/scripts/check-walk-away.mjs` after
+`pnpm --filter arcadia-web build` to test the sample interaction in Chromium.

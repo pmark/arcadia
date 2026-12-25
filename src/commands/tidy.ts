@@ -44,6 +44,8 @@ import {
   type TidyQuarantineManifest,
   type TidyUndoResult
 } from "../git/quarantine.js";
+import { neededWorktrees } from "../loop/keepWorktrees.js";
+import { loopStateDirFor } from "../loop/way.js";
 import {
   getActiveWorktreeReservation,
   getRepositoryLease,
@@ -130,7 +132,7 @@ export interface PrMergeRecord {
  * landed on the base branch, it guards nothing.
  */
 export interface WorktreeProtection {
-  kind: "session-lease" | "handoff-reservation";
+  kind: "session-lease" | "handoff-reservation" | "loop-task";
   reason: string;
 }
 
@@ -231,6 +233,8 @@ export interface TidyCommandOptions {
    * to {@link DEFAULT_WORKTREE_LIVENESS_GRACE_MS}.
    */
   livenessGraceMs?: number;
+  /** Asked between worktrees: true stops the run early, leaving the rest for the next one. */
+  shouldStop?: () => boolean;
   /** Deterministic fault injection for race regression tests. Not exposed by the CLI. */
   testHooks?: {
     afterAssessment?: () => void;
@@ -303,12 +307,17 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
   const protectionSchemaAvailable = workspacePath
     ? withReadOnlyDatabase(workspacePath, (db) => hasWorktreeReservationTable(db))
     : false;
+  const loopStateDir = workspacePath ? loopStateDirFor(workspacePath) : null;
   const protections = workspacePath
     ? (options.apply
-        ? withDatabase(workspacePath, (db) => worktreeProtections(db, controlWorktree, worktrees, now))
-        : withReadOnlyDatabase(workspacePath, (db) => worktreeProtections(db, controlWorktree, worktrees, now)))
+        ? withDatabase(workspacePath, (db) => worktreeProtections(db, controlWorktree, worktrees, now, loopStateDir))
+        : withReadOnlyDatabase(workspacePath, (db) => worktreeProtections(db, controlWorktree, worktrees, now, loopStateDir)))
     : new Map<string, WorktreeProtection>();
   const assessed: TidyWorktree[] = worktrees.map((record) => {
+    if (options.shouldStop?.()) {
+      // Not looked at, so treated like anything tidy can't vouch for: left exactly as it is.
+      return { path: record.path, branch: shortBranch(record.branch), verdict: "protected", reason: "Not assessed: this run was stopped; the next one looks again.", ahead: 0, pushed: false, uncommitted: [], mergeProof: null, retired: false };
+    }
     try {
       return assessWorktree({
         record, repoRoot, comparisonBase, controlWorktree, here, prMergeCommits, protections, liveCwds, now, livenessGraceMs, squash
@@ -349,7 +358,7 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
       // were live back when the preview-time snapshot was taken.
       const currentWorktrees = listWorktrees(repoRoot);
       const currentByPath = new Map(currentWorktrees.map((record) => [pathKey(record.path), record]));
-      const currentProtections = worktreeProtections(db, controlWorktree, currentWorktrees, now);
+      const currentProtections = worktreeProtections(db, controlWorktree, currentWorktrees, now, loopStateDir);
       const currentLiveCwds = readLiveCwds();
       for (const entry of assessed) {
         if (entry.verdict !== "merged" && entry.verdict !== "missing" && entry.verdict !== "detached") continue;
@@ -368,6 +377,11 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
           squash
         });
         Object.assign(entry, current);
+        if ((entry.verdict === "merged" || entry.verdict === "missing" || entry.verdict === "detached") && options.shouldStop?.()) {
+          entry.retired = false;
+          entry.reason = `${entry.reason} Left for the next run: this one was stopped.`;
+          continue;
+        }
         if (entry.verdict === "merged" || entry.verdict === "missing" || entry.verdict === "detached") {
           // One entry's failure (an EXDEV refusal, an unreachable path, an
           // unexpected filesystem error mid-rename) must never abort the rest
@@ -423,6 +437,11 @@ export function runTidyCommand(options: TidyCommandOptions = {}): CommandSuccess
         worktreesAfterRetirement.map((record) => shortBranch(record.branch)).filter((b): b is string => b !== null)
       );
       for (const entry of branches) {
+        if ((entry.verdict === "stale" || entry.verdict === "merged") && options.shouldStop?.()) {
+          entry.retired = false;
+          entry.reason = `${entry.reason} Left for the next run: this one was stopped.`;
+          continue;
+        }
         if (entry.verdict === "stale") {
           archiveStaleBranch(entry, checkedOutBranches, runId);
           continue;
@@ -953,9 +972,12 @@ function worktreeProtections(
   db: Database.Database,
   repoRoot: string,
   worktrees: Array<{ path: string }>,
-  now: Date = new Date()
+  now: Date = new Date(),
+  loopStateDir: string | null = null
 ): Map<string, WorktreeProtection> {
   const protections = new Map<string, WorktreeProtection>();
+  // The loop's own open tasks: a stopped worker's session resumes only in its folder.
+  for (const [folder, reason] of loopStateDir ? neededWorktrees(loopStateDir) : []) protections.set(folder, { kind: "loop-task", reason });
   for (const worktree of worktrees) {
     const protection = getWorktreeProtection(db, repoRoot, worktree.path, now);
     if (protection) protections.set(pathKey(worktree.path), protection);

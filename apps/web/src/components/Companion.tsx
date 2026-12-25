@@ -37,6 +37,7 @@ import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { focusComposer } from "../client/composer.ts";
+import { withNames } from "../contract/personaNames.ts";
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
@@ -628,7 +629,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
   if (twin && snippet)
     return (
       <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
-        <span className="sr-only">Card: {card.title}: </span>
+        <span className="sr-only">Card: {withNames(card.title)}: </span>
         <code className="companion-item-text companion-item-sub">{snippet}</code>
       </a>
     );
@@ -638,7 +639,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
       <span className="sr-only">Card: </span>
       <span className="companion-item-text stack">
         <span className="companion-item-line">
-          {card.title}
+          {withNames(card.title)}
           {label}
         </span>
         {snippet && <code className="companion-item-sub">{snippet}</code>}
@@ -689,7 +690,8 @@ function latestPer(unread: { slug: string; message: ConversationMessage }[]) {
   return [...by.values()].reverse();
 }
 
-function Line({ message, people, fresh = false, cardTitle }: { message: ConversationMessage; people: Persona[]; fresh?: boolean; cardTitle: (id: string) => string | undefined }) {
+/** One message as a compact bubble. */
+export function Line({ message, people, fresh = false, cardTitle }: { message: ConversationMessage; people: Persona[]; fresh?: boolean; cardTitle: (id: string) => string | undefined }) {
   const from = message.from;
   const who = from.kind === "persona" ? (people.find((p) => p.id === from.persona)?.name ?? from.persona) : from.kind === "operator" ? "You" : "Arcadia";
   return (

@@ -3,6 +3,11 @@
 This is the vendor-neutral work contract. CLAUDE.md imports this file; shared
 rules come from docs/agents-context.md. Detailed procedures are retrieved on demand.
 
+For plain-language requests in a Claude Project or other chat to save a plan
+to Operator, queue it or put it first, follow “Saving a plan to Operator” in
+`src/agentSetup/arcadia-agent-ask.SKILL.md` before the Agent Ask workflow.
+Only a save-plan receipt proves placement.
+
 ## Routine GitHub delivery
 
 Operator direction, 2026-10-12: a request to implement work includes the
@@ -180,6 +185,7 @@ Guide (changed flows also update START_HERE.md); Claude Code specifics
 Safety (including automatic production conflict recovery). These rules bind.
 Before critical-path production work, read and refresh
 `docs/managed-production-readiness.md` as that document requires.
+Before operator-facing work, read `docs/design/OPERATOR-VISION.md`.
 
 The detailed original procedures remain authoritative in their indexed homes.
 Change shared bootstrap wording in docs/agents-context.md and regenerate this

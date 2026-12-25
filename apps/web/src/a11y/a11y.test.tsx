@@ -165,6 +165,7 @@ function structure() {
 /** Every place, and every sheet over one, a fixture operator can reach. */
 const PLACES: { hash: string; dialog?: string }[] = [
   { hash: "#/" },
+  { hash: "#/focus" },
   { hash: "#/focus/card/card-ppn-email" },
   { hash: "#/focus/PPN-2" },
   { hash: "#/board/PPN-2", dialog: "nightly cleanup" },
@@ -288,7 +289,7 @@ describe("focus moves into a sheet when it opens and back when it closes", () =>
   });
 
   it("a board step: opens from Steps and gives focus back to that link", async () => {
-    await open("#/");
+    await open("#/focus");
     // Unfold the first project on the board; folded projects hide their steps.
     await press(document.querySelector("button.project-toggle")!);
     const steps = [...document.querySelectorAll<HTMLAnchorElement>("a.btn[href^='#/board/']")].find((a) => !a.closest("[hidden]"))!;

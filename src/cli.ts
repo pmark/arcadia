@@ -2,6 +2,7 @@
 import { runSpendCheckCommand } from "./commands/spend.js";
 import { registerLoopCommands } from "./commands/loop.js";
 import { registerAssetCommands } from "./commands/asset.js";
+import { registerBackupCommands } from "./commands/backup.js";
 import { registerDraftReportCommands } from "./commands/draftReport.js";
 import { registerBugCommand } from "./commands/bug.js";
 import { registerLocalCommands } from "./commands/local.js";
@@ -584,7 +585,7 @@ import {
   runTidyUndoCommand
 } from "./commands/tidy.js";
 import { DEFAULT_QUARANTINE_DAYS, renderTidyProjectsSuccess, runTidyProjectsCommand } from "./commands/tidyProjects.js";
-import { purgeTidyQuarantine } from "./git/quarantine.js";
+import { purgeTidyQuarantine, slimTidyQuarantine } from "./git/quarantine.js";
 import { renderPushUnpushedSuccess, runPushUnpushedCommand } from "./commands/pushUnpushed.js";
 import {
   renderOperatorTaskCloseSuccess,
@@ -768,6 +769,7 @@ export function buildProgram(): Command {
 
   registerLoopCommands(program);
   registerAssetCommands(program);
+  registerBackupCommands(program);
   registerBugCommand(program);
   registerLocalCommands(program);
 
@@ -4790,7 +4792,9 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
       .option("--if-due", "Only projects not tidied in the last day (or asked for sooner), as the Operator app runs it on its timer")
       .option("--project <name>", "Only this project, by id, slug or name")
       .option("--quarantine-days <days>", `Days a retired worktree keeps its files in quarantine before --apply deletes them (default ${DEFAULT_QUARANTINE_DAYS}); its commit stays recoverable`)
-  ).action((options: { apply?: boolean; ifDue?: boolean; project?: string; quarantineDays?: string; json?: boolean }, command: Command) => {
+      .option("--parent-pid <pid>", "Stop starting new work once this process's parent is no longer this PID (the Operator app passes its own)")
+      .option("--max-minutes <minutes>", "Stop starting new work after this many minutes")
+  ).action((options: { apply?: boolean; ifDue?: boolean; project?: string; quarantineDays?: string; parentPid?: string; maxMinutes?: string; json?: boolean }, command: Command) => {
     // `tidy` itself declares --apply and --json too, and Commander hands a flag to the parent when both know it.
     const parent = (command.parent as Command).opts<{ workspace?: string; apply?: boolean; json?: boolean }>();
     const workspace = parent.workspace;
@@ -4798,13 +4802,17 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
     const quarantineDays = options.quarantineDays === undefined ? undefined : Number(options.quarantineDays);
     return runCliAction("tidy.projects", { ...options, json: options.json === true || parent.json === true }, () => {
       if (quarantineDays !== undefined && (!Number.isInteger(quarantineDays) || quarantineDays < 1)) throw validationError("--quarantine-days must be a whole number of days, at least 1.");
-      return runTidyProjectsCommand({ workspace, apply, ifDue: options.ifDue, project: options.project, quarantineDays });
+      const parentPid = options.parentPid === undefined ? undefined : Number(options.parentPid);
+      const maxMinutes = options.maxMinutes === undefined ? undefined : Number(options.maxMinutes);
+      if (parentPid !== undefined && (!Number.isInteger(parentPid) || parentPid < 1)) throw validationError("--parent-pid must be a process id.");
+      if (maxMinutes !== undefined && (!Number.isFinite(maxMinutes) || maxMinutes <= 0)) throw validationError("--max-minutes must be a positive number.");
+      return runTidyProjectsCommand({ workspace, apply, ifDue: options.ifDue, project: options.project, quarantineDays, parentPid, maxMinutes });
     }, renderTidyProjectsSuccess);
   });
   addJsonOption(
     tidyCommand
       .command("purge")
-      .description("Free the disk of worktrees quarantined longer than --older-than-days; their commits stay recoverable with `tidy undo`")
+      .description("Free the disk of worktrees quarantined longer than --older-than-days (their commits stay recoverable with `tidy undo`), and delete dependency and build-cache folders from every quarantined worktree now")
       .option("--older-than-days <days>", "Age a quarantine run must reach", String(DEFAULT_QUARANTINE_DAYS))
   ).action((options: { olderThanDays: string; json?: boolean }, command: Command) => {
     const parent = (command.parent as Command).opts<{ repo?: string; json?: boolean }>();
@@ -4813,10 +4821,13 @@ Allowed only while Production is Off. The candidate worktree stays on disk, unto
       const days = Number(options.olderThanDays);
       if (!Number.isInteger(days) || days < 1) throw validationError("--older-than-days must be a whole number of days, at least 1.");
       const root = repo ?? invocationRoot();
-      return createSuccess({ command: "tidy.purge", data: { repoRoot: root, ...purgeTidyQuarantine(root, { olderThanDays: days }) } });
+      const purge = purgeTidyQuarantine(root, { olderThanDays: days });
+      const slim = slimTidyQuarantine(root);
+      return createSuccess({ command: "tidy.purge", data: { repoRoot: root, ...purge, worktreesSlimmed: slim.worktreesSlimmed, failed: [...purge.failed, ...slim.failed] } });
     }, (response) => [
       `Arcadia Tidy Purge — ${response.data.repoRoot}`,
       response.data.worktreesPurged.length ? `Freed the files of ${response.data.worktreesPurged.length} quarantined worktree(s); \`arcadia tidy undo <run>\` still re-creates them at their commit.` : `Nothing quarantined longer than ${response.data.olderThanDays} days.`,
+      ...(response.data.worktreesSlimmed.length ? [`Deleted node_modules and framework caches from ${response.data.worktreesSlimmed.length} more recently quarantined worktree(s); their code stays.`] : []),
       ...response.data.failed.map((entry) => `Couldn't free ${entry.path}: ${entry.error}`)
     ]);
   });

@@ -2,6 +2,8 @@
 
 The operator's one app for running a portfolio of Projects: Vite + React + TypeScript, served by the Arcadia host, later wrapped for iOS with Capacitor. It follows [`/DESIGN.md`](../../DESIGN.md) strictly; where a component and DESIGN.md disagree, the component is the bug.
 
+Before changing anything the operator sees, hears or answers, read [What the Operator app should feel like](../../docs/design/OPERATOR-VISION.md) and name the sign of success the change should move.
+
 Nothing here touches the live crew, production or the existing Next.js dashboard. Until the host mounts it, it runs on fixtures.
 
 ## Run it
@@ -15,6 +17,7 @@ pnpm exec vitest run apps/web        # seam, status, brand and token-literal tes
 pnpm exec vitest run apps/web/src/a11y  # VoiceOver reach, sheet focus and axe, every place in jsdom
 node apps/web/scripts/check-phone-controls.mjs  # after build: layout in Chromium (floating controls, 44 targets, contrast on the sky)
 node apps/web/scripts/check-composer-steady.mjs  # after build: the room's composer holds still (typing, sending, a reply streaming, keyboard) in Chromium and WebKit
+node --import tsx apps/web/scripts/check-prepared-steps.ts  # after build: a prepared step from start to finish on a phone-sized screen, with unreadable records and a lost server
 ```
 
 `?source=fixtures` runs the app with no server at all (the fixture source lives in the browser).
@@ -170,6 +173,18 @@ The pair stays above the composer with its thread mark (tap the name to open the
 `ARCADIA_ROUTE_MODE=auto` lets the classifier file on its own word; the default is ask mode, where a classifier guess always comes with the question, until the replay (`node --import tsx server/routeReplay.ts <loop dir> --model haiku`) scores at least 85% right and under 5% wrong-but-sure. The score is recorded in [docs/design/room-routing.md](../../docs/design/room-routing.md).
 
 With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking about (`revise_step`, that step only): the earlier wording is kept on the step (`revisions`), its ticks clear when the instructions change, and a note says what changed and why. A later `loop board import` of your board file puts your words back and keeps the history.
+
+### Steps that arrive prepared (off by default)
+
+With `ARCADIA_TRIAGE=1`, Arcadia judges every open thing across the portfolio in one pass: who can act, how urgent, how important, and so whether to handle it, watch it, tell you now, hold it for your next visit or let it go (docs/loop.md, "Triage"). The shared order then leads with importance, and `GET /triage` serves the list and what Arcadia handled by itself in the last day. No screen shows it yet. Turn the switch off and the order is as it was.
+
+With `ARCADIA_PREPARED_STEPS=1`, a part of your own step can carry a message written for you: who it's for and every word, on the step. Change it if you like, then **Share** opens the phone's share sheet (**Copy** where there is none). Arcadia never sends it, and closing the share sheet changes nothing. When you say you sent it, the step waits for the reply until the day shown, leaves your next steps, and says nothing more is needed. It comes back once on that day; waiting never counts as putting it off. Rowan writes the message with `revise_step` (`message`, `message_to`, `message_part`), and **Put the earlier wording back** undoes any rewrite. In a board file it is `"message": { "to": "Sam", "body": "…" }` on an instruction. Turn the switch off and steps look as they did. Try it on fixtures: `?source=fixtures&prepared=1#/board/PPN-5`.
+
+The same switch puts everything about not doing a step now in one place. **Later** says when it comes back. Once you have put a step off twice, one other way sits beside it: **Write it for me** when the part asks you to contact someone and no message is written, **Talk it through** otherwise, and from the third time the question whether it is still needed. Nothing is asked and no notice is sent until you press it. **Not doing it** and **Already done** close the step in one tap, say so, and offer **Undo**; undoing also puts the step back in its plan, unless later work has started. A step finished anywhere says so and asks nothing more.
+
+### The one calm screen (off by default)
+
+**The one calm screen** (`?one=1`, remembered on this browser; `?one=0` turns it off). In place of Zen's home: one thing in front, finished where it stands, or "Nothing needs you"; everything else Arcadia is holding in one list; and one box for anything you want to say. Requests with one outside cause, such as an unpaid GitHub bill, are asked once, and "It's fixed" gives each its own "try again". What you put off with **Not now** waits in the list for this tab. Every other place is in the ••• menu. Try it on fixtures: `?source=fixtures&one=1`.
 
 ## Keep pull requests moving (PR flow, off by default)
 

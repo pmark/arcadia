@@ -6,6 +6,7 @@
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { requestTidy } from "../loop/tidySync.js";
+import { claimServeLock, describeServeHolder } from "../loop/serveLock.js";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, type Command } from "commander";
@@ -21,6 +22,7 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
+import { appStoreReader } from "../loop/appStore.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -60,23 +62,85 @@ const APP_RESTART_EXIT_CODE = 75;
 /** Set on the timer `loop run` supervises; without it the timer never exits to restart. */
 const TIMER_SUPERVISED_ENV = "ARCADIA_LOOP_RUN_SUPERVISED";
 
+/** Set on the supervised app: its supervisor's pid, so an app whose supervisor died never lingers. */
+const SERVE_SUPERVISOR_PID_ENV = "ARCADIA_SERVE_SUPERVISOR_PID";
+
+/** Exit code of a start refused because the app already runs for this loop state (EX_TEMPFAIL's neighbour, EX_CANTCREAT). */
+const SERVE_ALREADY_RUNNING_EXIT_CODE = 73;
+
+export interface SuperviseOptions {
+  /**
+   * Start the child again after it crashes or is killed, waiting longer after
+   * each quick failure (2 s doubling to 60 s). Without it the supervisor exits
+   * with the child's code, as the loop timer wants.
+   */
+  restartOnCrash?: boolean;
+  /** Told each child's pid as it starts (null once it has exited). */
+  onChild?: (pid: number | null) => void;
+}
+
+/** How long to wait before starting a crashed child again: quick failures back off, a long run starts fresh. */
+export function crashBackoffMs(failures: number, ranMs: number): number {
+  if (ranMs >= 10 * 60_000) return 2_000;
+  return Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1));
+}
+
 /** Runs this same command as a child marked with `marker`, in the same environment, starting it again each time it asks to. */
-async function superviseSelf(marker: string, what: string): Promise<never> {
+async function superviseSelf(marker: string, what: string, options: SuperviseOptions = {}): Promise<never> {
   const { spawn } = await import("node:child_process");
   let current: { kill(signal: NodeJS.Signals): boolean } | null = null;
+  let stopping = false;
   // Ctrl-C reaches the child too (same process group); the supervisor waits for it and exits with its code.
-  process.on("SIGINT", () => {});
-  // A SIGTERM aimed at the supervisor alone is passed on, so the child never outlives it.
-  process.on("SIGTERM", () => void current?.kill("SIGTERM"));
+  process.on("SIGINT", () => { stopping = true; });
+  // A SIGTERM or SIGHUP aimed at the supervisor alone is passed on, so the child never outlives it.
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      stopping = true;
+      void current?.kill("SIGTERM");
+    });
+  }
+  let failures = 0;
   for (;;) {
+    const startedAt = Date.now();
     const code = await new Promise<number>((resolve) => {
-      const child = (current = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, [marker]: "1" } }));
+      const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+        stdio: "inherit",
+        env: { ...process.env, [marker]: "1", [SERVE_SUPERVISOR_PID_ENV]: String(process.pid) }
+      });
+      current = child;
+      if (child.pid) options.onChild?.(child.pid);
       child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 128 : 1)));
       child.on("error", () => resolve(1));
     });
-    if (code !== APP_RESTART_EXIT_CODE) process.exit(code);
-    process.stdout.write(`${new Date().toISOString()} Starting ${what} again on the newly pulled code.\n`);
+    current = null;
+    options.onChild?.(null);
+    if (stopping) process.exit(code);
+    if (code === APP_RESTART_EXIT_CODE) {
+      failures = 0;
+      process.stdout.write(`${new Date().toISOString()} Starting ${what} again on the newly pulled code.\n`);
+      continue;
+    }
+    if (!options.restartOnCrash || code === 0 || code === SERVE_ALREADY_RUNNING_EXIT_CODE) process.exit(code);
+    const ran = Date.now() - startedAt;
+    failures = ran >= 10 * 60_000 ? 1 : failures + 1;
+    const wait = crashBackoffMs(failures, ran);
+    process.stdout.write(`${new Date().toISOString()} ${what} stopped unexpectedly (exit ${code}); starting it again in ${Math.round(wait / 1000)} s.\n`);
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (stopping) process.exit(code);
   }
+}
+
+/** The supervised app leaves as soon as its supervisor is gone, so no orphan keeps the port or the board. */
+function exitWhenSupervisorGone(onGone: () => void, env: NodeJS.ProcessEnv = process.env): void {
+  const supervisor = Number(env[SERVE_SUPERVISOR_PID_ENV]);
+  if (!Number.isInteger(supervisor) || supervisor <= 0) return;
+  const timer = setInterval(() => {
+    if (process.ppid === supervisor) return;
+    clearInterval(timer);
+    process.stderr.write(`${new Date().toISOString()} The operator app's supervisor (pid ${supervisor}) is gone; stopping this app so it never runs orphaned.\n`);
+    onGone();
+  }, 5_000);
+  timer.unref();
 }
 /** Arcadia merges ready pull requests itself, all but consequential ones (operator, 2026-12-11). */
 export const PR_FLOW_AUTO_MERGE_ENV = "ARCADIA_PR_FLOW_AUTO_MERGE";
@@ -300,7 +364,7 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`"${plan.title}" is on the back burner (${plan.status}); it comes back ${plan.parked!.wake.kind === "date" ? "at " : ""}${planWakeWords(project, plan.parked!)}.`]);
     })());
 
-  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
+  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?, leavesOut?: [what they asked for that this plan doesn't deliver]}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
     .addOption(new Option("--to <where>", "Where it goes").choices(["draft", "queued", "first", "back-burner"]).makeOptionMandatory())
     .option("--wake <wake>", "The back burner's way back: date:<2026-12-20 | 2026-12-20T09:30 (the project's zone) | ISO time>, after:<planId>, room or someday")
     .addOption(new Option("--comes-back-as <status>", "What a back-burner plan comes back as (queued needs --words)").choices(["draft", "queued"]))
@@ -461,6 +525,12 @@ export function registerLoopCommands(program: Command): void {
       print(options, task, () => [`Task ${task.id} is ${task.status}.`]);
     })());
 
+  common(loop.command("finished <slug> <taskId> <proof>").description("Mark an agent task done because its work landed another way; the proof (a link, a commit, a check) stays on the task"))
+    .action((slug: string, taskId: string, proof: string, options: Opts) => run(() => {
+      const task = api(options).finishElsewhere(slug, taskId, proof);
+      print(options, task, () => [`Task ${task.id} is done. Kept on it: ${task.attempts.at(-1)?.summary}`]);
+    })());
+
   common(loop.command("enable").description("Set config enabled (still needs ARCADIA_LOOP=1)")).action((options: Opts) => run(() => {
     print(options, api(options).setEnabled(true).gate, () => ["Loop config enabled."]);
   })());
@@ -545,7 +615,7 @@ export function registerLoopCommands(program: Command): void {
     })());
   common(board.command("refresh").description("Read every step's pull requests from GitHub (read-only) and mark steps whose pull requests merged as done"))
     .action((options: Opts) => run(async () => {
-      const report = await api(options).refreshBoard(githubPrReader);
+      const report = await api(options).refreshBoard(githubPrReader, undefined, appStoreReader);
       print(options, report, () => [
         `Read ${report.checked} pull ${report.checked === 1 ? "request" : "requests"}.${report.merged.length > 0 ? ` Done because they merged: ${report.merged.join(", ")}.` : ""}`,
         ...report.unreadable.map((item) => `  couldn't read ${item.url}: ${item.error}`)
@@ -717,12 +787,23 @@ export function registerLoopCommands(program: Command): void {
       if (process.env.ARCADIA_OPERATOR_APP !== "1") throw new Error("The operator app is off. Set ARCADIA_OPERATOR_APP=1 to serve it.");
       // ARCADIA_APP_SELF_RESTART=1: this process only supervises; the app runs as its child and is started again
       // whenever it exits asking to run newly pulled code (operator, 2026-12-11: "Restart itself when idle").
-      if (process.env.ARCADIA_APP_SELF_RESTART === "1" && process.env.ARCADIA_SERVE_SUPERVISED !== "1") {
-        await superviseSelf("ARCADIA_SERVE_SUPERVISED", "the operator app");
-        return;
-      }
       const port = Number(options.port);
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid --port ${options.port}`);
+      const supervised = process.env.ARCADIA_SERVE_SUPERVISED === "1";
+      // One app per loop state: the top process claims it, so a second start stops at once instead of
+      // serving the same board twice (operator, 2026-12-18). A dead holder's lock is taken over.
+      const lock = supervised ? null : claimServeLock(resolveLoopStateDir(options.state), port);
+      if (lock && !lock.ok) {
+        // The login service retries quietly while an app started by hand still runs (scripts/pilot/arcadia-app.sh).
+        if (process.env.ARCADIA_SERVE_QUIET_BUSY !== "1") process.stderr.write(`${describeServeHolder(lock.holder)}\n`);
+        process.exit(SERVE_ALREADY_RUNNING_EXIT_CODE);
+      }
+      if (process.env.ARCADIA_APP_SELF_RESTART === "1" && !supervised) {
+        process.title = "arcadia loop serve (supervisor)";
+        process.stdout.write(`${new Date().toISOString()} Supervising the operator app from pid ${process.pid}; it runs as a child process, so two \`loop serve\` processes is expected.\n`);
+        await superviseSelf("ARCADIA_SERVE_SUPERVISED", "the operator app", { restartOnCrash: true, onChild: (pid) => lock && lock.ok && lock.setChild(pid) });
+        return;
+      }
       const loopApi = api(options);
       const web = await import(pathToFileURL(operatorAppServeModule()).href) as OperatorAppModule;
       const launching = process.env[BOARD_LAUNCH_ENV] === "1";
@@ -740,7 +821,7 @@ export function registerLoopCommands(program: Command): void {
               returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
               notifyOn: () => digestDeliverable(loopApi) }
           : undefined,
-        refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
+        refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, everyMinutes: boardRefreshMinutes() } : undefined,
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
               list: githubOpenPrs,
@@ -773,6 +854,11 @@ export function registerLoopCommands(program: Command): void {
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
+        exitWhenSupervisorGone(() => {
+          stop();
+          // Something still open must not keep an orphan alive.
+          setTimeout(() => process.exit(0), 3_000).unref();
+        });
       });
     })());
 }
@@ -812,6 +898,8 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
   if (!workspace || path.resolve(stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
   const home = workspace;
   let child: ReturnType<typeof execFile> | null = null;
+  // The child stop() ended on purpose; a later run's child is never mistaken for it.
+  let stopped: ReturnType<typeof execFile> | null = null;
   return {
     // Keyed by the checkout's top folder, found without holding up the app; a request lost here only
     // means the daily look comes.
@@ -822,22 +910,37 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
     },
     // The app stopping takes its tidy with it; quarantine and its journal make a cut-off run safe to redo.
     stop: () => {
+      stopped = child;
       child?.kill("SIGTERM");
       child = null;
     },
     run: () => new Promise((resolve, reject) => {
-      child = execFile(
+      const mine: ReturnType<typeof execFile> = execFile(
         process.execPath,
-        [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home],
+        [...process.execArgv, process.argv[1], "tidy", "projects", "--if-due", "--apply", "--workspace", home, "--parent-pid", String(process.pid), "--max-minutes", "80"],
         { encoding: "utf8", timeout: 90 * 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 8 * 1024 * 1024 },
         (error, _stdout, stderr) => {
-          child = null;
-          if (error) reject(new Error(stderr.trim().split("\n").at(-1) || error.message));
+          if (child === mine) child = null;
+          // Ended by our own SIGTERM (the app restarting or closing): not a failure. The project it was on is
+          // still due, so the next start's look finishes it. Any other end of a stopped child is still reported.
+          if (error && stopped === mine && (error as { signal?: unknown }).signal === "SIGTERM") resolve();
+          else if (error) reject(new Error(tidyFailure(error, stderr)));
           else resolve();
         }
       );
+      child = mine;
     })
   };
+}
+
+/** The tidy child's last words, or how it ended when it said nothing (a signal, a time limit, an exit code). */
+export function tidyFailure(error: Error & { code?: unknown; signal?: unknown; killed?: boolean }, stderr: string): string {
+  const said = stderr.trim().split("\n").at(-1);
+  if (said) return said;
+  if (error.killed && error.signal) return `it was stopped (${String(error.signal)}) after its time limit`;
+  if (error.signal) return `it was stopped by ${String(error.signal)}`;
+  if (typeof error.code === "number") return `it exited with code ${error.code} and printed no error`;
+  return error.message;
 }
 
 /** What every tick needs: a fresh worker launcher, the merge check, and the digest notifier when any backend is on. */
@@ -919,7 +1022,7 @@ interface OperatorAppModule {
     port: number;
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
-    refresh?: { reader: typeof githubPrReader; everyMinutes: number };
+    refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
@@ -1094,7 +1197,7 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
       const view = api(options).visionTrace(recovered(options));
       print(options, view, () => [
         ...view.m0.waiting.map((id) => `${id} waiting on M0 · ${view.m0.unmet}`),
-        ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
+        ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind === "proof" ? `${it.next.stage} not shown yet (${it.next.owner})${it.next.answer ? ` · operator: ${it.next.answer}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
         ...view.problems.map((p) => `! ${p.code} ${p.ref} → ${p.owner}: ${p.message}`),
         `${view.intentions.length} intentions, ${view.problems.length} problem(s); read-only, creates no work.`
       ]);

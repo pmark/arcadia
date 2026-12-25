@@ -17,7 +17,9 @@ import * as visionRecovery from "../src/ask/visionRecovery.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
 import type { VisionRecovery, RecoveredIntention } from "../src/ask/visionRecovery.js";
 import { LoopApi } from "../src/loop/api.js";
+import { nextReadyTaskIn } from "../src/loop/model.js";
 import { LoopStore } from "../src/loop/store.js";
+import { applyOutcome } from "../src/loop/tick.js";
 import type { LoopTask } from "../src/loop/types.js";
 import { MILESTONE_MAP, TraceRefusal, type LedgerInput } from "../src/loop/visionTrace.js";
 import { createVisionSource } from "../apps/web/server/vision.ts";
@@ -98,7 +100,232 @@ function proofTask(met: "yes" | "partly") {
   });
 }
 
+describe("REQ-10 milestone evidence", () => {
+  it("seeds historical M0 proof and records a fresh proof once across first load, retry, reconnect and withdrawal", async () => {
+    const { root, stateDir, store, bytes } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    let complete = true;
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now),
+      () => ({ ...recovery(), status: complete ? "complete" : "incomplete" })), { conversationsDir: path.join(root, "conversations") });
+    const evidence = async (source = connect()) => (await source.portfolio()).projects[0].milestoneEvidence;
+    const file = path.join(stateDir, "visions", "milestone-events.json");
+    const projectFile = path.join(stateDir, "projects", "arcadia.json");
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    const beforeRead = bytes(projectFile);
+    expect(await evidence()).toEqual({ status: "verified", achievements: [{
+      project: "arcadia", milestone: "M0", revision: "proof-attempt", at: "2026-12-18T19:42:00.000Z",
+      proof: { kind: "task", task: "proof", attempt: "proof-attempt", owner: "quinn" }
+    }] });
+    expect(bytes(projectFile)).toBe(beforeRead);
+    expect(connect().milestoneRecap!("arcadia", FLOW.createdAt)).toEqual([]);
+    expect(JSON.parse(bytes(file)!).events).toEqual([]);
+
+    const replace = (value: LoopTask) => store.updateProject("arcadia", (p) => { p.tasks[0] = value; });
+    const at = "2026-12-19T11:00:00.000Z";
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: at }] };
+    replace({ ...fresh, status: "running" });
+    expect(await evidence()).toEqual({ status: "unknown" });
+    now = "2026-12-19T11:01:00.000Z";
+    replace(fresh);
+    const client = connect();
+    const won = await evidence(client);
+    expect(won).toMatchObject({ status: "verified", achievements: [{ revision: "new-proof", at, eventId: expect.any(String) }] });
+    const saved = bytes(file);
+    expect(await evidence(client)).toEqual(won);
+    expect(await evidence()).toEqual(won);
+    expect(connect().milestoneRecap!("arcadia", FLOW.createdAt)).toEqual(["Arcadia M0 · Milestone verified on 2026-12-19 UTC."]);
+    expect(connect().milestoneRecap!("arcadia", at)).toEqual([]);
+    expect(bytes(file)).toBe(saved);
+    expect(JSON.parse(saved!).events).toHaveLength(1);
+
+    complete = false;
+    expect(await evidence()).toEqual({ status: "unknown" });
+    expect(bytes(file)).toBe(saved);
+    complete = true;
+    replace({ ...fresh, withdrawn: true });
+    expect(await evidence()).toEqual({ status: "unknown" });
+    expect(connect().milestoneRecap!("arcadia", FLOW.createdAt)).toEqual([]);
+    // A late proof received after withdrawal does not count above the recorded high-water mark.
+    replace({ ...historical, attempts: [{ ...historical.attempts[0], id: "late-report" }] });
+    expect(await evidence()).toMatchObject({ status: "verified", achievements: [{ revision: "late-report" }] });
+    replace({ ...fresh, status: "ready" });
+    expect(await evidence()).toEqual({ status: "unknown" });
+    replace(fresh);
+    expect(await evidence()).toEqual(won);
+    expect(JSON.parse(bytes(file)!).events).toHaveLength(1);
+  });
+
+  it("requires M0, all landmark intentions and operator proof, then corrects regressions without counting replay", async () => {
+    const { stateDir, store, bytes } = setUp();
+    const api = new LoopApi(stateDir, {}, () => new Date(Date.UTC(2026, 11, 19, 10, tick++)), recovery);
+    const evidence = () => api.visionCheckpoints.milestoneEvidence("arcadia");
+    const attempts = [{ ...proofTask("yes").attempts[0], links: ["https://github.com/pmark/arcadia/pull/1"] }];
+    const ids = MILESTONE_MAP.M1;
+    plan(store, [proofTask("partly"), ...ids.map((id) => task(id, `Deliver ${id}`, { status: "done", mergedAt: FLOW.createdAt, attempts }))]);
+    const record = (id: string, stage: "reachable" | "in-use" | "regression", suffix: string, ref = `proof:${id}:${suffix}`) =>
+      rec(api, `${stage}-${id}-${suffix}`, { kind: "evidence", intention: id, stage, sourceRevision: FLOW.fingerprint, ref }, rowanAgent);
+    const verify = (id: string, suffix: string, ref?: string) => {
+      record(id, "in-use", suffix, ref);
+      const confirm = { kind: "confirm", intention: id, observation: `in-use-${id}-${suffix}` } as const;
+      rec(api, `confirm-${id}-${suffix}`, confirm);
+      expect(rec(api, `confirm-${id}-${suffix}`, confirm).replayed).toBe(true);
+      rec(api, `recognize-${id}-${suffix}`, { kind: "recognized", intention: id, ref: `msg:${id}-${suffix}`, sourceRevision: FLOW.fingerprint });
+    };
+    const file = path.join(stateDir, "visions", "milestone-events.json");
+    expect(evidence()).toEqual({ status: "unknown" }); // Merged steps and the Plan title are insufficient.
+    for (const id of ids) { record(id, "reachable", "first"); verify(id, "first"); }
+    expect(evidence()).toEqual({ status: "unknown" }); // Even complete M1 evidence waits for M0.6.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = proofTask("yes"); });
+    const first = evidence();
+    expect(first).toMatchObject({ status: "verified", achievements: [
+      { project: "arcadia", milestone: "M1", revision: expect.any(String), at: expect.any(String), eventId: expect.any(String),
+        proof: { kind: "vision-ledger", owner: "operator", records: ids.flatMap((id) => [`confirm-${id}-first`, `recognize-${id}-first`]) } },
+      { milestone: "M0" }
+    ] });
+    const projectFile = path.join(stateDir, "projects", "arcadia.json");
+    const governed = bytes(projectFile);
+    record("F01", "in-use", "before-failure");
+    record("F01", "regression", "failed");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M0" }] });
+    expect(api.visionCheckpoints.milestoneRecap("arcadia", FLOW.createdAt)).toEqual([]);
+    rec(api, "late-confirm-f01", { kind: "confirm", intention: "F01", observation: "in-use-F01-before-failure" });
+    rec(api, "late-recognize-f01", { kind: "recognized", intention: "F01", ref: "msg:late-recognize", sourceRevision: FLOW.fingerprint });
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M0" }] });
+    verify("F01", "duplicate", "proof:F01:first");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M1" }, { milestone: "M0" }] });
+    expect(JSON.parse(bytes(file)!).events).toHaveLength(1);
+    record("F01", "regression", "again");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M0" }] });
+    verify("F01", "new-proof");
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [{ milestone: "M1" }, { milestone: "M0" }] });
+    const { events } = JSON.parse(bytes(file)!) as { events: { id: string }[] };
+    expect(events).toHaveLength(2);
+    expect(events[0].id).not.toBe(events[1].id);
+    expect(api.visionCheckpoints.milestoneRecap("arcadia", FLOW.createdAt)).toEqual(["Arcadia M1 · Milestone verified on 2026-12-19 UTC."]);
+    expect(bytes(projectFile)).toBe(governed);
+    // If the prerequisite is proved later, M1 cannot be dated before that proof.
+    const prerequisiteAt = "2026-12-19T11:00:00.000Z";
+    store.updateProject("arcadia", (p) => { p.tasks[0].attempts[0].endedAt = prerequisiteAt; });
+    expect(evidence()).toMatchObject({ status: "verified", achievements: [
+      { milestone: "M0", at: prerequisiteAt }, { milestone: "M1", at: prerequisiteAt }
+    ] });
+  });
+
+  it("exposes unknown for another Project even when it has pending, blocked and unknown linked milestones", async () => {
+    const { root, stateDir, store, bytes } = setUp(["arcadia", "garden"]);
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    api.drafts.setConsent("garden", "operator", "on", "cli");
+    api.visions.declare({ kind: "project", slug: "garden" }, { requestId: "garden-vision", text: "A garden journal.", by: operator, shareable: true });
+    rec(api, "asp-garden", { kind: "aspiration", aspiration: "garden-joy", text: "Enjoy gardening" });
+    store.updateProject("garden", (p) => {
+      p.tasks.push(task("finished", "Finished step", { status: "done", mergedAt: FLOW.createdAt }),
+        task("blocked", "Blocked step", { status: "failed" }));
+    });
+    for (const milestone of ["finished", "blocked", "unmapped"]) {
+      rec(api, `link-garden-${milestone}`, { kind: "link", project: "garden", aspiration: "garden-joy", milestone, evidence: "A linked report", stance: "advances" });
+    }
+    const vision = await createVisionSource(api, recovery).vision!();
+    expect(vision.milestones.map((m) => m.status)).toEqual(["pending", "blocked", "unknown"]);
+    const source = createLoopSource(api, { conversationsDir: path.join(root, "conversations") });
+    expect((await source.portfolio()).projects.find((p) => p.slug === "garden")?.milestoneEvidence).toEqual({ status: "unknown" });
+    expect(source.milestoneRecap!("garden", FLOW.createdAt)).toEqual([]);
+    expect(JSON.parse(bytes(path.join(stateDir, "visions", "milestone-events.json"))!).events).toEqual([]);
+  });
+});
+
+describe("REQ-11 milestone moments over real win events", () => {
+  it("grants one durable claim for a fresh win, then refuses replays, other screens and late asks", async () => {
+    const { root, stateDir, store, bytes } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now), recovery),
+      { conversationsDir: path.join(root, "conversations") });
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    await connect().portfolio(); // The baseline: no win yet.
+    const at = "2026-12-19T11:00:00.000Z";
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: at }] };
+    store.updateProject("arcadia", (p) => { p.tasks[0] = { ...fresh, status: "running" }; });
+    await connect().portfolio(); // The proof is being redone: no current M0.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = fresh; });
+    now = "2026-12-19T11:00:10.000Z";
+    const evidence = (await connect().portfolio()).projects[0].milestoneEvidence;
+    const win = evidence?.status === "verified" ? evidence.achievements[0].eventId : undefined;
+    expect(win).toEqual(expect.any(String));
+    const ask = (device: string) => connect().claimMoment!({ project: "arcadia", win: win!, device, eligible: true }, { preferred: false, preferredPresent: false });
+    expect(await connect().claimMoment!({ project: "arcadia", win: "no-such-win", device: "desk", eligible: true })).toMatchObject({ reason: "unknown" });
+    expect(await ask("desk")).toEqual({ status: "granted", win, remainingMs: 20_000 });
+    expect(await ask("desk")).toMatchObject({ status: "recap-only", reason: "claimed" });
+    expect(await ask("tablet")).toMatchObject({ status: "recap-only", reason: "claimed" });
+    const ledger = JSON.parse(bytes(path.join(stateDir, "visions", "milestone-moments.json"))!) as { claims: unknown[] };
+    expect(ledger.claims).toEqual([{ win, device: "desk", at: now }]);
+    // The recap keeps the win exactly once, whatever happened to the moment.
+    expect(connect().milestoneRecap!("arcadia", "2026-12-19T10:30:00.000Z")).toEqual(["Arcadia M0 · Milestone verified on 2026-12-19 UTC."]);
+    expect(JSON.parse(bytes(path.join(stateDir, "visions", "milestone-events.json"))!).events).toHaveLength(1);
+  });
+
+  it("refuses a win first seen more than 30 seconds after it was verified", async () => {
+    const { root, stateDir, store } = setUp();
+    let now = "2026-12-19T10:00:00.000Z";
+    const connect = () => createLoopSource(new LoopApi(stateDir, {}, () => new Date(now), recovery),
+      { conversationsDir: path.join(root, "conversations") });
+    const historical = proofTask("yes");
+    plan(store, [historical]);
+    await connect().portfolio();
+    const fresh = { ...historical, attempts: [{ ...historical.attempts[0], id: "new-proof", endedAt: "2026-12-19T11:00:00.000Z" }] };
+    store.updateProject("arcadia", (p) => { p.tasks[0] = { ...fresh, status: "running" }; });
+    await connect().portfolio(); // The proof is being redone: no current M0.
+    store.updateProject("arcadia", (p) => { p.tasks[0] = fresh; });
+    now = "2026-12-19T11:00:30.000Z";
+    const evidence = (await connect().portfolio()).projects[0].milestoneEvidence;
+    const win = evidence?.status === "verified" ? evidence.achievements[0].eventId! : "";
+    expect(await connect().claimMoment!({ project: "arcadia", win, device: "desk", eligible: true })).toMatchObject({ status: "recap-only", reason: "expired" });
+  });
+});
+
 describe("vision checkpoints", () => {
+  it("gates scheduled and direct launches on a settled M0.6 proof with evidence for every check", async () => {
+    const { store, stateDir } = setUp();
+    const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
+    const at = checkpointTime();
+    const criterion = "Recover the Vision from a fresh session";
+    const proof = task("t_proof", "M0.6 · Verify recovery", { acceptance: [criterion], status: "running",
+      attempts: [{ id: "a_proof", persona: "quinn", workerId: null, startedAt: at.toISOString(),
+        endedAt: null, outcome: null, summary: null, links: [] }] });
+    plan(store, [proof, task("t_m1", "M1 · Deliver F01", { dependsOn: [proof.id], acceptance: ["Deliver focus"] })]);
+
+    const proofBrief = api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: proof.id }).lines.join("\n");
+    expect(proofBrief).toContain(recovery().vision!.text);
+    expect(proofBrief).toContain("Resolve the source records from Project context.");
+    expect(proofBrief).not.toContain(FLOW.proposalId);
+    expect(proofBrief).not.toContain(FLOW.requestId);
+    expect(applyOutcome(store, "arcadia", proof.id, { kind: "done", summary: "No structured evidence." }, at)).toBe("failed");
+    const project = store.requireProject("arcadia");
+    expect(project.tasks.find((item) => item.id === proof.id)?.status).toBe("needs-you");
+    expect(nextReadyTaskIn(project, "plan_vb")).toBeNull();
+    project.tasks.find((item) => item.id === proof.id)!.status = "skipped";
+    expect(nextReadyTaskIn(project, "plan_vb")).toBeNull();
+
+    const start = vi.fn(async () => ({ id: "worker" }));
+    await expect(api.launchTask("arcadia", "t_m1", {
+      launcher: { name: "fixture", start, poll: async () => null, stop: async () => true },
+      provider: "claude", spendCheck: () => ({ ok: true as const })
+    })).rejects.toThrow("waits for verified M0.6");
+    expect(start).not.toHaveBeenCalled();
+
+    store.updateProject("arcadia", (fresh) => {
+      const rerun = fresh.tasks.find((item) => item.id === proof.id)!;
+      rerun.status = "running";
+      rerun.attempts.push({ ...proof.attempts[0], id: "a_rerun" });
+    }, at);
+    const report = { checks: [{ criterion: "1. " + criterion, met: "yes" as const, evidence: "Replayed from a clean session." }] };
+    applyOutcome(store, "arcadia", proof.id, { kind: "done", summary: "Proof passed.", report, links: ["https://github.com/example/arcadia/pull/1"] }, at);
+    expect(nextReadyTaskIn(store.requireProject("arcadia"), "plan_vb")).toBeNull();
+    store.updateProject("arcadia", (fresh) => { fresh.tasks.find((item) => item.id === proof.id)!.pendingMerges = []; }, at);
+    expect(nextReadyTaskIn(store.requireProject("arcadia"), "plan_vb")?.id).toBe("t_m1");
+  });
+
+
   it("dates M0 in the ordinary written and spoken briefing only after the actual proof passes", async () => {
     const { root, store, stateDir } = setUp();
     const api = new LoopApi(stateDir, {}, checkpointTime, recovery);
@@ -234,6 +461,186 @@ describe("vision checkpoints", () => {
   }, 40_000);
 });
 
+describe("built but not proven", () => {
+  it("stays open with Rowan as one follow-up per milestone after every step is done, until the operator recognizes the benefit", () => {
+    const { store, stateDir } = setUp();
+    let source = recovery();
+    const api = new LoopApi(stateDir, {}, checkpointTime, () => source);
+    const done = { status: "done" as const, mergedAt: "2026-12-18T15:00:00.000Z" };
+    plan(store, Object.entries(MILESTONE_MAP).map(([m, ids]) => task(m, `${m} · ${ids.join(" ")}`, done)));
+    const handoff = () => api.visionCheckpoints.run("handoff", { kind: "coordinator" });
+    const next = (id: string) => api.visionTrace(recovery()).intentions.find((i) => i.id === id)!.next;
+
+    const first = handoff();
+    expect(first.open.map((r) => [r.milestone, r.cause, r.owner])).toEqual(["M1", "M2", "M3", "M4", "M5"].map((m) => [m, "unproven", "rowan"]));
+    expect(first.lines.filter((l) => l.startsWith("Vision follow-up M"))).toHaveLength(5);
+    expect(api.visionCheckpoints.run("handoff", { kind: "worker", project: "arcadia", task: "M1" }).lines.join(" ")).not.toContain("unproven");
+    api.visionCheckpoints.acknowledge(first.occurrences);
+    expect(handoff()).toMatchObject({ changed: [], occurrences: [] });
+
+    // Partial proof briefs its own milestone again, and only that one.
+    const prove = (id: string) => {
+      rec(api, `reach-${id}`, { kind: "evidence", intention: id, stage: "reachable", ref: "http://127.0.0.1/#/focus", sourceRevision: FLOW.fingerprint }, rowanAgent);
+      rec(api, `use-${id}-seen`, { kind: "evidence", intention: id, stage: "in-use", ref: "the operator's focus period", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    };
+    prove("F10");
+    expect(next("F10")).toEqual({ kind: "proof", stage: "verified-in-use", owner: "operator" });
+    expect(handoff().changed.map((r) => r.milestone)).toEqual(["M5"]);
+    const recognize = (id: string) => {
+      rec(api, `confirm-${id}`, { kind: "confirm", intention: id, observation: `use-${id}-seen` });
+      rec(api, `recognize-${id}`, { kind: "recognized", intention: id, ref: "It helped.", sourceRevision: FLOW.fingerprint });
+    };
+    recognize("F10");
+    expect(next("F10")).toEqual({ kind: "none" });
+    expect(handoff().open.map((r) => r.milestone)).toContain("M5"); // F11 is still unproven
+    prove("F11");
+    recognize("F11");
+    expect(handoff().open.map((r) => r.milestone)).toEqual(["M1", "M2", "M3", "M4"]);
+
+    // Losing the source proves nothing; a deferral takes the reminder's place.
+    source = { ...recovery(), status: "incomplete", intentions: [] } as unknown as VisionRecovery;
+    expect(handoff().open.filter((r) => r.cause === "unproven")).toHaveLength(4);
+    const partial = recovery();
+    source = { ...partial, status: "incomplete", intentions: partial.intentions.filter((i) => i.id !== "F01") };
+    expect(handoff().changed.filter((r) => r.cause === "unproven")).toEqual([]);
+    source = recovery();
+    for (const id of MILESTONE_MAP.M4) rec(api, `defer-${id}-later`, { kind: "deferral", intention: id, reason: "After launch.", wake: { kind: "date", on: "2027-02-01" } }, rowanAgent);
+    expect(handoff().open.map((r) => r.milestone)).toEqual(["M1", "M2", "M3"]);
+    expect(api.listCards()).toEqual([]);
+  });
+});
+
+describe("Did this help?", () => {
+  function seen() {
+    const s = setUp();
+    const api = new LoopApi(s.stateDir, {}, () => new Date(Date.UTC(2026, 11, 19, 10, tick++)), recovery);
+    plan(s.store, [proofTask("yes"), task("M5", "M5 · F10 F11", { status: "done", mergedAt: "2026-12-18T15:00:00.000Z" })]);
+    const evidence = (id: string, stage: "reachable" | "in-use" | "regression", suffix = "first") =>
+      rec(api, `${stage}-${id}-${suffix}`, { kind: "evidence", intention: id, stage, ref: `Observed ${suffix}`, sourceRevision: FLOW.fingerprint }, rowanAgent);
+    for (const id of MILESTONE_MAP.M5) { evidence(id, "reachable"); evidence(id, "in-use"); }
+    const of = (id: string) => api.visionTrace(recovery()).intentions.find((i) => i.id === id)!;
+    const milestones = () => { const e = api.visionCheckpoints.milestoneEvidence("arcadia"); return e.status === "verified" ? e.achievements.map((a) => a.milestone) : []; };
+    const followUps = () => api.visionCheckpoints.run("handoff", { kind: "coordinator" }).open.filter((r) => r.milestone).map((r) => [r.milestone, r.cause]);
+    const answer = (requestId: string, answer: "helped" | "did-not-help" | "skipped", observations = ["in-use-F10-first", "in-use-F11-first"], by: Parameters<typeof rec>[3] = operator) =>
+      rec(api, requestId, { kind: "answer", milestone: "M5", answer, observations }, by);
+    return { ...s, api, evidence, of, milestones, followUps, answer };
+  }
+
+  it("counts only a yes, records no and skip as they are, and lets the operator change it", () => {
+    const { api, of, milestones, followUps, answer } = seen();
+    expect(of("F10").next).toEqual({ kind: "proof", stage: "verified-in-use", owner: "operator" });
+    expect(followUps()).toEqual([["M5", "unproven"]]);
+
+    answer("answer-skip", "skipped");
+    expect(of("F10")).toMatchObject({ next: { owner: "rowan", answer: "skipped" }, wins: [], observation: { answer: { answer: "skipped" } } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "unproven"]]]);
+
+    answer("answer-no-1", "did-not-help");
+    expect(of("F11")).toMatchObject({ next: { owner: "rowan", answer: "did-not-help" }, wins: [], stages: { "verified-in-use": null, recognized: null } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "did-not-help"]]]);
+
+    expect(answer("answer-yes", "helped").replayed).toBe(false);
+    expect(answer("answer-yes", "helped").replayed).toBe(true);
+    expect(of("F10")).toMatchObject({ next: { kind: "none" }, stage: "recognized" });
+    expect([milestones(), followUps()]).toEqual([["M5", "M0"], []]);
+
+    // A mistaken yes can be taken back.
+    answer("answer-no-2", "did-not-help");
+    expect([milestones(), of("F10").wins]).toEqual([["M0"], []]);
+    expect(api.listCards()).toEqual([]);
+  });
+
+  it("belongs to the operator, covers only what was shown, and asks again only when something new is seen", () => {
+    const { evidence, of, answer, bytes, ledgerFile } = seen();
+    const before = bytes(ledgerFile);
+    expect(refusal(() => answer("agent-answer", "helped", undefined, rowanAgent)).code).toBe("not-operator");
+    expect(refusal(() => answer("wrong-evidence", "helped", ["reachable-F10-first"])).code).toBe("invalid");
+    expect(refusal(() => answer("no-evidence", "helped", [])).code).toBe("invalid");
+    expect(bytes(ledgerFile)).toBe(before);
+
+    answer("answer-f10", "helped", ["in-use-F10-first"]);
+    expect(of("F10").next).toEqual({ kind: "none" });
+    expect(of("F11").next).toMatchObject({ owner: "operator" });
+    evidence("F10", "in-use", "second");
+    expect(of("F10").next).toEqual({ kind: "none" }); // already recognized, so not asked again
+
+    answer("answer-f11-no", "did-not-help", ["in-use-F11-first"]);
+    evidence("F11", "in-use", "second");
+    expect(of("F11").next).toEqual({ kind: "proof", stage: "verified-in-use", owner: "operator" });
+    expect(refusal(() => answer("answer-old", "helped", ["in-use-F11-first"])).code).toBe("stale");
+
+    evidence("F10", "regression", "broke");
+    expect(of("F10")).toMatchObject({ observation: null, regression: { ref: "Observed broke" }, stages: { recognized: null } });
+    expect(refusal(() => answer("answer-broken", "helped", ["in-use-F10-second"])).code).toBe("stale");
+
+    // Seen working again: the regression stays open until the operator says yes.
+    evidence("F10", "in-use", "fixed");
+    expect(of("F10")).toMatchObject({ regression: { ref: "Observed broke" }, next: { kind: "proof", owner: "operator" } });
+    answer("answer-fixed", "helped", ["in-use-F10-fixed"]);
+    expect(of("F10")).toMatchObject({ regression: null, next: { kind: "none" }, stage: "recognized" });
+  });
+
+  it("lets a later no withdraw a yes after newer observations, and keeps a win dated before a regression", () => {
+    const { api, evidence, of, milestones, followUps, answer } = seen();
+    answer("yes-first", "helped");
+    for (const id of MILESTONE_MAP.M5) evidence(id, "in-use", "second");
+    expect(of("F10")).toMatchObject({ next: { kind: "none" }, observation: { answer: { answer: "helped", current: false } } });
+    answer("no-later", "did-not-help", ["in-use-F10-second", "in-use-F11-second"]);
+    expect(of("F10")).toMatchObject({ wins: [], next: { owner: "rowan", answer: "did-not-help" } });
+    expect([milestones(), followUps()]).toEqual([["M0"], [["M5", "did-not-help"]]]);
+
+    // The terminal's recognition is the operator's word too: the latest one stands, either way.
+    rec(api, "terminal-yes", { kind: "recognized", intention: "F10", ref: "msg:yes", sourceRevision: FLOW.fingerprint });
+    expect(of("F10")).toMatchObject({ stages: { recognized: { requestId: "terminal-yes" } }, observation: { answer: null } });
+    answer("no-again", "did-not-help", ["in-use-F10-second"]);
+    expect(of("F10")).toMatchObject({ wins: [], stages: { recognized: null }, next: { answer: "did-not-help" } });
+
+    answer("yes-again", "helped", ["in-use-F10-second"]);
+    evidence("F10", "regression", "broke");
+    evidence("F10", "in-use", "third");
+    answer("no-after-fix", "did-not-help", ["in-use-F10-third"]);
+    expect(of("F10")).toMatchObject({ wins: [{ stage: "verified-in-use" }, { stage: "recognized" }], stages: { recognized: null }, regression: { ref: "Observed broke" } });
+  });
+
+  it("treats the same observation recorded twice as nothing new, and never leaves a regression without a next step", () => {
+    const { api, store, evidence, of, answer } = seen();
+    answer("no-for-f11", "did-not-help", ["in-use-F11-first"]);
+    rec(api, "in-use-F11-copy", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Observed first", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(of("F11").next).toMatchObject({ owner: "rowan", answer: "did-not-help" });
+    evidence("F11", "in-use", "second");
+    expect(of("F11")).toMatchObject({ next: { owner: "operator" }, observation: { answer: { answer: "did-not-help", current: false } } });
+
+    // An older observation recorded again doesn't hide the question about the newer one.
+    rec(api, "in-use-F11-recopy", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Observed first", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(of("F11").next).toMatchObject({ owner: "operator" });
+    // A skip is no answer: the question rests, and the earlier no still stands.
+    answer("skip-f11", "skipped", ["in-use-F11-recopy"]);
+    expect(of("F11")).toMatchObject({ next: { owner: "rowan", answer: "did-not-help" }, observation: { answer: { requestId: "no-for-f11", current: true } } });
+
+    // A page left open on an older source can't undo what was answered about the newer one.
+    rec(api, "in-use-F11-newer", { kind: "evidence", intention: "F11", stage: "in-use", ref: "Newer source", sourceRevision: "next-revision" }, rowanAgent);
+    answer("yes-newer", "helped", ["in-use-F11-newer"]);
+    expect(refusal(() => answer("late-no-old", "did-not-help", ["in-use-F11-recopy"])).code).toBe("stale");
+
+    store.updateProject("arcadia", (p) => { p.tasks[1].status = "backlog"; p.plans.forEach((x) => { x.status = "draft"; }); });
+    evidence("F10", "regression", "broke");
+    evidence("F10", "in-use", "fixed");
+    expect(of("F10")).toMatchObject({ regression: { ref: "Observed broke" }, next: { kind: "gap", owner: "rowan" } });
+  });
+});
+
+describe("done but not landed", () => {
+  it("stays open when a done step has no merge on record, such as the operator's own step", () => {
+    const { store, api } = setUp();
+    plan(store, [task("t_own", "Deliver F10", { status: "done" }), task("t_landed", "Deliver F11", { status: "done", mergedAt: "2026-12-18T15:00:00.000Z" })]);
+    const next = (id: string) => api.visionTrace(recovery()).intentions.find((i) => i.id === id)!.next;
+    expect(next("F10")).toEqual({ kind: "proof", stage: "built", owner: "rowan" });
+    expect(next("F11")).toEqual({ kind: "proof", stage: "reachable", owner: "rowan" });
+    rec(api, "built-f10", { kind: "evidence", intention: "F10", stage: "built", ref: "operator's record", sourceRevision: FLOW.fingerprint }, rowanAgent);
+    expect(next("F10")).toMatchObject({ kind: "proof", stage: "reachable" });
+  });
+});
+
 describe("vision trace: F01–F14", () => {
   it("resolves every F ID to milestone, rationale, owner, next step or deferral, source revision, last review and proof from one source, and reading writes nothing", () => {
     const { api, store, ledgerFile, bytes, stateDir } = setUp();
@@ -262,10 +669,11 @@ describe("vision trace: F01–F14", () => {
       expect(it.rationale.recommendation).toContain(it.id);
       expect(it.source.revision).toBe(FLOW.fingerprint);
       expect(it.owner).toBeTruthy();
-      expect(["step", "deferred", "none"]).toContain(it.next.kind);
+      expect(["step", "deferred", "proof"]).toContain(it.next.kind);
     }
     const f01 = view.intentions.find((it) => it.id === "F01")!;
-    expect(f01).toMatchObject({ milestone: "M1", rationale: { promise: "Promise of M1." }, stage: "reachable", lastReview: { by: "claude" }, next: { kind: "none" } });
+    expect(f01).toMatchObject({ milestone: "M1", rationale: { promise: "Promise of M1." }, stage: "reachable", lastReview: { by: "claude" }, next: { kind: "proof", stage: "verified-in-use", owner: "rowan" } });
+    expect(view.intentions.find((it) => it.id === "F02")!.next).toEqual({ kind: "proof", stage: "reachable", owner: "rowan" });
     expect(f01.steps[0]).toMatchObject({ task: "t_m1", decisions: ["Use the Focus Board timer."] });
     expect(f01.proof).toEqual(["https://github.com/pmark/arcadia/pull/9001", "http://127.0.0.1:5173/focus"]);
     expect(view.intentions.find((it) => it.id === "F08")).toMatchObject({ owner: "nadia", next: { kind: "step", task: "t_m2", persona: "nadia" } });

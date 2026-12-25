@@ -78,7 +78,7 @@ describe("amber only for what needs the operator", () => {
   });
 
   it("draws the badge and the ▲ when cards do need the operator", async () => {
-    await draw(createFixtureSource(), "#/");
+    await draw(createFixtureSource(), "#/focus");
     const badge = document.querySelector(".nav-badge");
     expect(badge?.textContent).toMatch(/^\d+$/);
     expect(document.querySelectorAll('[data-status="attention"]').length).toBeGreaterThan(0);
@@ -100,7 +100,7 @@ describe("the calm default state", () => {
 
   it("says Nothing needs you plainly on Focus when no card needs the operator, and speaks it when voice is on", async () => {
     fakeSpeech();
-    await draw(await calmSource(), "#/");
+    await draw(await calmSource(), "#/focus");
     const stage = document.querySelector(".calm-stage");
     expect(stage?.querySelector("h2")?.textContent).toBe("Nothing needs you.");
     expect(stage?.querySelector('[data-status="done"]')).not.toBeNull();
@@ -112,10 +112,10 @@ describe("the calm default state", () => {
 
   it("stays silent with voice off, and is not calm while a card needs the operator", async () => {
     fakeSpeech();
-    await draw(await calmSource(), "#/", false);
+    await draw(await calmSource(), "#/focus", false);
     expect(document.querySelector(".calm-stage h2")?.textContent).toBe("Nothing needs you.");
     expect(spoken).toEqual([]);
-    await draw(createFixtureSource(), "#/");
+    await draw(createFixtureSource(), "#/focus");
     expect(document.querySelector(".calm-stage")).toBeNull();
     expect(spoken.filter((t) => t.startsWith("Nothing needs you."))).toEqual([]);
   });
@@ -148,7 +148,7 @@ describe("the since-you-were-away digest", () => {
     expect(digest.needYou.length).toBe((await source.cards({ open: true })).filter(needsYouNow).length);
     expect(sentence).toMatch(new RegExp(`^Since .+: 2 merged, ${digest.stuck.length} stuck, ${digest.needYou.length} need you\\.$`));
 
-    await draw(source, "#/");
+    await draw(source, "#/focus");
     const toggle = document.querySelector(".digest-line .digest-toggle");
     expect(toggle?.getAttribute("aria-label")).toBe(`${sentence} Show each.`);
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
@@ -176,10 +176,10 @@ describe("the since-you-were-away digest", () => {
     for (const card of (await source.cards({ open: true })).filter(needsYouNow)) await source.answerCard(card.id, { optionId: card.options[0].id });
     const sentence = digestSentence(await source.digest!(), new Date())!;
     expect(sentence).toMatch(/0 need you\.$/);
-    await draw(source, "#/");
+    await draw(source, "#/focus");
     const calm = document.querySelector(".calm-stage p")?.textContent;
     expect(spoken).toEqual([`${sentence} Nothing needs you. ${calm}`]);
-    await draw(source, "#/");
+    await draw(source, "#/focus");
     expect(spoken.filter((t) => t.startsWith("Since "))).toHaveLength(1);
   });
 
@@ -187,11 +187,11 @@ describe("the since-you-were-away digest", () => {
     fakeSpeech();
     const source = awaySource();
     const sentence = digestSentence(await source.digest!(), new Date())!;
-    await draw(source, "#/");
+    await draw(source, "#/focus");
     expect(spoken).toEqual([sentence]);
     remembered.spokenSince = null;
     spoken.length = 0;
-    await draw(awaySource(), "#/", false);
+    await draw(awaySource(), "#/focus", false);
     expect(document.querySelector(".digest-toggle")).not.toBeNull();
     expect(spoken).toEqual([]);
     // Screen readers still hear the line once, through the polite live region.

@@ -23,6 +23,18 @@ describe("operator routes", () => {
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
   });
 
+  it("exposes shared priority as a read and supports a host without ranking evidence", async () => {
+    expect(matchRoute("GET", "/work-priority")?.name).toBe("workPriority");
+    expect(matchRoute("POST", "/work-priority")).toBeNull();
+    await expect(ROUTES.workPriority.call(createFixtureSource())).resolves.toBeNull();
+  });
+
+  it("exposes triage as a read that answers null while its switch is off", async () => {
+    expect(matchRoute("GET", "/triage")?.name).toBe("triage");
+    expect(matchRoute("POST", "/triage")).toBeNull();
+    await expect(ROUTES.triage.call(createFixtureSource())).resolves.toBeNull();
+  });
+
   it("refuses unknown paths and methods", () => {
     expect(matchRoute("GET", "/nope")).toBeNull();
     expect(matchRoute("DELETE", "/portfolio")).toBeNull();

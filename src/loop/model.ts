@@ -3,7 +3,7 @@
  * anything; the store and the tick call these.
  */
 import { randomBytes } from "node:crypto";
-import { closePlan } from "./closeout.js";
+import { checksFor, closePlan, reportedChecks } from "./closeout.js";
 import { inferPersona } from "./personas.js";
 import { DEFAULT_SETTINGS, assertSlug } from "./store.js";
 import {
@@ -20,7 +20,8 @@ import {
   type PersonaId,
   type StepInstruction,
   type TaskOwner,
-  type TaskSize
+  type TaskSize,
+  type WorkReport
 } from "./types.js";
 import { parseStepInstructions } from "./instructions.js";
 
@@ -127,6 +128,8 @@ export interface PlanDraftInput {
   /** Steps run one after another (each waits on the one before) unless false. */
   inOrder?: boolean;
   module?: string | null;
+  /** What the operator asked for that this plan doesn't deliver, one per line (notBuilt.ts). */
+  leavesOut?: string[];
 }
 
 export const MAX_PLAN_STEPS = 12;
@@ -143,6 +146,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   const isLines = (v: unknown) => Array.isArray(v) && v.every((line) => typeof line === "string");
   if (typeof input.title !== "string" || typeof input.outcome !== "string") throw new Error("A plan needs a title and an outcome, as text.");
   if (!isLines(input.acceptance)) throw new Error("\"Done when\" must be a list of lines.");
+  if (input.leavesOut !== undefined && !isLines(input.leavesOut)) throw new Error("What the plan leaves out must be a list of lines.");
   if (!Array.isArray(input.steps) || !input.steps.every((step) => step && typeof step.title === "string" && isLines(step.acceptance)))
     throw new Error("Each step needs a title and a list of criteria.");
   const title = requireText(input.title, "Plan title");
@@ -155,6 +159,9 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   if (acceptance.length === 0) throw new Error("A plan needs at least one \"Done when\" check.");
   if (acceptance.length > PLAN_LIMITS.checks) throw new Error(`A plan holds at most ${PLAN_LIMITS.checks} "Done when" checks.`);
   acceptance.forEach((line) => long(line, PLAN_LIMITS.line, "A \"Done when\" check"));
+  const leavesOut = (input.leavesOut ?? []).map((line) => line.trim()).filter(Boolean);
+  if (leavesOut.length > PLAN_LIMITS.checks) throw new Error(`Name at most ${PLAN_LIMITS.checks} things the plan leaves out.`);
+  leavesOut.forEach((line) => long(line, PLAN_LIMITS.line, "Something the plan leaves out"));
   if (input.steps.length === 0) throw new Error("A plan needs at least one step.");
   if (input.steps.length > MAX_PLAN_STEPS) throw new Error(`A plan holds at most ${MAX_PLAN_STEPS} steps; split it into two plans.`);
   input.steps.forEach((step, i) => {
@@ -178,6 +185,9 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
     empty.updatedAt = now.toISOString();
   }
   plan.acceptance = acceptance;
+  // Left unsaid, an earlier save's gaps stay: only an explicit empty list clears them.
+  if (leavesOut.length > 0) plan.leavesOut = leavesOut;
+  else if (input.leavesOut) delete plan.leavesOut;
   plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {
@@ -401,7 +411,7 @@ export function addTask(project: LoopProject, input: NewTaskInput, now: Date = n
     // Absent when unsized, so older readers and saved tasks look the same.
     ...(size ? { size } : {}),
     // Absent on an agent's step, likewise.
-    ...(instructions ? { owner: "operator" as const, instructions } : {}),
+    ...(instructions ? { owner: "operator" as const, instructions, observeWait: true as const } : {}),
     createdAt: stamp,
     updatedAt: stamp
   };
@@ -567,16 +577,6 @@ export function planInTheWay(project: LoopProject, plan: LoopPlan): LoopPlan | n
   return null;
 }
 
-/** The project's held plan, said plainly, when other plans are the only thing in the way; else null. */
-export function heldReason(project: LoopProject): string | null {
-  for (const plan of project.plans) {
-    if (plan.status !== "approved" || !nextReadyTaskIn(project, plan.id)) continue;
-    const inTheWay = planInTheWay(project, plan);
-    if (inTheWay) return `"${plan.title}" waits for "${inTheWay.title}", which works the same part of the project`;
-  }
-  return null;
-}
-
 /** The Project whose checkout this loop and its operator app run from. */
 export function isSelfProject(project: Pick<LoopProject, "slug">, env = process.env): boolean {
   return project.slug === (env.ARCADIA_SELF_PROJECT?.trim() || "arcadia");
@@ -608,6 +608,7 @@ export function nextReadyTask(project: LoopProject, env = process.env): { plan: 
  * every step after an operator step still to do waits for it.
  */
 export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?: (task: LoopTask) => boolean): LoopTask | null {
+  const plan = project.plans.find((item) => item.id === planId);
   const tasks = project.tasks.filter((task) => task.planId === planId).sort((a, b) => a.order - b.order);
   for (const task of tasks) {
     if (isOperatorTask(task)) {
@@ -616,6 +617,7 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
     }
     if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
     if (eligible && !eligible(task)) continue;
+    if (waitsForVisionProof(project, task, plan?.title)) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
     const blocked = task.dependsOn.some((dep) => {
       const other = tasks.find((item) => item.id === dep);
@@ -624,6 +626,33 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
     if (!blocked) return task;
   }
   return null;
+}
+
+/**
+ * Why a hand launch can't start this task ahead of its own plan: the
+ * dependencies in its plan that are not yet done (merged) or set aside,
+ * explained, with a proposal to restructure. Null when nothing in its plan
+ * holds it. A barrier is never skipped; work on other plans is unaffected.
+ */
+export function samePlanBarrier(project: LoopProject, task: LoopTask): string | null {
+  const named = (dep: LoopTask) => dep.status === "done" ? `"${dep.title}" (its pull request isn't merged yet)` : `"${dep.title}"`;
+  const waiting = task.dependsOn.flatMap((id) => {
+    const dep = project.tasks.find((item) => item.id === id);
+    if (isSettled(dep) || dep?.status === "skipped") return [];
+    if (!dep) return [`a step that is no longer in the plan (${id})`];
+    return [named(dep)];
+  });
+  // nextReadyTaskIn's order rule, inside an actual plan only: every step after an operator step still to do waits for it.
+  const inPlan = Boolean(task.planId) && project.plans.some((plan) => plan.id === task.planId);
+  for (const earlier of project.tasks.filter((item) => inPlan && item.planId === task.planId && item.id !== task.id && item.order < task.order && isOperatorTask(item) && operatorStepOpen(item))) {
+    const words = named(earlier);
+    if (!waiting.includes(words)) waiting.push(words);
+  }
+  if (waiting.length === 0) return null;
+  const list = waiting.join(" and ");
+  const them = waiting.length === 1 ? "it" : "them";
+  return `"${task.title}" waits for ${list} in the same plan, so it doesn't start ahead of ${them}. ` +
+    `Proposal: finish ${list} first, or restructure the plan so "${task.title}" no longer depends on ${them}. Work on other plans can still start.`;
 }
 
 /** An operator step still to do: not done, not set aside, not withdrawn. Steps after it wait. */
@@ -651,7 +680,68 @@ export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: 
   return due;
 }
 
-/** What the project waits on when an operator step is all that's in the way, said plainly; else null. */
+/** Each waiting agent task appears once per root cause, even across a fork and join. */
+export function taskHolds(project: LoopProject, env = process.env): Map<string, { label: string; taskIds: Set<string> }> {
+  const holds = new Map<string, { label: string; taskIds: Set<string> }>();
+  for (const plan of project.plans) {
+    if (plan.status !== "approved" || plan.parked) continue;
+    const tasks = project.tasks
+      .filter((t) => t.planId === plan.id && !t.withdrawn && !isSettled(t) && t.status !== "skipped")
+      .sort((a, b) => a.order - b.order);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const conflict = planInTheWay(project, plan);
+    const waits = new Map<LoopTask, LoopTask[]>();
+    let operator: LoopTask | undefined;
+    for (const task of tasks) {
+      const deps = task.dependsOn.map((id) => byId.get(id)).filter((t) => t !== undefined);
+      // A later step waits for the first open operator step, which itself waits for every earlier step.
+      if (operator) deps.push(operator);
+      else if (isOperatorTask(task)) {
+        deps.push(...waits.keys());
+        operator = task;
+      }
+      waits.set(task, deps);
+    }
+    for (const target of waits.keys()) {
+      if (target.status !== "ready" || isOperatorTask(target) || !target.acceptance.length || isHostDeployTask(project, target, env)) continue;
+      const seen = new Set<string>();
+      const pending = [target];
+      while (pending.length) {
+        const task = pending.pop()!;
+        if (seen.has(task.id)) continue;
+        seen.add(task.id);
+        const deps = waits.get(task);
+        if (task.status === "ready" && deps?.length) {
+          pending.push(...deps);
+          continue;
+        }
+        let key = task.id;
+        let label = `"${task.title}" (${task.status === "done" ? "awaiting merge" : task.status})`;
+        if (isOperatorTask(task)) label = `your step "${task.title}" (on the Focus Board)`;
+        else if (task.status === "ready" && isHostDeployTask(project, task, env)) label = `"${task.title}" (launch on the Focus Board)`;
+        else if (task.status === "ready" && conflict) {
+          key = plan.id;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          label = `"${plan.title}" waits for "${conflict.title}", which works the same part of the project and`;
+        }
+        const hold = holds.get(key) ?? { label, taskIds: new Set<string>() };
+        hold.taskIds.add(target.id);
+        holds.set(key, hold);
+      }
+    }
+  }
+  return holds;
+}
+
+export function heldReason(project: LoopProject, env = process.env): string | null {
+  const holds = taskHolds(project, env);
+  if (!holds.size) return null;
+  return [...holds.values()].sort((a, b) => b.taskIds.size - a.taskIds.size)
+    .map(({ label, taskIds }) => `${label} holds ${taskIds.size} task${taskIds.size === 1 ? "" : "s"}`).join(", ");
+}
+
+/** A final operator step can still be due when no agent work is waiting. */
 export function operatorWaitReason(project: LoopProject): string | null {
   const [first] = operatorStepsDue(project);
   return first ? `waiting for your step "${first.task.title}" (on the Focus Board)` : null;
@@ -673,6 +763,29 @@ export function settlePlanIfComplete(project: LoopProject, planId: string, now: 
 /** Done and, if the worker opened pull requests, all of them merged. */
 export function isSettled(task: LoopTask | undefined): boolean {
   return task !== undefined && task.status === "done" && (task.pendingMerges ?? []).length === 0;
+}
+
+export function isVisionBoardProof(slug: string, planTitle: string | undefined, task: LoopTask): boolean {
+  return slug === "arcadia" && planTitle === "Arcadia Vision Board · Nothing is lost" && /^M0\.6\s*·/.test(task.title);
+}
+
+export function allTaskChecksPassed(task: LoopTask, report?: WorkReport): boolean {
+  return task.acceptance.length > 0 && checksFor(task.acceptance, reportedChecks(report))
+    .every((check) => check.met === "yes" && check.evidence.trim().length > 0);
+}
+
+export function verifiedVisionProofAt(task: LoopTask): string | null {
+  const attempt = task.attempts.at(-1);
+  const verified = !task.withdrawn && isSettled(task) && attempt?.outcome === "done"
+    && attempt.endedAt && Number.isFinite(Date.parse(attempt.endedAt)) && allTaskChecksPassed(task, attempt.report);
+  return verified ? attempt.endedAt : null;
+}
+
+export function waitsForVisionProof(project: LoopProject, task: LoopTask, planTitle?: string): boolean {
+  if (project.slug !== "arcadia" || task.dependsOn.length === 0) return false;
+  const title = planTitle ?? project.plans.find((plan) => plan.id === task.planId)?.title;
+  return project.tasks.some((dependency) => dependency.planId === task.planId && task.dependsOn.includes(dependency.id)
+    && isVisionBoardProof(project.slug, title, dependency) && !verifiedVisionProofAt(dependency));
 }
 
 export function requirePlan(project: LoopProject, planId: string): LoopPlan {

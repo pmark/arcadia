@@ -28,6 +28,8 @@ import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { liveAskCount } from "../../../src/loop/liveAsks.ts";
+import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
@@ -53,28 +55,33 @@ import { createDevServices, devServicesFile } from "./devServices.ts";
 /** ARCADIA_DEV_SERVICES=0 turns off starting development services from the app, whatever the host file says. */
 export const DEV_SERVICES_OFF_ENV = "ARCADIA_DEV_SERVICES";
 import type { ConversationTaskInput, LoopPlan, TaskNote } from "../src/contract/operator.ts";
+import { coordinatorName } from "../../../src/loop/personas.ts";
 
 export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 /** The New project flow is on unless this is "0". It writes only into the folder the operator picks, inside their home folder (or ARCADIA_PROJECTS_ROOT). */
 export const NEW_PROJECT_ENV = "ARCADIA_NEW_PROJECT";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
 export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
+/** "1": the operator's own steps carry prepared messages and their earlier wording (off until proven on a phone). */
+export const PREPARED_STEPS_ENV = "ARCADIA_PREPARED_STEPS";
 
 /** The slice of LoopApi that refreshing the board needs. */
 export interface RefreshApiLike {
-  refreshBoard(reader: RefreshDeps["reader"]): Promise<unknown>;
+  refreshBoard(reader: RefreshDeps["reader"], app?: { contains(commit: string): Promise<boolean> }, store?: RefreshDeps["store"]): Promise<unknown>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_REFRESH=1. */
 export interface RefreshDeps {
   /** Reads one pull request (src/loop/github.ts githubPrReader). */
   reader: (url: string) => Promise<unknown>;
+  /** What the App Store has live for the app in a checkout (src/loop/appStore.ts appStoreReader). */
+  store?: (repoPath: string) => Promise<unknown>;
   everyMinutes: number;
 }
 
 /** The slice of LoopApi that launching and watching workers needs. */
 export interface LaunchApiLike {
-  launchBoardStep(code: string, deps: LaunchDeps): Promise<unknown>;
+  launchBoardStep(code: string, deps: LaunchDeps, expectedRevision?: string, requestKey?: string): Promise<unknown>;
   pollWorkers(deps: LaunchDeps): Promise<unknown>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
@@ -209,7 +216,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   if (launchApi && (typeof launchApi.launchBoardStep !== "function" || typeof launchApi.pollWorkers !== "function")) {
     throw new Error("This loop can't launch board steps; update the Arcadia checkout.");
   }
-  const launch = opts.launch && launchApi ? (code: string) => launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }) : undefined;
+  const launch = opts.launch && launchApi ? (code: string, expectedRevision?: string, requestKey?: string) =>
+    launchApi.launchBoardStep!(code, { ...opts.launch!, deployApp: selfRestart ?? null }, expectedRevision, requestKey) : undefined;
   const sessions = env[TASK_SESSIONS_ENV] === "1";
   const resume =
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
@@ -242,10 +250,19 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   // One refresh at a time: a press while the timer's is running shares it.
   let inFlight: Promise<unknown> | null = null;
+  // The commit this app runs, once known (set below): a refresh closes deploy steps whose changes it already contains.
+  let appRunning: { root: string; revision: string } | null = null;
+  const runningApp = {
+    contains: async (commit: string) => {
+      const at = appRunning;
+      if (!at || !/^[0-9a-f]{40}$/i.test(commit)) return false;
+      return (await runGit(["merge-base", "--is-ancestor", commit, at.revision], at.root)).ok;
+    }
+  };
   const refresh =
     opts.refresh && refreshApi
       ? () => {
-          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader).finally(() => {
+          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader, runningApp, opts.refresh!.store).finally(() => {
             inFlight = null;
           });
           return inFlight;
@@ -266,7 +283,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           },
           logDir: join(opts.stateDir, "web", "dev-services")
         });
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
@@ -317,7 +334,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (flowBusy()) out.push("the PR sweep");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
-    if ((coordinator?.turns?.() ?? 0) > 0) out.push("Rowan's reply");
+    if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
+    // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
+    const asks = liveAskCount(store);
+    if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
     return out;
   };
   const selfRestart =
@@ -353,6 +373,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const channelUpdate = started?.ok
     ? createChannelUpdate({ root: appRoot, channel: env[CHANNEL_ENV]!, waitingOn, running: started.out, badUpdateFile: env[BAD_UPDATE_ENV], exit: () => closeForRestart(), log })
     : undefined;
+  // Only the supervised app that pulls, builds and restarts itself: the commit it started on is the code it built.
+  const appRevision = selfRestart?.running ?? null;
+  if (appRevision && /^[0-9a-f]{40}$/i.test(appRevision)) appRunning = { root: appRoot, revision: appRevision };
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({
@@ -420,6 +443,19 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     process.exitCode = RESTART_EXIT_CODE;
     setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
   };
+  if (opts.api.observeRequestWaits) {
+    const observe = () => {
+      try {
+        opts.api.observeRequestWaits?.();
+      } catch (error) {
+        log(`Observing request waits failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    const timer = setInterval(observe, WAIT_SAMPLE_MS);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+    observe();
+  }
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
     // the single restart of a worker that went quiet (src/loop/tick.ts), under the same rails as a launch.

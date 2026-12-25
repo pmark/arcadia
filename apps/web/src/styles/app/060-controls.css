@@ -1,0 +1,147 @@
+/* ---------- Controls ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  line-height: var(--type-heading-line-height);
+  white-space: nowrap;
+  text-decoration: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    transform var(--motion-duration-instant) var(--motion-ease-standard),
+    filter var(--motion-duration-quick) var(--motion-ease-standard);
+}
+.btn:hover {
+  filter: brightness(var(--state-hover));
+}
+.btn:active {
+  transform: scale(0.98);
+  filter: brightness(var(--state-pressed));
+}
+.btn:disabled {
+  opacity: var(--state-disabled);
+  cursor: default;
+}
+/* A button whose label carries a name or title (a step, a path) may be long: it wraps inside its button rather than run off the card. */
+.btn.btn-wrap {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding-block: var(--space-gap-tight);
+}
+.btn-primary {
+  background: var(--color-brand-accent);
+  border-color: transparent;
+  color: var(--color-brand-accent-ink);
+}
+/* A two-state switch: the track shows the state in a word as well as by position and fill. */
+.switch .switch-track {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  inline-size: 3.5rem;
+  block-size: 1.75rem;
+  padding: 2px;
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-sunken);
+}
+.switch .switch-word {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.9rem;
+  block-size: 100%;
+  border-radius: var(--radius-round);
+  background: var(--color-surface-raised);
+  font-size: 0.75rem;
+}
+.switch[aria-checked="true"] .switch-track {
+  justify-content: flex-end;
+  background: var(--color-brand-accent);
+  border-color: transparent;
+}
+.btn-quiet {
+  background: transparent;
+  border-color: transparent;
+}
+/* Form controls (DESIGN.md §5a): never the browser default. Sunken, a subtle edge, control radius, a drawn chevron. */
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-target-min);
+  padding-block: 0;
+  padding-inline: var(--space-inset-control) calc(var(--space-inset-control) * 2 + 0.5em);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background-color: var(--color-surface-sunken);
+  background-image: linear-gradient(45deg, transparent 50%, var(--color-ink-secondary) 50%), linear-gradient(135deg, var(--color-ink-secondary) 50%, transparent 50%);
+  background-position: calc(100% - var(--space-inset-control) - 0.3em) 50%, calc(100% - var(--space-inset-control)) 50%;
+  background-size: 0.3em 0.3em;
+  background-repeat: no-repeat;
+  color: var(--color-ink-primary);
+  font-family: var(--type-small-family);
+  font-size: var(--type-small-size);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select:hover {
+  border-color: var(--color-line-strong);
+}
+.select:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.select:disabled {
+  opacity: var(--state-disabled);
+  cursor: default;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-round);
+  padding: 2px;
+  background: var(--color-surface-sunken);
+}
+.seg button,
+.seg .seg-item {
+  display: inline-grid;
+  place-items: center;
+  text-decoration: none;
+  color: inherit;
+  font-family: var(--type-heading-family);
+  min-height: calc(var(--size-target-min) - 6px);
+  min-width: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border: 0;
+  border-radius: var(--radius-round);
+  background: transparent;
+  cursor: pointer;
+}
+.seg button[aria-pressed="true"],
+.seg [aria-selected="true"],
+.seg [aria-current="page"] {
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--color-line-subtle);
+}
+.field {
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  resize: vertical;
+}

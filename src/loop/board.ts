@@ -10,13 +10,18 @@
  * An agent step becomes a loop task only when the operator presses Launch.
  * Its status is then the task's status, read live; nothing is copied.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import type { BoardCameBack, BoardParked } from "./backBurner.js";
+import { notYours, type NotYours } from "./notYours.js";
+import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { followWait, type BoardCameBack, type BoardParked } from "./backBurner.js";
+import { goalMet, type StoreRelease } from "./appStore.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { MAX_INSTRUCTIONS, parseStepInstructions } from "./instructions.js";
+import { keepMessages, MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
+import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
+import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
 import type { LoopPlan, LoopProject, LoopTask, PersonaId, StepInstruction, TaskAttempt, TaskStatus } from "./types.js";
 
 export const BOARD_SCHEMA = "arcadia-board-v1" as const;
@@ -29,6 +34,10 @@ export const BOARD_STEP_KINDS: readonly BoardStepKind[] = ["agent", "agent-mac",
 export type BoardInstruction = StepInstruction;
 
 export interface BoardStep {
+  /** Host revision of edits to a linked Operator step's displayed request. */
+  waitScopeRevision?: string;
+  /** Host revision of this step's wait eligibility facts. Absent in older records. */
+  waitRevision?: string;
   /** Short stable code, e.g. PPN-3. */
   code: string;
   /** The loop project slug this step belongs to. */
@@ -46,6 +55,13 @@ export interface BoardStep {
   persona?: PersonaId;
   /** Agent steps: extra worker permissions (Claude Code --allowedTools rules). */
   allowTools?: string[];
+  /**
+   * Agent steps: the code of the operator ("you") step in the same project
+   * this step prepares. The board lists it as that step's independent
+   * preparation; it launches only as its own step, under every launch rail.
+   * An operator step with no such agent step offers no preparation.
+   */
+  prepares?: string;
   /** You steps: the instructions, one per line, in order. */
   instructions?: BoardInstruction[];
 
@@ -58,8 +74,21 @@ export interface BoardStep {
   planTask?: string | null;
   /** Set when the operator marks the step done by hand. */
   doneAt?: string | null;
+  /** First confirmed manual completion of a standalone step. */
+  operatorCompletedAt?: string;
+  /**
+   * The project a done step was completed in, recorded when an import moves the done step to another
+   * project. Only provenance: while the step sits elsewhere it supplies no served turn to anyone (the
+   * project it now belongs to never gets credit, and the one that earned it no longer holds the row).
+   * Moving it back restores that project's one turn; reopening it clears this, so finishing it again earns a new turn.
+   */
+  completedProject?: string;
+  /** Explicit time of a known consequence for delaying this step. */
+  consequenceAt?: string;
   /** You steps: indexes of instructions ticked off. */
   checked?: number[];
+  /** When the host last changed `checked`, strictly increasing per step: a device keeps a read only when it isn't older than its own save. */
+  checkedAt?: string;
 
   /**
    * Pull requests this step is about, as full GitHub URLs. Written as
@@ -68,8 +97,8 @@ export interface BoardStep {
    * one merged) a refresh marks the step done.
    */
   prs?: string[];
-  /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
-  doneBy?: "operator" | "merged" | "let-go" | null;
+  /** Who marked it done: the operator, a refresh that saw its pull requests merge, a refresh that saw it live (deployStep.ts, appStore.ts), or the operator letting it go. */
+  doneBy?: "operator" | "merged" | "deployed" | "let-go" | null;
   /** The operator took a merge-marked step back to not done: refreshes leave it open. */
   keepOpen?: boolean;
   /** What the last refresh read about this step's pull requests (its own and its task's). */
@@ -97,6 +126,8 @@ export interface BoardDeploy {
   ship: string;
   /** The task's pull requests. */
   prs: string[];
+  /** What the operator asked for that this change leaves unbuilt (notBuilt.ts); absent when nothing is. */
+  leftOut?: string[];
 }
 
 /** A step's words before a rewrite, and who rewrote them and why. */
@@ -114,9 +145,10 @@ export const MAX_REVISIONS = 10;
 
 /**
  * Rewrites a step's words in place, keeping the earlier wording in
- * `revisions`. Status, ticks, task and pull requests are untouched, except
- * that ticks past the new end of the instructions are dropped and, when the
- * instructions change, all ticks clear (they named the old lines).
+ * `revisions`. Status, task and pull requests are untouched. When the
+ * instructions change, ticks on the unchanged lines before the first changed
+ * one stand; every tick from that line on must be checked again
+ * (instructions.ts ticksAfterRewrite).
  */
 export function reviseStep(step: BoardStep, input: { title?: string; detail?: string; instructions?: BoardInstruction[]; why: string; by: string }, now: Date): BoardStep {
   const why = input.why.trim();
@@ -136,10 +168,23 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
   if (title !== undefined) step.title = title;
   if (detail !== undefined) step.detail = detail;
   if (instructions !== undefined) {
+    const earlier = { instructions: step.instructions ?? [], checked: step.checked ?? [] };
+    step.checked = ticksAfterRewrite(earlier.instructions, instructions, step.checked ?? []);
+    step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
-    step.checked = [];
+    followWait(step, earlier, now.toISOString());
   }
   return step;
+}
+
+/**
+ * Puts a step's previous wording back, as one more rewrite, so nothing is lost
+ * and doing it twice returns to where it was.
+ */
+export function restoreWording(step: BoardStep, by: string, now: Date): BoardStep {
+  const before = step.revisions?.at(-1);
+  if (!before) throw new Error(`${step.code} has no earlier wording to put back.`);
+  return reviseStep(step, { title: before.title, detail: before.detail, ...(before.instructions?.length ? { instructions: before.instructions } : {}), why: "Put the earlier wording back.", by }, now);
 }
 
 /** A pull request as a refresh last read it. */
@@ -155,6 +200,8 @@ export interface BoardPrState {
   /** Whether GitHub says it merges cleanly, for open pull requests. */
   mergeable: "clean" | "conflicts" | "unknown";
   mergedAt: string | null;
+  /** The commit a merged pull request landed as on its base branch. */
+  mergeCommit?: string | null;
   /** Why it couldn't be read, when state is unknown. */
   error?: string;
 }
@@ -174,6 +221,8 @@ export interface BoardProject {
   stand: string[];
   /** Set when the project was renamed in Arcadia; a later board import keeps that name. */
   renamedAt?: string;
+  /** What a refresh last saw live on the App Store (appStore.ts). */
+  appStore?: StoreRelease;
 }
 
 export interface BoardFile {
@@ -199,10 +248,28 @@ export interface BoardTaskState {
   openCardId: string | null;
   attempts: number;
   last: TaskAttempt | null;
+  /** A failure that isn't the operator's to unblock (notYours.ts): the board shows it quietly. */
+  notYours?: NotYours | null;
 }
 
 export interface BoardStepView extends BoardStep {
+  selectionRevision?: string;
   task: BoardTaskState | null;
+  wait?: Pick<import("./waitClock.js").WaitTiming, "elapsedMs" | "eligibleMs">;
+  /** Help over time for this waiting step (helpOverTime.ts): a read-only projection. */
+  help?: import("./helpOverTime.js").HelpProjection;
+}
+
+export function stepSelectionRevision(step: BoardStep, project: LoopProject | null, killed: boolean): string {
+  const task = project?.tasks.find(({ id, boardCode }) => id === (step.planTask ?? step.taskId) || (!step.planTask && !step.taskId && boardCode === step.code));
+  const plan = task && project?.plans.find(({ id }) => id === task.planId);
+  const ready = task && project && cardTaskReady(task, plan, new Map(project.tasks.map((entry) => [entry.id, entry])));
+  return createHash("sha256").update(JSON.stringify([
+    step.code, step.project, step.kind, step.title, step.detail, step.instructions, step.acceptance, step.persona, step.allowTools,
+    step.waitScopeRevision, step.waitRevision, step.revisions, step.parked, step.parkedTimes, Boolean(step.doneAt), step.planTask, step.taskId,
+    task?.waitScopeRevision, task?.waitRevision, task?.title, task?.status, task?.owner, task?.instructions, task?.dependsOn, task?.openCardId,
+    ready, step.kind === "you" ? null : [killed, project?.settings.paused]
+  ])).digest("hex");
 }
 
 export interface BoardView {
@@ -211,7 +278,8 @@ export interface BoardView {
   updatedAt: string | null;
   refreshedAt: string | null;
   refreshError: string | null;
-  projects: (BoardProject & { registered: boolean })[];
+  unavailable?: string;
+  projects: (BoardProject & { registered: boolean; goalMet?: string })[];
   steps: BoardStepView[];
   /** The loop's OFF switch: when set, nothing new starts, hand launches included. */
   killed: boolean;
@@ -229,10 +297,15 @@ export function readBoard(stateDir: string): BoardFile | null {
 
 export function writeBoard(stateDir: string, board: BoardFile): void {
   const file = boardFile(stateDir);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(board, null, 2)}\n`, "utf8");
-  renameSync(temp, file);
+  withFileLock(file, () => {
+    const prior = readPriorJsonForReplacement<BoardFile>(file);
+    const hasPriorEvidence = prior?.schema === BOARD_SCHEMA && Array.isArray(prior.projects) &&
+      Array.isArray(prior.steps) && prior.steps.every((step) =>
+        step && typeof step.project === "string" && typeof step.code === "string" &&
+        (step.waitRevision === undefined || typeof step.waitRevision === "string"));
+    trackBoardWaitContinuity(hasPriorEvidence ? prior.steps : [], board.steps);
+    writeJsonAtomic(file, board);
+  });
 }
 
 export { MAX_INSTRUCTIONS };
@@ -338,6 +411,9 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       detail: optText(item.detail, `Step ${code} detail`) ?? ""
     };
     if (typeof item.minutes === "number" && Number.isFinite(item.minutes) && item.minutes > 0) step.minutes = Math.round(item.minutes);
+    if (typeof item.consequenceAt === "string" && Number.isFinite(Date.parse(item.consequenceAt))) {
+      step.consequenceAt = new Date(item.consequenceAt).toISOString();
+    }
     const prs = stepPrs(item.prs, step.title, repoOf.get(project), code);
     if (prs.length > 0) step.prs = prs;
     if (kind === "you") {
@@ -352,6 +428,8 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
       }
       const allow = cleanAllowTools(strings(item.allowTools, `Step ${code} allowTools`));
       if (allow.length > 0) step.allowTools = allow;
+      // Kept only as given: an over-long or non-text value is ignored whole, never cut down to some other step's code.
+      if (typeof item.prepares === "string" && item.prepares.trim() && item.prepares.trim().length <= 24) step.prepares = item.prepares.trim();
     }
     return step;
   });
@@ -392,23 +470,31 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     before.delete(step.code.toUpperCase());
     report.updated.push(step.code);
     const kept: BoardStep = { ...step };
+    // A prepared message was written in Arcadia, not in the board file: it stays while its line does.
+    if (step.kind === "you" && step.instructions && old.instructions?.length) kept.instructions = keepMessages(old.instructions, step.instructions);
     if (old.taskId && old.project === step.project) kept.taskId = old.taskId;
     if (old.planTask && old.project === step.project) kept.planTask = old.planTask;
     if (old.doneAt) {
       kept.doneAt = old.doneAt;
       if (old.doneBy) kept.doneBy = old.doneBy;
+      if (old.operatorCompletedAt) kept.operatorCompletedAt = old.operatorCompletedAt;
+      const completedIn = old.completedProject ?? old.project;
+      if (completedIn !== step.project) kept.completedProject = completedIn;
     }
     if (old.keepOpen) kept.keepOpen = true;
     if (old.live) kept.live = old.live;
     if (old.revisions?.length) kept.revisions = old.revisions;
     // The back burner is the operator's, not the board file's: an import never unparks or forgets.
-    if (old.parked) kept.parked = old.parked;
+    if (old.parked) kept.parked = structuredClone(old.parked);
     if (old.parkedTimes) kept.parkedTimes = old.parkedTimes;
-    if (old.cameBack) kept.cameBack = old.cameBack;
+    if (old.cameBack) kept.cameBack = structuredClone(old.cameBack);
     if (old.letGo) kept.letGo = old.letGo;
     // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
-    if (old.checked?.length && step.kind === "you") kept.checked = old.checked.filter((index) => index < (step.instructions?.length ?? 0));
+    // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).
+    if (old.checked?.length && step.kind === "you") kept.checked = ticksAfterRewrite(old.instructions ?? [], kept.instructions ?? [], old.checked);
+    if (old.checkedAt) kept.checkedAt = old.checkedAt;
+    if (step.kind === "you") followWait(kept, old, incoming.updatedAt);
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.
@@ -418,11 +504,20 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     before.delete(key);
   }
   report.removed = [...before.values()].map((step) => step.code);
+  // Checked against the board as it will be (a preserved plan operator step included): a link that names no
+  // operator step of the same project is dropped, never the board or the step.
+  for (const step of steps) {
+    const target = preparesTarget(steps, step);
+    if (target) step.prepares = target;
+    else delete step.prepares;
+  }
   // A name given in Arcadia (rename_project, the app's settings) outlives a re-import of the board file.
   const renamed = new Map((existing?.projects ?? []).filter((project) => project.renamedAt).map((project) => [project.slug, project]));
+  const stores = new Map((existing?.projects ?? []).map((project) => [project.slug, project.appStore]));
   const projects = incoming.projects.map((project) => {
     const old = renamed.get(project.slug);
-    return old ? { ...project, title: old.title, renamedAt: old.renamedAt } : project;
+    const appStore = stores.get(project.slug);
+    return { ...project, ...(old ? { title: old.title, renamedAt: old.renamedAt } : {}), ...(appStore ? { appStore } : {}) };
   });
   const board: BoardFile = { ...incoming, projects, steps };
   if (existing?.refreshedAt) board.refreshedAt = existing.refreshedAt;
@@ -445,11 +540,24 @@ function taskState(task: LoopTask | undefined): BoardTaskState | null {
     pendingMerges: task.pendingMerges ?? [],
     openCardId: task.openCardId,
     attempts: task.attempts.length,
-    last: task.attempts.at(-1) ?? null
+    last: task.attempts.at(-1) ?? null,
+    ...(task.status === "failed" ? { notYours: notYours(task.attempts.at(-1)) } : {})
   };
 }
 
 /** The board joined with the live tasks. Projects the loop doesn't know are marked unregistered. */
+/**
+ * The operator step an agent step validly prepares: a "you" step of the same
+ * project, by code. Null for anything else (a wrong kind, another project, a
+ * step not on the board), so an import drops the link and keeps the step.
+ */
+function preparesTarget(steps: readonly BoardStep[], step: BoardStep): string | null {
+  const named: unknown = step.prepares;
+  if (typeof named !== "string" || !named || step.kind === "you") return null;
+  const target = steps.find((other) => typeof other.code === "string" && other.code.toUpperCase() === named.toUpperCase());
+  return target && target.kind === "you" && target.project === step.project ? target.code : null;
+}
+
 export function boardView(board: BoardFile | null, projectOf: (slug: string) => LoopProject | null, killed: boolean): BoardView {
   const cache = new Map<string, LoopProject | null>();
   const project = (slug: string) => {
@@ -462,7 +570,10 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
     updatedAt: board?.updatedAt ?? null,
     refreshedAt: board?.refreshedAt ?? null,
     refreshError: board?.refreshError ?? null,
-    projects: (board?.projects ?? []).map((item) => ({ ...item, registered: project(item.slug) !== null })),
+    projects: (board?.projects ?? []).map((item) => {
+      const met = goalMet(item.goal ?? "", item.appStore, item.title);
+      return { ...item, registered: project(item.slug) !== null, ...(met ? { goalMet: met } : {}) };
+    }),
     steps: (board?.steps ?? [])
       // An operator step of a plan on the back burner leaves Focus with its plan until the plan comes back (planBurner.ts).
       .filter((step) => !(step.planTask && planParkedFor(project(step.project), step.planTask)))
@@ -501,8 +612,14 @@ export function ensureBoardPlan(project: LoopProject, goal: string, now: Date): 
 export function stepBusyReason(project: LoopProject, step: BoardStep): string | null {
   const existing = step.taskId ? project.tasks.find((task) => task.id === step.taskId) : undefined;
   switch (existing?.status) {
-    case "running":
+    case "running": {
+      // A start whose worker handle was never saved is ambiguous: recover it by its task and attempt, never start a second.
+      const attempt = existing.attempts.at(-1);
+      if (attempt && !attempt.workerId && !attempt.endedAt && !attempt.hostDeploy) {
+        return `Checking start: ${step.code} already has attempt ${attempt.id} on task ${existing.id}, with no confirmed worker yet, so nothing new starts. The next check finds its worker by that attempt, or marks it failed so you can launch again.`;
+      }
       return `${step.code} is already running.`;
+    }
     case "needs-you":
       return `${step.code} is waiting on your answer to its card.`;
     case "done":
@@ -579,6 +696,15 @@ export interface BoardRefreshReport {
   merged: string[];
   /** Pull requests that couldn't be read, with why. */
   unreadable: { url: string; error: string }[];
+  /** Deploy steps this refresh closed because their deploy already happened (deployStep.ts closeLiveDeploys). */
+  deployed?: string[];
+  /** Deploy steps cut down to the changes still waiting, with how many live ones left them. */
+  trimmed?: { code: string; live: number }[];
+}
+
+/** The operator app this loop runs in: whether the code it is running contains a commit. */
+export interface RunningApp {
+  contains(commit: string): Promise<boolean>;
 }
 
 /**

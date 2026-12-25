@@ -9,7 +9,9 @@ import { href, usePlace } from "../client/router.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { LANDMARKS } from "../contract/vision.ts";
 import { Vision, measureAspiration } from "../views/Vision.tsx";
+import { FocusPeriod } from "../views/FocusPeriod.tsx";
 import type { AspirationLink } from "../../../../src/loop/visionTrace.ts";
+import { VisionLandmarks } from "../views/VisionLandmarks.tsx";
 
 const at = "2026-12-17T12:00:00.000Z";
 const source = { requestId: "fixture-flow", proposalId: "fixture-proposal", lessonId: "fixture-lesson" };
@@ -37,6 +39,86 @@ async function visit(hash: string) {
 }
 
 describe("Vision evidence", () => {
+  it.each([
+    [{ stage: "built", owner: "rowan" }, "Done. Show that it landed · rowan"],
+    [{ stage: "reachable", owner: "rowan" }, "Built. Show where it can be used · rowan"],
+    [{ stage: "verified-in-use", owner: "rowan" }, "Built. See it work in real use · rowan"],
+    [{ stage: "verified-in-use", owner: "operator" }, "Seen in use. Yours to confirm"],
+    [{ stage: "recognized", owner: "operator" }, "Seen in use. Yours to say whether it helped"]
+  ] as const)("says whose move proves a finished intention: %j", (next, words) => {
+    const trace = traceIntentions(recovery, null, [], new Date(at));
+    const intentions = trace.intentions.map((i) => i.id === "F01" ? { ...i, next: { kind: "proof" as const, ...next } } : i);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    act(() => root.render(<VisionLandmarks place={{ name: "vision", project: "arcadia", landmark: "M1", intention: "F01" }} evidence={{ ...recovery, trace: { ...trace, intentions }, decisionCards: {} }} />));
+    const label = [...host.querySelectorAll("dt")].find((dt) => dt.textContent === "Next step");
+    expect(label?.nextElementSibling?.textContent).toBe(words);
+    act(() => root.unmount());
+  });
+
+  it.each([[null, false], [at, false], [null, true]] as const)("uses M0 receipt %s with rehearsal set to %s", async (provedAt, rehearsal) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const source = createFixtureSource();
+    const board = await source.board();
+    const step = board.steps.find((row) => row.code === "AR-1")!;
+    const trace = traceIntentions(recovery, null, [], new Date(at));
+    const evidence = { ...recovery, trace: { ...trace, m0: { ...trace.m0, provedAt } }, decisionCards: {} };
+    const dialogPrototype = window.HTMLDialogElement.prototype;
+    const original = ["showModal", "close"].map((name) => [name, Object.getOwnPropertyDescriptor(dialogPrototype, name)] as const);
+    // jsdom has no modal top layer. The built-app check exercises the native dialog.
+    dialogPrototype.showModal = function () { this.open = true; };
+    dialogPrototype.close = function () { this.open = false; };
+    try {
+      await act(async () => root.render(<SourceProvider source={{
+        ...source,
+        vision: async () => ({
+          declaration: { kind: "declared-vision", scope: { kind: "portfolio" }, declared: false, revision: 0, current: null, revisions: [], authority: { approves: false, starts: false, changesPriorities: false } },
+          evidence, milestones: [],
+          portfolio: { kind: "portfolio-trace", aspirations: [], projects: [] },
+          synthesis: { kind: "portfolio-synthesis", declared: { portfolioVision: null, aspirations: [] }, observed: [], suggested: [], heldChoices: [], authority: { changesGoals: false, changesPermissions: false, changesPriorities: false } }
+        })
+      }}><FocusPeriod step={step} board={board} people={[]} cards={[]} cardsKnown={false} rehearsal={rehearsal} onClose={() => {}} /></SourceProvider>));
+      expect(host.querySelector("h2")?.textContent).toBe(step.title);
+      const status = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Check status");
+      if (rehearsal || provedAt) {
+        expect(status).toBeDefined();
+        expect(host.textContent).not.toContain("MIDI Opener");
+        await act(async () => status?.click());
+        for (const project of board.projects.filter((project) => project.slug !== step.project)) {
+          expect(host.textContent).toContain(project.title);
+        }
+        if (rehearsal) {
+          expect(host.textContent).toContain("Review the draft · Sage · At the operator’s return");
+          for (const minute of [15, 30, 45, 60, 75, 90]) {
+            const advance = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === `Replay to minute ${minute}`);
+            expect(advance).toBeDefined();
+            await act(async () => advance?.click());
+            expect(host.querySelectorAll('[role="alert"]').length).toBe(minute === 45 ? 1 : 0);
+          }
+          expect(host.textContent).toContain("90 of 90 minutes elapsed");
+          expect(host.textContent).toContain("Missing coverage · minutes 60–75");
+          expect(host.textContent).toContain("Replay alerts shown: 1 · known missed urgent decisions: 0 · unknown during gap");
+        } else {
+          expect(host.textContent).toContain("Current decisions could not be verified");
+        }
+        expect(host.querySelector('a[href="#/vision/milestone/M1"]')).not.toBeNull();
+        expect(host.querySelector('a[href="#/vision/milestone/M2"]')).not.toBeNull();
+      } else {
+        expect(status).toBeUndefined();
+        expect(host.textContent).toContain("Live M1 waits for verified M0.6 proof");
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      for (const [name, descriptor] of original) {
+        if (descriptor) Object.defineProperty(dialogPrototype, name, descriptor);
+        else Reflect.deleteProperty(dialogPrototype, name);
+      }
+    }
+  });
+
   for (const phone of [true, false]) {
     it(`opens all landmarks and all intention details in the ${phone ? "phone" : "desktop"} shell`, async () => {
       const host = document.createElement("div");

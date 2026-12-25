@@ -1,10 +1,11 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { ASK_WAITER_GONE_MS } from "../src/loop/tick.js";
 import { pathToFileURL } from "node:url";
 import { alwaysScope, answerForOption, askOptions, describeAsk, permitFlags, permitServerPath, PERMIT_TOOL, readAsks, workerAutoMode } from "../src/loop/permit.js";
 import { AUTO_MODE_MIN_CLAUDE, claudeVersionAtLeast, CliWorkerLauncher, DEFAULT_WORKER_DENY } from "../src/loop/workers.js";
@@ -214,6 +215,10 @@ class AskingLauncher implements WorkerLauncher {
   shellStartsInWorktree(): boolean {
     return this.worktree !== null;
   }
+  private = false;
+  isolatedBrowser(): boolean {
+    return this.private;
+  }
 }
 
 function ask(dir: string, id: string, command: string, workdir?: string) {
@@ -266,6 +271,73 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
     // Permission answers never reach a later brief as standing permission.
     expect(card.questionKey.startsWith("permit:")).toBe(true);
+  });
+
+  it("closes a card nobody waits for any more, and raises none for a question already abandoned", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const launcher = new AskingLauncher(asks);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    const stale = (id: string) => {
+      const old = new Date(Date.now() - ASK_WAITER_GONE_MS - 60_000);
+      utimesSync(path.join(asks, `${id}.json`), old, old);
+    };
+
+    ask(asks, "ask_a", "wrangler deploy");
+    await api.pollWorkers(deps);
+    const card = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_a");
+    expect(card?.answer).toBeNull();
+    // The asker stopped touching its question (its hook timed out) while the worker carried on.
+    stale("ask_a");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.id === card?.id)?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_a")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+
+    // Found already abandoned: no card at all.
+    ask(asks, "ask_b", "wrangler deploy --env staging");
+    stale("ask_b");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).some((item) => item.questionKey === "permit:w1:ask_b")).toBe(false);
+    expect(readAsks(asks).find((item) => item.id === "ask_b")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
+
+    // A waiter that names its process is judged by it, not by the clock: a laptop that slept leaves an old time on a live waiter.
+    const withPid = (id: string, command: string, pid: number) =>
+      writeFileSync(path.join(asks, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command }, at: new Date().toISOString(), pid }));
+    withPid("ask_c", "wrangler deploy --env c", process.pid);
+    stale("ask_c");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_c")?.answer).toBeNull();
+    expect(readAsks(asks).find((item) => item.id === "ask_c")?.answer).toBeNull();
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+    withPid("ask_d", "wrangler deploy --env d", Number(dead.stdout));
+    // Its process is gone but its question was just touched (another process namespace looks the same): still waiting.
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toBeNull();
+    stale("ask_d");
+    await api.pollWorkers(deps);
+    expect(api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_d")?.answer).toMatchObject({ optionId: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_d")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+
+    // Twins share one card: the one that gave up is told no, and the card stays open for the one still waiting.
+    withPid("ask_e", "wrangler deploy --env e", process.pid);
+    await api.pollWorkers(deps);
+    withPid("ask_f", "wrangler deploy --env e", process.pid);
+    await api.pollWorkers(deps);
+    const shared = api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:ask_e");
+    expect(readAsks(asks).find((item) => item.id === "ask_f")?.cardId).toBe(shared?.id);
+    withPid("ask_e", "wrangler deploy --env e", Number(dead.stdout));
+    stale("ask_e");
+    await api.pollWorkers(deps);
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "ask_e")?.answer).toMatchObject({ behavior: "deny", by: "arcadia" });
+    expect(readAsks(asks).find((item) => item.id === "ask_f")?.answer).toBeNull();
+    expect(api.listCards({ project: "ppn" }).find((item) => item.id === shared?.id)?.answer).toBeNull();
   });
 
   it("asks once when a worker repeats a question that is still open", async () => {
@@ -378,10 +450,15 @@ describe("the loop and a worker's questions", () => {
     writeFileSync(path.join(asks, "logs.json"), JSON.stringify({
       id: "logs", tool: "mcp__codex_apps__github__fetch_workflow_job_logs", input: { job_id: 154541861183, repo_full_name: "pmark/arcadia" }, at: new Date().toISOString()
     }));
+    // Opening its own pull request with a description longer than a card shows in full is still routine (Mac, 2026-12-21).
+    const longBody = "## What changed\n\n" + "A sentence for the reviewer. ".repeat(160);
+    writeFileSync(path.join(asks, "open_pr.json"), JSON.stringify({
+      id: "open_pr", tool: "mcp__codex_apps__github__create_pull_request", input: { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: "x", body: longBody }, at: new Date().toISOString()
+    }));
     ask(asks, "other_repo", "gh run watch 50140120308 --repo someone/else --exit-status");
     ask(asks, "rerun", "gh run rerun 50140120308 --repo pmark/arcadia");
     await api.pollWorkers(deps);
-    for (const id of ["watch", "checks", "watch_outside", "logs"]) {
+    for (const id of ["watch", "checks", "watch_outside", "logs", "open_pr"]) {
       expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
     }
     // Reading another repository is turned down with the reason, and is a card when the worker insists; a change is a card at once.
@@ -393,6 +470,28 @@ describe("the loop and a worker's questions", () => {
     const why = (id: string) => cards.find((card) => card.questionKey === `permit:w1:${id}`)?.plain?.why;
     expect(why("other_repo2")).toBe("It reads another repository (someone/else). Auto mode only approves reading the project's own, pmark/arcadia.");
     expect(why("rerun")).toMatch(/changes something on GitHub/);
+  });
+
+  it("closes an open card, allowed, once its request reads as routine", async () => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(tempDir(), {}, () => new Date("2026-12-12T08:00:00Z"));
+    // Auto mode off stands in for an older Arcadia that didn't know the request yet.
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { autoMode: false } });
+    const { task } = api.addQuickTask("ppn", "Tidy the docs -- They read well");
+    const deps = { launcher: new AskingLauncher(asks, tempDir()), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    for (const [id, command] of [["look", "git status -sb"], ["twin", "git status -sb"], ["danger", "wrangler deploy"]]) ask(asks, id, command);
+    await api.pollWorkers(deps);
+    const open = () => api.listCards({ project: "ppn" }).filter((card) => card.kind === "needs-you" && card.answer === null).map((card) => card.questionKey);
+    expect(open().sort()).toEqual(["permit:w1:danger", "permit:w1:look"]);
+
+    api.updateSettings("ppn", { autoMode: true });
+    await api.pollWorkers(deps);
+    expect(open()).toEqual(["permit:w1:danger"]);
+    for (const id of ["look", "twin"]) expect(readAsks(asks).find((item) => item.id === id)?.answer).toMatchObject({ behavior: "allow", by: "auto" });
+    expect(api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:look")?.answer).toMatchObject({ by: "arcadia", optionId: "allow" });
+    expect(readAsks(asks).find((item) => item.id === "danger")?.answer).toBeNull();
   });
 
   it("Always allow saves a rule that answers this request, open cards like it, and later ones in any project", async () => {
@@ -434,6 +533,43 @@ describe("the loop and a worker's questions", () => {
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "later")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
     expect(readAsks(asks).find((item) => item.id === "outside")?.answer).toBeNull();
+  });
+
+  it("opens the builder's own page with no card, and lets the operator always allow looking at the test browser", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const worktree = tempDir();
+    mkdirSync(path.join(worktree, "experiments/portlandtherapydirectory"), { recursive: true });
+    const page = path.join(worktree, "experiments/portlandtherapydirectory/index.html");
+    writeFileSync(page, "<h1>x</h1>");
+    const api = new LoopApi(state, {}, () => new Date("2026-12-20T08:00:00Z"));
+    api.registerProject({ slug: "lab", title: "Lab", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("lab", "Build the PortlandTherapyDirectory experiment -- It opens");
+    const launcher = new AskingLauncher(asks, worktree);
+    const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("lab", task.id, deps);
+    const toolAsk = (id: string, tool: string, input: Record<string, unknown>) => writeFileSync(path.join(asks, `${id}.json`), JSON.stringify({ id, tool, input, at: new Date().toISOString() }));
+    toolAsk("open", "mcp__chrome_devtools__new_page", { url: `file://${page}`, background: true, isolatedContext: "Lab Portland directory", timeout: 8000 });
+    toolAsk("shot", "mcp__chrome_devtools__take_screenshot", { fullPage: true });
+    toolAsk("click", "mcp__chrome_devtools__click", { uid: "1_2" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "open")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
+    const card = api.listCards({ project: "lab" }).find((item) => item.questionKey === "permit:w1:shot");
+    expect(card?.options.map((option) => option.id)).toEqual(["allow", "standing", "deny"]);
+    expect(card?.options[1].consequence).toContain("Browser: take screenshot in its test browser");
+    api.answerCard(card!.id, { optionId: "standing" });
+    await api.pollWorkers(deps);
+    toolAsk("shot2", "mcp__chrome_devtools__take_screenshot", { format: "png" });
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "shot2")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
+    // Clicking is never looking: it is turned down once with another way, and never offered a standing rule.
+    expect(readAsks(asks).find((item) => item.id === "click")?.answer).toMatchObject({ behavior: "deny", by: "auto" });
+    // A worker with its own private browser looks with no card at all.
+    launcher.private = true;
+    toolAsk("snap", "mcp__chrome_devtools__take_snapshot", {});
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "snap")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
   });
 
   it("auto mode is on unless the project or the host turns it off", () => {
