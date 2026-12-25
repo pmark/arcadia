@@ -76,6 +76,9 @@ describe("Start on a plan card", () => {
 
   it("refuses done plans, hand-launched ones and plans that can't be approved", async () => {
     const { api, plan, deps } = setup();
+    api.store.updateProject("arc", (project) => {
+      for (const task of project.tasks.filter((item) => item.planId === plan.id)) task.status = "done";
+    });
     api.setPlanStatus("arc", plan.id, "done");
     await expect(api.startPlan("arc", plan.id, deps)).rejects.toThrow(/already done/);
     const empty = api.addPlan("arc", { title: "Nothing yet", outcome: "x" });

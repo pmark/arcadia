@@ -10,6 +10,7 @@ import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, fileOldReports, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
+import { reopenStrandedPlan } from "./strandedPlan.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
@@ -1028,6 +1029,7 @@ export class LoopApi {
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard {
     const at = this.clock();
     let card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    reopenStrandedPlan(this.store, card, at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
     if (isMomentumCard(card)) {
       const answered = card;

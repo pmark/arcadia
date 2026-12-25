@@ -44,6 +44,53 @@ function setup(env: NodeJS.ProcessEnv = { ARCADIA_LOOP: "1" }) {
   return { api, launcher, tick, draft, momentumCards };
 }
 
+describe("done plans with stranded agent tasks", () => {
+  it("refuses completion and names the ready and running agent tasks", () => {
+    const { api, draft } = setup();
+    const plan = draft("Unfinished");
+    const ready = api.addTask("arc", { planId: plan.id, title: "Waiting to start", acceptance: ["ok"] });
+    api.setPlanStatus("arc", plan.id, "approved");
+    api.store.updateProject("arc", (project) => {
+      project.tasks[0].status = "running";
+    });
+    const before = api.getProject("arc");
+    expect(() => api.setPlanStatus("arc", plan.id, "done")).toThrow(/Unfinished step, Waiting to start/);
+    expect(api.getProject("arc")).toEqual(before);
+    api.store.updateProject("arc", (project) => {
+      project.tasks[0].status = "done";
+      project.tasks.find((task) => task.id === ready.id)!.status = "skipped";
+    });
+    expect(api.setPlanStatus("arc", plan.id, "done").status).toBe("done");
+  });
+
+  it("flags the December 18 done-plan case once and can reopen it from the card", async () => {
+    const { api, draft, tick, launcher } = setup();
+    draft("December 18 regression");
+    const id = "plan_cfa9db4acd";
+    // Recreate the reported legacy state without writing to the real project.
+    api.store.updateProject("arc", (project) => {
+      project.plans[0].id = id;
+      project.plans[0].status = "done";
+      project.tasks[0].planId = id;
+    });
+    const cards = () => api.listCards({ all: true }).filter((card) => card.questionKey === `stranded-plan:${id}`);
+
+    const first = await tick();
+    expect(cards()).toHaveLength(1);
+    const [card] = cards();
+    expect(card).toMatchObject({ kind: "needs-you", answer: null, body: "- December 18 regression step (ready)" });
+    expect(first.batch?.cardIds).toContain(card.id);
+    await tick();
+    expect(cards().map((item) => item.id)).toEqual([card.id]);
+    expect(launcher.started).toHaveLength(0);
+    expect(api.getProject("arc").plans[0].status).toBe("done");
+    api.answerCard(card.id, { optionId: "reopen" });
+    expect(api.getProject("arc").plans[0].status).toBe("approved");
+    await tick();
+    expect(launcher.started.map((request) => request.plan.id)).toEqual([id]);
+  });
+});
+
 describe("the momentum keeper", () => {
   it("asks once to start drafted plans when a Project runs dry, and the answer starts them in order", async () => {
     const { api, launcher, tick, draft, momentumCards } = setup();

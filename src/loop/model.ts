@@ -302,6 +302,11 @@ export function revisePlan(project: LoopProject, planId: string, input: PlanRevi
 
 const busy = (task: LoopTask) => task.status === "running" || task.status === "needs-you";
 
+export function activeAgentTasks(project: LoopProject, planId: string): LoopTask[] {
+  return project.tasks.filter((task) => task.planId === planId && !task.withdrawn && !isOperatorTask(task)
+    && (task.status === "ready" || task.status === "running"));
+}
+
 /** Turns an exploring proposal into a draft plan. The plan still needs approval. */
 export function promoteProposal(project: LoopProject, proposalId: string, input: { outcome?: string } = {}, now: Date = new Date()): LoopPlan {
   const proposal = project.proposals.find((item) => item.id === proposalId);
@@ -323,6 +328,12 @@ export function setPlanStatus(project: LoopProject, planId: string, status: Loop
   const plan = requirePlan(project, planId);
   // A parked plan keeps the state it was parked in until it comes back (planBurner.ts).
   if (plan.parked && status !== "done" && status !== plan.status) throw new Error(`"${plan.title}" is on the back burner. Bring it back first to change it.`);
+  if (status === "done") {
+    const active = activeAgentTasks(project, planId);
+    if (active.length) {
+      throw new Error(`Cannot mark "${plan.title}" done while these agent tasks are ready or running: ${active.map((task) => task.title).join(", ")}.`);
+    }
+  }
   if (status === "approved") {
     const tasks = project.tasks.filter((task) => task.planId === plan.id);
     if (tasks.length === 0) throw new Error(`Plan ${plan.id} has no tasks; add at least one before approving.`);
