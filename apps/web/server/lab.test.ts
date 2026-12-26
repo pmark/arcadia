@@ -6,11 +6,13 @@ import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import vm from "node:vm";
 import { OperatorError, type NewProjectRequest, type OperatorSource } from "../src/contract/operator.ts";
 import { askTitle, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp, experimentName } from "../src/contract/lab.ts";
 import { LAB_PAGE_CSP, createLab, readInside, runCommand, starterPage, type Run } from "./lab.ts";
 import { operatorAppHandler } from "./host.ts";
 import type { Picture } from "./pictures.ts";
+import { labPieceScenario, labPieceScenarioSeen } from "../../../tests/fixtures/labPieceScenario.mjs";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
@@ -615,6 +617,30 @@ describe("Lab pages and the store", () => {
       expect(big.status).toBe(413);
       // The operator API still refuses the page's opaque origin.
       expect((await fetch(`${s.url}/api/v1/lab`, { headers: { origin: "null" } })).status).toBe(403);
+    } finally {
+      s.close();
+    }
+  });
+});
+
+describe("the same lab.js calls on the Operator app and on the public site", () => {
+  it("runs a piece's get, set, remove and keys through the Lab's own lab.js against this host's store", async () => {
+    const h = host();
+    await h.lab.setUp({ folder: null, name: "lab", github: null });
+    const s = await serve(h);
+    try {
+      const opened = await new Promise<string>((resolve) =>
+        request(`${s.url}/lab/hello/`, { headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } }, (r) => resolve(String(r.headers.location ?? ""))).end()
+      );
+      const at = `${s.url}${opened.replace(/hello\/$/, "")}`;
+      // The page as the browser runs it: a sandboxed page, so every request comes from the opaque origin "null".
+      const ctx = vm.createContext({ URL, encodeURIComponent, JSON, Promise, Error, console });
+      ctx.window = ctx;
+      ctx.window.location = new URL(`${at}hello/`);
+      ctx.document = { currentScript: { src: `${at}_lab/lab.js` } };
+      ctx.fetch = (url: URL, init: RequestInit = {}) => fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), origin: "null" } });
+      vm.runInContext(await (await fetch(`${at}_lab/lab.js`)).text(), ctx);
+      expect(JSON.parse(JSON.stringify(await labPieceScenario(ctx.lab)))).toEqual(labPieceScenarioSeen);
     } finally {
       s.close();
     }

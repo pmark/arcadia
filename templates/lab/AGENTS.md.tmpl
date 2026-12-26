@@ -20,14 +20,15 @@ README.md once; these are the rules.
   sandbox where localStorage may be missing):
   `<script src="../_lab/lab.js"></script>`, then `await lab.get(key)`,
   `await lab.set(key, value)`, `await lab.remove(key)`, `await lab.keys()`.
-  Values are JSON, up to 64 KB each. The store is public to anyone with the
-  link, so keep nothing private in it.
-- Every experiment in a deployed Lab shares one address, so one experiment
-  could read another's store. The Lab is for your own experiments; graduate
-  one before it holds anything another shouldn't touch.
+  Values are JSON, up to 64 KB each. On the public site the same calls keep
+  values in the visitor's browser, and `lab.set` can fail (no room, or the
+  browser keeps nothing): catch it and keep playing.
+- Every piece runs in a sandbox with no origin of its own, in the Operator app
+  and on the public site alike: no cookies, localStorage or reading the page
+  around it. Load modules and fonts with relative addresses; they work.
 - Links inside an experiment are relative (`./style.css`, never `/style.css`):
   the same folder is served at `/lab/<name>/` on the Operator app and at
-  `/<name>/` once deployed.
+  `/<name>/` once deployed (where it plays from `/play/<name>/`).
 - Keep it small and finish it. The point is something the operator can try
   today, not a product. Say what you left out in the pull request.
 - Check it before you finish: `node scripts/check.mjs` must pass.

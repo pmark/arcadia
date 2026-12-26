@@ -16,7 +16,9 @@ site/site.json         your public site: which pieces are shown, in what order
 site/posts/<id>.md     a post of only words
 site/FORMAT.md         what those files may hold
 scripts/build-site.mjs builds public-site/ from only the shown pieces
-worker/index.js        one Cloudflare Worker serves public-site/ and keeps shown experiments' data
+scripts/site/          the shell each shown piece plays in, and the site's lab.js
+scripts/serve-site.mjs serves public-site/ on this machine as Cloudflare would
+worker/index.js        one Cloudflare Worker serves public-site/; it keeps no data
 wrangler.jsonc         that Worker's settings
 lab.json               marks this repository as an Arcadia Lab
 ```
@@ -46,16 +48,15 @@ Add the Lab's library and use `lab.get`, `lab.set`, `lab.remove` and `lab.keys`:
 </script>
 ```
 
-Every shown experiment in a deployed Lab shares one address, and its store is open
-to anyone who knows the address, with any tool, not only from the page. So
-experiments can reach each other's stores. Graduate an experiment before it
-keeps anything another shouldn't touch.
-
 Each experiment has its own store, named after its folder. Values are JSON, up
-to 64 KB each and 1,000 keys per experiment. Locally the Operator app keeps
-them on your machine; once deployed, a Durable Object keeps them at Cloudflare.
-Anyone with an experiment's link can read and change its store, so keep
-nothing private in it.
+to 64 KB each and 1,000 keys per experiment. In the Operator app they are kept
+on your machine. On your public site they stay in each visitor's own browser:
+a shown experiment plays at `/play/<name>/`, a shell that runs it in a
+sandboxed frame and keeps what it saves in that browser (IndexedDB), apart for
+each experiment. The site keeps nothing on a server. When the browser is out
+of room, or keeps no data for the site, `lab.set` says it could not save, and
+the experiment still runs. Opened on its own (not from `/play/<name>/`), an
+experiment runs but saves nothing.
 
 ## Trying an experiment
 
@@ -72,8 +73,10 @@ it) from only those pieces, and `wrangler.jsonc` serves that folder, never
 `experiments/`. Building publishes nothing, and a push to `main` only checks
 the Lab: the site goes to Cloudflare only when you publish it yourself
 (build, then `npx wrangler@4 deploy` here; the Operator app's **Publish** is
-coming to do both from your phone). A shown experiment is then at
-`https://lab.<your-subdomain>.workers.dev/<name>/`. Put that address (without
+coming to do both from your phone). A shown experiment then plays at
+`https://lab.<your-subdomain>.workers.dev/play/<name>/`; any other site can
+frame that address unless the piece's `"embed"` is `false`. To try the built
+site first, `node scripts/serve-site.mjs` serves it at `http://127.0.0.1:8788/`. Put that address (without
 the name) in `lab.json` as `url`, and the Operator app shows a share link
 beside every experiment.
 

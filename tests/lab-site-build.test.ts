@@ -115,6 +115,7 @@ describe("building a Lab's public site", () => {
     const report = buildSite(lab);
     const out = path.join(lab, "public-site");
     expect(listFiles(out)).toEqual([
+      "_headers",
       "_lab/lab.js",
       "_lab/sound.js",
       "game/art/star.png",
@@ -124,6 +125,9 @@ describe("building a Lab's public site", () => {
       "game/scenes/play.js",
       "game/style.css",
       "index.html",
+      "play/game/index.html",
+      "play/shell.css",
+      "play/shell.js",
       "posts/kites/index.html",
       "site.css"
     ]);
@@ -154,7 +158,7 @@ describe("building a Lab's public site", () => {
     const front = readFileSync(path.join(out, "index.html"), "utf8");
     const post = readFileSync(path.join(out, "posts/kites/index.html"), "utf8");
     for (const html of [front, post]) expect(html).not.toMatch(/(href|src)="\/|(href|src)="[a-z]+:\/\/(?!example\.com)/);
-    expect(front).toContain('href="game/"');
+    expect(front).toContain('href="play/game/"');
     expect(front).toContain('href="posts/kites/"');
     expect(front).toContain('href="https://example.com/shop"');
     expect(front).toContain("Mark&#39;s &lt;Lab&gt;");
@@ -183,7 +187,7 @@ describe("building a Lab's public site", () => {
       if (body === null) rmSync(path.join(lab, "site/site.json"));
       else writeFileSync(path.join(lab, "site/site.json"), body);
       const report = buildSite(lab);
-      expect(listFiles(path.join(lab, "public-site"))).toEqual(["index.html", "site.css"]);
+      expect(listFiles(path.join(lab, "public-site"))).toEqual(["_headers", "index.html", "site.css"]);
       expect(report.left.join("\n")).toMatch(/nothing is shown/);
     }
   });
@@ -213,7 +217,7 @@ describe("the Lab template", () => {
     cpSync(TEMPLATE, lab, { recursive: true });
     const said = execFileSync(process.execPath, [path.join(lab, "scripts/build-site.mjs")], { encoding: "utf8" });
     expect(said).toContain("Nothing was published.");
-    expect(listFiles(path.join(lab, "public-site"))).toEqual(["index.html", "site.css"]);
+    expect(listFiles(path.join(lab, "public-site"))).toEqual(["_headers", "index.html", "site.css"]);
     expect(readFileSync(path.join(TEMPLATE, "_gitignore"), "utf8").split("\n")).toContain("/public-site/");
   });
 

@@ -70,3 +70,14 @@ file that is missing is named in the output. Never copied: `notes/`, `tests/`,
 lock files, `tsconfig*.json`, Markdown, patches, dotfiles, links (symbolic or
 hard), and every file of a hidden experiment. The finished folder's file list
 is checked once more before it replaces the last build.
+
+The builder adds, for each shown experiment, `play/<id>/index.html`: the shell
+that runs it in a sandboxed frame (no `allow-same-origin`) and keeps what it
+saves in the visitor's browser (`play/shell.js`). The Lab's own
+`experiments/_lab/lab.js` never leaves: the site's `_lab/lab.js` asks that
+shell instead of a server. `_headers` gives each shown experiment's files and
+`_lab/` a sandbox CSP and `Access-Control-Allow-Origin: *` (so modules and
+fonts load from the frame's opaque origin), and its shell a CSP that frames
+only the site's files. With `"embed": false`, both answer
+`frame-ancestors 'self'`. Cloudflare reads up to 100 rules, so a site shows up
+to 49 experiments at once; a build with more stops and says so.
