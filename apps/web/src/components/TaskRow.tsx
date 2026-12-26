@@ -65,6 +65,7 @@ export function taskStatusWords(task: LoopTask, now = Date.now()): string {
     case "skipped":
       return "set aside";
     default:
+      if (task.onHold) return "left for now, as you chose";
       return last ? "ready to start again" : "not started yet";
   }
 }

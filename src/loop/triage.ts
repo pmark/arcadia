@@ -187,6 +187,10 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         actor = "arcadia";
         verdict = "handle";
         why = mine === "recovering" ? "It failed and Arcadia is trying it again by itself." : "It failed for a reason that is Arcadia's to deal with, not yours.";
+      } else if ((item.move === "check-launch" || !OPERATOR_MOVES.has(item.move)) && linked.length > 0 && linked.every((task) => task.onHold)) {
+        actor = "operator";
+        verdict = "watch";
+        why = "You chose to leave it for now. It waits until you start it.";
       } else if (item.move === "check-launch" && (facts.launch === false || !item.recommendable)) {
         // An agent's step nobody can start by hand right now: starts are off, paused, at their limit, or its turn hasn't come.
         actor = "arcadia";

@@ -55,6 +55,15 @@ function run(items: WorkItem[], facts: Partial<TriageFacts> & { tasks?: LoopTask
 const verdicts = (result: ReturnType<typeof run>) => Object.fromEntries(result.items.map((entry) => [entry.key, entry.verdict]));
 
 describe("triage pass", () => {
+  it("never tells the operator about a step they chose to leave for now, but still puts an open question to them", () => {
+    const held = task("held", { onHold: { at: yesterday, choice: "Not yet" } });
+    const result = run([
+      item("a held step", { owner: "arcadia", move: "check-launch", tasks: linked(held) }),
+      item("a question", { tasks: linked(held) })
+    ], { tasks: [held], launch: true });
+    expect(verdicts(result)).toEqual({ "a held step": "watch", "a question": "tell-brief" });
+  });
+
   it("gives a level only on evidence: release, held work, unknown, nice to have", () => {
     const deploy = task("deploy", { boardCode: "DEPLOY-1" });
     const result = run([

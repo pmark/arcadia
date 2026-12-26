@@ -71,7 +71,9 @@ export async function pollWorkerClaudeUsageDiagnostics(workspace: string, owns: 
     if (!(Date.now() - mainLoopAt <= options.beside.mainLoopStaleMs)) return;
   }
   mkdirSync(path.join(workspace, ".arcadia"), {recursive: true});
-  writeFileSync(path.join(workspace, ".arcadia/worker-claude-usage-heartbeat.json"), JSON.stringify({at: Date.now(), binding: bootBinding, ...(mainLoopAt !== undefined ? { mainLoopAt } : {})}), {mode: 0o600});
+  replaceWorkerHeartbeat(path.join(workspace, ".arcadia/worker-claude-usage-heartbeat.json"), {
+    at: Date.now(), binding: bootBinding, ...(mainLoopAt !== undefined ? { mainLoopAt } : {})
+  }, 0o600);
   const binding = fixture?.binding ?? bootBinding;
   if (!binding || !owns()) return;
   const repositories = fixture?.repositories ?? withReadOnlyDatabase(workspace, db => listProjects(db)
@@ -609,12 +611,19 @@ function readWorkerIdentity(workspacePath: string): WorkerIdentity | null {
 function writeWorkerHeartbeat(workspacePath: string, identity: WorkerIdentity, at = Date.now()): void {
   // Identity and freshness must be one record. Writing separate pid and
   // heartbeat files let a concurrent start observe a new owner with an old
-  // heartbeat and replace a live worker. A sibling rename gives readers either
-  // the complete previous record or the complete new record, never a mixture.
-  const target = pidfilePath(workspacePath);
+  // heartbeat and replace a live worker.
+  replaceWorkerHeartbeat(pidfilePath(workspacePath), { ...identity, at });
+}
+
+function replaceWorkerHeartbeat(target: string, record: object, mode?: number): void {
+  // A reader that overlaps a refresh must still see a complete record.
   const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, JSON.stringify({ ...identity, at }), "utf8");
-  try { renameSync(temporary, target); } finally { try { unlinkSync(temporary); } catch {} }
+  try {
+    writeFileSync(temporary, JSON.stringify(record), { encoding: "utf8", mode });
+    renameSync(temporary, target);
+  } finally {
+    try { unlinkSync(temporary); } catch {}
+  }
 }
 
 /**

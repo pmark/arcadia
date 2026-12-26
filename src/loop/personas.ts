@@ -258,6 +258,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     ...(persona.mutates ? ["In report, skills: each project skill you created or updated, as {\"name\":\"<skill>\",\"action\":\"created\" or \"updated\",\"summary\":\"<what it now says, in a line>\"}."] : []),
     "or, when only the operator can decide something (including information you need that isn't in the repo or this brief: ask, don't guess):",
     "{\"kind\":\"needs-you\",\"summary\":\"…\",\"question\":\"…\",\"questionKey\":\"short-stable-key\",\"options\":[{\"id\":\"a\",\"label\":\"…\",\"consequence\":\"…\"}],\"recommended\":\"a\"}",
+    "Add \"hold\":true to an option that means leaving this for now (keep it open, not yet, park it). Choosing it starts no worker; the task waits until the operator starts it again.",
     "or, when you could not finish:",
     "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true,\"cause\":\"code\"}",
     "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Arcadia sends another worker after most failures and shows the rest to the operator, so say exactly what you tried and what is left.",

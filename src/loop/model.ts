@@ -615,7 +615,7 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
       if (operatorStepOpen(task)) return null;
       continue;
     }
-    if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
+    if (task.status !== "ready" || task.onHold || task.acceptance.length === 0 || task.withdrawn) continue;
     if (eligible && !eligible(task)) continue;
     if (waitsForVisionProof(project, task, plan?.title)) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
@@ -703,7 +703,7 @@ export function taskHolds(project: LoopProject, env = process.env): Map<string, 
       waits.set(task, deps);
     }
     for (const target of waits.keys()) {
-      if (target.status !== "ready" || isOperatorTask(target) || !target.acceptance.length || isHostDeployTask(project, target, env)) continue;
+      if (target.status !== "ready" || target.onHold || isOperatorTask(target) || !target.acceptance.length || isHostDeployTask(project, target, env)) continue;
       const seen = new Set<string>();
       const pending = [target];
       while (pending.length) {
@@ -718,6 +718,7 @@ export function taskHolds(project: LoopProject, env = process.env): Map<string, 
         let key = task.id;
         let label = `"${task.title}" (${task.status === "done" ? "awaiting merge" : task.status})`;
         if (isOperatorTask(task)) label = `your step "${task.title}" (on the Focus Board)`;
+        else if (task.onHold) label = `"${task.title}" (left for now, as you chose)`;
         else if (task.status === "ready" && isHostDeployTask(project, task, env)) label = `"${task.title}" (launch on the Focus Board)`;
         else if (task.status === "ready" && conflict) {
           key = plan.id;

@@ -45,7 +45,8 @@ const OPERATOR_ONLY = new RegExp([
   /\b(?:billing|payments? (?:have |has )?(?:failed|method|is due)|spending limit|past due|subscription|purchase)\b/,
   /\b(?:sign(?:ed)?[- ]?in|log(?:ged)?[- ]?in|2fa|two-factor|passkeys?|passwords?|credentials?|api keys?|secrets?)\b[^.\n]{0,60}\b(?:needed|required|missing|expired|invalid|absent|not (?:set|available|configured|present))\b/,
   /\b(?:needs?|requires?|missing|without|expired|provide|no)\b[^.\n]{0,40}\b(?:sign[- ]?in|log[- ]?in|2fa|passkey|password|credentials?|api key|secret|access to)\b/,
-  /\boperator(?:'s)? (?:approval|decision|permission|must|needs to|has to)\b/
+  /\boperator(?:'s)? (?:approval|decision|permission|must|needs to|has to)\b/,
+  /\bwaiting (?:on|for) the operator\b/
 ].map((part) => part.source).join("|"), "i");
 
 const NO_OUTCOME = /^Worker exited (?:with code \d+|without a code) and no outcome line\b|\bstopped without an exit code\b/;
@@ -92,7 +93,7 @@ export function recoveryFor(project: LoopProject, task: LoopTask, card: Decision
   const plan = project.plans.find((item) => item.id === task.planId);
   if (!attempt?.endedAt || !plan || plan.parked || task.withdrawn || task.acceptance.length === 0) return null;
   if (plan.status !== "approved" && !isHandPlan(plan)) return null;
-  if (isOperatorTask(task) || isHostDeployTask(project, task, env) || task.boardCode?.startsWith("DEPLOY-")) return null;
+  if (task.onHold || isOperatorTask(task) || isHostDeployTask(project, task, env) || task.boardCode?.startsWith("DEPLOY-")) return null;
   // Help over time's grant covers one attempt, and the vision proof is only as good as an unprompted run.
   if (attempt.launchedBy === "help" || attempt.resetByOperator || isVisionBoardProof(project.slug, plan.title, task)) return null;
   // The same ceiling the loop puts on a question that keeps coming back.

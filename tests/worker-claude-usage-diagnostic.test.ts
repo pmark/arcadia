@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, realpathSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, realpathSync, chmodSync, openSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -338,6 +338,24 @@ describe("fixed actual-worker Claude diagnostic (fakes only)", () => {
     expect(exclusive).not.toHaveBeenCalled();
     expect(Date.now() - JSON.parse(readFileSync(path.join(f.workspace, ".arcadia/worker-claude-usage-heartbeat.json"), "utf8")).at).toBeLessThan(4000);
     expect(f.deps.loadClaude).not.toHaveBeenCalled();
+  });
+  it("preserves a complete heartbeat for a reader that opened it before a refresh", async () => {
+    const f = fixture();
+    vi.stubEnv("CODEX_SANDBOX", "");
+    const beat = path.join(f.workspace, ".arcadia/worker-claude-usage-heartbeat.json");
+    const poll = () => pollWorkerClaudeUsageDiagnostics(f.workspace, () => false, undefined, { bootBinding: null });
+    vi.setSystemTime(now);
+    await poll();
+    const reader = openSync(beat, "r");
+    try {
+      const nextBeat = now.getTime() + 2_000;
+      vi.setSystemTime(nextBeat);
+      await poll();
+      expect(JSON.parse(readFileSync(reader, "utf8"))).toEqual({ at: now.getTime(), binding: null });
+      expect(JSON.parse(readFileSync(beat, "utf8"))).toEqual({ at: nextBeat, binding: null });
+    } finally {
+      closeSync(reader);
+    }
   });
   it("never takes the envelope for an answered request, so a lingering request file leaves routine beats free of the tick (#3122 round 1)", async () => {
     const f = fixture();
