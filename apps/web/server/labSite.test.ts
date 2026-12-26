@@ -156,7 +156,7 @@ describe("Your site", () => {
     fail = false;
     const took = await host.changeSite({ op: "capture", piece: "hello" });
     expect(readFileSync(join(lab, "site/covers/hello.png"))).toEqual(PNG);
-    expect(took.view.pieces[0].cover).toMatch(/^\/lab\/site\/cover\/hello\?v=\d+$/);
+    expect(took.view.pieces[0].cover).toMatch(/^\/api\/v1\/lab\/site\/cover\/hello\?v=\d+$/);
     expect((await host.siteCover("hello"))?.type).toBe("image/png");
     const mine = await host.changeSite({ op: "cover", piece: "hello", picture: "pic1" });
     expect(mine.did[0]).toBe("hello has your picture now.");

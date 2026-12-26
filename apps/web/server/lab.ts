@@ -24,7 +24,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
+import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
@@ -867,7 +867,7 @@ export function createLab(opts: LabOptions): Lab {
   const siteViewOf = (lab: Found, did: string[]) => {
     const doc = readDoc(lab.path);
     if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
-    return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, coverHref: (id, file) => `${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
+    return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
   };
 
   async function captureNow(lab: Found, id: string, did: string[]): Promise<void> {
