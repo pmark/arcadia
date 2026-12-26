@@ -163,13 +163,13 @@ describe("permit flags", () => {
       permitFlags(run, env, "/usr/bin/node");
       return (JSON.parse(readFileSync(path.join(run, "mcp.json"), "utf8")) as { mcpServers: { arcadia: { timeout: number } } }).mcpServers.arcadia.timeout;
     };
-    // Default 240-minute wait: well past the 1,800,000 ms stdio idle default, ten minutes past the server's own no.
-    expect(timeoutOf({})).toBe(250 * 60_000);
+    // Default 30-minute wait: well past the 1,800,000 ms stdio idle default, ten minutes past the server's own no.
+    expect(timeoutOf({})).toBe(40 * 60_000);
     expect(timeoutOf({})).toBeGreaterThan(30 * 60_000);
     expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "45" })).toBe(55 * 60_000);
     // A wait the server ignores is ignored here too.
-    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "0" })).toBe(250 * 60_000);
-    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "x" })).toBe(250 * 60_000);
+    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "0" })).toBe(40 * 60_000);
+    expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "x" })).toBe(40 * 60_000);
     // Claude Code caps a server timeout at 2^31 - 1 ms; the largest wait stays under it.
     expect(timeoutOf({ ARCADIA_PERMIT_WAIT_MINUTES: "9999" })).toBeLessThan(2 ** 31 - 1);
   });
@@ -492,6 +492,48 @@ describe("the loop and a worker's questions", () => {
     for (const id of ["look", "twin"]) expect(readAsks(asks).find((item) => item.id === id)?.answer).toMatchObject({ behavior: "allow", by: "auto" });
     expect(api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:look")?.answer).toMatchObject({ by: "arcadia", optionId: "allow" });
     expect(readAsks(asks).find((item) => item.id === "danger")?.answer).toBeNull();
+  });
+
+  it("tells the worker no and closes the card when nobody answers for half an hour", async () => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    let now = new Date();
+    const api = new LoopApi(tempDir(), {}, () => now);
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: {} });
+    const { task } = api.addQuickTask("ppn", "Tidy the docs -- They read well");
+    const deps = { launcher: new AskingLauncher(asks, tempDir()), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "live", "wrangler deploy");
+    const answer = () => readAsks(asks).find((item) => item.id === "live")?.answer;
+    const card = () => api.listCards({ project: "ppn" }).find((item) => item.questionKey === "permit:w1:live");
+    now = new Date(Date.now() + 29 * 60_000);
+    await api.pollWorkers(deps);
+    await api.pollWorkers(deps);
+    expect(answer()).toBeNull();
+    expect(card()?.answer).toBeNull();
+
+    now = new Date(Date.now() + 31 * 60_000);
+    await api.pollWorkers(deps);
+    expect(answer()).toMatchObject({ behavior: "deny", by: "timeout", message: expect.stringContaining("finish everything that doesn't need it") });
+    expect(card()?.answer).toMatchObject({ by: "arcadia", optionId: "deny", note: expect.stringContaining("Nobody answered in time") });
+  });
+
+  it("lets a worker look up and save lessons under the name its Project's own record uses", async () => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const checkout = tempDir();
+    writeFileSync(path.join(checkout, "PROJECT.md"), "---\narcadia: v1\ntype: project\nslug: private-practice-now\n---\n\n# Private Practice Now\n");
+    const api = new LoopApi(tempDir(), {}, () => new Date());
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: checkout, settings: {} });
+    const { task } = api.addQuickTask("ppn", "Tidy the docs -- They read well");
+    const deps = { launcher: new AskingLauncher(asks, tempDir()), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "search", "arcadia learn search 'merge conflict' --scope project:private-practice-now");
+    ask(asks, "save", "arcadia learn 'Set a writable registry path. All 66 tests passed with it.' --scope project:private-practice-now");
+    ask(asks, "other", "arcadia learn search 'merge conflict' --scope project:household");
+    await api.pollWorkers(deps);
+    for (const id of ["search", "save"]) expect(readAsks(asks).find((item) => item.id === id)).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
+    expect(readAsks(asks).find((item) => item.id === "other")?.answer?.behavior).not.toBe("allow");
   });
 
   it("Always allow saves a rule that answers this request, open cards like it, and later ones in any project", async () => {

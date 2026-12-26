@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { artifactsEnabled } from "../artifacts.js";
 import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
-import { asksDirOf, DEFAULT_PERMIT_WAIT_MINUTES, PERMIT_WAIT_ENV, workerAsksEnabled } from "../permit.js";
+import { asksDirOf, permitWaitMinutes, workerAsksEnabled } from "../permit.js";
 import { saysUsageLimit } from "./limits.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
@@ -295,8 +295,7 @@ export const codexHarness: HarnessAdapter = {
       asks = workerAsksEnabled(context.env);
       const asksDir = asks ? asksDirOf(context.runDir) : null;
       if (asksDir) mkdirSync(asksDir, { recursive: true });
-      const wait = Number.parseInt(context.env[PERMIT_WAIT_ENV] ?? "", 10);
-      const waitMinutes = wait > 0 && wait < 10_000 ? wait : DEFAULT_PERMIT_WAIT_MINUTES;
+      const waitMinutes = permitWaitMinutes(context.env);
       const policy = {
         allow: [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
         deny: [...DEFAULT_WORKER_DENY],

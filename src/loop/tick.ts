@@ -9,7 +9,7 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
@@ -27,7 +27,8 @@ import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShape } from "./standing.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { answerForOption, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
 import { endHold, holdChoice } from "./hold.js";
@@ -312,6 +313,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
       project: projectTitle(deps, slug),
       slug,
+      recordSlug: recordSlug(deps, slug),
       workspace: worktreeFor(deps, workerId),
       shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
       repo: projectRepo(deps, slug),
@@ -417,6 +419,15 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           if (delivered) closeAskCardAllowed(deps.store, card.id, "allow", "Arcadia now knows this is routine, so it went ahead without you.", at);
           continue;
         }
+        // The operator is away: the worker is told no and carries on without it, rather than holding its task and place for hours.
+        // This also reaches a worker started before the wait got shorter.
+        if (!card.answer && !ended && at.getTime() - Date.parse(ask.at) > permitWaitMinutes(deps.env) * 60_000) {
+          const none = { behavior: "deny" as const, message: NOBODY_ANSWERED, by: "timeout" as const };
+          if (writeAskAnswer(dir, ask.id, none)) ask.answer = none;
+          const waiting = asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !waiterGone(dir, other));
+          if (!waiting) closeAskCard(deps.store, card.id, "Nobody answered in time, so the worker was told no and carried on without it.", at);
+          continue;
+        }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
           const shape = standingShape(ask.tool, ask.input, card.plain ?? undefined, standingContext(deps, slug, workerId));
           if (shape) addStanding(deps.store.stateDir, { ...shape, from: { project: slug, cardId: card.id } }, at);
@@ -478,6 +489,9 @@ export function waiterGone(dir: string, ask: PermitAsk): boolean {
   return age > ASK_WAITER_GONE_MS;
 }
 
+/** What a worker hears when the operator didn't answer in time. */
+const NOBODY_ANSWERED = "The operator didn't answer in time, so this isn't allowed. Don't ask for it again: finish everything that doesn't need it and say in your report what was left out, or end with a needs-you outcome if the task can't be done without it.";
+
 /** What a worker hears when a request is turned down before the operator is asked. */
 const ANOTHER_WAY = [
   "Do it another way: run one plain command per call from the top of your own copy, with relative paths (cat, sed -n, rg, ls, git status, git log), and no loops, $VARIABLES or substitutions.",
@@ -511,6 +525,20 @@ function projectRepo(deps: TickDeps, slug: string): string | null {
   try {
     const folder = deps.store.readProject(slug)?.repoPath;
     return folder ? originRepo(folder) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The name the Project's own PROJECT.md gives it, which can differ from the loop's ("ppn" is "private-practice-now" there) and is
+ * the one a worker reads and uses. Read from the Project's main folder, never the worker's copy, which the worker can change.
+ */
+function recordSlug(deps: TickDeps, slug: string): string | null {
+  try {
+    const folder = deps.store.readProject(slug)?.repoPath;
+    const named = folder ? parseFrontmatter(readFileSync(path.join(folder, "PROJECT.md"), "utf8"))?.slug : null;
+    return typeof named === "string" && /^[a-z0-9][a-z0-9-]{0,80}$/.test(named) ? named : null;
   } catch {
     return null;
   }
