@@ -102,6 +102,8 @@ Use **Full view** for the Focus Board and **Back to Zen** to return. To choose w
 
 To try the one calm screen in place of Zen on this device, open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
 
+To try the rover world instead, open Operator with `?world=1` in the same way. Every project is a rover driving to its goal. A gold beam means only you can help there: tap the rover, then **Open it** or **Not now**. **Details** lists every project in words, **Say anything** opens the one calm screen, and **Pause motion** keeps the scene still. When you come back after ten minutes or more, the rovers first drive the steps they finished while you were away. Open Operator with `?world=0` to turn it off.
+
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
 ### The room display

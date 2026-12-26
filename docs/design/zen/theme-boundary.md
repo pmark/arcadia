@@ -13,6 +13,13 @@ operator accepts it, the theme question stays closed. This note only records
 where a theme could attach, so that later work starts from what the base has
 already proved.
 
+**Changed 2026-12-24:** the operator asked for the rover world as the first
+thing Operator shows, and, asked whether to allow 3D before accepting the
+current screens, chose "Yes, build it switched off". It is built that way:
+[rover-world.md](rover-world.md). It isn't a theme in this note's sense but a
+view of its own, over the same sky. Sections 1 to 4 still bind the sky and any
+theme, and section 7 still decides whether the world may become the default.
+
 ## 1. The one attachment point
 
 Arcadia has exactly one visual layer today: the sky (`apps/web/src/sky/`). It
@@ -109,7 +116,7 @@ Removing it changes nothing the operator can read or do.
 |---|---|
 | REQ-13: one frozen, read-only fixture snapshot with Private on (9 and 24 projects), drawn with the sky visible, disabled, failed at mount and failed on its first frame. Every case gives identical ranking, text, controls, focus order, focused element, DOM and axe result. Pressing **Pause motion** and **Private** gives identical results, and the display makes read calls only. The snapshot is unchanged afterwards. A failed sky leaves exactly what an absent sky does, and every case leaves nothing behind when unmounted | `apps/web/src/a11y/themeBoundary.test.tsx` |
 | REQ-13 for approvals: Zen's home and its first ask in each case, with identical words, choices, focus and accessibility; answering the ask produces the identical `answerCard` call | same file |
-| The built bundle: no 3D package in either manifest or among the bundled modules, no 3D model, scene or texture file, no rover asset, and no WebGL, WebGPU, glTF, `THREE.` or `BABYLON.` code in the output | `apps/web/src/bundle3d.test.ts` (builds `apps/web` with its own Vite config into a scratch folder) |
+| The built bundle: `three` is the only 3D package, declared by `apps/web` alone and bundled only in the chunk that the switched-on [rover world](rover-world.md) loads for itself, under a size ceiling. Everywhere else: no 3D module, no 3D model, scene or texture file, and no WebGL, WebGPU, glTF, `THREE.` or `BABYLON.` code | `apps/web/src/bundle3d.test.ts` (builds `apps/web` with its own Vite config into a scratch folder) |
 
 ```sh
 pnpm exec vitest run apps/web/src/a11y/themeBoundary.test.tsx apps/web/src/bundle3d.test.ts
@@ -117,7 +124,11 @@ pnpm exec vitest run apps/web/src/a11y/themeBoundary.test.tsx apps/web/src/bundl
 
 ## 6. A future exploration: the rover theme
 
-This is **not planned**. It may be explored only when all three hold:
+**Superseded 2026-12-24** by the operator's own request: see
+[rover-world.md](rover-world.md), which keeps this table's idea and changes
+some of its meanings. What this section said before then is kept as the record.
+
+This was **not planned**. It could be explored only when all three held:
 
 1. the base passes every row of [base-acceptance.md](base-acceptance.md) and
    [room-display.md](room-display.md) on physical devices;

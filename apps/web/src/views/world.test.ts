@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import type { DecisionCard, LoopTask, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import { triesOf } from "../design/activeTasks.ts";
+import { frontsOf, type Front } from "./one.ts";
+import { DRAWN, drawnRovers, worldGroups, worldOf, worldWords } from "./world.ts";
+
+const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
+const project = (slug: string, extra: Partial<ProjectSummary> = {}): ProjectSummary => ({ slug, title: `Project ${slug}`, brand: null, summary: "", health: "idle", openCards: 0, counts, paused: false, lastActivityAt: null, ...extra });
+const status = (slug: string, cause: ProjectWorkStatus["cause"], extra: Partial<ProjectWorkStatus> = {}): ProjectWorkStatus => ({ project: slug, title: slug, cause, text: "", next: { kind: "refresh", label: "", consequence: "" }, paused: false, milestone: { planId: "p", title: "Launch the garden", done: 2, total: 5 }, moving: [], ...extra });
+const card = (id: string, slug: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({ id, project: slug, taskId: null, kind: "needs-you", questionKey: id, title: `Which photo for ${id}?`, body: "", links: [], options: [{ id: "a", label: "A", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, ...extra });
+const world = (projects: ProjectSummary[], statuses: ProjectWorkStatus[] = [], fronts: Front[] = [], extra: { later?: string[]; since?: string; unchecked?: boolean } = {}) =>
+  worldOf({ portfolio: { id: "p", title: "P", brand: null, projects }, statuses, fronts, later: new Set(extra.later), since: extra.since ?? null, unchecked: !!extra.unchecked });
+const fronts = (...cards: DecisionCard[]) => frontsOf(cards, null, { on: false, waiting: 0 }).fronts;
+const working = { id: "t", title: "Work", persona: "ellis" as const, state: "working" as const, pending: [] };
+
+describe("what each rover is doing", () => {
+  it("reads each state from the project's own records", () => {
+    const { rovers } = world(
+      [project("a", { activeTasks: [working, { ...working, id: "u" }] }), project("b"), project("c", { paused: true }), project("d"), project("e"), project("f"), project("g", { unavailable: "Can't be read." }), project("h", { tries: { t: 3 } })],
+      [status("a", "moving"), status("b", "capacity"), status("c", "paused"), status("d", "complete"), status("e", "waiting"), status("f", "failed"), status("h", "failed")]
+    );
+    expect(rovers.map(({ state }) => state)).toEqual(["drive", "short", "parked", "arrived", "still", "broken", "storm", "hill"]);
+    expect(rovers.map(({ bots }) => bots)).toEqual([2, 0, 0, 0, 0, 0, 0, 0]);
+    expect(rovers.some(({ you }) => you)).toBe(false);
+  });
+
+  it("lights a beacon only for what is the operator's, on every project alike", () => {
+    const { rovers } = world(
+      [project("a"), project("b", { tries: { t: 4 } }), project("c", { tries: { t: 1 } }), project("d", { health: "failed" })],
+      [status("d", "failed")],
+      fronts(card("1", "a"), card("2", "b", { kind: "failed", taskId: "t" }), card("3", "c", { kind: "failed", taskId: "t" }))
+    );
+    expect(rovers.map(({ state, you }) => [state, you])).toEqual([["crevasse", true], ["hill", true], ["broken", true], ["broken", false]]);
+  });
+
+  it("dims to a lantern only when everything there was put off, and opens what is still asked first", () => {
+    const asked = fronts(card("1", "a"), card("2", "a"));
+    expect(world([project("a")], [], asked, { later: ["card:1"] }).rovers[0]).toMatchObject({ later: false, front: "card:2", more: 1 });
+    expect(world([project("a")], [], asked, { later: ["card:1", "card:2"] }).rovers[0]).toMatchObject({ you: true, later: true });
+  });
+
+  it("replays only this goal's steps finished since the last look", () => {
+    const done = (id: string, planId: string | undefined, endedAt: string) => ({ id, planId, title: id, persona: "ellis" as const, outcome: "done" as const, startedAt: endedAt, endedAt, summary: null, links: [], session: false });
+    const recentTasks = [done("1", "p", "2026-12-20T09:00:00Z"), done("2", "other", "2026-12-20T09:00:00Z"), done("3", undefined, "2026-12-20T09:00:00Z"), done("4", "p", "2026-12-20T01:00:00Z")];
+    expect(world([project("a", { recentTasks })], [status("a", "waiting")], [], { since: "2026-12-20T05:00:00Z" }).rovers[0]).toMatchObject({ from: 1, done: 2, total: 5 });
+    expect(world([project("a", { recentTasks })], [status("a", "waiting")]).rovers[0].from).toBe(2);
+  });
+
+  it("keeps technical words out of the way, and never loses them", () => {
+    const [rover] = world([project("a")], [], fronts(card("1", "a", { title: "Allow `git push origin main --force`?" }))).rovers;
+    expect(rover.said).toBe("It needs you.");
+    expect(rover.exact).toContain("git push");
+  });
+});
+
+describe("what belongs to no rover", () => {
+  it("is lit at home base: merges, and a request whose project isn't here", () => {
+    const merge = frontsOf([], null, { on: true, waiting: 2 }).fronts;
+    expect(world([project("a")], [], merge).home).toMatchObject({ front: "merge", later: false });
+    expect(world([project("a")], [], fronts(card("1", "gone"))).home?.front).toBe("card:1");
+  });
+});
+
+describe("the words for the whole scene", () => {
+  it("is never calm about what it couldn't check", () => {
+    expect(worldWords(world([project("a")]))).toBe("Nothing needs you.");
+    expect(worldWords(world([project("a")], [], [], { unchecked: true }))).toBe("Arcadia couldn't check everything.");
+    expect(worldWords(world([project("a", { unavailable: "No." })]))).toBe("Arcadia couldn't check everything.");
+    expect(worldWords(world([project("a")], [status("a", "stale")]))).toBe("Arcadia couldn't check everything.");
+    expect(worldWords(world([project("a")], [], fronts(card("1", "a")), { unchecked: true }))).toBe("1 project needs you. Arcadia couldn't check everything.");
+  });
+  it("puts every rover in exactly one group", () => {
+    const { rovers } = world([project("a"), project("b", { unavailable: "x" }), project("c", { activeTasks: [working] }), project("d")], [], fronts(card("1", "a"), card("2", "b")), { later: ["card:1"] });
+    expect(worldGroups(rovers).flatMap((group) => group.rovers.map(({ slug }) => slug)).sort()).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("a portfolio larger than the scene", () => {
+  it("draws what needs the operator and what is stuck or moving first, in the portfolio's own order", () => {
+    const names = Array.from({ length: 15 }, (_, i) => `p${i}`);
+    const { rovers } = world(names.map((slug) => project(slug)), names.map((slug, i) => status(slug, i === 13 ? "failed" : "waiting")), fronts(card("1", "p14")));
+    const drawn = drawnRovers(rovers).map(({ slug }) => slug);
+    expect(drawn).toHaveLength(DRAWN);
+    expect(drawn.slice(-2)).toEqual(["p13", "p14"]);
+    expect(drawn).toEqual([...drawn].sort((a, b) => names.indexOf(a) - names.indexOf(b)));
+  });
+
+  it("draws every project that needs the operator now, however many", () => {
+    const names = Array.from({ length: 15 }, (_, i) => `p${i}`);
+    const { rovers } = world(names.map((slug) => project(slug)), [], fronts(...names.slice(1).map((slug) => card(slug, slug))));
+    expect(drawnRovers(rovers).map(({ slug }) => slug)).toEqual(names.slice(1));
+  });
+});
+
+describe("what the host can't say by itself", () => {
+  const done = { id: "t", title: "Last step", persona: "ellis" as const, outcome: "done" as const, startedAt: "2026-12-24T09:00:00Z", endedAt: "2026-12-24T10:00:00Z", summary: "", links: [], session: false } as unknown as NonNullable<ProjectSummary["recentTasks"]>[number];
+
+  it("knows a goal reached while away, though a finished goal has no name", () => {
+    const facts = (since: string) => world([project("a", { recentTasks: [done] })], [status("a", "complete", { milestone: null })], [], { since }).rovers[0];
+    expect(facts("2026-12-24T08:00:00Z")).toMatchObject({ state: "arrived", justArrived: true });
+    expect(facts("2026-12-24T11:00:00Z").justArrived).toBe(false);
+  });
+
+  it("doesn't replay a step that still waits to merge", () => {
+    const at = { ...done, planId: "p" };
+    const facts = (extra: Partial<ProjectSummary>) => world([project("a", { recentTasks: [at], ...extra })], [status("a", "waiting")], [], { since: "2026-12-24T08:00:00Z" }).rovers[0].from;
+    expect(facts({})).toBe(1);
+    expect(facts({ activeTasks: [{ ...working, state: "review" }] })).toBe(2);
+  });
+
+  it("says why work is held back", () => {
+    const { rovers } = world([project("a"), project("b"), project("c", { paused: true })], [status("a", "off"), status("b", "starts-off"), status("c", "paused")]);
+    expect(rovers.map(({ said }) => said)).toEqual(["Resting, because Arcadia's own work is switched off.", "Ready to go. Starting by itself is switched off.", "Resting, because you paused it."]);
+  });
+
+  it("counts only failures as tries, never a question or running out of usage", () => {
+    const task = { id: "t", status: "needs-you", attempts: [{ outcome: "needs-you" }, { outcome: "needs-you" }, { outcome: "failed", usageLimited: {} }, { outcome: "failed" }] } as unknown as LoopTask;
+    expect(triesOf([task, { ...task, id: "u", withdrawn: true }])).toEqual({ t: 1 });
+  });
+});

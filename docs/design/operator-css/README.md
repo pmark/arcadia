@@ -133,6 +133,7 @@ included), and the components that render it.
 | Shared next step (Project and Focus) | added after the baseline; part `570-shared-next` | `components/SharedNext.tsx` |
 | Room display (`#/display`) | added after the baseline; part `590-room-display` | `views/Ambient.tsx` |
 | One calm screen (`?one=1`) | added after the baseline; part `600-one` | `views/One.tsx` |
+| Rover world (`?world=1`) | added after the baseline; part `610-world` | `views/World.tsx` |
 | Vision page | vision.css 1–161 | `views/Vision.tsx`, `views/VisionLandmarks.tsx` |
 
 ### 3. Cross-feature passes (order-sensitive)
@@ -235,7 +236,7 @@ block's line number.
 |---|---:|---|
 | `(max-width: 1199px)` | 1 | A narrower desk: header tool words hide, but the update word stays (6203) |
 | `(max-width: 900px)` | 2 | The project page goes to one column, its side panel goes static and the main padding narrows (902). The map pane hides the talk pane (1357). |
-| `(min-width: 901px)` | 2 | A desk: the caption dock sits bottom right (1955). The one calm screen's list sits beside its front (`600-one`, added after the baseline). It pairs with 900px; together they split at 900/901. |
+| `(min-width: 901px)` | 3 | A desk: the caption dock sits bottom right (1955). The one calm screen's list sits beside its front (`600-one`, added after the baseline). The rover world's details and its open rover show together, at the side (`610-world`, added after the baseline). It pairs with 900px; together they split at 900/901. |
 | `(max-width: 859px)` | 1 | The update button's lead word hides (6208) |
 | `(max-width: 700px)` | 30 | The phone. Type sizes in tokens.css, corner geometry, and 28 feature and pass blocks in app.css. |
 | `(max-width: 700px) and (prefers-reduced-motion: no-preference)` | 1 | The busy dot on the header's first place breathes (5802) |

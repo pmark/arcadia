@@ -47,7 +47,8 @@ import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
 import { One } from "./views/One.tsx";
-import { oneScreenOn } from "./client/oneScreen.ts";
+import { World } from "./views/World.tsx";
+import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
@@ -118,7 +119,9 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
   const calm = isZenHome(place, useSavedHome());
   // The one calm screen stands in for Zen's home while its switch is on (client/oneScreen.ts); Zen's planning draft keeps its place.
-  const one = calm && oneScreenOn() && !(place.name === "board" && place.home === "start");
+  // The rover world opens in the same place, and opens that screen from inside it.
+  const world = worldOn();
+  const one = calm && (world || oneScreenOn()) && !(place.name === "board" && place.home === "start");
   // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
   useCardAnnouncements();
   // Each coordinator message too, on every place: not only where the companion is drawn.
@@ -144,7 +147,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             {holding ? (
               <Held label={holding.label} />
             ) : one ? (
-              <One />
+              world ? <World /> : <One />
             ) : calm ? (
               <Zen />
             ) : place.name === "board" ? (

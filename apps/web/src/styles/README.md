@@ -88,6 +88,7 @@ the foundations (010–100).
 | `570-shared-next` | — (added after the split, from main) | The shared next step on Project and Focus | `components/SharedNext.tsx` | |
 | `590-room-display` | — (added after the split) | The room display: cue, still controls, named tiles, the field of marks, the index | `views/Ambient.tsx` | 050, 060, 070, 080, 200 |
 | `600-one` | — (added after the split) | The one calm screen behind `?one=1`: front, held list, box | `views/One.tsx` | 250, 260, 360, 530 |
+| `610-world` | — (added after the split) | The rover world behind `?world=1`: the scene, its few controls, the details | `views/World.tsx` | 020, 060, 600 |
 | **Passes** (later rules that override many features; order-sensitive) | | | | |
 | `270-pass-polish-every-width` | 2861–2999 | `.btn`, `.panel`, `.card`, `.msg`, `.sheet` at every width (its work-list rows moved to 240) | many | 050, 060, 120, 150 |
 | `290-pass-minimal` | 3237–3441 | Quiet header, the folded dock itself (its strip's lines moved to 220; the dock's own two rules stay, unproven), `.clamp` (`--clamp-lines` set by `Clamp.tsx`) | `App.tsx`, `VoiceDock.tsx` | 040, 220 |

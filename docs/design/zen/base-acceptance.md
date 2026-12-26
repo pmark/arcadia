@@ -78,7 +78,8 @@ Copy the row per build and record pass, fail or untested, with the baseline
 measurement, revised measurement, observation and evidence link for each trial.
 Keep the base open wherever physical evidence is missing or a requirement
 fails. Record the operator's explicit base UI and UX acceptance before opening
-the theme question. No 3D is part of this work.
+the theme question. No 3D is part of this work; the
+[rover world](rover-world.md), asked for separately, is off by default.
 
 ## Automated checks
 
@@ -89,7 +90,7 @@ the theme question. No 3D is part of this work.
 - `pnpm exec vitest run apps/web/src/a11y/themeBoundary.test.tsx apps/web/src/bundle3d.test.ts`
   is REQ-13: the same frozen, private snapshot with the sky visible, disabled
   or failed gives identical ranking, text, controls, approvals, focus and
-  accessibility, and the built bundle has no 3D dependency or rover asset
+  accessibility, and the built bundle keeps 3D inside the rover world's own chunk
   ([theme boundary](theme-boundary.md)).
 - `pnpm build:artifacts`, then
   `pnpm exec playwright test tests/e2e/project-focus-shared.spec.ts tests/e2e/zen-walk-away.spec.ts tests/e2e/zen-phone-launchpad.spec.ts`
