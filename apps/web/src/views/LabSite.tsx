@@ -6,7 +6,7 @@
  * publishes. Off (ARCADIA_LAB_SITE unset) it is the page of an experiment called "site", as before.
  */
 import { useEffect, useState, type ChangeEvent } from "react";
-import { LAYOUT_NAME, SITE_LAYOUTS, type LabSiteView, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece } from "../contract/labSite.ts";
+import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, type LabSiteView, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SiteSize } from "../contract/labSite.ts";
 import { useLab } from "../client/lab.ts";
 import { fixtureLabSite, httpLabSite, type LabSiteClient } from "../client/labSite.ts";
 import { holdPicture } from "../client/ask.ts";
@@ -17,7 +17,9 @@ import { ExperimentPage } from "./ExperimentPage.tsx";
 
 const STATUS: Record<PieceStatus, string> = { live: "On your site", up: "Goes up when you publish", down: "Comes down when you publish", you: "Only you" };
 let fixture: LabSiteClient | null = null;
-type Change = (c: SiteChange) => Promise<void>;
+/** Resolves true when the change was made. */
+type Change = (c: SiteChange) => Promise<boolean>;
+type Screen = { kind: "site" } | { kind: "arrange"; page: string } | { kind: "add" };
 
 export function LabSite() {
   const lab = useLab();
@@ -33,12 +35,15 @@ function SiteScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<SiteChange | null>(null);
+  const [screen, setScreen] = useState<Screen>({ kind: "site" });
+  // What the operator said for Iris, kept across screens and failures until she makes the change.
+  const [words, setWords] = useState("");
   const why = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   useEffect(() => {
     client.open().then((v) => (setView(v), setDid(v.did)), why);
   }, [client]);
   const change: Change = async (c) => {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setError(null);
     try {
@@ -46,8 +51,10 @@ function SiteScreen() {
       setView(report.view);
       setDid(report.did);
       setUndo(report.undo ?? null);
+      return true;
     } catch (e) {
       why(e);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -57,8 +64,9 @@ function SiteScreen() {
     <div className="lab-page stack site-page">
       <header className="panel stack lab-head">
         <div className="row">
-          <h1 className="t-title grow">Your site</h1>
-          <a className="btn btn-quiet" href={href({ name: "lab" })}>Lab</a>
+          <h1 className="t-title grow">{screen.kind === "arrange" ? "Arrange a page" : screen.kind === "add" ? "Add to your site" : "Your site"}</h1>
+          {screen.kind === "site" ? <button type="button" className="btn" onClick={() => setScreen({ kind: "add" })}>Add to your site</button> : null}
+          {screen.kind === "site" ? <a className="btn btn-quiet" href={href({ name: "lab" })}>Lab</a> : <button type="button" className="btn btn-quiet" onClick={() => setScreen({ kind: "site" })}>Your site</button>}
         </div>
         <p className="t-small lab-note">Nothing is public until you switch it on and press Publish.</p>
       </header>
@@ -72,13 +80,17 @@ function SiteScreen() {
           {undo && <button type="button" className="btn" disabled={busy} onClick={() => void change(undo)}>Undo</button>}
         </div>
       )}
-      <Pages pages={view.pages} busy={busy} change={change} />
-      <section className="panel stack lab-list" aria-labelledby="site-pieces-head">
-        <h2 className="t-heading" id="site-pieces-head">Experiments</h2>
-        <ul className="stack lab-rows">
-          {view.pieces.map((p) => <PieceRow key={p.id} piece={p} busy={busy} change={change} />)}
-        </ul>
-      </section>
+      {screen.kind === "arrange" && <Arrange view={view} pageId={screen.page} busy={busy} change={change} undo={undo} words={words} setWords={setWords} />}
+      {screen.kind === "add" && <AddScreen view={view} busy={busy} change={change} />}
+      {screen.kind === "site" && <Pages pages={view.pages} busy={busy} change={change} arrange={(page) => setScreen({ kind: "arrange", page })} />}
+      {screen.kind === "site" && (
+        <section className="panel stack lab-list" aria-labelledby="site-pieces-head">
+          <h2 className="t-heading" id="site-pieces-head">Experiments</h2>
+          <ul className="stack lab-rows">
+            {view.pieces.filter((p) => p.kind === "experiment").map((p) => <PieceRow key={p.id} piece={p} busy={busy} change={change} />)}
+          </ul>
+        </section>
+      )}
       <div className="panel row site-bar" role="status">
         <span className="grow">{view.pending === 0 ? "Everything you see is on your site." : `${view.pending} ${view.pending === 1 ? "change" : "changes"} only you can see`}</span>
         <button type="button" className="btn btn-primary" disabled title="Publishing comes in the next step of this plan">Publish</button>
@@ -87,7 +99,7 @@ function SiteScreen() {
   );
 }
 
-function Pages({ pages, busy, change }: { pages: SitePage[]; busy: boolean; change: Change }) {
+function Pages({ pages, busy, change, arrange }: { pages: SitePage[]; busy: boolean; change: Change; arrange: (page: string) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [layout, setLayout] = useState<SiteLayout>("front");
@@ -108,7 +120,7 @@ function Pages({ pages, busy, change }: { pages: SitePage[]; busy: boolean; chan
                 <span className="t-small lab-note">{LAYOUT_NAME[p.layout]} · {p.pieces} {p.pieces === 1 ? "piece" : "pieces"}</span>
               </span>
             </button>
-            {open === p.id && <PageEdit page={p} last={pages.length === 1} busy={busy} change={change} />}
+            {open === p.id && <PageEdit page={p} last={pages.length === 1} busy={busy} change={change} arrange={() => arrange(p.id)} />}
           </li>
         ))}
       </ul>
@@ -139,7 +151,7 @@ function LayoutPick({ value, onPick, busy, label }: { value: SiteLayout; onPick:
   );
 }
 
-function PageEdit({ page, last, busy, change }: { page: SitePage; last: boolean; busy: boolean; change: Change }) {
+function PageEdit({ page, last, busy, change, arrange }: { page: SitePage; last: boolean; busy: boolean; change: Change; arrange: () => void }) {
   const [title, setTitle] = useState(page.title);
   const same = !title.trim() || title.trim() === page.title;
   return (
@@ -152,19 +164,29 @@ function PageEdit({ page, last, busy, change }: { page: SitePage; last: boolean;
         <button type="submit" className="btn" disabled={busy || same}>Rename</button>
       </form>
       <LayoutPick value={page.layout} onPick={(l) => void change({ op: "layout", page: page.id, layout: l })} busy={busy} label="Layout" />
-      <div className="row">
+      <div className="row site-links">
+        <button type="button" className="btn btn-primary" onClick={arrange}>Arrange this page</button>
         <button type="button" className="btn" disabled={busy || last} onClick={() => void change({ op: "remove-page", page: page.id })}>Take this page off</button>
       </div>
     </div>
   );
 }
 
-function PieceRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
+function UsePicture({ piece, busy, change }: { piece: string; busy: boolean; change: Change }) {
   const pick = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) await change({ op: "cover", piece: p.id, picture: (await holdPicture(file)).id }).catch(() => undefined);
+    if (file) await change({ op: "cover", piece, picture: (await holdPicture(file)).id }).catch(() => undefined);
   };
+  return (
+    <label className="btn">
+      Use my picture
+      <input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy} onChange={(e) => void pick(e)} />
+    </label>
+  );
+}
+
+function PieceRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
   return (
     <li className="panel-sunken stack lab-row">
       <div className="row site-piece">
@@ -182,10 +204,7 @@ function PieceRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean;
           {p.kind === "experiment" && (
             <div className="row site-links">
               <button type="button" className="btn" disabled={busy} onClick={() => void change({ op: "capture", piece: p.id })}>Take a new picture</button>
-              <label className="btn">
-                Use my picture
-                <input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy} onChange={(e) => void pick(e)} />
-              </label>
+              <UsePicture piece={p.id} busy={busy} change={change} />
             </div>
           )}
         </div>
@@ -202,5 +221,182 @@ function Switch({ on, label, shown = false, busy, onFlip }: { on: boolean; label
       </span>
       {shown && <span>{label}</span>}
     </button>
+  );
+}
+
+/** The look's colours the page is drawn in (410-back-lab-velocity.css reads them). */
+const LOOK_VARS = { paper: "--l-paper", accent: "--l-accent", tile: "--l-tile", tileInk: "--l-tile-ink", drawn: "--l-drawn", drawnInk: "--l-drawn-ink" } as const;
+const SIZE_NAME: Record<SiteSize, string> = { small: "Small", medium: "Medium", large: "Large" };
+const newestFirst = (a: SitePiece, b: SitePiece) => (b.date ?? "").localeCompare(a.date ?? "");
+
+/** The page as visitors see it, in the site's look: tap a piece for what its layout lets change. */
+export function Arrange({ view, pageId, busy, change, undo, words, setWords }: { view: LabSiteView; pageId: string; busy: boolean; change: Change; undo: SiteChange | null; words: string; setWords: (w: string) => void }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const page = view.pages.find((p) => p.id === pageId);
+  if (!page) return <p className="panel lab-note">That page is gone.</p>;
+  const offers = LAYOUT_OFFERS[page.layout];
+  const byId = new Map(view.pieces.map((p) => [p.id, p]));
+  // A hidden piece keeps its place and isn't drawn; the feed is newest first whatever the places say.
+  const drawn = page.places.filter((p) => byId.get(p.piece)?.shown);
+  const order = page.layout === "feed" ? [...drawn].sort((a, b) => newestFirst(byId.get(a.piece)!, byId.get(b.piece)!)) : drawn;
+  const at = drawn.findIndex((p) => p.piece === picked);
+  const place = (places: SitePlace[]) => change({ op: "arrange", page: page.id, places });
+  const move = (by: -1 | 1) => {
+    const [a, b] = [page.places.indexOf(drawn[at]), page.places.indexOf(drawn[at + by])];
+    const next = [...page.places];
+    [next[a], next[b]] = [next[b], next[a]];
+    void place(next);
+  };
+  const look = view.look;
+  const unplaced = view.pieces.filter((p) => p.shown && !page.places.some((q) => q.piece === p.id));
+  return (
+    <>
+      <section className="panel stack" aria-labelledby="arrange-head">
+        <h2 className="t-heading" id="arrange-head">{page.title === LAYOUT_NAME[page.layout] ? page.title : `${page.title} · ${LAYOUT_NAME[page.layout]}`}</h2>
+        <div className="arrange-page" data-layout={page.layout} data-scheme={look.scheme} style={Object.fromEntries(Object.entries(LOOK_VARS).map(([k, v]) => [v, look.colors[k as keyof typeof LOOK_VARS]]))}>
+          {order.map((p, i) => {
+            const piece = byId.get(p.piece)!;
+            const size = page.layout === "gallery" ? (i === 0 ? "large" : "small") : page.layout === "feed" ? "medium" : p.size;
+            return (
+              <button key={p.piece} type="button" className={`arrange-piece size-${size}`} aria-pressed={picked === p.piece} aria-label={`${piece.title}${offers.sizes ? `, ${p.size}` : ""}, ${i + 1} of ${order.length}`} onClick={() => setPicked(picked === p.piece ? null : p.piece)}>
+                {piece.cover ? <img src={piece.cover} alt="" /> : <span className="arrange-drawn" aria-hidden="true">{piece.title}</span>}
+                <strong>{piece.title}</strong>
+                {(piece.line || piece.date) && <span className="arrange-line">{piece.kind === "post" ? piece.date : piece.line}</span>}
+                {page.layout === "feed" && piece.words && <span className="arrange-line">{piece.words.slice(0, 200)}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="row site-links" role="toolbar" aria-label={at >= 0 ? `Change ${byId.get(drawn[at].piece)!.title}` : "Tap a piece to change it"}>
+          {offers.sizes && SITE_SIZES.map((size) => (
+            <button key={size} type="button" className="btn" aria-pressed={at >= 0 && drawn[at].size === size} disabled={busy || at < 0} onClick={() => void place(page.places.map((p) => (p.piece === picked ? { ...p, size } : p)))}>{SIZE_NAME[size]}</button>
+          ))}
+          {offers.order && <button type="button" className="btn" disabled={busy || at <= 0} onClick={() => move(-1)}>Earlier</button>}
+          {offers.order && <button type="button" className="btn" disabled={busy || at < 0 || at >= drawn.length - 1} onClick={() => move(1)}>Later</button>}
+          <button type="button" className="btn" disabled={busy || at < 0} onClick={() => void place(page.places.filter((p) => p.piece !== picked)).then((ok) => ok && setPicked(null))}>Take off</button>
+          <button type="button" className="btn" disabled={busy || !undo} onClick={() => undo && void change(undo)}>Undo</button>
+        </div>
+        {page.layout === "feed" && <p className="t-small lab-note">A feed shows the newest first, all one size.</p>}
+        {unplaced.length > 0 && (
+          <ul className="stack lab-rows" aria-label="Shown pieces not on this page">
+            {unplaced.map((p) => (
+              <li key={p.id} className="row">
+                <span className="grow">{p.title}</span>
+                <button type="button" className="btn" disabled={busy} onClick={() => void place([...page.places, { piece: p.id, size: "small" }])}>Put on this page</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="stack" role="group" aria-label="Look">
+          <span className="t-label">Look</span>
+          <span className="seg site-seg">
+            {[...view.looks, ...(look.made ? [{ name: look.name, label: look.label }] : [])].map((l) => (
+              <button key={l.name} type="button" aria-pressed={look.name === l.name} disabled={busy || look.name === l.name} onClick={() => void change({ op: "arrange", look: l.name })}>{l.label}</button>
+            ))}
+          </span>
+        </div>
+      </section>
+      <form className="panel stack" onSubmit={(e) => (e.preventDefault(), words.trim() && void change({ op: "ask", page: page.id, words: words.trim() }).then((ok) => ok && setWords("")))}>
+        <label className="stack">
+          <span className="t-label">Or say what you want</span>
+          <textarea className="field" rows={3} maxLength={4000} value={words} onChange={(e) => setWords(e.target.value)} placeholder="Put the kite game first and make it big; a warm sunset look" />
+        </label>
+        {!view.iris && <p className="t-small lab-note">Iris isn't on this host, so your words wait here; tapping still works.</p>}
+        <div className="row">
+          <button type="submit" className="btn" disabled={busy || !words.trim()}>Ask Iris</button>
+        </div>
+      </form>
+    </>
+  );
+}
+
+/** One box for an https: address or a written post; then links, posts newest first, and the Lab's hidden experiments. */
+export function AddScreen({ view, busy, change }: { view: LabSiteView; busy: boolean; change: Change }) {
+  const [box, setBox] = useState("");
+  const [title, setTitle] = useState("");
+  const address = /^https:\/\/\S+$/.test(box.trim());
+  const submit = () => void change(address ? { op: "add-link", address: box.trim() } : { op: "add-post", words: box.trim(), ...(title.trim() ? { title: title.trim() } : {}) }).then((ok) => ok && (setBox(""), setTitle("")));
+  const links = view.pieces.filter((p) => p.kind === "link");
+  const posts = view.pieces.filter((p) => p.kind === "post").sort(newestFirst);
+  const hidden = view.pieces.filter((p) => p.kind === "experiment" && !p.shown);
+  return (
+    <>
+      <form className="panel stack" onSubmit={(e) => (e.preventDefault(), box.trim() && submit())}>
+        <label className="stack">
+          <span className="t-label">An https: address, or a post</span>
+          <textarea className="field" rows={4} maxLength={4000} value={box} onChange={(e) => setBox(e.target.value)} placeholder="https://… or what you want to say" />
+        </label>
+        {!address && box.trim() && (
+          <label className="stack">
+            <span className="t-label">Its title (optional)</span>
+            <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} autoComplete="off" />
+          </label>
+        )}
+        <div className="row">
+          <button type="submit" className="btn btn-primary" disabled={busy || !box.trim()}>{address ? "Add the link" : "Add the post"}</button>
+        </div>
+      </form>
+      {links.length > 0 && (
+        <section className="panel stack lab-list" aria-labelledby="site-links-head">
+          <h2 className="t-heading" id="site-links-head">Links</h2>
+          <ul className="stack lab-rows">{links.map((p) => <LinkRow key={`${p.id} ${p.title} ${p.line}`} piece={p} busy={busy} change={change} />)}</ul>
+        </section>
+      )}
+      {posts.length > 0 && (
+        <section className="panel stack lab-list" aria-labelledby="site-posts-head">
+          <h2 className="t-heading" id="site-posts-head">Posts, newest first</h2>
+          <ul className="stack lab-rows">{posts.map((p) => <PostRow key={`${p.id} ${p.words}`} piece={p} busy={busy} change={change} />)}</ul>
+        </section>
+      )}
+      <section className="panel stack lab-list" aria-labelledby="site-hidden-head">
+        <h2 className="t-heading" id="site-hidden-head">The Lab's hidden experiments</h2>
+        {hidden.length === 0 && <p className="t-small lab-note">Every experiment is on your site.</p>}
+        <ul className="stack lab-rows">
+          {hidden.map((p) => (
+            <li key={p.id} className="panel-sunken row lab-row">
+              <span className="grow lab-title">{p.title}</span>
+              <button type="button" className="btn" disabled={busy} aria-label={`Add ${p.title}`} onClick={() => void change({ op: "show", piece: p.id, shown: true })}>Add</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}
+
+function LinkRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
+  const [title, setTitle] = useState(p.title);
+  const [line, setLine] = useState(p.line ?? "");
+  return (
+    <li className="panel-sunken stack lab-row">
+      <div className="row site-piece">
+        {p.cover ? <img className="site-cover" src={p.cover} alt="" /> : <span className="site-cover site-card" aria-hidden="true">{p.title}</span>}
+        <a className="grow lab-title" href={p.address ?? undefined} target="_blank" rel="noopener noreferrer">{p.address}</a>
+      </div>
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), title.trim() && void change({ op: "edit-piece", piece: p.id, title: title.trim(), line: line.trim() }))}>
+        <label className="stack"><span className="t-label">Name</span><input className="field" value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} autoComplete="off" /></label>
+        <label className="stack"><span className="t-label">Line</span><input className="field" value={line} maxLength={160} onChange={(e) => setLine(e.target.value)} autoComplete="off" /></label>
+        <div className="row site-links">
+          <button type="submit" className="btn" disabled={busy || !title.trim() || (title.trim() === p.title && line.trim() === (p.line ?? ""))}>Save</button>
+          <UsePicture piece={p.id} busy={busy} change={change} />
+          <button type="button" className="btn" disabled={busy} onClick={() => void change({ op: "remove-piece", piece: p.id })}>Take off</button>
+        </div>
+      </form>
+    </li>
+  );
+}
+
+function PostRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
+  const [words, setWords] = useState(p.words ?? "");
+  return (
+    <li className="panel-sunken stack lab-row">
+      <form className="stack" onSubmit={(e) => (e.preventDefault(), words.trim() && void change({ op: "edit-post", piece: p.id, words: words.trim(), ...(p.title !== p.date ? { title: p.title } : {}) }))}>
+        <label className="stack"><span className="lab-title">{p.title}</span>{p.title !== p.date && <span className="t-small lab-note">{p.date}</span>}<textarea className="field" rows={3} maxLength={4000} value={words} onChange={(e) => setWords(e.target.value)} /></label>
+        <div className="row site-links">
+          <button type="submit" className="btn" disabled={busy || !words.trim() || words.trim() === p.words}>Save</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void change({ op: "remove-piece", piece: p.id })}>Take off</button>
+        </div>
+      </form>
+    </li>
   );
 }

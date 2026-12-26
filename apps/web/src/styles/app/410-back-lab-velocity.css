@@ -151,6 +151,59 @@
   gap: var(--space-gap-related);
   border: 1px solid var(--color-line-strong);
 }
+/* Arrange a page: the page in the site's own look (--l-* from site.json), in its layout's shapes. */
+.arrange-page {
+  display: grid;
+  gap: var(--space-gap-related);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: var(--space-inset-card);
+  background: var(--l-paper);
+}
+.arrange-page[data-layout="wall"],
+.arrange-page[data-layout="gallery"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+.arrange-piece {
+  display: grid;
+  gap: var(--space-gap-tight);
+  align-content: start;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-tight);
+  border: 1px solid currentColor;
+  background: var(--l-tile);
+  color: var(--l-tile-ink);
+  text-align: left;
+}
+.arrange-piece[aria-pressed="true"] {
+  outline: thick solid var(--l-accent);
+  outline-offset: 1px;
+}
+.arrange-piece img,
+.arrange-drawn {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+.arrange-drawn {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--l-drawn);
+  color: var(--l-drawn-ink);
+}
+.arrange-line {
+  font-size: var(--type-small-size);
+}
+.arrange-page[data-layout="front"] .size-large,
+.arrange-page[data-layout="gallery"] .size-large,
+.arrange-page[data-layout="feed"] .arrange-piece {
+  grid-column: 1 / -1;
+}
+.arrange-page[data-layout="wall"] .size-large .arrange-drawn,
+.arrange-page[data-layout="wall"] .size-large img {
+  aspect-ratio: 3 / 4;
+}
 
 /* Velocity (docs/design/velocity/README.md): merged filled, planned outlined, change in ink. */
 .velocity-page,

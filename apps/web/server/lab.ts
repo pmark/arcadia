@@ -28,8 +28,9 @@ import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource 
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
-import { LAB_SITE_COVER_PREFIX, type LabSiteView, type SiteChange, type SiteChangeReport } from "../src/contract/labSite.ts";
-import { applyChange, bringUpToDate, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, siteView, upToDatePlan, writeDoc, writeWhole, type Capture } from "./labSite.ts";
+import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport } from "../src/contract/labSite.ts";
+import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
+import { addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
 
@@ -115,6 +116,10 @@ export interface LabOptions {
   pictures?: { held(id: string): Picture | null };
   /** Takes a piece's picture for Your site; default: headless Chromium on this host (labSite.ts). */
   capture?: Capture;
+  /** Iris for Your site's words (one tool-less turn, agentSdkRuntime.ts); absent, words are kept and tapping still works. */
+  siteIris?: SiteIris;
+  /** How the host reads another site's page (publicFetch.ts); tests stand in for the network. */
+  fetch?: FetchOptions;
 }
 
 export interface ExperimentContext {
@@ -867,8 +872,32 @@ export function createLab(opts: LabOptions): Lab {
   const siteViewOf = (lab: Found, did: string[]) => {
     const doc = readDoc(lab.path);
     if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
-    return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
+    return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
   };
+
+  /** A free piece id from words: not an experiment's, a piece's, a page's or the site's own. */
+  const freeId = (lab: Found, doc: Record<string, unknown>, from: string) => {
+    const taken = new Set([...experimentNames(lab), ...SITE_RESERVED, ...[doc.pieces, doc.pages].flatMap((l) => (Array.isArray(l) ? l.map((e) => (e as { id?: string })?.id) : []))]);
+    const id = pageIdFrom(from);
+    let at = id;
+    for (let n = 2; taken.has(at) || existsSync(join(lab.path, "site", "posts", `${at}.md`)); n++) at = `${id}-${n}`;
+    return at;
+  };
+  const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+
+  /** Reads a link's page (and its picture) on this host before the change is queued, so a slow site holds nothing up. */
+  async function readLink(address: string): Promise<{ title: string; line: string; picture: { ext: string; bytes: Buffer } | null; problem: string | null }> {
+    const host = new URL(address).host;
+    try {
+      const page = await fetchPublic(address, opts.fetch);
+      const found = page.type.includes("html") ? linkDetails(page.body.toString("utf8"), page.url) : { title: host, line: "", picture: null };
+      const image = found.picture ? await fetchPublic(found.picture, { ...opts.fetch, maxBytes: 2_000_000 }).catch(() => null) : null;
+      const ext = image && PICTURE_EXT[image.type as keyof typeof PICTURE_EXT];
+      return { title: found.title, line: found.line, picture: image && ext ? { ext, bytes: image.body } : null, problem: null };
+    } catch (error) {
+      return { title: host, line: "", picture: null, problem: error instanceof Error ? error.message : String(error) };
+    }
+  }
 
   async function takePicture(lab: Found, id: string, did: string[]): Promise<Buffer | null> {
     if (!experimentNames(lab).includes(id)) throw new OperatorError("not_found", `Only an experiment's picture can be taken; there's no experiment called ${id}.`);
@@ -938,6 +967,22 @@ export function createLab(opts: LabOptions): Lab {
 
     async changeSite(change) {
       siteOff();
+      if (change.op === "ask") {
+        const lab = await need();
+        const view = siteViewOf(lab, []);
+        const page = view.pages.find((p) => p.id === change.page);
+        if (!page) throw new OperatorError("not_found", `There's no page called ${change.page}.`);
+        if (!opts.siteIris) throw new OperatorError("unavailable", "Iris isn't on this host (she needs the Agent SDK coordinator). Your words are kept, and tapping still works.");
+        const reply = await opts.siteIris(siteIrisPrompt(view, page, change.words)).catch((error: unknown) => {
+          throw new OperatorError("unavailable", `Iris couldn't answer (${error instanceof Error ? error.message : String(error)}). Your words are kept, and tapping still works.`);
+        });
+        const { change: arrange, said } = siteIrisChange(lab.path, view, page, reply);
+        if (!arrange) return { did: said, view };
+        const report = await this.changeSite(arrange);
+        return { ...report, did: [...said, ...report.did, "Only you can see it until you publish; Undo puts it back."] };
+      }
+      const link = change.op === "add-link" ? (addressProblem(new URL(change.address)) ?? (await readLink(change.address))) : null;
+      if (typeof link === "string") throw new OperatorError("invalid", `Your site links only to public https: addresses. ${link}`);
       const picture = change.op === "cover" ? heldPictures([change.picture])[0] : null;
       return serial(async () => {
         const lab = await need();
@@ -958,18 +1003,61 @@ export function createLab(opts: LabOptions): Lab {
           did.push(`${change.piece} has your picture now.`);
           await commitSite(lab, `Use the operator's picture for ${change.piece}`, ["site/covers"], did);
         }
-        const done = applyChange(doc, change, { experiments: names });
+        const files = ["site/site.json"];
+        const pieces = (Array.isArray(doc.pieces) ? doc.pieces : (doc.pieces = [])) as Record<string, unknown>[];
+        const entry = "piece" in change ? pieces.find((p) => p?.id === change.piece) : undefined;
+        let undo: SiteChange | undefined;
+        const mark = did.length;
+        if (change.op === "add-link" && link) {
+          const id = freeId(lab, doc, new URL(change.address).hostname.replace(/^www\./, ""));
+          pieces.push({ id, kind: "link", shown: true, address: change.address, title: link.title, ...(link.line ? { line: link.line } : {}) });
+          if (link.picture) {
+            setCover(lab, id, link.picture.ext, link.picture.bytes);
+            files.push("site/covers");
+          }
+          did.push(link.problem ? `Couldn't read ${new URL(change.address).host} (${link.problem}); the link is named by its address. Change its name and line below.` : `Added a link to ${link.title}${link.picture ? ", with its picture" : ""}. Change its name, line or picture below.`);
+          undo = { op: "remove-piece", piece: id };
+        } else if (change.op === "add-post") {
+          const id = freeId(lab, doc, change.title ?? change.words.split(/\s+/).slice(0, 6).join(" "));
+          writePostFile(lab.path, id, { title: change.title, date: today(), words: change.words });
+          pieces.push({ id, kind: "post", shown: true });
+          files.push(`site/posts/${id}.md`);
+          did.push(`Added the post ${change.title ?? id}, dated today; it goes up when you publish.`);
+          undo = { op: "remove-piece", piece: id };
+        } else if (change.op === "edit-post") {
+          const was = entry?.kind === "post" ? readPostFile(lab.path, change.piece) : null;
+          if (!was) throw new OperatorError("not_found", `There's no post called ${change.piece}.`);
+          writePostFile(lab.path, change.piece, { title: change.title, date: was.date, words: change.words });
+          files.push(`site/posts/${change.piece}.md`);
+          did.push(`Saved the post ${change.title ?? change.piece}; it keeps its date.`);
+          undo = { op: "edit-post", piece: change.piece, words: was.words, ...(was.title ? { title: was.title } : {}) };
+        }
+        // A look made from words is checked however it arrives (Iris, Undo or the API): it must read before it is saved.
+        const look = change.op === "arrange" && change.look && typeof change.look === "object" ? checkLook(lab.path, change.look) : null;
+        if (typeof look === "string") throw new OperatorError("invalid", look);
+        const done = applyChange(doc, look && change.op === "arrange" ? { ...change, look: look.look } : change, { experiments: names });
+        if (change.op === "remove-piece" && entry?.kind === "post") {
+          const post = readPostFile(lab.path, change.piece);
+          rmSync(join(lab.path, "site", "posts", `${change.piece}.md`), { force: true });
+          files.push(`site/posts/${change.piece}.md`);
+          if (done.undo?.op === "restore-piece") done.undo.post = post?.source ?? null;
+        }
+        if (change.op === "restore-piece" && change.post !== null) {
+          writeWhole(join(lab.path, "site", "posts", `${String(change.entry.id)}.md`), change.post);
+          files.push(`site/posts/${String(change.entry.id)}.md`);
+        }
+        undo ??= done.undo;
         if (change.op !== "capture" && change.op !== "cover") {
           writeDoc(lab.path, doc);
           did.push(...done.did);
-          await commitSite(lab, `Site: ${done.did[0]?.replace(/\.$/, "") ?? change.op}`, ["site/site.json"], did);
+          await commitSite(lab, `Site: ${(did[mark] ?? done.did[0])?.replace(/\.$/, "").slice(0, 70) ?? change.op}`, files, did);
         }
         // A piece switched on without a picture gets one taken from it running, after this change.
         if (change.op === "show" && change.shown && names.includes(change.piece) && !coverOf(lab.path, change.piece)) {
           did.push(`Taking ${change.piece}'s picture on this computer; until then it shows its title card.`);
           void takeBackgroundPicture(lab, change.piece);
         }
-        return { did, view: siteViewOf(lab, []), ...(done.undo ? { undo: done.undo } : {}) };
+        return { did, view: siteViewOf(lab, []), ...(undo ? { undo } : {}) };
       });
     },
 

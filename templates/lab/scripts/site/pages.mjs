@@ -20,8 +20,14 @@ const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const host = (address) => new URL(address).host;
 const here = (href) => href || "./";
 
-/** A shipped look by name; anything else is newsprint, named. */
+/** A shipped look by name, or a look made from words ({ label, base, scheme, colors }) on a shipped look's shape; anything else is newsprint, named. */
 export function readLook(name) {
+  if (name && typeof name === "object" && !Array.isArray(name)) {
+    const { look } = readLook(LOOKS.includes(name.base) ? name.base : "newsprint");
+    const colors = { ...look.colors };
+    for (const [k, v] of Object.entries(name.colors ?? {})) if (k in colors && COLOR.test(v)) colors[k] = v;
+    return { look: { ...look, label: text(name.label) ?? "Made from words", scheme: name.scheme === "dark" ? "dark" : "light", colors, types: undefined } };
+  }
   const known = LOOKS.includes(name);
   const look = JSON.parse(readFileSync(new URL(`./looks/${known ? name : "newsprint"}.json`, import.meta.url), "utf8"));
   return { look, problem: name === undefined || known ? undefined : `look "${String(name).slice(0, 40)}" isn't one of ${LOOKS.join(", ")}; newsprint is used` };

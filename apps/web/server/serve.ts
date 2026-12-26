@@ -25,7 +25,7 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
 import { createLabIdeas } from "./labIdeas.ts";
-import { createAgentSdkIris } from "./agentSdkRuntime.ts";
+import { createAgentSdkIris, createAgentSdkSiteIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
 import { liveAskCount } from "../../../src/loop/liveAsks.ts";
@@ -427,8 +427,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
-  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined }) : undefined;
-  // The Lab's idea board keeps ideas on the host; Iris reads them only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
+  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined, siteIris: coordinator && (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() === "agent-sdk" ? createAgentSdkSiteIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined }) : undefined;
+  // The Lab's idea board and Your site reach Iris only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
   const chat = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   const labIdeas = lab
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })

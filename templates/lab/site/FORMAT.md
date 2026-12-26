@@ -31,7 +31,7 @@ site until its piece is listed here with `"shown": true`.
 | `name` | The site's name, at the top of every page. |
 | `address` | The site's own `https:` address, optional. With it the feed's addresses are absolute. |
 | `maker` | Who made the site, for the feed. Default: `name`. |
-| `look` | `newsprint` (the default) or `night`. A look sets type, colour and shape only; it never changes a piece, its size, its place or its words. Each is a file in `scripts/site/looks/`. |
+| `look` | `newsprint` (the default) or `night`, each a file in `scripts/site/looks/`; or a look made from words, `{ "label", "base": "newsprint" \| "night", "scheme": "light" \| "dark", "colors": { "paper": "#rrggbb", … } }`, which takes its shape and any colour it leaves out from `base`. A look sets type, colour and shape only; it never changes a piece, its size, its place or its words. The Operator app checks a made look's words reach 4.5:1 on their ground before it saves one. |
 | `pages` | The site's pages, below. Missing means one front page with every shown piece. |
 | `pieces` | One entry per piece. |
 

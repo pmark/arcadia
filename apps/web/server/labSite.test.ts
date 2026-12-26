@@ -68,7 +68,7 @@ describe("Your site", () => {
       ["hello", false, "you"],
       ["kites", false, "you"]
     ]);
-    expect(view.pages).toEqual([{ id: "front", title: "Front page", layout: "front", pieces: 0 }]);
+    expect(view.pages).toEqual([{ id: "front", title: "Front page", layout: "front", pieces: 0, places: [] }]);
     expect(view.risk).toBeNull();
     expect(subjects(lab)[0]).toBe("Add the files for the Lab's own site");
     expect(git(lab, "status", "--porcelain")).toBe("");
@@ -218,5 +218,126 @@ describe("Your site", () => {
     expect(pendingChanges(doc, null)).toBe(3);
     expect(pendingChanges(doc, structuredClone(doc))).toBe(0);
     expect(pendingChanges({ ...doc, look: "night", pieces: [{ id: "a", shown: false }, { id: "c", shown: true }] }, doc)).toBe(2);
+  });
+});
+
+describe("Arrange a page and Add to your site", () => {
+  const html = '<title>Ignored</title><meta property="og:title" content="Kite shop"><meta name="description" content="Kites for every wind"><meta property="og:image" content="/k.png">';
+  const fetch = {
+    resolve: async (host: string) => (host === "kites.example" ? ["93.184.216.34"] : host === "inside.example" ? ["192.168.1.9"] : []),
+    get: async (url: URL) => ({ status: 200, location: null, type: url.pathname.endsWith(".png") ? "image/png" : "text/html", body: (async function* () { yield url.pathname.endsWith(".png") ? PNG : Buffer.from(html); })(), close: () => undefined })
+  };
+  async function opened(siteIris?: (prompt: string) => Promise<string>) {
+    const lab = earlierLab();
+    const source = { portfolio: async () => ({ projects: [{ slug: "lab", title: "Lab" }] }), project: async () => ({ slug: "lab", title: "Lab", repoPath: lab, tasks: [] }) } as unknown as OperatorSource;
+    const l = createLab({ source, stateDir: mkdtempSync(join(tmpdir(), "lab-site-state-")), env: { ARCADIA_LAB_SITE: "1" }, capture: async () => PNG, fetch, siteIris });
+    await l.site();
+    await l.changeSite({ op: "show", piece: "hello", shown: true });
+    await l.changeSite({ op: "show", piece: "kites", shown: true });
+    return { lab, l };
+  }
+
+  it("arranges a page by its places, refuses an unknown piece, and Undo puts the places back", async () => {
+    const { lab, l } = await opened();
+    expect((await l.site()).pages[0].places).toEqual([{ piece: "hello", size: "small" }, { piece: "kites", size: "small" }]);
+    const report = await l.changeSite({ op: "arrange", page: "front", places: [{ piece: "kites", size: "large" }, { piece: "hello", size: "small" }] });
+    expect(site(lab).pages?.[0]).toEqual({ id: "front", layout: "front", places: [{ piece: "kites", size: "large" }, { piece: "hello", size: "small" }] });
+    expect(report.undo).toEqual({ op: "arrange", page: "front", places: null });
+    await l.changeSite(report.undo!);
+    expect(site(lab).pages?.[0]).toEqual({ id: "front", layout: "front" });
+    await expect(l.changeSite({ op: "arrange", page: "front", places: [{ piece: "nope", size: "small" }] })).rejects.toThrow(/no piece called nope/);
+    expect(checkSiteChange({ op: "arrange", page: "front", places: [{ piece: "hello", size: "huge" }] })).toMatch(/^Send /);
+  });
+
+  it("sends words to Iris and applies only her arrangement and look, checked, as a change with Undo", async () => {
+    const prompts: string[] = [];
+    const iris = async (prompt: string) => (prompts.push(prompt), JSON.stringify({ say: "Kites first, big, in a sunset.", places: [{ piece: "kites", size: "large" }, { piece: "ghost", size: "large" }, { piece: "hello", size: "medium" }], look: { label: "Sunset", base: "newsprint", scheme: "light", colors: { paper: "#ffffff", ink: "#eeeeee", accent: "#ff7a00" } }, pieces: [{ id: "hello", shown: false }], name: "Hacked" }));
+    const { lab, l } = await opened(iris);
+    const before = site(lab);
+    const report = await l.changeSite({ op: "ask", page: "front", words: "Kites first and big, with a sunset look" });
+    expect(prompts[0]).toContain('"Kites first and big, with a sunset look"');
+    const after = site(lab) as ReturnType<typeof site> & { name: string; look: { label: string; colors: Record<string, string> } };
+    expect(after.pages?.[0].places).toEqual([{ piece: "kites", size: "large" }, { piece: "hello", size: "medium" }]);
+    expect(after.pieces).toEqual(before.pieces);
+    expect(after.name).toBe("Lab");
+    expect(after.look.label).toBe("Sunset");
+    const { contrast } = await import("./labSite.ts");
+    expect(contrast(after.look.colors.ink, after.look.colors.paper)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#ffffff", after.look.colors.accent)).toBeGreaterThanOrEqual(4.5);
+    expect(report.did.join(" ")).toMatch(/Iris: Kites first[\s\S]*Left out 1 place[\s\S]*the words were too faint to read \(1\.2:1\), so they are darker now[\s\S]*Undo puts it back/);
+    expect(report.view.look).toMatchObject({ label: "Sunset", made: true });
+    await l.changeSite(report.undo!);
+    // Back as it was: the one front page (now written out) without places, and no look of its own.
+    expect(site(lab)).toEqual({ ...before, pages: [{ id: "front", layout: "front" }] });
+  });
+
+  it("refuses a look that isn't colours with a plain reason, and keeps the words when Iris can't answer", async () => {
+    const { lab, l } = await opened(async () => JSON.stringify({ look: { colors: { ink: "dark blue" } } }));
+    const refused = await l.changeSite({ op: "ask", page: "front", words: "dark blue words" });
+    expect(refused.did).toEqual(['Iris gave ink as "dark blue", which isn\'t a colour, so the look stays as it was.', "Nothing on the page or in the look changed."]);
+    expect(refused.undo).toBeUndefined();
+    expect((site(lab) as { look?: unknown }).look).toBeUndefined();
+    await l.changeSite({ op: "arrange", look: { label: "Pale", base: "newsprint", scheme: "light", colors: { ink: "#fbf2e0" } } });
+    const { contrast } = await import("./labSite.ts");
+    expect(contrast((site(lab) as unknown as { look: { colors: { ink: string } } }).look.colors.ink, "#fbf2e1")).toBeGreaterThanOrEqual(4.5);
+    const down = await opened(async () => Promise.reject(new Error("she took too long.")));
+    await expect(down.l.changeSite({ op: "ask", page: "front", words: "bigger" })).rejects.toThrow("Iris couldn't answer (she took too long.). Your words are kept, and tapping still works.");
+    const none = await opened();
+    await expect(none.l.changeSite({ op: "ask", page: "front", words: "bigger" })).rejects.toThrow(/Iris isn't on this host[\s\S]*tapping still works/);
+    await none.l.changeSite({ op: "arrange", page: "front", places: [{ piece: "hello", size: "large" }] });
+    expect(site(none.lab).pages?.[0].places).toEqual([{ piece: "hello", size: "large" }]);
+  });
+
+  it("turns an https: address into a shown link with its title, line and picture, which the operator can change", async () => {
+    const { lab, l } = await opened();
+    const report = await l.changeSite({ op: "add-link", address: "https://kites.example/shop" });
+    const link = report.view.pieces.find((p) => p.kind === "link")!;
+    expect(link).toMatchObject({ id: "kites-example", title: "Kite shop", line: "Kites for every wind", address: "https://kites.example/shop", shown: true, status: "up" });
+    expect(readFileSync(join(lab, "site/covers/kites-example.png"))).toEqual(PNG);
+    const edited = await l.changeSite({ op: "edit-piece", piece: "kites-example", title: "My kites", line: "" });
+    expect(edited.view.pieces.find((p) => p.id === "kites-example")).toMatchObject({ title: "My kites", line: null });
+    await l.changeSite(edited.undo!);
+    expect(site(lab).pieces.find((p) => p.id === "kites-example")).toMatchObject({ title: "Kite shop", line: "Kites for every wind" });
+    await expect(l.changeSite({ op: "add-link", address: "https://10.0.0.1/" })).rejects.toThrow(/public https: addresses\. 10\.0\.0\.1 is this computer or a private network/);
+    const inside = await l.changeSite({ op: "add-link", address: "https://inside.example/" });
+    expect(inside.did.join(" ")).toMatch(/Couldn't read inside\.example \(inside\.example points at 192\.168\.1\.9/);
+    expect(existsSync(join(lab, "site/covers/inside-example.png"))).toBe(false);
+  });
+
+  it("keeps a post as one dated file in site/posts/, edits and removes it with Undo, and lists the feed newest first", async () => {
+    const { lab, l } = await opened();
+    const made = await l.changeSite({ op: "add-post", title: "Kites are back", words: "The wind is up.\n\nCome and fly." });
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toBe(`---\ntitle: Kites are back\ndate: ${today}\n---\nThe wind is up.\n\nCome and fly.\n`);
+    expect(made.view.pieces.find((p) => p.id === "kites-are-back")).toMatchObject({ kind: "post", shown: true, date: today, words: "The wind is up.\n\nCome and fly." });
+    const edited = await l.changeSite({ op: "edit-post", piece: "kites-are-back", title: "Kites are back", words: "Calm today." });
+    expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toContain(`date: ${today}\n---\nCalm today.`);
+    await l.changeSite(edited.undo!);
+    expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toContain("The wind is up.");
+    await l.changeSite({ op: "add-page", title: "Kite wall", layout: "wall" });
+    const front = [{ piece: "hello", size: "small" }, { piece: "kites-are-back", size: "large" }] as const;
+    const wall = [{ piece: "kites-are-back", size: "medium" }] as const;
+    await l.changeSite({ op: "arrange", page: "front", places: [...front] });
+    await l.changeSite({ op: "arrange", page: "kite-wall", places: [...wall] });
+    const gone = await l.changeSite({ op: "remove-piece", piece: "kites-are-back" });
+    expect(existsSync(join(lab, "site/posts/kites-are-back.md"))).toBe(false);
+    expect(git(lab, "status", "--porcelain")).toBe("");
+    const remaining = gone.view.pages.find((p) => p.id === "front")!.places;
+    const rearranged = await l.changeSite({ op: "arrange", page: "front", places: remaining.map((p) => ({ ...p, size: "medium" })) });
+    expect(rearranged.view.pages.find((p) => p.id === "front")?.places).toEqual([{ piece: "hello", size: "medium" }]);
+    expect(gone.view.pages.find((p) => p.id === "kite-wall")?.places).toEqual([]);
+    const undo = checkSiteChange(JSON.parse(JSON.stringify(gone.undo)));
+    if (typeof undo === "string") throw new Error(undo);
+    await l.changeSite(undo);
+    expect(site(lab).pages?.map((p) => p.places)).toEqual([
+      [{ piece: "hello", size: "medium" }, front[1]],
+      wall,
+    ]);
+    expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toContain("The wind is up.");
+    expect(subjects(lab)[0]).toMatch(/^Site: Brought kites-are-back back/);
+    // Each post carries its file's date, which the feed sorts by, newest first.
+    writeFileSync(join(lab, "site/posts/old.md"), "---\ndate: 2020-01-01\n---\nLong ago.\n");
+    writeFileSync(join(lab, "site/site.json"), JSON.stringify({ ...site(lab), pieces: [...site(lab).pieces, { id: "old", kind: "post", shown: true }] }));
+    expect((await l.site()).pieces.filter((p) => p.kind === "post").map((p) => p.date)).toEqual([today, "2020-01-01"]);
   });
 });

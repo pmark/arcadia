@@ -7,8 +7,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { buildSite, listFiles } from "../templates/lab/scripts/build-site.mjs";
-import { LAYOUTS } from "../templates/lab/scripts/site/pages.mjs";
+import { buildSite, listFiles, readPost } from "../templates/lab/scripts/build-site.mjs";
+import { LAYOUTS, readLook, siteCss } from "../templates/lab/scripts/site/pages.mjs";
+import { writePostFile } from "../apps/web/server/labSite.ts";
 import { labSiteFixture } from "./fixtures/labSiteFixture.mjs";
 
 const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
@@ -229,5 +230,16 @@ describe("the site's pages", () => {
     expect(front.querySelector('[data-piece="shop"] .button')?.getAttribute("href")).toBe("https://shop.example/a?b=1&c=2");
     expect(doc(read("words/index.html")).querySelector(".words")?.textContent).toContain("<script>window.__ran=1</script>");
     expect(front.querySelectorAll("img[onerror], script")).toHaveLength(0);
+  });
+
+  it("reads a post the Operator app wrote, and draws a look made from words on a shipped look's shape", () => {
+    const lab = labSiteFixture();
+    writePostFile(lab, "kites", { title: "Kites: back", date: "2026-12-20", words: "Up.\n\nAway." });
+    expect(readPost(readFileSync(path.join(lab, "site/posts/kites.md"), "utf8")).post).toMatchObject({ title: "Kites: back", date: "2026-12-20", words: "Up.\n\nAway." });
+    const css = siteCss(readLook({ label: "Sunset", base: "night", scheme: "dark", colors: { paper: "#331100", ink: "#fff5e0", accent: "bad" } }).look);
+    expect(css).toContain("--c-paper: #331100;");
+    expect(css).toContain("--c-ink: #fff5e0;");
+    expect(css).toContain("--c-accent: #ffd84a;");
+    expect(css).toContain("color-scheme: dark;");
   });
 });
