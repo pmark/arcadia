@@ -3,6 +3,13 @@
 // wrangler.jsonc serves public-site/, never experiments/. Building publishes
 // nothing. The format it reads is described in site/FORMAT.md.
 //
+// Every shown experiment plays from /play/<name>/, a shell that runs it in a
+// sandboxed frame and keeps what it saves in the visitor's own browser
+// (scripts/site/shell.js); its _lab/lab.js is the site's (scripts/site/lab.js),
+// which asks that shell instead of a server. public-site/_headers gives the
+// piece's raw files a sandbox CSP and CORS, so opened directly they are still
+// opaque. The site has no server store.
+//
 //   node scripts/build-site.mjs           build, and say what was left out
 //   node scripts/build-site.mjs --json    the same, as one JSON report
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
@@ -15,6 +22,59 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
 const RESERVED = new Set(["_lab", "play", "posts", "embed.js", "lab-site.json", "feed.xml", "index.html"]);
+const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
+
+/** The sandbox a piece runs in, as frame attribute and as CSP: scripts, forms, popups (sandboxed too), dialogs, downloads, pointer lock; never same-origin. */
+export const PIECE_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock";
+/** Cloudflare reads at most this many rules from _headers. */
+export const MAX_HEADER_RULES = 100;
+
+/**
+ * public-site/_headers for the shown experiments ({ id, embed }). A piece's raw
+ * files (/<id>/*, and the shared /_lab/*) are sandboxed by CSP and readable
+ * from the frame's opaque origin, so module scripts and fonts load. Its shell
+ * (/play/<id>/*) may frame only this site's files. Both may sit on any other
+ * site's page unless the piece's embedding is off: frame-ancestors checks
+ * every page above, so the raw files allow what their shell allows.
+ */
+export function siteHeaders(experiments) {
+  const ancestors = (embed) => (embed ? "*" : "'self'");
+  const raw = (embed) => [`Content-Security-Policy: sandbox ${PIECE_SANDBOX}; frame-ancestors ${ancestors(embed)}`, "Access-Control-Allow-Origin: *", "Cross-Origin-Resource-Policy: cross-origin", "Referrer-Policy: no-referrer"];
+  const shell = (embed) => [
+    `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${ancestors(embed)}`,
+    "Referrer-Policy: no-referrer"
+  ];
+  const rules = [
+    ["/*", ["X-Content-Type-Options: nosniff"]],
+    ["/_lab/*", raw(true)]
+  ];
+  for (const p of experiments) rules.push([`/${p.id}/*`, raw(p.embed)], [`/play/${p.id}/*`, shell(p.embed)]);
+  if (rules.length > MAX_HEADER_RULES) throw new Error(`The site can show up to ${(MAX_HEADER_RULES - 2) / 2} experiments at once; switch some off and build again`);
+  return `# Made by scripts/build-site.mjs: each shown piece's raw files are sandboxed, and its shell is /play/<piece>/.\n${rules.map(([path, lines]) => `${path}\n${lines.map((l) => `  ${l}`).join("\n")}`).join("\n")}\n`;
+}
+
+/** /play/<id>/: the piece in a sandboxed frame without allow-same-origin, and the shell that keeps its saves. */
+export function shellPage(piece) {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="lab-piece" content="${escape(piece.id)}" />
+    <title>${escape(piece.title ?? piece.id)}</title>
+    <link rel="stylesheet" href="../shell.css" />
+    <script src="../shell.js"></script>
+  </head>
+  <body>
+    <iframe src="../../${escape(piece.id)}/" data-piece="${escape(piece.id)}" title="${escape(piece.title ?? piece.id)}" sandbox="${PIECE_SANDBOX}" allow="autoplay; fullscreen" referrerpolicy="no-referrer"></iframe>
+  </body>
+</html>
+`;
+}
+
+const SHELL_CSS = `html, body { margin: 0; height: 100%; background: Canvas; color-scheme: light dark; }
+iframe { display: block; border: 0; width: 100%; height: 100dvh; }
+`;
 
 /** File types a shown piece may publish. Anything else (Markdown, patches, scripts in other languages, source maps) stays home. */
 export const WEB_TYPES = new Set([
@@ -125,7 +185,9 @@ export function readPost(source) {
 
 // ---- building ----
 
-const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+function escape(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
 const inside = (root, full) => full === root || full.startsWith(root + sep);
 
 function experimentMeta(experiments, id) {
@@ -228,7 +290,10 @@ export function buildSite(lab) {
       }
       left.push(...skipped.map((s) => `${piece.id}/${s}`));
       for (const u of uses) lab_.add(u);
-      shown.push({ ...piece, title: piece.title ?? text(meta.title), line: piece.line ?? text(meta.about), href: `${piece.id}/` });
+      const played = { ...piece, title: piece.title ?? text(meta.title), line: piece.line ?? text(meta.about), href: `play/${piece.id}/` };
+      mkdirSync(join(work, "play", piece.id), { recursive: true });
+      writeFileSync(join(work, "play", piece.id, "index.html"), shellPage(played));
+      shown.push(played);
     } else if (piece.kind === "post") {
       const file = join(lab, "site", "posts", `${piece.id}.md`);
       let read;
@@ -250,6 +315,16 @@ export function buildSite(lab) {
     } else {
       shown.push({ ...piece, title: piece.title ?? piece.address, href: piece.address });
     }
+  }
+  const played = shown.filter((p) => p.kind === "experiment");
+  if (played.length) {
+    writeFileSync(join(work, "play", "shell.js"), HERE("shell.js"));
+    writeFileSync(join(work, "play", "shell.css"), SHELL_CSS);
+  }
+  // On the site, lab.js asks the piece's shell; the Lab's own (which asks the Operator app's store) never leaves.
+  if (lab_.delete("lab.js")) {
+    mkdirSync(join(work, "_lab"), { recursive: true });
+    writeFileSync(join(work, "_lab", "lab.js"), HERE("lab.js"));
   }
   for (const file of [...lab_].sort()) {
     const src = join(experiments, "_lab", ...file.split("/"));
@@ -281,8 +356,14 @@ export function buildSite(lab) {
     .join("\n");
   writeFileSync(join(work, "index.html"), page(name, `    <main>\n      <h1>${escape(name)}</h1>\n      <ul>\n${items}\n      </ul>\n    </main>`));
   writeFileSync(join(work, "site.css"), CSS);
+  try {
+    writeFileSync(join(work, "_headers"), siteHeaders(played));
+  } catch (error) {
+    rmSync(work, { recursive: true, force: true });
+    throw error;
+  }
   const files = listFiles(work);
-  const bad = files.filter((f) => f.split("/").some((s) => s.startsWith(".")) || !WEB_TYPES.has(extname(f).toLowerCase()));
+  const bad = files.filter((f) => f !== "_headers" && (f.split("/").some((s) => s.startsWith(".")) || !WEB_TYPES.has(extname(f).toLowerCase())));
   if (bad.length) {
     rmSync(work, { recursive: true, force: true });
     throw new Error(`The build held files that must not leave: ${bad.join(", ")}`);
