@@ -182,7 +182,7 @@ async function overtaken(deps: TickDeps, project: LoopProject, task: LoopTask, a
 /**
  * Puts back a task the operator chose to leave for now and a worker ran anyway
  * (before hold.ts existed, or a start that raced the answer). Their latest
- * answer on it must be that choice, and no start of theirs may follow it.
+ * answer on it must be that choice, and no start or reset of theirs may follow it.
  */
 function returnToHold(store: LoopStore, slug: string, at: Date): void {
   const cards = store.readCards().cards.filter((card) => card.project === slug && card.answer?.by === "operator");
@@ -193,7 +193,7 @@ function returnToHold(store: LoopStore, slug: string, at: Date): void {
     const choice = latest ? holdChoice(latest) : null;
     if (!latest || !choice) continue;
     const since = latest.answer!.answeredAt;
-    if (task.attempts.some((attempt) => attempt.launchedBy === "operator" && attempt.startedAt > since)) continue;
+    if ((task.holdEndedAt ?? "") >= since || task.attempts.some((attempt) => attempt.launchedBy === "operator" && attempt.startedAt > since)) continue;
     const cardId = task.openCardId;
     if (cardId && !closeCard(store, cardId, `You chose "${choice}", so this waits until you start it.`, at)) continue;
     store.updateProject(slug, (fresh) => {

@@ -103,7 +103,7 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
-import { holdChoice } from "./hold.js";
+import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
@@ -970,7 +970,7 @@ export class LoopApi {
       task.status = to;
       task.openCardId = null;
       delete task.letGoAt;
-      delete task.onHold;
+      endHold(task, at);
       task.updatedAt = at.toISOString();
       if (to === "skipped") settlePlanIfComplete(project, task.planId, at);
       return task;

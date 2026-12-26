@@ -5,7 +5,7 @@
  * one's failure, then asked the operator again. A hold starts nothing. The
  * task waits, quietly, until the operator starts it.
  */
-import type { DecisionCard } from "./types.js";
+import type { DecisionCard, LoopTask } from "./types.js";
 
 // Only a label that says nothing but "wait": one that also asks for work ("Wait for #12, then retry") is a normal answer.
 const HOLD_LABEL = new RegExp([
@@ -19,4 +19,10 @@ export function holdChoice(card: Pick<DecisionCard, "kind" | "options" | "answer
   if (card.kind !== "needs-you" || card.answer?.by === "arcadia") return null;
   const option = card.options.find((item) => item.id === card.answer?.optionId);
   return option && (option.hold || HOLD_LABEL.test(option.label.trim())) ? option.label.trim() : null;
+}
+
+/** The operator started or reset the task: whatever they left for now is theirs to move again. */
+export function endHold(task: LoopTask, at: Date): void {
+  delete task.onHold;
+  task.holdEndedAt = at.toISOString();
 }

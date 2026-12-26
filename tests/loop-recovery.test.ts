@@ -587,6 +587,12 @@ describe("a task the operator chose to leave for now", () => {
     await h.api.resetTask("shop", id, "ready");
     await h.tick();
     expect(h.launcher.started).toHaveLength(2);
+    // What stops that worker is news: the earlier choice doesn't close its card.
+    h.launcher.finish(2, blocked("The operator must sign in first."));
+    await h.tick();
+    await h.tick();
+    expect(h.open()).toHaveLength(1);
+    expect(h.task(id).onHold).toBeUndefined();
 
     const other = await asked();
     other.h.api.answerCard(other.h.open()[0].id, { optionId: "a" });
@@ -600,7 +606,12 @@ describe("a task the operator chose to leave for now", () => {
       h.api.answerCard(h.open()[0].id, { optionId: "b" });
       h.wait(1);
       await h.api.launchTask("shop", id, h.deps);
-      if (!launchedBy) h.api.store.updateProject("shop", (project) => { delete project.tasks.find((item) => item.id === id)!.attempts.at(-1)!.launchedBy; });
+      if (!launchedBy) h.api.store.updateProject("shop", (project) => {
+        // As the loop left it before holds existed: its own start, with nothing recorded about a wait.
+        const task = project.tasks.find((item) => item.id === id)!;
+        delete task.attempts.at(-1)!.launchedBy;
+        delete task.holdEndedAt;
+      });
       h.launcher.finish(2, blocked("Still waiting on the operator, as they asked."));
       await h.tick();
       await h.tick();

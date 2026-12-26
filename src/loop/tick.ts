@@ -30,7 +30,7 @@ import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShap
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
-import { holdChoice } from "./hold.js";
+import { endHold, holdChoice } from "./hold.js";
 import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
 import { recordTriagePass, triageOn } from "./triage.js";
@@ -1660,7 +1660,7 @@ function claim(project: LoopProject, taskId: string, attemptId: string, at: Date
   if (!task || (task.status !== "ready" && !(recovery && task.status === "failed"))) throw new Error(`Task ${taskId} is no longer ready.`);
   if (last) delete last.recovering;
   if (recovery?.persona) task.persona = recovery.persona;
-  delete task.onHold;
+  if (task.onHold) endHold(task, at);
   task.status = "running";
   task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}), ...(recovery && last ? { recovery: { situation: recovery.situation, of: last.id } } : {}) });
   task.updatedAt = at.toISOString();

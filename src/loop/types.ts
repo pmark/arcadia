@@ -347,6 +347,8 @@ export interface LoopTask {
   withdrawn?: boolean;
   /** The operator chose to leave it for now (hold.ts): a ready task no loop start touches until they start it by hand. */
   onHold?: { at: string; choice: string };
+  /** When the operator ended that wait, by starting or resetting the task: an older "leave it" no longer speaks for it. */
+  holdEndedAt?: string;
   /** Why Arcadia set a stuck task aside without asking (recoverStuck.ts), in one line. */
   clearedBecause?: string;
   /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
