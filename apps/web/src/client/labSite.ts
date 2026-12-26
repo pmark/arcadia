@@ -1,21 +1,23 @@
 /** Browser side of Your site (src/contract/labSite.ts, server/labSite.ts). */
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_SITE_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece } from "../contract/labSite.ts";
+import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece, type SitePreview } from "../contract/labSite.ts";
 
 export interface LabSiteClient {
   /** Opens Your site: a Lab made earlier is brought up to date first. */
   open(): Promise<LabSiteView>;
   change(change: SiteChange): Promise<SiteChangeReport>;
+  /** Builds what Publish will send and gives its private address and what will change. */
+  preview(): Promise<SitePreview>;
 }
 
 export function httpLabSite(base = ""): LabSiteClient {
-  const post = async <T,>(input: unknown): Promise<T> => {
-    const res = await fetch(`${base}${OPERATOR_API_PREFIX}${LAB_SITE_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+  const post = async <T,>(input: unknown, path = LAB_SITE_PATH): Promise<T> => {
+    const res = await fetch(`${base}${OPERATOR_API_PREFIX}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
     const json = (await res.json().catch(() => ({}))) as T & { message?: string };
     if (!res.ok) throw new Error(json.message ?? res.statusText);
     return json;
   };
-  return { open: () => post<LabSiteView>({}), change: (c) => post<SiteChangeReport>(c) };
+  return { open: () => post<LabSiteView>({}), change: (c) => post<SiteChangeReport>(c), preview: () => post<SitePreview>({}, LAB_SITE_PREVIEW_PATH) };
 }
 
 const NEWSPRINT: SiteLook = { name: "newsprint", label: "Newsprint", scheme: "light", made: false, colors: { paper: "#fbf2e1", ink: "#1c1814", soft: "#4d4338", rule: "#1c1814", accent: "#1530d6", onAccent: "#ffffff", tile: "#fbf2e1", tileInk: "#1c1814", drawn: "#1c1814", drawnInk: "#fbf2e1" } };
@@ -42,6 +44,8 @@ export function fixtureLabSite(): LabSiteClient {
   const pieces = (f: (list: SitePiece[]) => SitePiece[]) => (view = { ...view, pending: view.pending + 1, pieces: f(view.pieces) });
   return {
     open: async () => view,
+    // No host builds on fixtures: the list only, from each piece's status.
+    preview: async () => ({ href: null, files: 0, left: ["On fixtures nothing is built; the host makes the preview."], changes: { live: true, pages: [], up: view.pieces.filter((p) => p.status === "up").map((p) => p.title), down: view.pieces.filter((p) => p.status === "down").map((p) => p.title) } }),
     async change(c) {
       if (c.op === "show" || c.op === "embed")
         view = { ...view, pending: view.pending + 1, pieces: view.pieces.map((p) => (p.id !== c.piece ? p : c.op === "show" ? { ...p, shown: c.shown, status: c.shown ? "up" : "you" } : { ...p, embed: c.embed })) };
