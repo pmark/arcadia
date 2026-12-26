@@ -168,13 +168,29 @@ export function applyChange(doc: Doc, change: SiteChange, ctx: ChangeContext): {
     const entry = at < 0 ? undefined : (pieces[at] as Entry);
     if (!entry || (entry.kind !== "link" && entry.kind !== "post")) throw new OperatorError("not_found", `There's no link or post called ${change.piece}.`);
     pieces.splice(at, 1);
-    return { did: [`Took ${typeof entry.title === "string" ? entry.title : entry.id} off your site.`], undo: { op: "restore-piece", entry, at, post: null } };
+    const placements = pagesOf(doc).flatMap((page) => {
+      if (!Array.isArray(page.places)) return [];
+      const places = page.places as SitePlace[];
+      const index = places.findIndex((p) => p?.piece === entry.id);
+      if (index < 0) return [];
+      const { size } = places[index];
+      page.places = places.filter((p) => p?.piece !== entry.id);
+      return [{ page: page.id, at: index, size: size === "medium" || size === "large" ? size : "small" as const }];
+    });
+    return { did: [`Took ${typeof entry.title === "string" ? entry.title : entry.id} off your site.`], undo: { op: "restore-piece", entry, at, post: null, placements } };
   }
   if (change.op === "restore-piece") {
     const entry = change.entry as Entry;
     if (typeof entry.id !== "string" || !PAGE_ID.test(entry.id) || (entry.kind !== "link" && entry.kind !== "post")) throw new OperatorError("invalid", "That isn't a piece this site can bring back.");
     if (entries(pieces).some((p) => p.id === entry.id) || ctx.experiments.includes(entry.id)) throw new OperatorError("conflict", `"${entry.id}" was taken since.`);
     pieces.splice(Math.min(change.at, pieces.length), 0, entry);
+    const pages = pagesOf(doc);
+    for (const placement of change.placements ?? []) {
+      const places = pages.find((page) => page.id === placement.page)?.places as SitePlace[] | undefined;
+      if (Array.isArray(places) && !places.some((p) => p?.piece === entry.id)) {
+        places.splice(placement.at, 0, { piece: entry.id, size: placement.size });
+      }
+    }
     return { did: [`Brought ${typeof entry.title === "string" ? entry.title : entry.id} back.`] };
   }
   if (change.op === "arrange") {

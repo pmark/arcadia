@@ -314,10 +314,25 @@ describe("Arrange a page and Add to your site", () => {
     expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toContain(`date: ${today}\n---\nCalm today.`);
     await l.changeSite(edited.undo!);
     expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toContain("The wind is up.");
+    await l.changeSite({ op: "add-page", title: "Kite wall", layout: "wall" });
+    const front = [{ piece: "hello", size: "small" }, { piece: "kites-are-back", size: "large" }] as const;
+    const wall = [{ piece: "kites-are-back", size: "medium" }] as const;
+    await l.changeSite({ op: "arrange", page: "front", places: [...front] });
+    await l.changeSite({ op: "arrange", page: "kite-wall", places: [...wall] });
     const gone = await l.changeSite({ op: "remove-piece", piece: "kites-are-back" });
     expect(existsSync(join(lab, "site/posts/kites-are-back.md"))).toBe(false);
     expect(git(lab, "status", "--porcelain")).toBe("");
-    await l.changeSite(gone.undo!);
+    const remaining = gone.view.pages.find((p) => p.id === "front")!.places;
+    const rearranged = await l.changeSite({ op: "arrange", page: "front", places: remaining.map((p) => ({ ...p, size: "medium" })) });
+    expect(rearranged.view.pages.find((p) => p.id === "front")?.places).toEqual([{ piece: "hello", size: "medium" }]);
+    expect(gone.view.pages.find((p) => p.id === "kite-wall")?.places).toEqual([]);
+    const undo = checkSiteChange(JSON.parse(JSON.stringify(gone.undo)));
+    if (typeof undo === "string") throw new Error(undo);
+    await l.changeSite(undo);
+    expect(site(lab).pages?.map((p) => p.places)).toEqual([
+      [{ piece: "hello", size: "medium" }, front[1]],
+      wall,
+    ]);
     expect(readFileSync(join(lab, "site/posts/kites-are-back.md"), "utf8")).toContain("The wind is up.");
     expect(subjects(lab)[0]).toMatch(/^Site: Brought kites-are-back back/);
     // Each post carries its file's date, which the feed sorts by, newest first.

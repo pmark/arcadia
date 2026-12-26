@@ -103,7 +103,13 @@ export type SiteChange =
   | { op: "edit-post"; piece: string; words: string; title?: string }
   /** Takes a link or post off the site (a post's file too); Undo sends restore-piece. */
   | { op: "remove-piece"; piece: string }
-  | { op: "restore-piece"; entry: Record<string, unknown>; at: number; post: string | null };
+  | { op: "restore-piece"; entry: Record<string, unknown>; at: number; post: string | null; placements?: PiecePlacement[] };
+
+interface PiecePlacement {
+  page: string;
+  at: number;
+  size: SiteSize;
+}
 
 export interface SiteChangeReport {
   did: string[];
@@ -144,7 +150,19 @@ export function checkSiteChange(body: unknown): SiteChange | string {
     "add-post": () => (words(b.words) && (b.title === undefined || b.title === "" || text(b.title)) ? { op: "add-post", words: words(b.words)!, ...(text(b.title) ? { title: text(b.title)! } : {}) } : "A post is 1 to 4,000 characters, with a title of up to 60"),
     "edit-post": () => (piece && words(b.words) && (b.title === undefined || b.title === "" || text(b.title)) ? { op: "edit-post", piece, words: words(b.words)!, ...(text(b.title) ? { title: text(b.title)! } : {}) } : "A post is 1 to 4,000 characters, with a title of up to 60"),
     "remove-piece": () => (piece ? { op: "remove-piece", piece } : "Name the piece"),
-    "restore-piece": () => (b.entry && typeof b.entry === "object" && !Array.isArray(b.entry) && Number.isInteger(b.at) && (b.at as number) >= 0 && (b.post === null || typeof b.post === "string") ? { op: "restore-piece", entry: b.entry as Record<string, unknown>, at: b.at as number, post: b.post } : "Undo needs the piece and its place")
+    "restore-piece": () => {
+      if (!b.entry || typeof b.entry !== "object" || Array.isArray(b.entry) || !Number.isInteger(b.at) || (b.at as number) < 0 || (b.post !== null && typeof b.post !== "string")) return "Undo needs the piece and its place";
+      const undo: Extract<SiteChange, { op: "restore-piece" }> = { op: "restore-piece", entry: b.entry as Record<string, unknown>, at: b.at as number, post: b.post };
+      if (b.placements === undefined) return undo;
+      if (!Array.isArray(b.placements)) return "Undo needs valid page placements";
+      const placements: PiecePlacement[] = [];
+      for (const placement of b.placements as (Partial<PiecePlacement> | null)[]) {
+        const page = name(placement?.page);
+        if (!page || !placement || typeof placement.at !== "number" || !Number.isInteger(placement.at) || placement.at < 0 || !placement.size || !SITE_SIZES.includes(placement.size)) return "Undo needs valid page placements";
+        placements.push({ page, at: placement.at, size: placement.size });
+      }
+      return { ...undo, placements };
+    }
   };
   return typeof b.op === "string" && Object.hasOwn(checks, b.op) ? checks[b.op]() : "Unknown change";
 }
