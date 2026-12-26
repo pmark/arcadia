@@ -1,6 +1,7 @@
 // The build Publish will send, and Preview of it (labSitePublish.ts). Nothing here publishes or calls
 // Cloudflare: the build stays in a temp state folder and Preview is served from 127.0.0.1.
 // tests/e2e/lab-site-preview.spec.ts opens the same Preview in a real browser.
+import { ok } from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -65,6 +66,7 @@ describe("Preview", () => {
     try {
       const { status, body } = await h.preview();
       expect(status).toBe(200);
+      ok(body.href, "Preview returned no URL");
       expect(body.href).toMatch(/^\/lab\/_\/s[0-9a-f]{12}\.[\w-]+\/$/);
       const out = join(h.build(), OUT);
       const files = listFiles(out);
@@ -95,7 +97,8 @@ describe("Preview", () => {
     const h = await host(fixtureLab());
     try {
       const { body } = await h.preview();
-      const base = new URL(body.href!, h.url).href;
+      ok(body.href, "Preview returned no URL");
+      const base = new URL(body.href, h.url).href;
       const seen = new Set<string>();
       const queue = [base];
       while (queue.length) {
