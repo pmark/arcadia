@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildSite, listFiles, readPost, readSite } from "../templates/lab/scripts/build-site.mjs";
 
 const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
+const EMPTY = ["_headers", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2", "index.html", "site.css"];
 const dirs: string[] = [];
 const scratch = () => {
   const dir = mkdtempSync(path.join(tmpdir(), "lab-site-"));
@@ -116,23 +117,28 @@ describe("building a Lab's public site", () => {
     const out = path.join(lab, "public-site");
     expect(listFiles(out)).toEqual([
       "_headers",
-      "_lab/lab.js",
-      "_lab/sound.js",
-      "game/art/star.png",
-      "game/experiment.json",
+      "feed.xml",
+      "fonts/OFL.txt",
+      "fonts/public-sans.woff2",
       "game/index.html",
-      "game/levels.json",
-      "game/scenes/play.js",
-      "game/style.css",
       "index.html",
+      "kites/index.html",
+      "pieces/_lab/lab.js",
+      "pieces/_lab/sound.js",
+      "pieces/game/art/star.png",
+      "pieces/game/experiment.json",
+      "pieces/game/index.html",
+      "pieces/game/levels.json",
+      "pieces/game/scenes/play.js",
+      "pieces/game/style.css",
       "play/game/index.html",
       "play/shell.css",
       "play/shell.js",
-      "posts/kites/index.html",
+      "shop/index.html",
       "site.css"
     ]);
     expect(report.shown).toEqual(["game", "kites", "shop"]);
-    const everything = listFiles(out).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");
+    const everything = listFiles(out).filter((f) => !f.startsWith("fonts/")).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");
     for (const word of ["SECRET", "UNUSED-LAB", "DEP", "SOURCE", "MAP", "Secret", "Unlisted", "Locked", "Away", "javascript:"]) expect(everything).not.toContain(word);
     const left = report.left.join("\n");
     expect(left).toContain("_lab/missing.js is used by a shown piece but isn't a plain web file in experiments/_lab/; missing");
@@ -156,13 +162,13 @@ describe("building a Lab's public site", () => {
     buildSite(lab);
     const out = path.join(lab, "public-site");
     const front = readFileSync(path.join(out, "index.html"), "utf8");
-    const post = readFileSync(path.join(out, "posts/kites/index.html"), "utf8");
+    const post = readFileSync(path.join(out, "kites/index.html"), "utf8");
     for (const html of [front, post]) expect(html).not.toMatch(/(href|src)="\/|(href|src)="[a-z]+:\/\/(?!example\.com)/);
     expect(front).toContain('href="play/game/"');
-    expect(front).toContain('href="posts/kites/"');
+    expect(front).toContain('href="kites/"');
     expect(front).toContain('href="https://example.com/shop"');
     expect(front).toContain("Mark&#39;s &lt;Lab&gt;");
-    expect(post).toContain('href="../../site.css"');
+    expect(post).toContain('href="../site.css"');
     expect(post).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(post).not.toContain("<script>");
   });
@@ -177,7 +183,7 @@ describe("building a Lab's public site", () => {
     buildSite(lab);
     const files = listFiles(path.join(lab, "public-site"));
     expect(files).not.toContain("stale.html");
-    expect(files.some((f) => f.startsWith("game/") || f.startsWith("_lab/"))).toBe(false);
+    expect(files.some((f) => f.startsWith("game/") || f.startsWith("pieces/"))).toBe(false);
     expect(existsSync(path.join(lab, `.public-site-${process.pid}`))).toBe(false);
   });
 
@@ -187,7 +193,7 @@ describe("building a Lab's public site", () => {
       if (body === null) rmSync(path.join(lab, "site/site.json"));
       else writeFileSync(path.join(lab, "site/site.json"), body);
       const report = buildSite(lab);
-      expect(listFiles(path.join(lab, "public-site"))).toEqual(["_headers", "index.html", "site.css"]);
+      expect(listFiles(path.join(lab, "public-site"))).toEqual(EMPTY);
       expect(report.left.join("\n")).toMatch(/nothing is shown/);
     }
   });
@@ -217,7 +223,7 @@ describe("the Lab template", () => {
     cpSync(TEMPLATE, lab, { recursive: true });
     const said = execFileSync(process.execPath, [path.join(lab, "scripts/build-site.mjs")], { encoding: "utf8" });
     expect(said).toContain("Nothing was published.");
-    expect(listFiles(path.join(lab, "public-site"))).toEqual(["_headers", "index.html", "site.css"]);
+    expect(listFiles(path.join(lab, "public-site"))).toEqual(EMPTY);
     expect(readFileSync(path.join(TEMPLATE, "_gitignore"), "utf8").split("\n")).toContain("/public-site/");
   });
 

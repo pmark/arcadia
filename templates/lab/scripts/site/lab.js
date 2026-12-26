@@ -9,7 +9,7 @@
  * where the browser keeps nothing, the piece still runs: lab.get reads null,
  * lab.keys reads [], and lab.set says it could not save.
  *
- * Built into public-site/_lab/lab.js by scripts/build-site.mjs, in place of
+ * Built into public-site/pieces/_lab/lab.js by scripts/build-site.mjs, in place of
  * experiments/_lab/lab.js.
  */
 (function () {

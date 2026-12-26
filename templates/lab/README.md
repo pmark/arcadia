@@ -14,9 +14,11 @@ experiments/
   <name>/experiment.json  its title and one line on what it is for
 site/site.json         your public site: which pieces are shown, in what order
 site/posts/<id>.md     a post of only words
+site/covers/<id>.png   a piece's picture (a piece without one gets a drawn title card)
 site/FORMAT.md         what those files may hold
 scripts/build-site.mjs builds public-site/ from only the shown pieces
-scripts/site/          the shell each shown piece plays in, and the site's lab.js
+scripts/site/          the site's pages and stylesheet, its two looks, its font, the
+                       shell each shown piece plays in, and the site's lab.js
 scripts/serve-site.mjs serves public-site/ on this machine as Cloudflare would
 worker/index.js        one Cloudflare Worker serves public-site/; it keeps no data
 wrangler.jsonc         that Worker's settings
@@ -75,7 +77,10 @@ the Lab: the site goes to Cloudflare only when you publish it yourself
 (build, then `npx wrangler@4 deploy` here; the Operator app's **Publish** is
 coming to do both from your phone). A shown experiment then plays at
 `https://lab.<your-subdomain>.workers.dev/play/<name>/`; any other site can
-frame that address unless the piece's `"embed"` is `false`. To try the built
+frame that address unless the piece's `"embed"` is `false`. Each piece also
+has its own page at `/<name>/`, and the site's pages (front page, feed, wall,
+gallery; see `site/FORMAT.md`) are plain HTML in one of two looks, newsprint
+or night. The feed is also at `/feed.xml`. To try the built
 site first, `node scripts/serve-site.mjs` serves it at `http://127.0.0.1:8788/`. Put that address (without
 the name) in `lab.json` as `url`, and the Operator app shows a share link
 beside every experiment.

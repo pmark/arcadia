@@ -28,7 +28,8 @@ README.md once; these are the rules.
   around it. Load modules and fonts with relative addresses; they work.
 - Links inside an experiment are relative (`./style.css`, never `/style.css`):
   the same folder is served at `/lab/<name>/` on the Operator app and at
-  `/<name>/` once deployed (where it plays from `/play/<name>/`).
+  `/pieces/<name>/` once deployed (where it plays from `/play/<name>/`, and
+  `/<name>/` is its own page).
 - Keep it small and finish it. The point is something the operator can try
   today, not a product. Say what you left out in the pull request.
 - Check it before you finish: `node scripts/check.mjs` must pass.
