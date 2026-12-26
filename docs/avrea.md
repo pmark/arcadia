@@ -59,8 +59,9 @@ operator has said that credential may go to Avrea. Deploys are short and rare, s
 they use little of GitHub's allowance. The cost is that a deploy still stops if
 that allowance runs out.
 
-A job that reports another job's failure belongs on Avrea with the job it
-watches. Otherwise the same billing refusal silences both.
+Leave a job that reports another job's failure on GitHub's machines when the job
+it watches moves to Avrea. With each on a different provider, one outage or one
+spent allowance cannot silence both.
 
 ## Choosing a machine
 
