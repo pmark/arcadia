@@ -12,7 +12,11 @@ experiments/
   _lab/lab.js          the Lab's little library: a key-value store every experiment can use
   <name>/index.html    one experiment; everything it needs sits in its folder
   <name>/experiment.json  its title and one line on what it is for
-worker/index.js        one Cloudflare Worker serves every experiment and keeps their data
+site/site.json         your public site: which pieces are shown, in what order
+site/posts/<id>.md     a post of only words
+site/FORMAT.md         what those files may hold
+scripts/build-site.mjs builds public-site/ from only the shown pieces
+worker/index.js        one Cloudflare Worker serves public-site/ and keeps shown experiments' data
 wrangler.jsonc         that Worker's settings
 lab.json               marks this repository as an Arcadia Lab
 ```
@@ -42,7 +46,7 @@ Add the Lab's library and use `lab.get`, `lab.set`, `lab.remove` and `lab.keys`:
 </script>
 ```
 
-Every experiment in a deployed Lab shares one address, and its store is open
+Every shown experiment in a deployed Lab shares one address, and its store is open
 to anyone who knows the address, with any tool, not only from the page. So
 experiments can reach each other's stores. Graduate an experiment before it
 keeps anything another shouldn't touch.
@@ -61,14 +65,17 @@ over the same link as the app.
 
 ## Sharing it
 
-A push to `main` deploys every experiment to Cloudflare Workers, once the
-repository has two secrets: `CLOUDFLARE_API_TOKEN` (a token with the "Edit
-Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`. Each experiment is
-then at `https://lab.<your-subdomain>.workers.dev/<name>/`. Put that address
-(without the name) in `lab.json` as `url`, and the Operator app shows a share
-link beside every experiment.
-
-Without the secrets the deploy step is skipped and nothing else changes.
+Nothing here is public until you show it. `site/site.json` lists the pieces of
+your public site; an experiment is on it only with `"shown": true` there.
+`node scripts/build-site.mjs` builds the site into `public-site/` (Git ignores
+it) from only those pieces, and `wrangler.jsonc` serves that folder, never
+`experiments/`. Building publishes nothing, and a push to `main` only checks
+the Lab: the site goes to Cloudflare only when you publish it yourself
+(build, then `npx wrangler@4 deploy` here; the Operator app's **Publish** is
+coming to do both from your phone). A shown experiment is then at
+`https://lab.<your-subdomain>.workers.dev/<name>/`. Put that address (without
+the name) in `lab.json` as `url`, and the Operator app shows a share link
+beside every experiment.
 
 ## Graduating
 

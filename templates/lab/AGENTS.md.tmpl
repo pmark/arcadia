@@ -8,6 +8,11 @@ README.md once; these are the rules.
   small letters, numbers and dashes. Never touch another experiment's folder,
   and never change `experiments/_lab/`, `worker/` or `wrangler.jsonc` unless the
   task is about the Lab itself.
+- Nothing is public until the operator shows it. Never switch a piece on in
+  `site/site.json` yourself, and never point `wrangler.jsonc` at anything but
+  `public-site/` (built by `node scripts/build-site.mjs`). Keep notes, tests and
+  check scripts in `notes/` or `tests/`, or name them `*.test.js` or `check.*`:
+  those never leave the Lab.
 - Make it work right away: a page that opens from its folder as static files,
   on a phone first. No build step unless the task asks for one. Plain HTML,
   CSS and JavaScript are the default; a library from a CDN is fine.
