@@ -3,3 +3,5 @@ node_modules/
 .dev.vars
 .DS_Store
 /dist/
+/public-site/
+/.public-site-*/

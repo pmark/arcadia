@@ -1,7 +1,8 @@
 /*
- * The Lab's one Worker: every experiment's files come from static assets
- * (experiments/), and /_lab/kv/<experiment>/<key> is that experiment's store,
- * one Durable Object per experiment. Same API as the Arcadia Operator app's
+ * The Lab's one Worker: the public site's files come from static assets
+ * (public-site/, built from only the shown pieces), and
+ * /_lab/kv/<experiment>/<key> is a shown experiment's store, one Durable
+ * Object per experiment. Same API as the Arcadia Operator app's
  * local store (apps/web/server/lab.ts in Arcadia).
  */
 import { DurableObject } from "cloudflare:workers";
