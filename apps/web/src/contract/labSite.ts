@@ -86,7 +86,7 @@ const layout = (v: unknown) => ((SITE_LAYOUTS as readonly unknown[]).includes(v)
 export function checkSiteChange(body: unknown): SiteChange | string {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const [piece, page, title, l] = [name(b.piece), name(b.page), text(b.title), layout(b.layout)];
-  const flag = (key: string) => (typeof b[key] === "boolean" ? (b[key] as boolean) : null);
+  const flag = (key: string) => (typeof b[key] === "boolean" ? b[key] : null);
   const checks: Record<string, () => SiteChange | string> = {
     show: () => (piece && flag("shown") !== null ? { op: "show", piece, shown: flag("shown")! } : "Send { op: \"show\", piece, shown: true or false }"),
     embed: () => (piece && flag("embed") !== null ? { op: "embed", piece, embed: flag("embed")! } : "Send { op: \"embed\", piece, embed: true or false }"),

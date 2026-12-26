@@ -43,6 +43,16 @@ const site = (lab: string) => JSON.parse(readFileSync(join(lab, "site/site.json"
 const subjects = (lab: string) => git(lab, "log", "--format=%s").split("\n");
 
 describe("Your site", () => {
+  it.each([["show", "shown"], ["embed", "embed"]])("requires a boolean for %s", (op, key) => {
+    const change = { op, piece: "hello" };
+    for (const value of [true, false]) {
+      const body = { ...change, [key]: value };
+      expect(checkSiteChange(body)).toEqual(body);
+    }
+    expect(checkSiteChange({ ...change, [key]: "false" })).toMatch(/^Send /);
+    expect(checkSiteChange(change)).toMatch(/^Send /);
+  });
+
   it("brings a Lab made earlier up to date on opening: site files added, every experiment hidden, a hand-changed file left and named", async () => {
     const lab = earlierLab();
     const view = await labOn(lab).site();
