@@ -76,6 +76,11 @@ function Head({ view }: { view: LabView | null }) {
         <a className="btn btn-quiet" href={href({ name: "voice-menu" })}>
           Voice menu
         </a>
+        {lab && view?.site && (
+          <a className="btn btn-quiet" href={href({ name: "lab", experiment: "site" })}>
+            Your site
+          </a>
+        )}
         {lab && (
           <a className="btn btn-quiet" href={href({ name: "project", slug: lab.slug, tab: "map", sheet: null })}>
             Room

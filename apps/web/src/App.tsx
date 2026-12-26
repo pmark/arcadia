@@ -27,6 +27,7 @@ import { Project } from "./views/Project.tsx";
 import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
+import { LabSite } from "./views/LabSite.tsx";
 import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
@@ -159,7 +160,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
-              place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
+              place.experiment === "site" ? <LabSite /> : place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "voice-menu" ? (
               <VoiceMenu />
             ) : place.name === "health" ? (

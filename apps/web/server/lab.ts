@@ -24,10 +24,12 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
+import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { LAB_SITE_COVER_PREFIX, type LabSiteView, type SiteChange, type SiteChangeReport } from "../src/contract/labSite.ts";
+import { applyChange, bringUpToDate, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, siteView, upToDatePlan, writeDoc, writeWhole, type Capture } from "./labSite.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
 
@@ -43,7 +45,7 @@ export const MAX_VALUE = 64 * 1024;
 export const MAX_KEYS = 1000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
-const TYPES: Record<string, string> = {
+export const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -111,6 +113,8 @@ export interface LabOptions {
   run?: Run;
   /** Pictures the operator added (pictures.ts); absent, a request with pictures is refused. */
   pictures?: { held(id: string): Picture | null };
+  /** Takes a piece's picture for Your site; default: headless Chromium on this host (labSite.ts). */
+  capture?: Capture;
 }
 
 export interface ExperimentContext {
@@ -144,6 +148,11 @@ export interface Lab {
   askWithFiles(req: LabAskRequest, files: Picture[]): Promise<LabReport>;
   /** What Iris reads about one experiment (labIdeas.ts): its title and about, recent changes, page text, and the Lab's other experiments. */
   context(name: string): Promise<ExperimentContext>;
+  /** Your site (ARCADIA_LAB_SITE=1): opening brings a Lab made before sites up to date; it and each change commit like a new experiment. */
+  site(): Promise<LabSiteView>;
+  changeSite(change: SiteChange): Promise<SiteChangeReport>;
+  /** A piece's picture from site/covers/, or null. */
+  siteCover(piece: string): Promise<{ bytes: Buffer; type: string } | null>;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -828,7 +837,149 @@ export function createLab(opts: LabOptions): Lab {
     return { did, href: null, task: { id: task.id, title: task.title || title, status } };
   }
 
+  // ---- Your site ----
+
+  const capture = opts.capture ?? chromiumCapture(TYPES);
+  /** What the last Publish sent (written by Publish), or null when the site was never published. */
+  const published = () => readJson<Record<string, unknown>>(join(opts.stateDir, "lab-site-published.json"));
+  const siteOff = () => {
+    if (!labSiteOn(env)) throw new OperatorError("not_found", "Your site is off on this host (ARCADIA_LAB_SITE=1 turns it on).");
+  };
+
+  /** The Lab level with GitHub's and on main, as before a new experiment. */
+  async function ready(lab: Found, did: string[]): Promise<void> {
+    const behind = await sync(lab.path, true);
+    if (behind) did.push(behind);
+    const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+    if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+  }
+
+  /** Commits like a new experiment; pushes only while no Lab file could publish experiments/ as it is. */
+  async function commitSite(lab: Found, message: string, paths: string[], did: string[]): Promise<void> {
+    const saved = await commit(lab.path, message, paths);
+    if (!saved.ok) throw new OperatorError("conflict", `Couldn't commit it: ${saved.err}`);
+    if (!(await origin(lab.path))) return;
+    if (deployRisk(lab.path)) return void did.push("Committed it on this computer only.");
+    const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
+    if (!push.ok) did.push(`Committed it, but couldn't push: ${push.err}`);
+  }
+
+  const siteViewOf = (lab: Found, did: string[]) => {
+    const doc = readDoc(lab.path);
+    if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
+    return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
+  };
+
+  async function takePicture(lab: Found, id: string, did: string[]): Promise<Buffer | null> {
+    if (!experimentNames(lab).includes(id)) throw new OperatorError("not_found", `Only an experiment's picture can be taken; there's no experiment called ${id}.`);
+    try {
+      return await capture(join(lab.path, "experiments"), id);
+    } catch (error) {
+      did.push(`Couldn't take ${id}'s picture (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); it keeps ${coverOf(lab.path, id) ? "its picture" : "its title card"}.`);
+      return null;
+    }
+  }
+
+  async function savePicture(lab: Found, id: string, png: Buffer, did: string[]): Promise<void> {
+    setCover(lab, id, ".png", png);
+    await commitSite(lab, `Take a picture of ${id} for the site`, ["site/covers"], did);
+    did.push(`Took ${id}'s picture from it running.`);
+  }
+
+  const backgroundPictures = new Map<string, Map<string, string[]>>();
+  async function takeBackgroundPicture(lab: Found, id: string): Promise<void> {
+    const did: string[] = [];
+    try {
+      const png = await takePicture(lab, id, did);
+      if (png) await serial(async () => {
+        await ready(lab, did);
+        const piece = siteViewOf(lab, []).pieces.find((candidate) => candidate.id === id);
+        if (piece?.shown && !piece.cover && experimentNames(lab).includes(id)) await savePicture(lab, id, png, did);
+      });
+    } catch (error) {
+      did.push(`Couldn't save ${id}'s picture: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (did.length) {
+      const pictures = backgroundPictures.get(lab.path) ?? new Map<string, string[]>();
+      pictures.set(id, did);
+      backgroundPictures.set(lab.path, pictures);
+    }
+  }
+
+  function setCover(lab: Found, id: string, ext: string, bytes: Buffer): void {
+    for (const other of COVER_TYPES) if (other !== ext) rmSync(join(lab.path, "site", "covers", `${id}${other}`), { force: true });
+    writeWhole(join(lab.path, "site", "covers", `${id}${ext}`), bytes);
+  }
+
   return {
+    async site() {
+      siteOff();
+      return serial(async () => {
+        const lab = await need();
+        const did: string[] = [];
+        let plan = upToDatePlan(lab.path, templateDir);
+        if (plan.write.length) {
+          await ready(lab, did);
+          plan = upToDatePlan(lab.path, templateDir);
+        }
+        if (plan.write.length) {
+          bringUpToDate(lab.path, templateDir, plan, lab.title, experimentNames(lab));
+          did.push(`Added the site's files to the Lab (${plan.write.length} ${plan.write.length === 1 ? "file" : "files"}); every experiment starts hidden.`);
+          await commitSite(lab, "Add the files for the Lab's own site", plan.write.map((w) => w.to), did);
+        }
+        if (plan.kept.length) did.push(`Left ${plan.kept.join(", ")} as ${plan.kept.length === 1 ? "it is: it was" : "they are: they were"} changed by hand.`);
+        const pictures = backgroundPictures.get(lab.path);
+        if (pictures) did.push(...[...pictures.values()].flat());
+        const view = siteViewOf(lab, did);
+        backgroundPictures.delete(lab.path);
+        return view;
+      });
+    },
+
+    async changeSite(change) {
+      siteOff();
+      const picture = change.op === "cover" ? heldPictures([change.picture])[0] : null;
+      return serial(async () => {
+        const lab = await need();
+        const did: string[] = [];
+        await ready(lab, did);
+        const doc = readDoc(lab.path);
+        if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Open Your site again, or fix the file.");
+        const names = experimentNames(lab);
+        if (change.op === "capture") {
+          const png = await takePicture(lab, change.piece, did);
+          if (png) {
+            await ready(lab, did);
+            await savePicture(lab, change.piece, png, did);
+          }
+        } else if (change.op === "cover") {
+          if (!names.includes(change.piece) && !(Array.isArray(doc.pieces) && doc.pieces.some((p) => (p as { id?: unknown })?.id === change.piece))) throw new OperatorError("not_found", `There's no piece called ${change.piece}.`);
+          setCover(lab, change.piece, PICTURE_EXT[picture!.type], picture!.bytes);
+          did.push(`${change.piece} has your picture now.`);
+          await commitSite(lab, `Use the operator's picture for ${change.piece}`, ["site/covers"], did);
+        }
+        const done = applyChange(doc, change, { experiments: names });
+        if (change.op !== "capture" && change.op !== "cover") {
+          writeDoc(lab.path, doc);
+          did.push(...done.did);
+          await commitSite(lab, `Site: ${done.did[0]?.replace(/\.$/, "") ?? change.op}`, ["site/site.json"], did);
+        }
+        // A piece switched on without a picture gets one taken from it running, after this change.
+        if (change.op === "show" && change.shown && names.includes(change.piece) && !coverOf(lab.path, change.piece)) {
+          did.push(`Taking ${change.piece}'s picture on this computer; until then it shows its title card.`);
+          void takeBackgroundPicture(lab, change.piece);
+        }
+        return { did, view: siteViewOf(lab, []), ...(done.undo ? { undo: done.undo } : {}) };
+      });
+    },
+
+    async siteCover(piece) {
+      siteOff();
+      const lab = await need();
+      const file = coverOf(lab.path, piece);
+      return file ? { bytes: readFileSync(join(lab.path, file)), type: TYPES[extname(file)] ?? "application/octet-stream" } : null;
+    },
+
     async view() {
       const lab = await find();
       // The crew's merged work shows up here: the Lab follows GitHub's main at most once a minute.
@@ -848,7 +999,8 @@ export function createLab(opts: LabOptions): Lab {
         githubLogin: lab ? null : await login(),
         pulls: lab && github ? await pulls(github) : [],
         copies: lab ? await copiesShown(lab) : [],
-        notice: lab ? syncProblem : null
+        notice: lab ? syncProblem : null,
+        ...(labSiteOn(env) ? { site: true } : {})
       };
     },
 

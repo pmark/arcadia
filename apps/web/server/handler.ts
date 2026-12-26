@@ -45,6 +45,7 @@ import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type Learne
 import type { LearnedStore } from "./learned.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
+import { LAB_SITE_COVER_PREFIX, LAB_SITE_PATH, PAGE_ID, checkSiteChange } from "../src/contract/labSite.ts";
 import type { LabIdeas } from "./labIdeas.ts";
 import { LAB_IDEAS_ACT_PATH, LAB_IDEAS_PATH, LAB_IDEAS_PIC_PREFIX, LAB_IDEAS_SETTINGS_PATH, checkAddIdea, checkIdeaAct, checkIdeaName, checkIdeaSettings } from "../src/contract/labIdeas.ts";
 import { LIBRARY_ROUTE, newestFirst, type LibraryView } from "../src/contract/outputs.ts";
@@ -379,6 +380,25 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (path === LAB_IDEAS_PATH) return send(res, 200, await ideas.add(check(checkAddIdea(body))));
         if (path === LAB_IDEAS_ACT_PATH) return send(res, 200, await ideas.act(check(checkIdeaAct(body))));
         return send(res, 200, ideas.settings(check(checkIdeaSettings(body))));
+      }
+      if (path === LAB_SITE_PATH || path.startsWith(LAB_SITE_COVER_PREFIX)) {
+        if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
+        if (req.method === "GET" && path.startsWith(LAB_SITE_COVER_PREFIX)) {
+          const piece = path.slice(LAB_SITE_COVER_PREFIX.length);
+          const cover = PAGE_ID.test(piece) ? await opts.lab.siteCover(piece) : null;
+          if (!cover) return send(res, 404, { error: "not_found", message: "That piece has no picture: it shows its title card." });
+          res.setHeader("content-type", cover.type);
+          res.setHeader("cache-control", "private, max-age=86400");
+          res.setHeader("x-content-type-options", "nosniff");
+          return void res.end(cover.bytes);
+        }
+        if (req.method !== "POST" || path !== LAB_SITE_PATH) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        // An empty body opens Your site (bringing a Lab made earlier up to date); anything else is one change.
+        const body = (await readJson(req)) as Record<string, unknown> | null;
+        if (!body || body.op === undefined) return send(res, 200, await opts.lab.site());
+        const change = checkSiteChange(body);
+        if (typeof change === "string") throw new OperatorError("invalid", change);
+        return send(res, 200, await opts.lab.changeSite(change));
       }
       if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH || path === LAB_PREVIEW_PATH || path === LAB_ASK_PATH) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
