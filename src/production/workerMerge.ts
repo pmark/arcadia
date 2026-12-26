@@ -222,6 +222,7 @@ export const WORKER_MERGE_EXCLUDED_DOCUMENTS: ReadonlySet<string> = new Set([
   "docs/relay-driven-operations.md",
   "docs/assets.md",
   "docs/project-backups.md",
+  "docs/avrea.md",
   "start_here.md",
   "install_with_a_coding_agent.md"
 ]);
