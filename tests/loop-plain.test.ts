@@ -946,6 +946,14 @@ describe("plain-language asks", () => {
       fs.symlinkSync(path.join(scratch, "final/index.html"), path.join(scratch, "inner-link.html"));
       fs.symlinkSync(path.join(tree, ".git/hooks"), path.join(tree, "tools"));
       fs.symlinkSync(path.join(base, "private.txt"), path.join(tree, "away.txt"));
+      fs.writeFileSync(path.join(tree, ".env"), "x\n");
+      fs.symlinkSync(path.join(tree, ".env"), path.join(tree, "notes.txt"));
+      fs.symlinkSync(base, path.join(tree, "-p"));
+      fs.writeFileSync(path.join(base, "shared.txt"), "x\n");
+      fs.linkSync(path.join(base, "shared.txt"), path.join(tree, "hard.txt"));
+      fs.mkdirSync(path.join(tree, "lib"));
+      fs.mkdirSync(path.join(tree, "sub"));
+      fs.symlinkSync(path.join(tree, "lib"), path.join(tree, "sub", "node_modules"));
       const wt = { project: "Lab", workspace: tree, shellStartsInWorktree: true };
       const to = "experiments/beacon-campaign";
       const routine = [
@@ -953,7 +961,8 @@ describe("plain-language asks", () => {
         `cp ${scratch}/final/assets/index-CFtZCvV_.js ${to}/assets/index-CFtZCvV_.js`, `cp ${scratch}/final/index.html ${to}/index.html`,
         `cp ${scratch}/harbor-repulsion.diff ${to}/harbor-repulsion.patch`,
         `cp -f ${scratch}/final/index.html ${scratch}/harbor-repulsion.diff ${to}`, `cp ${scratch}/final/index.html ${tree}/${to}/index.html`,
-        `cp ${to}/index.html ${to}/assets/copy.html`, `cp ${scratch}/final/index.html .`
+        `cp ${to}/index.html ${to}/assets/copy.html`, `cp ${scratch}/final/index.html .`, `cp -p -- ${scratch}/final/index.html ${to}/index.html`,
+        `cd ${to} && cp ${scratch}/final/index.html index.html`
       ];
       for (const command of routine) expect(bash(command, wt).tier, command).toBe("routine");
       const asks = [
@@ -964,7 +973,12 @@ describe("plain-language asks", () => {
         `cp ${scratch}/pre-commit .git/hooks`, `cp ${scratch}/pre-commit tools/pre-commit`, `cp ${scratch}/pre-commit .github/workflows/ci.yml`,
         `cp ${scratch}/pre-commit node_modules/vitest/vitest.mjs`, `cp ${scratch}/final/index.html .env`,
         `cp -R ${scratch}/final ${to}`, `cp ${scratch}/final/* ${to}`, `cp ${scratch}/missing.html ${to}/index.html`, `cp ${scratch}/final/../.env ${to}/x`,
-        `cp -t /etc ${scratch}/final/index.html`, `cp ${scratch}/final/index.html ${to}/nowhere/`, `mv ${scratch}/final/index.html ${to}/index.html`
+        `cp -t /etc ${scratch}/final/index.html`, `cp ${scratch}/final/index.html ${to}/nowhere/`, `mv ${scratch}/final/index.html ${to}/index.html`,
+        // "-p" after "--" or after a name is a folder here, and it leads outside.
+        `cp -- ${scratch}/final/index.html ${to}/index.html -p`, `cp ${scratch}/final/index.html ${to}/index.html -p`, `mv ${to}/index.html -- -p`,
+        // A second name for a file elsewhere, a link to a key, and links into Git's hooks or installed packages.
+        `cp ${scratch}/final/index.html hard.txt`, "cp notes.txt copy.txt", `cp ${to}/index.html tools/pre-commit`, `cp ${to}/index.html tools`,
+        `cp ${to}/index.html node_modules/new.txt`, `cp ${scratch}/final/index.html sub/node_modules/x.html`, `cp ${to}/index.html sub/node_modules/x.html`
       ];
       for (const command of asks) expect(bash(command, wt).tier, command).not.toBe("routine");
       expect(bash(`cp ${scratch}/final/index.html ${to}/index.html`, { project: "Lab" }).tier).not.toBe("routine");
