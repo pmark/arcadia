@@ -110,6 +110,8 @@ export interface LaunchDeps {
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
+  /** Whether pings that can wait are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   /** One ping per plan or board step back from the back burner (src/loop/returns.ts); absent pings nothing. */
   returnPing?: (pings: ReturnPing[]) => Promise<ReturnPing[] | void> | ReturnPing[] | void;
 }
@@ -125,6 +127,8 @@ export interface PrFlowDeps {
   everyMinutes: number;
   /** Sends one escalation ping; absent means none. */
   ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Whether its pings are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
@@ -387,6 +391,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           pulls: ghPullRequests,
           launch: opts.launch,
           ping: opts.prFlow.ping,
+          quietNow: opts.prFlow.quietNow,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
           autoMerge: opts.prFlow.autoMerge,
@@ -467,7 +472,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {

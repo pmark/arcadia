@@ -123,9 +123,9 @@ export function answerCard(file: CardsFile, cardId: string, input: { optionId?: 
   return card;
 }
 
-/** Puts every undelivered card into one batch. Returns null when there is nothing new. */
-export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch | null {
-  const waiting = file.cards.filter((card) => card.batchId === null);
+/** Puts every undelivered card into one batch, or only those `only` picks. Returns null when there is nothing new. */
+export function batchPending(file: CardsFile, now: Date = new Date(), only: (card: DecisionCard) => boolean = () => true): CardBatch | null {
+  const waiting = file.cards.filter((card) => card.batchId === null && only(card));
   // A question already closed before it was delivered (a worker's that ended, say) needs no ping.
   // So does a fix-it card whose check passed again before anyone heard of it.
   // And a failure Arcadia took over (recovery.ts) or settled itself: it pings only if it comes back.

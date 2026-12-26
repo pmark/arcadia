@@ -124,6 +124,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   // The fixtures' shared settings: Discord on, no phone push, the default hour window.
   let shared: PortfolioSettings = {
     digestEveryMinutes: 60,
+    quietNights: true,
     appUrl: null,
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
@@ -839,6 +840,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         if (!Number.isInteger(patch.digestEveryMinutes) || patch.digestEveryMinutes < 0 || patch.digestEveryMinutes > DIGEST_MAX_MINUTES) return Promise.reject(new OperatorError("invalid", `The digest window is a whole number of minutes from 0 to ${DIGEST_MAX_MINUTES}.`));
         next.digestEveryMinutes = patch.digestEveryMinutes;
       }
+      if (patch.quietNights !== undefined) next.quietNights = patch.quietNights;
       if (patch.appUrl !== undefined) {
         const url = patch.appUrl?.trim() ?? "";
         if (url && !/^https?:\/\/[^\s/?#]+[^\s?#]*$/.test(url)) return Promise.reject(new OperatorError("invalid", "The app address must be a plain http(s) URL with no query or fragment."));

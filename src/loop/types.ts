@@ -506,6 +506,8 @@ export interface PortfolioSettings {
   autopilot: { enabled: boolean; killed: boolean; flag: boolean };
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Pings that can wait are held from 10 PM to 7 AM. */
+  quietNights: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -534,6 +536,7 @@ export interface PersonaNameRow {
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
+  quietNights?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
