@@ -81,8 +81,8 @@ async function listen(server: Server, host: string): Promise<string> {
 
 /** The piece's own frame inside the shell (the one whose address is the piece's folder). */
 async function pieceFrame(page: Page, id: string): Promise<Frame> {
-  await expect.poll(() => page.frames().some((f) => new URL(f.url()).pathname === `/${id}/`)).toBe(true);
-  return page.frames().find((f) => new URL(f.url()).pathname === `/${id}/`)!;
+  await expect.poll(() => page.frames().some((f) => new URL(f.url()).pathname === `/pieces/${id}/`)).toBe(true);
+  return page.frames().find((f) => new URL(f.url()).pathname === `/pieces/${id}/`)!;
 }
 
 let out: string;
@@ -144,7 +144,7 @@ test("a piece plays sandboxed in its shell, saves in the browser and finds the v
 });
 
 test("opened directly, the raw files are still opaque, and modules and fonts load; lab.set says it can't save there", async ({ page }) => {
-  const shown = await page.goto(`${at}/saver/`);
+  const shown = await page.goto(`${at}/pieces/saver/`);
   expect(shown?.headers()["content-security-policy"]).toMatch(/^sandbox /);
   await expect(page.locator("#module")).toHaveText("module loaded");
   await expect(page.locator("#font")).toHaveText("font loaded");
@@ -175,7 +175,7 @@ test("another site embeds the shell and the piece saves there; a stranger's mess
   // A piece with embedding off doesn't load on another site.
   await page.goto(`${elsewhere}/?piece=quiet`);
   await page.waitForTimeout(1000);
-  expect(page.frames().some((f) => f.url().startsWith(at) && new URL(f.url()).pathname === "/quiet/")).toBe(false);
+  expect(page.frames().some((f) => f.url().startsWith(at) && new URL(f.url()).pathname === "/pieces/quiet/")).toBe(false);
 });
 
 test("with browser storage blocked, the piece still runs and lab.set says it could not save", async () => {

@@ -10,6 +10,13 @@ site until its piece is listed here with `"shown": true`.
 {
   "version": 1,
   "name": "My Lab",
+  "address": "https://lab.example.workers.dev/",
+  "look": "newsprint",
+  "pages": [
+    { "id": "front", "layout": "front", "places": [{ "piece": "hello", "size": "large" }, { "piece": "kites-are-back", "size": "medium" }] },
+    { "id": "feed", "layout": "feed" },
+    { "id": "games", "layout": "gallery", "title": "Games", "type": "game" }
+  ],
   "pieces": [
     { "id": "hello", "kind": "experiment", "shown": true, "type": "game" },
     { "id": "shop", "kind": "link", "shown": true, "address": "https://example.com/shop", "title": "My shop" },
@@ -21,20 +28,43 @@ site until its piece is listed here with `"shown": true`.
 | Field | Meaning |
 |---|---|
 | `version` | The format's version. Missing means 1. A newer version than the builder reads builds an empty site and says to update the builder. |
-| `name` | The site's name, on its front page. |
-| `pieces` | One entry per piece, in front-page order. |
+| `name` | The site's name, at the top of every page. |
+| `address` | The site's own `https:` address, optional. With it the feed's addresses are absolute. |
+| `maker` | Who made the site, for the feed. Default: `name`. |
+| `look` | `newsprint` (the default) or `night`. A look sets type, colour and shape only; it never changes a piece, its size, its place or its words. Each is a file in `scripts/site/looks/`. |
+| `pages` | The site's pages, below. Missing means one front page with every shown piece. |
+| `pieces` | One entry per piece. |
+
+Each page:
+
+| Field | Meaning |
+|---|---|
+| `id` | Small letters, numbers and dashes. The first page is the site's `/`; the others are at `/<id>/`. A page never takes an experiment's name (shown or hidden), a piece's or the site's own: it moves to `<id>-2/` and the build says so. |
+| `layout` | `front` (placed by hand, sizes small, medium and large), `feed` (newest first, posts in full), `wall` (uneven columns, with a filter page per type at `/<id>/<type>/`) or `gallery` (one large, a strip to browse, a stop per piece at `/<id>/<piece>/`). |
+| `title` | Its name in the site's menu. Default: Front page, Feed, Wall or Gallery. |
+| `places` | `[{ "piece": "<id>", "size": "small" \| "medium" \| "large" }]`, in order. A hidden piece keeps its place and isn't drawn. Missing means every shown piece, small. |
+| `type` | Without `places`: show only pieces of this type. |
+
+Switching a page's layout or the site's look keeps every place as it is. Every
+page is plain HTML that reads without JavaScript, with relative links, and all
+text from these files is shown as text.
 
 Each piece:
 
 | Field | Meaning |
 |---|---|
-| `id` | Small letters, numbers and dashes. For an experiment, its folder in `experiments/`; for a post, its file `site/posts/<id>.md`. Unique. `play` and `posts` are kept for the site itself. |
+| `id` | Small letters, numbers and dashes. For an experiment, its folder in `experiments/`; for a post, its file `site/posts/<id>.md`. Unique. `play`, `pieces`, `posts`, `covers` and `fonts` are kept for the site itself. |
 | `kind` | `experiment` (the default), `link`, `post` or `borrowed`. |
 | `shown` | `true` puts it on the site. Anything else, or no entry at all, keeps it hidden. |
 | `embed` | `false` keeps other sites from embedding it. Default `true`. |
 | `title`, `line` | When they differ from the experiment's own `title` and `about`. |
 | `type` | `game`, `puzzle`, `music`, `art`, `tool` or `other` (the default). |
 | `address` | For a `link` or `borrowed` piece: an `https:` address. |
+| `date` | YYYY-MM-DD, for the feed's order. A post's comes from its file. |
+| `maker`, `picture` | For a `borrowed` piece: its maker's name, and its picture's address on the maker's own site (any other is ignored, so the site asks no other host). |
+
+A piece's picture is `site/covers/<id>.png` (or `.jpg`, `.jpeg`, `.webp`,
+`.avif`, `.gif`). A piece without one gets a drawn title card.
 
 Reading is tolerant. A broken entry (no valid `id`, an unknown `kind`, a link
 without an `https:` address, a repeated `id`) is skipped and named in the
@@ -70,6 +100,12 @@ file that is missing is named in the output. Never copied: `notes/`, `tests/`,
 lock files, `tsconfig*.json`, Markdown, patches, dotfiles, links (symbolic or
 hard), and every file of a hidden experiment. The finished folder's file list
 is checked once more before it replaces the last build.
+
+A shown experiment's files are published under `pieces/<id>/` (and shared
+files under `pieces/_lab/`); `/<id>/` is the piece's own page. The builder
+also adds the pages, `site.css`, `feed.xml` (Atom), each shown picture under
+`covers/`, and the site's font with its licence under `fonts/` (Public Sans,
+SIL Open Font License; no font is fetched from anywhere else).
 
 The builder adds, for each shown experiment, `play/<id>/index.html`: the shell
 that runs it in a sandboxed frame (no `allow-same-origin`) and keeps what it

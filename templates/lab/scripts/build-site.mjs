@@ -1,11 +1,13 @@
 // Builds the Lab's public site into a fresh public-site/ from only the pieces
 // switched on in site/site.json. It is the only source of what is published:
 // wrangler.jsonc serves public-site/, never experiments/. Building publishes
-// nothing. The format it reads is described in site/FORMAT.md.
+// nothing. The format it reads is described in site/FORMAT.md. The pages,
+// feed and look are drawn by scripts/site/pages.mjs.
 //
-// Every shown experiment plays from /play/<name>/, a shell that runs it in a
+// Every shown experiment's files are under /pieces/<name>/ (its own page is
+// /<name>/), and it plays from /play/<name>/, a shell that runs it in a
 // sandboxed frame and keeps what it saves in the visitor's own browser
-// (scripts/site/shell.js); its _lab/lab.js is the site's (scripts/site/lab.js),
+// (scripts/site/shell.js); its pieces/_lab/lab.js is the site's (scripts/site/lab.js),
 // which asks that shell instead of a server. public-site/_headers gives the
 // piece's raw files a sandbox CSP and CORS, so opened directly they are still
 // opaque. The site has no server store.
@@ -15,14 +17,19 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { atomFeed, escape, readLook, readPages, renderPages, siteCss } from "./site/pages.mjs";
 
 export const SITE_VERSION = 1;
 export const OUT = "public-site";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
-const RESERVED = new Set(["_lab", "play", "posts", "embed.js", "lab-site.json", "feed.xml", "index.html"]);
+const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed.js", "lab-site.json", "feed.xml", "index.html"]);
 const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
+/** A piece's picture, site/covers/<id>.<one of these>. SVG stays home: opened directly it could run on the site. */
+const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
+/** What the site adds beside the pieces that isn't a web file type of its own. */
+const SITE_FILES = new Set(["_headers", "feed.xml", "fonts/OFL.txt"]);
 
 /** The sandbox a piece runs in, as frame attribute and as CSP: scripts, forms, popups (sandboxed too), dialogs, downloads, pointer lock; never same-origin. */
 export const PIECE_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock";
@@ -31,7 +38,7 @@ export const MAX_HEADER_RULES = 100;
 
 /**
  * public-site/_headers for the shown experiments ({ id, embed }). A piece's raw
- * files (/<id>/*, and the shared /_lab/*) are sandboxed by CSP and readable
+ * files (/pieces/<id>/*, and the shared /pieces/_lab/*) are sandboxed by CSP and readable
  * from the frame's opaque origin, so module scripts and fonts load. Its shell
  * (/play/<id>/*) may frame only this site's files. Both may sit on any other
  * site's page unless the piece's embedding is off: frame-ancestors checks
@@ -46,9 +53,9 @@ export function siteHeaders(experiments) {
   ];
   const rules = [
     ["/*", ["X-Content-Type-Options: nosniff"]],
-    ["/_lab/*", raw(true)]
+    ["/pieces/_lab/*", raw(true)]
   ];
-  for (const p of experiments) rules.push([`/${p.id}/*`, raw(p.embed)], [`/play/${p.id}/*`, shell(p.embed)]);
+  for (const p of experiments) rules.push([`/pieces/${p.id}/*`, raw(p.embed)], [`/play/${p.id}/*`, shell(p.embed)]);
   if (rules.length > MAX_HEADER_RULES) throw new Error(`The site can show up to ${(MAX_HEADER_RULES - 2) / 2} experiments at once; switch some off and build again`);
   return `# Made by scripts/build-site.mjs: each shown piece's raw files are sandboxed, and its shell is /play/<piece>/.\n${rules.map(([path, lines]) => `${path}\n${lines.map((l) => `  ${l}`).join("\n")}`).join("\n")}\n`;
 }
@@ -66,7 +73,7 @@ export function shellPage(piece) {
     <script src="../shell.js"></script>
   </head>
   <body>
-    <iframe src="../../${escape(piece.id)}/" data-piece="${escape(piece.id)}" title="${escape(piece.title ?? piece.id)}" sandbox="${PIECE_SANDBOX}" allow="autoplay; fullscreen" referrerpolicy="no-referrer"></iframe>
+    <iframe src="../../pieces/${escape(piece.id)}/" data-piece="${escape(piece.id)}" title="${escape(piece.title ?? piece.id)}" sandbox="${PIECE_SANDBOX}" allow="autoplay; fullscreen" referrerpolicy="no-referrer"></iframe>
   </body>
 </html>
 `;
@@ -98,6 +105,7 @@ const kept = (name) =>
 // ---- reading, tolerantly ----
 
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const isDate = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const https = (v) => {
   if (typeof v !== "string") return undefined;
   try {
@@ -177,7 +185,7 @@ export function readPost(source) {
   }
   const version = fields.version === undefined ? 1 : Number(fields.version);
   if (!Number.isInteger(version) || version < 1 || version > SITE_VERSION) return { problem: `is post version ${fields.version}; this builder reads ${SITE_VERSION}` };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.date ?? "") || Number.isNaN(Date.parse(fields.date))) return { problem: "has no date as YYYY-MM-DD" };
+  if (!isDate(fields.date)) return { problem: "has no date as YYYY-MM-DD" };
   const words = match[2].trim();
   if (!words) return { problem: "has no words" };
   return { post: { ...fields, title: text(fields.title), date: fields.date, words } };
@@ -185,9 +193,6 @@ export function readPost(source) {
 
 // ---- building ----
 
-function escape(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
 const inside = (root, full) => full === root || full.startsWith(root + sep);
 
 function experimentMeta(experiments, id) {
@@ -236,28 +241,32 @@ function copyExperiment(from, to, left, uses, at = "") {
   }
 }
 
-function page(title, body, up = "") {
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escape(title)}</title>
-    <link rel="stylesheet" href="${up}site.css" />
-  </head>
-  <body>
-${body}
-  </body>
-</html>
-`;
+/** site/covers/<id>.*, when it is a plain picture file: copied to covers/, else the piece gets a drawn title card. */
+function copyCover(lab, work, id) {
+  for (const ext of COVER_TYPES) {
+    const src = join(lab, "site", "covers", `${id}${ext}`);
+    try {
+      const st = lstatSync(src);
+      if (!st.isFile() || st.nlink > 1) continue;
+      mkdirSync(join(work, "covers"), { recursive: true });
+      copyFileSync(src, join(work, "covers", `${id}${ext}`));
+      return `covers/${id}${ext}`;
+    } catch {
+      // Try the next extension if this cover is missing or unreadable.
+    }
+  }
+  return undefined;
 }
 
-const CSS = `:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
-body { margin: 0 auto; max-width: 48rem; padding: 1.5rem 1rem; }
-ul { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
-li a { display: block; padding: 0.75rem 1rem; border: 1px solid; border-radius: 0.75rem; color: inherit; text-decoration: none; min-height: 44px; }
-li span { display: block; opacity: 0.7; }
-`;
+/** A borrowed piece's picture only from its maker's own site, so the site asks no other host. */
+const makersPicture = (piece) => {
+  try {
+    const url = new URL(piece.picture);
+    return url.protocol === "https:" && url.origin === new URL(piece.address).origin ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Builds `lab`'s public site into `lab/public-site`, fresh. Returns what it built and every piece or file it left out, named. */
 export function buildSite(lab) {
@@ -271,8 +280,15 @@ export function buildSite(lab) {
   mkdirSync(work);
   const shown = [];
   const lab_ = new Set();
-  for (const piece of pieces) {
-    if (!piece.shown) continue;
+  for (const raw of pieces) {
+    if (!raw.shown) continue;
+    const piece = {
+      ...raw,
+      date: isDate(raw.date) ? raw.date : undefined,
+      words: undefined,
+      picture: raw.kind === "borrowed" ? makersPicture(raw) : undefined,
+      cover: undefined
+    };
     if (piece.kind === "experiment") {
       const { meta, problem } = experimentMeta(experiments, piece.id);
       if (problem) {
@@ -282,15 +298,15 @@ export function buildSite(lab) {
       const uses = new Set();
       const skipped = [];
       try {
-        copyExperiment(join(experiments, piece.id), join(work, piece.id), skipped, uses);
+        copyExperiment(join(experiments, piece.id), join(work, "pieces", piece.id), skipped, uses);
       } catch {
-        rmSync(join(work, piece.id), { recursive: true, force: true });
+        rmSync(join(work, "pieces", piece.id), { recursive: true, force: true });
         left.push(`${piece.id} couldn't be read whole; hidden`);
         continue;
       }
       left.push(...skipped.map((s) => `${piece.id}/${s}`));
       for (const u of uses) lab_.add(u);
-      const played = { ...piece, title: piece.title ?? text(meta.title), line: piece.line ?? text(meta.about), href: `play/${piece.id}/` };
+      const played = { ...piece, title: piece.title ?? text(meta.title), line: piece.line ?? text(meta.about), page: `${piece.id}/`, play: `play/${piece.id}/` };
       mkdirSync(join(work, "play", piece.id), { recursive: true });
       writeFileSync(join(work, "play", piece.id, "index.html"), shellPage(played));
       shown.push(played);
@@ -307,13 +323,11 @@ export function buildSite(lab) {
         continue;
       }
       const { post } = read;
-      const title = piece.title ?? post.title ?? post.date;
-      const words = post.words.split(/\r?\n\s*\r?\n/).map((p) => `      <p>${escape(p.trim())}</p>`).join("\n");
-      mkdirSync(join(work, "posts", piece.id), { recursive: true });
-      writeFileSync(join(work, "posts", piece.id, "index.html"), page(title, `    <main>\n      <p><a href="../../">${escape(text(site.name) ?? "Home")}</a></p>\n      <h1>${escape(title)}</h1>\n      <p><time datetime="${post.date}">${post.date}</time></p>\n${words}\n    </main>`, "../../"));
-      shown.push({ ...piece, title, line: piece.line ?? post.date, href: `posts/${piece.id}/` });
+      shown.push({ ...piece, title: piece.title ?? post.title ?? post.date, line: piece.line ?? post.date, date: post.date, words: post.words, page: `${piece.id}/` });
+    } else if (piece.kind === "link") {
+      shown.push({ ...piece, title: piece.title ?? new URL(piece.address).host, page: `${piece.id}/` });
     } else {
-      shown.push({ ...piece, title: piece.title ?? piece.address, href: piece.address });
+      shown.push({ ...piece, title: piece.title ?? new URL(piece.address).host, maker: text(piece.maker), page: undefined });
     }
   }
   const played = shown.filter((p) => p.kind === "experiment");
@@ -323,8 +337,8 @@ export function buildSite(lab) {
   }
   // On the site, lab.js asks the piece's shell; the Lab's own (which asks the Operator app's store) never leaves.
   if (lab_.delete("lab.js")) {
-    mkdirSync(join(work, "_lab"), { recursive: true });
-    writeFileSync(join(work, "_lab", "lab.js"), HERE("lab.js"));
+    mkdirSync(join(work, "pieces", "_lab"), { recursive: true });
+    writeFileSync(join(work, "pieces", "_lab", "lab.js"), HERE("lab.js"));
   }
   for (const file of [...lab_].sort()) {
     const src = join(experiments, "_lab", ...file.split("/"));
@@ -347,15 +361,29 @@ export function buildSite(lab) {
       left.push(`_lab/${file} is used by a shown piece but isn't a plain web file in experiments/_lab/; missing`);
       continue;
     }
-    mkdirSync(dirname(join(work, "_lab", file)), { recursive: true });
-    copyFileSync(src, join(work, "_lab", file));
+    mkdirSync(dirname(join(work, "pieces", "_lab", file)), { recursive: true });
+    copyFileSync(src, join(work, "pieces", "_lab", file));
   }
-  const name = text(site.name) ?? "Lab";
-  const items = shown
-    .map((p) => `      <li><a href="${escape(p.href)}">${escape(p.title ?? p.id)}${p.line ? `<span>${escape(p.line)}</span>` : ""}</a></li>`)
-    .join("\n");
-  writeFileSync(join(work, "index.html"), page(name, `    <main>\n      <h1>${escape(name)}</h1>\n      <ul>\n${items}\n      </ul>\n    </main>`));
-  writeFileSync(join(work, "site.css"), CSS);
+  for (const p of shown) if (p.kind !== "borrowed") p.cover = copyCover(lab, work, p.id);
+  // A page never takes an experiment's name (shown, hidden or unlisted), a piece's, or the site's own.
+  let folders = [];
+  try {
+    folders = readdirSync(experiments);
+  } catch {
+    // A Lab can have a site without an experiments directory.
+  }
+  const { pages, problems: pageProblems } = readPages(site, shown, new Set([...RESERVED, ...pieces.map((p) => p.id), ...folders]));
+  left.push(...pageProblems);
+  const { look, problem: lookProblem } = readLook(site.look);
+  if (lookProblem) left.push(lookProblem);
+  for (const [file, html] of Object.entries(renderPages(site, shown, pages))) {
+    mkdirSync(dirname(join(work, file)), { recursive: true });
+    writeFileSync(join(work, file), html);
+  }
+  writeFileSync(join(work, "feed.xml"), atomFeed(site, shown, pages));
+  writeFileSync(join(work, "site.css"), siteCss(look));
+  mkdirSync(join(work, "fonts"));
+  for (const font of ["public-sans.woff2", "OFL.txt"]) copyFileSync(new URL(`./site/fonts/${font}`, import.meta.url), join(work, "fonts", font));
   try {
     writeFileSync(join(work, "_headers"), siteHeaders(played));
   } catch (error) {
@@ -363,7 +391,7 @@ export function buildSite(lab) {
     throw error;
   }
   const files = listFiles(work);
-  const bad = files.filter((f) => f !== "_headers" && (f.split("/").some((s) => s.startsWith(".")) || !WEB_TYPES.has(extname(f).toLowerCase())));
+  const bad = files.filter((f) => !SITE_FILES.has(f) && (f.split("/").some((s) => s.startsWith(".")) || !WEB_TYPES.has(extname(f).toLowerCase())));
   if (bad.length) {
     rmSync(work, { recursive: true, force: true });
     throw new Error(`The build held files that must not leave: ${bad.join(", ")}`);

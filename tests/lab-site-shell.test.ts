@@ -51,7 +51,7 @@ describe("a piece's shell and its raw files", () => {
       expect(shell.status).toBe(200);
       const html = await shell.text();
       const frame = /<iframe [^>]*>/.exec(html)?.[0] ?? "";
-      expect(frame).toContain('src="../../game/"');
+      expect(frame).toContain('src="../../pieces/game/"');
       expect(frame).toContain(`sandbox="${PIECE_SANDBOX}"`);
       expect(frame).not.toContain("allow-same-origin");
       expect(html).toContain('<meta name="lab-piece" content="game" />');
@@ -66,7 +66,7 @@ describe("a piece's shell and its raw files", () => {
       expect((await fetch(`${s.url}/play/shell.js`)).headers.get("content-type")).toMatch(/javascript/);
 
       // Opened directly, every raw file is still opaque (sandbox CSP, no same-origin) and readable from the frame's "null" origin.
-      for (const file of ["/game/", "/game/index.html", "/game/part.mjs", "/game/f.woff2", "/_lab/lab.js"]) {
+      for (const file of ["/pieces/game/", "/pieces/game/index.html", "/pieces/game/part.mjs", "/pieces/game/f.woff2", "/pieces/_lab/lab.js"]) {
         const res = await fetch(`${s.url}${file}`, { headers: { origin: "null" } });
         expect(res.status, file).toBe(200);
         const csp = res.headers.get("content-security-policy") ?? "";
@@ -75,8 +75,8 @@ describe("a piece's shell and its raw files", () => {
         expect(res.headers.get("access-control-allow-origin"), file).toBe("*");
         expect(res.headers.get("x-content-type-options"), file).toBe("nosniff");
       }
-      expect((await fetch(`${s.url}/game/part.mjs`)).headers.get("content-type")).toMatch(/javascript/);
-      expect((await fetch(`${s.url}/game/f.woff2`)).headers.get("content-type")).toBe("font/woff2");
+      expect((await fetch(`${s.url}/pieces/game/part.mjs`)).headers.get("content-type")).toMatch(/javascript/);
+      expect((await fetch(`${s.url}/pieces/game/f.woff2`)).headers.get("content-type")).toBe("font/woff2");
       // The site's pages aren't sandboxed: a sandboxed page would sandbox the shells it frames.
       expect((await fetch(`${s.url}/`)).headers.get("content-security-policy")).toBeNull();
       expect(await (await fetch(`${s.url}/`)).text()).toContain('href="play/game/"');
@@ -91,10 +91,10 @@ describe("a piece's shell and its raw files", () => {
     buildSite(dir);
     const s = await serve(dir);
     try {
-      for (const file of ["/play/game/", "/game/", "/game/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).toMatch(/frame-ancestors \*$/);
-      for (const file of ["/play/quiet/", "/quiet/", "/quiet/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).toMatch(/frame-ancestors 'self'$/);
+      for (const file of ["/play/game/", "/pieces/game/", "/pieces/game/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).toMatch(/frame-ancestors \*$/);
+      for (const file of ["/play/quiet/", "/pieces/quiet/", "/pieces/quiet/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).toMatch(/frame-ancestors 'self'$/);
       // Nothing else on the way says no to a frame.
-      for (const file of ["/play/game/", "/game/"]) expect((await fetch(`${s.url}${file}`)).headers.get("x-frame-options")).toBeNull();
+      for (const file of ["/play/game/", "/pieces/game/"]) expect((await fetch(`${s.url}${file}`)).headers.get("x-frame-options")).toBeNull();
     } finally {
       s.close();
     }
@@ -102,8 +102,8 @@ describe("a piece's shell and its raw files", () => {
 
   it("writes one rule per header and path, so no two policies join, and refuses a site Cloudflare couldn't read whole", () => {
     const rules = readHeaders(siteHeaders([{ id: "game", embed: true }]));
-    expect(rules.map((r: { pattern: string }) => r.pattern)).toEqual(["/*", "/_lab/*", "/game/*", "/play/game/*"]);
-    for (const p of ["/play/game/", "/game/a.js", "/_lab/lab.js"]) expect(headersFor(rules, p)["content-security-policy"]).not.toContain(", ");
+    expect(rules.map((r: { pattern: string }) => r.pattern)).toEqual(["/*", "/pieces/_lab/*", "/pieces/game/*", "/play/game/*"]);
+    for (const p of ["/play/game/", "/pieces/game/a.js", "/pieces/_lab/lab.js"]) expect(headersFor(rules, p)["content-security-policy"]).not.toContain(", ");
     expect(() => siteHeaders(Array.from({ length: 50 }, (_, i) => ({ id: `p${i}`, embed: true })))).toThrow(/up to 49 experiments/);
     expect(() => siteHeaders(Array.from({ length: 49 }, (_, i) => ({ id: `p${i}`, embed: true })))).not.toThrow();
   });
@@ -115,9 +115,9 @@ describe("no server store", () => {
     buildSite(dir);
     const out = path.join(dir, "public-site");
     // The Lab's own lab.js (the Operator app's store) never leaves; the site's has no network call at all.
-    const built = listFiles(out).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");
+    const built = listFiles(out).filter((f) => !f.startsWith("fonts/")).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");
     expect(built).not.toContain("OPERATOR-APP-STORE");
-    expect(readFileSync(path.join(out, "_lab/lab.js"), "utf8")).toBe(SITE_LAB);
+    expect(readFileSync(path.join(out, "pieces/_lab/lab.js"), "utf8")).toBe(SITE_LAB);
     for (const code of [SITE_LAB, SHELL]) expect(code).not.toMatch(/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|_lab\/kv/);
     const s = await serve(dir);
     try {

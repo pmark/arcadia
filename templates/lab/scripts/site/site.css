@@ -1,0 +1,80 @@
+/* The site's layouts. They read only the look's custom properties (--c-*, --s-*, --tile*), set above by the build. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0 auto; max-width: 80rem; padding: 1rem clamp(0.75rem, 3vw, 2rem) 1.5rem; background: var(--c-paper); color: var(--c-ink); font: 400 1.0625rem/1.55 "Public Sans", system-ui, sans-serif; overflow-wrap: anywhere; }
+a { color: inherit; text-underline-offset: 0.2em; }
+a:focus-visible { outline: 3px solid var(--c-accent); outline-offset: 2px; }
+h1, h2 { margin: 0; font-weight: var(--s-heading-weight); letter-spacing: var(--s-heading-tracking); line-height: 1.08; }
+p { margin: 0; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 0.25rem 1.5rem; padding-bottom: 0.25rem; margin-bottom: 1.25rem; border-bottom: var(--s-rule) solid var(--c-rule); }
+.masthead { display: inline-flex; align-items: center; min-height: 44px; font-weight: 900; font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1; letter-spacing: var(--s-heading-tracking); text-transform: var(--s-masthead-case); text-decoration: none; }
+body[data-layout="front"] .top { flex-direction: column; align-items: stretch; }
+body[data-layout="front"] .masthead { font-size: clamp(2.5rem, 11vw, 8.5rem); line-height: 0.95; }
+body[data-layout="front"] .pages { justify-content: flex-end; }
+.pages { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.pages a, .foot a, .quiet { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+.pages a { text-decoration: none; font-weight: 600; }
+.pages a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
+.page-title { font-size: clamp(1.75rem, 5vw, 2.5rem); margin-bottom: 1rem; }
+
+.piece { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; padding: var(--s-pad); border-top: var(--s-card-rule) solid var(--c-rule); border-radius: var(--s-radius); background: var(--tile, var(--c-tile)); color: var(--tile-ink, var(--c-tile-ink)); overflow: hidden; }
+.piece h2 { font-size: 1.375rem; }
+.piece h2 a { display: flex; align-items: center; min-height: 44px; text-decoration: none; }
+.piece h2 a:hover { text-decoration: underline; }
+.art { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: calc(var(--s-radius) * 0.6); background: var(--c-drawn); }
+.drawn { display: grid; place-items: center; padding: 1rem; color: var(--c-drawn-ink); font-weight: 900; font-size: 1.75rem; line-height: 1.05; letter-spacing: var(--s-heading-tracking); text-align: center; }
+.from { font-size: 0.9375rem; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: auto; padding-top: 0.25rem; }
+.button { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; padding: 0.5rem 1rem; border-radius: var(--s-button-radius); background: var(--c-accent); color: var(--c-on-accent); font-weight: 700; text-decoration: none; }
+.button.play::before { content: "\25B6"; font-size: 0.75em; }
+.words { display: grid; gap: 0.75rem; }
+
+/* Front page: placed by hand. One column on a phone; at 60rem six columns, large 4 by 2, medium 2 by 2, small 2. */
+.front { display: grid; gap: var(--s-gap); grid-template-columns: minmax(0, 1fr); }
+.front .size-large h2 { font-size: clamp(1.75rem, 4.5vw, 3.25rem); }
+.front .size-medium h2 { font-size: clamp(1.5rem, 3vw, 2.25rem); }
+@media (min-width: 40rem) {
+  .front { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .front .size-large { grid-column: 1 / -1; }
+}
+@media (min-width: 60rem) {
+  .front { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-flow: dense; }
+  .front .size-large { grid-column: span 4; grid-row: span 2; }
+  .front .size-medium { grid-column: span 2; grid-row: span 2; }
+  .front .size-small { grid-column: span 2; }
+  .front .size-large .art { aspect-ratio: 16 / 10; }
+}
+
+/* Feed: newest first, one column. */
+.feed { display: grid; gap: 2rem; max-width: 42rem; margin: 0 auto; }
+.feed .kind-post .words { font-size: clamp(1.25rem, 3.5vw, 1.75rem); line-height: 1.3; }
+
+/* Wall: uneven columns and filters. */
+.filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.filters a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; padding: 0 0.875rem; border: 2px solid currentColor; border-radius: var(--s-button-radius); text-decoration: none; font-weight: 600; }
+.filters a[aria-current] { background: var(--c-ink); color: var(--c-paper); border-color: var(--c-ink); }
+.wall { columns: 14rem; column-gap: var(--s-gap); }
+.wall .piece { break-inside: avoid; margin-bottom: var(--s-gap); }
+.wall .size-large .art { aspect-ratio: 3 / 4; }
+.wall .size-medium .art { aspect-ratio: 1; }
+
+/* Gallery: one large, a strip to browse. */
+.gallery .piece h2 { font-size: clamp(2rem, 6vw, 4rem); }
+@media (min-width: 50rem) {
+  .gallery .piece { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 2rem; align-content: center; }
+  .gallery .piece .art { grid-row: 1 / span 6; aspect-ratio: 3 / 4; }
+}
+.strip { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; padding-top: 1rem; border-top: var(--s-rule) solid var(--c-rule); }
+.strip a { display: grid; gap: 0.25rem; width: 6rem; min-height: 44px; font-size: 0.875rem; text-decoration: none; }
+.strip a[aria-current] .art { outline: 3px solid var(--c-accent); outline-offset: 2px; }
+.strip .drawn { font-size: 0.875rem; padding: 0.25rem; }
+
+/* A piece's own page. */
+.own { display: grid; gap: 1.5rem; }
+.own > div { display: grid; gap: 0.75rem; align-content: start; }
+.own h1 { font-size: clamp(2.25rem, 7vw, 4.5rem); }
+@media (min-width: 50rem) { .own { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin-top: 2.5rem; padding-top: 0.25rem; border-top: var(--s-rule) solid var(--c-rule); font-size: 0.875rem; }
