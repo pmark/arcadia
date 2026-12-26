@@ -60,7 +60,8 @@
     "check:plan-summaries": "node --import tsx scripts/plan-summaries.ts check",
     "fast-rehearsal": "node scripts/fast-rehearsal.mjs",
     "production-replay": "node --import tsx scripts/production-replay.ts",
-    "reviewer-replay": "node --import tsx scripts/reviewer-replay.ts"
+    "reviewer-replay": "node --import tsx scripts/reviewer-replay.ts",
+    "workspace-backup": "node --import tsx scripts/workspace-backup.ts"
   },
   "dependencies": {
     "@clack/prompts": "^1.5.1",
