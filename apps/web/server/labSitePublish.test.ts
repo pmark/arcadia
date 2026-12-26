@@ -8,11 +8,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OPERATOR_API_PREFIX, type OperatorSource } from "../src/contract/operator.ts";
-import { LAB_SITE_PREVIEW_PATH, changeLines, type SitePreview } from "../src/contract/labSite.ts";
+import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, changeLines, type SitePreview } from "../src/contract/labSite.ts";
 import { operatorAppHandler } from "./host.ts";
-import { copyTemplate, createLab } from "./lab.ts";
+import { copyTemplate, createLab, type LabOptions } from "./lab.ts";
 import { BUILDS, OUT, expected, unexpected } from "./labSitePublish.ts";
 import { WEB_TYPES, labSiteFixture, listFiles } from "../../../tests/fixtures/labSiteFixture.mjs";
 
@@ -39,12 +39,17 @@ function fixtureLab(): string {
   return lab;
 }
 
-async function host(lab: string, opts: { templateDir?: string; live?: unknown } = {}) {
-  const source = { portfolio: async () => ({ projects: [{ slug: "lab", title: "Lab" }] }), project: async () => ({ slug: "lab", title: "Lab", repoPath: lab, tasks: [] }) } as unknown as OperatorSource;
+async function host(lab: string, opts: { templateDir?: string; live?: unknown; delivery?: Pick<LabOptions, "fetch" | "wrangler" | "env"> } = {}) {
+  const source = {
+    portfolio: async () => ({ projects: [{ slug: "lab", title: "Lab" }] }),
+    project: async () => ({ slug: "lab", title: "Lab", repoPath: lab, tasks: [] }),
+    say: async () => ({ recorded: true }),
+    startPlan: async () => ({ started: true })
+  } as unknown as OperatorSource;
   const stateDir = mkdtempSync(join(tmpdir(), "lab-publish-state-"));
   if (opts.live) writeFileSync(join(stateDir, "lab-site-published.json"), JSON.stringify(opts.live));
-  const labApi = createLab({ source, stateDir, env: { ARCADIA_LAB_SITE: "1" }, templateDir: opts.templateDir, capture: async () => Buffer.from("") });
-  const server = createServer(operatorAppHandler({ source, lab: labApi, distDir: mkdtempSync(join(tmpdir(), "lab-dist-")) }));
+  const labApi = createLab({ source, stateDir, env: { ARCADIA_LAB_SITE: "1", ARCADIA_SECRETS_FILE: join(stateDir, "absent"), ...opts.delivery?.env }, templateDir: opts.templateDir, capture: async () => Buffer.from(""), fetch: opts.delivery?.fetch, wrangler: opts.delivery?.wrangler });
+  const server = createServer(operatorAppHandler({ source, lab: labApi, authenticateActivation: (req) => req.headers["x-fixture-operator"] === "yes", distDir: mkdtempSync(join(tmpdir(), "lab-dist-")) }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const preview = async () => {
@@ -56,8 +61,150 @@ async function host(lab: string, opts: { templateDir?: string; live?: unknown } 
     expect(ids).toHaveLength(1);
     return join(stateDir, BUILDS, ids[0]);
   };
-  return { url, stateDir, preview, build, close: () => (server.closeAllConnections(), server.close()) };
+  const post = async (path: string, body: unknown, operator = true) => {
+    const headers = operator ? { origin: url, "sec-fetch-site": "same-origin", "x-fixture-operator": "yes" } : {};
+    const res = await fetch(`${url}${OPERATOR_API_PREFIX}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers } as Record<string, string>, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  const shares = async () => {
+    const res = await fetch(`${url}${OPERATOR_API_PREFIX}/lab`);
+    return (await res.json()).experiments.map((experiment: { name: string; share: string | null }) => [experiment.name, experiment.share]);
+  };
+  return { url, stateDir, preview, build, post, shares, close: () => (server.closeAllConnections(), server.close()) };
 }
+
+const target = "https://lab.example.workers.dev/";
+
+function cloud({ answer = true, login = true, legacy = false } = {}) {
+  let live: Buffer | undefined;
+  const wrangler = vi.fn<NonNullable<LabOptions["wrangler"]>>(async (args, dir) => {
+    if (!login) return { kind: "login" };
+    if (args[0] === "deploy") live = readFileSync(join(dir, OUT, "index.html"));
+    return { kind: "ok" };
+  });
+  const get = vi.fn<NonNullable<NonNullable<LabOptions["fetch"]>["get"]>>(async (url) => {
+    const isLegacy = legacy && url.pathname === "/secret/experiment.json";
+    const bytes = url.searchParams.has("build") ? (answer && live ? live : Buffer.from("old")) : Buffer.from("{}");
+    return {
+      status: url.pathname === "/" || isLegacy ? 200 : 404,
+      type: isLegacy ? "application/json" : "text/html",
+      location: null,
+      body: (async function* () { yield bytes; })(),
+      close: () => {}
+    };
+  });
+  return { wrangler, get, delivery: { wrangler, fetch: { resolve: async () => ["93.184.216.34"], get } } };
+}
+
+describe("Publish", () => {
+  it("shows changes and old experiments, accepts only a confirmed operator press, sends the exact preview, and shares only verified pieces", async () => {
+    const lab = fixtureLab();
+    const fake = cloud({ legacy: true });
+    const h = await host(lab, { delivery: fake.delivery });
+    try {
+      const { body: preview } = await h.preview();
+      expect(fake.get).not.toHaveBeenCalled();
+      expect(fake.wrangler).not.toHaveBeenCalled();
+      expect(await h.shares()).toContainEqual(["rush", null]);
+      for (const op of ["publish", "review", "confirm"]) {
+        expect((await h.post(LAB_SITE_PATH, { op, address: target })).status).toBe(400);
+        expect((await h.post(LAB_SITE_PUBLISH_PATH, { op, address: target }, false)).status).toBe(403);
+      }
+      expect((await h.post("/tick", { op: "publish" })).status).toBe(404);
+      expect((await h.post("/projects/lab/plans/publish/start", { op: "publish" })).body).toEqual({ started: true });
+      expect((await h.post("/projects/lab/conversation", { text: "Publish the Lab site now" })).body).toEqual({ recorded: true });
+      const review = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target, preview: preview.id });
+      expect(review.status).toBe(200);
+      expect(review.body.preview).toEqual(preview);
+      expect(review.body.legacy.join(" ")).toMatch(/old Lab still shows: secret.*keeps its stored data.*visitors start fresh/);
+      expect(changeLines(review.body.preview.changes)).toContain("Becomes public: Water Level Rush");
+      expect(fake.wrangler).not.toHaveBeenCalled();
+      const press = { op: "confirm", confirmation: review.body.confirmation };
+      expect((await h.post(LAB_SITE_PUBLISH_PATH, press, false)).status).toBe(403);
+      const published = await h.post(LAB_SITE_PUBLISH_PATH, press);
+      expect(published.status).toBe(200);
+      expect(published.body.address).toBe(target);
+      expect((await h.post(LAB_SITE_PUBLISH_PATH, press)).status).toBe(409);
+      expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami", "deploy"]);
+      const config = JSON.parse(readFileSync(join(h.build(), "wrangler.jsonc"), "utf8"));
+      expect(config.assets.directory).toBe("./public-site");
+      expect(config.migrations).toEqual([{ tag: "v1", new_sqlite_classes: ["LabStore"] }]);
+      expect(readFileSync(join(h.build(), "worker.mjs"), "utf8")).not.toMatch(/delete|storage|\/kv\//);
+      await expect((await fetch(`${h.url}${preview.href}`)).text()).resolves.toContain(preview.id);
+      expect(JSON.parse(readFileSync(join(h.stateDir, "lab-site-published.json"), "utf8"))).toMatchObject({ buildId: preview.id, publicAddress: target });
+      expect(await h.shares()).toEqual(expect.arrayContaining([["rush", `${target}rush/`], ["secret", null]]));
+      expect(listFiles(join(h.build(), OUT)).filter((file) => /secret|\bnotes\/|\btests\/|\.patch$/.test(file))).toEqual([]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("refuses a risky Lab, byte changes after review, and an unverified live version", async () => {
+    const lab = fixtureLab();
+    const fake = cloud({ answer: false });
+    const h = await host(lab, { delivery: fake.delivery });
+    const config = join(lab, "wrangler.jsonc");
+    const safe = readFileSync(config);
+    const review = () => h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target });
+    const confirm = (confirmation: string) => h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation });
+    try {
+      writeFileSync(config, '{ "assets": { "directory": "./experiments" } }');
+      expect((await review()).body.message).toMatch(/wrangler\.jsonc.*could still publish every experiment/);
+      expect(fake.wrangler).not.toHaveBeenCalled();
+      writeFileSync(config, safe);
+      let ready = await review();
+      writeFileSync(join(h.build(), OUT, "index.html"), "different bytes");
+      expect((await confirm(ready.body.confirmation)).body.message).toMatch(/preview changed/);
+      expect(fake.wrangler).not.toHaveBeenCalled();
+      ready = await review();
+      const failed = await confirm(ready.body.confirmation);
+      expect(failed.status).toBe(409);
+      expect(failed.body.message).toBe("Cloudflare received the build, but the new version didn't answer at the chosen address.");
+      expect(existsSync(join(h.stateDir, "lab-site-published.json"))).toBe(false);
+      expect(await h.shares()).toContainEqual(["rush", null]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("asks for one missing thing and passes owner-only keys solely to Wrangler for either address type", async () => {
+    const fake = cloud({ login: false });
+    const h = await host(fixtureLab(), { delivery: fake.delivery });
+    const review = (address: string) => h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address });
+    try {
+      const absent = await review("");
+      expect(absent.body.message).toMatch(/Enter.*workers\.dev.*domain/);
+      expect(fake.get).not.toHaveBeenCalled();
+      expect(fake.wrangler).not.toHaveBeenCalled();
+      const ready = await review(target);
+      const failed = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(failed.body.message).toMatch(/Connect Cloudflare.*signing in.*owner-only/);
+      expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami"]);
+    } finally {
+      h.close();
+    }
+    const lab = fixtureLab();
+    const keyFile = join(mkdtempSync(join(tmpdir(), "lab-host-keys-")), "keys");
+    const privateValue = "fixture-private-token";
+    writeFileSync(keyFile, `CLOUDFLARE_API_TOKEN=${privateValue}\nOTHER_KEY=leave-it\n`, { mode: 0o600 });
+    const mock = cloud();
+    const custom = await host(lab, { delivery: { ...mock.delivery, env: { ARCADIA_SECRETS_FILE: keyFile } } });
+    try {
+      const ready = await custom.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://lab.example.com" });
+      const result = await custom.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(result.status).toBe(200);
+      expect(mock.wrangler.mock.calls[1][2]).toMatchObject({ CLOUDFLARE_API_TOKEN: privateValue });
+      expect(mock.wrangler.mock.calls[1][2]).not.toHaveProperty("OTHER_KEY");
+      expect(JSON.stringify([ready, result])).not.toContain(privateValue);
+      const config = readFileSync(join(custom.build(), "wrangler.jsonc"), "utf8");
+      expect(JSON.parse(config)).toMatchObject({ workers_dev: false, routes: [{ pattern: "lab.example.com", custom_domain: true }] });
+      expect(config).not.toContain(privateValue);
+      expect(listFiles(lab)).not.toContain("keys");
+    } finally {
+      custom.close();
+    }
+  });
+});
 
 describe("Preview", () => {
   it("serves the exact build under its own token, sandboxed to an opaque origin that the operator API refuses", async () => {

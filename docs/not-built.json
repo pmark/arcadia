@@ -1,0 +1,13 @@
+{
+  "schema": "arcadia-not-built-v1",
+  "items": [
+    {
+      "id": "NB-lab-publish-rollback",
+      "asked": "If anything fails the old site stays up and the message says why.",
+      "askedSource": "docs/design/lab-site/README.md:71",
+      "built": "Publish reports the failure and leaves the previous verified receipt in place when it cannot verify the public version.",
+      "missing": "If Cloudflare accepts the upload and the subsequent read fails, the previous version is not automatically restored.",
+      "status": "open"
+    }
+  ]
+}

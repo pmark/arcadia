@@ -2,11 +2,11 @@
  * Your site, #/lab/site (docs/design/lab-site/README.md, section 6): the pages
  * as small layout pictures, Add a page, every experiment with a switch and one
  * status line, and a bar saying how many changes only the operator can see.
- * Each change is committed to the Lab's site/ files on the host; nothing here
- * publishes. Off (ARCADIA_LAB_SITE unset) it is the page of an experiment called "site", as before.
+ * Each edit is committed to the Lab's site/ files on the host. Publish reviews
+ * the exact preview before asking for confirmation.
  */
-import { useEffect, useState, type ChangeEvent } from "react";
-import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, changeLines, type LabSiteView, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SiteSize } from "../contract/labSite.ts";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, changeLines, type LabSiteView, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SitePublishReview, type SiteSize } from "../contract/labSite.ts";
 import { useLab } from "../client/lab.ts";
 import { fixtureLabSite, httpLabSite, type LabSiteClient } from "../client/labSite.ts";
 import { holdPicture } from "../client/ask.ts";
@@ -37,12 +37,19 @@ function SiteScreen() {
   const [undo, setUndo] = useState<SiteChange | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "site" });
   const [preview, setPreview] = useState<SitePreview | null>(null);
+  const [review, setReview] = useState<SitePublishReview | null>(null);
+  const [address, setAddress] = useState("");
+  const [sending, setSending] = useState(false);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   // What the operator said for Iris, kept across screens and failures until she makes the change.
   const [words, setWords] = useState("");
   const why = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   useEffect(() => {
-    client.open().then((v) => (setView(v), setDid(v.did)), why);
+    client.open().then((v) => (setView(v), setDid(v.did), setAddress(v.publishAddress ?? "")), why);
   }, [client]);
+  useEffect(() => {
+    if (review) reviewHeading.current?.focus();
+  }, [review]);
   const change: Change = async (c) => {
     if (busy) return false;
     setBusy(true);
@@ -53,6 +60,7 @@ function SiteScreen() {
       setDid(report.did);
       setUndo(report.undo ?? null);
       setPreview(null);
+      setReview(null);
       return true;
     } catch (e) {
       why(e);
@@ -66,11 +74,43 @@ function SiteScreen() {
     setBusy(true);
     setError(null);
     try {
+      setReview(null);
       setPreview(await client.preview());
     } catch (e) {
       why(e);
     } finally {
       setBusy(false);
+    }
+  };
+  const reviewPublish = async () => {
+    if (busy || !client.reviewPublish) return;
+    setBusy(true);
+    setError(null);
+    setDid([]);
+    try {
+      setReview(await client.reviewPublish(address, preview?.id));
+    } catch (e) {
+      why(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmPublish = async () => {
+    if (busy || !client.confirmPublish || !review) return;
+    setBusy(true);
+    setSending(true);
+    setError(null);
+    setReview(null);
+    try {
+      const live = await client.confirmPublish(review.confirmation);
+      setView(live.view);
+      setPreview(null);
+      setDid(["The new version is live."]);
+    } catch (e) {
+      why(e);
+    } finally {
+      setBusy(false);
+      setSending(false);
     }
   };
   if (!view) return error ? <p className="panel lab-error" role="alert">{error}</p> : <Reading what="your site" />;
@@ -85,6 +125,7 @@ function SiteScreen() {
         <p className="t-small lab-note">Nothing is public until you switch it on and press Publish.</p>
       </header>
       {view.risk && <p className="panel lab-error" role="alert">{view.risk}</p>}
+      {view.publicAddress && <p className="panel"><a href={view.publicAddress} target="_blank" rel="noopener noreferrer">Open your public site</a></p>}
       {(did.length > 0 || error || undo) && (
         <div className="panel row site-said" role="status">
           <ul className="t-small lab-did grow">
@@ -105,11 +146,28 @@ function SiteScreen() {
           </ul>
         </section>
       )}
-      {preview && <PreviewPanel preview={preview} />}
-      <div className="panel row site-bar" role="status">
-        <span className="grow">{view.pending === 0 ? "Everything you see is on your site." : `${view.pending} ${view.pending === 1 ? "change" : "changes"} only you can see`}</span>
+      {review ? (
+        <section className="panel stack" aria-labelledby="site-confirm-head">
+          <h2 className="t-heading" id="site-confirm-head" ref={reviewHeading} tabIndex={-1}>Publish to {review.address}</h2>
+          {review.legacy.map((line) => <p key={line}>{line}</p>)}
+          <PreviewPanel preview={review.preview} />
+          <div className="row">
+            <button type="button" className="btn" onClick={() => { setPreview(review.preview); setReview(null); }}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={(event) => { if (event.nativeEvent.isTrusted) void confirmPublish(); }}>Confirm Publish</button>
+          </div>
+        </section>
+      ) : preview && <PreviewPanel preview={preview} />}
+      {!view.publicAddress && client.reviewPublish && !review && (
+        <label className="panel stack">
+          Public site address
+          <input type="url" className="field" value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
+          <span className="t-small">Use your workers.dev address or a domain already on your Cloudflare account.</span>
+        </label>
+      )}
+      <div className="panel row site-bar">
+        <span className="grow" role="status">{sending ? "Sending your site and checking it is live…" : view.pending === 0 ? "There are no site settings waiting to go up." : `${view.pending} ${view.pending === 1 ? "change" : "changes"} only you can see`}</span>
         <button type="button" className="btn" disabled={busy} onClick={() => void makePreview()}>Preview</button>
-        <button type="button" className="btn btn-primary" disabled title="Publishing comes in the next step of this plan">Publish</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !!review || !client.reviewPublish || !!view.risk} onClick={(event) => { if (event.nativeEvent.isTrusted) void reviewPublish(); }}>Publish</button>
       </div>
     </div>
   );

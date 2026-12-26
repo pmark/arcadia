@@ -28,9 +28,10 @@ import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource 
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
-import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview } from "../src/contract/labSite.ts";
+import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview, type SitePublished, type SitePublishReview } from "../src/contract/labSite.ts";
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
-import { buildDir, makeBuild, servePreview } from "./labSitePublish.ts";
+import { buildDigest, buildDir, makeBuild, servePreview, workerName, type Build } from "./labSitePublish.ts";
+import { legacyPieces, sendSite, siteAddress, type Wrangler } from "./siteDelivery.ts";
 import { addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
@@ -121,6 +122,7 @@ export interface LabOptions {
   siteIris?: SiteIris;
   /** How the host reads another site's page (publicFetch.ts); tests stand in for the network. */
   fetch?: FetchOptions;
+  wrangler?: Wrangler;
 }
 
 export interface ExperimentContext {
@@ -161,6 +163,9 @@ export interface Lab {
   siteCover(piece: string): Promise<{ bytes: Buffer; type: string } | null>;
   /** Builds what Publish will send (labSitePublish.ts) and gives its private address and what will change. */
   sitePreview(): Promise<SitePreview>;
+  reviewPublish(input: { address: string; preview?: string }): Promise<SitePublishReview>;
+  confirmPublish(confirmation: string): Promise<SitePublished>;
+  publishing(): boolean;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -635,6 +640,9 @@ export function createLab(opts: LabOptions): Lab {
   function experimentsOf(lab: Found, titles: Map<string, string>, open: { task: LabTask; words: string }[]): LabExperiment[] {
     const dir = join(lab.path, "experiments");
     const graduated = graduations();
+    const live = published(lab);
+    const shareBase = labSiteOn(env) ? publishedAddress(live) : lab.url;
+    const livePieces = new Set(Array.isArray(live?.publishedPages) ? live.publishedPages : []);
     return experimentNames(lab).map((name) => {
       const meta = readJson<{ title?: unknown; about?: unknown }>(join(dir, name, "experiment.json")) ?? {};
       const slug = graduated.get(name);
@@ -643,7 +651,7 @@ export function createLab(opts: LabOptions): Lab {
         title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name,
         about: typeof meta.about === "string" ? meta.about.trim().slice(0, 200) : "",
         href: `/lab/${name}/`,
-        share: lab.url ? `${lab.url}${name}/` : null,
+        share: shareBase && (!labSiteOn(env) || livePieces.has(name)) ? `${shareBase}${name}/` : null,
         graduated: slug ? { slug, title: titles.get(slug) ?? slug } : null,
         tasks: open.filter((o) => namesExperiment(o.words, name)).map((o) => o.task)
       };
@@ -848,8 +856,28 @@ export function createLab(opts: LabOptions): Lab {
   // ---- Your site ----
 
   const capture = opts.capture ?? chromiumCapture(TYPES);
-  /** What the last Publish sent (written by Publish), or null when the site was never published. */
-  const published = () => readJson<Record<string, unknown>>(join(opts.stateDir, "lab-site-published.json"));
+  const publishFile = join(opts.stateDir, "lab-site-published.json");
+  const published = (lab: Found) => {
+    const saved = readJson<Record<string, unknown>>(publishFile);
+    return saved?.labPath === undefined || saved.labPath === lab.path ? saved : null;
+  };
+  const publishedAddress = (live: ReturnType<typeof published>) => {
+    try {
+      return typeof live?.buildId === "string" ? siteAddress(live.publicAddress).href : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  let reviewedBuild: { build: Build; lab: string; doc: string; digest: string } | undefined;
+  let confirmation: { token: string; address: URL; name: string; expires: number } | undefined;
+  let sendingSite = false;
+  const previewOf = (build: Build): SitePreview => ({
+    id: build.id,
+    href: `/lab/${KEYED}/s${build.id}.${tokenFor(`site/${build.id}`)}/`,
+    files: build.files.length,
+    changes: build.changes,
+    left: build.left
+  });
   const siteOff = () => {
     if (!labSiteOn(env)) throw new OperatorError("not_found", "Your site is off on this host (ARCADIA_LAB_SITE=1 turns it on).");
   };
@@ -875,7 +903,28 @@ export function createLab(opts: LabOptions): Lab {
   const siteViewOf = (lab: Found, did: string[]) => {
     const doc = readDoc(lab.path);
     if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
-    return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
+    const live = published(lab);
+    const publicAddress = publishedAddress(live);
+    return { ...siteView({ lab: lab.path, doc, published: live, experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` }),
+      publicAddress, publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
+  };
+
+  const document = (lab: Found) => {
+    const doc = readDoc(lab.path);
+    if (!doc) throw new OperatorError("conflict", "The site's settings can't be read; open Your site again.");
+    return doc;
+  };
+  async function prepareBuild(lab: Found) {
+    confirmation = undefined;
+    const doc = document(lab);
+    const view = siteViewOf(lab, []);
+    const build = await makeBuild({ lab: lab.path, stateDir: opts.stateDir, templateDir, doc, live: published(lab), titles: new Map(view.pieces.map((p) => [p.id, p.title])) });
+    reviewedBuild = { lab: lab.path, build, doc: JSON.stringify(doc), digest: buildDigest(build.dir) };
+    return reviewedBuild;
+  }
+  const checkPublishRisk = (lab: Found) => {
+    const risk = deployRisk(lab.path);
+    if (risk) throw new OperatorError("conflict", risk);
   };
 
   /** A free piece id from words: not an experiment's, a piece's, a page's or the site's own. */
@@ -1067,12 +1116,67 @@ export function createLab(opts: LabOptions): Lab {
     async sitePreview() {
       siteOff();
       const lab = await need();
+      return serial(async () => previewOf((await prepareBuild(lab)).build));
+    },
+
+    async reviewPublish(input) {
+      siteOff();
+      const lab = await need();
       return serial(async () => {
-        const view = siteViewOf(lab, []);
-        const build = await makeBuild({ lab: lab.path, stateDir: opts.stateDir, templateDir, doc: readDoc(lab.path)!, live: published(), titles: new Map(view.pieces.map((p) => [p.id, p.title])) });
-        return { href: `/lab/${KEYED}/s${build.id}.${tokenFor(`site/${build.id}`)}/`, files: build.files.length, changes: build.changes, left: build.left };
+        checkPublishRisk(lab);
+        const address = siteAddress(input.address);
+        const previous = publishedAddress(published(lab)) ?? lab.url;
+        if (previous && address.href !== previous) throw new OperatorError("conflict", "Use the Lab's existing public address so Publish replaces the site visitors already use.");
+        const review = input.preview ? reviewedBuild : await prepareBuild(lab);
+        if (!review || (input.preview && input.preview !== review.build.id) || review.lab !== lab.path || review.doc !== JSON.stringify(document(lab))) {
+          throw new OperatorError("conflict", "The preview changed; open a fresh preview before publishing.");
+        }
+        // Include experiments since removed or renamed locally: an old Worker can still have them.
+        const history = await run("git", ["-C", lab.path, "log", "--all", "--format=", "--name-only", "--", "experiments/*/experiment.json"], lab.path);
+        const historical = history.ok ? [...history.out.matchAll(/^experiments\/([a-z0-9][a-z0-9-]{0,62})\/experiment\.json$/gm)].map((match) => match[1]) : [];
+        const legacy = await legacyPieces(address, [...new Set([...experimentNames(lab), ...historical])], opts.fetch);
+        const warning = legacy.names.length ? [`The old Lab still shows: ${legacy.names.join(", ")}.`] : [];
+        if (legacy.uncertain) warning.push("The host couldn't check every old experiment at this address.");
+        if (warning.length) warning.push("If an old Worker is live at this address, publishing replaces it and keeps its stored data, but visitors start fresh in their own browsers.");
+        confirmation = { token: randomBytes(24).toString("base64url"), address, name: workerName(lab.path), expires: Date.now() + 10 * 60_000 };
+        return { confirmation: confirmation.token, address: address.href, preview: previewOf(review.build), legacy: warning };
       });
     },
+
+    async confirmPublish(token) {
+      siteOff();
+      const lab = await need();
+      return serial(async () => {
+        const press = confirmation;
+        const review = reviewedBuild;
+        if (!press || press.token !== token || press.expires < Date.now() || !review || review.lab !== lab.path) {
+          throw new OperatorError("conflict", "This confirmation has expired; review what will change again.");
+        }
+        confirmation = undefined;
+        sendingSite = true;
+        try {
+          checkPublishRisk(lab);
+          if (press.name !== workerName(lab.path) || review.doc !== JSON.stringify(document(lab)) || review.digest !== buildDigest(review.build.dir)) {
+            throw new OperatorError("conflict", "The preview changed; open a fresh preview before publishing.");
+          }
+          const doc = document(lab);
+          const shown = new Set(review.build.shown);
+          const publicPages = review.build.shown.filter((id) => review.build.files.includes(`${id}/index.html`));
+          const pieces = Array.isArray(doc.pieces) ? (doc.pieces as Record<string, unknown>[]).filter((p) => p && typeof p.id === "string" && shown.has(p.id)) : [];
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, env, network: opts.fetch, wrangler: opts.wrangler });
+          const address = press.address.href;
+          writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
+          return { address, view: siteViewOf(lab, []) };
+        } catch (error) {
+          if (error instanceof OperatorError) throw error;
+          throw new OperatorError("unavailable", "Publish couldn't finish checking the build or recording its live address.");
+        } finally {
+          sendingSite = false;
+        }
+      });
+    },
+
+    publishing: () => sendingSite,
 
     async siteCover(piece) {
       siteOff();
@@ -1094,7 +1198,7 @@ export function createLab(opts: LabOptions): Lab {
       const root = projectsRoot(env);
       const github = lab ? await origin(lab.path) : null;
       return {
-        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github, url: lab.url } : null,
+        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github, url: labSiteOn(env) ? publishedAddress(published(lab)) ?? null : lab.url } : null,
         experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title])), await openTasks(lab)) : [],
         suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
         githubLogin: lab ? null : await login(),
