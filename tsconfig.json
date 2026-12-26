@@ -13,5 +13,5 @@
     "declaration": true,
     "sourceMap": true
   },
-  "include": ["src/**/*.ts", "scripts/**/*.ts", "templates/lab/scripts/build-site.d.mts"]
+  "include": ["src/**/*.ts", "scripts/**/*.ts"]
 }

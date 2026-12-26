@@ -14,8 +14,7 @@ import { LAB_SITE_PREVIEW_PATH, changeLines, type SitePreview } from "../src/con
 import { operatorAppHandler } from "./host.ts";
 import { copyTemplate, createLab } from "./lab.ts";
 import { BUILDS, OUT, expected, unexpected } from "./labSitePublish.ts";
-import { labSiteFixture } from "../../../tests/fixtures/labSiteFixture.mjs";
-import { WEB_TYPES, listFiles } from "../../../templates/lab/scripts/build-site.mjs";
+import { WEB_TYPES, labSiteFixture, listFiles } from "../../../tests/fixtures/labSiteFixture.mjs";
 
 const template = fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
 const SECRET = "HIDDEN-SECRET-BYTES";
