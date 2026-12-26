@@ -66,6 +66,92 @@
   flex-wrap: wrap;
 }
 
+/* Your site (views/LabSite.tsx): pages as layout pictures, a switch per piece, the publish bar. */
+.site-page-row,
+.site-piece {
+  gap: var(--space-gap-related);
+  align-items: center;
+  text-align: start;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.site-words {
+  gap: 0;
+  min-width: 0;
+}
+.site-thumb {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 1fr;
+  gap: var(--space-gap-tight);
+  inline-size: var(--size-target-min);
+  block-size: var(--size-target-min);
+  padding: var(--space-gap-tight);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-subtle);
+}
+.site-thumb > span {
+  border-radius: var(--radius-control);
+  background: var(--color-line-strong);
+}
+.site-thumb[data-layout="front"] > span:first-child,
+.site-thumb[data-layout="gallery"] > span:first-child {
+  grid-column: 1 / -1;
+  background: var(--color-brand-accent);
+}
+.site-thumb[data-layout="feed"] {
+  grid-template-columns: 1fr;
+}
+.site-thumb[data-layout="wall"] > span:nth-child(2) {
+  grid-row: span 2;
+}
+.site-thumb[data-layout="gallery"] {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+.site-thumb[data-layout="gallery"] > span:last-child {
+  display: none;
+}
+.site-cover {
+  flex: none;
+  inline-size: calc(var(--size-target-min) * 2);
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+}
+.site-card {
+  display: grid;
+  place-items: center;
+  padding: var(--space-gap-tight);
+  overflow: hidden;
+  background: var(--color-surface-featured);
+  color: var(--color-ink-primary);
+  font: var(--type-small-weight) var(--type-small-size) / var(--type-small-line-height) var(--type-small-family);
+  text-align: center;
+}
+.site-seg,
+.site-links,
+.site-rename {
+  flex-wrap: wrap;
+}
+.site-rename {
+  align-items: flex-end;
+}
+.site-page .switch {
+  align-self: flex-start;
+  gap: var(--space-gap-tight);
+}
+.site-said {
+  align-items: flex-start;
+}
+.site-bar {
+  align-items: center;
+  gap: var(--space-gap-related);
+  border: 1px solid var(--color-line-strong);
+}
+
 /* Velocity (docs/design/velocity/README.md): merged filled, planned outlined, change in ink. */
 .velocity-page,
 .velocity {
