@@ -30,6 +30,7 @@ import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShap
 import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
+import { holdChoice } from "./hold.js";
 import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
 import { recordTriagePass, triageOn } from "./triage.js";
@@ -730,6 +731,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
 
   let nextStatus: LoopTask["status"];
   let cardId: string | null = null;
+  let held: string | null = null;
   const capReached = task.attempts.filter((attempt) => !attempt.usageLimited).length - (usageLimited ? 1 : 0) >= totalCap;
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
   // Help over time's grant covers one attempt: its end never puts the task back for an unprompted retry.
@@ -799,6 +801,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
         }, at, env).id;
       } else {
         nextStatus = "ready";
+        held = holdChoice(raised.card);
       }
     } else {
       nextStatus = "needs-you";
@@ -821,6 +824,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     // A task withdrawn from its plan document is never re-queued automatically.
     target.status = target.withdrawn && nextStatus === "ready" ? "skipped" : nextStatus;
     target.openCardId = target.status === "skipped" ? null : cardId;
+    if (held && target.status === "ready") target.onHold = { at: at.toISOString(), choice: held };
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {
@@ -1656,6 +1660,7 @@ function claim(project: LoopProject, taskId: string, attemptId: string, at: Date
   if (!task || (task.status !== "ready" && !(recovery && task.status === "failed"))) throw new Error(`Task ${taskId} is no longer ready.`);
   if (last) delete last.recovering;
   if (recovery?.persona) task.persona = recovery.persona;
+  delete task.onHold;
   task.status = "running";
   task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}), ...(recovery && last ? { recovery: { situation: recovery.situation, of: last.id } } : {}) });
   task.updatedAt = at.toISOString();

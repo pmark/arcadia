@@ -199,6 +199,10 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         actor = "operator";
         verdict = "watch";
         why = "It is your step, and its turn hasn't come yet. Arcadia shows it when it has.";
+      } else if (linked.length > 0 && linked.every((task) => task.onHold)) {
+        actor = "operator";
+        verdict = "watch";
+        why = "You chose to leave it for now. It waits until you start it.";
       } else if (linked.some((task) => merging.has(task.id))) {
         actor = "outside";
         verdict = "watch";

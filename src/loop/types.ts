@@ -345,6 +345,8 @@ export interface LoopTask {
    * withdrawn task never runs again; a worker already on it may finish.
    */
   withdrawn?: boolean;
+  /** The operator chose to leave it for now (hold.ts): a ready task no loop start touches until they start it by hand. */
+  onHold?: { at: string; choice: string };
   /** Why Arcadia set a stuck task aside without asking (recoverStuck.ts), in one line. */
   clearedBecause?: string;
   /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
@@ -666,6 +668,8 @@ export interface CardOption {
   id: string;
   label: string;
   consequence: string;
+  /** Choosing it means "nothing for now": the task waits, and no worker starts, until the operator starts it (hold.ts). */
+  hold?: true;
 }
 
 /**

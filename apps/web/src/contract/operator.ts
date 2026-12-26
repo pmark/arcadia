@@ -507,6 +507,8 @@ export interface LoopTask {
   sourceId?: string | null;
   /** The Focus Board step it came from (src/loop/types.ts); a DEPLOY- step is launched by the operator, never by the loop. */
   boardCode?: string | null;
+  /** The operator chose to leave it for now (src/loop/hold.ts): no worker starts until they start it. */
+  onHold?: { at: string; choice: string };
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
   /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */

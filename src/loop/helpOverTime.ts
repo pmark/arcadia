@@ -312,6 +312,7 @@ export function independentRefusal(project: LoopProject, task: LoopTask | undefi
   if (isOperatorTask(task)) return `"${task.title}" is the operator's own step.`;
   if (blockers.some((blocker) => blocker.id === task.id)) return `"${task.title}" is the waiting request itself.`;
   if (task.withdrawn || task.status !== "ready" || task.acceptance.length === 0) return `"${task.title}" isn't ready to start.`;
+  if (task.onHold) return `"${task.title}" waits, as the operator chose.`;
   const plan = project.plans.find((item) => item.id === task.planId);
   if (!plan || plan.status !== "approved") return `"${task.title}" isn't in an approved plan.`;
   if (plan.parked) return `"${plan.title}" is on the back burner.`;

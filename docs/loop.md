@@ -210,6 +210,7 @@ The operator hears about a stuck task only when Arcadia can't clear it, or when 
 | Its pull request merged anyway | The task is done | Never |
 | The pull request a fix was for merged or closed, or a newer fix took over | The fix is set aside, with its card or question | Never |
 | The operator had accepted it, or it was stood down | It is set aside | Never |
+| The operator chose to leave it for now ("Keep it open for now", or an option a worker marked `hold`) | Nothing starts. The task waits, off every list of things to do, until the operator starts it (`src/loop/hold.ts`) | Never |
 | A finished worker left its pull request a draft | The PR flow marks it ready two hours later, so conflicts, review and checks move it like any other | Never |
 | GitHub refuses to start checks (the account's billing) | No fix worker. One setup card for every pull request it holds, and Arcadia asks GitHub to run the checks again every hour | Once: the payment is the operator's |
 | Money, a sign-in, a missing key, a wrong or changed step | Nothing | At once |

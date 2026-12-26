@@ -544,3 +544,75 @@ it("calls a draft left behind only a while after its own worker finished", async
   expect([at(60), at(121)]).toEqual(["working", "finished"]);
   expect(draftAuthor(h.api.getProject("shop"), "claude/header", new Date())).toBeNull();
 });
+
+describe("a task the operator chose to leave for now", () => {
+  const ask: WorkerOutcome = {
+    kind: "needs-you", summary: "It needs a day of real use.", question: "What next?", questionKey: "proof",
+    options: [{ id: "a", label: "I used it; check again", consequence: "A worker checks." }, { id: "b", label: "Keep it open for now", consequence: "The step stays open." }]
+  };
+  async function asked() {
+    const h = setup();
+    const first = h.add("Verify the day");
+    const plan = first.planId;
+    const next = h.api.addTask("shop", { planId: plan, title: "Tell people", acceptance: ["told"], persona: "ellis", dependsOn: [first.id] });
+    await h.tick();
+    h.launcher.finish(1, ask);
+    await h.tick();
+    return { h, id: first.id, next: next.id };
+  }
+
+  it("starts no worker, asks nothing more and holds its followers, until the operator starts it", async () => {
+    const { h, id, next } = await asked();
+    h.api.answerCard(h.open()[0].id, { optionId: "b" });
+    for (let i = 0; i < 3; i += 1) { h.wait(60); await h.tick(); }
+    expect(h.launcher.started).toHaveLength(1);
+    expect(h.open()).toEqual([]);
+    expect(h.task(id)).toMatchObject({ status: "ready", onHold: { choice: "Keep it open for now" } });
+    expect(h.task(next).status).toBe("ready");
+
+    await h.api.launchTask("shop", id, h.deps);
+    expect(h.launcher.started).toHaveLength(2);
+    expect(h.task(id).onHold).toBeUndefined();
+    // Asked again, the stored choice holds it again instead of starting a third worker.
+    h.launcher.finish(2, ask);
+    await h.tick();
+    await h.tick();
+    expect(h.launcher.started).toHaveLength(2);
+    expect(h.task(id).onHold?.choice).toBe("Keep it open for now");
+  });
+
+  it("goes back in the queue when the operator resets it, and on any other answer", async () => {
+    const { h, id } = await asked();
+    h.api.answerCard(h.open()[0].id, { optionId: "b" });
+    await h.api.resetTask("shop", id, "ready");
+    await h.tick();
+    expect(h.launcher.started).toHaveLength(2);
+
+    const other = await asked();
+    other.h.api.answerCard(other.h.open()[0].id, { optionId: "a" });
+    await other.h.tick();
+    expect(other.h.launcher.started).toHaveLength(2);
+  });
+
+  it("closes the card of a worker that ran against that choice, but not of one the operator started", async () => {
+    const run = async (launchedBy?: "operator") => {
+      const { h, id } = await asked();
+      h.api.answerCard(h.open()[0].id, { optionId: "b" });
+      h.wait(1);
+      await h.api.launchTask("shop", id, h.deps);
+      if (!launchedBy) h.api.store.updateProject("shop", (project) => { delete project.tasks.find((item) => item.id === id)!.attempts.at(-1)!.launchedBy; });
+      h.launcher.finish(2, blocked("Still waiting on the operator, as they asked."));
+      await h.tick();
+      await h.tick();
+      return { h, id };
+    };
+    const old = await run();
+    expect(old.h.open()).toEqual([]);
+    expect(old.h.task(old.id)).toMatchObject({ status: "ready", openCardId: null, onHold: { choice: "Keep it open for now" } });
+    expect(old.h.launcher.started).toHaveLength(2);
+
+    const theirs = await run("operator");
+    expect(theirs.h.open()).toHaveLength(1);
+    expect(theirs.h.launcher.started).toHaveLength(2);
+  });
+});

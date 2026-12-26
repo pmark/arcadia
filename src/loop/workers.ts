@@ -135,7 +135,7 @@ function validateOutcome(value: unknown): WorkerOutcome | null {
     if (typeof record.question !== "string" || typeof record.questionKey !== "string" || !Array.isArray(record.options)) return null;
     const options = record.options
       .filter((option): option is Record<string, unknown> => typeof option === "object" && option !== null)
-      .map((option) => ({ id: String(option.id ?? ""), label: String(option.label ?? ""), consequence: String(option.consequence ?? "") }))
+      .map((option) => ({ id: String(option.id ?? ""), label: String(option.label ?? ""), consequence: String(option.consequence ?? ""), ...(option.hold === true ? { hold: true as const } : {}) }))
       .filter((option) => option.id !== "" && option.label !== "");
     if (options.length < 2) return null;
     const recommended = typeof record.recommended === "string" && options.some((option) => option.id === record.recommended) ? record.recommended : undefined;
