@@ -1163,7 +1163,7 @@ export function createLab(opts: LabOptions): Lab {
           const shown = new Set(review.build.shown);
           const publicPages = review.build.shown.filter((id) => review.build.files.includes(`${id}/index.html`));
           const pieces = Array.isArray(doc.pieces) ? (doc.pieces as Record<string, unknown>[]).filter((p) => p && typeof p.id === "string" && shown.has(p.id)) : [];
-          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, env, network: opts.fetch, wrangler: opts.wrangler });
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, first: !publishedAddress(published(lab)), env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
           try {
             writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
