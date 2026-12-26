@@ -62,6 +62,7 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 
 - [ADAPTER_CONTRACT.md](ADAPTER_CONTRACT.md), [service-contract.md](service-contract.md), [rebuster-arcadia-contract.md](rebuster-arcadia-contract.md): the interfaces other systems rely on.
 - [intelligence/](intelligence/): the local Intelligence gateway.
+- [avrea.md](avrea.md): running a private repository's GitHub Actions on Avrea's machines: setup, which jobs to move, cost and troubleshooting. Read before adding or changing a workflow in a private repository, or when GitHub refuses jobs over billing.
 - [mission-control/](mission-control/): the Arcadia Mission Control site.
 
 ## Records

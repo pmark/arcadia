@@ -71,6 +71,7 @@ describe("worker-merge allowlist carve-outs (#1987, #1990)", () => {
     it("pins the exact excluded set, so adding or removing an entry is a deliberate change", () => {
       expect([...WORKER_MERGE_EXCLUDED_DOCUMENTS].sort()).toEqual([
         "docs/assets.md",
+        "docs/avrea.md",
         "docs/managed-documents.md",
         "docs/notes-to-self.md",
         "docs/planning-process.md",
