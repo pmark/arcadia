@@ -848,6 +848,7 @@ describe("plain-language asks", () => {
       "arcadia asset list design --json",
       "arcadia identity resolve --agent codex --tier heavy",
       "arcadia identity resolve --agent codex --model gpt-5.5 --effort high --json",
+      "arcadia identity resolve --agent opencode --model opencode-go/glm-5.3-flash",
       "ollama list",
       "arcadia loop --help",
       "arcadia --help",
