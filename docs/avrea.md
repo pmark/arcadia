@@ -37,7 +37,10 @@ image versions change, so check [pricing](https://avrea.com/pricing) and
 
    Keep the job's name, so any required check still matches.
 3. **Open a pull request and read its checks.** A `pull_request` workflow runs
-   the version in the pull request, so the change tests itself.
+   the version in the pull request, so the change tests itself. A workflow that
+   runs only on a push or a schedule, or whose `paths` filter skips the change,
+   does not: start it by hand or watch its first run. **Never merge while a moved
+   job is still queued.** A job Avrea can reach starts within about 15 seconds.
 4. **Confirm which machine ran it.** The runner's name starts with `avrea-`:
 
    ```bash
@@ -45,7 +48,8 @@ image versions change, so check [pricing](https://avrea.com/pricing) and
      --jq '.jobs[] | "\(.name): \(.conclusion) on \(.runner_name)"'
    ```
 
-To undo it, put `ubuntu-latest` back.
+If the repository runs `actionlint`, list the Avrea labels in
+`.github/actionlint.yaml`. To undo the move, put `ubuntu-latest` back.
 
 ## Which jobs to move
 
@@ -80,9 +84,10 @@ pays only if the job takes less than half the time.
 
 ## Cost, and what happens when the credit runs out
 
-Each Avrea organization gets $12 of credit a month, about 3,000 minutes on the
+An Avrea organization gets $12 of credit a month, about 3,000 minutes on the
 starting machine. It resets monthly and does not carry over. All the
-repositories in the organization share it.
+repositories in the organization share it, so one busy repository can stop the
+others. A second organization with the same admin gets no credit of its own.
 
 - **No payment method:** nothing can be charged. When the credit is gone, new and
   waiting jobs are **cancelled** in every repository until the next month.
@@ -90,7 +95,8 @@ repositories in the organization share it.
   by default, so set one under Settings → Billing. Adding a payment method or
   raising a limit is the operator's decision.
 
-To make the credit last, cancel runs that a newer push has replaced:
+To make the credit last, cancel test runs that a newer push has replaced. If the
+workflow already has a `concurrency` block, edit that one:
 
 ```yaml
 concurrency:
@@ -98,7 +104,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
-Do not cancel runs that deploy.
+Do not add this to a workflow that deploys: even without cancelling, GitHub
+drops an older waiting run when a newer one joins the same group.
 
 ## Caching
 
@@ -112,7 +119,7 @@ See [Avrea's cache docs](https://docs.avrea.com/cache/overview/).
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
 | Job fails in seconds with "recent account payments have failed or your spending limit needs to be increased" | The job is still on a GitHub machine and the allowance is spent | Move the job to Avrea, or have the operator raise GitHub's budget |
-| Job stays queued and never starts | Avrea's app does not cover the repository, or the label is misspelled | Step 1 above, then compare the label with [Avrea's list](https://docs.avrea.com/runners/) |
+| Job stays queued and never starts | Avrea's app does not cover the repository, or the label is misspelled | Step 1 above, then compare the label with [Avrea's list](https://docs.avrea.com/runners/). Re-run the job if it does not start once access is given |
 | Jobs are cancelled before they start, in every repository | Avrea's credit or spending limit is used up | Check Settings → Billing in the Avrea console |
 | A tool is missing or behaves differently | The Ubuntu version changed | Pin `avrea-ubuntu-24.04-2-vcpu` |
 | Only fails on Avrea | Unknown | Open the job in the Avrea console and use its SSH tab while it runs, or `avr job ssh <job-id>` |
