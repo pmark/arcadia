@@ -48,7 +48,7 @@ const PIECE = `<!doctype html>
         }
         await show();
       });
-      window.scenario = () => (${labPieceScenario})(lab);
+      window.scenario = () => (${labPieceScenario.toString()})(lab);
       show().catch((error) => (note.textContent = "read failed: " + error.message));
     </script>
   </body>
