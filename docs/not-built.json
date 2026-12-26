@@ -1,0 +1,13 @@
+{
+  "schema": "arcadia-not-built-v1",
+  "items": [
+    {
+      "id": "NB-PPN-M01-BASELINE",
+      "asked": "Document the verified claims, preview, predicted effect, baseline, comparison, review window, harm threshold and rollback.",
+      "askedSource": "Prepare a PPN marketing experiment and monitoring checks, acceptance criterion 1",
+      "built": "Dated public path baseline and a defined 28-day business baseline and comparison for PPN-M01.",
+      "missing": "Measured baseline guide views, qualified consultations and new customers from authorized PPN records.",
+      "status": "open"
+    }
+  ]
+}
