@@ -64,6 +64,8 @@ export interface LoopConfig {
   enabled: boolean;
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Hold pings that can wait from 10 PM to 7 AM (quietNights.ts). Absent means on. */
+  quietNights?: boolean;
   discord: LoopDiscordConfig;
   /** Phone push (ntfy, Pushover), beside or instead of Discord. All off by default. */
   push: LoopPushConfig;

@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -119,6 +119,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     ping: (p) => {
       pings.push(p);
     },
+    quietNow: opts.quietNow,
     appUrl: "http://mac.local:3031",
     logFile: join(dir, "log.jsonl"),
     log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
@@ -131,6 +132,22 @@ describe("PR flow sweep", () => {
   it("says which Projects aren't getting Arcadia Way updates", async () => {
     const line = "Storefront isn't getting Arcadia Way updates: offline";
     expect((await harness({ way: [{ slug: "storefront", line }, { slug: null, line: "held" }] }).flow.sweep()).problems).toEqual([line, "held"]);
+  });
+
+  it("holds its pings while the night is quiet, then sends one", async () => {
+    let quiet = true;
+    const h = harness({ quietNow: () => quiet });
+    await h.flow.sweep();
+    for (const minutes of [20, 70, 300]) {
+      h.setClock(new Date(NOW.getTime() + minutes * 60_000));
+      await h.flow.sweep();
+    }
+    expect(h.pings).toEqual([]);
+    quiet = false;
+    h.setClock(new Date(NOW.getTime() + 310 * 60_000));
+    await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.pings).toHaveLength(1);
   });
 
   it("counts a ready pull request as waiting on the operator and escalates as it waits", async () => {

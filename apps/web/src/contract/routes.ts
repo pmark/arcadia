@@ -77,13 +77,14 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
+  only(raw, ["digestEveryMinutes", "quietNights", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
     if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > DIGEST_MAX_MINUTES) throw new OperatorError("invalid", `digestEveryMinutes must be a whole number from 0 to ${DIGEST_MAX_MINUTES}`);
     out.digestEveryMinutes = v;
   }
+  if (raw.quietNights !== undefined) out.quietNights = flag(raw.quietNights, "quietNights");
   if (raw.appUrl !== undefined) out.appUrl = text(raw.appUrl, "appUrl", true) ?? null;
   if (raw.ntfy !== undefined) {
     const n = object(raw.ntfy, "ntfy");

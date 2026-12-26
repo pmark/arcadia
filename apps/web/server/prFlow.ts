@@ -27,6 +27,7 @@ import {
   DEFAULT_FLOW_SETTINGS,
   DRAFT_QUIET_MS,
   escalate,
+  holdEscalation,
   fixable,
   operatorMergeReason,
   placePrs,
@@ -86,6 +87,8 @@ export interface PrFlowOptions {
   launch?: unknown;
   /** Sends one escalation ping (Discord); absent means no pings. */
   ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Whether pings are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   /** Base URL of the app, for ping links. */
   appUrl?: string | null;
   /** Notes merges and archives in the owning Project's conversation. */
@@ -437,7 +440,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
 
-    const ping = escalate(ledger, prs, at, opts.appUrl);
+    const quiet = opts.quietNow?.(at) === true;
+    if (quiet) holdEscalation(ledger, prs);
+    const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
     opts.api.savePrFlowLedger(ledger);
     if (ping && opts.ping) {
       try {

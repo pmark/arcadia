@@ -389,6 +389,21 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
   return { message: `Arcadia: ${loud}${what}.${tail}`, link, kind: "attention", rung };
 }
 
+/**
+ * Quiet nights (quietNights.ts): no ping, and the ladder isn't climbed, so the first sweep after it sends one ping for the
+ * rung reached by then. The rung still comes down when the oldest wait does, or a pull request that joined overnight could
+ * stay below an old rung and never be mentioned.
+ */
+export function holdEscalation(ledger: FlowLedger, prs: readonly FlowPr[]): void {
+  const waiting = prs.filter(waitsOnOperator);
+  if (waiting.length === 0) {
+    ledger.escalation = { rung: 0, at: null, keys: [] };
+    return;
+  }
+  const rung = rungFor(Math.max(...waiting.map((pr) => pr.waitingMinutes)));
+  ledger.escalation = { ...ledger.escalation, rung: Math.min(ledger.escalation.rung, rung) };
+}
+
 // ---- the fix worker's task ----
 
 export const FLOW_PLAN_TITLE = "PR flow";

@@ -53,6 +53,8 @@ export interface TickDeps {
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** For the app's worker watch: whether a digest would go anywhere now. Absent means yes. */
   notifyOn?: () => boolean;
+  /** Whether pings that can wait are held now (quietNights.ts). Absent means never. */
+  quietNow?: (now: Date) => boolean;
   /**
    * Sends one ping for each plan or Focus Board step that came back from the
    * back burner by itself (returns.ts). Absent: returns aren't pinged (and
@@ -1451,7 +1453,10 @@ function applySetupChecks(deps: TickDeps, results: FixItResult[], at: Date, chec
  */
 function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
+  const quiet = deps.quietNow?.(now()) === true;
   return deps.store.updateCards((file) => {
+    // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
+    if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
     const asks = file.cards.some((card) => card.batchId === null && (card.kind === "needs-you" || card.kind === "fix-it") && card.answer === null);
@@ -1469,7 +1474,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
 function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
   try {
     wakeBoardSteps(deps.store, now());
-    if (!deps.returnPing || !(deps.notifyOn?.() ?? true)) return [];
+    if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.quietNow?.(now())) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.

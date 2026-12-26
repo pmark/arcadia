@@ -1218,6 +1218,7 @@ export class LoopApi {
     return {
       autopilot: this.switches(),
       digestEveryMinutes: config.digestEveryMinutes,
+      quietNights: config.quietNights !== false,
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -1247,6 +1248,7 @@ export class LoopApi {
       if (!Number.isInteger(minutes) || minutes < 0 || minutes > DIGEST_MAX_MINUTES) throw new Error(`The digest window is a whole number of minutes from 0 to ${DIGEST_MAX_MINUTES.toLocaleString("en-US")}.`);
       next.digestEveryMinutes = minutes;
     }
+    if (patch.quietNights !== undefined) next.quietNights = patch.quietNights === true;
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {
       if (patch.ntfy.server !== undefined) next.push.ntfy.server = assertHttpUrl(String(patch.ntfy.server).trim(), "The ntfy server");

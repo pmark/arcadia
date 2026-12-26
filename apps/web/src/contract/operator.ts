@@ -107,6 +107,8 @@ export interface ProjectMove {
 export interface PortfolioSettings {
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Pings that can wait are held from 10 PM to 7 AM. Absent from an older host. */
+  quietNights?: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -198,6 +200,7 @@ export interface AgentSettingsView extends AgentSettings {
 /** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
+  quietNights?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };

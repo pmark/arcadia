@@ -25,6 +25,7 @@ import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
+import { quietNow } from "../loop/quietNights.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
 import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
@@ -193,6 +194,7 @@ function notifyView(config: LoopConfig) {
     ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, token: ntfyTokenSet(config) ? "(set)" : null },
     ntfySubscribe: config.push.ntfy.enabled ? ntfySubscribeUrl(config.push.ntfy) : null,
     pushover: { enabled: config.push.pushover.enabled },
+    quietNights: config.quietNights !== false,
     appUrl: config.appUrl
   };
 }
@@ -700,6 +702,7 @@ export function registerLoopCommands(program: Command): void {
       `Discord digest: ${config.discord.enabled ? `on${config.discord.channel ? ` (channel ${config.discord.channel})` : ""}` : "off"}`,
       `ntfy: ${config.push.ntfy.enabled ? `on, topic ${config.push.ntfy.topic} on ${config.push.ntfy.server}` : "off"}${view.ntfySubscribe ? `\n  Subscribe on the phone: ${view.ntfySubscribe}` : ""}`,
       `Pushover: ${config.push.pushover.enabled ? pushoverKeysState(config) : "off"}`,
+      `Quiet nights: ${view.quietNights ? "on, pings that can wait are held from 10 PM to 7 AM" : "off"}`,
       `Links open: ${config.appUrl ?? "(no app URL; set one with --app-url)"}`
     ]);
   })());
@@ -766,6 +769,13 @@ export function registerLoopCommands(program: Command): void {
       loopApi.store.writeConfig(next);
       print(options, { pushover: { enabled: pushover.enabled }, keys: file }, () => [`Pushover is ${onOrOff}. Keys are read from the environment or ${file}.${pushover.enabled ? " Try it: arcadia loop notify test" : ""}`]);
     })());
+  common(notify.command("nights <onOrOff>").description("Quiet nights: hold pings that can wait from 10 PM to 7 AM (on by default)"))
+    .action((onOrOff: string, options: Opts) => run(() => {
+      if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      const quietNights = onOrOff === "on";
+      api(options).updatePortfolioSettings({ quietNights });
+      print(options, { quietNights }, () => [quietNights ? "Quiet nights are on: pings that can wait are held from 10 PM to 7 AM. A broken setup still pings." : "Quiet nights are off: pings come at any hour."]);
+    })());
   common(notify.command("test").description("Send one test ping through every backend that is on").option("--message <text>", "What to send", "Arcadia: test ping. Notifications work."))
     .action((options: Opts & { message: string }) => run(async () => {
       const loopApi = api(options);
@@ -819,7 +829,8 @@ export function registerLoopCommands(program: Command): void {
         launch: launching
           ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
               returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
-              notifyOn: () => digestDeliverable(loopApi) }
+              notifyOn: () => digestDeliverable(loopApi),
+              quietNow: (now) => quietNow(loopApi.store.readConfig(), now) }
           : undefined,
         refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, everyMinutes: boardRefreshMinutes() } : undefined,
         prFlow: process.env[PR_FLOW_ENV] === "1"
@@ -827,6 +838,7 @@ export function registerLoopCommands(program: Command): void {
               list: githubOpenPrs,
               everyMinutes: prFlowMinutes(),
               ping: prFlowPing(loopApi),
+              quietNow: (now) => quietNow(loopApi.store.readConfig(), now),
               appUrl: loopApi.store.readConfig().appUrl,
               autoFix: process.env[PR_FLOW_AUTO_FIX_ENV] === "1",
               autoMerge: process.env[PR_FLOW_AUTO_MERGE_ENV] === "1",
@@ -955,6 +967,7 @@ function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store"
     notify: digestNotifier(loopApi),
     // A return from the back burner is marked pinged only when a ping can go somewhere.
     notifyOn: () => digestDeliverable(loopApi),
+    quietNow: (now) => quietNow(loopApi.store.readConfig(), now),
     returnPing: returnPinger(loopApi),
     fixItChecks: hostFixItChecks(() => loopApi.store.readConfig(), loopApi.store.stateDir)
   };
@@ -1021,9 +1034,9 @@ interface OperatorAppModule {
     stateDir: string;
     port: number;
     allowedHosts?: string[];
-    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
+    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; everyMinutes: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
     assetsDir?: string;
