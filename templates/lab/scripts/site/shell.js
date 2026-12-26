@@ -192,20 +192,56 @@
     };
   }
 
-  root.LabShell = { createShell: createShell, idbStore: idbStore, NO_ROOM: NO_ROOM, NO_STORE: NO_STORE };
+  /** Saves kept only in this page: what a shell with an opaque origin (the Operator app's Preview) keeps. */
+  function memoryStore() {
+    var saves = new Map();
+    return {
+      get: function (key) {
+        return Promise.resolve(saves.has(key) ? saves.get(key) : null);
+      },
+      set: function (key, text) {
+        if (!saves.has(key) && saves.size >= MAX_KEYS) return Promise.reject({ error: "A piece keeps up to 1,000 saves", code: "too-many" });
+        saves.set(key, text);
+        return Promise.resolve();
+      },
+      remove: function (key) {
+        saves.delete(key);
+        return Promise.resolve();
+      },
+      keys: function () {
+        return Promise.resolve(Array.from(saves.keys()));
+      }
+    };
+  }
+
+  var IN_PAGE = "Preview: what this piece saves lasts only while this page is open.";
+  root.LabShell = { createShell: createShell, idbStore: idbStore, memoryStore: memoryStore, NO_ROOM: NO_ROOM, NO_STORE: NO_STORE, IN_PAGE: IN_PAGE };
 
   var doc = root.document;
   var meta = doc && doc.querySelector('meta[name="lab-piece"]');
   if (!meta) return;
   var piece = meta.getAttribute("content") || "";
+  // The published shell has its site's origin. An opaque one (a preview, or a frame sandboxed without
+  // allow-same-origin) can keep nothing past the page, so it keeps saves in the page and says so.
+  var opaque = root.origin === "null";
   var idb;
   try {
-    idb = root.indexedDB || null;
+    idb = opaque ? null : root.indexedDB || null;
   } catch {
     // A browser that keeps no data for this site may refuse even to name IndexedDB.
     idb = null;
   }
-  var store = idb
+  if (opaque)
+    doc.addEventListener("DOMContentLoaded", function () {
+      var note = doc.createElement("p");
+      note.className = "lab-in-page";
+      note.setAttribute("role", "status");
+      note.textContent = IN_PAGE;
+      doc.body.insertBefore(note, doc.body.firstChild);
+    });
+  var store = opaque
+    ? memoryStore()
+    : idb
     ? idbStore(idb, piece)
     : {
         get: function () {

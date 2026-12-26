@@ -26,9 +26,10 @@ const EARLIER: Record<string, string[]> = {
   "_github/workflows/deploy.yml": ["b62781d3ebfdc1c7"],
   "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0"],
   _gitignore: ["8fa716dadb80e7e3"],
-  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c"],
+  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7"],
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59"],
   "scripts/site/lab.js": ["c6b40850d2d5a588"],
+  "scripts/site/shell.js": ["b61455ac9fd9f319"],
   "scripts/site/pages.mjs": ["a4da67477a781c6e"],
   "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0"]
 };
@@ -110,7 +111,7 @@ export function deployRisk(lab: string): string | null {
   return null;
 }
 
-type Doc = Record<string, unknown> & { pieces?: unknown; pages?: unknown };
+export type Doc = Record<string, unknown> & { pieces?: unknown; pages?: unknown };
 type Entry = Record<string, unknown> & { id: string };
 
 export function readDoc(lab: string): Doc | null {
@@ -129,7 +130,7 @@ export function writeDoc(lab: string, doc: Doc): void {
 const entries = (v: unknown): Entry[] => (Array.isArray(v) ? v.filter((e): e is Entry => !!e && typeof e === "object" && typeof (e as Entry).id === "string") : []);
 const implied = (): Entry[] => [{ id: "front", layout: "front" }];
 /** The pages as the builder reads them: a site without any has one front page. */
-const pagesOf = (doc: Doc): Entry[] => (Array.isArray(doc.pages) && doc.pages.length ? entries(doc.pages) : implied());
+export const pagesOf = (doc: Doc): Entry[] => (Array.isArray(doc.pages) && doc.pages.length ? entries(doc.pages) : implied());
 
 /** The cover file of a piece, or null. */
 export function coverOf(lab: string, id: string): string | null {

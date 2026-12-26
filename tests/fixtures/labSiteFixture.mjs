@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+export { WEB_TYPES, listFiles } from "../../templates/lab/scripts/build-site.mjs";
+
 export const MARKUP = `<img src=x onerror="window.__ran=1"><script>window.__ran=1</script>`;
 // A 1x1 PNG, for a cover and the maker's picture.
 export const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkqPpfDwAE/gH+7hS2zQAAAABJRU5ErkJggg==", "base64");

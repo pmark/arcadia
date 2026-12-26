@@ -6,7 +6,7 @@
  * publishes. Off (ARCADIA_LAB_SITE unset) it is the page of an experiment called "site", as before.
  */
 import { useEffect, useState, type ChangeEvent } from "react";
-import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, type LabSiteView, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SiteSize } from "../contract/labSite.ts";
+import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, changeLines, type LabSiteView, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SiteSize } from "../contract/labSite.ts";
 import { useLab } from "../client/lab.ts";
 import { fixtureLabSite, httpLabSite, type LabSiteClient } from "../client/labSite.ts";
 import { holdPicture } from "../client/ask.ts";
@@ -36,6 +36,7 @@ function SiteScreen() {
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<SiteChange | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "site" });
+  const [preview, setPreview] = useState<SitePreview | null>(null);
   // What the operator said for Iris, kept across screens and failures until she makes the change.
   const [words, setWords] = useState("");
   const why = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
@@ -51,10 +52,23 @@ function SiteScreen() {
       setView(report.view);
       setDid(report.did);
       setUndo(report.undo ?? null);
+      setPreview(null);
       return true;
     } catch (e) {
       why(e);
       return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const makePreview = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setPreview(await client.preview());
+    } catch (e) {
+      why(e);
     } finally {
       setBusy(false);
     }
@@ -91,11 +105,37 @@ function SiteScreen() {
           </ul>
         </section>
       )}
+      {preview && <PreviewPanel preview={preview} />}
       <div className="panel row site-bar" role="status">
         <span className="grow">{view.pending === 0 ? "Everything you see is on your site." : `${view.pending} ${view.pending === 1 ? "change" : "changes"} only you can see`}</span>
+        <button type="button" className="btn" disabled={busy} onClick={() => void makePreview()}>Preview</button>
         <button type="button" className="btn btn-primary" disabled title="Publishing comes in the next step of this plan">Publish</button>
       </div>
     </div>
+  );
+}
+
+/** The build Publish will send: its private address, and a plain list of what changes against what is live. */
+function PreviewPanel({ preview }: { preview: SitePreview }) {
+  return (
+    <section className="panel stack lab-list" aria-labelledby="site-preview-head">
+      <h2 className="t-heading" id="site-preview-head">What will change</h2>
+      {!preview.changes.live && <p className="t-small lab-note">Nothing was published from here yet, so all of it goes up.</p>}
+      <ul className="t-small lab-did">
+        {changeLines(preview.changes).map((line, i) => <li key={i}>{line}</li>)}
+      </ul>
+      {preview.href && (
+        <p className="row">
+          <a className="btn btn-primary" href={preview.href} target="_blank" rel="noopener noreferrer">Open the preview</a>
+          <span className="t-small lab-note grow">Only you can open it. Saves there last only while the page is open.</span>
+        </p>
+      )}
+      {preview.left.length > 0 && (
+        <ul className="t-small lab-did" aria-label="Left out">
+          {preview.left.map((line, i) => <li key={i}>{line}</li>)}
+        </ul>
+      )}
+    </section>
   );
 }
 

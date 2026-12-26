@@ -15,7 +15,7 @@
 //   node scripts/build-site.mjs           build, and say what was left out
 //   node scripts/build-site.mjs --json    the same, as one JSON report
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
-import { dirname, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { atomFeed, escape, readLook, readPages, renderPages, siteCss } from "./site/pages.mjs";
 
@@ -80,7 +80,9 @@ export function shellPage(piece) {
 }
 
 const SHELL_CSS = `html, body { margin: 0; height: 100%; background: Canvas; color-scheme: light dark; }
-iframe { display: block; border: 0; width: 100%; height: 100dvh; }
+body { display: flex; flex-direction: column; }
+iframe { display: block; border: 0; width: 100%; flex: 1; min-height: 0; }
+.lab-in-page { margin: 0; padding: 0.5rem 0.75rem; font: 0.9rem/1.3 system-ui, sans-serif; border-bottom: 1px solid; }
 `;
 
 /** File types a shown piece may publish. Anything else (Markdown, patches, scripts in other languages, source maps) stays home. */
@@ -268,14 +270,16 @@ const makersPicture = (piece) => {
   }
 };
 
-/** Builds `lab`'s public site into `lab/public-site`, fresh. Returns what it built and every piece or file it left out, named. */
-export function buildSite(lab) {
+/**
+ * Builds `lab`'s public site into `lab/public-site` (or `out`, as the Operator app's Preview and
+ * Publish do, outside the Lab), fresh. Returns what it built and every piece or file it left out, named.
+ */
+export function buildSite(lab, { out = join(lab, OUT) } = {}) {
   const experiments = join(lab, "experiments");
   const { site, pieces, problems } = readSite(lab);
   const left = [...problems];
-  const out = join(lab, OUT);
-  if (existsSync(out) && lstatSync(out).isSymbolicLink()) throw new Error(`${OUT} is a link; take it away and build again`);
-  const work = join(lab, `.${OUT}-${process.pid}`);
+  if (existsSync(out) && lstatSync(out).isSymbolicLink()) throw new Error(`${basename(out)} is a link; take it away and build again`);
+  const work = join(dirname(out), `.${basename(out)}-${process.pid}`);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work);
   const shown = [];

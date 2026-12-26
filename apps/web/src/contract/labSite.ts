@@ -10,6 +10,35 @@ import { EXPERIMENT_NAME } from "./lab.ts";
 export const LAB_SITE_PATH = "/lab/site";
 /** A piece's picture, GET /lab/site/cover/<piece>. */
 export const LAB_SITE_COVER_PREFIX = "/lab/site/cover/";
+/** POST: builds what Publish will send and opens it privately (server/labSitePublish.ts). */
+export const LAB_SITE_PREVIEW_PATH = "/lab/site/preview";
+
+/** What will change against what is live, by title. */
+export interface SiteChanges {
+  /** False when nothing was published from here yet: everything listed goes up. */
+  live: boolean;
+  /** "New page: …", "Changed: …", "Taken off: …", and the look. */
+  pages: string[];
+  /** Pieces that become public. */
+  up: string[];
+  /** Pieces taken down. */
+  down: string[];
+}
+
+/** The plain list: one line per change, or one saying there is none. */
+export function changeLines(c: SiteChanges): string[] {
+  const lines = [...c.pages, ...c.up.map((t) => `Becomes public: ${t}`), ...c.down.map((t) => `Taken down: ${t}`)];
+  return lines.length ? lines : ["Nothing changes against what is live."];
+}
+
+export interface SitePreview {
+  /** The private address of the exact build Publish will send, under its own token. */
+  href: string | null;
+  files: number;
+  changes: SiteChanges;
+  /** What the builder left out, named. */
+  left: string[];
+}
 
 /** As in templates/lab/scripts/site/pages.mjs. */
 export const SITE_LAYOUTS = ["front", "feed", "wall", "gallery"] as const;

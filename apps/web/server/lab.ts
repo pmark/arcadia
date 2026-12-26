@@ -28,8 +28,9 @@ import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource 
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
-import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport } from "../src/contract/labSite.ts";
+import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview } from "../src/contract/labSite.ts";
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
+import { buildDir, makeBuild, servePreview } from "./labSitePublish.ts";
 import { addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
@@ -158,6 +159,8 @@ export interface Lab {
   changeSite(change: SiteChange): Promise<SiteChangeReport>;
   /** A piece's picture from site/covers/, or null. */
   siteCover(piece: string): Promise<{ bytes: Buffer; type: string } | null>;
+  /** Builds what Publish will send (labSitePublish.ts) and gives its private address and what will change. */
+  sitePreview(): Promise<SitePreview>;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -1061,6 +1064,16 @@ export function createLab(opts: LabOptions): Lab {
       });
     },
 
+    async sitePreview() {
+      siteOff();
+      const lab = await need();
+      return serial(async () => {
+        const view = siteViewOf(lab, []);
+        const build = await makeBuild({ lab: lab.path, stateDir: opts.stateDir, templateDir, doc: readDoc(lab.path)!, live: published(), titles: new Map(view.pieces.map((p) => [p.id, p.title])) });
+        return { href: `/lab/${KEYED}/s${build.id}.${tokenFor(`site/${build.id}`)}/`, files: build.files.length, changes: build.changes, left: build.left };
+      });
+    },
+
     async siteCover(piece) {
       siteOff();
       const lab = await need();
@@ -1400,6 +1413,14 @@ export function createLab(opts: LabOptions): Lab {
       };
       if (decoded[0] === KEYED) {
         const seg = decoded[1] ?? "";
+        // Your site's Preview: "s<build>.<token>", the build Publish will send, sandboxed throughout.
+        const built = /^s([0-9a-f]{12})\.(.+)$/.exec(seg);
+        if (built) {
+          const dir = labSiteOn(env) && tokenOk(`site/${built[1]}`, built[2]) ? buildDir(opts.stateDir, built[1]) : null;
+          if (!dir || (req.method !== "GET" && req.method !== "HEAD")) return notHere();
+          await servePreview(res, { dir, templateDir, base: `/lab/${KEYED}/${seg}/`, path: decoded.slice(2).join("/").replace(/\/$/, ""), slashed: pathname.endsWith("/"), query: queryOf(req.url) });
+          return true;
+        }
         // A pull request's preview is "p<number>.<token>", a worker's copy "w<id>.<token>"; the Lab itself is the bare token.
         const preview = /^p([1-9]\d{0,6})\.(.+)$/.exec(seg);
         const pr = preview ? Number(preview[1]) : null;
