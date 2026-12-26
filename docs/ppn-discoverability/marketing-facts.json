@@ -1,0 +1,20 @@
+{
+  "origin": "https://privatepracticenow.com",
+  "reviewOn": "2027-01-25",
+  "pages": [
+    {
+      "path": "/discoverability/",
+      "marker": "Request a free consultation",
+      "links": ["/snapshot/", "/contact/?topic=consultation"]
+    },
+    {
+      "path": "/snapshot/",
+      "marker": "id=\"snapshot-form\"",
+      "links": ["/contact/?topic=consultation"]
+    },
+    {
+      "path": "/contact/?topic=consultation",
+      "marker": "id=\"contact-title\""
+    }
+  ]
+}
