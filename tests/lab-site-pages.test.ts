@@ -3,7 +3,7 @@
 // relative links, two looks that are only data, drawn title cards, an Atom
 // feed, and operator text escaped everywhere. Nothing here publishes.
 // tests/e2e/lab-site-pages.spec.ts checks the same build in a real browser.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,49 @@ const pieces = (html: string) =>
   }));
 
 describe("the site's pages", () => {
+  it("builds the default front page when every configured page is skipped", () => {
+    const lab = labSiteFixture();
+    const config = path.join(lab, "site/site.json");
+    const { pages: [front], ...site } = JSON.parse(readFileSync(config, "utf8"));
+    const index = path.join(lab, "public-site/index.html");
+    writeFileSync(config, JSON.stringify(site));
+    buildSite(lab);
+    const defaultFront = readFileSync(index, "utf8");
+    expect(pieces(defaultFront).map((p) => p.piece)).toEqual(["rush", "rebus", "trainer", "words", "shop", "tide", "comet"]);
+
+    const invalidPages = [{ id: "Invalid", layout: "front" }, { id: "bad-layout", layout: "unknown" }];
+    writeFileSync(config, JSON.stringify({ ...site, pages: invalidPages }));
+    const report = buildSite(lab);
+    expect(report.left).toEqual(expect.arrayContaining([
+      "site.json page 1 (Invalid) has no id of small letters, numbers and dashes; skipped",
+      'site.json page 2 (bad-layout) has layout "unknown", not front, feed, wall, gallery; skipped'
+    ]));
+    expect(readFileSync(index, "utf8")).toBe(defaultFront);
+
+    writeFileSync(config, JSON.stringify({ ...site, pages: [...invalidPages, front] }));
+    buildSite(lab);
+    expect(pieces(readFileSync(index, "utf8"))).toEqual(pieces(build().read("index.html")));
+  });
+
+  it("ignores invalid dates and reads words and images only from supported sources", () => {
+    const lab = labSiteFixture();
+    const config = path.join(lab, "site/site.json");
+    const site = JSON.parse(readFileSync(config, "utf8"));
+    const strayImage = "https://elsewhere.example/stray.png";
+    Object.assign(site.pieces.find((p: { id: string }) => p.id === "rebus"), {
+      date: '" data-stray="yes', words: 42, picture: strayImage
+    });
+    Object.assign(site.pieces.find((p: { id: string }) => p.id === "tide"), { cover: strayImage });
+    writeFileSync(config, JSON.stringify(site));
+    buildSite(lab);
+    const read = (file: string) => readFileSync(path.join(lab, "public-site", file), "utf8");
+    expect(doc(read("rebus/index.html")).querySelector("time, .words, img.art")).toBeNull();
+    expect(doc(read("rush/index.html")).querySelector("time")?.dateTime).toBe("2026-12-10");
+    expect(doc(read("index.html")).querySelector('[data-piece="tide"] img')?.getAttribute("src")).toBe("https://maker.example/tide.png");
+    const feed = new JSDOM(read("feed.xml"), { contentType: "application/xml" }).window.document;
+    expect([...feed.querySelectorAll("entry updated")].every((date) => /^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(date.textContent ?? ""))).toBe(true);
+  });
+
   it("draws the four layouts and each own piece's page as plain HTML, with relative links and no script", () => {
     const { html, read, report, files } = build();
     expect(html).toEqual([

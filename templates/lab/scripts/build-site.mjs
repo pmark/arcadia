@@ -105,6 +105,7 @@ const kept = (name) =>
 // ---- reading, tolerantly ----
 
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const isDate = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const https = (v) => {
   if (typeof v !== "string") return undefined;
   try {
@@ -184,7 +185,7 @@ export function readPost(source) {
   }
   const version = fields.version === undefined ? 1 : Number(fields.version);
   if (!Number.isInteger(version) || version < 1 || version > SITE_VERSION) return { problem: `is post version ${fields.version}; this builder reads ${SITE_VERSION}` };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.date ?? "") || Number.isNaN(Date.parse(fields.date))) return { problem: "has no date as YYYY-MM-DD" };
+  if (!isDate(fields.date)) return { problem: "has no date as YYYY-MM-DD" };
   const words = match[2].trim();
   if (!words) return { problem: "has no words" };
   return { post: { ...fields, title: text(fields.title), date: fields.date, words } };
@@ -250,7 +251,9 @@ function copyCover(lab, work, id) {
       mkdirSync(join(work, "covers"), { recursive: true });
       copyFileSync(src, join(work, "covers", `${id}${ext}`));
       return `covers/${id}${ext}`;
-    } catch {}
+    } catch {
+      // Try the next extension if this cover is missing or unreadable.
+    }
   }
   return undefined;
 }
@@ -277,8 +280,15 @@ export function buildSite(lab) {
   mkdirSync(work);
   const shown = [];
   const lab_ = new Set();
-  for (const piece of pieces) {
-    if (!piece.shown) continue;
+  for (const raw of pieces) {
+    if (!raw.shown) continue;
+    const piece = {
+      ...raw,
+      date: isDate(raw.date) ? raw.date : undefined,
+      words: undefined,
+      picture: raw.kind === "borrowed" ? makersPicture(raw) : undefined,
+      cover: undefined
+    };
     if (piece.kind === "experiment") {
       const { meta, problem } = experimentMeta(experiments, piece.id);
       if (problem) {
@@ -317,7 +327,7 @@ export function buildSite(lab) {
     } else if (piece.kind === "link") {
       shown.push({ ...piece, title: piece.title ?? new URL(piece.address).host, page: `${piece.id}/` });
     } else {
-      shown.push({ ...piece, title: piece.title ?? new URL(piece.address).host, maker: text(piece.maker), picture: makersPicture(piece), page: undefined });
+      shown.push({ ...piece, title: piece.title ?? new URL(piece.address).host, maker: text(piece.maker), page: undefined });
     }
   }
   const played = shown.filter((p) => p.kind === "experiment");
@@ -359,7 +369,9 @@ export function buildSite(lab) {
   let folders = [];
   try {
     folders = readdirSync(experiments);
-  } catch {}
+  } catch {
+    // A Lab can have a site without an experiments directory.
+  }
   const { pages, problems: pageProblems } = readPages(site, shown, new Set([...RESERVED, ...pieces.map((p) => p.id), ...folders]));
   left.push(...pageProblems);
   const { look, problem: lookProblem } = readLook(site.look);

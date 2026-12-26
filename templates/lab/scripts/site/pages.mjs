@@ -78,6 +78,10 @@ export function readPages(site, shown, taken) {
       : shown.filter((p) => !TYPE_LABEL[page.type] || p.type === page.type).map((piece, place) => ({ piece, size: "small", place }));
     pages.push({ id: page.id, layout: page.layout, title: text(page.title) ?? LAYOUT_TITLE[page.layout], path: pages.length ? `${id}/` : "", folder: `${id}/`, places });
   }
+  if (pages.length === 0) {
+    const fallback = readPages({}, shown, taken);
+    return { pages: fallback.pages, problems: [...problems, ...fallback.problems] };
+  }
   return { pages, problems };
 }
 
