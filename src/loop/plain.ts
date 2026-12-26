@@ -1457,6 +1457,9 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     const targets = args.filter((arg) => !arg.startsWith("-"));
     if (targets.length === 0) return { kind: "unknown" };
     if (targets.some((target) => secretFile(target))) return { kind: "keys" };
+    // After "--" or the first name, a word like "-p" can be a file or folder (macOS reads it so), not a flag: the real destination.
+    const names = args.findIndex((arg) => arg === "--" || !arg.startsWith("-"));
+    if (args.slice(names + 1).some((arg) => arg.startsWith("-") && arg !== "--")) return { kind: "unknown" };
     // A flag can name a place of its own ("cp -t /etc", "--target-directory=…"), so only flags that name nothing pass as routine.
     const plainFlags = name !== "ln" && args.every((arg) => !arg.startsWith("-") || arg === "--" || FILE_FLAGS[name].test(arg));
     // Its scratch folder (/tmp) is shared: new folders there, or a copy onto a new name, touch nothing of anyone else's. A move
@@ -1470,12 +1473,14 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
     if (plainFlags && name === "cp" && targets.length >= 2 && copiesIn(targets.slice(0, -1), targets.at(-1)!, where)) return { kind: "files", routine: true };
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
     // Where each name lands after any cd, not only the name as typed.
-    const places = targets.flatMap((target) => resolveAll(target, where) ?? []);
+    // Both as named and where a link really leads ("notes.txt" pointing at ".env").
+    const places = targets.flatMap((target) => realPlaces(target, where));
     if (places.some((place) => secretFile(place))) return { kind: "keys" };
     if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
     // A link can point anywhere; anything else stays in its own copy, where Git keeps what it saved.
     // Beyond plain copies (copiesIn), a copy or move must land on a new name: a folder or a move could wipe more than one line shows.
-    const landsNew = !moving || targets.length >= 2 && landsOnNew(targets.slice(0, -1), targets.at(-1)!, where);
+    const landsNew = !moving || targets.length >= 2 && landsOnNew(targets.slice(0, -1), targets.at(-1)!, where)
+      && realPlaces(targets.at(-1)!, where).every((place) => !INSTALLED.test(place));
     return { kind: "files", routine: plainFlags && landsNew && places.every((place) => !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place)) };
   }
   if (name === "rg") return rgPiece(args, where);
@@ -2937,15 +2942,29 @@ function copiesIn(sources: string[], destination: string, where: Where): boolean
     if (!folder && (sources.length > 1 || destination.endsWith("/"))) return false;
     return sources.every((source) => {
       const landing = folder ? path.join(full, path.posix.basename(source)) : full;
-      return tidyTarget(landing, where) && !/(^|\/)node_modules(\/|$)/i.test(realNearest(landing) ?? landing) && (newFile(landing) || plainFile(landing));
+      return tidyTarget(landing, where) && realPlaces(landing, where).every((at) => !INSTALLED.test(at)) && (newFile(landing) || plainFile(landing));
     });
   });
 }
 
-/** An ordinary file: not a link, a folder or anything missing. */
+/** Installed packages: their code runs with the project's own tools. */
+const INSTALLED = /(^|\/)node_modules(\/|$)/i;
+
+/** A path inside its own copy as named, and where it really is once links are followed; empty when it can't be read. */
+function realPlaces(target: string, where: Where): string[] {
+  if (!where.root) return [];
+  const root = where.root;
+  return (resolveAll(target, where) ?? []).flatMap((place) => {
+    const real = realNearest(path.join(root, place));
+    return real === null ? [place] : [place, path.relative(realOrSelf(root), real)];
+  });
+}
+
+/** An ordinary file with one name: not a link, a folder or anything missing. Writing to a file with a second name (a hard link) changes it there too. */
 function plainFile(place: string): boolean {
   try {
-    return fs.lstatSync(place).isFile();
+    const stat = fs.lstatSync(place);
+    return stat.isFile() && stat.nlink === 1;
   } catch {
     return false;
   }
