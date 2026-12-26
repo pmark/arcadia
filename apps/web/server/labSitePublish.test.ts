@@ -160,6 +160,7 @@ describe("Publish", () => {
       const failed = await confirm(ready.body.confirmation);
       expect(failed.status).toBe(409);
       expect(failed.body.message).toBe("Cloudflare received the build, but the new version didn't answer at the chosen address.");
+      expect(fake.get.mock.calls.filter(([url]) => url.searchParams.has("build"))).toHaveLength(5);
       expect(existsSync(join(h.stateDir, "lab-site-published.json"))).toBe(false);
       expect(await h.shares()).toContainEqual(["rush", null]);
     } finally {

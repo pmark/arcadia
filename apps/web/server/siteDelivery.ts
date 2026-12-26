@@ -125,14 +125,14 @@ export default { fetch(request, env) { return env.ASSETS.fetch(request); } };
   if (sent.kind !== "ok") throw fail("Wrangler couldn't send the site; check the Cloudflare account's Worker permissions and address.");
   const fresh = new URL(address);
   fresh.searchParams.set("build", id);
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const live = await fetchPublic(fresh.href, { ...network, maxRedirects: 0 });
+      const live = await fetchPublic(fresh.href, { timeoutMs: 4000, ...network, maxRedirects: 0 });
       if (live.type === "text/html" && live.body.includes(versionMarker(id))) return;
     } catch {
       // The address can take a moment to start answering after an upload.
     }
-    if (attempt < 2 && !network?.get) await delay(1000);
+    if (attempt < 4 && !network?.get) await delay(2500);
   }
   throw fail("Cloudflare received the build, but the new version didn't answer at the chosen address.");
 }

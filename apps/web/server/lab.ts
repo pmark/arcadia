@@ -1165,7 +1165,11 @@ export function createLab(opts: LabOptions): Lab {
           const pieces = Array.isArray(doc.pieces) ? (doc.pieces as Record<string, unknown>[]).filter((p) => p && typeof p.id === "string" && shown.has(p.id)) : [];
           await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
-          writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
+          try {
+            writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
+          } catch {
+            throw new OperatorError("unavailable", "The new version answered, but Arcadia couldn't record its live address on this host.");
+          }
           return { address, view: siteViewOf(lab, []) };
         } catch (error) {
           if (error instanceof OperatorError) throw error;
