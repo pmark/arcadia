@@ -5,9 +5,13 @@
       "id": "NB-lab-publish-rollback",
       "asked": "If anything fails the old site stays up and the message says why.",
       "askedSource": "docs/design/lab-site/README.md:71",
-      "built": "Publish reports the failure and leaves the previous verified receipt in place when it cannot verify the public version.",
-      "missing": "If Cloudflare accepts the upload and the subsequent read fails, the previous version is not automatically restored.",
-      "status": "open"
+      "built": "When a publish can't be confirmed, Arcadia puts the version that was live before back, checks with Cloudflare that it is live, and says so. If it can't tell what is live before sending, it sends nothing.",
+      "missing": "Nothing. The restore was missing when Publish was first built (pmark/arcadia#3833).",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3834",
+        "proof": "apps/web/server/labSitePublish.test.ts, \"keeps or restores the old site, and says so\""
+      }
     }
   ]
 }
