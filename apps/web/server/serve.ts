@@ -127,6 +127,8 @@ export interface PrFlowDeps {
   everyMinutes: number;
   /** Sends one escalation ping; absent means none. */
   ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Whether its pings are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
@@ -389,6 +391,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           pulls: ghPullRequests,
           launch: opts.launch,
           ping: opts.prFlow.ping,
+          quietNow: opts.prFlow.quietNow,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
           autoMerge: opts.prFlow.autoMerge,
