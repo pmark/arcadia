@@ -1565,15 +1565,47 @@ const RG_TYPE = /^(-[tT]|--type(?:-not)?)$/;
 const RG_GLOB = /^(-g|--i?glob)$/;
 /**
  * "Only these files" ("*.test.ts", "docs/*vision*.md"): rg then also searches an ignored or hidden file of that name,
- * though not inside ignored or hidden folders. So the name must end like source or a document, never like a key or settings.
+ * though not inside ignored or hidden folders. So the name must end like source or a document, never like a key or
+ * settings, and no file named like a key may be there to match (keyWithin).
  */
-const RG_ONLY = /^(?:[\w*][\w.*-]*\/){0,6}[\w*][\w.*-]*\.(tsx?|jsx?|mjs|cjs|css|html|md|swift|py|sh)$/;
+const RG_ONLY_ENDING = /\.(tsx?|jsx?|mjs|cjs|css|html|md|swift|py|sh)$/i;
+const RG_ONLY = /^(?:[\w*][\w.*-]*\/){0,6}[\w*][\w.*-]*\.[a-z]+$/;
+/** More files than this are not looked through for keys: the search asks instead. */
+const KEY_SEARCH_MAX = 20_000;
+
+/**
+ * Whether a folder an "only these files" search covers holds a file named like
+ * a key with one of those endings ("credentials.ts", ".env.ts"): ignored or
+ * hidden, the pattern would still open it. Skips the folders rg skips.
+ */
+function keyWithin(place: string): boolean {
+  const waiting = [place];
+  let seen = 0;
+  while (waiting.length > 0) {
+    const folder = waiting.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      if (!fs.statSync(folder).isDirectory()) continue;
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return true;
+    }
+    for (const entry of entries) {
+      if ((seen += 1) > KEY_SEARCH_MAX) return true;
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith(".") && entry.name !== "node_modules") waiting.push(path.join(folder, entry.name));
+      } else if (RG_ONLY_ENDING.test(entry.name) && secretFile(entry.name)) return true;
+    }
+  }
+  return false;
+}
 
 /** Parse option values in order so none can take the place of a path check. */
 function rgPiece(args: string[], where: Where): Piece {
   const positional: string[] = [];
   let listing = false;
   let explicitPattern = false;
+  let only = false;
   let options = true;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -1596,7 +1628,10 @@ function rgPiece(args: string[], where: Where): Piece {
       if (RG_NUMBER.test(flag) && DIGITS.test(value)) continue;
       if (RG_TYPE.test(flag) && /^\w{1,20}$/.test(value)) continue;
       // Any other positive glob can override ignore rules and expose ignored or hidden files.
-      if (RG_GLOB.test(flag) && value.length <= 120 && RG_ONLY.test(value) && !value.includes("..") && !secretFile(value)) continue;
+      if (RG_GLOB.test(flag) && value.length <= 120 && RG_ONLY.test(value) && RG_ONLY_ENDING.test(value) && !value.includes("..") && !secretFile(value)) {
+        only = true;
+        continue;
+      }
       if (RG_GLOB.test(flag) && /^![\w./*?-]{1,120}$/.test(value) && !value.startsWith("!/") && !value.split("/").includes("..")) continue;
       if (flag === "-e" || flag === "--regexp") {
         explicitPattern = true;
@@ -1606,8 +1641,10 @@ function rgPiece(args: string[], where: Where): Piece {
     return lookPiece("rg", args, where);
   }
   if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
-  const files = listing || explicitPattern ? positional : positional.slice(1);
-  return routineRead(files.length ? files : ["."], where);
+  const named = listing || explicitPattern ? positional : positional.slice(1);
+  const files = named.length ? named : ["."];
+  if (only && files.some((file) => routinePlaces(file, where)?.some((place) => keyWithin(path.join(where.root!, place))) ?? true)) return lookPiece("rg", args, where);
+  return routineRead(files, where);
 }
 
 /**
@@ -1892,13 +1929,15 @@ const REMOTE_NAME = /^[A-Za-z][\w-]*$/;
 /**
  * "git fetch origin main", or with that branch's own bookmark spelled out
  * (main:refs/remotes/origin/main): it downloads the project's saved work and
- * moves only origin's bookmarks, never a branch, a file or a tag of its own.
+ * moves origin's bookmarks, adding any tag origin put on that work. It names no
+ * branch, file or tag of its own to change ("tag v1" is Git's way to ask for one).
  */
 function ownFetch(rest: string[]): boolean {
   const { flags, plain } = splitArgs(rest);
   const [remote, ...refs] = plain;
   return remote === "origin"
     && flags.every((flag) => /^(-q|--quiet|--no-tags)$/.test(flag))
+    && !refs.includes("tag")
     && refs.every((ref) => {
       const [from, to, ...more] = ref.replace(/^\+/, "").split(":");
       const branch = from.replace(/^refs\/heads\//, "");

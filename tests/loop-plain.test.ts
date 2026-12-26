@@ -1035,10 +1035,19 @@ describe("plain-language asks", () => {
         `gh api --method PATCH repos/pmark/arcadia/pulls/3709 -F body=@${scratch}/pr.md --jq .html_url`
       ];
       for (const command of routine) expect(bash(command, wt).tier, command).toBe("routine");
+      // A file named like a key, ignored or hidden, would still match "*.ts": then the search asks, wherever it sits below.
+      fs.mkdirSync(path.join(tree, "keyed/deep"), { recursive: true });
+      for (const key of ["keyed/deep/credentials.ts", "keyed/.env.ts"]) {
+        fs.writeFileSync(path.join(tree, key), "x\n");
+        for (const command of ["rg x keyed -g '*.ts'", "rg x -g '*.ts'", "rg --files -g '*.ts' keyed"]) expect(bash(command, wt).tier, `${key}: ${command}`).not.toBe("routine");
+        expect(bash("rg x src -g '*.ts'", wt).tier, key).toBe("routine");
+        fs.rmSync(path.join(tree, key));
+        expect(bash("rg x keyed -g '*.ts'", wt).tier, key).toBe("routine");
+      }
       const asks = [
         // A fetch that moves its own branches or tags, or comes from elsewhere; another repository; a pattern that could match a key.
         "git fetch origin main:main", "git fetch origin main:refs/heads/main", "git fetch origin main:refs/remotes/origin/other", "git fetch --force origin main:main",
-        "git fetch origin --tags", "git fetch upstream main", "git fetch --upload-pack=evil origin", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch origin ../x",
+        "git fetch origin --tags", "git fetch origin tag v1", "git fetch --no-tags origin tag v1", "git fetch upstream main", "git fetch --upload-pack=evil origin", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch origin ../x",
         "gh repo view someone/else --json nameWithOwner", "gh repo view pmark/arcadia --web", "gh repo view pmark/arcadia someone/else",
         "rg x src -g '*'", "rg x src -g '*vision*'", "rg x src -g '*.json'", "rg x src -g '.env*.ts'", "rg x src -g '../*.ts'", "rg x src -g 'credentials*.ts'", "rg x src -g '.ssh/*.md'", "rg x src -g '*.{ts,pem}'",
         "echo $GH_TOKEN", "date -s 2020-01-01", "printenv GITHUB_TOKEN", "printenv DATABASE_URL", "/opt/bin/ls",
