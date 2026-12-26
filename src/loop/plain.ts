@@ -1467,13 +1467,14 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
       && targets.slice(0, -1).every((target) => name === "cp" ? tidyTarget(target, where) || scratchPlace(target, where) : tidyTarget(target, where) && LEFTOVER_FILE.test(target))) {
       return { kind: "files", routine: true };
     }
+    if (plainFlags && name === "cp" && targets.length >= 2 && copiesIn(targets.slice(0, -1), targets.at(-1)!, where)) return { kind: "files", routine: true };
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
     // Where each name lands after any cd, not only the name as typed.
     const places = targets.flatMap((target) => resolveAll(target, where) ?? []);
     if (places.some((place) => secretFile(place))) return { kind: "keys" };
     if (targets.some((target) => rulesFile(target)) || places.some((place) => rulesFile(place))) return { kind: "rules" };
     // A link can point anywhere; anything else stays in its own copy, where Git keeps what it saved.
-    // A copy or move must land on a new name: over an existing file it would wipe edits Git hasn't saved.
+    // Beyond plain copies (copiesIn), a copy or move must land on a new name: a folder or a move could wipe more than one line shows.
     const landsNew = !moving || targets.length >= 2 && landsOnNew(targets.slice(0, -1), targets.at(-1)!, where);
     return { kind: "files", routine: plainFlags && landsNew && places.every((place) => !buildFile(place) && !/(^|\/)\.git(\/|$)/i.test(place)) };
   }
@@ -2914,6 +2915,49 @@ function landsOnNew(sources: string[], destination: string, where: Where): boole
       return base !== "" && base !== "." && base !== ".." && newFile(path.join(full, base));
     });
   });
+}
+
+/**
+ * "cp /tmp/build/index.html site/index.html": plain files, from its own copy or the scratch folder, saved in its own copy. Like its
+ * file-editing tools, it may replace a file of its own there. Folders and links still ask, since they carry more than their name
+ * shows, and so does landing on Git's files, the rules, keys, build steps or installed packages.
+ */
+function copiesIn(sources: string[], destination: string, where: Where): boolean {
+  if (!where.root) return false;
+  const root = where.root;
+  const places = ownPath(destination, where) || destination === "." ? resolveAll(destination, where) : null;
+  if (!places || places.length === 0) return false;
+  const plainSources = sources.every((source) => {
+    if (scratchPlace(source, where)) return plainFile(source) && !secretFile(realNearest(source) ?? source);
+    return tidyTarget(source, where) && (resolveAll(source, where) ?? []).every((place) => plainFile(path.join(root, place)));
+  });
+  return plainSources && places.every((place) => {
+    const full = path.join(root, place);
+    const folder = isFolder(full);
+    if (!folder && (sources.length > 1 || destination.endsWith("/"))) return false;
+    return sources.every((source) => {
+      const landing = folder ? path.join(full, path.posix.basename(source)) : full;
+      return tidyTarget(landing, where) && !/(^|\/)node_modules(\/|$)/i.test(realNearest(landing) ?? landing) && (newFile(landing) || plainFile(landing));
+    });
+  });
+}
+
+/** An ordinary file: not a link, a folder or anything missing. */
+function plainFile(place: string): boolean {
+  try {
+    return fs.lstatSync(place).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** A real folder that's already there, not a link to one. */
+function isFolder(place: string): boolean {
+  try {
+    return fs.lstatSync(place).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Nothing is there yet in its own copy, wherever the shell may be standing. */

@@ -930,6 +930,49 @@ describe("plain-language asks", () => {
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]
     ] as const) expect(plainForPermit(tool, input, ws).tier, tool).not.toBe("routine");
   });
+  it("lets plain files be copied into its own copy, and still asks when a copy reaches or carries more", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-plain-copy-"));
+    const scratch = fs.mkdtempSync("/tmp/harbor-repulsion.");
+    try {
+      const tree = path.join(base, "tree");
+      const game = path.join(tree, "experiments", "beacon-campaign");
+      fs.mkdirSync(path.join(game, "assets"), { recursive: true });
+      for (const folder of [".git/hooks", ".github/workflows", "node_modules/vitest"]) fs.mkdirSync(path.join(tree, folder), { recursive: true });
+      for (const file of ["AGENTS.md", "package.json", "node_modules/vitest/vitest.mjs", "experiments/beacon-campaign/index.html"]) fs.writeFileSync(path.join(tree, file), "x\n");
+      fs.mkdirSync(path.join(scratch, "final", "assets"), { recursive: true });
+      for (const file of ["final/index.html", "final/assets/index-CFtZCvV_.js", "harbor-repulsion.diff", "AGENTS.md", "package.json", ".env", "pre-commit"]) fs.writeFileSync(path.join(scratch, file), "x\n");
+      fs.writeFileSync(path.join(base, "private.txt"), "x\n");
+      fs.symlinkSync(path.join(base, "private.txt"), path.join(scratch, "link.txt"));
+      fs.symlinkSync(path.join(scratch, "final/index.html"), path.join(scratch, "inner-link.html"));
+      fs.symlinkSync(path.join(tree, ".git/hooks"), path.join(tree, "tools"));
+      fs.symlinkSync(path.join(base, "private.txt"), path.join(tree, "away.txt"));
+      const wt = { project: "Lab", workspace: tree, shellStartsInWorktree: true };
+      const to = "experiments/beacon-campaign";
+      const routine = [
+        // Ellis's three requests, December 25: a new file, one over its own page, and a new name.
+        `cp ${scratch}/final/assets/index-CFtZCvV_.js ${to}/assets/index-CFtZCvV_.js`, `cp ${scratch}/final/index.html ${to}/index.html`,
+        `cp ${scratch}/harbor-repulsion.diff ${to}/harbor-repulsion.patch`,
+        `cp -f ${scratch}/final/index.html ${scratch}/harbor-repulsion.diff ${to}`, `cp ${scratch}/final/index.html ${tree}/${to}/index.html`,
+        `cp ${to}/index.html ${to}/assets/copy.html`, `cp ${scratch}/final/index.html .`
+      ];
+      for (const command of routine) expect(bash(command, wt).tier, command).toBe("routine");
+      const asks = [
+        `cp ${scratch}/final/index.html ../index.html`, `cp ${scratch}/final/index.html /etc/index.html`, `cp ${scratch}/final/index.html ~/index.html`,
+        `cp ${base}/private.txt ${to}/x.txt`, "cp /etc/hosts hosts.txt", "cp ~/.ssh/id_rsa key.txt", `cp ${scratch}/.env ${to}/settings.txt`,
+        `cp ${scratch}/link.txt ${to}/x.txt`, `cp ${scratch}/inner-link.html ${to}/x.html`, `cp ${scratch}/final/index.html away.txt`,
+        `cp ${scratch}/AGENTS.md .`, `cp ${scratch}/AGENTS.md ${to}`, `cp ${scratch}/final/index.html AGENTS.md`, `cp ${scratch}/package.json .`,
+        `cp ${scratch}/pre-commit .git/hooks`, `cp ${scratch}/pre-commit tools/pre-commit`, `cp ${scratch}/pre-commit .github/workflows/ci.yml`,
+        `cp ${scratch}/pre-commit node_modules/vitest/vitest.mjs`, `cp ${scratch}/final/index.html .env`,
+        `cp -R ${scratch}/final ${to}`, `cp ${scratch}/final/* ${to}`, `cp ${scratch}/missing.html ${to}/index.html`, `cp ${scratch}/final/../.env ${to}/x`,
+        `cp -t /etc ${scratch}/final/index.html`, `cp ${scratch}/final/index.html ${to}/nowhere/`, `mv ${scratch}/final/index.html ${to}/index.html`
+      ];
+      for (const command of asks) expect(bash(command, wt).tier, command).not.toBe("routine");
+      expect(bash(`cp ${scratch}/final/index.html ${to}/index.html`, { project: "Lab" }).tier).not.toBe("routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
   it("lets routine, reversible work in its own copy and its scratch folder through, and still asks for the rest", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-plain-routine-"));
     const scratch = fs.mkdtempSync("/tmp/arcadia-plain-scratch-");
@@ -975,9 +1018,9 @@ describe("plain-language asks", () => {
         "curl -fsSL -o src/main.ts https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js", "git remote -v",
         `gh pr edit https://github.com/someone/else/pull/1 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
         "printenv ARCADIA_SECRETISH_VALUE",
-        // A flag can name its own destination; any own file may hold edits Git hasn't saved, so overwriting or deleting one asks.
+        // A flag can name its own destination; any own file may hold edits Git hasn't saved, so deleting one, or moving another over it, asks.
         `cp -t /etc ${scratch}/a`, `cp --target-directory=/etc ${scratch}/a`, `mv -t /etc ${scratch}/a`, `mkdir -m 777 ${scratch}/m`,
-        "rm src/main.ts", "rm -f notes.tar src/main.ts", "mv notes.tar src/main.ts", "cp notes.tar .", "cp src/main.ts notes.tar",
+        "rm src/main.ts", "rm -f notes.tar src/main.ts", "mv notes.tar src/main.ts",
         "arcadia loop draft arcadia", "gh pr create --title x --body y",
         // A copy kept under /tmp is still its own copy; a folder carries what's inside it; a link lands where it points.
         `tar -xf ${scratch}/a.tar -C ${tree}/src`, `rm ${tree}/src/main.ts`, `cp ${scratch}/a ${tree}/AGENTS.md`, `mv src ${scratch}/src`,
