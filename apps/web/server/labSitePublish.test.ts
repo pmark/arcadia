@@ -79,7 +79,7 @@ const OLD = "11111111-1111-4111-8111-111111111111";
 const NEW = "22222222-2222-4222-8222-222222222222";
 
 /** Stand-ins for Wrangler and Cloudflare. `version` is what Cloudflare serves: "none" before a first deploy. */
-function cloud({ answer = true, login = true, legacy = false, version = "none", deploy = "ok", rollback = true, status = true } = {}) {
+function cloud({ answer = true, login = true, legacy = false, version = "none", deploy = "ok", rollback = true, status = true }: { answer?: boolean; login?: boolean; legacy?: boolean; version?: string; deploy?: "ok" | "timeout" | "failed"; rollback?: boolean; status?: boolean } = {}) {
   let live: Buffer | undefined;
   const at = { version };
   const wrangler = vi.fn<NonNullable<LabOptions["wrangler"]>>(async (args, dir, env) => {
