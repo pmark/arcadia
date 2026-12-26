@@ -1618,7 +1618,7 @@ function arcadiaRead(args: string[], where: Where): boolean {
   // The name every agent must look up before it commits (AGENTS.md): it prints an identity and never writes Git's settings.
   if (args[0] === "identity" && (args[1] === "resolve" || args[1] === "roster")) {
     const rest = args.slice(2).filter((arg) => arg !== "--json");
-    return rest.length % 2 === 0 && rest.every((arg, index) => index % 2 === 0 ? args[1] === "resolve" && /^--(agent|tier|model|effort|role)$/.test(arg) : /^[A-Za-z0-9][\w.:-]{0,80}$/.test(arg));
+    return rest.length % 2 === 0 && rest.every((arg, index) => index % 2 === 0 ? args[1] === "resolve" && /^--(agent|tier|model|effort|role)$/.test(arg) : /^[A-Za-z0-9][\w./:-]{0,80}$/.test(arg));
   }
   // Where a picture its own Project keeps is stored, or which ones there are: "asset add" copies files in, so it still asks.
   if (args[0] === "asset" && (args[1] === "path" || args[1] === "list")) {
