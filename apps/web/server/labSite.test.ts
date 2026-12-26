@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -148,7 +148,7 @@ describe("Your site", () => {
     await host.site();
     const shown = await host.changeSite({ op: "show", piece: "hello", shown: true });
     expect(shown.did.join(" ")).toMatch(/Taking hello's picture on this computer; until then it shows its title card/);
-    // Switched on without a picture, its capture runs after the change (and before the next).
+    // Switching on attempts an automatic capture, and the operator can retry explicitly.
     const failed = await host.changeSite({ op: "capture", piece: "hello" });
     expect(seen).toEqual([join(lab, "experiments/hello"), join(lab, "experiments/hello")]);
     expect(failed.did[0]).toBe("Couldn't take hello's picture (Chromium isn't installed); it keeps its title card.");
@@ -163,6 +163,41 @@ describe("Your site", () => {
     expect(existsSync(join(lab, "site/covers/hello.png"))).toBe(false);
     expect(readFileSync(join(lab, "site/covers/hello.webp"), "utf8")).toBe("RIFF0000WEBP");
     expect(subjects(lab).slice(0, 2)).toEqual(["Use the operator's picture for hello", "Take a picture of hello for the site"]);
+    expect(git(lab, "status", "--porcelain")).toBe("");
+  });
+
+  it("automatically saves a picture for a newly shown experiment on main", async () => {
+    const lab = earlierLab();
+    const host = labOn(lab);
+    await host.site();
+    await host.changeSite({ op: "show", piece: "hello", shown: true });
+    await vi.waitFor(async () => {
+      expect((await host.site()).did).toContain("Took hello's picture from it running.");
+    });
+    expect((await host.siteCover("hello"))?.bytes).toEqual(PNG);
+    expect(subjects(lab)[0]).toBe("Take a picture of hello for the site");
+  });
+
+  it("keeps site changes moving during automatic capture and refuses to save on another branch", async () => {
+    const lab = earlierLab();
+    const picture = Promise.withResolvers<Buffer>();
+    const capture = vi.fn(() => picture.promise);
+    const host = labOn(lab, { capture });
+    await host.site();
+    await host.changeSite({ op: "show", piece: "hello", shown: true });
+    expect(capture).toHaveBeenCalledOnce();
+    try {
+      await host.changeSite({ op: "add-page", title: "Games", layout: "gallery" });
+      git(lab, "checkout", "-qb", "draft");
+    } finally {
+      picture.resolve(PNG);
+    }
+    const head = git(lab, "rev-parse", "HEAD");
+    await vi.waitFor(async () => {
+      expect((await host.site()).did.join(" ")).toContain("The Lab's folder is on branch draft");
+    });
+    expect(git(lab, "rev-parse", "HEAD")).toBe(head);
+    expect(await host.siteCover("hello")).toBeNull();
     expect(git(lab, "status", "--porcelain")).toBe("");
   });
 

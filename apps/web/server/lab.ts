@@ -870,17 +870,40 @@ export function createLab(opts: LabOptions): Lab {
     return siteView({ lab: lab.path, doc, published: published(), experiments: experimentNames(lab), risk: deployRisk(lab.path), did, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` });
   };
 
-  async function captureNow(lab: Found, id: string, did: string[]): Promise<void> {
+  async function takePicture(lab: Found, id: string, did: string[]): Promise<Buffer | null> {
     if (!experimentNames(lab).includes(id)) throw new OperatorError("not_found", `Only an experiment's picture can be taken; there's no experiment called ${id}.`);
-    let png: Buffer;
     try {
-      png = await capture(join(lab.path, "experiments"), id);
+      return await capture(join(lab.path, "experiments"), id);
     } catch (error) {
-      return void did.push(`Couldn't take ${id}'s picture (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); it keeps ${coverOf(lab.path, id) ? "its picture" : "its title card"}.`);
+      did.push(`Couldn't take ${id}'s picture (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); it keeps ${coverOf(lab.path, id) ? "its picture" : "its title card"}.`);
+      return null;
     }
+  }
+
+  async function savePicture(lab: Found, id: string, png: Buffer, did: string[]): Promise<void> {
     setCover(lab, id, ".png", png);
-    did.push(`Took ${id}'s picture from it running.`);
     await commitSite(lab, `Take a picture of ${id} for the site`, ["site/covers"], did);
+    did.push(`Took ${id}'s picture from it running.`);
+  }
+
+  const backgroundPictures = new Map<string, Map<string, string[]>>();
+  async function takeBackgroundPicture(lab: Found, id: string): Promise<void> {
+    const did: string[] = [];
+    try {
+      const png = await takePicture(lab, id, did);
+      if (png) await serial(async () => {
+        await ready(lab, did);
+        const piece = siteViewOf(lab, []).pieces.find((candidate) => candidate.id === id);
+        if (piece?.shown && !piece.cover && experimentNames(lab).includes(id)) await savePicture(lab, id, png, did);
+      });
+    } catch (error) {
+      did.push(`Couldn't save ${id}'s picture: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (did.length) {
+      const pictures = backgroundPictures.get(lab.path) ?? new Map<string, string[]>();
+      pictures.set(id, did);
+      backgroundPictures.set(lab.path, pictures);
+    }
   }
 
   function setCover(lab: Found, id: string, ext: string, bytes: Buffer): void {
@@ -905,7 +928,11 @@ export function createLab(opts: LabOptions): Lab {
           await commitSite(lab, "Add the files for the Lab's own site", plan.write.map((w) => w.to), did);
         }
         if (plan.kept.length) did.push(`Left ${plan.kept.join(", ")} as ${plan.kept.length === 1 ? "it is: it was" : "they are: they were"} changed by hand.`);
-        return siteViewOf(lab, did);
+        const pictures = backgroundPictures.get(lab.path);
+        if (pictures) did.push(...[...pictures.values()].flat());
+        const view = siteViewOf(lab, did);
+        backgroundPictures.delete(lab.path);
+        return view;
       });
     },
 
@@ -919,8 +946,13 @@ export function createLab(opts: LabOptions): Lab {
         const doc = readDoc(lab.path);
         if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Open Your site again, or fix the file.");
         const names = experimentNames(lab);
-        if (change.op === "capture") await captureNow(lab, change.piece, did);
-        else if (change.op === "cover") {
+        if (change.op === "capture") {
+          const png = await takePicture(lab, change.piece, did);
+          if (png) {
+            await ready(lab, did);
+            await savePicture(lab, change.piece, png, did);
+          }
+        } else if (change.op === "cover") {
           if (!names.includes(change.piece) && !(Array.isArray(doc.pieces) && doc.pieces.some((p) => (p as { id?: unknown })?.id === change.piece))) throw new OperatorError("not_found", `There's no piece called ${change.piece}.`);
           setCover(lab, change.piece, PICTURE_EXT[picture!.type], picture!.bytes);
           did.push(`${change.piece} has your picture now.`);
@@ -935,7 +967,7 @@ export function createLab(opts: LabOptions): Lab {
         // A piece switched on without a picture gets one taken from it running, after this change.
         if (change.op === "show" && change.shown && names.includes(change.piece) && !coverOf(lab.path, change.piece)) {
           did.push(`Taking ${change.piece}'s picture on this computer; until then it shows its title card.`);
-          void serial(() => captureNow(lab, change.piece, [])).catch(() => undefined);
+          void takeBackgroundPicture(lab, change.piece);
         }
         return { did, view: siteViewOf(lab, []), ...(done.undo ? { undo: done.undo } : {}) };
       });
