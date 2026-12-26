@@ -61,6 +61,7 @@ describe("custom properties supplied at run time", () => {
     "--clamp-lines": "src/components/Clamp.tsx",
     "--cols": "src/views/Ambient.tsx",
     "--swatch": "src/views/Settings.tsx",
+    ...Object.fromEntries(["--l-paper", "--l-accent", "--l-tile", "--l-tile-ink", "--l-drawn", "--l-drawn-ink"].map((p) => [p, "src/views/LabSite.tsx"])),
   };
   const inv = inventory();
   const brandVars = inv.customProperties.readButNotDefined.filter((p) => p.startsWith("--scope-"));

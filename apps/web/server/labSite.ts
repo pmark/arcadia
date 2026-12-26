@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
 import { OperatorError } from "../src/contract/operator.ts";
-import { LAYOUT_NAME, PAGE_ID, SITE_LAYOUTS, SITE_RESERVED, pageIdFrom, type LabSiteView, type PieceStatus, type SiteChange, type SitePage, type SitePiece } from "../src/contract/labSite.ts";
+import { LAYOUT_NAME, LOOK_COLORS, PAGE_ID, SITE_LAYOUTS, SITE_RESERVED, pageIdFrom, type LabSiteView, type LookColor, type LookSpec, type PieceStatus, type SiteChange, type SiteLook, type SitePage, type SitePiece, type SitePlace } from "../src/contract/labSite.ts";
 
 export const LAB_SITE_ENV = "ARCADIA_LAB_SITE";
 /** Off unless ARCADIA_LAB_SITE=1, until the plan's proving step turns it on. */
@@ -29,7 +29,8 @@ const EARLIER: Record<string, string[]> = {
   "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c"],
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59"],
   "scripts/site/lab.js": ["c6b40850d2d5a588"],
-  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f"]
+  "scripts/site/pages.mjs": ["a4da67477a781c6e"],
+  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0"]
 };
 export const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
 const PUBLIC = "public-site";
@@ -152,7 +153,56 @@ export function applyChange(doc: Doc, change: SiteChange, ctx: ChangeContext): {
     else entry.embed = change.embed;
     return { did: [change.op === "show" ? (change.shown ? `${change.piece} goes up when you publish.` : `${change.piece} is only yours again.`) : change.embed ? `Others can put ${change.piece} on their sites.` : `Others can't put ${change.piece} on their sites.`] };
   }
-  if (change.op === "capture" || change.op === "cover") return { did: [] };
+  if (change.op === "capture" || change.op === "cover" || change.op === "ask" || change.op === "add-link" || change.op === "add-post" || change.op === "edit-post") return { did: [] };
+  if (change.op === "edit-piece") {
+    const entry = entries(pieces).find((p) => p.id === change.piece);
+    if (!entry || entry.kind !== "link") throw new OperatorError("not_found", `There's no link called ${change.piece}.`);
+    const undo: SiteChange = { op: "edit-piece", piece: entry.id, title: String(entry.title ?? entry.id), line: String(entry.line ?? "") };
+    entry.title = change.title;
+    if (change.line) entry.line = change.line;
+    else delete entry.line;
+    return { did: [`${change.title} has its new name and line.`], undo };
+  }
+  if (change.op === "remove-piece") {
+    const at = pieces.findIndex((p) => (p as Entry)?.id === change.piece);
+    const entry = at < 0 ? undefined : (pieces[at] as Entry);
+    if (!entry || (entry.kind !== "link" && entry.kind !== "post")) throw new OperatorError("not_found", `There's no link or post called ${change.piece}.`);
+    pieces.splice(at, 1);
+    return { did: [`Took ${typeof entry.title === "string" ? entry.title : entry.id} off your site.`], undo: { op: "restore-piece", entry, at, post: null } };
+  }
+  if (change.op === "restore-piece") {
+    const entry = change.entry as Entry;
+    if (typeof entry.id !== "string" || !PAGE_ID.test(entry.id) || (entry.kind !== "link" && entry.kind !== "post")) throw new OperatorError("invalid", "That isn't a piece this site can bring back.");
+    if (entries(pieces).some((p) => p.id === entry.id) || ctx.experiments.includes(entry.id)) throw new OperatorError("conflict", `"${entry.id}" was taken since.`);
+    pieces.splice(Math.min(change.at, pieces.length), 0, entry);
+    return { did: [`Brought ${typeof entry.title === "string" ? entry.title : entry.id} back.`] };
+  }
+  if (change.op === "arrange") {
+    const undo: Extract<SiteChange, { op: "arrange" }> = { op: "arrange" };
+    const did: string[] = [];
+    if (change.places !== undefined) {
+      const page = pagesOf(doc).find((p) => p.id === change.page);
+      if (!page) throw new OperatorError("not_found", `There's no page called ${change.page}.`);
+      const known = new Set([...ctx.experiments, ...entries(pieces).map((p) => p.id)]);
+      const unknown = change.places?.find((p) => !known.has(p.piece));
+      if (unknown) throw new OperatorError("not_found", `There's no piece called ${unknown.piece}.`);
+      if (change.places && new Set(change.places.map((p) => p.piece)).size !== change.places.length) throw new OperatorError("invalid", "A piece is placed once on a page.");
+      doc.pages = pagesOf(doc);
+      const real = entries(doc.pages).find((p) => p.id === page.id)!;
+      Object.assign(undo, { page: page.id, places: Array.isArray(real.places) ? (real.places as SitePlace[]) : null });
+      if (change.places) real.places = change.places;
+      else delete real.places;
+      did.push(`Arranged ${typeof real.title === "string" ? real.title : LAYOUT_NAME[real.layout as keyof typeof LAYOUT_NAME] ?? real.id}.`);
+    }
+    if (change.look !== undefined) {
+      if (typeof change.look === "string" && !(SHIPPED as readonly string[]).includes(change.look)) throw new OperatorError("invalid", `There's no look called ${change.look}; there are ${SHIPPED.join(" and ")}.`);
+      undo.look = (doc.look as string | LookSpec | undefined) ?? null;
+      if (change.look === null) delete doc.look;
+      else doc.look = change.look;
+      did.push(`The look is ${typeof change.look === "object" && change.look ? change.look.label : change.look ?? "newsprint"} now; every piece keeps its place.`);
+    }
+    return { did, undo };
+  }
   // Pages: the implied front page becomes a real one at the first change.
   const pages = pagesOf(doc).map((p) => p as unknown);
   doc.pages = pages;
@@ -216,11 +266,11 @@ export function pendingChanges(doc: Doc, published: Doc | null): number {
   const pa = pageMap(doc);
   const pb = pageMap(was);
   for (const id of new Set([...pa.keys(), ...pb.keys()])) if (pa.get(id) !== pb.get(id)) n++;
-  if ((doc.look ?? "newsprint") !== (was.look ?? "newsprint")) n++;
+  if (JSON.stringify(doc.look ?? "newsprint") !== JSON.stringify(was.look ?? "newsprint")) n++;
   return n;
 }
 
-export interface ViewInput { lab: string; doc: Doc; published: Doc | null; experiments: string[]; risk: string | null; did: string[]; coverHref: (id: string, file: string) => string }
+export interface ViewInput { lab: string; doc: Doc; published: Doc | null; experiments: string[]; risk: string | null; did: string[]; coverHref: (id: string, file: string) => string; iris: boolean }
 
 export function siteView(v: ViewInput): LabSiteView {
   const listed = entries(v.doc.pieces);
@@ -237,12 +287,15 @@ export function siteView(v: ViewInput): LabSiteView {
   const piece = (id: string, e: Entry | undefined, kind: SitePiece["kind"]): SitePiece => {
     const shown = e?.shown === true;
     const file = coverOf(v.lab, id);
-    return { id, kind, title: typeof e?.title === "string" && e.title.trim() ? e.title.trim().slice(0, 80) : kind === "experiment" ? own(id) : id, shown, embed: e?.embed !== false, status: status(shown, id), cover: file ? v.coverHref(id, file) : null };
+    const post = kind === "post" ? readPostFile(v.lab, id) : null;
+    const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : null);
+    return { id, kind, title: str(e?.title)?.slice(0, 80) ?? post?.title ?? post?.date ?? (kind === "experiment" ? own(id) : id), shown, embed: e?.embed !== false, status: status(shown, id), cover: file ? v.coverHref(id, file) : null, line: str(e?.line), date: post?.date ?? str(e?.date), address: str(e?.address), words: post?.words ?? null };
   };
   const shownCount = listed.filter((p) => p.shown === true).length;
+  const shownIds = listed.filter((p) => p.shown === true && typeof p.id === "string").map((p) => p.id);
   const pages: SitePage[] = pagesOf(v.doc)
     .filter((p) => PAGE_ID.test(p.id) && (SITE_LAYOUTS as readonly unknown[]).includes(p.layout))
-    .map((p) => ({ id: p.id, title: typeof p.title === "string" && p.title.trim() ? p.title.trim() : LAYOUT_NAME[p.layout as keyof typeof LAYOUT_NAME], layout: p.layout as SitePage["layout"], pieces: Array.isArray(p.places) ? p.places.length : shownCount }));
+    .map((p) => ({ id: p.id, title: typeof p.title === "string" && p.title.trim() ? p.title.trim() : LAYOUT_NAME[p.layout as keyof typeof LAYOUT_NAME], layout: p.layout as SitePage["layout"], pieces: Array.isArray(p.places) ? p.places.length : shownCount, places: Array.isArray(p.places) ? entries(p.places.map((x: { piece?: unknown }) => ({ ...x, id: x?.piece }))).map((x) => ({ piece: x.id, size: x.size === "medium" || x.size === "large" ? x.size : "small" })) : shownIds.map((piece) => ({ piece, size: "small" as const })) }));
   return {
     pages,
     pieces: [
@@ -251,8 +304,152 @@ export function siteView(v: ViewInput): LabSiteView {
     ],
     pending: pendingChanges(v.doc, v.published),
     risk: v.risk,
-    did: v.did
+    did: v.did,
+    look: lookOf(v.lab, v.doc.look),
+    looks: SHIPPED.map((name) => ({ name, label: shipped(v.lab, name).label })),
+    iris: v.iris
   };
+}
+
+// ---- looks ----
+
+const SHIPPED = ["newsprint", "night"] as const;
+const HEX = /^#[0-9a-f]{6}$/i;
+/** Ink on paper, for a colour a look leaves out or a Lab without the template's looks yet. */
+const plain = (k: LookColor) => (["paper", "tile", "onAccent", "drawnInk"].includes(k) ? "#fbf2e1" : "#1c1814");
+function shipped(lab: string, name: string): SiteLook {
+  try {
+    const raw = JSON.parse(readFileSync(join(lab, "scripts", "site", "looks", `${name}.json`), "utf8")) as { label?: string; scheme?: string; colors?: Record<string, string> };
+    return { name, label: raw.label ?? name, scheme: raw.scheme === "dark" ? "dark" : "light", colors: Object.fromEntries(LOOK_COLORS.map((k) => [k, HEX.test(raw.colors?.[k] ?? "") ? raw.colors![k] : plain(k)])) as Record<LookColor, string>, made: false };
+  } catch {
+    return { name, label: name === "night" ? "Night" : "Newsprint", scheme: "light", colors: Object.fromEntries(LOOK_COLORS.map((k) => [k, plain(k)])) as Record<LookColor, string>, made: false };
+  }
+}
+
+/** The site's look as the builder draws it: a shipped look by name, or one made from words on a shipped look. */
+export function lookOf(lab: string, look: unknown): SiteLook {
+  if (typeof look === "string") return shipped(lab, (SHIPPED as readonly string[]).includes(look) ? look : "newsprint");
+  if (!look || typeof look !== "object") return shipped(lab, "newsprint");
+  const spec = look as LookSpec;
+  const base = shipped(lab, spec.base === "night" ? "night" : "newsprint");
+  const colors = { ...base.colors };
+  for (const k of LOOK_COLORS) if (HEX.test(spec.colors?.[k] ?? "")) colors[k] = spec.colors[k]!;
+  return { name: "made", label: typeof spec.label === "string" ? spec.label.slice(0, 40) : "Made from words", scheme: spec.scheme === "dark" ? "dark" : "light", colors, made: true };
+}
+
+const channel = (c: number) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const luminance = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return 0.2126 * channel(n >> 16) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255);
+};
+/** WCAG contrast of two #rrggbb colours. */
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+const mix = (hex: string, to: string, t: number) => `#${[0, 2, 4].map((i) => Math.round(parseInt(hex.slice(1 + i, 3 + i), 16) * (1 - t) + parseInt(to.slice(1 + i, 3 + i), 16) * t).toString(16).padStart(2, "0")).join("")}`;
+/** Words on their ground: each pair must reach 4.5:1 (WCAG AA for text). */
+const PAIRS: [LookColor, LookColor, string][] = [["ink", "paper", "the words"], ["soft", "paper", "the quieter words"], ["accent", "paper", "the links"], ["onAccent", "accent", "the words on buttons"], ["tileInk", "tile", "the words on tiles"], ["drawnInk", "drawn", "the words on title cards"]];
+
+/** A look from words, checked: a colour that isn't #rrggbb refuses it, and words too faint on their ground are made darker or lighter until they read. */
+export function checkLook(lab: string, raw: unknown): { look: LookSpec; fixed: string[] } | string {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "Iris's look wasn't a set of colours, so the look stays as it was.";
+  const r = raw as Partial<LookSpec>;
+  const colors = (r.colors && typeof r.colors === "object" ? r.colors : {}) as Record<string, unknown>;
+  const bad = Object.entries(colors).find(([k, v]) => (LOOK_COLORS as readonly string[]).includes(k) && !(typeof v === "string" && HEX.test(v)));
+  if (bad) return `Iris gave ${bad[0]} as "${String(bad[1]).slice(0, 20)}", which isn't a colour, so the look stays as it was.`;
+  if (!LOOK_COLORS.some((k) => typeof colors[k] === "string")) return "Iris's look had no colours, so the look stays as it was.";
+  const spec: LookSpec = { label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 40) : "Made from words", base: r.base === "night" ? "night" : "newsprint", scheme: r.scheme === "dark" ? "dark" : "light", colors: Object.fromEntries(LOOK_COLORS.filter((k) => typeof colors[k] === "string").map((k) => [k, (colors[k] as string).toLowerCase()])) };
+  const full = lookOf(lab, spec).colors;
+  const fixed: string[] = [];
+  for (const [fg, bg, what] of PAIRS) {
+    const was = contrast(full[fg], full[bg]);
+    if (was >= 4.5) continue;
+    const to = contrast(full[bg], "#000000") >= contrast(full[bg], "#ffffff") ? "#000000" : "#ffffff";
+    let t = 0;
+    while (contrast(mix(full[fg], to, t), full[bg]) < 4.5 && t < 1) t = Math.min(1, t + 0.05);
+    full[fg] = spec.colors[fg] = mix(full[fg], to, t);
+    fixed.push(`${what} were too faint to read (${was.toFixed(1)}:1), so they are ${to === "#000000" ? "darker" : "lighter"} now (${contrast(full[fg], full[bg]).toFixed(1)}:1)`);
+  }
+  return { look: spec, fixed };
+}
+
+// ---- posts ----
+
+const POST = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
+export function readPostFile(lab: string, id: string): { title: string | null; date: string; words: string; source: string } | null {
+  try {
+    const source = readFileSync(join(lab, "site", "posts", `${id}.md`), "utf8");
+    const m = POST.exec(source);
+    if (!m) return null;
+    const field = (k: string) => new RegExp(`^${k}:\\s*(.*)$`, "m").exec(m[1])?.[1].replace(/^"(.*)"$/, "$1").trim() || null;
+    const date = field("date");
+    return date ? { title: field("title"), date, words: m[2].trim(), source } : null;
+  } catch {
+    return null;
+  }
+}
+/** One site/posts/<id>.md, written whole; the title on one line with no front-matter breaks. */
+export function writePostFile(lab: string, id: string, post: { title?: string; date: string; words: string }): void {
+  const title = post.title?.replace(/[\r\n]+/g, " ").trim();
+  writeWhole(join(lab, "site", "posts", `${id}.md`), `---\n${title ? `title: ${title}\n` : ""}date: ${post.date}\n---\n${post.words.replace(/\r\n/g, "\n").trim()}\n`);
+}
+
+// ---- Iris ----
+
+/** One tool-less model turn (agentSdkRuntime.ts): the prompt in, her reply's text out. Throws when she can't answer. */
+export type SiteIris = (prompt: string) => Promise<string>;
+
+export function siteIrisPrompt(view: LabSiteView, page: SitePage, words: string): string {
+  const byId = new Map(view.pieces.map((p) => [p.id, p]));
+  const shown = view.pieces.filter((p) => p.shown);
+  return [
+    "You are Iris, Arcadia's design partner. The operator is arranging a page of their own public site and says what they want. You may change only two things: the order and sizes of the pieces on this page, and the site's look (colours). Never pieces' words, pictures or which pieces are public.",
+    `The page "${page.title}" is a ${LAYOUT_NAME[page.layout].toLowerCase()}. Its pieces now, in order: ${page.places.map((p) => `${p.piece} (${p.size}${byId.get(p.piece) ? `, "${byId.get(p.piece)!.title}", ${byId.get(p.piece)!.kind}` : ""})`).join("; ") || "none"}.`,
+    `Shown pieces it may also place: ${shown.map((p) => `${p.id} ("${p.title}", ${p.kind})`).join("; ") || "none"}. Sizes are small, medium and large.`,
+    `The look now: ${view.look.label}, colours ${JSON.stringify(view.look.colors)}. Shipped looks: ${view.looks.map((l) => l.name).join(", ")}.`,
+    "Colours: paper is the page, ink the words, soft the quieter words, rule the lines, accent links and buttons with onAccent on them, tile and tileInk the cards, drawn and drawnInk the title cards. Words must read clearly on their ground.",
+    "",
+    `The operator says: ${JSON.stringify(words)}`,
+    "",
+    'Reply with ONE JSON object only: {"say": "one plain sentence on what you changed", "places": [{"piece": "<id>", "size": "small" | "medium" | "large"}] (the whole page in order; leave out to keep it), "look": "<shipped look name>" or {"label": "...", "base": "newsprint" | "night", "scheme": "light" | "dark", "colors": {"paper": "#rrggbb", ...}} (leave out to keep it)}'
+  ].join("\n");
+}
+
+/** Her answer as one arrange change, checked against the format, and what to tell the operator; anything else she said is left out. */
+export function siteIrisChange(lab: string, view: LabSiteView, page: SitePage, reply: string): { change: Extract<SiteChange, { op: "arrange" }> | null; said: string[] } {
+  const start = reply.indexOf("{");
+  const end = reply.lastIndexOf("}");
+  const v = ((): Record<string, unknown> | null => {
+    try {
+      return start >= 0 ? (JSON.parse(reply.slice(start, end + 1)) as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  })();
+  if (!v || typeof v !== "object") return { change: null, said: ["Iris's answer wasn't a change the site can read, so nothing changed."] };
+  const said = typeof v.say === "string" && v.say.trim() ? [`Iris: ${v.say.trim().slice(0, 300)}`] : [];
+  const change: Extract<SiteChange, { op: "arrange" }> = { op: "arrange" };
+  if (Array.isArray(v.places)) {
+    const known = new Set(view.pieces.filter((p) => p.shown || page.places.some((q) => q.piece === p.id)).map((p) => p.id));
+    const seen = new Set<string>();
+    const places = (v.places as { piece?: unknown; size?: unknown }[]).filter((p) => typeof p?.piece === "string" && known.has(p.piece) && !seen.has(p.piece) && seen.add(p.piece)).map((p) => ({ piece: p.piece as string, size: p.size === "medium" || p.size === "large" ? p.size : ("small" as const) }));
+    const dropped = (v.places as unknown[]).length - places.length;
+    if (dropped) said.push(`Left out ${dropped} ${dropped === 1 ? "place" : "places"} naming no shown piece.`);
+    if (JSON.stringify(places) !== JSON.stringify(page.places)) Object.assign(change, { page: page.id, places });
+  }
+  if (typeof v.look === "string") {
+    if ((SHIPPED as readonly string[]).includes(v.look)) change.look = v.look;
+    else said.push(`There's no look called ${v.look.slice(0, 40)}, so the look stays as it was.`);
+  } else if (v.look !== undefined) {
+    const checked = checkLook(lab, v.look);
+    if (typeof checked === "string") said.push(checked);
+    else {
+      change.look = checked.look;
+      if (checked.fixed.length) said.push(`In ${checked.look.label}, ${checked.fixed.join("; ")}.`);
+    }
+  }
+  return change.places === undefined && change.look === undefined ? { change: null, said: [...said, "Nothing on the page or in the look changed."] } : { change, said };
 }
 
 /** Takes a picture of experiments/<name>/ running, from its own files only. */

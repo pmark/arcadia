@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.ts";
 import { parseThreadGuess, threadClassifierPrompt, type ThreadClassifier } from "./threadRoute.ts";
 import { irisPrompt, parseIris, type IrisRefiner } from "./labIdeas.ts";
+import type { SiteIris } from "./labSite.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 /** The MCP server name the verbs live under; Claude Code names them mcp__arcadia__<verb>. */
@@ -434,13 +435,23 @@ export function withContext(context: string[], text: string, resumed: boolean): 
  * She can only answer, never act. Throws when there is no usable answer.
  */
 export function createAgentSdkIris(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): IrisRefiner {
-  return async (input) => {
+  const turn = irisTurn(opts, "You are Iris, a design partner. You make sense of an operator's loose ideas for a prototype. Reply with one JSON object only.");
+  return async (input) => parseIris(await turn(irisPrompt(input), input.ideas.flatMap((i) => i.pictures).slice(0, 8)));
+}
+
+/** Iris on Your site (labSite.ts): the same one tool-less turn, answering with a change to a page's arrangement or the site's look. */
+export function createAgentSdkSiteIris(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): SiteIris {
+  const turn = irisTurn(opts, "You are Iris, a design partner. You arrange an operator's own site from their words. Reply with one JSON object only.");
+  return (prompt) => turn(prompt, []);
+}
+
+/** One model turn with no tools at all: her reply's text, or a throw saying why there is none. */
+function irisTurn(opts: { model?: string; query?: QueryFn; timeoutMs?: number }, systemPrompt: string): (prompt: string, pictures: { type: string; bytes: Buffer }[]) => Promise<string> {
+  return async (prompt, pictures) => {
     const query = opts.query ?? ((await import(/* @vite-ignore */ SDK)) as { query: QueryFn }).query;
     const abortController = new AbortController();
     const timer = setTimeout(() => abortController.abort(), opts.timeoutMs ?? 120_000);
     const ended = deferred();
-    const pictures = input.ideas.flatMap((i) => i.pictures).slice(0, 8);
-    const prompt = irisPrompt(input);
     const sent = pictures.length ? pictureInput(prompt, pictures.map((p) => ({ type: p.type, data: p.bytes.toString("base64") })), ended.promise) : prompt;
     let reply = "";
     let failed = "";
@@ -457,7 +468,7 @@ export function createAgentSdkIris(opts: { model?: string; query?: QueryFn; time
           mcpServers: {},
           strictMcpConfig: true,
           maxTurns: 1,
-          systemPrompt: "You are Iris, a design partner. You make sense of an operator's loose ideas for a prototype. Reply with one JSON object only.",
+          systemPrompt,
           ...(opts.model ? { model: opts.model } : {})
         }
       })) {
@@ -474,6 +485,6 @@ export function createAgentSdkIris(opts: { model?: string; query?: QueryFn; time
       clearTimeout(timer);
     }
     if (!reply) throw new Error(failed || "she gave no answer.");
-    return parseIris(reply);
+    return reply;
   };
 }

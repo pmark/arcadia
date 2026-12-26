@@ -1,6 +1,6 @@
 /** Browser side of Your site (src/contract/labSite.ts, server/labSite.ts). */
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_SITE_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePage } from "../contract/labSite.ts";
+import { LAB_SITE_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece } from "../contract/labSite.ts";
 
 export interface LabSiteClient {
   /** Opens Your site: a Lab made earlier is brought up to date first. */
@@ -18,30 +18,34 @@ export function httpLabSite(base = ""): LabSiteClient {
   return { open: () => post<LabSiteView>({}), change: (c) => post<SiteChangeReport>(c) };
 }
 
-/** A small site for the app on fixtures (no host). Changes stay in the page. */
+const NEWSPRINT: SiteLook = { name: "newsprint", label: "Newsprint", scheme: "light", made: false, colors: { paper: "#fbf2e1", ink: "#1c1814", soft: "#4d4338", rule: "#1c1814", accent: "#1530d6", onAccent: "#ffffff", tile: "#fbf2e1", tileInk: "#1c1814", drawn: "#1c1814", drawnInk: "#fbf2e1" } };
+const NIGHT: SiteLook = { name: "night", label: "Night", scheme: "dark", made: false, colors: { paper: "#1a1140", ink: "#ffffff", soft: "#d9d3f5", rule: "#3a2f78", accent: "#ffd84a", onAccent: "#1a1140", tile: "#2c2170", tileInk: "#ffffff", drawn: "#ffd84a", drawnInk: "#1a1140" } };
+const piece = (p: Partial<SitePiece> & Pick<SitePiece, "id" | "title">): SitePiece => ({ kind: "experiment", shown: true, embed: true, status: "up", cover: null, line: null, date: null, address: null, words: null, ...p });
+
+/** A small site for the app on fixtures (no host). Changes stay in the page; Iris and reading addresses need the host. */
 export function fixtureLabSite(): LabSiteClient {
   let view: LabSiteView = {
     pages: [
-      { id: "front", title: "Front page", layout: "front", pieces: 2 },
-      { id: "games", title: "Games", layout: "gallery", pieces: 1 }
+      { id: "front", title: "Front page", layout: "front", pieces: 2, places: [{ piece: "hello", size: "large" }, { piece: "kite-flyer", size: "small" }] },
+      { id: "games", title: "Games", layout: "gallery", pieces: 1, places: [{ piece: "hello", size: "small" }] }
     ],
-    pieces: [
-      { id: "hello", kind: "experiment", title: "Hello, Lab", shown: true, embed: true, status: "live", cover: null },
-      { id: "kite-flyer", kind: "experiment", title: "Kite flyer", shown: true, embed: false, status: "up", cover: null },
-      { id: "tide-clock", kind: "experiment", title: "Tide clock", shown: false, embed: true, status: "you", cover: null }
-    ],
+    pieces: [piece({ id: "hello", title: "Hello, Lab", status: "live" }), piece({ id: "kite-flyer", title: "Kite flyer", embed: false }), piece({ id: "tide-clock", title: "Tide clock", shown: false, status: "you" })],
     pending: 2,
     risk: null,
-    did: []
+    did: [],
+    look: NEWSPRINT,
+    looks: [NEWSPRINT, NIGHT].map(({ name, label }) => ({ name, label })),
+    iris: false
   };
   const said = (line: string): SiteChangeReport => ({ did: [`${line} (on fixtures, only in this page)`], view });
   const page = (id: string, f: (p: SitePage) => SitePage) => (view = { ...view, pending: view.pending + 1, pages: view.pages.map((p) => (p.id === id ? f(p) : p)) });
+  const pieces = (f: (list: SitePiece[]) => SitePiece[]) => (view = { ...view, pending: view.pending + 1, pieces: f(view.pieces) });
   return {
     open: async () => view,
     async change(c) {
       if (c.op === "show" || c.op === "embed")
         view = { ...view, pending: view.pending + 1, pieces: view.pieces.map((p) => (p.id !== c.piece ? p : c.op === "show" ? { ...p, shown: c.shown, status: c.shown ? "up" : "you" } : { ...p, embed: c.embed })) };
-      else if (c.op === "add-page") view = { ...view, pending: view.pending + 1, pages: [...view.pages, { id: pageIdFrom(c.title), title: c.title, layout: c.layout, pieces: 0 }] };
+      else if (c.op === "add-page") view = { ...view, pending: view.pending + 1, pages: [...view.pages, { id: pageIdFrom(c.title), title: c.title, layout: c.layout, pieces: 0, places: [] }] };
       else if (c.op === "rename-page") page(c.page, (p) => ({ ...p, title: c.title }));
       else if (c.op === "layout") page(c.page, (p) => ({ ...p, layout: c.layout }));
       else if (c.op === "remove-page") {
@@ -52,7 +56,19 @@ export function fixtureLabSite(): LabSiteClient {
       } else if (c.op === "restore-page") {
         const p = c.page as unknown as SitePage;
         view = { ...view, pages: [...view.pages.slice(0, c.at), p, ...view.pages.slice(c.at)] };
-      }
+      } else if (c.op === "arrange") {
+        const undo: SiteChange = { op: "arrange", ...(c.places !== undefined ? { page: c.page, places: view.pages.find((p) => p.id === c.page)?.places ?? null } : {}), ...(c.look !== undefined ? { look: view.look.name } : {}) };
+        if (c.places !== undefined) page(c.page!, (p) => ({ ...p, places: c.places ?? [], pieces: c.places?.length ?? 0 }));
+        if (c.look !== undefined) view = { ...view, look: c.look === "night" ? NIGHT : NEWSPRINT };
+        return { ...said("Arranged it."), undo };
+      } else if (c.op === "add-post" || c.op === "add-link") {
+        const id = pageIdFrom(c.op === "add-post" ? (c.title ?? c.words.slice(0, 30)) : new URL(c.address).hostname);
+        const p = c.op === "add-post" ? piece({ id, kind: "post", title: c.title ?? new Date().toISOString().slice(0, 10), date: new Date().toISOString().slice(0, 10), words: c.words }) : piece({ id, kind: "link", title: new URL(c.address).host, address: c.address });
+        pieces((l) => [...l, p]);
+        return { ...said(`Added ${p.title}.`), undo: { op: "remove-piece", piece: id } };
+      } else if (c.op === "edit-post" || c.op === "edit-piece") pieces((l) => l.map((p) => (p.id !== c.piece ? p : c.op === "edit-post" ? { ...p, words: c.words } : { ...p, title: c.title, line: c.line || null })));
+      else if (c.op === "remove-piece") pieces((l) => l.filter((p) => p.id !== c.piece));
+      else if (c.op === "ask") throw new Error("Iris needs the host; on fixtures your words are kept, and tapping still works.");
       return said(c.op === "layout" ? `Now a ${LAYOUT_NAME[c.layout].toLowerCase()}.` : "Saved.");
     }
   };
