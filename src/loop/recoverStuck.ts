@@ -189,7 +189,7 @@ function returnToHold(store: LoopStore, slug: string, at: Date): void {
   for (const task of store.requireProject(slug).tasks) {
     const last = task.attempts.at(-1);
     if (!stuck(task) || last?.outcome !== "failed" || last.cause !== "blocked") continue;
-    const latest = cards.filter((card) => card.taskId === task.id).sort((a, b) => a.answer!.answeredAt.localeCompare(b.answer!.answeredAt)).at(-1);
+    const latest = cards.filter((card) => card.taskId === task.id || (card.kind === "needs-you" && task.askedKeys?.includes(card.questionKey))).sort((a, b) => a.answer!.answeredAt.localeCompare(b.answer!.answeredAt)).at(-1);
     const choice = latest ? holdChoice(latest) : null;
     if (!latest || !choice) continue;
     const since = latest.answer!.answeredAt;

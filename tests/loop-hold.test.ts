@@ -13,7 +13,7 @@ describe("an answer that means leave it for now", () => {
     expect(holdChoice(card(label))).toBe(label);
   });
 
-  it.each(["Leave it as is", "Wait for #12, then retry", "Don't park this", "Keep it open and fix the header", "Allow once", "Not now, delete it instead"])("reads %s as an ordinary answer", (label) => {
+  it.each(["Leave it as is", "Wait for #12, then retry", "Don't park this", "Keep fixing #12 and park this deploy", "Keep it open and fix the header", "Allow once", "Not now, delete it instead"])("reads %s as an ordinary answer", (label) => {
     expect(holdChoice(card(label))).toBeNull();
   });
 

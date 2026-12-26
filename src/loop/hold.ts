@@ -11,7 +11,7 @@ import type { DecisionCard, LoopTask } from "./types.js";
 const HOLD_LABEL = new RegExp([
   /^(?:keep|leave) (?:it|this|that) (?:(?:open|waiting)(?: for now)?|for now)\W*$/,
   /^(?:not (?:now|yet)|later|decide later|wait|hold off)(?: for now)?\W*$/,
-  /^(?:keep .{1,40} and )?park (?:it|this)(?: \w+)?(?: for now)?\W*$/
+  /^(?:keep (?:it|this|#\d+) (?:open|as a draft) and )?park (?:it|this)(?: \w+)?(?: for now)?\W*$/
 ].map((part) => part.source).join("|"), "i");
 
 /** The words of the hold the operator chose on this card, or null when their answer asks for something. */

@@ -581,6 +581,18 @@ describe("a task the operator chose to leave for now", () => {
     expect(h.task(id).onHold?.choice).toBe("Keep it open for now");
   });
 
+  it("still waits when the same question comes back past the attempt cap", async () => {
+    const { h, id } = await asked();
+    h.api.answerCard(h.open()[0].id, { optionId: "b" });
+    for (let run = 2; run <= 12; run += 1) {
+      await h.api.launchTask("shop", id, h.deps);
+      h.launcher.finish(run, ask);
+      await h.tick();
+    }
+    expect(h.open()).toEqual([]);
+    expect(h.task(id)).toMatchObject({ status: "ready", onHold: { choice: "Keep it open for now" } });
+  });
+
   it("goes back in the queue when the operator resets it, and on any other answer", async () => {
     const { h, id } = await asked();
     h.api.answerCard(h.open()[0].id, { optionId: "b" });
@@ -621,6 +633,17 @@ describe("a task the operator chose to leave for now", () => {
     expect(old.h.open()).toEqual([]);
     expect(old.h.task(old.id)).toMatchObject({ status: "ready", openCardId: null, onHold: { choice: "Keep it open for now" } });
     expect(old.h.launcher.started).toHaveLength(2);
+
+    // A task that shared the question carries no card of its own: its answer is found by the question.
+    const shared = await run();
+    shared.h.api.store.updateCards((file) => { for (const card of file.cards) if (card.kind === "needs-you") card.taskId = "another"; });
+    shared.h.api.store.updateProject("shop", (project) => {
+      const task = project.tasks.find((item) => item.id === shared.id)!;
+      delete task.onHold;
+      task.status = "failed";
+    });
+    await shared.h.tick();
+    expect(shared.h.task(shared.id).onHold?.choice).toBe("Keep it open for now");
 
     const theirs = await run("operator");
     expect(theirs.h.open()).toHaveLength(1);

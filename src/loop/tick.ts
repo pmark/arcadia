@@ -793,15 +793,15 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       links, options: outcome.options, recommended: outcome.recommended ?? null
     }, at));
     if (raised.kind === "already-answered") {
-      // Answered before: hand the stored answer to the next worker instead of asking again.
-      if (capReached || byHelp) {
+      // Answered before: hand the stored answer to the next worker instead of asking again, or keep waiting if it said wait.
+      held = holdChoice(raised.card);
+      if (!held && (capReached || byHelp)) {
         nextStatus = "needs-you";
         cardId = failureCard(store, slug, task, {
           summary: byHelp ? `${outcome.summary}${helpEnded}` : `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
         }, at, env).id;
       } else {
         nextStatus = "ready";
-        held = holdChoice(raised.card);
       }
     } else {
       nextStatus = "needs-you";

@@ -46,8 +46,7 @@ const OPERATOR_ONLY = new RegExp([
   /\b(?:sign(?:ed)?[- ]?in|log(?:ged)?[- ]?in|2fa|two-factor|passkeys?|passwords?|credentials?|api keys?|secrets?)\b[^.\n]{0,60}\b(?:needed|required|missing|expired|invalid|absent|not (?:set|available|configured|present))\b/,
   /\b(?:needs?|requires?|missing|without|expired|provide|no)\b[^.\n]{0,40}\b(?:sign[- ]?in|log[- ]?in|2fa|passkey|password|credentials?|api key|secret|access to)\b/,
   /\boperator(?:'s)? (?:approval|decision|permission|must|needs to|has to)\b/,
-  /\bwaiting (?:on|for) the operator\b/,
-  /\bas the operator (?:asked|chose|decided|directed)\b/
+  /\bwaiting (?:on|for) the operator\b/
 ].map((part) => part.source).join("|"), "i");
 
 const NO_OUTCOME = /^Worker exited (?:with code \d+|without a code) and no outcome line\b|\bstopped without an exit code\b/;
