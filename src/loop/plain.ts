@@ -190,6 +190,8 @@ export interface PlainContext {
   project?: string | null;
   /** The Project's slug: a worker may search its own Project's lessons, no other's. */
   slug?: string | null;
+  /** The name the Project's own PROJECT.md gives it, when that differs from the slug: the same Project, so its lessons are the worker's too. */
+  recordSlug?: string | null;
   /** The worker's own copy (its worktree), when known: writes inside it aren't "outside". */
   workspace?: string | null;
   /** Whether Bash starts relative commands at the worktree root. */
@@ -753,7 +755,8 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     confirmedCwd: directory !== undefined || context.shellStartsInWorktree === true,
     scripts: read.scripts,
     repo: context.repo ?? null,
-    slug: context.slug ?? null
+    slug: context.slug ?? null,
+    recordSlug: context.recordSlug ?? null
   };
   if (directory !== undefined) {
     const reached = resolveAll(directory, where);
@@ -1084,7 +1087,10 @@ function readCommand(command: string): { pieces: string[][] | null; joins: strin
   });
   if (lifted.includes(SCRIPT_MARK) && command.includes(SCRIPT_MARK)) return null;
   const joins: string[] = [];
-  return { pieces: splitCommand(lifted, joins), joins, scripts };
+  // "$(git merge-base HEAD origin/main)" only looks up a commit, so it reads as one. It must be a whole word, or the start of a
+  // range: beside anything else (":branch"), an empty answer would change what the command means.
+  const plain = lifted.replace(/(^|[ \t])\$\(git merge-base (?!-)[\w./-]+ (?!-)[\w./-]+\)(?=\.\.|[ \t\n]|$)/g, `$1${"0".repeat(40)}`);
+  return { pieces: splitCommand(plain, joins), joins, scripts };
 }
 
 /** True when a place in a command is outside any quotes and any comment, read from the start. Any backslash fails closed. */
@@ -1242,7 +1248,8 @@ export function splitCommand(command: string, joins?: string[]): string[][] | nu
     const next = command[index + 1] ?? "";
     if (quote) {
       if (char === quote) quote = null;
-      else if (quote === '"' && (char === "$" || char === "`" || char === "\\")) return null;
+      // Between double quotes a backslash stays as it is ("a\|b" for grep), unless it stands before one of these.
+      else if (quote === '"' && (char === "$" || char === "`" || (char === "\\" && (next === "" || /[$`"\\\r\n]/.test(next))))) return null;
       else word += char;
       continue;
     }
@@ -1380,6 +1387,8 @@ interface Where {
   root: string | null;
   /** The Project's slug, or null when unknown. */
   slug?: string | null;
+  /** The name PROJECT.md gives the same Project, or null when unknown. */
+  recordSlug?: string | null;
   /** The project's own GitHub repository, owner/name, or null when unknown. */
   repo?: string | null;
   cwds: string[];
@@ -1647,7 +1656,8 @@ function arcadiaRead(args: string[], where: Where): boolean {
     return true;
   }
   const json = (rest: string[]) => rest.every((arg) => arg === "--json");
-  const ownScope = (rest: string[]) => rest.length >= 2 && rest[0] === "--scope" && Boolean(where.slug) && rest[1] === `project:${where.slug}` && json(rest.slice(2));
+  const ownLessons = (scope: string | undefined) => [where.slug, where.recordSlug].some((name) => Boolean(name) && scope === `project:${name}`);
+  const ownScope = (rest: string[]) => rest.length >= 2 && rest[0] === "--scope" && ownLessons(rest[1]) && json(rest.slice(2));
   if (args[0] === "learn" && args[1] === "search") return args.length >= 5 && !args[2].startsWith("-") && ownScope(args.slice(3));
   if (args[0] === "learn" && args[1] === "show") return args.length >= 3 && /^lesson_[0-9a-f]{6,40}$/.test(args[2]) && json(args.slice(3));
   // Capturing a lesson (a sentence, never a one-word subcommand) for its own Project is how every agent records what it learned (AGENTS.md): evidence, never authority.
@@ -1655,7 +1665,7 @@ function arcadiaRead(args: string[], where: Where): boolean {
     const rest = args.slice(2);
     for (let index = 0; index < rest.length; index += 1) {
       const value = rest[index + 1];
-      if (rest[index] === "--scope" && Boolean(where.slug) && value === `project:${where.slug}`) index += 1;
+      if (rest[index] === "--scope" && ownLessons(value)) index += 1;
       else if (rest[index] === "--provenance" && /^(observation|inference)$/.test(value ?? "")) index += 1;
       else if (rest[index] === "--confidence" && /^(low|medium|high)$/.test(value ?? "")) index += 1;
       else if (rest[index] === "--evidence" && value !== undefined && !value.startsWith("-")) index += 1;
@@ -2253,7 +2263,8 @@ function toolPiece(args: string[]): Piece {
   if (tool === "playwright" && rest[0] === "test") return testPiece(args.slice(args.indexOf(tool) + 1));
   if (CHECK_TOOLS.has(tool)) return checkToolPiece(tool, args.slice(args.indexOf(tool) + 1));
   if (tool === "vite" && rest[0] === "build") return { kind: "build" };
-  if (tool === "wrangler") return wranglerPiece(args.slice(args.indexOf(tool) + 1));
+  // "wrangler@4" is the same tool with its version named.
+  if (/^wrangler(@[\w.^~-]+)?$/.test(tool)) return wranglerPiece(args.slice(args.indexOf(tool) + 1));
   if (HOSTING.has(tool)) return hostingPiece(tool, args.slice(args.indexOf(tool) + 1));
   if (tool === "fastlane") return { kind: "store" };
   if (tool === "eas" && rest[0] === "submit") return { kind: "store" };
@@ -2284,7 +2295,9 @@ function wranglerPiece(args: string[]): Piece {
   if (words.includes("secret")) return { kind: "keys" };
   if (words.includes("login") || words.includes("logout")) return { kind: "keys" };
   // A dry run only builds and checks; nothing goes live.
-  if (words.includes("deploy") && args.includes("--dry-run")) return { kind: "build" };
+  // "--dry-run false" and "--no-dry-run" switch the dry run off again.
+  const dry = args.filter((arg) => /dry-?run/i.test(arg));
+  if (words.includes("deploy") && dry.length === 1 && dry[0] === "--dry-run" && !/^(false|0|no)$/i.test(args[args.indexOf("--dry-run") + 1] ?? "")) return { kind: "build" };
   if (words.includes("deploy") || words.includes("publish") || words.includes("rollback")) return { kind: "live" };
   if (words[0] === "dev" || words[0] === "whoami") return { kind: "unknown" };
   return { kind: "unknown" };

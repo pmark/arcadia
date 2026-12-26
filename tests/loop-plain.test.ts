@@ -58,6 +58,21 @@ describe("plain-language asks", () => {
     expect(bash("arcadia learn search x --scope project:lab").tier).toBe("never-routine");
   });
 
+  it("reads a looked-up merge base, a quoted backslash and a versioned wrangler for what they are", () => {
+    const own = { ...ppn, workspace: process.cwd(), shellStartsInWorktree: true };
+    for (const command of [
+      "git diff --unified=0 $(git merge-base HEAD origin/main) HEAD -- package.json | cut -c1-250",
+      "git diff --stat $(git merge-base HEAD origin/main)..HEAD",
+      'grep -n "deploys every\\|share link" README.md'
+    ]) expect(bash(command, own).tier, command).toBe("routine");
+    for (const command of [
+      "git push origin $(git merge-base HEAD origin/main):refs/heads/x", "git diff $(git merge-base HEAD origin/main; rm -rf x)", "git diff $(git merge-base --all HEAD)x",
+      'grep -n "a\\$(rm -rf x)" README.md', 'grep -n "a\\\\" README.md', 'grep -n "a\\"; rm -rf x; echo "b" README.md', 'cat "../\\x"'
+    ]) expect(bash(command, own).tier, command).not.toBe("routine");
+    expect(bash("npx --yes wrangler@4 deploy --dry-run", own).sentence).toBe(bash("wrangler deploy --dry-run", own).sentence);
+    for (const command of ["npx wrangler@4 deploy", "npx wrangler deploy --dry-run false", "wrangler deploy --dry-run=false", "wrangler deploy --dry-run --no-dry-run"]) expect(bash(command, own).tier, command).toBe("always-ask");
+  });
+
   it("offers another way only for asks that name no danger", () => {
     const other = (command: string) => worthAnotherWay("Bash", { command }, bash(command));
     for (const command of ["for f in *; do cat $f; done", "gh api repos/pmark/arcadia/issues", "make lint-docs", "/bin/cat /runs/arcadia/w1/README.md", "cat $f | rg 'deploy|release'"]) expect(other(command), command).toBe(true);
