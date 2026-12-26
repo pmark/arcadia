@@ -52,11 +52,13 @@ site/covers/<piece>.* a piece's picture, when the operator or a capture set one
 | `/lab-site.json` | Public list of the shown pieces others may embed, readable from any site |
 | `/feed.xml` | The feed, for feed readers |
 
+A page can't take the address of an experiment, shown or hidden, or `play`: naming it so is refused with a plain reason and a free suggestion. If an experiment later takes a page's name, the page keeps its content and moves to the next free address, and the operator is told.
+
 The pasted line is `<script src="https://<site>/embed.js" data-piece="<name>" data-show="player|card|banner|button" async></script>`, with a plain `<iframe>` offered for places that refuse scripts. A piece with embedding turned off answers `frame-ancestors 'self'` and is absent from `/lab-site.json`.
 
 ## 5. The builder
 
-One script builds the whole public site from the Lab folder into a fresh output folder, `public-site/`, with relative links: plain HTML, CSS and a little JavaScript, with no framework. It is the only source of what is published. The Lab's `wrangler.jsonc` points at that output and never at `experiments/`, so a deploy made any other way can't publish a hidden experiment. The template's workflow checks and never deploys. A Lab made before this is brought up to date by the Operator app when the operator first opens **Your site**; files the operator changed by hand are left and named. **Publish** never trusts the Lab's copies: it runs Arcadia's own builder with a Wrangler config made beside the output, and is refused while the Lab's own deploy files could still publish `experiments/`.
+One script builds the whole public site from the Lab folder into a fresh output folder, `public-site/`, with relative links: plain HTML, CSS and a little JavaScript, with no framework. It is the only source of what is published. The Lab's `wrangler.jsonc` points at that output and never at `experiments/`, so a deploy made any other way can't publish a hidden experiment. The template's workflow checks and never deploys. A Lab made before this is brought up to date by the Operator app when the operator first opens **Your site**; files the operator changed by hand are left and named. The first commit it pushes already carries both the changed `wrangler.jsonc` and the workflow without its deploy job, so no push in between can deploy `experiments/`; if either can't be changed, nothing is committed or pushed and **Your site** names the file. **Publish** never trusts the Lab's copies: it runs Arcadia's own builder with a Wrangler config made beside the output, and is refused while the Lab's own deploy files could still publish `experiments/`.
 
 ## 6. The Operator app, phone first
 
@@ -68,7 +70,7 @@ Reached from the Lab as **Your site**. Three screens:
 
 **Preview** serves the exact build privately from the Operator app, on an opaque origin that can't call the operator API; saves there last only while the page is open, and it says so. **Publish** shows what will change (pages, pieces newly public, pieces taken down), builds, sends it to Cloudflare from this host, checks that the live site answers with the new version, and says so with the link. If anything fails the old site stays up and the message says why.
 
-A Lab deployed the old way shows every experiment until the first new Publish. Publish says so, replaces it only on confirmation, and never deletes its saved data silently.
+A Lab deployed the old way shows every experiment until the first new Publish. Publish says so, replaces it only on confirmation, and never deletes its saved data silently. The confirmation also says that visitors start fresh, because the new site doesn't read what the old one saved on the server.
 
 ## 7. Borrowing
 
