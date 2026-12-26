@@ -180,8 +180,11 @@ describe("Your site", () => {
 
   it("keeps site changes moving during automatic capture and refuses to save on another branch", async () => {
     const lab = earlierLab();
-    const picture = Promise.withResolvers<Buffer>();
-    const capture = vi.fn(() => picture.promise);
+    let releasePicture!: () => void;
+    const picture = new Promise<Buffer>((resolve) => {
+      releasePicture = () => resolve(PNG);
+    });
+    const capture = vi.fn(() => picture);
     const host = labOn(lab, { capture });
     await host.site();
     await host.changeSite({ op: "show", piece: "hello", shown: true });
@@ -190,7 +193,7 @@ describe("Your site", () => {
       await host.changeSite({ op: "add-page", title: "Games", layout: "gallery" });
       git(lab, "checkout", "-qb", "draft");
     } finally {
-      picture.resolve(PNG);
+      releasePicture();
     }
     const head = git(lab, "rev-parse", "HEAD");
     await vi.waitFor(async () => {
