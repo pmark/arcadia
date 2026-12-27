@@ -50,6 +50,7 @@ import { BAD_UPDATE_ENV, CHANNEL_ENV, createChannelUpdate } from "./channelUpdat
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import { threadsFile } from "./threads.ts";
 import { visitsPath } from "./visits.ts";
+import type { HealthCheck } from "../src/contract/health.ts";
 import { createDevServices, devServicesFile } from "./devServices.ts";
 
 /** ARCADIA_DEV_SERVICES=0 turns off starting development services from the app, whatever the host file says. */
@@ -178,6 +179,8 @@ export interface ServeOptions {
    * src/loop/tidySync.ts): daily, and sooner once new merges reach a checkout. Off with ARCADIA_TIDY_DAILY=0.
    */
   tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
+  /** Backs the workspace up when the daily backup is on and due (`arcadia backup workspace --if-due`). */
+  workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => HealthCheck };
   /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
   assetsDir?: string;
 }
@@ -198,8 +201,8 @@ export interface Served {
   built: boolean;
 }
 
-const TIDY_FIRST_LOOK_MS = 5 * 60_000;
-const TIDY_EVERY_MS = 60 * 60_000;
+const CHORE_FIRST_LOOK_MS = 5 * 60_000;
+const CHORE_EVERY_MS = 60 * 60_000;
 const WAY_FIRST_LOOK_MS = 60_000;
 const WAY_EVERY_MS = 60 * 60_000;
 
@@ -437,7 +440,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
   void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
-  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log) }));
+  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log), backupHealth: opts.workspaceBackup?.health }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -534,29 +537,31 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       clearInterval(timer);
     });
   }
-  if (opts.tidySync) {
-    // Tidy every project's worktrees and branches: a first look a few minutes after start, then hourly;
-    // src/loop/tidySync.ts decides which projects are due (daily, sooner after new merges). It runs in its own process.
+  /** Run a chore in its own process: a first look a few minutes after start, then hourly, one at a time. The chore decides whether anything is due. */
+  const hourly = (chore: { run: () => Promise<void>; stop?: () => void }, failed: string) => {
     let running = false;
     const look = () => {
       if (running) return;
       running = true;
-      void opts.tidySync!.run()
-        .catch((error: unknown) => log(`Tidying projects failed: ${error instanceof Error ? error.message : String(error)}`))
+      void chore.run()
+        .catch((error: unknown) => log(`${failed}: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           running = false;
         });
     };
-    const first = setTimeout(look, TIDY_FIRST_LOOK_MS);
-    const timer = setInterval(look, TIDY_EVERY_MS);
+    const first = setTimeout(look, CHORE_FIRST_LOOK_MS);
+    const timer = setInterval(look, CHORE_EVERY_MS);
     first.unref();
     timer.unref();
     server.once("close", () => {
       clearTimeout(first);
       clearInterval(timer);
-      opts.tidySync!.stop?.();
+      chore.stop?.();
     });
-  }
+  };
+  // Every project's worktrees and branches; src/loop/tidySync.ts decides which projects are due (daily, sooner after new merges).
+  if (opts.tidySync) hourly(opts.tidySync, "Tidying projects failed");
+  if (opts.workspaceBackup) hourly(opts.workspaceBackup, "Backing up the workspace failed");
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 3031;
   return {

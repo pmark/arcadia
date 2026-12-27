@@ -167,6 +167,7 @@ const EXACT: Record<string, AuthorityBoundary> = {
   "src/commands/tidy.ts": "operator_authority",
   "src/commands/tidyprojects.ts": "operator_authority",
   "src/backup/projectbackup.ts": "operator_authority",
+  "src/backup/workspacebackup.ts": "operator_authority",
   "src/commands/backup.ts": "operator_authority",
   "src/commands/recoverydisposition.ts": "operator_authority",
   "src/commands/gate.ts": "operator_authority",

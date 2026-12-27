@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
-import { HEALTH_PATH } from "../src/contract/health.ts";
+import { HEALTH_PATH, type HealthCheck } from "../src/contract/health.ts";
 import { cachedHostHealth } from "./hostHealth.ts";
 import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
@@ -97,6 +97,8 @@ export interface OperatorHandlerOptions {
   labIdeas?: LabIdeas;
   /** The Library ledger in the workspace asset store (library.ts). Absent, GET /projects/<slug>/library answers that it is off. */
   library?: Pick<OutputLedger, "read">;
+  /** The workspace backup's line on the Health page. Absent, the page doesn't mention it. */
+  backupHealth?: () => HealthCheck;
   /** Each Project's shared draft (src/loop/drafts.ts). Absent, the /drafts routes answer that drafts are off. */
   drafts?: Pick<ProjectDrafts, "context" | "submit" | "setConsent" | "stamp">;
   /** How often a live draft stream looks for a change (draftStream.ts); 100 ms by default. */
@@ -145,7 +147,10 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
     if (refusal) return send(res, 403, { error: "forbidden", message: refusal });
     const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
     try {
-      if (req.method === "GET" && path === HEALTH_PATH) return send(res, 200, await cachedHostHealth());
+      if (req.method === "GET" && path === HEALTH_PATH) {
+        const health = await cachedHostHealth();
+        return send(res, 200, opts.backupHealth ? { ...health, access: [opts.backupHealth(), ...health.access] } : health);
+      }
       if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
         const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
         return send(res, 200, status.live ? { ...status, ...(opts.pictures ? { pictures: true } : {}), ...(opts.askRouter ? { route: true } : {}) } : status);

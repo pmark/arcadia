@@ -64,7 +64,7 @@ export function googleDriveRoots(home = os.homedir()): string[] {
     .filter((dir) => existsSync(dir));
 }
 
-function within(parent: string, child: string): boolean {
+export function within(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
@@ -112,10 +112,15 @@ export function readDriveFolder(configFile: string): string | null {
 
 /** Record the folder in the workspace configuration, keeping every other setting as it is. */
 export function saveDriveFolder(configFile: string, folder: string): void {
+  saveBackupConfig(configFile, { googleDrive: { folder } });
+}
+
+/** Merge into the `backup` block of the workspace configuration. */
+export function saveBackupConfig(configFile: string, change: Record<string, unknown>): void {
   const config = JSON.parse(readFileSync(configFile, "utf8")) as Record<string, unknown>;
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(`${configFile} isn't a settings file: it must hold a JSON object.`);
   const backup = config.backup && typeof config.backup === "object" && !Array.isArray(config.backup) ? config.backup as Record<string, unknown> : {};
-  const next = { ...config, backup: { ...backup, googleDrive: { folder } } };
+  const next = { ...config, backup: { ...backup, ...change } };
   const temporary = `${configFile}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx", mode: statSync(configFile).mode & 0o777 });
   renameSync(temporary, configFile);
@@ -173,7 +178,7 @@ function patternToRegExp(pattern: string): RegExp {
 }
 
 const MEDIA = /\.(?:png|jpe?g|gif|webp|heic|svg|tiff?|psd|ai|mp4|mov|m4v|webm|wav|mp3|m4a|aac|aiff?|flac|ogg|opus|mid|midi|pdf)$/i;
-const SECRET_TEXT = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|"(?:private_key|refresh_token|client_secret)"\s{0,20}:/;
+export const SECRET_TEXT = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|"(?:private_key|refresh_token|client_secret)"\s{0,20}:/;
 const SECRET_WORDS = /secret|credential|password|(?<!design[-_. ]?)(?<![a-z])tokens?(?![a-z])|service.?account|(?:private|api|store|auth).?keys?(?![a-z])|[-_]key\.[a-z]+$/i;
 
 /** Keys, sign-in files and the like never go to a folder that may be shared, whatever a declaration says. */
@@ -308,7 +313,7 @@ function setFolderOf(driveFolder: string, project: string, set: string): string 
   return folder;
 }
 
-function localDate(now: Date): string {
+export function localDate(now: Date): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 

@@ -38,7 +38,9 @@ import { AgentRouter } from "../loop/agents.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
+import { getWorkspacePaths } from "../workspace/paths.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
+import { backupHealth, backupStopped, readBackupState, readWorkspaceBackupConfig, writeBackupState, type BackupHealth } from "../backup/workspaceBackup.js";
 import { assetsRoot } from "../assets/workspaceAssets.js";
 
 export const LOOP_STATE_ENV = "ARCADIA_LOOP_STATE";
@@ -853,7 +855,8 @@ export function registerLoopCommands(program: Command): void {
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
           : undefined,
-        tidySync: tidySyncFor(loopApi.store.stateDir)
+        tidySync: tidySyncFor(loopApi.store.stateDir),
+        workspaceBackup: workspaceBackupFor(loopApi)
       });
       process.stdout.write([
         `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"}; board refresh: ${refreshing ? `every ${boardRefreshMinutes()} minutes` : `off, set ${BOARD_REFRESH_ENV}=1 to turn it on`}; PR flow: ${served.prFlow && served.prFlow !== "off" ? served.prFlow : `off, set ${PR_FLOW_ENV}=1 to turn it on`})`,
@@ -946,6 +949,53 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
       );
       child = mine;
     })
+  };
+}
+
+/**
+ * The daily backup of the workspace itself, as `arcadia backup workspace
+ * --if-due` in a process of its own (it reads gigabytes). It does nothing until
+ * the operator turns it on with `arcadia backup daily on`. When there has been
+ * no good copy for two days the operator is pinged, at most once a day and
+ * never in quiet hours: a backup that stopped must not stay quiet.
+ */
+export function workspaceBackupFor(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env, ping = prFlowPing(loopApi, env)): { run: () => Promise<void>; stop: () => void; health: () => BackupHealth } | undefined {
+  let workspace: string | null = null;
+  try { workspace = resolveWorkspace({ env }).workspacePath ?? null; } catch { /* no workspace: nothing to back up */ }
+  if (!workspace || path.resolve(loopApi.store.stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
+  const home = workspace;
+  const { configFile } = getWorkspacePaths(home);
+  let child: ReturnType<typeof execFile> | null = null;
+  let stopped = false;
+  const tell = async (): Promise<void> => {
+    const now = new Date();
+    const config = loopApi.store.readConfig();
+    const problem = backupStopped(home, readWorkspaceBackupConfig(configFile), now);
+    const { alertedAt } = readBackupState(home);
+    if (!problem || !ping || quietNow(config, now) || (alertedAt && now.getTime() - Date.parse(alertedAt) < 24 * 60 * 60_000)) return;
+    await ping({ message: problem, link: config.appUrl ?? null, kind: "attention", rung: 1 });
+    writeBackupState(home, { ...readBackupState(home), alertedAt: now.toISOString() });
+  };
+  return {
+    health: () => backupHealth(home, configFile, new Date()),
+    stop: () => {
+      stopped = true;
+      child?.kill("SIGTERM");
+    },
+    run: async () => {
+      if (!readWorkspaceBackupConfig(configFile).daily) return;
+      const failure = await new Promise<Error | null>((resolve) => {
+        child = execFile(
+          process.execPath,
+          [...process.execArgv, process.argv[1], "backup", "workspace", "--if-due", "--workspace", home],
+          { encoding: "utf8", timeout: 3 * 60 * 60_000, env, maxBuffer: 8 * 1024 * 1024 },
+          // Stopped with the app: not a failure. It is still due, so the next start's look makes the copy.
+          (error, _stdout, stderr) => { child = null; resolve(error && !stopped ? new Error(tidyFailure(error, stderr)) : null); }
+        );
+      });
+      if (!stopped) await tell();
+      if (failure) throw failure;
+    }
   };
 }
 
@@ -1042,6 +1092,7 @@ interface OperatorAppModule {
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
+    workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => BackupHealth };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
     assetsDir?: string;
   }): Promise<{

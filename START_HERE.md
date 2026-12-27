@@ -3436,6 +3436,20 @@ arcadia backup run --apply   # make a new dated copy
 arcadia backup links         # links to the latest copy
 ```
 
+### Backing up the Arcadia workspace
+
+The workspace holds what no repository has: Arcadia's database, the loop's
+records, artifacts and settings. It goes to the same Google Drive folder, and
+`docs/workspace-backup.md` says how to get it back:
+
+```sh
+arcadia backup workspace          # preview
+arcadia backup workspace --apply  # make a copy now
+arcadia backup daily on           # a copy every day, old ones removed
+arcadia backup daily              # how it is doing
+arcadia backup restore "<dated folder>" "<new folder>"
+```
+
 ### Cleaning up worktrees and branches
 
 Agent sessions leave worktrees and branches behind. `arcadia tidy` quarantines

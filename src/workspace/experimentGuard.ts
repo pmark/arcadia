@@ -140,6 +140,15 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
     ])
   ),
   ...Object.fromEntries(
+    ["backup workspace", "backup daily", "backup restore"].map((verb) => [
+      verb,
+      guarded(
+        "Copies the live Arcadia workspace to the operator's real Google Drive or iCloud Drive, or turns that on or off.",
+        "Test workspace backups against temporary folders, as tests/workspace-backup.test.ts does."
+      )
+    ])
+  ),
+  ...Object.fromEntries(
     ["report deliver", "report open", "report list", "report history", "report check"].map((verb) => [
       verb,
       guarded(
