@@ -2731,7 +2731,7 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `releases [--since <date>]` | Which releases reached customers, by product (default: the last seven days), from the host's record alone. A bare day starts at midnight Pacific. A project that says nothing about its releases shows "not tracked", never 0. |
 | `releases weeks` | This week's releases by product with a link to each, the four weeks before, and finished work not yet with customers, with who it waits on (you, Arcadia or someone outside) and since when. The same read as the Operator's Releases page (`#/releases`). |
 | `releases check` | Read each tracked project's App Store listing (Apple's public lookup) and public sites once, and append new releases to the record. No sign-in, key or deploy. |
-| `releases watch <slug>` | Show or set how a project's releases are recognized: `--app <bundleId>` (`--country`, default `us`), `--site <https address> --pattern <regex>` (its first group is the version the page serves), `--clear`. Naming a place already watched replaces it (a new country or pattern). |
+| `releases watch <slug>` | Show or set how a project's releases are recognized: `--app <bundleId>` (`--country`, default `us`), `--site <https address>` with `--pattern <regex>` (its first group is the version the page serves) or without one (the page itself is compared, read twice per check, with tokens, nonces and times left out; see docs/loop.md), `--clear`. Naming a place already watched replaces it (a new country or pattern). |
 
 ### Loop workers: a harness or a custom command
 

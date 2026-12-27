@@ -1294,7 +1294,7 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       const unread = (places: { last: { ok: boolean } | null }[]) => places.filter((place) => !place.last?.ok).length;
       print(options, summary, () => [
         tracked.length === 0
-          ? "No project says how its releases are recognized yet, so nothing is counted. Set one: arcadia loop releases watch <slug> --app <bundle id> | --site <https address> --pattern <regex>"
+          ? "No project says how its releases are recognized yet, so nothing is counted. Set one: arcadia loop releases watch <slug> --app <bundle id> | --site <https address> [--pattern <regex>]"
           : `${summary.count} ${summary.count === 1 ? "release" : "releases"} reached customers from ${when(summary.since)} to ${when(summary.until)} (Pacific).`,
         ...summary.projects.flatMap((project) => !project.tracked ? [`  ${project.title}: not tracked`] : [
           `  ${project.title}: ${project.releases.length}${unread(project.places) ? ` so far (${unread(project.places)} of ${project.places.length} ${project.places.length === 1 ? "place" : "places"} not read, so this may be missing some)` : ""}`,
@@ -1332,7 +1332,7 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
     .option("--app <bundleId>", "Its App Store app, by public bundle id")
     .option("--country <cc>", "The App Store country to read (default us)")
     .option("--site <url>", "A public https address of its website")
-    .option("--pattern <regex>", "With --site: a regular expression whose first (group) is the version the page serves")
+    .option("--pattern <regex>", "With --site: a regular expression whose first (group) is the version the page serves (unset: the page itself is compared, leaving out what changes on every visit)")
     .option("--clear", "Stop tracking this project's releases"))
     .action((slug: string, options: Opts & { app?: string; country?: string; site?: string; pattern?: string; clear?: boolean }) => run(() => {
       const loopApi = api(options);
@@ -1344,15 +1344,15 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       const put = (watch: ReleaseWatch) => { watches = [...watches.filter((had) => channelOf(had) !== channelOf(watch)), watch]; };
       if (options.app !== undefined) put({ kind: "app-store", bundleId: options.app, ...(options.country ? { country: options.country } : {}) });
       if (options.site !== undefined) {
-        if (options.pattern === undefined) throw new Error("A site needs --pattern <regex>: how its page shows the version it serves.");
-        put({ kind: "site", url: options.site, version: options.pattern });
+        // No pattern: the page itself is compared, with what changes on every visit left out.
+        put({ kind: "site", url: options.site, ...(options.pattern !== undefined ? { version: options.pattern } : {}) });
       }
       const changed = options.clear || options.app !== undefined || options.site !== undefined;
       const settings = changed ? loopApi.updateSettings(slug, { releases: watches }) : loopApi.getProject(slug).settings;
       const now = settings.releases ?? [];
       print(options, { slug, releases: now }, () => now.length === 0 ? [`${slug}: not tracked.`] : [
         `${slug} releases are recognized from:`,
-        ...now.map((watch) => watch.kind === "app-store" ? `  the App Store app ${watch.bundleId} (${watch.country ?? "us"})` : `  ${watch.url}, version found by /${watch.version}/`)
+        ...now.map((watch) => watch.kind === "app-store" ? `  the App Store app ${watch.bundleId} (${watch.country ?? "us"})` : (watch.version !== undefined ? `  ${watch.url}, version found by /${watch.version}/` : `  ${watch.url}, by what the page serves (tokens and times left out)`))
       ]);
     })());
 }

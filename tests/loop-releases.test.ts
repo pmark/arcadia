@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findVersion, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
+import { findVersion, pageFingerprint, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -29,7 +29,7 @@ function setUp(start = "2026-12-21T18:00:00.000Z") {
   api.updateSettings("trek", { releases: [{ kind: "app-store", bundleId: "com.example.trek" }] });
   api.updateSettings("ppn", { releases: [{ kind: "site", url: "https://ppn.example.com/", version: "<meta name=\"build\" content=\"([^\"]+)\"" }] });
   // midi says nothing about its releases.
-  const store: { app: AppReading | null | Error; site: { status: number; body: string } | Error } = {
+  const store: { app: AppReading | null | Error; site: { status: number; body: string } | Error | (() => { status: number; body: string }) } = {
     app: { version: "1.0", releasedAt: "2026-12-21T08:00:00Z", notes: "First release.", url: "https://apps.apple.com/app/id1" },
     site: { status: 200, body: "<meta name=\"build\" content=\"a1\">" }
   };
@@ -43,7 +43,7 @@ function setUp(start = "2026-12-21T18:00:00.000Z") {
     site: async (url) => {
       asked.push(url);
       if (store.site instanceof Error) throw store.site;
-      return store.site;
+      return typeof store.site === "function" ? store.site() : store.site;
     }
   };
   return { api, state, store, readers, asked, at: (iso: string) => { now = new Date(iso); } };
@@ -195,6 +195,114 @@ describe("the release record", () => {
     const { api, readers, asked } = setUp();
     await api.checkReleases(readers);
     expect(asked.sort()).toEqual(["com.example.trek", "https://ppn.example.com/"]);
+  });
+});
+
+describe("a site with no version on the page", () => {
+  // Every visit gets a new token, nonce, time and request id, as a real server's page does.
+  let visit = 0;
+  const served = (build: string, text = "Practice notes, done in minutes.") => () => {
+    visit += 1;
+    const id = `${visit}f${(visit * 7919).toString(16)}`;
+    return {
+      status: 200,
+      body: [
+        "<!doctype html><html><head>",
+        `<meta name="csrf-token" content="tok-${id}">`,
+        `<script nonce="n${id}">window.__CF$cv$params={r:'${id}',t:'MTcz${id}'};</script>`,
+        `<script type="module" src="/assets/index-${build}.js"></script>`,
+        `<link rel="stylesheet" href="/assets/index-${build}.css">`,
+        "</head><body>",
+        `<h1>${text}</h1>`,
+        `<p>Rendered 2026-12-2${visit % 10}T10:${String(visit % 60).padStart(2, "0")}:00.000Z (${1766800000 + visit})</p>`,
+        `<span id="request">${id}</span>`,
+        `<script>window.__DATA__={"timestamp":${1766800000123 + visit},"requestId":"${id}"}</script>`,
+        "</body></html>"
+      ].join("\n")
+    };
+  };
+  const noPattern = () => {
+    const env = setUp();
+    env.api.updateSettings("ppn", { releases: [{ kind: "site", url: "https://ppn.example.com/" }] });
+    env.store.site = served("a1b2c3");
+    return env;
+  };
+
+  it("is accepted with no version pattern, and a page that differs only by tokens and times is the same page", async () => {
+    expect(releaseWatchesProblem([{ kind: "site", url: "https://ppn.example.com/" }])).toBeNull();
+    const page1 = served("a1b2c3")().body;
+    const page2 = served("a1b2c3")().body;
+    expect(page1).not.toBe(page2);
+    expect(pageFingerprint(page1, page2).version).toBe(pageFingerprint(served("a1b2c3")().body, served("a1b2c3")().body).version);
+    expect(pageFingerprint(page1, page2).version).toMatch(/^page-[0-9a-f]{12}$/);
+    expect(pageFingerprint(page1, page2).version).not.toBe(pageFingerprint(served("d4e5f6")().body, served("d4e5f6")().body).version);
+  });
+
+  it("never counts a noisy page: five checks of a page that only changes by a token or a time add nothing past its baseline", async () => {
+    const { api, state, readers, at, asked } = noPattern();
+    const first = site(await api.checkReleases(readers));
+    expect(first).toMatchObject({ outcome: "baseline" });
+    // Each check reads the page twice in a row to see what changes on every visit.
+    expect(asked.filter((url) => url.startsWith("https://ppn")).length).toBe(2);
+    for (let i = 0; i < 5; i++) {
+      at(`2026-12-22T1${i}:00:00.000Z`);
+      expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "same", version: first?.version });
+    }
+    expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn").map((entry) => entry.kind)).toEqual(["baseline"]);
+    expect(readReleaseRecord(state).find((entry) => entry.project === "ppn")?.evidence.saw).toMatch(/parts compared, 1 that changed between two reads left out/);
+  });
+
+  it("reads a page that is mostly different on every visit as unreadable, never as releases", async () => {
+    const { api, state, store, readers } = noPattern();
+    store.site = () => ({ status: 200, body: ["<main>", ...Array.from({ length: 6 }, () => `offer ${Math.random()}`), "</main>"].join("\n") });
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", note: expect.stringContaining("between two reads in a row") });
+    expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn")).toEqual([]);
+  });
+
+  it("records a real change once a second check shows it, dated by the first, and a rollback without counting it", async () => {
+    const { api, state, store, readers, at } = noPattern();
+    const baseline = site(await api.checkReleases(readers))!;
+    store.site = served("d4e5f6", "Practice notes, done in seconds.");
+    at("2026-12-22T10:00:00.000Z");
+    const seen = site(await api.checkReleases(readers))!;
+    expect(seen).toMatchObject({ outcome: "unconfirmed" });
+    expect(seen.version).not.toBe(baseline.version);
+    at("2026-12-22T10:30:00.000Z");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "release", version: seen.version });
+    // Back to the old build: a rollback, not a release.
+    store.site = served("a1b2c3");
+    at("2026-12-22T11:00:00.000Z");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unconfirmed", version: baseline.version });
+    at("2026-12-22T11:30:00.000Z");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "rollback", version: baseline.version });
+    const ppnRecord = readReleaseRecord(state).filter((entry) => entry.project === "ppn");
+    expect(ppnRecord.map((entry) => [entry.kind, entry.version, entry.previous])).toEqual([
+      ["baseline", baseline.version, null], ["release", seen.version, baseline.version], ["rollback", baseline.version, seen.version]
+    ]);
+    expect(ppnRecord[1]).toMatchObject({ firstUsableAt: "2026-12-22T10:00:00.000Z", link: "https://ppn.example.com/", evidence: { read: "https://ppn.example.com/" } });
+    const ppn = api.releases().projects.find((project) => project.slug === "ppn");
+    expect(ppn?.tracked && ppn.releases.map((entry) => entry.version)).toEqual([seen.version]);
+  });
+
+  it("adds nothing when the site can't be reached, answers an error, or fails on the second read", async () => {
+    const { api, state, store, readers, at } = noPattern();
+    await api.checkReleases(readers);
+    const before = readFileSync(recordFile(state), "utf8");
+    at("2026-12-22T10:00:00.000Z");
+    store.site = new Error("https://ppn.example.com/ couldn't be reached (getaddrinfo ENOTFOUND).");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", version: null, note: expect.stringContaining("couldn't be reached") });
+    store.site = () => ({ status: 503, body: "Service unavailable" });
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", note: "https://ppn.example.com/ answered 503." });
+    let reads = 0;
+    const good = served("a1b2c3");
+    store.site = () => (++reads % 2 === 0 ? { status: 502, body: "" } : good());
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", note: "https://ppn.example.com/ answered 502." });
+    expect(readFileSync(recordFile(state), "utf8")).toBe(before);
+    const ppn = api.releases().projects.find((project) => project.slug === "ppn");
+    expect(ppn?.tracked && ppn.places[0].last).toMatchObject({ ok: false });
+    // Once it answers again with the same build, nothing is new.
+    store.site = served("a1b2c3");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "same" });
   });
 });
 
