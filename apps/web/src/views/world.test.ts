@@ -53,6 +53,34 @@ describe("what each rover is doing", () => {
   });
 });
 
+describe("the weather over the plain", () => {
+  const air = (...states: Partial<ProjectSummary>[]) => world(states.map((extra, i) => project(`p${i}`, extra))).weather;
+  const broken = { health: "failed" as const };
+  const hidden = { unavailable: "Can't be read." };
+
+  it("is clear only when everything was read and nothing broke, and what needs the operator never darkens it", () => {
+    expect(air({}, {})).toMatchObject({ kind: "clear", dust: 0 });
+    expect(world([project("a")], [], fronts(card("1", "a"))).weather.kind).toBe("clear");
+    expect(world([project("a")], [], [], { unchecked: true }).weather).toMatchObject({ kind: "storm", dust: 1 });
+    expect(world([]).weather.kind).toBe("clear");
+  });
+
+  it("thickens with each project in trouble, and storms when Arcadia can't see half of them", () => {
+    const one = air(broken, {}, {}, {});
+    const two = air(broken, broken, {}, {});
+    expect(one).toMatchObject({ kind: "dust", said: "Dust in the air: one project broke down or is stuck." });
+    expect(two.dust).toBeGreaterThan(one.dust);
+    expect(air(broken, hidden, {}, {}).said).toBe("Dust in the air: one project broke down or is stuck, and Arcadia can't see one project.");
+    expect(air(hidden, hidden, {}, {}).kind).toBe("storm");
+  });
+
+  it("calls work a hill only for its own tries, not another task's", () => {
+    const stuck = (tries: Record<string, number>) => world([project("a", { tries, activeTasks: [{ ...working, state: "stuck" }] })]).rovers[0].state;
+    expect(stuck({ other: 5, t: 1 })).toBe("broken");
+    expect(stuck({ t: 3 })).toBe("hill");
+  });
+});
+
 describe("what belongs to no rover", () => {
   it("is lit at home base: merges, and a request whose project isn't here", () => {
     const merge = frontsOf([], null, { on: true, waiting: 2 }).fronts;

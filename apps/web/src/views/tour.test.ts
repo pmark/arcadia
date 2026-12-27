@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import type { ReleasesView } from "../contract/operator.ts";
+import type { Handled, HandledEntry } from "../design/handled.ts";
+import { tourOf } from "./tour.ts";
+import { airOf, type Rover, type World } from "./world.ts";
+
+const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, bots: 0, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
+const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, unchecked: false });
+const NONE: Handled = { state: "none" };
+const now = new Date("2026-12-27T18:00:00Z");
+const tour = (of: World, extra: { handled?: Handled; releases?: ReleasesView; drawn?: Rover[] } = {}) => tourOf({ world: of, projects: [], drawn: extra.drawn ?? of.rovers, handled: extra.handled ?? NONE, releases: extra.releases ?? null, now, timeZone: "UTC" });
+const finished = (count: number, ...titles: string[]): Handled => ({ state: "read", since: "2026-12-27T07:02:00Z", count, entries: titles.map((title) => ({ key: title, title, projects: [] }) as unknown as HandledEntry) });
+
+describe("the tour's reports", () => {
+  it("starts with the whole plain and its weather, then goes in the portfolio's own order whatever needs the operator", () => {
+    const stops = tour(world(rover("a"), rover("b", { state: "broken", said: "It broke down." }), rover("c", { state: "crevasse", you: true, front: "card:1", said: "Which photo?" })));
+    expect(stops.map(({ look }) => look)).toEqual([null, "a", "b", "c"]);
+    expect(stops[0]).toMatchObject({ title: "1 project needs you.", said: "Dust in the air: one project broke down or is stuck." });
+    expect(stops[3]).toMatchObject({ title: "Project c", said: "Which photo?" });
+  });
+
+  it("says how far along a project is, who works on it and where it is going", () => {
+    const [, stop] = tour(world(rover("a", { state: "drive", said: "Moving.", bots: 2, goal: "Open the garden", done: 2, total: 5, lastDoneAt: "2026-12-27T16:30:00Z" })));
+    expect(stop).toMatchObject({ said: "Moving. On the way to: Open the garden", note: "2 of 5 steps · 2 agents working · last finished something 4:30 PM" });
+  });
+
+  it("counts the projects it doesn't visit", () => {
+    const all = world(rover("a"), rover("b"), rover("c"));
+    expect(tour(all, { drawn: [all.rovers[0]] }).map(({ note }) => note)).toEqual(["2 more projects are in Details.", undefined]);
+  });
+
+  it("reports what Arcadia finished, never as zero when the record couldn't be read", () => {
+    const at = (handled: Handled) => tour(world(rover("a")), { handled }).find(({ key }) => key === "handled");
+    expect(at(finished(4, "Fixed the footer.", "Wrote the guide"))).toMatchObject({ look: "", title: "Since 7:02 AM, Arcadia finished 4 things without you.", said: "Fixed the footer · Wrote the guide" });
+    expect(at(finished(0))).toBeUndefined();
+    expect(at(NONE)).toBeUndefined();
+    expect(at({ state: "unread" })?.title).toContain("couldn't read its record");
+  });
+
+  it("reports this week's releases, and says when some places couldn't be read", () => {
+    const line = {} as ReleasesView["weeks"][number]["products"][number]["releases"][number];
+    const releases: ReleasesView = { timeZone: "UTC", weeks: [{ from: "2026-12-21", to: "2026-12-27", count: 3, products: [{ slug: "a", title: "Garden", releases: [line, line] }, { slug: "b", title: "Kitchen", releases: [line] }, { slug: "c", title: "Shed", releases: [] }] }], notTracked: [], unread: [{ slug: "c", title: "Shed", channels: [] }], waiting: [] };
+    expect(tour(world(rover("a")), { releases }).at(-1)).toMatchObject({ title: "3 releases reached customers this week.", said: "Garden (2) and Kitchen.", note: "Some places couldn't be read, so there may be more." });
+  });
+});

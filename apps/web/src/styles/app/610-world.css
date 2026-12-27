@@ -1,4 +1,4 @@
-/* ---------- The rover world (views/World.tsx, ?world=1) ---------- */
+/* ---------- The rover world (views/World.tsx) ---------- */
 /* The scene fills the window over the sky; what little there is to read rests at its edges. */
 .world {
   display: grid;
@@ -73,6 +73,36 @@
   display: block;
   color: var(--color-ink-secondary);
 }
+/* One report of the tour, at the foot of the scene. */
+.world-tour {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  width: 100%;
+  padding: var(--space-gap-tight);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.world-report {
+  display: grid;
+  align-content: center;
+  gap: var(--space-gap-tight);
+  /* Reports differ in length; the buttons beside them stay where they are. */
+  min-height: calc(2.5 * var(--size-target-min));
+  padding: var(--space-gap-tight);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.world-report {
+  cursor: pointer;
+}
+.world-note {
+  color: var(--color-ink-secondary);
+}
 .world-moves,
 .world-bar {
   display: flex;
@@ -102,6 +132,7 @@
     justify-content: flex-start;
   }
   .world-details,
+  .world-tour,
   .world-close {
     max-width: calc(9 * var(--size-target-min));
   }

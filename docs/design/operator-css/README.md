@@ -133,7 +133,7 @@ included), and the components that render it.
 | Shared next step (Project and Focus) | added after the baseline; part `570-shared-next` | `components/SharedNext.tsx` |
 | Room display (`#/display`) | added after the baseline; part `590-room-display` | `views/Ambient.tsx` |
 | One calm screen (`?one=1`) | added after the baseline; part `600-one` | `views/One.tsx` |
-| Rover world (`?world=1`) | added after the baseline; part `610-world` | `views/World.tsx` |
+| Rover world | added after the baseline; part `610-world` | `views/World.tsx` |
 | Vision page | vision.css 1–161 | `views/Vision.tsx`, `views/VisionLandmarks.tsx` |
 
 ### 3. Cross-feature passes (order-sensitive)

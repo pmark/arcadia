@@ -54,6 +54,7 @@ const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 const { AWAY_MS } = await import("../views/World.tsx");
+const { STOP_MS } = await import("../views/tour.ts");
 
 let root: Root | null = null;
 const text = () => document.querySelector("main")!.textContent ?? "";
@@ -169,10 +170,47 @@ describe("the rover world", () => {
     expect(updates()[0][2]).toBe(false);
   });
 
+  it("goes round the status reports by itself, waits while something is open, and stops when paused", async () => {
+    drawn.on = true;
+    await draw();
+    const report = () => document.querySelector(".world-tour")?.getAttribute("aria-label");
+    const looked = () => drawn.calls.filter(([name]) => name === "look").at(-1)?.[1];
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    expect(report()).toMatch(/^Status report 1 of \d+$/);
+    expect(looked()).toBeNull();
+    const of = Number(report()!.split(" ").at(-1));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // The first timer began before the clock was held, so step once by hand.
+      const button = (words: string) => document.querySelector<HTMLButtonElement>(`.world-tour [aria-label="${words}"]`)!;
+      await act(async () => button("Next report").click());
+      expect(report()).toBe(`Status report 2 of ${of}`);
+      expect(looked()).toEqual(expect.any(String));
+      for (let i = 2; i < of; i++) await pass(STOP_MS);
+      expect(report()).toBe(`Status report ${of} of ${of}`);
+      await pass(STOP_MS);
+      expect(report()).toBe(`Status report 1 of ${of}`);
+      await pass(STOP_MS);
+      await act(async () => document.querySelector<HTMLButtonElement>(".world-report")!.click());
+      expect(document.querySelector(".world-tour")).toBeNull();
+      await pass(STOP_MS * 3);
+      await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent === "Close")!.click());
+      expect(report()).toBe(`Status report 2 of ${of}`);
+      await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === "Pause")!.click());
+      await pass(STOP_MS * 3);
+      expect(report()).toBe(`Status report 2 of ${of}`);
+      await act(async () => button("Previous report").click());
+      expect(report()).toBe(`Status report 1 of ${of}`);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await axe.run(document.body, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+  });
+
   it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
     drawn.on = true;
     await draw();
-    await press("Pause motion");
+    await press("Pause");
     expect(drawn.calls).toContainEqual(["still", true]);
     await away();
     expect(drawn.calls.at(-1)![0]).toBe("dispose");

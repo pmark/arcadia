@@ -19,7 +19,7 @@ const GREY = "#8d86a0";
 const CYAN = "#8ff3ff";
 const GOLD = "#ffc648";
 
-function picture(size: number, draw: (context: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+export function picture(size: number, draw: (context: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d");
@@ -209,7 +209,7 @@ export function makeLandmark(place: number, accent: string, sign: (context: Canv
     sign(context, 72);
   });
   const board = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true }));
-  board.scale.setScalar(1.9);
+  board.scale.setScalar(1.55);
   board.position.y = 4.4;
   group.add(part(tube(0.06, 0.06, 1.6, 6), solid(GREY), 0, 2.9, 0), board);
   return group;
@@ -230,7 +230,8 @@ export function makeStorm(): THREE.Group {
 }
 
 let shared: THREE.CanvasTexture | null = null;
-function dot(): THREE.CanvasTexture {
+/** One soft round dot, shared by all the dust, smoke and sparks. */
+export function dot(): THREE.CanvasTexture {
   return (shared ??= picture(64, (context) => {
     const fade = context.createRadialGradient(32, 32, 0, 32, 32, 32);
     fade.addColorStop(0, "rgba(255,255,255,1)");
@@ -258,8 +259,8 @@ export function makeBeacon(): Beacon {
     context.fillStyle = up;
     context.fillRect(0, 0, 64, 64);
   });
-  const light = (extra: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, ...extra });
-  const beams = [0.22, 0.75].map((r) => part(new THREE.CylinderGeometry(r * 1.7, r, 15, 20, 1, true), light({ map: fade }), 0, 7.5, 0, false));
+  const light = (extra: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false, ...extra });
+  const beams = [0.22, 0.75].map((r) => part(new THREE.CylinderGeometry(r * 1.9, r, 26, 20, 1, true), light({ map: fade }), 0, 13, 0, false));
   const rings = [0, 0.5].map((offset) => {
     const ring = part(new THREE.RingGeometry(0.93, 1, 48), light({}), 0, 0.5, 0, false);
     ring.rotation.x = -Math.PI / 2;

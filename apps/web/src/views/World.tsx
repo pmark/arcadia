@@ -1,23 +1,27 @@
 /**
- * The rover world (behind `?world=1`, client/oneScreen.ts;
- * docs/design/zen/rover-world.md): what the operator sees first when they come
- * back. The whole portfolio as one scene, with hardly a word: every project a
+ * The rover world (client/oneScreen.ts; docs/design/zen/rover-world.md): what
+ * the operator sees first when they open Operator or come back. The whole portfolio as one scene, with hardly a word: every project a
  * rover on its own trail, and gold light only where they alone can help. It
  * never says which to do first.
+ *
+ * Left alone, it goes round by itself: one short status report after another
+ * (tour.ts), with the view on what each is about.
  *
  * A tap on a rover says what is happening there and opens the one calm screen
  * on it. The details say the same things in words, and stand in for the scene
  * wherever it can't be drawn. A view only: it answers nothing itself.
  */
 import { useEffect, useRef, useState } from "react";
-import { useOverHttp } from "../client/data.tsx";
+import { useOverHttp, useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
+import { useHandled } from "../components/HandledByItself.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
 import type { RoverScene } from "../world/scene.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
+import { HOLD_MS, tourOf, useTour, type Stop } from "./tour.ts";
 import { drawnRovers, worldGroups, worldOf, worldWords, type Rover, type World as Facts } from "./world.ts";
 
 /** Away this long, the operator comes back to the world, and sees what happened meanwhile. */
@@ -108,7 +112,13 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
   const [details, setDetails] = useState(false);
   const [flat, setFlat] = useState(false);
   const [paused, setPaused] = useState(() => read(STILL_KEY) === "1");
+  const [held, setHeld] = useState(0);
+  const quiet = useReducedMotion() || paused;
   const overHttp = useOverHttp();
+  // What finished since the last visit, or over the last day on a first one.
+  const [from] = useState(() => new Date(since ?? Date.now() - 24 * 60 * 60_000));
+  const handled = useHandled(from);
+  const releases = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null)).data ?? null;
   const words = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // Back from inside: the page says where the operator is now.
@@ -117,7 +127,7 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
   }, [cameOut]);
 
   const known = ready && live && flowAnswer !== "reading";
-  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked }) : null;
+  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" }) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
   const left = world ? world.rovers.length - drawn.length : 0;
@@ -129,20 +139,31 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
   const rover = world?.rovers.find(({ slug }) => slug === close) ?? null;
   const base = close === HOME ? world?.home ?? null : null;
 
+  // The tour waits while the operator reads, turns the view or writes, and while nothing current can be shown.
+  const reading = opened(rover, base, close) !== null || details || flat || !!lost;
+  const stops = world ? tourOf({ world, projects: portfolio.data?.projects ?? [], drawn, handled, releases, now: new Date() }) : [];
+  const tour = useTour(stops, !quiet && !reading && !held && !!world?.rovers.length);
+  const stop = !reading && world?.rovers.length ? tour.stop : null;
+  useEffect(() => {
+    if (!held) return;
+    const timer = window.setTimeout(() => setHeld(0), HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [held]);
+
   // Focus goes to what was opened, and back to the scene's own words when it is closed or over.
   const facing = flat && !lost ? world : null;
   useEffect(() => {
     // Without the scene the list is what was seen, so time away counts the same.
     if (facing) shown.current = facing;
   });
-  const opened = rover || base ? close : null;
-  const was = useRef(opened);
+  const chosen = opened(rover, base, close);
+  const was = useRef(chosen);
   useEffect(() => {
-    if (was.current === opened) return;
-    was.current = opened;
-    if (opened !== null) document.getElementById("world-close")?.focus();
+    if (was.current === chosen) return;
+    was.current = chosen;
+    if (chosen !== null) document.getElementById("world-close")?.focus();
     else if (document.activeElement === document.body) words.current?.focus();
-  }, [opened]);
+  }, [chosen]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -167,8 +188,8 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
 
   return (
     <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost} still={paused} close={opened} shown={shown} onPick={setClose} onFail={() => setFlat(true)} />}
-      <h1 ref={words} className={lost || flat || world?.unchecked || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} shown={shown} onPick={setClose} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
+      <h1 ref={words} className={lost || flat || (world?.unchecked && stop?.key !== "all") || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
       {listed && world && (
@@ -207,6 +228,7 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
           <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />
         </section>
       )}
+      {stop && <Report stop={stop} at={tour.at} of={stops.length} onMove={tour.move} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
       <div className="world-bar">
         {!flat && (
           <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => setDetails(!details)}>
@@ -226,7 +248,7 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
               setPaused(!paused);
             }}
           >
-            Pause motion
+            Pause
           </button>
         )}
       </div>
@@ -236,14 +258,43 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
   );
 }
 
+/** What the operator opened, while it is still there to show. */
+const opened = (rover: Rover | null, base: Facts["home"], close: string | null) => (rover || base ? close : null);
+
+/** One report of the tour. It isn't announced as it changes: the details hold the same, all at once. */
+function Report({ stop, at, of, onMove, onOpen }: { stop: Stop; at: number; of: number; onMove: (by: number) => void; onOpen: (() => void) | null }) {
+  const words = (
+    <>
+      <span className="t-heading">{stop.title}</span>
+      {stop.said && <span>{stop.said}</span>}
+      {stop.note && <span className="t-small world-note">{stop.note}</span>}
+    </>
+  );
+  return (
+    <section className="panel world-tour" aria-label={`Status report ${at + 1} of ${of}`}>
+      <button type="button" className="btn btn-quiet" aria-label="Previous report" onClick={() => onMove(-1)}>
+        <span aria-hidden="true">‹</span>
+      </button>
+      {onOpen ? (
+        <button key={stop.key} type="button" className="world-report" onClick={onOpen}>{words}</button>
+      ) : (
+        <div key={stop.key} className="world-report">{words}</div>
+      )}
+      <button type="button" className="btn btn-quiet" aria-label="Next report" onClick={() => onMove(1)}>
+        <span aria-hidden="true">›</span>
+      </button>
+    </section>
+  );
+}
+
 /** The drawing. Its library is asked for only here, so nothing of it loads while the world is off. */
-function Scene({ world, live, still, close, shown, onPick, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onFail: () => void }) {
+function Scene({ world, live, still, close, look, shown, onPick, onTouch, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onFail: () => void }) {
   const place = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<RoverScene | null>(null);
   const quiet = useReducedMotion() || still;
-  const calls = useRef({ onPick, onFail });
+  const calls = useRef({ onPick, onTouch, onFail });
   useEffect(() => {
-    calls.current = { onPick, onFail };
+    calls.current = { onPick, onTouch, onFail };
   });
   const quietAtStart = useRef(quiet);
   useEffect(() => {
@@ -255,7 +306,7 @@ function Scene({ world, live, still, close, shown, onPick, onFail }: { world: Fa
       ({ RoverScene }) => {
         if (over) return;
         try {
-          made = new RoverScene(canvas, { still: quietAtStart.current, onPick: (slug) => calls.current.onPick(slug), onFail: () => calls.current.onFail() });
+          made = new RoverScene(canvas, { still: quietAtStart.current, onPick: (slug) => calls.current.onPick(slug), onTouch: () => calls.current.onTouch(), onFail: () => calls.current.onFail() });
           setScene(made);
         } catch {
           calls.current.onFail();
@@ -285,8 +336,8 @@ function Scene({ world, live, still, close, shown, onPick, onFail }: { world: Fa
     shown.current = now;
   }, [scene, live, facts, shown]);
   useEffect(() => {
-    scene?.look(close);
-  }, [scene, close]);
+    scene?.look(look, look !== null && look === close);
+  }, [scene, look, close]);
   return <div ref={place} className="world-scene" aria-hidden="true" />;
 }
 

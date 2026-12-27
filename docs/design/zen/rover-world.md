@@ -49,6 +49,48 @@ finished meanwhile (the host's `finishedAt`, which leaves out bookkeeping plans
 such as the board) drives to its landmark. When they answer something
 and come back out, the ground closes and the rover drives on.
 
+## The weather
+
+The operator, 2026-12-27: the whole atmosphere should be involved, "using clear
+skies and dust storms to indicate something useful". One rule: **the weather is
+Arcadia's own work, and gold is the operator's.** Something waiting for the
+operator never darkens the sky. `airOf` in `world.ts` decides it.
+
+| Over the plain | It means |
+|---|---|
+| Clear skies, to the horizon | Arcadia could read everything, and nothing has broken down |
+| Dust in the air, thicker with each | Projects broke down, are stuck, or can't be read. A dust devil turns beyond each of them, five at most |
+| A dust storm | Arcadia can't see: a record behind the scene couldn't be read, or at least half of the projects |
+
+So dust over one project and dust over them all say the same thing. The haze is
+the color of the sky's own horizon, and it never hides a gold beam.
+
+## The tour
+
+Left alone, the view goes round a list of short status reports, for as long as
+the page is open (`apps/web/src/views/tour.ts`): the whole plain and its
+weather; each drawn project in the portfolio's own order, with what is
+happening, how far along it is, who is working and when it last finished
+something; what Arcadia finished without the operator since the last visit
+(the triage record); and the releases that reached customers this week (the
+releases record). A report with nothing behind it is left out, and a record that
+couldn't be read says so.
+
+- Each stays nine seconds. It waits while a project or the details are open and
+  while the page is hidden, and for half a minute after the operator touches
+  the scene.
+- **‹** and **›** step through it, and **Pause** stops it. With reduced motion it
+  never goes by itself; the buttons cut from place to place.
+- It isn't announced as it changes. **Details** holds every project at once.
+
+## The land
+
+Modelled on Arcadia Planitia, which the operator chose: a wide, smooth lava
+plain with broad craters floored with ice, ridges carved by the wind, small
+cinder cones, and Alba Mons low on the horizon. It says nothing about any
+project. Projects stand farther apart the more there are, and on a phone held
+upright the trails run deeper than wide.
+
 ## What it never does
 
 - It never picks one next move for the operator, and never ranks. If better
@@ -70,7 +112,7 @@ and come back out, the ground closes and the rover drives on.
 The same list stands in for the scene where there is no WebGL, where the
 library doesn't load or where drawing fails. The page's heading holds the whole
 scene in one sentence for a screen reader, and the canvas is hidden from it.
-With reduced motion or **Pause motion** the scene is a still picture of the
+With reduced motion or **Pause** the scene is a still picture of the
 same facts. It draws no frames while the page is hidden, and leaving it frees
 everything it made.
 
@@ -82,10 +124,11 @@ done, so they are owed now: the operator's own reaction to it on a phone; the fo
 of [theme-boundary.md §7](theme-boundary.md), including the eight-hour soak and
 frame times on real devices; battery use on a phone; and Safari.
 
-Releases that reached customers aren't drawn, because Arcadia keeps no record
-of them yet.
+Releases that reached customers are in the tour's words only; nothing in the
+scene stands for one yet.
 
-Tests: `apps/web/src/views/world.test.ts` (the facts),
+Tests: `apps/web/src/views/world.test.ts` (the facts and the weather),
+`apps/web/src/views/tour.test.ts` (the reports),
 `apps/web/src/world/ground.test.ts` (the land),
 `apps/web/src/a11y/world.test.tsx` (the whole app, without WebGL) and
 `apps/web/src/bundle3d.test.ts` (3D stays in its own chunk).

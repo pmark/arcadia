@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { featureAt, groundAt, makeTrail, RADIUS, TAP_RADIUS, tapRadii } from "./ground.ts";
+import { CRATERS, featureAt, groundAt, makeTrail, plainAt, RADIUS, TALL, TAP_RADIUS, tapRadii, WIDE } from "./ground.ts";
 
 describe("the land", () => {
   it("keeps every trail and landmark on the ground, apart from the others, for any size of portfolio", () => {
-    for (const count of [1, 2, 5, 8, 12]) {
-      const trails = Array.from({ length: count }, (_, i) => makeTrail(i, count));
+    for (const [count, spread] of [1, 2, 5, 8, 12].flatMap((n) => [[n, WIDE], [n, TALL]] as const)) {
+      const trails = Array.from({ length: count }, (_, i) => makeTrail(i, count, spread));
       for (const trail of trails) {
         for (const t of [-1, 0, 0.5, 1, 2]) {
           const spot = trail.at(t);
@@ -15,6 +15,17 @@ describe("the land", () => {
       }
       for (let i = 1; i < count; i++) expect(Math.hypot(trails[i].end.x - trails[i - 1].end.x, trails[i].end.z - trails[i - 1].end.z)).toBeGreaterThan(4);
     }
+  });
+
+  it("is a wide, smooth plain where the projects are, with its craters, cones and volcano well outside", () => {
+    const heights = Array.from({ length: 4000 }, (_, i) => {
+      const [angle, far] = [i * 2.4, RADIUS * Math.sqrt(i / 4000)];
+      return plainAt(Math.cos(angle) * far, Math.sin(angle) * far);
+    });
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(3);
+    for (const { x, z, r } of CRATERS) expect(Math.hypot(x, z) - r * 1.3).toBeGreaterThan(RADIUS);
+    expect(plainAt(CRATERS[0].x, CRATERS[0].z)).toBeLessThan(-1);
+    expect(plainAt(-210, -720)).toBeGreaterThan(35);
   });
 
   it("opens a crevasse and raises a hill across the way ahead, and closes them again", () => {

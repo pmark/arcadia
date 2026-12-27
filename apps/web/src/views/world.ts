@@ -57,8 +57,21 @@ export interface Rover {
   lastDoneAt: string | null;
 }
 
+/**
+ * The air over the whole plain. It says how Arcadia's own work is going and
+ * how well Arcadia can see it. What needs the operator never darkens it: that
+ * is what gold is for.
+ */
+export interface Air {
+  kind: "clear" | "dust" | "storm";
+  /** How dusty it looks, 0 to 1. */
+  dust: number;
+  said: string;
+}
+
 export interface World {
   rovers: Rover[];
+  weather: Air;
   /** What needs the operator and belongs to no one project, such as finished changes to merge: lit at home base. */
   home: { front: string; title: string; later: boolean } | null;
   /** Something behind this couldn't be read, so nothing here may look like all is well. */
@@ -109,7 +122,9 @@ function yours(front: Front, tries: Record<string, number>): RoverState {
 
 function own(project: ProjectSummary, status: ProjectWorkStatus | undefined, bots: number): RoverState {
   if (project.paused || status?.cause === "paused" || status?.cause === "off") return "parked";
-  const stuck = Object.values(project.tries ?? {});
+  // Tries of the work that is stuck; of any work here when the host names none.
+  const named = (project.activeTasks ?? []).filter((task) => task.state === "stuck").map((task) => project.tries?.[task.id] ?? 0);
+  const stuck = named.length ? named : Object.values(project.tries ?? {});
   if (status?.cause === "failed" || project.health === "failed" || (project.activeTasks ?? []).some((task) => task.state === "stuck")) return stuck.some((n) => n >= HILL_TRIES) ? "hill" : "broken";
   if (bots > 0) return "drive";
   if (status?.cause === "capacity") return "short";
@@ -163,9 +178,28 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
   const first = loose.find((front) => !later.has(front.key)) ?? loose[0];
   return {
     rovers,
+    weather: airOf(rovers, unchecked),
     home: first ? { front: first.key, title: inPlainWords(frontTitle(first), portfolio.projects, "Something needs you.").title, later: later.has(first.key) } : null,
     unchecked: unchecked || rovers.some((rover) => rover.state === "storm")
   };
+}
+
+/** Something went wrong in its own work, or Arcadia can't see it. */
+export const inTrouble = ({ state }: Rover) => state === "broken" || state === "hill" || state === "storm";
+
+/**
+ * Clear only when Arcadia could read everything and nothing has broken down.
+ * Each project in trouble thickens the dust. A storm is Arcadia unable to see:
+ * the record behind it all, or at least half of the projects.
+ */
+export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
+  const hidden = rovers.filter(({ state }) => state === "storm").length;
+  if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: 1, said: "The dust storm clears when Arcadia can see everything again." };
+  const stuck = rovers.filter(inTrouble).length - hidden;
+  if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Clear skies: Arcadia can see everything, and nothing has broken down." };
+  const count = (n: number) => (n === 1 ? "one project" : `${n} projects`);
+  const why = [stuck && `${count(stuck)} broke down or ${stuck === 1 ? "is" : "are"} stuck`, hidden && `Arcadia can't see ${count(hidden)}`].filter(Boolean).join(", and ");
+  return { kind: "dust", dust: 0.3 + 0.4 * ((stuck + hidden) / rovers.length), said: `Dust in the air: ${why}.` };
 }
 
 /** The whole scene in one sentence: its accessible name, and the first line of the details. */
