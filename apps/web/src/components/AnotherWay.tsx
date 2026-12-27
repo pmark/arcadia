@@ -18,14 +18,14 @@ const SENT_WORDS = {
  * Pressing it asks the Project's coordinator about this part; when the message
  * is written, the step itself changes and the sheet shows it.
  */
-export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { step: BoardStep; at: number; way: AnotherWay; busy: boolean; /** The sheet's own Later, drawn beside the offer. */ later: ReactNode; onNotDoing: () => void }) {
+export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing, inline }: { step: BoardStep; at: number; way: AnotherWay; busy: boolean; /** The sheet's own Later, drawn beside the offer. */ later: ReactNode; onNotDoing: () => void; inline?: boolean }) {
   const { send, error, pending } = useTalk();
   const [asked, setAsked] = useState<Asked | null>(null);
   const ask = async (kind: "write" | "talk") => {
     setAsked({ state: "asking" });
     const sent = send(step.project, ASK_WORDS[kind], { about: { kind: "step", code: step.code, ...(at >= 0 ? { at } : {}) } });
     // Talking happens in the Project's room, where the answer is already arriving.
-    if (kind === "talk") openRoom(step.project);
+    if (kind === "talk" && !inline) openRoom(step.project);
     const result = await sent;
     setAsked(result ? { state: "sent", outcome: result.storedOnly ? "unread" : result.reply ? "answered" : "unanswered" } : { state: "failed" });
   };
@@ -57,11 +57,11 @@ export function AnotherWayOffer({ step, at, way, busy, later, onNotDoing }: { st
       </div>
       <div className="another-way-choices">
         {open && (
-          <button type="button" className="btn" onClick={() => void ask(way)}>
+          <button type="button" className="btn" disabled={busy} onClick={() => void ask(way)}>
             {way === "write" ? "Write it for me" : "Talk it through"}
           </button>
         )}
-        {!asking && asked?.state === "sent" && (
+        {!inline && !asking && asked?.state === "sent" && (
           <button type="button" className="btn" onClick={() => openRoom(step.project)}>
             Open the conversation
           </button>

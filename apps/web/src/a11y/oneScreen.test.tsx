@@ -45,8 +45,8 @@ function Refresh() {
   return null;
 }
 
-async function draw() {
-  const fixtures = createFixtureSource({ latencyMs: 0 });
+async function draw(preparedSteps = false) {
+  const fixtures = createFixtureSource({ latencyMs: 0, preparedSteps });
   const source: OperatorSource = {
     ...fixtures,
     cards: async () => open,
@@ -100,6 +100,55 @@ describe("the switch", () => {
 
 describe("the one calm screen", () => {
   beforeEach(() => adoptOneScreenLink("?one=1"));
+
+  const rankStep = () => {
+    open = [];
+    priority = {
+      revision: "r", rotationAvailable: false,
+      ranked: [{ target: { kind: "step", id: "PPN-5" }, title: "Prepared sample step", project: "ppn" } as HostWorkPriority["ranked"][number]]
+    };
+  };
+
+  it("opens a prepared step in place and allows undo before the rank refreshes", async () => {
+    rankStep();
+    await draw(true);
+    const address = location.href;
+    expect(button("Not now")).toBeUndefined();
+    await press("Open it");
+    const draft = document.querySelector<HTMLTextAreaElement>(".one-front textarea")!;
+    expect(draft.value).not.toBe("");
+    draft.focus();
+    open = [card("new", { kind: "needs-you", title: "A new request" })];
+    priority = { ...priority!, ranked: [{ target: { kind: "card", id: "new" }, title: "A new request", project: "ppn" } as HostWorkPriority["ranked"][number], ...priority!.ranked] };
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(document.activeElement).toBe(draft);
+    expect(document.querySelector(".one-front textarea")).toBe(draft);
+    expect(document.querySelector(".one-held")?.textContent).toContain("A new request");
+    expect(document.querySelector(".one-front summary")?.textContent).toBe("Another way");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await press("Not now");
+    await press("Tomorrow");
+    await press("Put it off: tomorrow");
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(document.querySelector(".one-front [role=status]")?.textContent).toMatch(/Put off.*comes back/);
+    await press("Undo");
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(button("Not now")).toBeDefined();
+    await press("Already done");
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(document.querySelector(".one-front [role=status]")?.textContent).toContain("Done");
+    await press("Undo");
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(button("Already done")).toBeDefined();
+    expect(location.href).toBe(address);
+  });
+
+  it("keeps the original board link when the host switch is off", async () => {
+    rankStep();
+    await draw();
+    expect(document.querySelector(".one-front a[href='#/board/PPN-5']")).not.toBeNull();
+    expect(button("Open it")).toBeUndefined();
+  });
 
   it("puts one thing in front, passes axe, and waits in the list when put off", async () => {
     await draw();

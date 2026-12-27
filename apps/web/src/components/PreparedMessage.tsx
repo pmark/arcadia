@@ -70,11 +70,11 @@ export function PreparedMessage({ code, index, message, busy, onMark }: { code: 
       </label>
       <textarea id={id} ref={field} rows={3} value={text} onChange={(e) => change(e.target.value)} />
       <div className="row">
-        <button type="button" className={`btn grow ${asking ? "" : "btn-primary"}`} disabled={!ready} onClick={() => void (share ? shareIt() : copy())}>
+        <button type="button" className={`btn grow ${asking ? "" : "btn-primary"}`} disabled={!ready || busy} onClick={() => void (share ? shareIt() : copy())}>
           {share ? "Share" : "Copy"}
         </button>
         {share && (
-          <button type="button" className="btn" disabled={!ready} onClick={() => void copy()}>
+          <button type="button" className="btn" disabled={!ready || busy} onClick={() => void copy()}>
             Copy
           </button>
         )}
@@ -91,7 +91,7 @@ export function PreparedMessage({ code, index, message, busy, onMark }: { code: 
         <SentQuestion who={message.to} busy={busy} onCancel={notYet} onSent={(on) => onMark(sentPatch(index, on))} />
       ) : (
         <div className="row">
-          <button type="button" ref={already} className="btn btn-quiet" onClick={() => setAsking(true)}>
+          <button type="button" ref={already} className="btn btn-quiet" disabled={busy} onClick={() => setAsking(true)}>
             I already sent it
           </button>
         </div>
