@@ -46,7 +46,9 @@ up when you need it.
   sounds, so it's the file to change together. Describe your idea in the box
   and Rowan's crew builds it from there (details in the Lab's README).
 - **Publishing your Lab site.** In **Lab → Your site**, switch on the pieces
-  you want to share and use **Preview** to try the private build. Press
+  you want to share and use **Preview** to try the private build. A GitHub
+  push only runs checks. On the public site, each visitor's saves stay in
+  their own browser on that device. Press
   **Publish** to review the address and changes, then **Confirm Publish**.
   The app shows the public link once it verifies the new version. If it can't,
   it tries to put the version that was live before back and says whether it did.

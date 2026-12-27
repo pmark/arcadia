@@ -37,7 +37,7 @@ function earlierLab(): string {
 function labOn(path: string, opts: { capture?: Capture; site?: boolean; pictures?: Map<string, Picture> } = {}) {
   const source = { portfolio: async () => ({ projects: [{ slug: "lab", title: "Lab" }] }), project: async () => ({ slug: "lab", title: "Lab", repoPath: path, tasks: [] }) } as unknown as OperatorSource;
   const stateDir = mkdtempSync(join(tmpdir(), "lab-site-state-"));
-  return createLab({ source, stateDir, env: opts.site === false ? {} : { ARCADIA_LAB_SITE: "1" }, capture: opts.capture ?? (async () => PNG), pictures: opts.pictures && { held: (id) => opts.pictures!.get(id) ?? null } });
+  return createLab({ source, stateDir, env: opts.site === false ? { ARCADIA_LAB_SITE: "0" } : {}, capture: opts.capture ?? (async () => PNG), pictures: opts.pictures && { held: (id) => opts.pictures!.get(id) ?? null } });
 }
 const site = (lab: string) => JSON.parse(readFileSync(join(lab, "site/site.json"), "utf8")) as { pieces: { id: string; shown?: boolean }[]; pages?: Record<string, unknown>[] };
 const subjects = (lab: string) => git(lab, "log", "--format=%s").split("\n");
@@ -204,7 +204,7 @@ describe("Your site", () => {
     expect(git(lab, "status", "--porcelain")).toBe("");
   });
 
-  it("stays off without ARCADIA_LAB_SITE=1", async () => {
+  it("is available by default and stays off with ARCADIA_LAB_SITE=0", async () => {
     const lab = earlierLab();
     const host = labOn(lab, { site: false });
     await expect(host.site()).rejects.toThrow(/Your site is off/);

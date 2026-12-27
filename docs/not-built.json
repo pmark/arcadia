@@ -20,6 +20,22 @@
         "pr": "https://github.com/pmark/arcadia/pull/3834",
         "proof": "apps/web/server/labSitePublish.test.ts, \"keeps or restores the old site, and says so\""
       }
+    },
+    {
+      "id": "NB-lab-site-embeds-and-borrowing",
+      "asked": "Any shown piece can be embedded on another web page as a player, card, banner or button, and another Arcadia site can borrow it by address.",
+      "askedSource": "Operators' own Lab sites, Plan done-when",
+      "built": "Shown experiments have a sandboxed player. The builder can render borrowed entries already in site settings.",
+      "missing": "Four public embed sizes, public discovery of embeddable pieces, and borrowing a piece by address in the Operator app.",
+      "status": "open"
+    },
+    {
+      "id": "NB-lab-site-play-counts",
+      "asked": "Plays and minutes per piece reach the operator without cookies or visitor identity.",
+      "askedSource": "Operators' own Lab sites, Plan done-when",
+      "built": "Public pieces play in a sandbox with saves in the visitor's browser.",
+      "missing": "Anonymous play and minute counts and their display in the Operator app.",
+      "status": "open"
     }
   ]
 }

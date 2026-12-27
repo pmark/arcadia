@@ -173,6 +173,32 @@ describe("building a Lab's public site", () => {
     expect(post).not.toContain("<script>");
   });
 
+  it("keeps linked metadata, posts and covers and shared notes out of public files", () => {
+    const { lab } = fixtureLab();
+    const hidden = path.join(lab, "experiments/secret");
+    put(hidden, {
+      "experiment.json": '{"title":"PRIVATE-FIXTURE"}',
+      "shop.png": "PRIVATE-FIXTURE",
+      "kites.md": "---\ndate: 2026-12-20\n---\nPRIVATE-FIXTURE"
+    });
+    put(lab, {
+      "experiments/game/index.html": '<img src="../_lab/notes/picture.png">',
+      "experiments/_lab/notes/picture.png": "PRIVATE-FIXTURE"
+    });
+    rmSync(path.join(lab, "experiments/broken/experiment.json"));
+    linkSync(path.join(hidden, "experiment.json"), path.join(lab, "experiments/broken/experiment.json"));
+    rmSync(path.join(lab, "site/posts"), { recursive: true });
+    symlinkSync(hidden, path.join(lab, "site/posts"));
+    symlinkSync(hidden, path.join(lab, "site/covers"));
+
+    const report = buildSite(lab);
+    expect(report.shown).toEqual(["game", "shop"]);
+    for (const file of report.files) {
+      expect(file).not.toMatch(/^(covers\/|kites\/|pieces\/_lab\/notes\/|pieces\/broken\/)/);
+      expect(readFileSync(path.join(report.out, file)).includes("PRIVATE-FIXTURE")).toBe(false);
+    }
+  });
+
   it("builds fresh each time, so a piece switched off is gone", () => {
     const { lab } = fixtureLab();
     buildSite(lab);
