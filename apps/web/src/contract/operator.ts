@@ -1387,8 +1387,8 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
-  /** Every open thing with its verdict, and what Arcadia handled by itself (src/loop/triage.ts). Null while triage is off. */
-  triage?(): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
+  /** Every open thing with its verdict, and what Arcadia handled by itself since `since` (the last day when absent; src/loop/triage.ts). Null while triage is off. */
+  triage?(since?: string): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;

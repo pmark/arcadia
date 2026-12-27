@@ -4,6 +4,8 @@ import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { go, href, usePlace } from "../client/router.ts";
 import { lastLooked, lastProject, setLastProject } from "../client/zen.ts";
+import { HandledByItself, useHandled } from "../components/HandledByItself.tsx";
+import { handledLine } from "../design/handled.ts";
 import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { askForPlan } from "../client/zenPlan.ts";
 import { Mark } from "../components/Mark.tsx";
@@ -211,11 +213,14 @@ function ZenHome({
   }, [backHome]);
   const now = new Date();
   const finished = finishedLine(projects, lastLooked(now), now);
+  // What Arcadia finished without the operator since they last looked, from the triage record.
+  const handled = useHandled(lastLooked(now));
+  const handledWords = handledLine(handled, now) ?? "";
   const asking = new Set(asks.map((card) => card.project));
   const shown = open ? projects.find((project) => project.slug === open) : undefined;
   const canSpeak = speechAvailable();
   const tell = () => {
-    const summary = tellMe({ sentence, line: [line, heldLine].filter(Boolean).join(" ") }, finished);
+    const summary = tellMe({ sentence, line: [line, heldLine].filter(Boolean).join(" ") }, [finished, handledWords].filter(Boolean).join(" "));
     const words = live ? summary : `Saved status. ${summary}`;
     setSaid(words);
     // Reading aloud acknowledges nothing: only an explicit "Got it" does (Zen launchpad plan, zen-handoffs).
@@ -239,6 +244,7 @@ function ZenHome({
         {recommendation && <p className="t-small">{recommendation.explanation}</p>}
         {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}
+        <HandledByItself handled={handled} now={now} className="t-small zen-handled" />
         <div className="stack zen-choices">
           {live && (showHref ? (
             <a className="btn btn-primary btn-large zen-show" href={showHref} onClick={(event) => {
