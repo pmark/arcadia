@@ -1,0 +1,127 @@
+/**
+ * Releases (#/releases): the North Star's measure, as facts. This week's
+ * releases that reached customers, by product, each with a link where a
+ * customer finds it, then the four weeks before; then finished work that
+ * hasn't reached customers yet, with who it waits on and since when. It
+ * informs and asks nothing: no streak, score, comparison, reminder or ping.
+ * The record behind it (src/loop/releases.ts) is the same one any other
+ * view, the room display or a future theme, reads.
+ */
+import type { ReleasesView } from "../contract/operator.ts";
+import { OperatorError } from "../contract/operator.ts";
+import { useRead } from "../client/data.tsx";
+import { href } from "../client/router.ts";
+import { Failed, Reading, Stale } from "../components/Reading.tsx";
+import { ExtLink } from "../components/ExtLink.tsx";
+import { WAITS_ON_WORDS, channelWords, countWords, momentWords, releasesSentence, waitWords, waitingGroups, weekName } from "../design/releases.ts";
+
+const OFF = "This host can't show releases yet.";
+
+export function ReleasesPage() {
+  const read = useRead("releases", (s) => (s.releases ? s.releases() : Promise.reject(new OperatorError("unavailable", OFF))));
+  return (
+    <div className="releases-page stack">
+      <header className="row panel">
+        <h1 className="t-title grow">Releases</h1>
+      </header>
+      {!read.data ? (
+        read.state === "error" ? <Failed error={read.error} /> : <Reading what="releases" />
+      ) : (
+        <>
+          <Stale read={read} />
+          <ReleasesBody view={read.data} />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ReleasesBody({ view }: { view: ReleasesView }) {
+  return (
+    <>
+      <p className="panel t-small releases-sum">{releasesSentence(view)}</p>
+      {view.unread.map((product) => (
+        <p key={product.slug} className="panel t-small muted">
+          {product.title} may be missing some: {product.channels.map(channelWords).join(", ")} wasn't read last time.
+        </p>
+      ))}
+      {view.weeks.map((week, i) => (
+        <section key={week.from} className="panel stack releases-week" aria-labelledby={`releases-week-${i}`}>
+          <h2 id={`releases-week-${i}`} className="t-heading">
+            {weekName(week, i)}
+          </h2>
+          <p className="t-small">{countWords(week.count)}.</p>
+          {week.products.some((product) => product.releases.length > 0) && (
+            <ul className="stack releases-products">
+              {week.products.filter((product) => product.releases.length > 0).map((product) => (
+                <li key={product.slug}>
+                  <h3 className="t-label">{product.title}</h3>
+                  <ul className="stack">
+                    {product.releases.map((release) => (
+                      <li key={`${release.channel} ${release.version}`} className="t-small">
+                        {release.version} on {channelWords(release.channel)}, usable {momentWords(release.firstUsableAt, view.timeZone)}
+                        {release.changes ? `: ${release.changes.split("\n")[0].slice(0, 140)}` : ""} · <ExtLink url={release.link} />
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      {view.notTracked.length > 0 && (
+        <p className="panel t-small muted">
+          Not tracked, so not counted: {view.notTracked.map((product) => product.title).join(", ")}.
+        </p>
+      )}
+      <section className="panel stack releases-waiting" aria-labelledby="releases-waiting">
+        <h2 id="releases-waiting" className="t-heading">
+          Finished, not yet with customers
+        </h2>
+        {view.waiting.length === 0 ? (
+          <p className="t-small">Nothing finished is waiting.</p>
+        ) : (
+          waitingGroups(view.waiting).map((group) => (
+            <div key={group.waitsOn} className="stack">
+              <h3 className="t-label">Waits on: {WAITS_ON_WORDS[group.waitsOn]}</h3>
+              <ul className="stack">
+                {group.items.map((item) => (
+                  <li key={`${item.step} ${item.title}`} className="t-small">
+                    <a href={href({ name: "board", step: item.step })}>
+                      {item.product}: {item.title}
+                    </a>
+                    . {item.why} {waitWords(item, view.timeZone)}
+                    {item.link && (
+                      <>
+                        {" "}
+                        <ExtLink url={item.link} />
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        )}
+      </section>
+    </>
+  );
+}
+
+/** The portfolio home's one row: "Releases · 2 reached customers this week ›". Absent when the host has no releases view. */
+export function ReleasesHomeRow() {
+  const read = useRead("releases", (s) => (s.releases ? s.releases() : Promise.reject(new OperatorError("unavailable", OFF))));
+  if (!read.data) return null;
+  const week = read.data.weeks[0];
+  const words = week && week.products.length > 0 ? `${week.count} reached customers this week` : "not tracked yet";
+  return (
+    <a className="panel row velocity-home" href={href({ name: "releases" })} aria-label={`Releases: ${words}. Open releases.`}>
+      <span className="t-heading" aria-hidden="true">Releases</span>
+      <span className="grow t-small velocity-was" aria-hidden="true">
+        · {words}
+      </span>
+      <span className="chevron" aria-hidden="true" />
+    </a>
+  );
+}

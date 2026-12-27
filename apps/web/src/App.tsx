@@ -30,6 +30,7 @@ import { ExperimentPage } from "./views/ExperimentPage.tsx";
 import { LabSite } from "./views/LabSite.tsx";
 import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
+import { ReleasesPage } from "./views/Releases.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
@@ -167,6 +168,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <HealthPage />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
+            ) : place.name === "releases" ? (
+              <ReleasesPage />
             ) : place.name === "activity" ? (
               <ActivityPage />
             ) : place.name === "vision" ? (

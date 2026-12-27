@@ -48,7 +48,7 @@ import {
 import { hostFixItChecks, syncFixIts, type FixItSync, type Runner } from "./fixIt.js";
 import { applyMomentumAnswer, askedCard, isMomentumCard, MOMENTUM_ENV } from "./momentum.js";
 import { importGovernedPlan, type ImportReport } from "./governed.js";
-import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
+import { VELOCITY_TIME_ZONE, portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
@@ -83,7 +83,8 @@ import {
 import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
-import { appStoreLookup, checkReleases, publicSiteReader, releaseSummary, releaseWatchesProblem, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary } from "./releases.js";
+import { appStoreLookup, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWeeks } from "./releases.js";
+import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -684,7 +685,7 @@ export class LoopApi {
    * appends what is new to the host's release record (releases.ts). Reads only:
    * no repository, deploy, sign-in or key is touched.
    */
-  checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
+  async checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
     return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
   }
 
@@ -692,6 +693,21 @@ export class LoopApi {
   releases(window: { since?: Date; until?: Date } = {}): ReleaseSummary {
     const until = window.until ?? this.clock();
     return releaseSummary(this.store.stateDir, this.releaseProjects(), window.since ?? new Date(until.getTime() - 7 * 86_400_000), until);
+  }
+
+  /**
+   * The Operator's releases view: this week's releases by product and the four
+   * weeks before (releases.ts releaseWeeks), and the finished work that hasn't
+   * reached customers yet with who it waits on (finishedWaiting.ts). Reads the
+   * record, the board and the projects only.
+   */
+  releaseWeeks(timeZone = VELOCITY_TIME_ZONE): ReleaseWeeks & { waiting: FinishedWaiting[] } {
+    const projects = this.releaseProjects();
+    const weeks = releaseWeeks(this.store.stateDir, projects, this.clock(), timeZone);
+    const { board } = readWorkBoard(this.store.stateDir);
+    const { projects: loaded } = this.focusProjects();
+    const appWatched = new Set(projects.filter((project) => project.releases?.some((watch) => watch.kind === "app-store")).map((project) => project.slug));
+    return { ...weeks, waiting: finishedWaiting({ board, projects: loaded, record: readReleaseRecord(this.store.stateDir), appWatched }) };
   }
 
   private releaseProjects(): ReleaseProject[] {
