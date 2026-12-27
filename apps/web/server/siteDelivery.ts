@@ -87,7 +87,7 @@ async function liveVersion(run: Wrangler, name: string, dir: string, env: NodeJS
 
 /** After a failed Publish: makes sure the version visitors had before is the live one, and says in one sentence what is live. */
 async function putBack(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv, before: string): Promise<string> {
-  if (before === "none") return "There was no earlier version to put back.";
+  if (before === "none") return "There was no earlier version to put back, so the new one may still be up; publish again to check it.";
   if ((await liveVersion(run, name, dir, env)) === before) return "The old site is still up.";
   await run(["rollback", before, "--yes", "--name", name, "--message", "Arcadia: the new version couldn't be confirmed", "--config", "wrangler.jsonc"], dir, env);
   // Cloudflare's own answer decides, not the command's exit.
@@ -119,7 +119,7 @@ export async function legacyPieces(address: URL, names: string[], network?: Fetc
 /** About a minute: a new address can take that long to start answering, and giving up now takes the new version down. */
 const VERIFY_TRIES = 12;
 
-export async function sendSite(input: { dir: string; id: string; name: string; address: URL; published: boolean; known: boolean; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
+export async function sendSite(input: { dir: string; id: string; name: string; address: URL; published: boolean; known: boolean; onFirst: () => void; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
   const { dir, id, name, address, network } = input;
   const workers = address.hostname.endsWith(".workers.dev");
   if (workers && !new RegExp(`^${name}\\.[a-z0-9-]+\\.workers\\.dev$`).test(address.hostname)) {
@@ -157,6 +157,8 @@ export default { fetch(request, env) { return env.ASSETS.fetch(request); } };
     preview_urls: false,
     ...(workers ? {} : { routes: [{ pattern: address.hostname, custom_domain: true }] })
   }));
+  // Remembered before it goes, so a first Publish that can't be confirmed can be tried again at the same address.
+  if (before === "none") input.onFirst();
   const sent = await run(["deploy", "--config", "wrangler.jsonc"], dir, env);
   if (sent.kind === "login") throw fail(LOGIN_HELP);
   if (sent.kind === "timeout") throw await failed("The upload to Cloudflare timed out.");
