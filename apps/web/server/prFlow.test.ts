@@ -429,11 +429,13 @@ describe("what landed", () => {
   });
 
   it("still records a merge after a failed read, an unread repository or a restart", async () => {
-    const prs = [open()];
+    // Another one's review is running the whole time.
+    const other = open({ number: 13, headSha: "def5678" });
+    const prs = [open(), other];
     let list: "ok" | "down" = "ok";
-    const h = harness({ prs, list: () => list });
+    const h = harness({ prs, list: () => list, verdicts: { abc1234: "pass", def5678: "running" } });
     await h.flow.sweep();
-    prs.length = 0;
+    prs.splice(0, 2, other);
     Object.assign(h.pull, { state: "closed", merged: true });
     list = "down";
     expect((await h.flow.sweep()).landed).toEqual([]);

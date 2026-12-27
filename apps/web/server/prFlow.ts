@@ -289,7 +289,6 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const asked = Object.entries(ledger.prs).filter(([key]) => askAgain.has(key));
     let resweepSoon = false;
     let prs = placePrs(ledger, found, at, settings, unread);
-    for (const [key, was] of asked) ledger.prs[key] = was;
     const slugOf = new Map(found.map((f) => [prKey(f.pr), f.slug]));
 
     const refused = new Set([...prs.filter((pr) => pr.checksRefused).map((pr) => pr.repo), ...(ledger.checksRefused ?? []).filter((repo) => unread.includes(repo))]);
@@ -475,6 +474,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const quiet = opts.quietNow?.(at) === true;
     if (quiet) holdEscalation(ledger, prs);
     const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
+    // Kept to ask about again; placing the open ones lets go of the rest.
+    for (const [key, was] of asked) ledger.prs[key] = was;
     opts.api.savePrFlowLedger(ledger);
     if (ping && opts.ping) {
       try {

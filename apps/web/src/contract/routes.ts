@@ -141,7 +141,7 @@ const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arc
 const SESSIONS_OFF = "This host's loop can't list sessions opened in coding agents yet; update the Arcadia checkout.";
 /** The agents whose own sessions Activity can show (src/loop/directSessions.ts SESSION_AGENTS). */
 export const SESSION_AGENTS = ["claude", "codex", "opencode"] as const;
-const RELEASES_OFF = "This host's loop can't show releases yet; update the Arcadia checkout.";
+export const RELEASES_OFF = "This host's loop can't show releases yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {

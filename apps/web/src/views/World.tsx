@@ -18,6 +18,7 @@ import { useHandled } from "../components/HandledByItself.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
+import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
@@ -140,7 +141,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   }, [cameOut]);
 
   const known = ready && live && flowAnswer !== "reading";
-  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || releaseRead.state === "error", landedSince: from.toISOString(), flow, releases }) : null;
+  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases }) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
   const left = world ? world.rovers.length - drawn.length : 0;
@@ -200,8 +201,10 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     if (was.current === chosen) return;
     was.current = chosen;
     if (chosen !== null) document.getElementById("world-close")?.focus();
+    // On a phone the details come back over the bar that asked for them.
+    else if (details) document.getElementById("world-details-title")?.focus();
     else if (document.activeElement === document.body) words.current?.focus();
-  }, [chosen]);
+  }, [chosen, details]);
   const listing = useRef(details);
   useEffect(() => {
     if (listing.current === details) return;

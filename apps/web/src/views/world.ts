@@ -264,7 +264,7 @@ export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
   const hidden = rovers.filter(({ state }) => state === "storm").length;
   if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: 1, said: "The dust storm clears when Arcadia can see everything again." };
   const stuck = rovers.filter(inTrouble).length - hidden;
-  if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Clear skies: Arcadia can see everything, and nothing has broken down." };
+  if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Clear skies: every project was read, and nothing has broken down." };
   const count = (n: number) => (n === 1 ? "one project" : `${n} projects`);
   const why = [stuck && `${count(stuck)} broke down or ${stuck === 1 ? "is" : "are"} stuck`, hidden && `Arcadia can't see ${count(hidden)}`].filter(Boolean).join(", and ");
   return { kind: "dust", dust: 0.3 + 0.4 * ((stuck + hidden) / rovers.length), said: `Dust in the air: ${why}.` };

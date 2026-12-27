@@ -56,6 +56,7 @@ vi.mock("../world/scene.ts", () => ({
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
+const { RELEASES_OFF } = await import("../contract/routes.ts");
 const { AWAY_MS } = await import("../views/World.tsx");
 const { STOP_MS } = await import("../views/tour.ts");
 
@@ -236,6 +237,7 @@ describe("the rover world", () => {
     await press("Details");
     expect(document.getElementById("world-close")).toBeNull();
     expect(document.getElementById("world-details")).not.toBeNull();
+    expect(document.activeElement?.id).toBe("world-details-title");
   });
 
   it("sums up what counts now over every project's own steps, and goes back to the world", async () => {
@@ -269,6 +271,10 @@ describe("the rover world", () => {
     await away();
     await draw({ ...source, releases: async () => { throw new Error("down"); } });
     expect(panel()).toContain("Arcadia couldn't check everything");
+    // An older host has no such record: that is nothing unread.
+    await away();
+    await draw({ ...source, releases: async () => { throw new Error(RELEASES_OFF); } });
+    expect(panel()).not.toContain("Arcadia couldn't check everything");
   });
 
   it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
