@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LoopApi } from "../../../../src/loop/api.js";
 import { ROUTES, fillPath, matchRoute } from "./routes.ts";
 import { createOperatorHandler } from "../../server/handler.ts";
+import { createLoopSource } from "../../server/loopSource.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { createHttpSource } from "../client/http.ts";
 import type { OperatorSource } from "./operator.ts";
@@ -43,8 +48,8 @@ describe("operator routes", () => {
 });
 
 describe("HTTP round trip", () => {
-  async function withServer(fn: (client: OperatorSource) => Promise<void>) {
-    const handle = createOperatorHandler(createFixtureSource());
+  async function withServer(fn: (client: OperatorSource) => Promise<void>, source = createFixtureSource()) {
+    const handle = createOperatorHandler(source);
     const server = createServer((req, res) => void handle(req, res));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const { port } = server.address() as AddressInfo;
@@ -56,12 +61,22 @@ describe("HTTP round trip", () => {
   }
 
   it("round trips the Triage setting and rejects a non-boolean choice", async () => {
-    await withServer(async (client) => {
-      expect((await client.portfolioSettings!()).triage).toBe(true);
-      expect((await client.updatePortfolioSettings!({ triage: false })).triage).toBe(false);
-      await expect(client.updatePortfolioSettings!({ triage: "on" as unknown as boolean })).rejects.toThrow(/triage/i);
-      expect((await client.portfolioSettings!()).triage).toBe(false);
-    });
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-triage-http-"));
+    try {
+      const source = createLoopSource(new LoopApi(dir, {}), { conversationsDir: join(dir, "conversations") });
+      await withServer(async (client) => {
+        expect((await client.portfolioSettings!()).triage).toBe(true);
+        expect(await client.triage!()).toMatchObject({ items: [] });
+        expect((await client.updatePortfolioSettings!({ triage: false })).triage).toBe(false);
+        expect(await client.triage!()).toBeNull();
+        await expect(client.updatePortfolioSettings!({ triage: "on" as unknown as boolean })).rejects.toThrow(/triage/i);
+        expect((await client.portfolioSettings!()).triage).toBe(false);
+        expect((await client.updatePortfolioSettings!({ triage: true })).triage).toBe(true);
+        expect(await client.triage!()).toMatchObject({ items: [] });
+      }, source);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("serves the portfolio, answers a card and seals it", async () => {
