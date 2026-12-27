@@ -75,11 +75,31 @@ async function host(lab: string, opts: { templateDir?: string; live?: unknown; d
 
 const target = "https://lab.example.workers.dev/";
 
-function cloud({ answer = true, login = true, legacy = false } = {}) {
+const OLD = "11111111-1111-4111-8111-111111111111";
+const NEW = "22222222-2222-4222-8222-222222222222";
+
+/** Stand-ins for Wrangler and Cloudflare. `version` is what Cloudflare serves: "none" before a first deploy. */
+function cloud({ answer = true, login = true, legacy = false, version = "none", deploy = "ok", rollback = true, status = true }: { answer?: boolean; login?: boolean; legacy?: boolean; version?: string; deploy?: "ok" | "timeout" | "failed"; rollback?: boolean; status?: boolean } = {}) {
   let live: Buffer | undefined;
-  const wrangler = vi.fn<NonNullable<LabOptions["wrangler"]>>(async (args, dir) => {
+  const at = { version };
+  const wrangler = vi.fn<NonNullable<LabOptions["wrangler"]>>(async (args, dir, env) => {
     if (!login) return { kind: "login" };
-    if (args[0] === "deploy") live = readFileSync(join(dir, OUT, "index.html"));
+    if (args[0] === "deployments") {
+      // The real one prints its JSON only at this level.
+      expect(env.WRANGLER_LOG_LEVEL).toBe("log");
+      if (!status) return { kind: "failed" };
+      return at.version === "none" ? { kind: "absent" } : { kind: "ok", output: JSON.stringify({ versions: [{ version_id: at.version, percentage: 100 }] }) };
+    }
+    if (args[0] === "deploy") {
+      // A timed-out upload can still have gone live; a refused one hasn't.
+      if (deploy !== "failed") at.version = NEW;
+      live = readFileSync(join(dir, OUT, "index.html"));
+      return { kind: deploy };
+    }
+    if (args[0] === "rollback") {
+      if (!rollback) return { kind: "failed" };
+      at.version = args[1];
+    }
     return { kind: "ok" };
   });
   const get = vi.fn<NonNullable<NonNullable<LabOptions["fetch"]>["get"]>>(async (url) => {
@@ -93,7 +113,7 @@ function cloud({ answer = true, login = true, legacy = false } = {}) {
       close: () => {}
     };
   });
-  return { wrangler, get, delivery: { wrangler, fetch: { resolve: async () => ["93.184.216.34"], get } } };
+  return { at, wrangler, get, delivery: { wrangler, fetch: { resolve: async () => ["93.184.216.34"], get } } };
 }
 
 describe("Publish", () => {
@@ -125,7 +145,7 @@ describe("Publish", () => {
       expect(published.status).toBe(200);
       expect(published.body.address).toBe(target);
       expect((await h.post(LAB_SITE_PUBLISH_PATH, press)).status).toBe(409);
-      expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami", "deploy"]);
+      expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami", "deployments", "deploy"]);
       const config = JSON.parse(readFileSync(join(h.build(), "wrangler.jsonc"), "utf8"));
       expect(config.assets.directory).toBe("./public-site");
       expect(config.migrations).toEqual([{ tag: "v1", new_sqlite_classes: ["LabStore"] }]);
@@ -159,10 +179,78 @@ describe("Publish", () => {
       ready = await review();
       const failed = await confirm(ready.body.confirmation);
       expect(failed.status).toBe(409);
-      expect(failed.body.message).toBe("Cloudflare received the build, but the new version didn't answer at the chosen address.");
-      expect(fake.get.mock.calls.filter(([url]) => url.searchParams.has("build"))).toHaveLength(5);
+      expect(failed.body.message).toBe("Cloudflare received the build, but the new version didn't answer at the chosen address. There was no earlier version to put back.");
+      expect(fake.get.mock.calls.filter(([url]) => url.searchParams.has("build"))).toHaveLength(12);
       expect(existsSync(join(h.stateDir, "lab-site-published.json"))).toBe(false);
       expect(await h.shares()).toContainEqual(["rush", null]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it.each([
+    ["the new version never answers", { answer: false }, "Cloudflare received the build, but the new version didn't answer at the chosen address. Arcadia put the old site back.", OLD, true],
+    ["the upload times out after going live", { deploy: "timeout" as const }, "The upload to Cloudflare timed out. Arcadia put the old site back.", OLD, true],
+    ["the upload is refused", { deploy: "failed" as const }, "Wrangler couldn't send the site; check the Cloudflare account's Worker permissions and address. The old site is still up.", OLD, false],
+    ["the old version can't be put back", { answer: false, rollback: false }, "Cloudflare received the build, but the new version didn't answer at the chosen address. Arcadia couldn't confirm the old site is back; choose the previous version under this Worker's Deployments in Cloudflare.", NEW, true],
+    ["Cloudflare won't say what is live", { status: false }, "Cloudflare didn't say which version of the site is live now, so nothing was sent.", OLD, false]
+  ])("keeps or restores the old site, and says so, when %s", async (_when, given, message, liveAfter, rolledBack) => {
+    const fake = cloud({ version: OLD, ...given });
+    const h = await host(fixtureLab(), { delivery: fake.delivery });
+    try {
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target });
+      const failed = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(failed.status).toBe(409);
+      expect(failed.body.message).toBe(message);
+      expect(fake.at.version).toBe(liveAfter);
+      const ran = fake.wrangler.mock.calls.map(([args]) => args);
+      expect(ran.filter(([verb]) => verb === "rollback").map((args) => args[1])).toEqual(rolledBack ? [OLD] : []);
+      if ("status" in given) expect(ran.map(([verb]) => verb)).not.toContain("deploy");
+      expect(existsSync(join(h.stateDir, "lab-site-published.json"))).toBe(false);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("sends nothing to a new domain while the Lab is live at an address Arcadia doesn't know, and asks about the Worker it will change", async () => {
+    const lab = fixtureLab();
+    const fake = cloud({ version: OLD });
+    const h = await host(lab, { delivery: fake.delivery });
+    try {
+      // The Lab's Worker is renamed after the preview was built, so the build's own config still has the old name.
+      const { body: preview } = await h.preview();
+      const config = join(lab, "wrangler.jsonc");
+      writeFileSync(config, readFileSync(config, "utf8").replace('"name": "lab"', '"name": "my-lab"'));
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://lab.example.com", preview: preview.id });
+      const refused = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(refused.body.message).toMatch(/^my-lab is already live in Cloudflare at another address, so nothing was sent;/);
+      expect(fake.wrangler.mock.calls.at(-1)![0]).toEqual(["deployments", "status", "--json", "--name", "my-lab", "--config", "wrangler.jsonc"]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("takes the Lab's own address however lab.json writes its host, and no other", async () => {
+    const lab = fixtureLab();
+    writeFileSync(join(lab, "lab.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(lab, "lab.json"), "utf8")), url: "https://LAB.Example.workers.dev" }));
+    const h = await host(lab, { delivery: cloud().delivery });
+    try {
+      expect((await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target })).status).toBe(200);
+      expect((await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://other.example.com" })).body.message).toMatch(/existing public address/);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("sends nothing when a site already published from here isn't in the connected Cloudflare account", async () => {
+    const lab = fixtureLab();
+    const fake = cloud();
+    const h = await host(lab, { delivery: fake.delivery, live: { ...JSON.parse(readFileSync(join(lab, "site/site.json"), "utf8")), labPath: lab, publicAddress: target, buildId: "abcabcabcabc" } });
+    try {
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target });
+      const refused = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(refused.body.message).toBe("The connected Cloudflare account has no site named lab, so nothing was sent; connect the account you published from.");
+      expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami", "deployments"]);
     } finally {
       h.close();
     }
@@ -194,8 +282,8 @@ describe("Publish", () => {
       const ready = await custom.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://lab.example.com" });
       const result = await custom.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
       expect(result.status).toBe(200);
-      expect(mock.wrangler.mock.calls[1][2]).toMatchObject({ CLOUDFLARE_API_TOKEN: privateValue });
-      expect(mock.wrangler.mock.calls[1][2]).not.toHaveProperty("OTHER_KEY");
+      expect(mock.wrangler.mock.calls[2][2]).toMatchObject({ CLOUDFLARE_API_TOKEN: privateValue });
+      expect(mock.wrangler.mock.calls[2][2]).not.toHaveProperty("OTHER_KEY");
       expect(JSON.stringify([ready, result])).not.toContain(privateValue);
       const config = readFileSync(join(custom.build(), "wrangler.jsonc"), "utf8");
       expect(JSON.parse(config)).toMatchObject({ workers_dev: false, routes: [{ pattern: "lab.example.com", custom_domain: true }] });
