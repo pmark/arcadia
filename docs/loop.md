@@ -246,8 +246,8 @@ On by default. Turn it off in Projects › Settings › Triage. The next read an
 | Question | Answers | Taken from |
 | --- | --- | --- |
 | Who can act? | Arcadia, the operator, or someone outside | The item's next move; a failure that is Arcadia's own (`notYours.ts`); a pull request waiting to merge; a coding agent out of usage |
-| How urgent? | Already happening, a date, or no date on record | The step's `consequenceAt` or the worker's permission deadline, whichever comes first |
-| How important? | 1 a customer or money is harmed now, 2 stops a release reaching customers, 3 stops other work, 4 would be good, or not established | A classified release request; a deploy step or task it is or holds; the steps it holds up; a fix-it card's `blocks` |
+| How urgent? | Already happening, a date, or no date on record | For a worker's permission request, when it was raised plus the configured permission wait. For other work, the step's `consequenceAt` |
+| How important? | 1 a customer or money is harmed now, 2 stops a release reaching customers, 3 stops other work, 4 would be good, or not established | A classified release request; a deploy step or task it is or holds; the steps it holds up; a fix-it card's `blocks`. A permission request carries the running task's level unless the request itself is a release blocker |
 
 | Verdict | When |
 | --- | --- |

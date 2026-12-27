@@ -162,8 +162,11 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const prerequisites = linked.every((task) => cardTaskReady(task, plansById.get(task.planId), tasksById)) &&
       !board.some((step) => step.parked);
     const permit = card?.questionKey.startsWith("permit:") ? card : undefined;
-    // A worker keeps running while a permission card is open, so its task has no openCardId.
-    const roots = linked.filter((t) => card ? t.openCardId === card.id || permit?.taskId === t.id : holds.has(t.id) || due.has(t.id));
+    // A permission card stands in for the running task. Use the same roots
+    // as the task itself, including when it has no dependent work.
+    const taskRoot = (task: LoopTask) => task.status === "running" || holds.has(task.id) || due.has(task.id);
+    const roots = linked.filter((task) => !card ? taskRoot(task) :
+      permit ? permit.taskId === task.id && taskRoot(task) : task.openCardId === card.id);
     const effects = [...new Set(roots.flatMap((t) => [...(holds.get(t.id)?.taskIds ?? [])].filter((id) => id !== t.id)))];
     const primary = orderedSteps[0];
     const instructions = primary?.instructions ?? linked[0]?.instructions ?? [];
@@ -171,7 +174,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       ? instructions.reduce((sum, line) => sum + line.minutes!, 0) : null);
     const boardDate = primary?.consequenceAt ? Date.parse(primary.consequenceAt) : NaN;
     const permitDate = permit ? Date.parse(permit.permissionRequestedAt ?? permit.createdAt) + permitWaitMinutes(env) * 60_000 : NaN;
-    const consequence = Math.min(...[boardDate, permitDate].filter(Number.isFinite));
+    const consequence = permit ? permitDate : boardDate;
     const readyForReview = linked.every((task) => {
       const plan = plansById.get(task.planId);
       // Hand-launched work (board, PR flow's fix tasks, conversation) lives in deliberately paused plans.
