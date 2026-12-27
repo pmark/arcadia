@@ -123,6 +123,22 @@ describe("the portfolio's Settings view", () => {
     expect(row("agents").textContent).toContain("Claude Code is out of usage until");
   });
 
+  it("turns triage off from shared Settings and restores it with Undo", async () => {
+    const source = createFixtureSource();
+    const update = vi.spyOn(source, "updatePortfolioSettings");
+    await draw(source, portfolioSettingsHref("triage"));
+    const toggle = row("triage").querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    expect(toggle.checked).toBe(true);
+    click(toggle);
+    expect(await saveRow("triage")).toEqual(["Triage: On → Off"]);
+    expect(update).toHaveBeenLastCalledWith({ triage: false });
+    expect(line("triage").textContent).toContain("Off");
+    click([...row("triage").querySelectorAll("button")].find((b) => b.textContent === "Undo")!);
+    await settle();
+    expect(update).toHaveBeenLastCalledWith({ triage: true });
+    expect((await source.portfolioSettings!()).triage).toBe(true);
+  });
+
   it("saves the digest window, the app address and the channels through updatePortfolioSettings, with Undo", async () => {
     const source = createFixtureSource();
     const update = vi.spyOn(source, "updatePortfolioSettings");

@@ -76,6 +76,10 @@ up when you need it.
   are stuck, the tile, `arcadia loop status` and the tick log list what holds
   them up, starting with the blocker that holds the most tasks. A task waiting
   for two things counts once toward each.
+- **Changing triage.** In the Operator app, open Projects › Settings ›
+  Triage. It is on by default and sorts open work by importance first. Save it
+  off to sort by how many steps each item unblocks first. The next read uses
+  your choice.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
   command or on the Production page. It halts new work and does not kill a

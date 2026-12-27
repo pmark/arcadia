@@ -21,7 +21,7 @@
  *
  * The record (<stateDir>/triage.json) keeps what was seen, the verdict and
  * how it ended, so that "Arcadia handled it" can be counted and opened.
- * `ARCADIA_TRIAGE=1` turns the pass on; off, nothing here runs.
+ * The portfolio's Triage setting controls the pass.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -29,20 +29,19 @@ import path from "node:path";
 import type { BoardStep } from "./board.js";
 import { isDeployStep } from "./deployStep.js";
 import { notYours } from "./notYours.js";
+import { isReleaseAsk } from "./plain.js";
 import { isSettled } from "./model.js";
 import { withFileLock, writeJsonAtomic, type LoopStore } from "./store.js";
 import type { DecisionCard, LoopProject, LoopTask } from "./types.js";
-import { readWorkBoard, readWorkProject } from "./workInputs.js";
-import { cardItemId, readWorkSnapshot, type projectWorkSnapshot, type WorkItem } from "./workSnapshot.js";
+import { cardItemId, readWorkSnapshot, workSnapshotReads, type projectWorkSnapshot, type WorkItem } from "./workSnapshot.js";
 
-export const TRIAGE_ENV = "ARCADIA_TRIAGE";
 export const TRIAGE_FILE = "triage.json";
 /** Ended entries kept in the record; the oldest go first. Open entries are never dropped. */
 export const TRIAGE_KEEP = 500;
 /** Without a known return time, harm landing within this many hours is told at once. */
 export const SOON_HOURS = 12;
 
-export const triageOn = (env: NodeJS.ProcessEnv = process.env): boolean => env[TRIAGE_ENV] === "1";
+export const triageOn = (store: LoopStore): boolean => store.readConfig().triage !== false;
 
 type Snapshot = ReturnType<typeof projectWorkSnapshot>;
 
@@ -65,7 +64,7 @@ export interface TriageItem {
   verdict: TriageVerdict;
   /** One plain sentence: why this verdict. */
   why: string;
-  /** The snapshot's next move for it (the first member's, for a shared cause). */
+  /** The snapshot's next move for it. A shared cause uses the member with the highest-priority verdict. */
   move: WorkItem["move"];
   /** What the screens act on: the request, card, tasks and steps behind this item. */
   source: { itemIds: string[]; requestIds: string[]; cardIds: string[]; taskIds: string[]; stepCodes: string[] };
@@ -99,7 +98,6 @@ export interface TriageFacts {
   expectedBackAt?: string | null;
   /** False where the operator can't start agents' steps by hand (the app's launch switch is off): such a step is then not theirs to act on. */
   launch?: boolean;
-  env?: NodeJS.ProcessEnv;
 }
 
 const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-setup", "do-step", "check-launch", "review-task"]);
@@ -109,7 +107,9 @@ const releaseTask = (task: LoopTask | undefined) => task?.boardCode?.toUpperCase
 
 function urgencyOf(item: WorkItem, now: number): TriageUrgency {
   if (!item.consequenceAt) return { kind: "none" };
-  return Date.parse(item.consequenceAt) <= now ? { kind: "now", since: item.consequenceAt } : { kind: "date", at: item.consequenceAt };
+  const date = Date.parse(item.consequenceAt);
+  if (!Number.isFinite(date)) return { kind: "none" };
+  return date <= now ? { kind: "now", since: item.consequenceAt } : { kind: "date", at: item.consequenceAt };
 }
 
 /** Rank of an urgency: already happening, then the nearest date, then no date on record. */
@@ -167,7 +167,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       const urgency = urgencyOf(item, now);
 
       // How important, on evidence only.
-      const release = board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
+      const release = isReleaseAsk(card?.plain) || board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
       const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
       // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
       const level: TriageLevel | null = release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
@@ -244,31 +244,27 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       continue;
     }
     first.projects = [...new Set([...first.projects, ...entry.projects])].sort();
-    for (const field of ["itemIds", "requestIds", "cardIds", "taskIds", "stepCodes"] as const) first.source[field].push(...entry.source[field]);
+    const takesLead = VERDICT_ORDER[entry.verdict] < VERDICT_ORDER[first.verdict];
+    for (const field of ["itemIds", "requestIds", "cardIds", "taskIds", "stepCodes"] as const) {
+      if (takesLead) first.source[field].unshift(...entry.source[field]);
+      else first.source[field].push(...entry.source[field]);
+    }
     // The most important established level wins; with none at 3 or above, one unknown member keeps the cause unknown.
     const known = [first.level, entry.level].filter((value): value is TriageLevel => value !== null);
     const top = known.length ? Math.min(...known) as TriageLevel : null;
     first.level = top !== null && top <= 3 ? top : known.length === 2 ? top : null;
     if (urgencyRank(entry.urgency) < urgencyRank(first.urgency)) first.urgency = entry.urgency;
     heldCount.set(first, Math.max(heldCount.get(first) ?? 0, heldCount.get(entry) ?? 0));
-    // The verdict and its reason follow the merged level and date.
-    if (first.actor === "operator" && entry.actor === "operator" && (first.verdict === "tell-now" || first.verdict === "tell-brief")) {
+    if (takesLead) {
+      const { verdict, why, actor, move, title, recommended, effortMinutes } = entry;
+      Object.assign(first, { verdict, why, actor, move, title, recommended, effortMinutes });
+    }
+    // Recompute even if the reason came from a member with a different level.
+    if (first.verdict === "tell-now" || first.verdict === "tell-brief") {
       Object.assign(first, tell(first.level, heldCount.get(first) ?? 0, first.urgency, horizon));
-    } else if (VERDICT_ORDER[entry.verdict] < VERDICT_ORDER[first.verdict]) {
-      Object.assign(first, { verdict: entry.verdict, why: entry.why, actor: entry.actor });
     }
   }
   const items = [...merged.values()];
-
-  // With something that matters open, a nice-to-have with no date isn't shown: it stays in the record.
-  const pressing = items.some((entry) => (entry.verdict === "tell-now" || entry.verdict === "tell-brief") && (entry.level === null || entry.level <= 3));
-  if (pressing) {
-    for (const entry of items) {
-      if (entry.verdict !== "tell-brief" || entry.level !== 4 || entry.urgency.kind !== "none") continue;
-      entry.verdict = "let-go";
-      entry.why = "Nothing else waits on it and no date is on record. It is kept, and shown once the more important things are clear.";
-    }
-  }
 
   // Unknown importance sorts after 3 and before 4: it may matter, and nothing shows that it does.
   const levelRank = (level: TriageLevel | null) => level ?? 3.5;
@@ -336,6 +332,21 @@ export function readTriageRecord(stateDir: string): TriageRecord {
 
 const told = (verdict: TriageVerdict) => verdict === "tell-now" || verdict === "tell-brief" || verdict === "let-go";
 
+/** Older records appended a second entry when a key returned. Keep its latest state and earlier operator involvement. */
+function entriesByKey(entries: readonly TriageEntry[]): Map<string, TriageEntry> {
+  const byKey = new Map<string, TriageEntry>();
+  for (const entry of entries) {
+    const prior = byKey.get(entry.key);
+    const marks = [...new Set([...(prior?.marks ?? []), ...(entry.marks ?? [])])];
+    byKey.set(entry.key, {
+      ...entry, firstSeenAt: prior?.firstSeenAt ?? entry.firstSeenAt,
+      reachedOperator: entry.reachedOperator || prior?.reachedOperator === true,
+      ...(marks.length ? { marks } : {})
+    });
+  }
+  return byKey;
+}
+
 /**
  * Folds one pass into the record. An entry ends when its item is no longer
  * open. `endedBy` says who ended each key that left the list; a key it
@@ -350,7 +361,8 @@ const told = (verdict: TriageVerdict) => verdict === "tell-now" || verdict === "
 export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: string) => TriageEnding | null): TriageRecord {
   const at = result.observedAt;
   const open = new Map(result.items.map((entry) => [entry.key, entry]));
-  const entries = record.entries.map((entry) => ({ ...entry, earlier: [...entry.earlier] }));
+  const byKey = entriesByKey(record.entries);
+  const entries = [...byKey.values()];
   const live = new Map(entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry]));
   // An operator's item nobody could read may have been theirs to act on all along: it reaches them too, so the count errs low.
   const reaches = (item: TriageItem) => told(item.verdict) || (item.verdict === "unread" && item.actor === "operator");
@@ -362,7 +374,7 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
   ]);
   for (const entry of entries) entry.reachedOperator ||= reached.has(entry.key);
   for (const item of result.items) {
-    const entry = live.get(item.key);
+    const entry = byKey.get(item.key);
     if (!entry) {
       entries.push({
         key: item.key, projects: item.projects, title: item.title, firstSeenAt: at, verdict: item.verdict, level: item.level, why: item.why,
@@ -370,6 +382,11 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
         ...(stoodFor(item).length ? { marks: stoodFor(item) } : {})
       });
       continue;
+    }
+    if (entry.endedAt) {
+      entry.endedAt = null;
+      entry.ending = null;
+      entry.changedAt = at;
     }
     if (entry.verdict !== item.verdict) entry.earlier = [...entry.earlier, { verdict: entry.verdict, until: at }].slice(-10);
     if (entry.verdict !== item.verdict || entry.level !== item.level) entry.changedAt = at;
@@ -410,7 +427,8 @@ export function recordTriage(stateDir: string, result: Triage, endedBy: (key: st
  */
 export function handledSince(record: TriageRecord, since: string): TriageEntry[] {
   const from = Date.parse(since);
-  return record.entries.filter((entry) => entry.endedAt && entry.ending === "arcadia" && !entry.reachedOperator && entry.verdict !== "unread" && Date.parse(entry.endedAt) >= from)
+  const latest = entriesByKey(record.entries);
+  return [...latest.values()].filter((entry) => entry.endedAt && entry.ending === "arcadia" && !entry.reachedOperator && entry.verdict !== "unread" && Date.parse(entry.endedAt) >= from)
     .sort((a, b) => stable(b.endedAt!, a.endedAt!));
 }
 
@@ -423,24 +441,16 @@ export const HANDLED_SHOWN = 50;
 // ---- reading the host ----
 
 /** The records behind a snapshot. What can't be read is left out; the snapshot already says it couldn't be read. */
-export function triageFacts(store: LoopStore, slugs: readonly string[], env: NodeJS.ProcessEnv = process.env): TriageFacts {
-  const attempt = <T>(get: () => T, otherwise: T): T => {
-    try {
-      return get();
-    } catch {
-      return otherwise;
-    }
-  };
+export function triageFacts(snapshot: ReturnType<typeof readWorkSnapshot>): TriageFacts {
   const projects = new Map<string, LoopProject>();
-  for (const slug of slugs) {
-    const project = attempt(() => readWorkProject(store, slug), null);
-    if (project) projects.set(slug, project);
+  const cards: DecisionCard[] = [];
+  const board: BoardStep[] = [];
+  for (const input of snapshot[workSnapshotReads].projects) {
+    if (input.project.state === "fresh" && input.project.value) projects.set(input.slug, input.project.value);
+    if (input.cards.state === "fresh" && input.cards.value) cards.push(...input.cards.value);
+    if (input.board.state === "fresh" && input.board.value) board.push(...input.board.value);
   }
-  return {
-    projects, env,
-    cards: attempt(() => store.readCards().cards, []),
-    board: attempt(() => readWorkBoard(store.stateDir).board?.steps ?? [], [])
-  };
+  return { projects, cards, board };
 }
 
 /** Who ended an item that left the list, from the records: the operator's answer or own step, or Arcadia's finished work. */
@@ -474,7 +484,7 @@ export function triageEnding(facts: TriageFacts): (key: string) => TriageEnding 
 /** One pass over the host as it is now, written to the record. The loop's tick calls it; reading the list never writes. */
 export function recordTriagePass(store: LoopStore, env: NodeJS.ProcessEnv, now: Date): Triage {
   const snapshot = readWorkSnapshot(store, env, now);
-  const facts = triageFacts(store, snapshot.projects.map((project) => project.slug), env);
+  const facts = triageFacts(snapshot);
   const result = triage(snapshot, facts);
   recordTriage(store.stateDir, result, triageEnding(facts));
   return result;

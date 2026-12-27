@@ -1016,11 +1016,22 @@ function namedRow(doing: Kind[], context: PlainContext): PlainAsk {
   };
 }
 
+const RELEASE_EFFECT = {
+  store: "A new version goes to the store for review, then to everyone",
+  publish: "A new version goes out to the public",
+  live: "The new version replaces what people use now"
+};
+
+/** Recognize the existing release classification, including cards written before triage used it. */
+export function isReleaseAsk(plain: PlainAsk | undefined): boolean {
+  return plain?.tier === "always-ask" && Object.values(RELEASE_EFFECT).includes(plain.happens);
+}
+
 function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
   if (kind === "store") {
     return {
       sentence: `The builder wants to send ${(context.project && plainName(context.project)) || "the app"} to the app store.`,
-      happens: "A new version goes to the store for review, then to everyone",
+      happens: RELEASE_EFFECT.store,
       undo: "Not once it's out",
       cost: "Usually nothing",
       seenBy: "The store's reviewers, then everyone",
@@ -1031,7 +1042,7 @@ function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
   if (kind === "publish") {
     return {
       sentence: `The builder wants to publish ${(context.project && plainName(context.project)) || "this project"} for anyone to download.`,
-      happens: "A new version goes out to the public",
+      happens: RELEASE_EFFECT.publish,
       undo: "Not fully: copies people already took stay out",
       cost: "Usually nothing",
       seenBy: "Everyone",
@@ -1041,7 +1052,7 @@ function goLiveRow(kind: Kind, context: PlainContext): PlainAsk {
   }
   return {
     sentence: `The builder wants to put ${whose(context, "the latest changes")} live.`,
-    happens: "The new version replaces what people use now",
+    happens: RELEASE_EFFECT.live,
     undo: "Usually, by putting the old version back",
     cost: "Usually nothing",
     seenBy: "Everyone who visits",

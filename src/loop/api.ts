@@ -313,23 +313,25 @@ export class LoopApi {
     return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
   }
 
-  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while ARCADIA_TRIAGE is off. Reads only. */
+  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while triage is off. Reads only. */
   triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): TriageView | null {
     const result = this.triagePass(snapshot, launch);
     if (!result) return null;
     const since = new Date(this.clock().getTime() - 24 * 3_600_000).toISOString();
     try {
-      const entries = handledSince(readTriageRecord(this.store.stateDir), since);
+      const open = new Set(result.items.map((item) => item.key));
+      const entries = handledSince(readTriageRecord(this.store.stateDir), since).filter((entry) => !open.has(entry.key));
       return { ...result, handled: { since, count: entries.length, entries: entries.slice(0, HANDLED_SHOWN) } };
     } catch {
       return { ...result, handled: null };
     }
   }
 
-  /** The pass alone, without the record: what the shared order needs. Null while ARCADIA_TRIAGE is off. */
-  triagePass(snapshot: ReturnType<typeof readWorkSnapshot> = this.workSnapshot(), launch = true): Triage | null {
-    if (!triageOn(this.env)) return null;
-    return triage(snapshot, { ...triageFacts(this.store, snapshot.projects.map((project) => project.slug), this.env), launch });
+  /** The pass alone, without the record: what the shared order needs. Null while triage is off. */
+  triagePass(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): Triage | null {
+    if (!triageOn(this.store)) return null;
+    const work = snapshot ?? this.workSnapshot();
+    return triage(work, { ...triageFacts(work), launch });
   }
 
   observeRequestWaits(): void {
@@ -1251,6 +1253,7 @@ export class LoopApi {
       autopilot: this.switches(),
       digestEveryMinutes: config.digestEveryMinutes,
       quietNights: config.quietNights !== false,
+      triage: config.triage !== false,
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -1281,6 +1284,10 @@ export class LoopApi {
       next.digestEveryMinutes = minutes;
     }
     if (patch.quietNights !== undefined) next.quietNights = patch.quietNights === true;
+    if (patch.triage !== undefined) {
+      if (typeof patch.triage !== "boolean") throw new Error("Triage must be on or off.");
+      next.triage = patch.triage;
+    }
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {
       if (patch.ntfy.server !== undefined) next.push.ntfy.server = assertHttpUrl(String(patch.ntfy.server).trim(), "The ntfy server");
