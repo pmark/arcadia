@@ -107,6 +107,8 @@ Use **Full view** for the Focus Board and **Back to Zen** to return. To choose w
 
 To try the one calm screen in place of Zen on this device, open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
 
+When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
+
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
 ### The room display
