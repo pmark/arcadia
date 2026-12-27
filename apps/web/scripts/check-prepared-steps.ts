@@ -189,6 +189,33 @@ const check = (name: string, run: (use: (options?: Parameters<typeof world>[0]) 
     }
   }]);
 
+check("draft survives a prepared message revision", async (use) => {
+  const w = await use();
+  const page = await w.phone();
+  const route = "#/board/SAM-1";
+  const message = sheet(page).getByRole("textbox", { name: `Message to ${PERSON}` });
+  const edit = "SAMPLE: Could you confirm Tuesday?";
+  const revised = BODY.replace("Tuesday", "Wednesday");
+
+  await w.open(page, route);
+  await expect(message).toHaveValue(BODY);
+  await message.fill(edit);
+  await page.goto("about:blank");
+  await w.later(DAY);
+  w.api.reviseBoardStep("SAM-1", {
+    why: "SAMPLE: The day changed.",
+    by: "Rowan",
+    instructions: [{ text: "Send both questions.", message: { to: PERSON, body: revised } }, BOARD.steps[0].instructions[1]]
+  });
+
+  await w.open(page, route);
+  await expect(message).toHaveValue(edit);
+  await sheet(page).getByText("See Arcadia’s prepared message", { exact: true }).tap();
+  await expect(sheet(page).getByText(revised, { exact: true })).toBeVisible();
+  await expect(message).toHaveValue(edit);
+  return "the operator’s edit opens first and one tap shows the revision after a simulated day";
+});
+
 for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
   for (const input of ["touch", "keyboard"] as const) {
     check(`calm screen: ${viewport.width}x${viewport.height}, ${input}`, async (use) => {
