@@ -8,14 +8,17 @@
  *
  * - an app: Apple's public lookup (itunes.apple.com/lookup), which lists only
  *   the version anyone can download, so a version still in review never shows;
- * - a website: its public https address, read with no sign-in, and a pattern
- *   the project gives that finds the version the page serves.
+ * - a website: its public https address, read with no sign-in, and either a
+ *   pattern the project gives that finds the version the page serves or, with
+ *   no pattern, what the page serves itself, with the parts that change on
+ *   every visit (tokens, nonces, times) left out (pageFingerprint).
  *
  * Each project says how its releases are recognized (settings.releases). A
  * project without that is "not tracked", never zero. Reading is all this does:
  * it writes nothing in any project's repository, deploys nothing, signs in
  * nowhere and needs no key.
  */
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -29,8 +32,12 @@ import { withFileLock, writeJsonAtomic } from "./store.js";
 export type ReleaseWatch =
   /** An App Store app, by its public bundle id. `country`: the store to read (two letters; unset: us). */
   | { kind: "app-store"; bundleId: string; country?: string }
-  /** A website at its public https address. `version`: a regular expression whose first group is the version the page serves. */
-  | { kind: "site"; url: string; version: string };
+  /**
+   * A website at its public https address. `version`: a regular expression
+   * whose first group is the version the page serves. Unset: the page itself
+   * is compared, with what changes on every visit left out (pageFingerprint).
+   */
+  | { kind: "site"; url: string; version?: string };
 
 export const RELEASE_WATCHES_MAX = 10;
 
@@ -72,6 +79,12 @@ export interface ReleaseCheck {
   /** Why it couldn't be read, or what it found ("not on the App Store"). */
   note: string | null;
   version: string | null;
+  /**
+   * A site with no pattern, as short hashes of its parts: those seen to change
+   * between reads (left out of every later fingerprint), and those the last
+   * good read kept. A check that can't read the page keeps both.
+   */
+  page?: { varying: string[]; stable: string[] };
 }
 
 export interface AppReading { version: string; releasedAt: string | null; notes: string | null; url: string | null }
@@ -132,11 +145,13 @@ export function releaseWatchesProblem(value: unknown): string | null {
       if (typeof watch.url !== "string") return "A site needs its public address.";
       const problem = publicSiteProblem(watch.url);
       if (problem) return problem;
-      if (typeof watch.version !== "string" || watch.version.length === 0 || watch.version.length > 200) return "A site needs a version pattern of at most 200 characters.";
-      try {
-        if (new RegExp(`${watch.version}|`).exec("")!.length < 2) return "A site's version pattern needs a (group) around the version.";
-      } catch {
-        return "A site's version pattern isn't a valid regular expression.";
+      if (watch.version !== undefined) {
+        if (typeof watch.version !== "string" || watch.version.length === 0 || watch.version.length > 200) return "A site's version pattern is at most 200 characters; leave it out to compare the page itself.";
+        try {
+          if (new RegExp(`${watch.version}|`).exec("")!.length < 2) return "A site's version pattern needs a (group) around the version.";
+        } catch {
+          return "A site's version pattern isn't a valid regular expression.";
+        }
       }
     } else return "Each release watch is an app (app-store) or a site.";
     const channel = channelOf(watch);
@@ -181,6 +196,8 @@ const key = (project: string, channel: string) => `${project} ${channel}`;
 export function judge(history: ReleaseEntry[], seen: { version: string; firstUsableAt: string | null; changes: string | null }, kind: ReleaseWatch["kind"]): { kind: ReleaseEntry["kind"]; previous: string | null } | null {
   const latest = history.at(-1);
   if (latest?.version === seen.version) return null;
+  // A site switched between a version pattern and comparing the page: the new reading starts a new baseline, never a release.
+  if (latest && kind === "site" && isPageVersion(latest.version) !== isPageVersion(seen.version)) return { kind: "baseline", previous: latest.version };
   if (history.some((entry) => entry.version === seen.version)) return { kind: "rollback", previous: latest!.version };
   // A site's first read can't say when that version went up; the App Store says so for an app.
   if (!latest && kind === "site") return { kind: "baseline", previous: null };
@@ -200,17 +217,20 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
   for (const project of projects) {
     for (const watch of project.releases ?? []) {
       const channel = channelOf(watch);
+      const last = readReleaseChecks(stateDir)[key(project.slug, channel)];
+      let page = last?.page;
       const note = (outcome: CheckOutcome, version: string | null, text: string | null) => {
         report.results.push({ project: project.slug, channel, outcome, version, note: text });
         withFileLock(checksFile(stateDir), () => {
           const checks = readReleaseChecks(stateDir);
-          checks[key(project.slug, channel)] = { at, ok: outcome !== "unreadable", note: text, version };
+          checks[key(project.slug, channel)] = { at, ok: outcome !== "unreadable", note: text, version, ...(page ? { page } : {}) };
           writeJsonAtomic(checksFile(stateDir), checks);
         });
       };
-      let seen: { version: string; firstUsableAt: string | null; changes: string | null; read: string; saw: string; link: string | null } | null;
+      let seen: { version: string; firstUsableAt: string | null; changes: string | null; read: string; saw: string; link: string | null; page?: { kept: string[]; learned: string[]; shifted: boolean } } | null;
       try {
-        seen = watch.kind === "app-store" ? await readApp(watch, readers.app) : await readSite(watch, readers.site, at);
+        const recorded = readReleaseRecord(stateDir).filter((entry) => entry.project === project.slug && entry.channel === channel).at(-1)?.version ?? null;
+        seen = watch.kind === "app-store" ? await readApp(watch, readers.app) : await readSite(watch, readers.site, at, { recorded, memory: { varying: new Set(page?.varying), stable: new Set(page?.stable) } });
       } catch (error) {
         note("unreadable", null, error instanceof Error ? error.message : String(error));
         continue;
@@ -220,12 +240,15 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
         continue;
       }
       const found = seen;
-      const last = readReleaseChecks(stateDir)[key(project.slug, channel)];
+      if (found.page) page = { varying: [...(page?.varying ?? []), ...found.page.learned].slice(-PAGE_VARYING_MAX), stable: found.page.kept };
       // Re-read the record under its lock for each place, so a second check running meanwhile can't make a twin.
       const outcome = withFileLock(recordFile(stateDir), (): { kind: CheckOutcome; text: string | null } => {
         const history = readReleaseRecord(stateDir).filter((entry) => entry.project === project.slug && entry.channel === channel);
-        const verdict = judge(history, found, watch.kind);
-        if (!verdict) return { kind: "same", text: null };
+        const judged = judge(history, found, watch.kind);
+        if (!judged) return { kind: "same", text: null };
+        // A part the last read kept is now seen to change and is left out from now on, so the fingerprint moved for that alone: a new baseline, never a release.
+        const relearned = found.page?.shifted === true && judged.kind !== "baseline";
+        const verdict = relearned ? { kind: "baseline" as const, previous: judged.previous } : judged;
         // A site's new version counts once a second read in a row shows it; it was usable from the first.
         const firstSeen = last?.ok && last.version === found.version ? last.at : null;
         if (watch.kind === "site" && verdict.kind !== "baseline" && !firstSeen) return { kind: "unconfirmed", text: "Seen once; it is recorded when the next read shows it too." };
@@ -238,7 +261,7 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
           evidence: { read: found.read, at, saw: firstSeen && watch.kind === "site" ? `${found.saw}, first seen ${firstSeen}` : found.saw },
           link: found.link
         });
-        return { kind: verdict.kind, text: null };
+        return { kind: verdict.kind, text: relearned ? "Parts of the page that had stayed the same were seen to change between reads; they are left out from now on, so this read is a new baseline." : null };
       });
       note(outcome.kind, found.version, outcome.text);
     }
@@ -276,12 +299,132 @@ export function findVersion(pattern: string, body: string, limitMs = VERSION_PAT
   }
 }
 
-async function readSite(watch: Extract<ReleaseWatch, { kind: "site" }>, read: SiteReader, at: string) {
-  const page = await read(watch.url);
-  if (page.status !== 200) throw new Error(`${watch.url} answered ${page.status}.`);
-  const version = findVersion(watch.version, page.body);
+/**
+ * Parts of a page that change on every visit and never mean a release: a
+ * nonce, a sign-in or form token, a time, Cloudflare's per-visit beacon and
+ * e-mail obfuscation. Each is replaced by a fixed marker, so the page around
+ * it still counts.
+ */
+const PER_VISIT: [RegExp, string][] = [
+  [/\bnonce=("[^"]*"|'[^']*'|[^\s>]+)/gi, "nonce=_"],
+  // A tag that names a token (csrf, xsrf, authenticity_token, __RequestVerificationToken, nonce) loses its value.
+  [/<(?:meta|input)\b[^>]{0,500}?(?:csrf|xsrf|token|nonce)[^>]{0,500}>/gi, "<token>"],
+  [/("(?:csrf|xsrf|_?token|nonce|requestId|request_id|traceId|timestamp|time|now|date|generatedAt|renderedAt|buildTime)"\s*:\s*)("[^"]*"|\d+)/gi, "$1_"],
+  [/__CF\$cv\$params=\{[^}]*\}/g, "__CF$cv$params={}"],
+  [/data-cf-beacon=("[^"]*"|'[^']*')/gi, "data-cf-beacon=_"],
+  [/\/cdn-cgi\/l\/email-protection#[0-9a-f]+/gi, "/cdn-cgi/l/email-protection#_"],
+  [/data-cfemail="[0-9a-f]+"/gi, "data-cfemail=_"],
+  [/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, "<time>"],
+  [/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})/g, "<time>"],
+  [/\b\d{1,2}:\d{2}:\d{2}\b/g, "<time>"],
+  // A Unix time in seconds or milliseconds from 2020 to 2033, standing alone.
+  [/(?<![\w.-])1[6-9]\d{8}(?:\d{3})?(?![\w.-])/g, "<time>"]
+];
+
+/** The page cut into its tags and text, with each per-visit part replaced by a marker. */
+export function pageParts(body: string): string[] {
+  let text = body;
+  for (const [pattern, marker] of PER_VISIT) text = text.replace(pattern, marker);
+  return text.split(/>|\n/).map((part) => part.trim()).filter((part) => part.length > 0);
+}
+
+/** Past this share of a page's parts differing between two reads in a row, the page can't say when a release happened. */
+export const PAGE_NOISE_MAX = 0.5;
+
+/** A page is read twice per check; one whose fingerprint differs from the last recorded one is read this many times in all. */
+export const PAGE_READS_ON_CHANGE = 6;
+/** How many varying parts a site remembers, newest kept. */
+export const PAGE_VARYING_MAX = 2_000;
+
+const partHash = (part: string) => createHash("sha256").update(part).digest("hex").slice(0, 16);
+/** A version found by comparing the page, not by a pattern. */
+export const isPageVersion = (version: string) => /^page-[0-9a-f]{12}$/.test(version);
+
+/**
+ * The watch `releases watch --site` puts for an address. Naming a site
+ * already watched keeps its version pattern unless a new one replaces it
+ * (`pattern`) or `--no-pattern` drops it (false), so re-running the command
+ * never silently switches how its releases are read. With no pattern at all
+ * the page itself is compared.
+ */
+export function siteWatch(watches: readonly ReleaseWatch[], url: string, pattern: string | false | undefined): Extract<ReleaseWatch, { kind: "site" }> {
+  const channel = channelOf({ kind: "site", url });
+  const had = watches.find((watch): watch is Extract<ReleaseWatch, { kind: "site" }> => watch.kind === "site" && channelOf(watch) === channel);
+  const version = pattern === false ? undefined : pattern ?? had?.version;
+  return { kind: "site", url, ...(version !== undefined ? { version } : {}) };
+}
+
+/** What a page's earlier checks learned: parts seen to change (left out), and the parts the last good read kept. */
+export interface PageMemory { varying: ReadonlySet<string>; stable: ReadonlySet<string> }
+const noMemory: PageMemory = { varying: new Set(), stable: new Set() };
+
+/**
+ * What a page serves, as one short fingerprint, from reads in a row.
+ * Known per-visit parts are replaced first (PER_VISIT); then any part that
+ * isn't in every read changed between visits, not releases, so it is left
+ * out, and so is any part an earlier check saw change (`memory.varying`).
+ *
+ * A page that rotates variants (a random quote, an A/B test) can serve the
+ * same variant to every read of one check and another to the next. So a
+ * part that isn't in every read is remembered (`learned`) when it is a
+ * variant: in two reads or more, or kept by the last good read
+ * (`memory.stable`). A part in one read only (a request id) is never kept
+ * and never remembered. `shifted`: a part the last read kept is now seen to
+ * change, so the fingerprint moved for that alone. A release changes what
+ * stays: the page's text, or the address of a script or stylesheet a new
+ * build names.
+ */
+export function pageFingerprint(reads: string[], memory: PageMemory = noMemory): { version: string; parts: number; leftOut: number; kept: string[]; learned: string[]; shifted: boolean } {
+  if (reads.length < 2) throw new Error("A page is compared from at least two reads.");
+  const all = reads.map(pageParts);
+  let common = all[0];
+  for (const other of all.slice(1)) {
+    const counts = new Map<string, number>();
+    for (const part of other) counts.set(part, (counts.get(part) ?? 0) + 1);
+    common = common.filter((part) => {
+      const left = counts.get(part) ?? 0;
+      if (left === 0) return false;
+      counts.set(part, left - 1);
+      return true;
+    });
+  }
+  const inAll = new Set(common);
+  const readsWith = new Map<string, number>();
+  for (const parts of all) for (const part of new Set(parts)) if (!inAll.has(part)) readsWith.set(part, (readsWith.get(part) ?? 0) + 1);
+  const learned = [...readsWith].map(([part, count]) => ({ hash: partHash(part), count }))
+    .filter(({ hash, count }) => !memory.varying.has(hash) && (count >= 2 || memory.stable.has(hash))).map(({ hash }) => hash);
+  const kept = common.filter((part) => !memory.varying.has(partHash(part)));
+  const leftOut = all[0].length - kept.length;
+  if (kept.length === 0) throw new Error("The page served nothing to compare.");
+  if (leftOut > all[0].length * PAGE_NOISE_MAX) throw new Error(`${leftOut} of ${all[0].length} parts of the page changed between reads in a row, so it can't say when a release happened. Give a version pattern instead.`);
+  return {
+    version: `page-${createHash("sha256").update(kept.join("\n")).digest("hex").slice(0, 12)}`, parts: kept.length, leftOut,
+    kept: [...new Set(kept.map(partHash))], learned: [...new Set(learned)], shifted: learned.some((hash) => memory.stable.has(hash))
+  };
+}
+
+async function readSite(watch: Extract<ReleaseWatch, { kind: "site" }>, read: SiteReader, at: string, page: { recorded: string | null; memory: PageMemory }) {
+  const answered = async () => {
+    const page = await read(watch.url);
+    if (page.status !== 200) throw new Error(`${watch.url} answered ${page.status}.`);
+    return page.body;
+  };
+  const body = await answered();
+  const base = { firstUsableAt: at, changes: null, read: watch.url, link: watch.url };
+  if (watch.version === undefined) {
+    const reads = [body, await answered()];
+    let found = pageFingerprint(reads, page.memory);
+    // A fingerprint that differs from the record is read again before it is believed, so a variant served twice by chance shows itself.
+    if (found.version !== page.recorded) {
+      while (reads.length < PAGE_READS_ON_CHANGE) reads.push(await answered());
+      found = pageFingerprint(reads, page.memory);
+    }
+    const noise = found.leftOut > 0 ? `, ${found.leftOut} that changed between reads left out` : "";
+    return { ...base, version: found.version, page: { kept: found.kept, learned: found.learned, shifted: found.shifted }, saw: `page ${found.version} (${found.parts} parts compared over ${reads.length} reads${noise}) at ${watch.url}` };
+  }
+  const version = findVersion(watch.version, body);
   if (!version) throw new Error(`${watch.url} answered, but its version pattern found nothing.`);
-  return { version, firstUsableAt: at, changes: null, read: watch.url, saw: `version ${version.slice(0, 120)} at ${watch.url}`, link: watch.url };
+  return { ...base, version, saw: `version ${version.slice(0, 120)} at ${watch.url}` };
 }
 
 const lookupUrl = (bundleId: string, country: string) => `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(bundleId)}&country=${country}`;
