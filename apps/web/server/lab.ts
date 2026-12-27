@@ -857,6 +857,8 @@ export function createLab(opts: LabOptions): Lab {
 
   const capture = opts.capture ?? chromiumCapture(TYPES);
   const publishFile = join(opts.stateDir, "lab-site-published.json");
+  /** Where a first Publish was sent, before it is confirmed: the Worker live there is this Lab's own. */
+  const firstFile = join(opts.stateDir, "lab-site-first.json");
   const published = (lab: Found) => {
     const saved = readJson<Record<string, unknown>>(publishFile);
     return saved?.labPath === undefined || saved.labPath === lab.path ? saved : null;
@@ -1165,7 +1167,10 @@ export function createLab(opts: LabOptions): Lab {
           const shown = new Set(review.build.shown);
           const publicPages = review.build.shown.filter((id) => review.build.files.includes(`${id}/index.html`));
           const pieces = Array.isArray(doc.pieces) ? (doc.pieces as Record<string, unknown>[]).filter((p) => p && typeof p.id === "string" && shown.has(p.id)) : [];
-          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, published: Boolean(publishedAddress(published(lab))), known: Boolean(publishedAddress(published(lab)) ?? lab.url), env, network: opts.fetch, wrangler: opts.wrangler });
+          const first = readJson<{ labPath?: string; name?: string; address?: string }>(firstFile);
+          const sentHere = first?.labPath === lab.path && first.name === press.name && first.address === press.address.href;
+          const onFirst = () => writeWhole(firstFile, JSON.stringify({ labPath: lab.path, name: press.name, address: press.address.href }));
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, published: Boolean(publishedAddress(published(lab))), known: sentHere || Boolean(publishedAddress(published(lab)) ?? lab.url), onFirst, env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
           try {
             writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
