@@ -19,7 +19,6 @@ import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
-import { CatchUpFab } from "../components/CatchUpFab.tsx";
 import { Line } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -144,7 +143,7 @@ function startingSubject(): Subject | null {
 }
 
 /** `start` is what the rover world was asked to open; `onWorld` goes back to it (views/World.tsx). */
-export function One({ start = null, onWorld }: { start?: string | null; onWorld?: () => void } = {}) {
+export function One({ start = null, onWorld, recap }: { start?: string | null; onWorld?: () => void; recap?: React.ReactNode } = {}) {
   const facts = useOneFacts();
   const { portfolio, cards, priority, flowAnswer, overHttp, connected, live, ready, unchecked, fronts: rankedFronts, held: rankedHeld } = facts;
   const board = useRead("board", (s) => s.board());
@@ -307,6 +306,7 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
         />
       )}
       <Dock
+        recap={recap}
         onSent={setSentTo}
         projects={projects}
         about={about}
@@ -411,7 +411,8 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
   const cause = over ? whole : { ...whole, members: left };
   const key = `cause:${cause.id}`;
   const soon = usePendingAnswer(key);
-  const count = cause.members.length;
+  const listed = soon && soon.kind !== "failed" ? cause.members.filter(({ card }) => soon.pending.members?.includes(card.id)) : cause.members;
+  const count = listed.length;
   const kind = soon?.kind ?? null;
   const was = useRef(kind);
   // Its own steps are heard: the result with its Undo, and the question again after Undo.
@@ -423,7 +424,7 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
     const generation = homeReadGeneration();
     // What the operator saw when they said so: a request that arrives later asks for itself.
     const members = cause.members;
-    answerSoon({ cardId: key, optionId: "fixed", label: "It's fixed", consequence: "" }, async () => {
+    return answerSoon({ cardId: key, optionId: "fixed", label: "It's fixed", consequence: "", members: members.map(({ card }) => card.id) }, async () => {
       // A page that slept through the wait asks again rather than sending late.
       if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering.");
       const results = await Promise.allSettled(
@@ -440,7 +441,7 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
     <details className="record" open>
       <summary className="t-small">{count === 1 ? "One thing is waiting on this" : `${count} things are waiting on this`}</summary>
       <ul className="one-waiting t-small">
-        {cause.members.map(({ card }) => (
+        {listed.map(({ card }) => (
           <li key={card.id}>
             <a href={cardHref(card.id)}>
               {projectOf(card.project)?.title ?? "A project"}: {inPlainWords(plainTitle(card.title), projects, "a piece of work").title}
@@ -468,8 +469,7 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
               type="button"
               className="btn btn-primary btn-large"
               onClick={() => {
-                fixed();
-                void sendNow(key);
+                if (fixed()) void sendNow(key);
               }}
             >
               Try again
@@ -477,9 +477,9 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
             <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
               Cancel
             </button>
-            {waiting}
           </>
         )}
+        {soon && waiting}
       </section>
     );
   }
@@ -636,6 +636,7 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
  * only for an urgent request. Neither takes focus or moves the box.
  */
 function Dock({
+  recap,
   projects,
   about,
   onClearAbout,
@@ -646,6 +647,7 @@ function Dock({
   urgent,
   onShowWaiting
 }: {
+  recap?: React.ReactNode;
   projects: ProjectSummary[];
   onSent: (slug: string) => void;
   about: Subject | null;
@@ -681,7 +683,7 @@ function Dock({
         </div>
       )}
       <div className="one-box">
-        <CatchUpFab />
+        {recap}
         <AskBox
           slug={slug}
           about={about?.about}

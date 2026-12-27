@@ -21,6 +21,8 @@ import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../a
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
+import { channelOf, type ReleaseWatch } from "../loop/releases.js";
+import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
 import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
@@ -1282,10 +1284,11 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
   const releases = loop.command("releases").description("Releases that reached customers: recorded from the App Store's public lookup and sites' public addresses");
   const when = (iso: string | null) => iso ? new Intl.DateTimeFormat("en-US", { timeZone: VELOCITY_TIME_ZONE, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso)) : "unknown";
   common(releases.command("show", { isDefault: true }).description("Which releases reached customers, by product (default: the last seven days); reads the record only")
-    .option("--since <date>", "Start of the window (an ISO date or time)"))
+    .option("--since <date>", "Start of the window: a day or day and time (read in Pacific time), or an ISO time with its offset"))
     .action((options: Opts & { since?: string }) => run(() => {
-      const since = options.since === undefined ? undefined : new Date(options.since);
-      if (since && Number.isNaN(since.getTime())) throw new Error(`--since ${options.since} isn't a date.`);
+      // A bare day is the start of that day where the window is shown, never midnight UTC.
+      const since = options.since === undefined ? undefined : zonedInstant(options.since, VELOCITY_TIME_ZONE) ?? undefined;
+      if (options.since !== undefined && !since) throw new Error(`--since ${options.since} isn't a date.`);
       const summary = api(options).releases({ since });
       const tracked = summary.projects.filter((project) => project.tracked);
       const unread = (places: { last: { ok: boolean } | null }[]) => places.filter((place) => !place.last?.ok).length;
@@ -1298,6 +1301,22 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
           ...project.releases.map((entry) => `    ${entry.version} (${entry.channel}), usable ${when(entry.firstUsableAt)}${entry.changes ? `: ${entry.changes.split("\n")[0].slice(0, 100)}` : ""}`),
           ...project.places.filter((place) => !place.last || !place.last.ok).map((place) => `    ${place.channel}: ${place.last ? `couldn't be read at ${when(place.last.at)}: ${place.last.note}` : "not read yet"}`)
         ])
+      ]);
+    })());
+  common(releases.command("weeks").description("This week's releases by product and the four weeks before, and finished work that hasn't reached customers yet, with who it waits on"))
+    .action((options: Opts) => run(() => {
+      const view = api(options).releaseWeeks();
+      const day = (iso: string | null) => iso ? new Intl.DateTimeFormat("en-US", { timeZone: view.timeZone, month: "short", day: "numeric" }).format(new Date(iso)) : "an unknown time";
+      const whom = { operator: "you", arcadia: "Arcadia", outside: "someone outside" } as const;
+      print(options, view, () => [
+        ...view.weeks.flatMap((week, i) => [
+          `${i === 0 ? "This week" : `${i} ${i === 1 ? "week" : "weeks"} before`} (${week.from} to ${week.to}): ${week.count} ${week.count === 1 ? "release" : "releases"} reached customers.`,
+          ...week.products.flatMap((product) => product.releases.map((release) => `  ${product.title} ${release.version}, ${day(release.firstUsableAt)}: ${release.link}`))
+        ]),
+        ...(view.notTracked.length > 0 ? [`Not tracked: ${view.notTracked.map((project) => project.title).join(", ")}.`] : []),
+        ...view.unread.map((project) => `${project.title} may be missing some: ${project.channels.join(", ")} wasn't read last time.`),
+        view.waiting.length === 0 ? "No finished work is waiting to reach customers." : "Finished, not yet with customers:",
+        ...view.waiting.map((item) => `  ${item.product}: ${item.title}. Waits on ${whom[item.waitsOn]} since ${day(item.since)}. ${item.why}`)
       ]);
     })());
   common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
@@ -1321,10 +1340,12 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       if (options.clear) watches = [];
       if (options.pattern !== undefined && options.site === undefined) throw new Error("--pattern goes with --site.");
       if (options.country !== undefined && options.app === undefined) throw new Error("--country goes with --app.");
-      if (options.app !== undefined) watches = [...watches, { kind: "app-store", bundleId: options.app, ...(options.country ? { country: options.country } : {}) }];
+      // A place already watched is replaced (a new country or pattern), never listed twice.
+      const put = (watch: ReleaseWatch) => { watches = [...watches.filter((had) => channelOf(had) !== channelOf(watch)), watch]; };
+      if (options.app !== undefined) put({ kind: "app-store", bundleId: options.app, ...(options.country ? { country: options.country } : {}) });
       if (options.site !== undefined) {
         if (options.pattern === undefined) throw new Error("A site needs --pattern <regex>: how its page shows the version it serves.");
-        watches = [...watches, { kind: "site", url: options.site, version: options.pattern }];
+        put({ kind: "site", url: options.site, version: options.pattern });
       }
       const changed = options.clear || options.app !== undefined || options.site !== undefined;
       const settings = changed ? loopApi.updateSettings(slug, { releases: watches }) : loopApi.getProject(slug).settings;

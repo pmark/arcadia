@@ -30,12 +30,13 @@ import { ExperimentPage } from "./views/ExperimentPage.tsx";
 import { LabSite } from "./views/LabSite.tsx";
 import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
+import { ReleasesPage } from "./views/Releases.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
-import { CatchUpFab } from "./components/CatchUpFab.tsx";
+import { CatchUpFab, useCatchUp, type CatchUp } from "./components/CatchUpFab.tsx";
 import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -61,6 +62,7 @@ import { STATUS_WORD } from "./design/status.ts";
  */
 export function App({ labs = false }: { labs?: boolean }) {
   const place = usePlace();
+  const recap = useCatchUp();
   // Pairing (docs/design/two-screen/README.md §3.1 rule 6) turns the session on for this device, with no ?voice=1.
   const pairs = usePairs();
   const pairing = pairs.length > 0 || place.name === "pair";
@@ -88,7 +90,7 @@ export function App({ labs = false }: { labs?: boolean }) {
           <VoiceProvider enabled={labs || pairing}>
             <TalkProvider>
               <OutboxRunner />
-              <Shell labs={labs} paired={pairing} />
+              <Shell labs={labs} paired={pairing} recap={recap} />
             </TalkProvider>
           </VoiceProvider>
         </SessionProvider>
@@ -109,7 +111,7 @@ function ProjectIcons({ children }: { children: ReactNode }) {
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
+function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap: CatchUp }) {
   const place = usePlace();
   usePersonaNames();
   const newProject = useNewProject(place.name === "new");
@@ -147,7 +149,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             {holding ? (
               <Held label={holding.label} />
             ) : one ? (
-              world ? <World /> : <One />
+              world ? <World recap={<CatchUpFab recap={recap} />} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
               <Zen />
             ) : place.name === "board" ? (
@@ -170,6 +172,8 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <HealthPage />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
+            ) : place.name === "releases" ? (
+              <ReleasesPage />
             ) : place.name === "activity" ? (
               <ActivityPage />
             ) : place.name === "vision" ? (
@@ -193,7 +197,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && <CatchUpFab />}
+        {place.name !== "remote" && !one && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && <FollowStage />}
@@ -296,7 +300,8 @@ function Places() {
  */
 function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
   // The one calm screen keeps every tool in the one menu, on a desk too.
-  const phone = usePhone() || one;
+  const narrow = usePhone();
+  const phone = narrow || one;
   const update = useAppUpdate();
   return (
     <div className="chrome-tools">
@@ -315,7 +320,7 @@ function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
       {labs && <VoiceButtons readAloud={!phone} />}
       <BringToPhoneButton phone={phone} />
       <PairChip phone={phone} />
-      {phone ? <MoreMenu labs={labs} update={update} places={one} /> : <SchemeSwitch />}
+      {phone ? <MoreMenu labs={labs} update={update} places={one} pairPhone={one && !narrow} /> : <SchemeSwitch />}
     </div>
   );
 }
@@ -326,7 +331,7 @@ function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
  * device's name and whether it is connected, live from the session. It opens
  * #/pair, where either side can Forget the pair.
  */
-function PairChip({ phone }: { phone: boolean }) {
+function PairChip({ phone, unpairedOnly = false }: { phone: boolean; unpairedOnly?: boolean }) {
   const pairs = usePairs();
   const session = useSession();
   const pair = pairs[0];
@@ -339,6 +344,7 @@ function PairChip({ phone }: { phone: boolean }) {
       </a>
     );
   }
+  if (unpairedOnly) return null;
   const me = pairDeviceId();
   const other = otherSide(pair, me);
   const on = !!session?.connected && (session.devices ?? []).some((d) => d.id === other.device);
@@ -374,7 +380,7 @@ function Weather() {
 }
 
 /** The phone header's menu: one button, a short list behind it. */
-function MoreMenu({ labs, update, places = false }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean }) {
+function MoreMenu({ labs, update, places = false, pairPhone = false }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean; pairPhone?: boolean }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -408,6 +414,7 @@ function MoreMenu({ labs, update, places = false }: { labs: boolean; update: Ret
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
           <UpdateButton update={update} menu />
+          {pairPhone && <PairChip phone={false} unpairedOnly />}
           {places && (
             <>
               <a className="btn btn-quiet menu-item" href={href({ name: "portfolio" })} onClick={() => close(false)}>

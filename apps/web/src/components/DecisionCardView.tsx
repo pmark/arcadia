@@ -3,7 +3,7 @@ import { HelpOverTime } from "./HelpOverTime.tsx";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { isDeliberate } from "../design/deliberate.ts";
-import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
+import { answerSoon, answerStateOf, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
@@ -55,7 +55,7 @@ function ReviewedCard(props: DecisionCardProps) {
     return <div className="stack" role="status">
       <p>This request changed.</p>
       <button type="button" className="btn" onClick={() => {
-        if (undoAnswer(card.id)) setRevision(card.selectionRevision);
+        if (answerStateOf(card.id)?.pending.members || undoAnswer(card.id)) setRevision(card.selectionRevision);
       }}>Review this request again</button>
     </div>;
   }
@@ -74,7 +74,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   const sealed = !!card.answer;
   // Answered elsewhere (another device, voice, Arcadia) while one waited here: the waiting one is dropped, never sent.
   useEffect(() => {
-    if (sealed && soon && soon.kind !== "sending") undoAnswer(card.id);
+    if (sealed && soon && !soon.pending.members && soon.kind !== "sending") undoAnswer(card.id);
   }, [sealed, soon, card.id]);
   const status = card.answer?.by === "arcadia" ? "idle" : sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
   // DESIGN.md §6.4: up to four options. If the loop sends more, keep the
@@ -82,7 +82,12 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   const [more, setMore] = useState(false);
   // A broken setup: no options and no Answer; Arcadia closes it when its check passes.
   if (card.kind === "fix-it" && card.fixIt) {
-    const view = <FixItCardView card={card} fixIt={card.fixIt} project={project} />;
+    const view = !sealed && soon ? (
+      <div className="stack">
+        <h2>{card.title}</h2>
+        <PendingStrip state={soon} cardId={card.id} />
+      </div>
+    ) : <FixItCardView card={card} fixIt={card.fixIt} project={project} />;
     return project ? (
       <Scope kind="project" brand={project.brand}>
         {view}
@@ -141,7 +146,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
         </>
       ) : (
         <>
-          {oneTap && soon ? (
+          {soon && (oneTap || soon.pending.members) ? (
             <PendingStrip state={soon} cardId={card.id} />
           ) : oneTap ? (
           <div className="options" role="group" aria-label="Answer with one tap">
@@ -288,6 +293,7 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
     if (waiting) undo.current?.focus({ preventScroll: true });
   }, [waiting]);
   const { pending } = state;
+  const grouped = !!pending.members;
   const left = Math.max(0, pending.due - Date.now());
   return (
     <div className="answer-soon stack" data-state={state.kind}>
@@ -296,10 +302,10 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
         <p className="grow t-small" role="status">
           {state.kind === "waiting" ? "Reply pending" : state.kind === "sending" ? "Sending" : "Couldn't send"} <b className="option-label">“{pending.label}”</b>
           {state.kind === "failed" ? `: ${state.error.message}` : "."}
-          {waiting && " Undo cancels this reply before it sends."}
+          {waiting && (grouped ? " Undo cancels the answer for the whole group." : " Undo cancels this reply before it sends.")}
         </p>
         {state.kind === "waiting" && (
-          <button ref={undo} type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)} aria-label={`Undo, keep the question open`}>
+          <button ref={undo} type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)} aria-label={grouped ? "Undo the group answer" : "Undo, keep the question open"}>
             Undo
           </button>
         )}

@@ -65,6 +65,7 @@ import {
   type TaskSession,
   type TaskStatus,
   type PortfolioVelocity,
+  type ReleasesView,
   type VelocityView,
   type StepRevisionInput,
   type StepPatch,
@@ -181,6 +182,8 @@ export interface LoopApiLike {
   /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
   projectVelocity?(slug: string): VelocityView;
   portfolioVelocity?(): PortfolioVelocity;
+  /** Releases that reached customers, by week, and finished work still waiting (src/loop/releases.ts, finishedWaiting.ts). Optional, so an older loop still serves the rest. */
+  releaseWeeks?(): ReleasesView;
   /** Sessions opened directly in coding agents (src/loop/directSessions.ts). Optional, so an older loop still serves the rest. A record only: no verb here starts or changes work. */
   directSessions?: {
     refresh(opts?: { maxAgeMs?: number }): DirectSessionsView;
@@ -1083,6 +1086,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           portfolioVelocity: () => Promise.resolve().then(() => guard(() => api.portfolioVelocity!()))
         }
       : {}),
+
+    ...(api.releaseWeeks ? { releases: () => Promise.resolve().then(() => guard(() => api.releaseWeeks!())) } : {}),
 
     doc: (slug, path) =>
       Promise.resolve().then(() => {

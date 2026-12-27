@@ -965,6 +965,58 @@ export interface PortfolioVelocity extends VelocityView {
 }
 
 /**
+ * Releases that reached customers (mirror src/loop/releases.ts ReleaseWeeks)
+ * and finished work that hasn't yet (mirror src/loop/finishedWaiting.ts).
+ * One record on the host, read as it is: the room display or a future theme
+ * reads this same shape. Facts only: no streak, score, target or reminder.
+ */
+export interface ReleaseLine {
+  version: string;
+  /** "app-store:<bundle id>" or "site:<address>". */
+  channel: string;
+  /** Where a customer finds it. */
+  link: string;
+  firstUsableAt: string;
+  changes: string | null;
+}
+
+export interface ReleaseWeek {
+  /** YYYY-MM-DD in the view's time zone, both included. */
+  from: string;
+  to: string;
+  count: number;
+  /** Every tracked product, with that week's releases (an empty list is a fact). */
+  products: { slug: string; title: string; releases: ReleaseLine[] }[];
+}
+
+export type WaitsOn = "operator" | "arcadia" | "outside";
+
+export interface FinishedWaiting {
+  project: string;
+  product: string;
+  title: string;
+  waitsOn: WaitsOn;
+  why: string;
+  /** When it was finished (merged or sent), or null when nothing says. */
+  since: string | null;
+  /** The Focus Board step that carries it. */
+  step: string;
+  link: string | null;
+}
+
+export interface ReleasesView {
+  timeZone: string;
+  /** This week first (the last seven days, today included), then the four before. */
+  weeks: ReleaseWeek[];
+  /** Products that say nothing about their releases: not counted, never zero. */
+  notTracked: { slug: string; title: string }[];
+  /** Tracked products a place of which wasn't read last time, so a week may be missing some. */
+  unread: { slug: string; title: string; channels: string[] }[];
+  /** Finished, not yet with customers, oldest first. */
+  waiting: FinishedWaiting[];
+}
+
+/**
  * The New project flow (mirror src/loop/newProject.ts). Folders are browsed
  * only inside the host's projects root (its user's home folder by default).
  */
@@ -1504,6 +1556,8 @@ export interface OperatorSource {
   velocity?(slug: string): Promise<VelocityView>;
   /** The whole portfolio's velocity, and each Project's. Absent on hosts whose loop has none. */
   portfolioVelocity?(): Promise<PortfolioVelocity>;
+  /** This week's releases by product, the four weeks before, and finished work still waiting (read-only). Absent on hosts whose loop has none. */
+  releases?(): Promise<ReleasesView>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */

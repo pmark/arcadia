@@ -50,7 +50,7 @@ type Inside = { front: string | null } | null;
 const forget = () => insideNow() && window.history.replaceState(null, "");
 const insideNow = (): Inside => (window.history.state as { world?: Inside } | null)?.world ?? null;
 
-export function World() {
+export function World({ recap }: { recap?: React.ReactNode } = {}) {
   const [visit, setVisit] = useState(() => ({ n: 0, since: lastSeen() }));
   const [inside, setInside] = useState<Inside>(() => (window.location.hash === MERGE_HASH ? { front: null } : wasAway() ? null : insideNow()));
   /** The scene as last shown on this visit, so coming back out shows what changed. */
@@ -85,7 +85,7 @@ export function World() {
     };
   }, []);
 
-  if (inside) return <One start={inside.front} onWorld={() => (insideNow() ? window.history.back() : setInside(null))} />;
+  if (inside) return <One recap={recap} start={inside.front} onWorld={() => (insideNow() ? window.history.back() : setInside(null))} />;
   return (
     <Outside
       key={visit.n}

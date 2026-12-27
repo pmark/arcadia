@@ -146,6 +146,7 @@ portfolio's meaning carried by places on that landscape:
 | Steps | routes between places | `milestone.done`, `milestone.total`, `moving` |
 | Blockers | stops on a route | `status` of blocked, failed or needs you, and `urgent` |
 | Verified milestones | infrastructure that stays built | `wins` (REQ-10), with the REQ-11 claim deciding any one-time moment |
+| Releases that reached customers | rockets, one per release from its product's base | the release record (`src/loop/releases.ts`), read as `GET /releases` (`ReleasesView.weeks`): the same facts the Releases page shows, with no streak or score |
 
 Where the model lacks a field (agents, sessions), the exploration proposes a
 pure field in the same snapshot first. The visual layer never reaches for a

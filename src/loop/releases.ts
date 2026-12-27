@@ -17,9 +17,13 @@
  * nowhere and needs no key.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import path from "node:path";
-import { writeJsonAtomic } from "./store.js";
+import vm from "node:vm";
+import { localDay } from "./rails.js";
+import { zonedInstant } from "./planBurner.js";
+import { withFileLock, writeJsonAtomic } from "./store.js";
 
 /** How one product's releases are recognized. */
 export type ReleaseWatch =
@@ -57,6 +61,8 @@ export interface ReleaseEntry {
   recordedAt: string;
   /** What was read, where and when. */
   evidence: { read: string; at: string; saw: string };
+  /** Where a customer finds it: the App Store page, or the site. Absent on lines written before links were kept (releaseLink reads them back). */
+  link?: string | null;
 }
 
 /** The last read of one channel, so a page that can't be reached shows as that, not as quiet. */
@@ -75,7 +81,12 @@ export type AppLookup = (bundleId: string, country: string) => Promise<AppReadin
 export type SiteReader = (url: string) => Promise<{ status: number; body: string }>;
 export interface ReleaseReaders { app: AppLookup; site: SiteReader }
 
-export type CheckOutcome = "release" | "rollback" | "baseline" | "same" | "not-live" | "unreadable";
+/**
+ * "unconfirmed": a site showed a version it never had, once. It is recorded
+ * only when the next read shows it too, so a pattern that catches something
+ * that changes on every load (a nonce, a time) never counts as releases.
+ */
+export type CheckOutcome = "release" | "rollback" | "baseline" | "same" | "unconfirmed" | "not-live" | "unreadable";
 export interface ReleaseCheckReport {
   checkedAt: string;
   results: { project: string; channel: string; outcome: CheckOutcome; version: string | null; note: string | null }[];
@@ -100,7 +111,8 @@ export function publicSiteProblem(value: string): string | null {
   }
   if (url.protocol !== "https:") return "A site's address must start with https://.";
   if (url.username || url.password || url.port) return "A site's address has no name, password or port in it.";
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // "localhost." is localhost: a name's trailing dots say nothing.
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (isIP(host)) return "A site's address is its public name, not a number.";
   if (!host.includes(".") || /(^|\.)(localhost|local|internal|lan|home|arpa|test|invalid)$/.test(host)) return `${host} isn't a public name, so it isn't a release customers see.`;
   return null;
@@ -178,19 +190,25 @@ export function judge(history: ReleaseEntry[], seen: { version: string; firstUsa
 /**
  * Reads each tracked project's App Store listing and sites once, and appends
  * what is new. A place that can't be read adds nothing and is noted as such.
+ * Each place's line and its last read are written as soon as it is read, each
+ * under its file's lock, so two checks at once never make a twin or lose the
+ * other's reads, and a failure part way keeps what was read before it.
  */
 export async function checkReleases(stateDir: string, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<ReleaseCheckReport> {
   const at = now.toISOString();
   const report: ReleaseCheckReport = { checkedAt: at, results: [], notTracked: projects.filter((project) => !project.releases?.length).map((project) => project.slug) };
-  const checks = readReleaseChecks(stateDir);
   for (const project of projects) {
     for (const watch of project.releases ?? []) {
       const channel = channelOf(watch);
       const note = (outcome: CheckOutcome, version: string | null, text: string | null) => {
         report.results.push({ project: project.slug, channel, outcome, version, note: text });
-        checks[key(project.slug, channel)] = { at, ok: outcome !== "unreadable", note: text, version };
+        withFileLock(checksFile(stateDir), () => {
+          const checks = readReleaseChecks(stateDir);
+          checks[key(project.slug, channel)] = { at, ok: outcome !== "unreadable", note: text, version };
+          writeJsonAtomic(checksFile(stateDir), checks);
+        });
       };
-      let seen: { version: string; firstUsableAt: string | null; changes: string | null; read: string; saw: string } | null;
+      let seen: { version: string; firstUsableAt: string | null; changes: string | null; read: string; saw: string; link: string | null } | null;
       try {
         seen = watch.kind === "app-store" ? await readApp(watch, readers.app) : await readSite(watch, readers.site, at);
       } catch (error) {
@@ -201,25 +219,30 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
         note("not-live", null, "Not on the App Store.");
         continue;
       }
-      // Re-read the record for each place, so a second check running meanwhile can't make a twin.
-      const history = readReleaseRecord(stateDir).filter((entry) => entry.project === project.slug && entry.channel === channel);
-      const verdict = judge(history, seen, watch.kind);
-      if (!verdict) {
-        note("same", seen.version, null);
-        continue;
-      }
-      const counted = verdict.kind === "release";
-      append(stateDir, {
-        kind: verdict.kind, project: project.slug, product: project.title, channel, version: seen.version, previous: verdict.previous,
-        changes: counted ? seen.changes ?? (verdict.previous ? `${verdict.previous} → ${seen.version}` : null) : null,
-        firstUsableAt: counted ? seen.firstUsableAt ?? at : null,
-        recordedAt: at,
-        evidence: { read: seen.read, at, saw: seen.saw }
+      const found = seen;
+      const last = readReleaseChecks(stateDir)[key(project.slug, channel)];
+      // Re-read the record under its lock for each place, so a second check running meanwhile can't make a twin.
+      const outcome = withFileLock(recordFile(stateDir), (): { kind: CheckOutcome; text: string | null } => {
+        const history = readReleaseRecord(stateDir).filter((entry) => entry.project === project.slug && entry.channel === channel);
+        const verdict = judge(history, found, watch.kind);
+        if (!verdict) return { kind: "same", text: null };
+        // A site's new version counts once a second read in a row shows it; it was usable from the first.
+        const firstSeen = last?.ok && last.version === found.version ? last.at : null;
+        if (watch.kind === "site" && verdict.kind !== "baseline" && !firstSeen) return { kind: "unconfirmed", text: "Seen once; it is recorded when the next read shows it too." };
+        const counted = verdict.kind === "release";
+        append(stateDir, {
+          kind: verdict.kind, project: project.slug, product: project.title, channel, version: found.version, previous: verdict.previous,
+          changes: counted ? found.changes ?? (verdict.previous ? `${verdict.previous} → ${found.version}` : null) : null,
+          firstUsableAt: counted ? (watch.kind === "site" ? firstSeen : found.firstUsableAt) ?? at : null,
+          recordedAt: at,
+          evidence: { read: found.read, at, saw: firstSeen && watch.kind === "site" ? `${found.saw}, first seen ${firstSeen}` : found.saw },
+          link: found.link
+        });
+        return { kind: verdict.kind, text: null };
       });
-      note(verdict.kind, seen.version, null);
+      note(outcome.kind, found.version, outcome.text);
     }
   }
-  writeJsonAtomic(checksFile(stateDir), checks);
   return report;
 }
 
@@ -230,16 +253,35 @@ async function readApp(watch: Extract<ReleaseWatch, { kind: "app-store" }>, look
   return {
     version: found.version, firstUsableAt: found.releasedAt, changes: found.notes?.trim() || null,
     read: lookupUrl(watch.bundleId, country),
-    saw: `version ${found.version}${found.releasedAt ? `, released ${found.releasedAt}` : ""}${found.url ? ` (${found.url})` : ""}`
+    saw: `version ${found.version}${found.releasedAt ? `, released ${found.releasedAt}` : ""}${found.url ? ` (${found.url})` : ""}`,
+    link: found.url
   };
+}
+
+/** How long a project's version pattern may run over one page before the read counts as unreadable. */
+export const VERSION_PATTERN_MS = 1_000;
+
+/**
+ * The first group of a project's version pattern in a page, or null. The
+ * pattern is the operator's, run over a page from the internet: it runs with
+ * a time limit, so one that backtracks without end can't stall the host.
+ */
+export function findVersion(pattern: string, body: string, limitMs = VERSION_PATTERN_MS): string | null {
+  try {
+    const found = vm.runInNewContext("(() => { const m = new RegExp(pattern).exec(body); return m && m[1] != null ? String(m[1]) : null; })()", { pattern, body }, { timeout: limitMs }) as string | null;
+    return found?.trim() || null;
+  } catch (error) {
+    if ((error as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new Error(`The version pattern took longer than ${limitMs / 1000} s on the page, so it wasn't read. Make the pattern simpler.`, { cause: error });
+    throw error;
+  }
 }
 
 async function readSite(watch: Extract<ReleaseWatch, { kind: "site" }>, read: SiteReader, at: string) {
   const page = await read(watch.url);
   if (page.status !== 200) throw new Error(`${watch.url} answered ${page.status}.`);
-  const version = new RegExp(watch.version).exec(page.body)?.[1]?.trim();
+  const version = findVersion(watch.version, page.body);
   if (!version) throw new Error(`${watch.url} answered, but its version pattern found nothing.`);
-  return { version, firstUsableAt: at, changes: null, read: watch.url, saw: `version ${version.slice(0, 120)} at ${watch.url}` };
+  return { version, firstUsableAt: at, changes: null, read: watch.url, saw: `version ${version.slice(0, 120)} at ${watch.url}`, link: watch.url };
 }
 
 const lookupUrl = (bundleId: string, country: string) => `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(bundleId)}&country=${country}`;
@@ -259,12 +301,44 @@ export const appStoreLookup: AppLookup = async (bundleId, country) => {
   return { version: found.version, releasedAt: text(found.currentVersionReleaseDate), notes: text(found.releaseNotes), url: text(found.trackViewUrl) };
 };
 
+/** Whether an address is the host's own, a private network's, link-local, shared, multicast or reserved: never a public site. */
+export function privateAddress(ip: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+  if (mapped) return privateAddress(mapped);
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  }
+  if (isIP(ip) === 6) {
+    const v6 = ip.toLowerCase();
+    return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("ff");
+  }
+  return true;
+}
+
+export type NameResolver = (host: string) => Promise<string[]>;
+const systemResolver: NameResolver = async (host) => (await lookup(host, { all: true, verbatim: true })).map((found) => found.address);
+
+/** Refuses a public-looking name that resolves to a private or local address, so a site watch can't reach the host's own network. */
+export async function refusePrivateName(address: string, resolve: NameResolver = systemResolver): Promise<void> {
+  const host = new URL(address).hostname.replace(/\.+$/, "");
+  let found: string[];
+  try {
+    found = await resolve(host);
+  } catch (error) {
+    throw new Error(`${address} couldn't be reached (${error instanceof Error ? error.message : String(error)}).`, { cause: error });
+  }
+  if (found.length === 0 || found.some(privateAddress)) throw new Error(`${host} points at a private or local address, so it isn't a release customers see.`);
+}
+
 /** One public GET with no cookies or keys, following at most four redirects, each to a public https address. */
 export const publicSiteReader: SiteReader = async (address) => {
   let url = address;
   for (let hop = 0; hop <= 4; hop++) {
     const problem = publicSiteProblem(url);
     if (problem) throw new Error(problem);
+    await refusePrivateName(url);
     let response: Response;
     try {
       response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), credentials: "omit", headers: { "user-agent": "ArcadiaReleases/1" } });
@@ -315,4 +389,80 @@ export function releaseSummary(stateDir: string, projects: ReleaseProject[], sin
     return { slug: project.slug, title: project.title, tracked: true, releases, places: [...channels].map((channel) => ({ channel, last: checks[key(project.slug, channel)] ?? null })) };
   });
   return { since: since.toISOString(), until: until.toISOString(), count: rows.reduce((sum, row) => sum + (row.tracked ? row.releases.length : 0), 0), projects: rows };
+}
+
+/** Where a customer finds a release: its own link, else the site it was read on, else the App Store page its evidence names, else the lookup read. */
+export function releaseLink(entry: ReleaseEntry): string {
+  if (entry.link) return entry.link;
+  if (entry.channel.startsWith("site:")) return entry.channel.slice("site:".length);
+  return /\((https:\/\/apps\.apple\.com\/[^\s)]+)\)/.exec(entry.evidence?.saw ?? "")?.[1] ?? entry.evidence?.read ?? "";
+}
+
+/** How many weeks the view shows: this week and the four before it. */
+export const RELEASE_WEEKS = 5;
+
+/** One release as a view shows it. */
+export interface ReleaseLine {
+  version: string;
+  channel: string;
+  link: string;
+  firstUsableAt: string;
+  changes: string | null;
+}
+
+/** One week: seven calendar days in the operator's time zone, `from` and `to` included. */
+export interface ReleaseWeek {
+  /** YYYY-MM-DD */
+  from: string;
+  to: string;
+  count: number;
+  /** Every tracked product, with the releases that reached customers that week (none is a fact too). */
+  products: { slug: string; title: string; releases: ReleaseLine[] }[];
+}
+
+export interface ReleaseWeeks {
+  timeZone: string;
+  /** This week first (the last seven days, today included), then the four before it. */
+  weeks: ReleaseWeek[];
+  /** Products that say nothing about their releases: not counted, never zero. */
+  notTracked: { slug: string; title: string }[];
+  /** Tracked products with a place whose last read failed (or that was never read), so a week may be missing some. */
+  unread: { slug: string; title: string; channels: string[] }[];
+}
+
+function dayShift(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/**
+ * This week's releases by product and the four weeks before, from the record
+ * alone. A week is seven calendar days in `timeZone`; this week ends today.
+ * It states what happened and nothing else: no streak, score or target.
+ */
+export function releaseWeeks(stateDir: string, projects: ReleaseProject[], now: Date, timeZone: string): ReleaseWeeks {
+  const today = localDay(now, timeZone);
+  const startOf = (day: string) => zonedInstant(day, timeZone) ?? new Date(`${day}T00:00:00Z`);
+  const weeks = Array.from({ length: RELEASE_WEEKS }, (_, i): ReleaseWeek => {
+    const to = dayShift(today, -7 * i);
+    const from = dayShift(to, -6);
+    const summary = releaseSummary(stateDir, projects, startOf(from), new Date(startOf(dayShift(to, 1)).getTime() - 1));
+    const products = summary.projects.flatMap((project) => project.tracked ? [{
+      slug: project.slug, title: project.title,
+      releases: project.releases.map((entry) => ({ version: entry.version, channel: entry.channel, link: releaseLink(entry), firstUsableAt: entry.firstUsableAt ?? entry.recordedAt, changes: entry.changes }))
+        .sort((a, b) => Date.parse(b.firstUsableAt) - Date.parse(a.firstUsableAt))
+    }] : []);
+    return { from, to, count: summary.count, products };
+  });
+  const now0 = releaseSummary(stateDir, projects, now, now);
+  return {
+    timeZone,
+    weeks,
+    notTracked: now0.projects.flatMap((project) => project.tracked ? [] : [{ slug: project.slug, title: project.title }]),
+    unread: now0.projects.flatMap((project) => {
+      if (!project.tracked) return [];
+      const channels = project.places.filter((place) => !place.last?.ok).map((place) => place.channel);
+      return channels.length > 0 ? [{ slug: project.slug, title: project.title, channels }] : [];
+    })
+  };
 }
