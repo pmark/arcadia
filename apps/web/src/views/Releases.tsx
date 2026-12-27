@@ -17,6 +17,9 @@ import { WAITS_ON_WORDS, channelWords, countWords, momentWords, releasesSentence
 
 const OFF = "This host can't show releases yet.";
 
+/** Imported deploys that can't be judged: listed, never counted. */
+const unknownWords = (n: number) => `${n} ${n === 1 ? "deploy" : "deploys"} that week can't be judged, so ${n === 1 ? "it isn't" : "they aren't"} counted (unknown).`;
+
 export function ReleasesPage() {
   const read = useRead("releases", (s) => (s.releases ? s.releases() : Promise.reject(new OperatorError("unavailable", OFF))));
   return (
@@ -51,19 +54,25 @@ export function ReleasesBody({ view }: { view: ReleasesView }) {
             {weekName(week, i)}
           </h2>
           <p className="t-small">{countWords(week.count)}.</p>
-          {week.products.some((product) => product.releases.length > 0) && (
+          {week.products.some((product) => product.releases.length > 0 || (product.unknown?.length ?? 0) > 0) && (
             <ul className="stack releases-products">
-              {week.products.filter((product) => product.releases.length > 0).map((product) => (
+              {week.products.filter((product) => product.releases.length > 0 || (product.unknown?.length ?? 0) > 0).map((product) => (
                 <li key={product.slug}>
                   <h3 className="t-label">{product.title}</h3>
                   <ul className="stack">
                     {product.releases.map((release) => (
                       <li key={`${release.channel} ${release.version}`} className="t-small">
                         {release.version} on {channelWords(release.channel)}, usable {momentWords(release.firstUsableAt, view.timeZone)}
-                        {release.changes ? `: ${release.changes.split("\n")[0].slice(0, 140)}` : ""} · <ExtLink url={release.link} />
+                        {release.changes ? `: ${release.changes.split("\n")[0].slice(0, 140)}` : ""}
+                        {release.addedLater ? " (added later)" : ""} · <ExtLink url={release.link} />
                       </li>
                     ))}
                   </ul>
+                  {(product.unknown?.length ?? 0) > 0 && (
+                    <p className="t-small muted">
+                      {unknownWords(product.unknown!.length)}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

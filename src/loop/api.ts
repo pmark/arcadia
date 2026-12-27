@@ -84,7 +84,8 @@ import {
 import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
-import { appStoreLookup, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWeeks } from "./releases.js";
+import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
+import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
@@ -688,6 +689,38 @@ export class LoopApi {
    */
   async checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
     return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  /**
+   * Adds a project's past releases from public evidence (releaseImport.ts):
+   * each watched app's App Store version history, and with `deploys`, a
+   * watched site's production deploy checks on GitHub. Reads only; each line
+   * is marked as added later, and a version the record already has is never
+   * added again. `dryRun`: says what it would add and writes nothing.
+   */
+  async importPastReleases(slug: string, options: { since: Date; until?: Date; deploys?: DeploySource & { site: string }; dryRun?: boolean },
+    readers: { app: AppLookup; page: SiteReader; github: GithubGet }): Promise<PastReleaseImport> {
+    const project = this.getProject(slug);
+    const watches = project.settings.releases ?? [];
+    const until = options.until ?? this.clock();
+    if (!(options.since.getTime() < until.getTime())) throw new Error("--since must be before now.");
+    const window = { since: options.since, until };
+    const deploys = options.deploys;
+    if (deploys) {
+      const problem = repoProblem(deploys.repo);
+      if (problem) throw new Error(problem);
+      if (!watches.some((watch) => watch.kind === "site" && channelOf(watch) === `site:${deploys.site}`)) throw new Error(`${slug} doesn't watch ${deploys.site}. Watch it first: arcadia loop releases watch ${slug} --site ${deploys.site}`);
+      if (deploys.branches.length === 0 || deploys.paths.length === 0 || !deploys.check.trim()) throw new Error("A site's deploys need the branches it deployed from, its deploy check's name and the paths a visitor gets.");
+    }
+    const apps = watches.filter((watch): watch is Extract<ReleaseWatch, { kind: "app-store" }> => watch.kind === "app-store");
+    if (apps.length === 0 && !deploys) throw new Error(`${slug} watches no App Store app, so there is nothing to import without --deploys.`);
+    const lines: PastLine[] = [];
+    for (const app of apps) lines.push(...await appStoreHistory(app, window, readers.app, readers.page));
+    if (deploys) lines.push(...await productionDeploys(deploys, deploys.site, window, readers.github));
+    return {
+      project: slug, since: window.since.toISOString(), until: until.toISOString(), dryRun: options.dryRun === true,
+      lines: recordPastLines(this.store.stateDir, { slug, title: project.title }, lines, this.clock(), options.dryRun === true)
+    };
   }
 
   /** Releases that reached customers in a window (default: the last seven days), by product, from the record alone. */

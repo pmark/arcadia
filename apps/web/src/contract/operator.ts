@@ -978,6 +978,8 @@ export interface ReleaseLine {
   link: string;
   firstUsableAt: string;
   changes: string | null;
+  /** Added later from public evidence, not read at the time. */
+  addedLater?: true;
 }
 
 export interface ReleaseWeek {
@@ -986,7 +988,7 @@ export interface ReleaseWeek {
   to: string;
   count: number;
   /** Every tracked product, with that week's releases (an empty list is a fact). */
-  products: { slug: string; title: string; releases: ReleaseLine[] }[];
+  products: { slug: string; title: string; releases: ReleaseLine[]; unknown?: ReleaseLine[] }[];
 }
 
 export type WaitsOn = "operator" | "arcadia" | "outside";

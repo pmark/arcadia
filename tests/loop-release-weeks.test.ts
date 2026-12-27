@@ -68,8 +68,8 @@ describe("this week's releases and the four weeks before", () => {
     ]);
     const [thisWeek] = view.weeks;
     expect(thisWeek.products).toEqual([
-      { slug: "ppn", title: "PPN", releases: [{ version: "b9", channel: "site:https://ppn.example.com/", link: "https://ppn.example.com/", firstUsableAt: "2026-12-21T08:30:00Z", changes: null }] },
-      { slug: "trek", title: "TREK", releases: [{ version: "1.2", channel: "app-store:com.example.trek", link: "https://apps.apple.com/app/id1", firstUsableAt: "2026-12-26T18:00:00Z", changes: "Faster maps." }] }
+      { slug: "ppn", title: "PPN", releases: [{ version: "b9", channel: "site:https://ppn.example.com/", link: "https://ppn.example.com/", firstUsableAt: "2026-12-21T08:30:00Z", changes: null }], unknown: [] },
+      { slug: "trek", title: "TREK", releases: [{ version: "1.2", channel: "app-store:com.example.trek", link: "https://apps.apple.com/app/id1", firstUsableAt: "2026-12-26T18:00:00Z", changes: "Faster maps." }], unknown: [] }
     ]);
     // A product with none in a week is still listed, with none: that is a fact. One that isn't tracked never is.
     expect(view.weeks[2].products.map((product) => [product.slug, product.releases.length])).toEqual([["ppn", 0], ["trek", 0]]);

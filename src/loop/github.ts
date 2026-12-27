@@ -21,8 +21,8 @@ export const githubMergeCheck: MergeCheck = (url, options) => {
   });
 };
 
-/** Runs `gh api <path>` and parses its JSON, or rejects with gh's own words. */
-function ghJson(apiPath: string): Promise<unknown> {
+/** Runs `gh api <path>` (a GET: no method or fields are ever passed) and parses its JSON, or rejects with gh's own words. */
+export function ghJson(apiPath: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     execFile("gh", ["api", apiPath], { encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
