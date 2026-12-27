@@ -252,11 +252,13 @@ function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }:
             {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
           </a>}
         </div>
-        <div className="row one-quiet">
-          <button type="button" className="btn btn-quiet" onClick={onLater}>
-            Not now
-          </button>
-        </div>
+        {!onOpenStep && (
+          <div className="row one-quiet">
+            <button type="button" className="btn btn-quiet" onClick={onLater}>
+              Not now
+            </button>
+          </div>
+        )}
         {exact && <Exact words={exact} />}
       </section>
     </Scope>

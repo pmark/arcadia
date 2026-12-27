@@ -237,6 +237,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
         question: "SAMPLE urgent question", body: "SAMPLE: answer later.", recommended: 0,
         options: [{ label: "Yes", consequence: "SAMPLE: go." }, { label: "No", consequence: "SAMPLE: stop." }]
       });
+      w.api.observeRequestWaits();
       await wake(page);
       await expect(list.getByRole("button", { name: /SAMPLE urgent question/ })).toBeVisible();
       await expect(message).toBeFocused();

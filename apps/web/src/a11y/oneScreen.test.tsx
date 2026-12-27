@@ -113,6 +113,7 @@ describe("the one calm screen", () => {
     rankStep();
     await draw(true);
     const address = location.href;
+    expect(button("Not now")).toBeUndefined();
     await press("Open it");
     const draft = document.querySelector<HTMLTextAreaElement>(".one-front textarea")!;
     expect(draft.value).not.toBe("");
