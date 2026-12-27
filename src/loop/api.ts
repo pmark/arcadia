@@ -83,6 +83,7 @@ import {
 import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
+import { appStoreLookup, checkReleases, publicSiteReader, releaseSummary, releaseWatchesProblem, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary } from "./releases.js";
 import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -659,9 +660,40 @@ export class LoopApi {
       if (problem) throw new Error(problem);
     }
     if (settings.links !== undefined) settings = { ...settings, links: checkPlaceLinks(settings.links) };
+    if (settings.releases !== undefined) {
+      const problem = releaseWatchesProblem(settings.releases);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
+    });
+  }
+
+  /**
+   * Reads each tracked project's App Store listing and public sites once and
+   * appends what is new to the host's release record (releases.ts). Reads only:
+   * no repository, deploy, sign-in or key is touched.
+   */
+  checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
+    return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  /** Releases that reached customers in a window (default: the last seven days), by product, from the record alone. */
+  releases(window: { since?: Date; until?: Date } = {}): ReleaseSummary {
+    const until = window.until ?? this.clock();
+    return releaseSummary(this.store.stateDir, this.releaseProjects(), window.since ?? new Date(until.getTime() - 7 * 86_400_000), until);
+  }
+
+  private releaseProjects(): ReleaseProject[] {
+    return this.store.listProjectSlugs().flatMap((slug) => {
+      try {
+        const project = this.store.readProject(slug);
+        return project ? [{ slug, title: project.title, releases: project.settings.releases }] : [];
+      } catch {
+        // One unreadable project file mustn't stop the others being read.
+        return [];
+      }
     });
   }
 

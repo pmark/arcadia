@@ -145,6 +145,19 @@ A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved agai
 
 In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
 
+### Releases that reached customers
+
+The North Star's measure (`NORTH_STAR.md`, gate `weekly-releases`) is one append-only record on the host, `<state>/releases.jsonl` (`src/loop/releases.ts`). Each line is one entry: the project and its title (the product), the channel, the version and the one before, what changed, when a customer could first use it, when it was recorded and the evidence (the address read, when, and what it showed). Lines are only ever added.
+
+Each project says how its releases are recognized in its settings (`releases`, set with `arcadia loop releases watch <slug>`): its App Store app by public bundle id, and any public https sites with a pattern whose first group finds the version the page serves (a build id in a meta tag, say). A project without that is **not tracked**, and the count shows it as such, never as 0. Only two reads feed the record, so merged code, an internal deploy or an app still in review never counts:
+
+- **An app:** Apple's public lookup (`itunes.apple.com/lookup`), which lists only the version anyone can download. A version in review doesn't show there. A new version is a release dated by the store's own release date, with its release notes as what changed.
+- **A site:** its public address, read with no cookies or keys, following at most four redirects, each to a public https name. A new version is a release, usable by the time of the read that first saw it. A site's first read is its **baseline**: it was already up, and when it went up is unknown, so it isn't counted.
+
+Reading the same version again adds nothing. Going back to a version the channel had before adds a **rollback** line, never counted, and coming forward again to one already recorded isn't a second release. A place that can't be read (no answer, not 200, or the pattern finds nothing) adds nothing; `<state>/release-checks.json` keeps each place's last read, and the count says a project "may be missing some" while one of its places isn't read. When counting, each channel's version counts once even if a line was ever written twice.
+
+`arcadia loop releases check` reads every place once; in the app, `ARCADIA_BOARD_REFRESH=1` also reads them on the board refresh timer. `arcadia loop releases` shows the last seven days by product (`--since` for another window). Reading is all this does: it writes nothing in any project's repository, deploys nothing, signs in nowhere and needs no key.
+
 ### Every board project has a coordinator
 
 A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.

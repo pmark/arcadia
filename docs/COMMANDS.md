@@ -2722,6 +2722,16 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `launch <code>` | Launch one Focus Board agent step now; the loop's stop, caps and spend guard still hold (`--harness`, `--provider`, `--worker`; see [Loop workers](#loop-workers-a-harness-or-a-custom-command)). |
 | `serve` | Serve the operator web app on `127.0.0.1:3031` (needs `ARCADIA_OPERATOR_APP=1`; the coordinator chat also needs `ARCADIA_COORDINATOR_CHAT`, the phone-and-screen session `ARCADIA_OPERATOR_SESSION=1`; `--port`, `--allow-host`). |
 
+### Releases that reached customers
+
+`arcadia loop releases` keeps the host's record of which releases reached customers. See [loop.md](loop.md) "Releases that reached customers".
+
+| Verb | Purpose |
+| --- | --- |
+| `releases [--since <date>]` | Which releases reached customers, by product (default: the last seven days), from the host's record alone. A project that says nothing about its releases shows "not tracked", never 0. |
+| `releases check` | Read each tracked project's App Store listing (Apple's public lookup) and public sites once, and append new releases to the record. No sign-in, key or deploy. |
+| `releases watch <slug>` | Show or set how a project's releases are recognized: `--app <bundleId>` (`--country`, default `us`), `--site <https address> --pattern <regex>` (its first group is the version the page serves), `--clear`. |
+
 ### Loop workers: a harness or a custom command
 
 `loop tick`, `loop run` and `loop launch` start workers. Two flags choose what

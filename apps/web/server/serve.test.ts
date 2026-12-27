@@ -347,6 +347,26 @@ describe("refreshing the Focus Board over HTTP", () => {
       await new Promise((r) => served.server.close(r));
     }
   });
+
+  it("reads releases on the refresh timer, and a failed read only logs", async () => {
+    const { api, stateDir } = loop();
+    api.importBoard(withPr);
+    let reads = 0;
+    const lines: string[] = [];
+    const releases = async () => {
+      reads += 1;
+      throw new Error("The App Store answered 503.");
+    };
+    const reader = async (url: string) => ({ url, repo: "acme/docs", number: 5, title: "Docs", state: "open" as const, checks: "passing" as const, mergeable: "clean" as const, mergedAt: null });
+    const served = await serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" }, refresh: { reader, releases, everyMinutes: 15 }, log: (line) => lines.push(line) });
+    try {
+      for (let i = 0; i < 40 && !lines.some((line) => line.startsWith("Reading releases")); i += 1) await new Promise((r) => setTimeout(r, 25));
+      expect(reads).toBe(1);
+      expect(lines).toContain("Reading releases failed: The App Store answered 503.");
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
 });
 
 describe("task sessions over HTTP", () => {
