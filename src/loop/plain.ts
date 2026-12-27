@@ -299,6 +299,7 @@ function permitRow(tool: string, input: Record<string, unknown>, context: PlainC
   }
   if (Object.hasOwn(GITHUB_TOOLS, tool)) return githubToolRow(GITHUB_TOOLS[tool], input, context);
   if (tool === "mcp__codex_apps__github__create_pull_request" || tool === "mcp__codex_apps__github__update_pull_request") return pullRequestToolRow(tool, input, context);
+  if (tool === "mcp__codex_apps__github__create_issue") return issueToolRow(input, context);
   if (tool === "WebFetch") {
     const host = safeHost(text("url"));
     return host ? webRow(host) : unknown();
@@ -534,6 +535,45 @@ function pullRequestRow(context: PlainContext): PlainAsk {
   };
 }
 
+/** A new issue on the project's own repository: how every agent reports a bug it found (AGENTS.md). The operator said yes to new ones only (2026-12-27). */
+function newIssueRow(context: PlainContext): PlainAsk {
+  return {
+    sentence: `The builder wants to file a new issue${on(context)}, to report something it found.`,
+    happens: "A new issue opens on the project's own GitHub repository; nothing else there changes",
+    undo: "Partly: it can be closed, but people may have read it",
+    cost: "Free",
+    seenBy: "People who can see the project on GitHub: everyone, if it is public",
+    tier: "routine",
+    safe: ALLOW_ONCE
+  };
+}
+
+/**
+ * Whether an issue's words name someone ("@name"), who would hear of it: messaging a person still asks. GitHub tells no one
+ * inside code, but only plain `code` closed on its own line is taken as such: any other backtick could leave the name outside it.
+ */
+function namesSomeone(text: string): boolean {
+  const plainCode = !/\\|``/.test(text) && text.split("\n").every((line) => (line.match(/`/g) ?? []).length % 2 === 0);
+  return /(^|\W)@[A-Za-z0-9]/.test(plainCode ? text.replace(/`[^`\n]*`/g, " ") : text);
+}
+const ISSUE_TITLE = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && value.length <= 256 && !namesSomeone(value);
+const ISSUE_BODY = (value: unknown): value is string => PR_TEXT(value) && !namesSomeone(value as string);
+const ISSUE_LABEL = /^[\w][\w .:-]{0,49}$/;
+
+/** Codex's GitHub app filing a new issue: a title, a body and labels, on the project's own repository. Naming people (assignees) asks. */
+function issueToolRow(input: Record<string, unknown>, context: PlainContext): PlainAsk {
+  const allowed: Record<string, (value: unknown) => boolean> = {
+    repository_full_name: (value) => typeof value === "string",
+    title: ISSUE_TITLE,
+    body: ISSUE_BODY,
+    labels: (value) => Array.isArray(value) && value.every((label) => typeof label === "string" && ISSUE_LABEL.test(label))
+  };
+  const keys = Object.keys(input);
+  if (!keys.includes("repository_full_name") || !keys.includes("title") || !keys.every((key) => Object.hasOwn(allowed, key) && allowed[key](input[key]))) return unknown();
+  if (!context.repo || ghRepoName(String(input.repository_full_name)) !== context.repo.toLowerCase()) return unknown();
+  return newIssueRow(context);
+}
+
 function pullRequestTextRow(context: PlainContext): PlainAsk {
   return {
     sentence: `The builder wants to update the description of a pull request${on(context)}.`,
@@ -701,6 +741,8 @@ interface Piece {
   github?: { why?: string };
   /** For "share": it opens the builder's own pull request, or rewords one, on the project's own repository. */
   pullRequest?: "open" | "text";
+  /** For "share": it files a new issue on the project's own repository, its text in the command itself or partly in a file. */
+  issue?: "words" | "file";
   /** For "github": what changes there, in a few words. */
   change?: string;
   /** git archive of its own copy: what it writes out is only files the copy already tracks. */
@@ -876,7 +918,11 @@ function bashRowFor(pieces: string[][], classified: Piece[], context: PlainConte
       };
     }
     case "share":
-      if (classified.every((piece) => piece.kind !== "share" || piece.pullRequest) && pieces.every((words, index) => classified[index].routine || routineTemplate(words))) {
+      if (classified.every((piece) => piece.kind !== "share" || piece.pullRequest || piece.issue) && pieces.every((words, index) => classified[index].routine || routineTemplate(words))) {
+        // An issue is the one more people may read, so its sentence speaks for the whole command.
+        // A file is read now and sent later: anything beside it could change it in between, so only the command alone is certain.
+        if (classified.some((piece) => piece.issue === "file") && classified.length > 1) return { ...newIssueRow(context), tier: "always-ask", safe: DONT_ALLOW, why: "Its text comes from a file that another part of the command could change, so Arcadia can't be sure what would be posted. The issue command by itself needs no card." };
+        if (classified.some((piece) => piece.issue)) return newIssueRow(context);
         return classified.some((piece) => piece.pullRequest === "open") ? pullRequestRow(context) : pullRequestTextRow(context);
       }
       return {
@@ -2077,6 +2123,8 @@ function ghPiece(args: string[], where: Where): Piece {
     if (own) return { kind: "share", routine: true, pullRequest: own };
   }
   if (group === "pr" && verb === "create") return { kind: "share" };
+  const issue = group === "issue" && verb === "create" ? ownNewIssue(rest, where) : group === "api" ? ownIssuePost(args.slice(1), where) : null;
+  if (issue) return { kind: "share", routine: true, issue };
   if ((group === "pr" || group === "issue") && (verb === "comment" || verb === "create" || verb === "review" || verb === "close" || verb === "edit")) return { kind: "message" };
   if (group === "run" && (verb === "rerun" || verb === "cancel" || verb === "delete")) {
     return { kind: "github", change: verb === "rerun" ? "A test run starts again on GitHub" : verb === "cancel" ? "A test run on GitHub is stopped" : "A test run's record on GitHub is deleted" };
@@ -2265,6 +2313,79 @@ function ownPullRequest(verb: "create" | "edit", args: string[], where: Where): 
   if (repo !== null) return ghRepoName(repo) === where.repo.toLowerCase() ? (verb === "create" ? "open" : "text") : null;
   // Without --repo, gh uses the repository of the folder it runs in: only the top of its own copy is certain.
   return where.confirmedCwd && where.cwds.every((cwd) => cwd === "") ? (verb === "create" ? "open" : "text") : null;
+}
+
+/** The words of an issue's body file, from its own copy or the scratch folder, or null when it can't be read now. */
+function issueFile(file: string | undefined, where: Where): string | null {
+  if (file === undefined || secretFile(file) || !(scratchPlace(file, where) || ownPath(file, where) || artifactsPlace(file, where))) return null;
+  if (!path.isAbsolute(file) && !(where.root && where.confirmedCwd && where.cwds.every((cwd) => cwd === ""))) return null;
+  try {
+    const real = fs.realpathSync(path.resolve(where.root ?? "/", file));
+    return !secretFile(real) && fs.statSync(real).isFile() && fs.statSync(real).size <= 65_536 ? fs.readFileSync(real, "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** "gh issue create" with a title, a body and labels, on the project's own repository. Any other option (--assignee, --project, --web) asks. */
+function ownNewIssue(args: string[], where: Where): "words" | "file" | null {
+  if (!where.repo) return null;
+  let repo: string | null = null;
+  let title = false;
+  let body = false;
+  let file = false;
+  for (let index = 0; index < args.length; index += 2) {
+    const [option, value] = [args[index], args[index + 1]];
+    if (value === undefined) return null;
+    if (option === "--title" || option === "-t") {
+      if (title || !ISSUE_TITLE(value)) return null;
+      title = true;
+    } else if (option === "--body" || option === "-b") {
+      if (body || !ISSUE_BODY(value)) return null;
+      body = true;
+    } else if (option === "--body-file" || option === "-F") {
+      if (body || !ISSUE_BODY(issueFile(value, where))) return null;
+      body = file = true;
+    } else if (option === "--label" || option === "-l") {
+      if (!value.split(",").every((label) => ISSUE_LABEL.test(label))) return null;
+    } else if (option === "--repo" || option === "-R") {
+      if (repo !== null) return null;
+      repo = value;
+    } else return null;
+  }
+  // Without a title or a body, gh asks for them in a prompt or an editor.
+  if (!title || !body) return null;
+  const own = repo !== null ? ghRepoName(repo) === where.repo.toLowerCase() : where.confirmedCwd && where.cwds.every((cwd) => cwd === "");
+  return own ? (file ? "file" : "words") : null;
+}
+
+/** "gh api repos/<own>/issues --method POST -f title=…": files a new issue and nothing else. */
+function ownIssuePost(args: string[], where: Where): "words" | "file" | null {
+  if (!where.repo) return null;
+  let method = "";
+  let address = "";
+  let title = false;
+  let body = false;
+  let file = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-X" || arg === "--method") method = (args[++index] ?? "").toUpperCase();
+    else if (arg === "-F" || arg === "-f" || arg === "--field" || arg === "--raw-field") {
+      const match = /^(title|body|labels\[\])=(.*)$/s.exec(args[++index] ?? "");
+      if (!match) return null;
+      const fromFile = arg !== "-f" && arg !== "--raw-field" && match[2].startsWith("@");
+      const value = fromFile ? issueFile(match[2].slice(1), where) : match[2];
+      if (match[1] === "title" ? !ISSUE_TITLE(value) : match[1] === "body" ? !ISSUE_BODY(value) : value === null || !ISSUE_LABEL.test(value)) return null;
+      if (match[1] === "title" ? title : match[1] === "body" && body) return null;
+      title ||= match[1] === "title";
+      body ||= match[1] === "body";
+      file ||= fromFile;
+    } else if (arg === "--jq" || arg === "-q") {
+      if (!GH_JQ.test(args[++index] ?? "")) return null;
+    } else if (!arg.startsWith("-") && address === "") address = arg;
+    else return null;
+  }
+  return method === "POST" && title && body && address.toLowerCase() === `repos/${where.repo.toLowerCase()}/issues` ? (file ? "file" : "words") : null;
 }
 
 /** "gh api repos/<own>/…" read with GET, at most a --jq filter: it reads the project's own repository and nothing else. */
