@@ -9,7 +9,41 @@ export type PriorityFacts = {
   effortMinutes: number | null;
 };
 
-export type RankedWork = PriorityFacts & {
+/** What the shared item says about effort, waiting work and a pull request's change (workSnapshot.ts). */
+export type RequestFacts = Pick<WorkItem, "effort" | "waitsOn" | "changes">;
+
+const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`);
+
+/** What waits on it, by name, or that nothing else does. Null when the plans behind it disagree, so nobody can say. */
+export function waitsOnWords(waitsOn: readonly string[] | null | undefined): string | null {
+  if (!waitsOn) return null;
+  if (waitsOn.length === 0) return "Nothing else waits on it";
+  const shown = quoted(waitsOn.slice(0, 3));
+  const rest = waitsOn.length - shown.length;
+  const list = rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.length === 1 ? shown[0] :
+    `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
+  return `${list} ${waitsOn.length === 1 ? "waits" : "wait"} on it`;
+}
+
+/** The estimate and where it comes from, or null: with nothing to go on, say nothing. */
+export function effortLine(effort: WorkItem["effort"]): string | null {
+  if (!effort) return null;
+  const amount = `about ${effort.minutes} min`;
+  return effort.from === "instructions" ? `${amount}, by its instructions` : `${amount}, going by past answers like it`;
+}
+
+/** One plain sentence of facts from the shared item. Nothing is said that the records don't give. */
+export function requestExplanation(facts: RequestFacts & Pick<PriorityFacts, "consequenceAt" | "actionableAt">): string {
+  const parts = [waitsOnWords(facts.waitsOn) ?? "Its plan's records disagree, so what waits on it isn't counted"];
+  if (facts.changes) parts.push(`the pull request: ${facts.changes.replace(/[.!?]$/, "")}`);
+  if (facts.consequenceAt) parts.push(`consequence due ${facts.consequenceAt.slice(0, 10)} UTC`);
+  if (facts.actionableAt) parts.push(`ready since ${facts.actionableAt.slice(0, 10)} UTC`);
+  const effort = effortLine(facts.effort);
+  if (effort) parts.push(effort);
+  return `${parts.join(", ")}.`;
+}
+
+export type RankedWork = PriorityFacts & RequestFacts & {
   id: string;
   project: string;
   title: string;
@@ -51,13 +85,10 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
       actionableAt: item.firstActionableAt,
       effortMinutes: item.effortMinutes
     };
-    const parts = [facts.impact === null ? "Blocking impact is unknown" : facts.impact === 0 ? "No dependent work is waiting" :
-      `Unblocks ${facts.impact} ${facts.impact === 1 ? "step" : "steps"}`];
-    if (facts.consequenceAt) parts.push(`consequence due ${facts.consequenceAt.slice(0, 10)} UTC`);
-    if (facts.actionableAt) parts.push(`ready since ${facts.actionableAt.slice(0, 10)} UTC`);
-    parts.push(facts.effortMinutes === null ? "effort is unknown" : `about ${facts.effortMinutes} min`);
+    const request: RequestFacts = { effort: item.effort ?? null, waitsOn: item.waitsOn ?? null, changes: item.changes ?? null };
     const work: RankedWork = {
-      ...facts, id: item.id, project: item.project, title: item.title, target, explanation: `${parts.join(", ")}.`,
+      ...facts, ...request, id: item.id, project: item.project, title: item.title, target,
+      explanation: requestExplanation({ ...request, consequenceAt: facts.consequenceAt, actionableAt: facts.actionableAt }),
       ...(levels ? { level: levels.get(item.id) ?? null } : {})
     };
     return [{ work, readiness: item.move === "check-launch" ? 1 : 0 }];

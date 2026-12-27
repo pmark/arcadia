@@ -33,6 +33,7 @@ import { isReleaseAsk } from "./plain.js";
 import { isSettled } from "./model.js";
 import { withFileLock, writeJsonAtomic, type LoopStore } from "./store.js";
 import type { DecisionCard, LoopProject, LoopTask } from "./types.js";
+import { waitsOnWords } from "./workPriority.js";
 import { cardItemId, readWorkSnapshot, workSnapshotReads, type projectWorkSnapshot, type WorkItem } from "./workSnapshot.js";
 
 export const TRIAGE_FILE = "triage.json";
@@ -71,6 +72,12 @@ export interface TriageItem {
   /** The card's recommended option, when it has one. */
   recommended: string | null;
   effortMinutes: number | null;
+  /** The snapshot's estimate and where it comes from; null when nothing gives one (then nothing is said about effort). */
+  effort: WorkItem["effort"];
+  /** What waits on it, by name (the snapshot's waitsOn; a shared cause's members together). Empty: nothing else. */
+  waitsOn: string[] | null;
+  /** A pull request to review: what it changes. */
+  changes: string | null;
 }
 
 export interface Triage {
@@ -117,15 +124,16 @@ function urgencyRank(urgency: TriageUrgency): number {
   return urgency.kind === "now" ? -Infinity : urgency.kind === "date" ? Date.parse(urgency.at) : Infinity;
 }
 
-function levelWords(level: TriageLevel | null, held: number): string {
-  return level === 2 ? "It stops a release reaching customers" :
-    level === 3 ? (held ? `It holds up ${plural(held, "other step")}` : "It stops other work") :
-    level === null ? "What it holds up isn't on record" : "Nothing else waits on it";
+function levelWords(level: TriageLevel | null, waitsOn: readonly string[]): string {
+  const named = waitsOn.length ? waitsOnWords(waitsOn) : null;
+  return level === 2 ? `It stops a release reaching customers${named ? ` (${named})` : ""}` :
+    level === 3 ? named ?? "It stops other work" :
+    level === null ? "Its plan's records disagree, so what it holds up isn't counted" : "Nothing else waits on it";
 }
 
 /** The operator's verdict and its reason, from the level and when harm lands. */
-function tell(level: TriageLevel | null, held: number, urgency: TriageUrgency, horizon: number, waitsForPermission = false): Pick<TriageItem, "verdict" | "why"> {
-  const words = level === 4 && waitsForPermission ? "The running task is waiting for permission" : levelWords(level, held);
+function tell(level: TriageLevel | null, waitsOn: readonly string[], urgency: TriageUrgency, horizon: number, waitsForPermission = false): Pick<TriageItem, "verdict" | "why"> {
+  const words = level === 4 && waitsForPermission ? "The running task is waiting for permission" : levelWords(level, waitsOn);
   const lands = urgency.kind === "now" || (urgency.kind === "date" && Date.parse(urgency.at) <= horizon);
   return {
     verdict: lands ? "tell-now" : "tell-brief",
@@ -133,10 +141,6 @@ function tell(level: TriageLevel | null, held: number, urgency: TriageUrgency, h
       lands ? `${words}, and its date comes before you are next expected.` :
       urgency.kind === "date" ? `${words}. It can wait until ${urgency.at.slice(0, 10)}.` : `${words}. No date is on record, so it waits for your next visit.`
   };
-}
-
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
 /**
@@ -151,7 +155,6 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
   const cards = new Map(facts.cards.map((card) => [card.id, card]));
   const steps = new Map(facts.board.map((step) => [`${step.project}:${step.code}`, step]));
   const judged: TriageItem[] = [];
-  const heldCount = new Map<TriageItem, number>();
 
   for (const project of snapshot.projects) {
     const record = facts.projects.get(project.slug);
@@ -171,7 +174,6 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
       // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
       const level: TriageLevel | null = release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
-      const holds = item.heldTaskIds?.length ?? 0;
 
       // Who can act, and so the verdict.
       const mine = notYours(last);
@@ -200,7 +202,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         actor = "operator";
         const waitsForPermission = card?.questionKey?.startsWith("permit:") &&
           linked.some((task) => task.id === card.taskId && task.status === "running");
-        ({ verdict, why } = tell(level, holds, urgency, horizon, waitsForPermission));
+        ({ verdict, why } = tell(level, item.waitsOn ?? [], urgency, horizon, waitsForPermission));
       } else if (item.owner === "operator") {
         actor = "operator";
         verdict = "watch";
@@ -230,9 +232,9 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
           itemIds: [item.id], requestIds: item.request ? [item.request.id] : [], cardIds: item.cardId ? [item.cardId] : [],
           taskIds: item.tasks.map((task) => task.id), stepCodes: item.steps.map((step) => step.code)
         },
-        recommended: card?.recommended ?? null, effortMinutes: item.effortMinutes
+        recommended: card?.recommended ?? null, effortMinutes: item.effortMinutes,
+        effort: item.effort ?? null, waitsOn: item.waitsOn ?? null, changes: item.changes ?? null
       };
-      heldCount.set(entry, holds);
       judged.push(entry);
     }
   }
@@ -256,14 +258,15 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
     const top = known.length ? Math.min(...known) as TriageLevel : null;
     first.level = top !== null && top <= 3 ? top : known.length === 2 ? top : null;
     if (urgencyRank(entry.urgency) < urgencyRank(first.urgency)) first.urgency = entry.urgency;
-    heldCount.set(first, Math.max(heldCount.get(first) ?? 0, heldCount.get(entry) ?? 0));
+    // Everything any member holds up waits on the shared cause; one member the records can't count keeps it uncounted.
+    first.waitsOn = first.waitsOn && entry.waitsOn ? [...new Set([...first.waitsOn, ...entry.waitsOn])].sort() : null;
     if (takesLead) {
-      const { verdict, why, actor, move, title, recommended, effortMinutes } = entry;
-      Object.assign(first, { verdict, why, actor, move, title, recommended, effortMinutes });
+      const { verdict, why, actor, move, title, recommended, effortMinutes, effort, changes } = entry;
+      Object.assign(first, { verdict, why, actor, move, title, recommended, effortMinutes, effort, changes });
     }
     // Recompute even if the reason came from a member with a different level.
     if (first.verdict === "tell-now" || first.verdict === "tell-brief") {
-      Object.assign(first, tell(first.level, heldCount.get(first) ?? 0, first.urgency, horizon));
+      Object.assign(first, tell(first.level, first.waitsOn ?? [], first.urgency, horizon));
     }
   }
   const items = [...merged.values()];

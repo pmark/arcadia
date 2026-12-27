@@ -43,7 +43,63 @@ export interface WorkItem {
   /** It may need the operator, but its records disagree or couldn't be read, so it is not offered. Nothing may say all clear over it. */
   withheld: boolean;
   consequenceAt: string | null;
+  /** The minutes in `effort`, or null when nothing gives them. */
   effortMinutes: number | null;
+  /**
+   * Rough minutes of the operator's time, and where they come from: the step's own
+   * instructions, or past answers to the same kind of request. Always an estimate.
+   * Null when nothing on record gives them: then say nothing about effort.
+   */
+  effort: { minutes: number; from: "instructions" | "past-answers" } | null;
+  /** The names of what waits on it, sorted: the held tasks' titles and a broken setup's blocks. Empty: nothing else waits. Null with heldTaskIds. */
+  waitsOn: string[] | null;
+  /** A pull request to review: what it changes, in the words of the worker that made it. Null when it isn't one or nobody said. */
+  changes: string | null;
+}
+
+/** Past operator answers taken as a measure of a kind of request: at least this many, the latest this many at most. */
+export const PAST_ANSWERS_MIN = 3;
+const PAST_ANSWERS_KEEP = 20;
+/** An answer given this soon after the request was raised was answered on sight, so its span is the time it took. */
+const ON_SIGHT_MS = 15 * 60_000;
+
+/** The kind of request a card is: its question key up to the first colon ("permit", "host-deploy", a worker's own key). */
+export function requestKind(card: Pick<DecisionCard, "questionKey">): string {
+  return card.questionKey.split(":")[0];
+}
+
+/**
+ * About how many minutes the operator took over past answers to the same kind of
+ * request: the median of the answers given on sight, rounded up. Null with too few.
+ */
+export function pastAnswerMinutes(cards: readonly DecisionCard[], card: DecisionCard): number | null {
+  const kind = requestKind(card);
+  const spans = cards.flatMap((other) => {
+    if (other.id === card.id || other.kind !== card.kind || requestKind(other) !== kind || other.answer?.by !== "operator") return [];
+    const span = Date.parse(other.answer.answeredAt) - Date.parse(other.createdAt);
+    return Number.isFinite(span) && span >= 0 && span <= ON_SIGHT_MS ? [{ at: other.answer.answeredAt, span }] : [];
+  }).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, PAST_ANSWERS_KEEP).map(({ span }) => span).sort((a, b) => a - b);
+  if (spans.length < PAST_ANSWERS_MIN) return null;
+  const middle = spans.length % 2 ? spans[(spans.length - 1) / 2] : (spans[spans.length / 2 - 1] + spans[spans.length / 2]) / 2;
+  return Math.max(1, Math.ceil(middle / 60_000));
+}
+
+/** The first sentence of a worker's summary, kept short enough for one line. */
+function firstSentence(text: string): string {
+  const line = text.trim().split(/\n/)[0].trim();
+  const sentence = /^(.+?[.!?])(\s|$)/.exec(line)?.[1] ?? line;
+  return sentence.length > 200 ? `${sentence.slice(0, 199).trimEnd()}…` : sentence;
+}
+
+/** A pull request this item asks the operator to review: what the worker that opened it said it changes. */
+function changesFor(tasks: readonly LoopTask[], linked: readonly LoopTask[], board: readonly BoardStep[]): string | null {
+  const urls = new Set(board.flatMap((step) => step.prs ?? []));
+  // The linked task's own open pull request, else the task that opened the one the step names.
+  const authors = [...linked.filter((task) => (task.pendingMerges ?? []).length > 0),
+    ...tasks.filter((task) => (task.pendingMerges ?? []).some((url) => urls.has(url)))];
+  if (!urls.size && !authors.length) return null;
+  const summary = authors.flatMap((task) => [...task.attempts].reverse().find((attempt) => attempt.summary?.trim())?.summary ?? []).at(0);
+  return summary ? firstSentence(summary) : null;
 }
 
 interface ProjectReads {
@@ -172,6 +228,14 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const instructions = primary?.instructions ?? linked[0]?.instructions ?? [];
     const minutes = primary?.minutes ?? (instructions.length && instructions.every((line) => line.minutes && line.minutes > 0)
       ? instructions.reduce((sum, line) => sum + line.minutes!, 0) : null);
+    const stated = minutes && Number.isFinite(minutes) && minutes > 0 ? { minutes: Math.ceil(minutes), from: "instructions" as const } : null;
+    const past = card ? pastAnswerMinutes(cards, card) : null;
+    const effort: WorkItem["effort"] = stated ?? (past === null ? null : { minutes: past, from: "past-answers" });
+    // What waits on it, from the plans' own holds. Only a disagreement inside the plans this item belongs to leaves it open;
+    // an odd record in some other plan can't change what waits here.
+    const plans = new Set(linked.map((task) => task.planId));
+    const disputed = [...unresolved].some((taskId) => plans.has(tasksById.get(taskId)?.planId ?? ""));
+    const held = freshness === "fresh" && !disputed ? effects : null;
     const boardDate = primary?.consequenceAt ? Date.parse(primary.consequenceAt) : NaN;
     const permitDate = permit ? Date.parse(permit.permissionRequestedAt ?? permit.createdAt) + permitWaitMinutes(env) * 60_000 : NaN;
     const consequence = permit ? permitDate : boardDate;
@@ -199,13 +263,16 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
         answeredAt: c.state === "fresh" ? card.answer?.answeredAt ?? null : null
       } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
-      heldTaskIds: freshness === "fresh" && roots.length > 0 && unresolved.size === 0 ? effects : null,
+      heldTaskIds: held,
+      waitsOn: held && [...new Set([...held.map((taskId) => tasksById.get(taskId)?.title ?? taskId), ...(card?.fixIt?.blocks ?? [])])].sort(),
       recommendable: freshness === "fresh" && readyForReview && actionableMove,
       // "missing" is a project nobody set up here yet, which is no failure.
       withheld: freshness !== "fresh" && freshness !== "missing" &&
         (["answer", "check-setup", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
       consequenceAt: Number.isFinite(consequence) ? new Date(consequence).toISOString() : null,
-      effortMinutes: minutes && Number.isFinite(minutes) && minutes > 0 ? minutes : null
+      effortMinutes: effort?.minutes ?? null,
+      effort,
+      changes: changesFor(tasks, linked, board)
     };
   }
 
@@ -221,7 +288,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
-      request: null, consequences: [], heldTaskIds: null, recommendable: false, withheld: true
+      request: null, consequences: [], heldTaskIds: null, waitsOn: null, recommendable: false, withheld: true
     });
   }
   for (const task of tasks) {
