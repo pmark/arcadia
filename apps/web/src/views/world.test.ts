@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DecisionCard, LoopTask, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
 import { triesOf } from "../design/activeTasks.ts";
 import { frontsOf, type Front } from "./one.ts";
-import { DRAWN, drawnRovers, worldGroups, worldOf, worldWords } from "./world.ts";
+import { DRAWN, drawnRovers, linksOf, worldGroups, worldOf, worldWords } from "./world.ts";
 
 const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
 const project = (slug: string, extra: Partial<ProjectSummary> = {}): ProjectSummary => ({ slug, title: `Project ${slug}`, brand: null, summary: "", health: "idle", openCards: 0, counts, paused: false, lastActivityAt: null, ...extra });
@@ -167,5 +167,25 @@ describe("what the host can't say by itself", () => {
   it("counts only failures as tries, never a question or running out of usage", () => {
     const task = { id: "t", status: "needs-you", attempts: [{ outcome: "needs-you" }, { outcome: "needs-you" }, { outcome: "failed", usageLimited: {} }, { outcome: "failed" }] } as unknown as LoopTask;
     expect(triesOf([task, { ...task, id: "u", withdrawn: true }])).toEqual({ t: 1 });
+  });
+});
+
+describe("each project's own site", () => {
+  it("grows from the steps finished and the plans on record, and claims nothing an older host doesn't say", () => {
+    const [full, bare] = world([
+      project("a", { counts: { ...counts, done: 12 }, plans: { running: 2, next: [{ id: "n", title: "Second season", paused: false }], toStart: [{ id: "d", title: "Idea" }] } }),
+      project("b")
+    ]).rovers;
+    expect(full).toMatchObject({ built: 12, plans: { running: 2, next: 1, drafts: 1 }, upNext: "Second season" });
+    expect(bare).toMatchObject({ built: 0, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [] });
+  });
+
+  it("links only projects that one and the same request holds up, each pair once", () => {
+    const bill = (id: string, slug: string) => card(id, slug, { kind: "failed", body: "PR #4 is blocked by GitHub Actions billing.", options: [{ id: "unblocked", label: "Try again", consequence: "" }] });
+    const { rovers } = world([project("a"), project("b"), project("c"), project("d")], [], fronts(bill("1", "a"), bill("2", "c"), bill("3", "d"), card("4", "b")));
+    expect(rovers.map(({ tied }) => tied)).toEqual([["c", "d"], [], ["a", "d"], ["a", "c"]]);
+    expect(linksOf(rovers)).toEqual([["a", "c"], ["c", "d"]]);
+    // Two projects that each need the operator for their own reasons are not related.
+    expect(linksOf(world([project("a"), project("b")], [], fronts(card("1", "a"), card("2", "b"))).rovers)).toEqual([]);
   });
 });

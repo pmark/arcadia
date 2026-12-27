@@ -18,6 +18,25 @@ It is what an ordinary visit opens. **Settings → Home on this device → Zen**
 `?world=0`, goes back to Zen for a browser (`apps/web/src/client/oneScreen.ts`),
 and then none of the 3D library loads.
 
+The same day, after trying it: the projects "would be separated. They're really
+not at all connected. They shouldn't be in the same space", with "a 10,000 foot
+view of the Arcadia Plains", each project with "its own complex of
+infrastructure, plans, milestones", easy ways between them, and relationships
+shown only for "things that are directly related".
+
+## Two heights
+
+- **High over the plain**: the whole portfolio. Each project is a site of its
+  own, hundreds of paces from the next, under its own mark. Sites are drawn
+  larger than they are from up here, as on a map.
+- **Down at one site**: that project alone, with its base, what its plans are
+  building, its trail and its goal, and the other sites' light on the horizon.
+
+A tap on a site, or pinching in, goes down to it. **‹** and **›** beside its name fly to
+the next project. Pinching out, a tap on the open plain or **Zoom out** goes back up. A
+site's place comes only from its place in the portfolio, so a new project moves
+none of the others.
+
 ## What each thing means
 
 One pure function decides all of it, for the scene and the words alike:
@@ -25,7 +44,12 @@ One pure function decides all of it, for the scene and the words alike:
 
 | In the scene | It means | Read from |
 |---|---|---|
-| A rover, its color and trail | One project, in the portfolio's own order, always in the same place | `portfolio.projects` |
+| A site, its color and mark | One project, in the portfolio's own order, always in the same place | `portfolio.projects` |
+| The base, one part larger each time the number doubles, nine at most | Steps ever finished there | `counts.done` |
+| A building in scaffolding, with a crane | A plan that is running | `plans.running` |
+| A laid foundation | A plan that is up next (four with the running ones, at most) | `plans.next` |
+| Stakes and a white flag | A draft the operator hasn't started, three at most | `plans.toStart` |
+| A **gold road** between two sites | One and the same request holds up both. Arcadia's records tie projects together in no other way, so nothing else is drawn as related | a shared cause (`linksOf`) |
 | The landmark at the end of its trail | The current goal, under the project's own mark | `statuses[].milestone` |
 | A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
 | Small robots, six at most beside one rover, and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
@@ -88,8 +112,8 @@ couldn't be read says so.
 Modelled on Arcadia Planitia, which the operator chose: a wide, smooth lava
 plain with broad craters floored with ice, ridges carved by the wind, small
 cinder cones, and Alba Mons low on the horizon. It says nothing about any
-project. Projects stand farther apart the more there are, and on a phone held
-upright the trails run deeper than wide.
+project. Craters and cones keep clear of the sites, and on a phone held upright
+the sites spread deeper than wide.
 
 ## What it never does
 
@@ -103,7 +127,7 @@ upright the trails run deeper than wide.
   moving; the details name them all and say how many aren't drawn. What is
   drawn keeps its place for the visit: answering one leaves its rover where it
   stands while the ground closes, and only a new request with no place left
-  adds one. Tap areas shrink where rovers stand close, so a tap means one.
+  adds one. Tap areas never overlap, so a tap means one.
 - No sound, no flashing, and it moves no control.
 
 ## Without the scene

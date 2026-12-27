@@ -3,13 +3,15 @@
  * glance test (docs/design/zen/room-display.md): `?source=fixtures&projects=100&seed=2612&urgent=97`.
  * The same count, seed and urgent place always give the same portfolio.
  */
-import type { OperatorSource, Portfolio, ProjectSummary, ProjectWorkStatus, Status, TaskStatus, WorkPriority } from "../contract/operator.ts";
+import type { DecisionCard, OperatorSource, Portfolio, ProjectSummary, ProjectWorkStatus, Status, TaskStatus, WorkPriority } from "../contract/operator.ts";
 
 export interface AmbientFixtureOptions {
   count: number;
   seed: number;
   /** 1-based place of the only project that needs the operator; 0 for none. */
   urgentAt: number;
+  /** 1-based places of projects that one unpaid GitHub bill holds up together. */
+  sharedAt?: number[];
   /** Fixed clock for the advances and heartbeats. */
   now?: number;
 }
@@ -54,6 +56,11 @@ export function ambientFixture({ count, seed, urgentAt, now = Date.now() }: Ambi
       counts,
       paused: health === "idle" && random() < 0.3,
       lastActivityAt: new Date(now - Math.floor(random() * 30 * 60_000)).toISOString(),
+      plans: {
+        running: running ? 1 + (i % 2) : 0,
+        next: Array.from({ length: i % 4 === 3 ? 0 : 1 + (i % 2) }, (_, n) => ({ id: `next-${i}-${n}`, title: `Milestone ${2 + n + (i % 4)}`, paused: false })),
+        toStart: i % 3 === 0 ? [{ id: `draft-${i}`, title: `Idea ${i}` }] : []
+      },
       lastDone: doneAgo === null ? null : { title: `Step ${done} of ${title}`, at: new Date(now - doneAgo).toISOString() }
     });
     statuses.push({
@@ -73,14 +80,19 @@ export function ambientFixture({ count, seed, urgentAt, now = Date.now() }: Ambi
 /** The fixture source with its portfolio and work statuses replaced by a seeded one. */
 export function withAmbientFixture(source: OperatorSource, options: AmbientFixtureOptions): OperatorSource {
   const { portfolio, priority } = ambientFixture(options);
-  return { ...source, portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve(priority) };
+  const held = (options.sharedAt ?? []).filter((i) => i >= 1 && i <= options.count).map((i): DecisionCard => ({
+    id: `shared-${i}`, project: `room-${i}`, taskId: null, kind: "failed", questionKey: `shared-${i}`, title: "Blocked: Check the finished work", body: "GitHub Actions won't start any job because of billing.", links: [],
+    options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: portfolio.projects[i - 1].lastActivityAt!, batchId: null, answer: null
+  }));
+  return { ...source, ...(held.length ? { cards: () => Promise.resolve(held) } : {}), portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve(priority) };
 }
 
-/** Reads `projects`, `seed` and `urgent` from a fixture preview's query; null when `projects` is absent. */
+/** Reads `projects`, `seed`, `urgent` and `shared` ("2,5") from a fixture preview's query; null when `projects` is absent. */
 export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOptions | null {
   const count = Number(params.get("projects"));
   if (!params.has("projects") || !Number.isInteger(count) || count < 0 || count > 500) return null;
   const seed = Number(params.get("seed") ?? 1);
   const urgentAt = Number(params.get("urgent") ?? 0);
-  return { count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
+  const sharedAt = (params.get("shared") ?? "").split(",").map(Number).filter((i) => Number.isInteger(i) && i > 0);
+  return { ...(sharedAt.length ? { sharedAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
 }

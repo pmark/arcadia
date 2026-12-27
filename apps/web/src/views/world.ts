@@ -45,6 +45,14 @@ export interface Rover {
   more: number;
   /** Agents working now. */
   bots: number;
+  /** Steps ever finished here: how much its base has grown. */
+  built: number;
+  /** Its plans: running, started and waiting their turn, and drafts the operator hasn't started. The host names three of the last two at most. */
+  plans: { running: number; next: number; drafts: number };
+  /** The plan that comes after what runs now. */
+  upNext: string | null;
+  /** The other projects the same request holds up. Nothing else on record ties two projects together. */
+  tied: string[];
   goal: string | null;
   done: number;
   total: number;
@@ -161,6 +169,10 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
       front: front?.key ?? null,
       more: Math.max(0, here.length - 1),
       bots,
+      built: project.counts?.done ?? 0,
+      plans: { running: project.plans?.running ?? 0, next: project.plans?.next?.length ?? 0, drafts: project.plans?.toStart.length ?? 0 },
+      upNext: project.plans?.next?.[0] ? zenWords(project.plans.next[0].title, portfolio.projects) : null,
+      tied: [...new Set(here.flatMap(slugsOf))].filter((slug) => slug !== project.slug && known.has(slug)),
       goal: goal ? zenWords(goal.title, portfolio.projects) : null,
       done,
       total: goal?.total ?? 0,
@@ -210,6 +222,15 @@ export function worldWords({ rovers, home, unchecked }: World): string {
   if (now === 0 && !base) return unchecked ? "Arcadia couldn't check everything." : waiting ? "Nothing needs you now. Something you put off can wait." : "Nothing needs you.";
   const said = now === 0 ? home!.title : `${now} ${now === 1 ? "project needs" : "projects need"} you.${base ? ` ${home.title}` : ""}`;
   return unchecked ? `${said} Arcadia couldn't check everything.` : said;
+}
+
+/** The links to draw: one road from each project to the next one the same request holds up, never one twice. */
+export function linksOf(rovers: readonly Rover[]): [string, string][] {
+  const order = rovers.map(({ slug }) => slug);
+  return rovers.flatMap((rover, i) => {
+    const next = order.findIndex((slug, j) => j > i && rover.tied.includes(slug));
+    return next < 0 ? [] : [[rover.slug, order[next]] as [string, string]];
+  });
 }
 
 /** How many places the scene has room for. More are made only for projects that need the operator now. */

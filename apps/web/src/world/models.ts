@@ -183,6 +183,16 @@ export function makeHome() {
   };
 }
 
+const disc = (sign: (context: CanvasRenderingContext2D, size: number) => void) =>
+  picture(128, (context) => {
+    context.fillStyle = "#fffaf5";
+    context.beginPath();
+    context.arc(64, 64, 62, 0, 7);
+    context.fill();
+    context.translate(28, 28);
+    sign(context, 72);
+  });
+
 /** What a project is driving to. The shapes only tell places apart; the sign carries the project's own mark. */
 export function makeLandmark(place: number, accent: string, sign: (context: CanvasRenderingContext2D, size: number) => void): THREE.Group {
   const group = new THREE.Group();
@@ -200,15 +210,7 @@ export function makeLandmark(place: number, accent: string, sign: (context: Canv
     () => group.add(part(tube(0.7, 1.2, 2.4, 6), paint, 0, 1.1, 0), part(tube(0.01, 0.9, 0.9, 6), white, 0, 2.7, 0))
   ];
   shapes[place % shapes.length]();
-  const map = picture(128, (context) => {
-    context.fillStyle = "#fffaf5";
-    context.beginPath();
-    context.arc(64, 64, 62, 0, 7);
-    context.fill();
-    context.translate(28, 28);
-    sign(context, 72);
-  });
-  const board = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true }));
+  const board = new THREE.Sprite(new THREE.SpriteMaterial({ map: disc(sign), transparent: true }));
   board.scale.setScalar(1.55);
   board.position.y = 4.4;
   group.add(part(tube(0.06, 0.06, 1.6, 6), solid(GREY), 0, 2.9, 0), board);
@@ -240,6 +242,80 @@ export function dot(): THREE.CanvasTexture {
     context.fillStyle = fade;
     context.fillRect(0, 0, 64, 64);
   }));
+}
+
+/**
+ * A project's own base. It grows with the steps ever finished there: one more
+ * part each time their number doubles, nine at most.
+ */
+export function makeBase(accent: string, built: number): THREE.Group {
+  const group = new THREE.Group();
+  const paint = solid(accent, { roughness: 0.5 });
+  const white = solid(WHITE);
+  const grey = solid(GREY);
+  const glass = solid("#31508f", { roughness: 0.25, metalness: 0.4 });
+  const dome = (r: number, material: THREE.Material) => part(new THREE.SphereGeometry(r, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), material);
+  group.add(part(tube(3.3, 3.6, 0.5, 24), white, 0, 0.2, 0), dome(2.7, paint), part(box(1.2, 1.1, 1), white, 2.8, 0.7, 0), part(ball(0.16), glow(CYAN), 0, 2.9, 0, false));
+  const parts = [
+    () => [part(tube(1.7, 1.9, 0.4, 18), white, 0, 0.2, 0), dome(1.6, white)],
+    () => [-1.2, 0, 1.2].map((x) => {
+      const panel = part(box(1, 0.08, 3), glass, x, 1, 0);
+      panel.rotation.z = 0.5;
+      return panel;
+    }).concat(part(box(3.6, 0.12, 0.16), grey, 0, 0.5, 0)),
+    () => [-0.9, 0.9].flatMap((x) => [part(tube(0.8, 0.8, 2.6, 12), white, x, 1.3, 0), part(tube(0.82, 0.82, 0.3, 12), paint, x, 1.9, 0)]),
+    () => [part(box(3.2, 1.6, 2), white, 0, 0.8, 0), part(box(3.3, 0.3, 2.1), paint, 0, 1.4, 0)],
+    () => [part(tube(0.1, 0.16, 4.6, 6), grey, 0, 2.3, 0), part(tube(1.1, 0.2, 0.6, 14), white, 0, 4.7, 0), part(ball(0.13), glow(CYAN), 0, 5.2, 0, false)]
+  ];
+  const count = Math.min(9, 1 + Math.floor(Math.log2(built + 1)));
+  for (let i = 0; i < count; i++) {
+    const angle = Math.PI / 2 + i * 0.7 - 0.2;
+    const r = i < 5 ? 6.2 : 10.2;
+    const one = new THREE.Group();
+    one.add(...parts[i % parts.length]());
+    one.position.set(Math.cos(angle) * r, 0, Math.sin(angle) * r);
+    one.rotation.y = -angle;
+    const pipe = part(box(r - 3, 0.3, 0.4), grey, Math.cos(angle) * (r / 2 + 0.8), 0.25, Math.sin(angle) * (r / 2 + 0.8));
+    pipe.rotation.y = -angle;
+    group.add(one, pipe);
+  }
+  return group;
+}
+
+/** A plan as something being built: a tower with a crane while it runs, a laid foundation when it is up next, stakes and a flag while it is only a draft. */
+export function makePlan(kind: "running" | "next" | "draft", accent: string): THREE.Group {
+  const group = new THREE.Group();
+  const paint = solid(accent);
+  const white = solid(WHITE);
+  const grey = solid(GREY);
+  const corners = [[-1.7, -1.7], [1.7, -1.7], [1.7, 1.7], [-1.7, 1.7]] as const;
+  if (kind === "draft") {
+    for (const [x, z] of corners) group.add(part(tube(0.07, 0.07, 0.9, 5), white, x, 0.45, z));
+    for (const side of [-1.7, 1.7]) group.add(part(box(3.4, 0.05, 0.05), white, 0, 0.8, side, false), part(box(0.05, 0.05, 3.4), white, side, 0.8, 0, false));
+    group.add(part(tube(0.06, 0.06, 3, 5), grey, 0, 1.5, 0), part(box(1.2, 0.7, 0.05), white, 0.6, 2.6, 0));
+    return group;
+  }
+  group.add(part(box(4.4, 0.35, 4.4), solid("#b9b0c4"), 0, 0.15, 0));
+  if (kind === "next") {
+    group.add(part(box(3.4, 0.5, 0.25), paint, 0, 0.5, -1.7), part(box(0.25, 0.5, 3.4), paint, -1.7, 0.5, 0));
+    return group;
+  }
+  group.add(part(box(3, 2, 3), white, 0, 1.3, 0), part(box(3.05, 0.25, 3.05), paint, 0, 2.3, 0));
+  for (const [x, z] of corners) group.add(part(tube(0.07, 0.07, 5.2, 5), grey, x, 2.7, z));
+  for (const y of [2.9, 5.2]) for (const side of [-1.7, 1.7]) group.add(part(box(3.5, 0.09, 0.09), grey, 0, y, side), part(box(0.09, 0.09, 3.5), grey, side, y, 0));
+  const crane = new THREE.Group();
+  crane.position.set(-3, 0, -0.5);
+  crane.add(part(tube(0.16, 0.22, 7.4, 6), paint, 0, 3.7, 0), part(box(6.2, 0.22, 0.22), paint, 1.9, 7.4, 0), part(box(0.7, 0.6, 0.6), grey, -1.1, 7.2, 0), part(box(0.04, 2, 0.04), grey, 4.4, 6.4, 0, false), part(box(0.8, 0.5, 0.8), white, 4.4, 5.3, 0));
+  group.userData.crane = crane;
+  group.add(crane);
+  return group;
+}
+
+/** A project's own mark, standing over its site when it is seen from high up. The same size however far it is. */
+export function makePin(sign: (context: CanvasRenderingContext2D, size: number) => void): THREE.Sprite {
+  const pin = new THREE.Sprite(new THREE.SpriteMaterial({ map: disc(sign), transparent: true, sizeAttenuation: false, depthTest: false, fog: false, toneMapped: false }));
+  pin.renderOrder = 6;
+  return pin;
 }
 
 // ---- the beacon

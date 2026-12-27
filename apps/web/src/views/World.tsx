@@ -224,7 +224,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
           {!flat && left > 0 && <p className="t-small world-group">{left === 1 ? "One project here isn't in the scene." : `${left} projects here aren't in the scene.`}</p>}
         </section>
       )}
-      {rover && <Close rover={rover} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
+      {rover && <Close rover={rover} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} flat={flat} onMove={drawn.length > 1 && !flat ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
       {base && (
         <section className="panel world-close stack" aria-labelledby="world-close">
           <h2 id="world-close" className="t-heading" tabIndex={-1}>{base.title}</h2>
@@ -268,6 +268,9 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
 
 /** What the operator opened, while it is still there to show. */
 const opened = (rover: Rover | null, base: Facts["home"], close: string | null) => (rover || base ? close : null);
+
+/** The project beside this one, in the portfolio's own order and round again. */
+const nextTo = (rovers: readonly Rover[], slug: string, by: number) => rovers[(Math.max(0, rovers.findIndex((rover) => rover.slug === slug)) + by + rovers.length) % rovers.length].slug;
 
 /** One report of the tour. It isn't announced as it changes: the details hold the same, all at once. */
 function Report({ stop, at, of, onMove, onOpen }: { stop: Stop; at: number; of: number; onMove: (by: number) => void; onOpen: (() => void) | null }) {
@@ -361,7 +364,14 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-function Close({ rover, onOpen, onLater, onClose }: { rover: Rover; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
+/** What the scene shows being built here, in words. */
+function plansLine({ plans, upNext }: Rover): string {
+  const said = [plans.running > 0 && `${plans.running} ${plans.running === 1 ? "plan" : "plans"} running`, plans.next > 0 && `${plans.next} up next`, plans.drafts > 0 && `${plans.drafts} not started`].filter(Boolean).join(" · ");
+  const line = !said || plans.running ? said : `Plans: ${said}`;
+  return line && upNext ? `${line}. Next: ${upNext}` : line;
+}
+
+function Close({ rover, names, flat, onMove, onOpen, onLater, onClose }: { rover: Rover; /** The projects the same request holds up. */ names: readonly string[]; flat: boolean; onMove: ((by: number) => void) | null; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
   return (
     <Scope kind="project" brand={rover.brand}>
       <section className="panel world-close stack" aria-labelledby="world-close">
@@ -369,6 +379,12 @@ function Close({ rover, onOpen, onLater, onClose }: { rover: Rover; onOpen: (fro
           <Mark brand={rover.brand} size="md" fallback={rover.name} decorative />
           <span>{rover.name}</span>
         </h2>
+        {onMove && (
+          <div className="row world-hop">
+            <button type="button" className="btn btn-quiet" aria-label="Previous project" onClick={() => onMove(-1)}><span aria-hidden="true">‹</span></button>
+            <button type="button" className="btn btn-quiet" aria-label="Next project" onClick={() => onMove(1)}><span aria-hidden="true">›</span></button>
+          </div>
+        )}
         <p>{rover.said}</p>
         {rover.more > 0 && <p className="t-small">{rover.more === 1 ? "One more thing here needs you too." : `${rover.more} more things here need you too.`}</p>}
         {rover.goal && (
@@ -377,19 +393,21 @@ function Close({ rover, onOpen, onLater, onClose }: { rover: Rover; onOpen: (fro
             {rover.total > 0 && <span className="world-steps">{`${rover.done} of ${rover.total} steps`}</span>}
           </p>
         )}
+        {plansLine(rover) && <p className="t-small world-note">{plansLine(rover)}</p>}
+        {names.length > 0 && <p className="t-small">{`The same thing holds up ${names.join(" and ")}.`}</p>}
         {rover.exact && (
           <details className="record">
             <summary className="t-small">Exact words</summary>
             <code className="plain-command t-small" tabIndex={0}>{rover.exact}</code>
           </details>
         )}
-        <Moves front={rover.front} later={rover.later} project={rover.slug} onOpen={onOpen} onLater={onLater} onClose={onClose} />
+        <Moves front={rover.front} later={rover.later} project={rover.slug} out={!flat} onOpen={onOpen} onLater={onLater} onClose={onClose} />
       </section>
     </Scope>
   );
 }
 
-function Moves({ front, later, project, onOpen, onLater, onClose }: { front: string | null; later: boolean; project?: string; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
+function Moves({ front, later, project, out = false, onOpen, onLater, onClose }: { front: string | null; later: boolean; project?: string; /** Closing goes back up to the whole plain. */ out?: boolean; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
   return (
     <div className="row world-moves">
       {front ? (
@@ -405,7 +423,7 @@ function Moves({ front, later, project, onOpen, onLater, onClose }: { front: str
         </button>
       )}
       <button type="button" className="btn btn-quiet" onClick={onClose}>
-        Close
+        {out ? "Zoom out" : "Close"}
       </button>
     </div>
   );

@@ -194,7 +194,7 @@ describe("the rover world", () => {
       await act(async () => document.querySelector<HTMLButtonElement>(".world-report")!.click());
       expect(document.querySelector(".world-tour")).toBeNull();
       await pass(STOP_MS * 3);
-      await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent === "Close")!.click());
+      await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent === "Zoom out")!.click());
       expect(report()).toBe(`Status report 2 of ${of}`);
       await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === "Pause")!.click());
       await pass(STOP_MS * 3);
