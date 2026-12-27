@@ -149,8 +149,10 @@ export function readPiece(raw) {
   if (!KINDS.has(kind)) return { id, problem: `kind "${kind}" isn't experiment, link, post or borrowed` };
   if ((kind === "link" || kind === "borrowed") && !https(raw.address)) return { id, problem: "needs an https: address" };
   // A borrowed piece runs only from its maker's site: its page and its list on one https: site, and the maker's name for it.
-  const site = kind === "borrowed" ? https(raw.site) : undefined;
-  if (kind === "borrowed" && (!site || new URL(site).origin !== new URL(raw.address).origin || typeof raw.from !== "string" || !NAME.test(raw.from))) return { id, problem: "needs its maker's site address and its name there, on the site of its address" };
+  // One written before borrowing by address (no `site` and no `from`) stays the plain card it always was: picture, maker and link.
+  const live = kind === "borrowed" && (raw.site !== undefined || raw.from !== undefined);
+  const site = live ? https(raw.site) : undefined;
+  if (live && (!site || new URL(site).origin !== new URL(raw.address).origin || typeof raw.from !== "string" || !NAME.test(raw.from))) return { id, problem: "needs its maker's site address and its name there, on the site of its address" };
   return {
     piece: {
       ...raw,
@@ -162,7 +164,7 @@ export function readPiece(raw) {
       line: text(raw.line),
       type: TYPES.has(raw.type) ? raw.type : "other",
       address: kind === "link" || kind === "borrowed" ? https(raw.address) : undefined,
-      ...(kind === "borrowed" ? { site: new URL("./", site).href, show: raw.show === "card" ? "card" : "player" } : {})
+      ...(live ? { site: new URL("./", site).href, show: raw.show === "card" ? "card" : "player" } : { site: undefined, from: undefined, show: undefined })
     }
   };
 }
@@ -298,7 +300,7 @@ function copyCover(lab, work, id) {
 const makersPicture = (piece) => {
   try {
     const url = new URL(piece.picture);
-    return url.protocol === "https:" && url.origin === new URL(piece.site).origin ? url.href : undefined;
+    return url.protocol === "https:" && url.origin === new URL(piece.site ?? piece.address).origin ? url.href : undefined;
   } catch {
     return undefined;
   }

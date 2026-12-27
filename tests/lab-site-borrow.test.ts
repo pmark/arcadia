@@ -61,6 +61,23 @@ describe("a borrowed piece", () => {
     expect(read("index.html")).not.toContain("juniper");
   });
 
+  it("written before borrowing by address (no site, no from) still goes up as the plain card it was", () => {
+    const { site: _site, from: _from, ...old } = COMET;
+    const { report, read } = build(
+      [old, { ...old, id: "half", from: "comet" }],
+      [{ id: "home", layout: "front", places: [{ piece: "comet", size: "large" }] }]
+    );
+    expect(report.shown).toEqual(["own", "comet"]);
+    expect(report.left).toContain("site.json piece 3 (half) needs its maker's site address and its name there, on the site of its address; skipped");
+    const html = read("index.html");
+    expect(borrowedIn(html)).toEqual([]);
+    expect(html).toMatch(/<article class="piece size-large type-game kind-borrowed" data-piece="comet" data-size="large" data-place="\d+">/);
+    expect(html).toContain('<p class="from">From Juniper</p>');
+    expect(html).toContain('<a class="button play" href="https://juniper.example/comet/">Play on juniper.example</a>');
+    expect(html).toContain("https://juniper.example/covers/comet.png");
+    expect(html).not.toContain("data-frame");
+  });
+
   it("runs nothing from hostile values and asks no other host", () => {
     const { report, read } = build(
       [

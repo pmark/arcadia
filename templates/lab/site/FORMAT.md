@@ -62,7 +62,7 @@ Each piece:
 | `address` | For a `link` or `borrowed` piece: an `https:` address. |
 | `date` | YYYY-MM-DD, for the feed's order. A post's comes from its file. |
 | `maker`, `picture` | For a `borrowed` piece: its maker's name, and its picture's address on the maker's own site (any other is ignored, so the site asks no other host). |
-| `site`, `from`, `show` | For a `borrowed` piece: the maker's site (where its `lab-site.json` is, on the same site as `address`), the piece's name there, and the maker's size it runs in, `player` (the default) or `card`. Without `site` and `from` it is skipped and named. |
+| `site`, `from`, `show` | For a `borrowed` piece: the maker's site (where its `lab-site.json` is, on the same site as `address`), the piece's name there, and the maker's size it runs in, `player` (the default) or `card`. With only one of `site` and `from`, or either one wrong, it is skipped and named. With neither (an entry written before borrowing by address), it stays a plain card: its picture, its maker and a link to `address`, never running here. |
 
 A piece's picture is `site/covers/<id>.png` (or `.jpg`, `.jpeg`, `.webp`,
 `.avif`, `.gif`). A piece without one gets a drawn title card.
