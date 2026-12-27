@@ -22,8 +22,8 @@ describe("requests with one cause", () => {
     ];
     const { causes, rest } = groupByCause(cards);
     expect(causes).toHaveLength(1);
-    expect(causes[0].members.map(({ card: { id }, optionId }) => [id, optionId])).toEqual([["a", "unblocked"], ["b", "unblocked"], ["c", "unblocked"], ["q", "x"]]);
-    expect(rest.map(({ id }) => id)).toEqual(["other"]);
+    expect(causes[0].members.map(({ card: { id }, optionId }) => [id, optionId])).toEqual([["a", "unblocked"], ["b", "unblocked"], ["c", "unblocked"]]);
+    expect(rest.map(({ id }) => id)).toEqual(["q", "other"]);
   });
 
   it.each([

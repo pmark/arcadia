@@ -111,6 +111,8 @@ Use **Full view** for the Focus Board and **Back to Zen** to return. To choose w
 
 To try the one calm screen in place of Zen on this device, open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
 
+On a desktop, open **More** on the calm screen and choose **Pair a phone**. A playing recap keeps going when you move to another place in Operator. During the group answer's Undo window, open any listed request to undo the whole group from its card page.
+
 When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
 
 After you answer a request on the calm screen, it says who has the work now and when to expect news. The time comes from how long the same kind of work took in that project lately; when nothing like it has finished recently, it says no time is known instead of guessing. In the list, running work shows **Late** once that time has passed, with what Arcadia is doing about it.

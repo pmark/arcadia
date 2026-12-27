@@ -29,10 +29,10 @@ const WORDS: Record<Phase, string> = {
   failed: "Catch me up"
 };
 
-export function CatchUpFab() {
+/** The App owns the player even in places that hide or move its control. */
+export function useCatchUp() {
   const place = usePlace();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
-  const { send } = useTalk();
   const onScreen = place.name === "project" ? place.slug : null;
   useEffect(() => {
     if (onScreen) rememberProject(onScreen);
@@ -40,6 +40,7 @@ export function CatchUpFab() {
   const projects = portfolio.data?.projects ?? [];
   const slug = catchUpProject(onScreen, projects);
   const title = projects.find((p) => p.slug === slug)?.title ?? slug ?? "";
+  const [recapTitle, setRecapTitle] = useState("");
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [note, setNote] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export function CatchUpFab() {
     setPhase(audioUrl.current || spoken.current ? "ready" : "idle");
   }, []);
 
-  const press = useCallback(async () => {
+  const press = useCallback(async (send: ReturnType<typeof useTalk>["send"]) => {
     // The coordinator's turn can't be called back once sent: while it writes, a press does nothing.
     if (phase === "writing") return;
     if (phase === "voicing" || phase === "playing") return stop();
@@ -113,6 +114,7 @@ export function CatchUpFab() {
     }
     release();
     spoken.current = "";
+    setRecapTitle(title);
     const controller = new AbortController();
     abort.current = controller;
     setPhase("writing");
@@ -139,9 +141,15 @@ export function CatchUpFab() {
       setNote(error instanceof Error ? error.message : String(error));
       setPhase("failed");
     }
-  }, [phase, slug, send, play, stop, release]);
+  }, [phase, slug, title, play, stop, release]);
 
-  if (place.name === "remote") return null;
+  return { phase, note, title: phase === "ready" ? recapTitle : title, press };
+}
+
+export type CatchUp = ReturnType<typeof useCatchUp>;
+
+export function CatchUpFab({ recap: { phase, note, title, press } }: { recap: CatchUp }) {
+  const { send } = useTalk();
   const busy = phase === "writing" || phase === "voicing";
   // Each name starts with the words on the button, so a voice user can say what they see (WCAG 2.5.3).
   const label =
@@ -156,7 +164,7 @@ export function CatchUpFab() {
             : `Catch me up: a recap of ${title}, read aloud in Arcadia's voice`;
   return (
     <aside className="catchup" aria-label="Catch me up">
-      <button type="button" className="catchup-fab" data-phase={phase} onClick={() => void press()} aria-label={label} title={label} aria-busy={busy || undefined}>
+      <button type="button" className="catchup-fab" data-phase={phase} onClick={() => void press(send)} aria-label={label} title={label} aria-busy={busy || undefined}>
         <span className="catchup-mark" aria-hidden="true">
           {phase === "playing" ? "■" : busy ? <span className="catchup-spin" /> : "🎧"}
         </span>

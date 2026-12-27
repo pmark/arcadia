@@ -20,7 +20,6 @@ import { usePrFlow } from "../client/prFlow.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
-import { CatchUpFab } from "../components/CatchUpFab.tsx";
 import { Line } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -162,7 +161,7 @@ function saveLater(keys: ReadonlySet<string>): void {
   }
 }
 
-export function One() {
+export function One({ recap }: { recap?: React.ReactNode }) {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
@@ -339,6 +338,7 @@ export function One() {
         />
       )}
       <Dock
+        recap={recap}
         onSent={setSentTo}
         projects={projects}
         about={about}
@@ -455,7 +455,7 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
     const generation = homeReadGeneration();
     // What the operator saw when they said so: a request that arrives later asks for itself.
     const members = cause.members;
-    answerSoon({ cardId: key, optionId: "fixed", label: "It's fixed", consequence: "" }, async () => {
+    return answerSoon({ cardId: key, optionId: "fixed", label: "It's fixed", consequence: "", members: members.map(({ card }) => card.id) }, async () => {
       // A page that slept through the wait asks again rather than sending late.
       if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering.");
       const results = await Promise.allSettled(
@@ -468,11 +468,12 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
       if (failed) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
     });
   };
+  const listed = soon && soon.kind !== "failed" ? cause.members.filter(({ card }) => soon.pending.members?.includes(card.id)) : cause.members;
   const waiting = (
     <details className="record" open>
-      <summary className="t-small">{count === 1 ? "One thing is waiting on this" : `${count} things are waiting on this`}</summary>
+      <summary className="t-small">{listed.length === 1 ? "One thing is waiting on this" : `${listed.length} things are waiting on this`}</summary>
       <ul className="one-waiting t-small">
-        {cause.members.map(({ card }) => (
+        {listed.map(({ card }) => (
           <li key={card.id}>
             <a href={cardHref(card.id)}>
               {projectOf(card.project)?.title ?? "A project"}: {inPlainWords(plainTitle(card.title), projects, "a piece of work").title}
@@ -500,8 +501,7 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
               type="button"
               className="btn btn-primary btn-large"
               onClick={() => {
-                fixed();
-                void sendNow(key);
+                if (fixed()) void sendNow(key);
               }}
             >
               Try again
@@ -509,9 +509,9 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
             <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
               Cancel
             </button>
-            {waiting}
           </>
         )}
+        {soon && waiting}
       </section>
     );
   }
@@ -668,6 +668,7 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
  * only for an urgent request. Neither takes focus or moves the box.
  */
 function Dock({
+  recap,
   projects,
   about,
   onClearAbout,
@@ -678,6 +679,7 @@ function Dock({
   urgent,
   onShowWaiting
 }: {
+  recap?: React.ReactNode;
   projects: ProjectSummary[];
   onSent: (slug: string) => void;
   about: Subject | null;
@@ -713,7 +715,7 @@ function Dock({
         </div>
       )}
       <div className="one-box">
-        <CatchUpFab />
+        {recap}
         <AskBox
           slug={slug}
           about={about?.about}

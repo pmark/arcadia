@@ -82,7 +82,12 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   const [more, setMore] = useState(false);
   // A broken setup: no options and no Answer; Arcadia closes it when its check passes.
   if (card.kind === "fix-it" && card.fixIt) {
-    const view = <FixItCardView card={card} fixIt={card.fixIt} project={project} />;
+    const view = !sealed && soon ? (
+      <div className="stack">
+        <h2>{card.title}</h2>
+        <PendingStrip state={soon} cardId={card.id} />
+      </div>
+    ) : <FixItCardView card={card} fixIt={card.fixIt} project={project} />;
     return project ? (
       <Scope kind="project" brand={project.brand}>
         {view}
@@ -141,7 +146,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
         </>
       ) : (
         <>
-          {oneTap && soon ? (
+          {soon && (oneTap || soon.pending.members) ? (
             <PendingStrip state={soon} cardId={card.id} />
           ) : oneTap ? (
           <div className="options" role="group" aria-label="Answer with one tap">
@@ -288,6 +293,7 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
     if (waiting) undo.current?.focus({ preventScroll: true });
   }, [waiting]);
   const { pending } = state;
+  const grouped = !!pending.members;
   const left = Math.max(0, pending.due - Date.now());
   return (
     <div className="answer-soon stack" data-state={state.kind}>
@@ -296,10 +302,10 @@ export function PendingStrip({ state, cardId }: { state: NonNullable<ReturnType<
         <p className="grow t-small" role="status">
           {state.kind === "waiting" ? "Reply pending" : state.kind === "sending" ? "Sending" : "Couldn't send"} <b className="option-label">“{pending.label}”</b>
           {state.kind === "failed" ? `: ${state.error.message}` : "."}
-          {waiting && " Undo cancels this reply before it sends."}
+          {waiting && (grouped ? " Undo cancels the answer for the whole group." : " Undo cancels this reply before it sends.")}
         </p>
         {state.kind === "waiting" && (
-          <button ref={undo} type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)} aria-label={`Undo, keep the question open`}>
+          <button ref={undo} type="button" className="btn btn-quiet" onClick={() => undoAnswer(cardId)} aria-label={grouped ? "Undo the group answer" : "Undo, keep the question open"}>
             Undo
           </button>
         )}
