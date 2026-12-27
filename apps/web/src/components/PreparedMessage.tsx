@@ -1,12 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardStep, StepMessage, StepPatch } from "../contract/operator.ts";
-import { keepDraft, recoverKept } from "../client/keptWords.ts";
-import { checkBackDays, DEFAULT_CHECK_BACK, editsKey, notSentPatch, sentPatch, waitingWords } from "../design/preparedMessage.ts";
+import { keepDraft, keptDraft, keptDraftsStartingWith } from "../client/keptWords.ts";
+import { checkBackDays, DEFAULT_CHECK_BACK, editsKey, messageDraftKey, notSentPatch, sentPatch, waitingWords } from "../design/preparedMessage.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 type Mark = (patch: StepPatch) => void;
 
 const canShare = () => typeof navigator !== "undefined" && typeof navigator.share === "function";
+const messageTextStyle = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
+
+function savedEdit(key: string): string | null | undefined {
+  try {
+    const value: unknown = JSON.parse(keptDraft(key));
+    if (value === null || typeof value === "string") return value;
+  } catch {
+    // No saved choice in the current format.
+  }
+}
 
 /**
  * A message written for the operator: read it, change it, then hand it to the
@@ -14,8 +24,15 @@ const canShare = () => typeof navigator !== "undefined" && typeof navigator.shar
  * device. Nothing here sends anything, and only "I sent it" moves the step.
  */
 export function PreparedMessage({ code, index, message, busy, onMark }: { code: string; index: number; message: StepMessage; busy: boolean; onMark: Mark }) {
-  const key = editsKey(code, index, message);
-  const [text, setText] = useState(() => recoverKept(key).text || message.body);
+  const key = messageDraftKey(code, index);
+  const [earlierEdits] = useState(() => [...new Set(keptDraftsStartingWith(`${key}:`))]);
+  const [edit, setEdit] = useState<string | null>(() => {
+    const saved = savedEdit(key);
+    if (saved !== undefined) return saved;
+    return keptDraft(editsKey(code, index, message)) || earlierEdits[0] || null;
+  });
+  const text = edit ?? message.body;
+  const otherEdits = earlierEdits.filter((earlier) => earlier !== text);
   const [asking, setAsking] = useState(false);
   const [said, setSaid] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -37,8 +54,10 @@ export function PreparedMessage({ code, index, message, busy, onMark }: { code: 
   }, [text]);
 
   const change = (next: string) => {
-    setText(next);
-    keepDraft(key, next === message.body ? "" : next);
+    const draft = next === message.body ? null : next;
+    setEdit(draft);
+    // null records an explicit undo. An empty string is still an edit.
+    keepDraft(key, JSON.stringify(draft));
   };
   const copy = async () => {
     try {
@@ -69,6 +88,18 @@ export function PreparedMessage({ code, index, message, busy, onMark }: { code: 
         Message to {message.to}
       </label>
       <textarea id={id} ref={field} rows={3} value={text} onChange={(e) => change(e.target.value)} />
+      {text !== message.body && (
+        <details className="record">
+          <summary>See Arcadia’s prepared message</summary>
+          <p style={messageTextStyle}>{message.body}</p>
+        </details>
+      )}
+      {otherEdits.length > 0 && (
+        <details className="record">
+          <summary>Earlier edits saved on this device</summary>
+          {otherEdits.map((earlier) => <p key={earlier} style={messageTextStyle}>{earlier}</p>)}
+        </details>
+      )}
       <div className="row">
         <button type="button" className={`btn grow ${asking ? "" : "btn-primary"}`} disabled={!ready || busy} onClick={() => void (share ? shareIt() : copy())}>
           {share ? "Share" : "Copy"}

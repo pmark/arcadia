@@ -10,7 +10,8 @@ import { SourceProvider } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { ROUTES } from "../src/contract/routes.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
-import { checkBackDays, waitingWords } from "../src/design/preparedMessage.ts";
+import { checkBackDays, editsKey, waitingWords } from "../src/design/preparedMessage.ts";
+import { keepDraft, keptDraft } from "../src/client/keptWords.ts";
 import { Focus } from "../src/views/Focus.tsx";
 import { createCoordinatorActions } from "./coordinatorActions.ts";
 
@@ -123,7 +124,7 @@ describe("the prepared message", () => {
     expect(again.field().value).toBe(original);
   });
 
-  it("shows a corrected message, not edits made to the old one, even when only one late word changed", async () => {
+  it("reopens with unsent edits first and offers Arcadia’s revised wording beside them", async () => {
     const source = createFixtureSource({ preparedSteps: true });
     const step = (await source.board()).steps.find((s) => s.code === "PPN-5")!;
     const { to, body } = step.instructions![0].message!;
@@ -133,7 +134,45 @@ describe("the prepared message", () => {
     const corrected = `${body.slice(0, -1)}.`;
     expect(corrected).toHaveLength(body.length);
     await source.reviseStep!("PPN-5", { why: "The wrong day.", instructions: step.instructions!.map((line, i) => (i === 0 ? { ...line, message: { to, body: corrected } } : line)) });
-    expect((await open(source)).field().value).toBe(corrected);
+    const reopened = await open(source);
+    expect(reopened.field().value).toBe("Edited, with the wrong day");
+    const newer = [...reopened.sheet().querySelectorAll("details")].find((panel) => panel.querySelector("summary")?.textContent === "See Arcadia’s prepared message")!;
+    expect(newer).toBeDefined();
+    act(() => newer.querySelector("summary")!.click());
+    expect(newer.open).toBe(true);
+    expect(newer.textContent).toContain(corrected);
+    expect(reopened.field().value).toBe("Edited, with the wrong day");
+  });
+
+  it("recovers drafts from old storage keys even when their prepared versions have changed", async () => {
+    const message = { to: "Sam", body: "An earlier prepared message" };
+    const key = editsKey("PPN-5", 0, message);
+    const otherKey = editsKey("PPN-5", 0, { ...message, body: "Another prepared message" });
+    keepDraft(key, "First saved draft");
+    keepDraft(otherKey, "Second saved draft");
+    keepDraft(editsKey("PPN-5", 1, message), "Different part's draft");
+
+    const app = await open();
+    const otherDrafts = [...app.sheet().querySelectorAll("details")].find((panel) => panel.querySelector("summary")?.textContent === "Earlier edits saved on this device")!;
+    const recovered = [app.field().value, ...[...otherDrafts.querySelectorAll("p")].map((p) => p.textContent)];
+    expect(recovered.sort()).toEqual(["First saved draft", "Second saved draft"]);
+
+    await app.press("Undo my edits");
+    const prepared = app.field().value;
+    app.close();
+    const reopened = await open();
+    expect(reopened.field().value).toBe(prepared);
+    expect(keptDraft(key)).toBe("First saved draft");
+    expect(keptDraft(otherKey)).toBe("Second saved draft");
+  });
+
+  it("remembers a cleared editor across reopening", async () => {
+    const app = await open();
+    await app.type("");
+    app.close();
+    const reopened = await open();
+    expect(reopened.field().value).toBe("");
+    expect(reopened.find("Copy")).toHaveProperty("disabled", true);
   });
 
   it("keeps the edits and says why when the send couldn't be recorded", async () => {
