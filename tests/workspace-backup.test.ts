@@ -161,13 +161,18 @@ describe("workspace backup", () => {
     open.push(other);
     other.pragma("journal_mode = WAL");
     other.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
+    // Its size and time don't change when a commit lands in the WAL, so an earlier big copy must not be reused.
+    other.exec("CREATE TABLE pad (x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) INSERT INTO pad SELECT hex(randomblob(500)) FROM n");
+    other.pragma("wal_checkpoint(TRUNCATE)");
+    await f.copy(day(1));
+    other.exec("UPDATE t SET x = 2");
     const target = path.join(temp(), "restored");
     await restoreWorkspace((await f.copy(day(2)))!.copies[0].folder!, target);
     expect(existsSync(path.join(target, "artifacts/yarn.lock"))).toBe(true);
     expect(existsSync(path.join(target, "loop/run.lock"))).toBe(false);
     for (const file of ["loop/cards.json", "artifacts/picture.png"]) expect(statSync(path.join(target, file)).mtime.getFullYear(), file).toBe(2020);
     const restored = new Database(path.join(target, "loop/other.sqlite3"));
-    try { expect(restored.prepare("SELECT x FROM t").pluck().get()).toBe(1); } finally { restored.close(); }
+    try { expect(restored.prepare("SELECT x FROM t").pluck().get()).toBe(2); } finally { restored.close(); }
   });
 
   it("replaces a big file that was damaged in the backup folder, within a week", async () => {

@@ -17,7 +17,6 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { createGunzip, createGzip } from "node:zlib";
 import Database from "better-sqlite3";
-import { openReadOnlyDatabase } from "../db/connection.js";
 import { releasePidLock, takePidLock } from "../git/quarantine.js";
 import { checkDriveFolder, localDate, readDriveFolder, saveBackupConfig, SECRET_TEXT, within } from "./projectBackup.js";
 
@@ -46,7 +45,7 @@ export interface Destination {
   /** Why nothing can be copied there now, such as Google Drive not running. */
   problem?: string;
 }
-interface Entry { path: string; bytes: number; sha256: string; large?: true; mtimeMs?: number }
+interface Entry { path: string; bytes: number; sha256: string; large?: true; mtimeMs?: number; database?: true }
 interface Archive { bytes: number; sha256: string }
 interface Skipped { path: string; reason: string }
 export interface WorkspaceManifest {
@@ -121,10 +120,10 @@ function emptyPushKeys(file: string): { drop: boolean; reason: string } | null {
 /** A process's lock is tiny; a bigger `.lock` is a package manager's, and a record. */
 const LOCK_BYTES = 1024;
 
-/** Files that only mean something to a running process, and the main database, which SQLite copies itself. */
+/** Files that only mean something to a running process, and what SQLite copies itself: the main database, and the side files of any other. */
 function excluded(relative: string, bytes: number): boolean {
   const name = path.posix.basename(relative);
-  return relative === DATABASE || [`${DATABASE}-wal`, `${DATABASE}-journal`].includes(relative) || /\.(?:sqlite3?|db)-shm$/.test(name)
+  return relative === DATABASE || /\.(?:sqlite3?|db)-(?:wal|shm|journal)$/.test(name)
     || /\.(?:pid|sock|heartbeat)$|^pid$|^serve\.lock\.json$/.test(name) || (name.endsWith(".lock") && bytes < LOCK_BYTES);
 }
 
@@ -217,9 +216,9 @@ async function tar(args: string[]): Promise<void> {
 }
 
 /** The database as SQLite sees it now, committed changes in the WAL included, as one file of its own. */
-async function copyDatabase(workspace: string, target: string): Promise<void> {
+async function copyDatabase(file: string, target: string): Promise<void> {
   mkdirSync(path.dirname(target), { recursive: true });
-  const source = openReadOnlyDatabase(workspace);
+  const source = new Database(file, { readonly: true, fileMustExist: true });
   try {
     source.pragma("busy_timeout = 15000");
     // All pages in one step. In smaller steps SQLite starts over whenever another process writes, and the
@@ -231,6 +230,15 @@ async function copyDatabase(workspace: string, target: string): Promise<void> {
     copy.pragma("journal_mode = DELETE");
     checkDatabase(copy);
   } finally { copy.close(); }
+}
+
+function isDatabase(file: string): boolean {
+  if (!/\.(?:sqlite3?|db)$/.test(file)) return false;
+  const source = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const header = Buffer.alloc(16);
+    return readSync(source, header) === 16 && header.toString("latin1") === "SQLite format 3\0";
+  } finally { closeSync(source); }
 }
 
 function checkDatabase(db: Database.Database): void {
@@ -247,19 +255,24 @@ async function stage(workspace: string, work: string, now: Date, known: Map<stri
   const files: Entry[] = [];
   for (const file of listed) {
     const large = file.bytes >= LARGE_BYTES && !TEXT.test(file.path);
+    const original = path.join(workspace, file.path);
     const before = known.get(file.path);
-    if (large && before?.bytes === file.bytes && before.mtimeMs === file.mtimeMs) { files.push(before); continue; }
+    // Not for a database: its newest changes can be in its WAL, which leaves its own time and size as they were.
+    if (large && !before?.database && before?.bytes === file.bytes && before.mtimeMs === file.mtimeMs) { files.push(before); continue; }
+    let database = false;
     const held = path.join(large ? work : small, large ? "incoming" : file.path);
     try {
       mkdirSync(path.dirname(held), { recursive: true });
+      database = isDatabase(original);
       // A clone on APFS, so it costs no space; what is hashed is what is stored, even if the original changes meanwhile.
-      copyFileSync(path.join(workspace, file.path), held, constants.COPYFILE_FICLONE);
+      if (database) await copyDatabase(original, held);
+      else copyFileSync(original, held, constants.COPYFILE_FICLONE);
     } catch (error) {
       rmSync(held, { force: true });
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") continue; // deleted since it was listed
-      if (code !== "EACCES" && code !== "EPERM") throw error;
-      skipped.push({ path: file.path, reason: "couldn't be read" });
+      if (!database && code !== "EACCES" && code !== "EPERM") throw error;
+      skipped.push({ path: file.path, reason: database ? "SQLite couldn't copy this database" : "couldn't be read" });
       continue;
     }
     const keys = file.path === PUSH_SETTINGS ? emptyPushKeys(held) : null;
@@ -277,11 +290,11 @@ async function stage(workspace: string, work: string, now: Date, known: Map<stri
       mkdirSync(path.dirname(target), { recursive: true });
       renameSync(held, target);
     }
-    files.push({ path: file.path, bytes, sha256, ...(large ? { large: true as const, mtimeMs: file.mtimeMs } : {}) });
+    files.push({ path: file.path, bytes, sha256, ...(large ? { large: true as const, mtimeMs: file.mtimeMs } : {}), ...(database ? { database: true as const } : {}) });
   }
 
   const database = path.join(work, "database.sqlite3");
-  await copyDatabase(workspace, database);
+  await copyDatabase(path.join(workspace, DATABASE), database);
   const copied = digest(database);
   files.push({ path: DATABASE, bytes: copied.bytes, sha256: copied.sha256 });
   await pipeline(createReadStream(database), createGzip(), createWriteStream(path.join(work, DATABASE_ARCHIVE), { flags: "wx" }));

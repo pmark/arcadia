@@ -995,7 +995,7 @@ export function workspaceBackupFor(loopApi: LoopApi, env: NodeJS.ProcessEnv = pr
       });
       // A child that was killed or timed out couldn't say so itself.
       if (failure && !readBackupState(home).error) recordFailure(home, failure.message);
-      if (!stopped) await tell();
+      if (!stopped) await tell().catch((error: unknown) => process.stderr.write(`The ping about workspace backups wasn't sent: ${error instanceof Error ? error.message : String(error)}\n`));
       if (failure) throw failure;
     }
   };
