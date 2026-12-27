@@ -26,6 +26,10 @@ body[data-layout="front"] .pages { justify-content: flex-end; }
 .art { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: calc(var(--s-radius) * 0.6); background: var(--c-drawn); }
 .drawn { display: grid; place-items: center; padding: 1rem; color: var(--c-drawn-ink); font-weight: 900; font-size: 1.75rem; line-height: 1.05; letter-spacing: var(--s-heading-tracking); text-align: center; }
 .from { font-size: 0.9375rem; }
+.from a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+[hidden] { display: none !important; }
+iframe.borrowed { border: 0; background: transparent; }
+iframe.borrowed[data-show="card"] { aspect-ratio: auto; height: 420px; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: auto; padding-top: 0.25rem; }
 .button { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; padding: 0.5rem 1rem; border-radius: var(--s-button-radius); background: var(--c-accent); color: var(--c-on-accent); font-weight: 700; text-decoration: none; }
 .button.play::before { content: "\25B6"; font-size: 0.75em; }

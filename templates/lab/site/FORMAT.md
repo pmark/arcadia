@@ -62,6 +62,7 @@ Each piece:
 | `address` | For a `link` or `borrowed` piece: an `https:` address. |
 | `date` | YYYY-MM-DD, for the feed's order. A post's comes from its file. |
 | `maker`, `picture` | For a `borrowed` piece: its maker's name, and its picture's address on the maker's own site (any other is ignored, so the site asks no other host). |
+| `site`, `from`, `show` | For a `borrowed` piece: the maker's site (where its `lab-site.json` is, on the same site as `address`), the piece's name there, and the maker's size it runs in, `player` (the default) or `card`. Without `site` and `from` it is skipped and named. |
 
 A piece's picture is `site/covers/<id>.png` (or `.jpg`, `.jpeg`, `.webp`,
 `.avif`, `.gif`). A piece without one gets a drawn title card.
@@ -138,3 +139,17 @@ site (without it the page fills in the address it was opened at).
 `lab-site.json` lists those pieces, readable from any site, with addresses
 relative to it. `site.js` starts a player when pressed, copies a line, and lets
 an embed tell its frame its size.
+
+## Borrowing
+
+A `borrowed` piece is another Arcadia site's piece that its maker lets others
+embed. The Operator app adds one from **Add to your site**: paste that site's
+address, read what it says about the maker, and pick a piece. It is never
+copied: on every page and at every size it runs from the maker's own
+`embed/<from>/<show>/`, so in the maker's sandbox, with the maker's name and a
+link to their site. The built page holds it hidden; `site.js` reads the maker's
+`lab-site.json` (no cookies, no referrer) and shows it only while that list
+still offers it. When the maker takes it down, turns embedding off or doesn't
+answer within 8 seconds, or its frame doesn't say it is there within 12, the
+piece leaves the page by itself and no gap or broken frame stays. A borrowed
+piece is never in this site's own `lab-site.json`.

@@ -39,9 +39,14 @@ test.afterAll(() => {
   }
 });
 
-/** The maker's site, stood in for so nothing leaves this machine. */
+/** The maker's site, stood in for so nothing leaves this machine: it still offers the borrowed piece, and its embed says it is there. */
 async function stubMaker(page: Page) {
-  await page.route("https://maker.example/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
+  await page.route("https://maker.example/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/lab-site.json") return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ version: 1, pieces: [{ id: "tide", embed: { player: "embed/tide/player/" } }] }) });
+    if (pathname.startsWith("/embed/")) return route.fulfill({ status: 200, contentType: "text/html", body: '<!doctype html><title>Tide Clock</title><main>Tide Clock by Juniper</main><script>parent.postMessage({ labEmbed: "player" }, "*")</script>' });
+    return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
+  });
 }
 
 for (const look of LOOKS) {

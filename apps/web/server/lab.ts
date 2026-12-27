@@ -32,7 +32,8 @@ import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, typ
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
 import { buildDigest, buildDir, makeBuild, servePreview, workerName, type Build } from "./labSitePublish.ts";
 import { legacyPieces, sendSite, siteAddress, type Wrangler } from "./siteDelivery.ts";
-import { addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
+import { Refused, addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
+import { borrowedEntry, findSite } from "./labSiteBorrow.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
 
@@ -1035,6 +1036,23 @@ export function createLab(opts: LabOptions): Lab {
         const report = await this.changeSite(arrange);
         return { ...report, did: [...said, ...report.did, "Only you can see it until you publish; Undo puts it back."] };
       }
+      if (change.op === "read-site") {
+        const lab = await need();
+        const found = await findSite(change.address, opts.fetch).catch((error: unknown) => {
+          throw new OperatorError("invalid", `Your site reads only public https: addresses. ${error instanceof Error ? error.message : String(error)}`);
+        });
+        const host = new URL(change.address).host;
+        const did = typeof found === "string" ? [`${host} isn't another Arcadia site (${found}), so it can be added as a link.`] : [found.pieces.length ? `${found.name} by ${found.maker} lets others put ${found.pieces.length === 1 ? "1 piece" : `${found.pieces.length} pieces`} on their sites.` : `${found.name} by ${found.maker} lets nobody put its pieces on other sites just now.`];
+        return { did, view: siteViewOf(lab, []), found: typeof found === "string" ? null : found };
+      }
+      // A piece to borrow is read again from its maker's list, so only what the maker offers now is added.
+      const borrowing = change.op === "borrow" ? await findSite(change.address, opts.fetch).then((found) => {
+        const piece = typeof found === "string" ? undefined : found.pieces.find((p) => p.id === change.piece);
+        if (typeof found === "string" || !piece) throw new Refused(`${new URL(change.address).host} doesn't offer ${change.piece} for other sites now.`);
+        return { site: found, piece };
+      }).catch((error: unknown) => {
+        throw new OperatorError("invalid", `Couldn't borrow it: ${error instanceof Error ? error.message : String(error)}`);
+      }) : null;
       const link = change.op === "add-link" ? (addressProblem(new URL(change.address)) ?? (await readLink(change.address))) : null;
       if (typeof link === "string") throw new OperatorError("invalid", `Your site links only to public https: addresses. ${link}`);
       const picture = change.op === "cover" ? heldPictures([change.picture])[0] : null;
@@ -1070,6 +1088,11 @@ export function createLab(opts: LabOptions): Lab {
             files.push("site/covers");
           }
           did.push(link.problem ? `Couldn't read ${new URL(change.address).host} (${link.problem}); the link is named by its address. Change its name and line below.` : `Added a link to ${link.title}${link.picture ? ", with its picture" : ""}. Change its name, line or picture below.`);
+          undo = { op: "remove-piece", piece: id };
+        } else if (borrowing) {
+          const id = freeId(lab, doc, borrowing.piece.id);
+          pieces.push(borrowedEntry(id, borrowing.site, borrowing.piece));
+          did.push(`Added ${borrowing.piece.title} by ${borrowing.site.maker}. It keeps running from ${new URL(borrowing.site.address).host}; it goes up when you publish, and leaves by itself if ${borrowing.site.maker} takes it down.`);
           undo = { op: "remove-piece", piece: id };
         } else if (change.op === "add-post") {
           const id = freeId(lab, doc, change.title ?? change.words.split(/\s+/).slice(0, 6).join(" "));

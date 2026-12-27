@@ -1,6 +1,6 @@
 /** Browser side of Your site (src/contract/labSite.ts, server/labSite.ts). */
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece, type SitePreview, type SitePublished, type SitePublishReview } from "../contract/labSite.ts";
+import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, LAYOUT_NAME, pageIdFrom, type BorrowableSite, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece, type SitePreview, type SitePublished, type SitePublishReview } from "../contract/labSite.ts";
 
 export interface LabSiteClient {
   /** Opens Your site: a Lab made earlier is brought up to date first. */
@@ -30,6 +30,11 @@ export function httpLabSite(base = ""): LabSiteClient {
 
 const NEWSPRINT: SiteLook = { name: "newsprint", label: "Newsprint", scheme: "light", made: false, colors: { paper: "#fbf2e1", ink: "#1c1814", soft: "#4d4338", rule: "#1c1814", accent: "#1530d6", onAccent: "#ffffff", tile: "#fbf2e1", tileInk: "#1c1814", drawn: "#1c1814", drawnInk: "#fbf2e1" } };
 const NIGHT: SiteLook = { name: "night", label: "Night", scheme: "dark", made: false, colors: { paper: "#1a1140", ink: "#ffffff", soft: "#d9d3f5", rule: "#3a2f78", accent: "#ffd84a", onAccent: "#1a1140", tile: "#2c2170", tileInk: "#ffffff", drawn: "#ffd84a", drawnInk: "#1a1140" } };
+/** Another Arcadia site on fixtures, at OTHER.host; reading any other address finds a plain link. */
+const OTHER: { host: string; site: BorrowableSite } = {
+  host: "juniper.example",
+  site: { address: "https://juniper.example/", name: "Juniper's Lab", maker: "Juniper", pieces: [{ id: "comet", kind: "experiment", type: "game", title: "Pocket Comet", line: "Catch it before it lands.", maker: "Juniper", page: "https://juniper.example/comet/", picture: null }] }
+};
 const piece = (p: Partial<SitePiece> & Pick<SitePiece, "id" | "title">): SitePiece => ({ kind: "experiment", shown: true, embed: true, status: "up", cover: null, line: null, date: null, address: null, words: null, ...p });
 
 /** A small site for the app on fixtures (no host). Changes stay in the page; Iris and reading addresses need the host. */
@@ -78,6 +83,12 @@ export function fixtureLabSite(): LabSiteClient {
         const p = c.op === "add-post" ? piece({ id, kind: "post", title: c.title ?? new Date().toISOString().slice(0, 10), date: new Date().toISOString().slice(0, 10), words: c.words }) : piece({ id, kind: "link", title: new URL(c.address).host, address: c.address });
         pieces((l) => [...l, p]);
         return { ...said(`Added ${p.title}.`), undo: { op: "remove-piece", piece: id } };
+      } else if (c.op === "read-site") return { did: [], view, found: new URL(c.address).host === OTHER.host ? OTHER.site : null };
+      else if (c.op === "borrow") {
+        const p = OTHER.site.pieces.find((x) => x.id === c.piece);
+        if (!p) throw new Error(`${c.piece} isn't offered.`);
+        pieces((l) => [...l, piece({ id: p.id, kind: "borrowed", title: p.title, line: p.line, address: p.page, maker: OTHER.site.maker })]);
+        return { ...said(`Added ${p.title} by ${OTHER.site.maker}.`), undo: { op: "remove-piece", piece: p.id } };
       } else if (c.op === "edit-post" || c.op === "edit-piece") pieces((l) => l.map((p) => (p.id !== c.piece ? p : c.op === "edit-post" ? { ...p, words: c.words } : { ...p, title: c.title, line: c.line || null })));
       else if (c.op === "remove-piece") pieces((l) => l.filter((p) => p.id !== c.piece));
       else if (c.op === "ask") throw new Error("Iris needs the host; on fixtures your words are kept, and tapping still works.");
