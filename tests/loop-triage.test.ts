@@ -443,6 +443,15 @@ describe("triage on a host", () => {
     recordTriagePass(api.store, { ARCADIA_LOOP: "1" }, new Date(inAnHour));
     expect(readTriageRecord(dir).entries.map((entry) => entry.ending)).toEqual(["operator", "arcadia"]);
     expect(api.triage()!.handled).toMatchObject({ count: 1, entries: [{ title: "Check it" }] });
+    // Since the operator's last visit: what ended at or after it counts, what ended before it doesn't.
+    expect(api.triage(undefined, true, at)!.handled).toMatchObject({ since: at, count: 1 });
+    advance(nextWeek);
+    expect(api.triage(undefined, true, inAnHour)!.handled).toMatchObject({ since: inAnHour, count: 1, entries: [{ title: "Check it" }] });
+    expect(api.triage(undefined, true, "2026-12-30T00:00:00.000Z")!.handled).toMatchObject({ count: 0, entries: [] });
+    // No visit, an unreadable one or one in the future: the last day.
+    expect(api.triage()!.handled).toMatchObject({ since: "2026-12-30T18:00:00.000Z", count: 0 });
+    expect(api.triage(undefined, true, "soon")!.handled?.since).toBe("2026-12-30T18:00:00.000Z");
+    expect(api.triage(undefined, true, "2027-01-01T00:00:00.000Z")!.handled?.since).toBe("2026-12-30T18:00:00.000Z");
   });
 
   it("writes the record from a tick only while switched on, and drops a pass older than the record", async () => {

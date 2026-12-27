@@ -46,12 +46,12 @@ function saveLater(keys: ReadonlySet<string>): void {
   }
 }
 
-/** What the operator put off with "Not now", kept for this visit. */
-export function useLater({ live, ready, cards, fronts, flowAnswer }: ReturnType<typeof useOneFacts>): [ReadonlySet<string>, (next: ReadonlySet<string>) => void] {
+/** What the operator put off with "Not now", kept for this visit. `done` is a request just finished here, no longer in front. */
+export function useLater({ live, ready, cards, fronts, flowAnswer }: ReturnType<typeof useOneFacts>, done: string | null = null): [ReadonlySet<string>, (next: ReadonlySet<string>) => void] {
   const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
   const open = cards.data;
   // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
-  const keys = fronts.map((item) => item.key).join("\n");
+  const keys = fronts.filter((item) => item.key !== done).map((item) => item.key).join("\n");
   const failedKeys = useFailedAnswers();
   const flowRead = flowAnswer === "ready";
   useEffect(() => {

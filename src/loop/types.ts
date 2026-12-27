@@ -739,6 +739,10 @@ export interface DecisionCard {
   waitScopeRevision?: string;
   /** When the worker began waiting on this permission card, before the next loop poll. */
   permissionRequestedAt?: string;
+  /** Set only by the host for an eligible permission card or its standing-rule offer. */
+  standingCandidate?: import("./standing.js").StandingShape;
+  /** Order of operator answers under the cards lock, even when timestamps tie. */
+  standingAnswerOrder?: number;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;

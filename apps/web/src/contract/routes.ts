@@ -320,7 +320,15 @@ export const ROUTES = {
     call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
-  triage: { method: "GET", path: "/triage", call: (s) => s.triage?.() ?? Promise.resolve(null) },
+  triage: {
+    method: "GET",
+    path: "/triage",
+    call: (s, _pr, q) => {
+      const since = q.get("since") || undefined;
+      if (since !== undefined && !Number.isFinite(Date.parse(since))) throw new OperatorError("invalid", "since must be a date and time.");
+      return s.triage?.(since) ?? Promise.resolve(null);
+    }
+  },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {
     method: "POST",

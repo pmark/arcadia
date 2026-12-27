@@ -118,6 +118,11 @@ export function keepDraft(key: string, text: string): void {
   put(PREFIX + key, text);
 }
 
+/** The words kept under `key`, as stored (nothing is moved or recovered). */
+export function keptDraft(key: string): string {
+  return get(PREFIX + key);
+}
+
 /** A home screen can offer to resume without opening or migrating the draft. */
 export function hasKeptDraft(key: string): boolean {
   return !!get(PREFIX + key).trim();
