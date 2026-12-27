@@ -7,9 +7,9 @@
 import * as THREE from "three";
 import type { Brand } from "../contract/operator.ts";
 import { altitude, nightAt, phaseSince } from "../sky/sol-phase.ts";
-import { inTrouble, linksOf, type Rover, type World } from "../views/world.ts";
-import { BASE_U, chance, FEATURE_REACH, featureAt, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
-import { makeBase, makeBeacon, makeBot, makeHome, makeLandmark, makePin, makePlan, makeRover, makeStorm, makeWish, Puffs, type Beacon, type RoverModel } from "./models.ts";
+import { inTrouble, linksOf, MERGE, type Pad, type Rover, type World } from "../views/world.ts";
+import { BASE_U, chance, FEATURE_REACH, featureAt, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, honorSpot, padSpot, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
+import { makeBase, makeBeacon, makeBot, makeHome, makeLandmark, makeMonument, makePin, makePlan, makeRocket, makeRover, makeSatellite, makeStorm, makeWish, Puffs, type Beacon, type RocketModel, type RoverModel } from "./models.ts";
 import { Weather } from "./weather.ts";
 
 export interface SceneOptions {
@@ -21,6 +21,17 @@ export interface SceneOptions {
   onFail: () => void;
 }
 
+/** A change on a pad. `flight` is how long ago its launch was called, in seconds; null while it waits. */
+interface Ship {
+  key: string;
+  model: RocketModel;
+  flight: number | null;
+}
+interface PadModel {
+  group: THREE.Group;
+  ships: Ship[];
+}
+
 /** One project's own site, far from the others. All it holds is placed from the site's own middle. */
 interface Unit {
   slug: string;
@@ -29,6 +40,10 @@ interface Unit {
   pin: THREE.Sprite;
   base: THREE.Group;
   yard: THREE.Group;
+  /** What lasts: a monument for each goal reached, a satellite for each release. */
+  honors: THREE.Group;
+  orbit: THREE.Group;
+  pad: PadModel;
   trail: Trail;
   model: RoverModel;
   beacon: Beacon;
@@ -46,6 +61,14 @@ interface Unit {
 }
 
 const HOME = "";
+/** Rockets one pad has room for, and monuments and satellites one site has. The words count them all. */
+const SHIPS = 4;
+const HONORS = 5;
+/** A launch waits for the view to come down to it, burns, then lifts off; after this it is out of sight. */
+const IGNITE_S = 3;
+const LIFT_S = 5;
+const GONE_S = 13;
+const liftOf = (flight: number) => Math.max(0, flight - LIFT_S) ** 2.4 * 2.2;
 /** Home base's tap area, in the middle of the plain. */
 const HOME_TAP = 18;
 /** A site's tap area. Even drawn at its largest it reaches no other site's. */
@@ -82,6 +105,9 @@ export class RoverScene {
   private land: Land = { sites: [], craters: [], cones: [] };
   private readonly home = makeHome();
   private readonly homeBeacon = makeBeacon();
+  private readonly homePad: PadModel = { group: new THREE.Group(), ships: [] };
+  /** Merged changes whose launch was already shown, or was before this visit. */
+  private readonly flown = new Set<string>();
   private readonly homeHit = hitArea(HOME, HOME_TAP);
   private readonly puffs = new Puffs(150);
   private readonly wish = makeWish();
@@ -109,6 +135,11 @@ export class RoverScene {
   private readonly eyeing = new THREE.Vector3();
   private readonly fromEye = new THREE.Vector3();
   private readonly fromTarget = new THREE.Vector3();
+  private aside = false;
+  /** The share of the width left to look at. */
+  private open = 1;
+  /** How far up the view looks, after a rocket. */
+  private gaze = 0;
   /** How far the present glide has come, 0 to 1. */
   private glide = 1;
 
@@ -122,7 +153,7 @@ export class RoverScene {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target, this.fill, this.homeSite, this.puffs.group, this.weather.group);
-    this.homeSite.add(this.homeGround.mesh, this.home.group, this.homeBeacon.group, this.homeHit);
+    this.homeSite.add(this.homeGround.mesh, this.home.group, this.homeBeacon.group, this.homePad.group, this.homeHit);
     this.home.group.scale.setScalar(2);
     this.scene.fog = this.weather.fog;
     this.tall = canvas.clientWidth < canvas.clientHeight;
@@ -142,10 +173,15 @@ export class RoverScene {
     const looks = ({ slug, name, brand }: Rover) => JSON.stringify([slug, name, brand?.accent, brand?.mark]);
     const places = world.rovers.map(looks).join();
     const placed = this.units.map(({ rover }) => looks(rover)).join();
+    const first = !this.world;
     this.world = world;
     if (places !== placed) this.place(world.rovers, replay && !this.options.still);
     this.units.forEach((unit, i) => this.fit(unit, world.rovers[i]));
     this.units.forEach((unit) => this.shape(unit));
+    // With no replay asked for, what merged earlier is over; motion off shows only that it has gone.
+    const quiet = this.options.still || (first && !replay);
+    this.units.forEach((unit, i) => this.stock(unit.pad, unit.rover.pad, `#${unit.model.color.getHexString()}`, (n) => padSpot(i + 1, n), quiet));
+    this.stock(this.homePad, world.pad, "#6cb4ff", (n) => ({ x: 9 + (n % 2) * 8, z: -7 + (n >> 1) * 8 }), quiet);
     this.link(world.rovers);
     this.home.pads(world.rovers.reduce((n, rover) => n + rover.bots, 0));
     this.run();
@@ -172,6 +208,12 @@ export class RoverScene {
     this.fromTarget.copy(this.target);
     this.glide = 0;
     if (this.options.still) this.settle();
+  }
+
+  /** The details cover the right side of a wide window: what is looked at moves into the middle of the rest. */
+  setAside(aside: boolean) {
+    this.aside = aside;
+    this.resize();
   }
 
   turn(by: number) {
@@ -204,7 +246,9 @@ export class RoverScene {
 
   private place(rovers: readonly Rover[], replay: boolean) {
     const before = new Map(this.units.map((unit) => [unit.slug, unit]));
-    for (const { site } of this.units) {
+    for (const { site, pad } of this.units) {
+      // A rocket goes on with its flight when the sites are laid out anew.
+      site.remove(pad.group);
       this.scene.remove(site);
       site.traverse(free);
     }
@@ -223,12 +267,14 @@ export class RoverScene {
       const site = new THREE.Group();
       const middle = siteAt(place, spread);
       site.position.set(middle.x, 0, middle.z);
-      const unit: Unit = { slug: rover.slug, site, ground: siteGround(place, middle, trail), pin: makePin(sign), base: new THREE.Group(), yard: new THREE.Group(), trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], tracks: tracksOf(trail), landmark, rover, t: replay ? startOf(rover) : was?.t ?? placeOf(rover), feature: was?.feature ? { ...featureAt(was.feature.kind, trail, placeOf(was.rover)), k: was.feature.k } : null, hop: 0 };
+      const unit: Unit = { slug: rover.slug, site, ground: siteGround(place, middle, trail), pin: makePin(sign), base: new THREE.Group(), yard: new THREE.Group(), honors: new THREE.Group(), orbit: new THREE.Group(), pad: was?.pad ?? { group: new THREE.Group(), ships: [] }, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], tracks: tracksOf(trail), landmark, rover, t: replay ? startOf(rover) : was?.t ?? placeOf(rover), feature: was?.feature ? { ...featureAt(was.feature.kind, trail, placeOf(was.rover)), k: was.feature.k } : null, hop: 0 };
       unit.pin.position.y = 22;
-      site.add(unit.ground.mesh, unit.ground.stones!, unit.base, unit.yard, model.group, unit.beacon.group, unit.storm, unit.crew, unit.tracks, landmark, unit.pin, hitArea(rover.slug, HIT));
+      site.add(unit.ground.mesh, unit.ground.stones!, unit.base, unit.yard, unit.honors, unit.orbit, unit.pad.group, model.group, unit.beacon.group, unit.storm, unit.crew, unit.tracks, landmark, unit.pin, hitArea(rover.slug, HIT));
       this.scene.add(site);
       return unit;
     });
+    // A project that left the portfolio takes its rockets with it.
+    for (const { slug, pad } of before.values()) if (!this.units.some((unit) => unit.slug === slug)) pad.group.traverse(free);
     if (this.plain) {
       this.scene.remove(this.plain);
       this.plain.traverse(free);
@@ -270,6 +316,89 @@ export class RoverScene {
     for (let i = 0; i < Math.min(3, plans.drafts); i++) stand("draft", i, 1);
   }
 
+  /** A monument for each goal it reached and a satellite for each release customers have, from the counts it is given. */
+  private honor({ rover, honors, orbit, model }: Unit, place: number) {
+    const counts = [Math.min(HONORS, rover.reached?.count ?? 0), Math.min(HONORS, rover.released?.count ?? 0)];
+    const key = counts.join();
+    if (honors.userData.key === key) return;
+    honors.userData.key = key;
+    for (const group of [honors, orbit]) {
+      group.traverse(free);
+      group.clear();
+    }
+    const accent = `#${model.color.getHexString()}`;
+    for (let i = 0; i < counts[0]; i++) {
+      const spot = honorSpot(place, i);
+      const monument = makeMonument(accent, i === 0);
+      monument.position.set(spot.x, flatAt(spot.x, spot.z) - 0.1, spot.z);
+      monument.rotation.y = -headingOf(place);
+      honors.add(monument);
+    }
+    for (let i = 0; i < counts[1]; i++) orbit.add(makeSatellite(accent));
+  }
+
+  /** The rockets on one pad: those waiting, and those whose merge is news, which launch. */
+  private stock(pad: PadModel, { ready, landed }: Pad, accent: string, spot: (n: number) => { x: number; z: number }, quiet: boolean) {
+    const waiting = ready.slice(0, SHIPS).map(({ key }) => key);
+    const news = landed.map(({ key }) => key).filter((key) => !this.flown.has(key));
+    news.forEach((key) => this.flown.add(key));
+    const fly = quiet ? [] : news.slice(0, SHIPS);
+    const keep = pad.ships.filter((ship) => ship.flight !== null || waiting.includes(ship.key) || fly.includes(ship.key));
+    for (const ship of pad.ships) {
+      if (keep.includes(ship)) continue;
+      pad.group.remove(ship.model.group);
+      ship.model.group.traverse(free);
+    }
+    for (const key of [...waiting, ...fly]) if (!keep.some((ship) => ship.key === key)) {
+      const model = makeRocket(accent);
+      pad.group.add(model.group);
+      keep.push({ key, model, flight: null });
+    }
+    pad.ships = keep;
+    // One after another, so each is seen to go.
+    fly.forEach((key, i) => (keep.find((ship) => ship.key === key)!.flight = -1.6 * i));
+    // Each stays on the pad it has; a new one takes the first that is free.
+    const taken = new Set(keep.flatMap(({ model }) => (model.group.userData.pad === undefined ? [] : [model.group.userData.pad as number])));
+    for (const { model } of keep) {
+      if (model.group.userData.pad === undefined) {
+        let n = 0;
+        while (taken.has(n)) n++;
+        taken.add(n);
+        model.group.userData.pad = n;
+      }
+      const { x, z } = spot(model.group.userData.pad as number);
+      model.group.position.set(x, flatAt(x, z), z);
+    }
+  }
+
+  private launch(pad: PadModel, site: THREE.Group, dt: number, jump: boolean) {
+    const still = this.options.still;
+    const gold = this.world?.launch ? (this.world.launch.later ? "lantern" : "beacon") : "off";
+    // From high up a rocket stands taller, so one waiting is seen from everywhere.
+    const tall = 1 + 1.1 * this.high;
+    for (const ship of [...pad.ships]) {
+      if (ship.flight !== null) ship.flight = jump ? GONE_S : ship.flight + dt;
+      const flight = ship.flight;
+      if (flight !== null && flight >= GONE_S) {
+        pad.ships = pad.ships.filter((other) => other !== ship);
+        pad.group.remove(ship.model.group);
+        ship.model.group.traverse(free);
+        continue;
+      }
+      const { group } = ship.model;
+      group.scale.setScalar(tall);
+      const lift = flight === null ? 0 : liftOf(flight);
+      const burn = flight === null ? 0 : smooth(flight, IGNITE_S, LIFT_S);
+      ship.model.step(lift, burn, flight === null ? gold : "off", this.clock, still);
+      if (burn > 0 && !still && !jump && Math.random() < dt * 40) {
+        const size = site.scale.x * tall;
+        const low = lift < 14;
+        const drift = () => (Math.random() - 0.5) * (low ? 5 : 1) * size;
+        this.puffs.add(site.position.x + group.position.x * site.scale.x + drift(), (group.position.y + Math.max(0.6, lift - 3)) * site.scale.x, site.position.z + group.position.z * site.scale.x + drift(), { color: "#fff4ea", life: 3, rise: 0.6 * size, from: 1.2 * size, to: (low ? 4.6 : 2.6) * size, alpha: 0.8, spread: (low ? 5 : 0.6) * size });
+      }
+    }
+  }
+
   /** A road only between projects that one and the same request holds up. */
   private link(rovers: readonly Rover[]) {
     const links = linksOf(rovers);
@@ -289,6 +418,7 @@ export class RoverScene {
     const before = unit.rover;
     unit.rover = rover;
     this.build(unit, this.units.indexOf(unit) + 1);
+    this.honor(unit, this.units.indexOf(unit) + 1);
     if (before.total !== rover.total || unit.lamps.length !== rover.total) {
       unit.lamps.forEach((lamp) => {
         unit.site.remove(lamp);
@@ -341,7 +471,7 @@ export class RoverScene {
     this.last = performance.now();
     const next = (now: number) => {
       this.frame = requestAnimationFrame(next);
-      this.guard(() => this.step(Math.min(0.05, (now - this.last) / 1000)));
+      this.guard(() => this.step(Math.min(0.1, (now - this.last) / 1000)));
       this.last = now;
     };
     this.frame = requestAnimationFrame(next);
@@ -396,7 +526,8 @@ export class RoverScene {
       ground.mesh.scale.setScalar(1 / scale);
     }
     for (const beacon of [this.homeBeacon, ...this.units.map((unit) => unit.beacon)]) beacon.group.scale.set(1 + 2 * this.high, 1 + 3 * this.high, 1 + 2 * this.high);
-    this.homeBeacon.step(home ? (home.later ? "lantern" : "beacon") : "off", this.clock, dt, night, false, this.options.still);
+    this.homeBeacon.step(home && !(home.front === MERGE && this.homePad.ships.length) ? (home.later ? "lantern" : "beacon") : "off", this.clock, dt, night, false, this.options.still);
+    for (const { pad, site } of [{ pad: this.homePad, site: this.homeSite }, ...this.units]) this.launch(pad, site, dt, jump);
     this.puffs.step(jump ? 1000 : dt);
     this.frameCamera(jump ? 1000 : dt);
     this.renderer.render(this.scene, this.camera);
@@ -486,6 +617,13 @@ export class RoverScene {
       const crane = plan.userData.crane as THREE.Group | undefined;
       if (crane) crane.rotation.y = 0.5 + (still || state === "parked" ? 0 : Math.sin(this.clock * 0.35 + i * 2 + order) * 0.8);
     });
+    unit.orbit.children.forEach((satellite, i) => {
+      const angle = i * 2.4 + order + (still ? 0 : this.clock * 0.12);
+      const r = 15 + (i % 3) * 3;
+      satellite.position.set(Math.cos(angle) * r, 14 + (i % 3) * 2.4, Math.sin(angle) * r);
+      satellite.rotation.y = -angle;
+      satellite.scale.setScalar(1 + 0.8 * this.high);
+    });
     unit.pin.scale.setScalar((PIN * smooth(this.high, 0.15, 0.6)) / unit.site.scale.x + 1e-4);
     unit.pin.visible = this.high > 0.15;
     unit.crew.children.forEach((child, i) => {
@@ -544,14 +682,16 @@ export class RoverScene {
     let distance: number;
     if (site) {
       to.copy(site.position);
-      to.y = tall ? -5 : -2;
+      const flying = Math.max(0, ...(unit?.pad ?? this.homePad).ships.map(({ flight }) => (flight === null ? 0 : liftOf(flight))));
+      this.gaze = dt > 1 ? 0 : lerp(this.gaze, Math.min(flying, 46) * 0.65, Math.min(1, dt * 1.6));
+      to.y = (tall ? -5 : -2) + this.gaze;
       // Coming closer brings the rover itself to the middle.
       if (unit) to.lerp(this.eyeing.copy(unit.model.group.position).add(site.position), clamp((1 - this.zoom) / 0.5, 0, 1));
-      distance = (tall ? NEAR.tall : NEAR.wide) * (unit ? 1 : 0.7) * this.zoom;
+      distance = (tall ? NEAR.tall : NEAR.wide) * (unit ? 1 : 0.7) * (0.5 + 0.5 / this.open) * this.zoom;
     } else {
       const all = this.extent();
       const half = Math.tan((this.camera.fov * Math.PI) / 360);
-      distance = Math.max(all.wide / (half * this.camera.aspect), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : 1.04) * this.zoom;
+      distance = Math.max(all.wide / (half * this.camera.aspect * this.open), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : this.open < 1 ? 1.22 : 1.04) * this.zoom;
       to.set(all.x, 0, all.z + distance * (tall ? 0.15 : 0.05));
     }
     const eye = new THREE.Vector3(to.x + Math.sin(yaw) * Math.cos(pitch) * distance, to.y + Math.sin(pitch) * distance, to.z + Math.cos(yaw) * Math.cos(pitch) * distance);
@@ -579,6 +719,12 @@ export class RoverScene {
     this.camera.aspect = width / height;
     const tall = width < height;
     this.camera.fov = tall ? 50 : 38;
+    // As wide as styles/app/610-world.css makes the details (--space-measure); on a narrow window they cover all of it.
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const covered = this.aside && width > 900 ? Math.min(width / 2, 34 * rem) : 0;
+    this.open = 1 - covered / width;
+    if (covered) this.camera.setViewOffset(width, height, covered / 2, 0, width, height);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.glide = 1;
     if (tall !== this.tall) {
@@ -844,7 +990,7 @@ function siteGround(place: number, middle: { x: number; z: number }, trail?: Tra
       const angle = chance(place * 97 + i) * Math.PI * 2;
       const r = lerp(23, PATCH - 11, chance(place * 97 + i + 0.5));
       const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
-      if (trail.near(x, z, 6)) continue;
+      if (trail.near(x, z, 6) || [0, 1, 2, 3].some((k) => { const pad = padSpot(place, k); return Math.hypot(pad.x - x, pad.z - z) < 5; })) continue;
       const size = 0.15 + chance(place * 97 + i + 0.25) ** 4 * 1.5;
       place3.position.set(x, flatAt(x, z) + size * 0.2, z);
       setStone(stones, n++, place3, size, i);

@@ -10,10 +10,12 @@ import axe from "axe-core";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adoptOneScreenLink, openOnRovers, saveWorld, worldOn } from "../client/oneScreen.ts";
-import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
+import { PR_FLOW_OFF, type FlowPr, type PrFlowView } from "../contract/prFlow.ts";
 import type { PrFlowRead } from "../client/prFlow.ts";
 import type { OperatorSource, WorkPriority } from "../contract/operator.ts";
 import type { World } from "../views/world.ts";
+import { withAmbientFixture } from "../fixtures/ambient.ts";
+import { fixturePrs } from "../fixtures/prFlow.ts";
 
 const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
 const flowHeard = new Set<() => void>();
@@ -45,6 +47,7 @@ vi.mock("../world/scene.ts", () => ({
     update = (world: World, replay: boolean) => drawn.calls.push(["update", world, replay]);
     restore = (world: World) => drawn.calls.push(["restore", world]);
     look = (slug: string | null) => drawn.calls.push(["look", slug]);
+    setAside = () => {};
     setStill = (still: boolean) => drawn.calls.push(["still", still]);
     dispose = () => drawn.calls.push(["dispose", null]);
   }
@@ -230,6 +233,22 @@ describe("the rover world", () => {
     expect(document.getElementById("world-details")).not.toBeNull();
   });
 
+  it("sums up what counts now over every project's own steps, and goes back to the world", async () => {
+    drawn.on = true;
+    await draw(withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2] }));
+    await press("Details");
+    const panel = document.getElementById("world-details")!;
+    expect([...panel.querySelectorAll("dt")].map((el) => el.textContent)).toEqual(["needs you", expect.stringMatching(/^agents? working$/), "reached customers this week"]);
+    expect(Number(panel.querySelector("dd")?.textContent)).toBeGreaterThan(0);
+    const row = [...panel.querySelectorAll(".world-row")].find((el) => el.querySelector(".world-bar-steps"))!;
+    const [, done, total] = row.textContent.match(/(\d+) of (\d+) steps/)!.map(Number);
+    expect([row.querySelectorAll("[data-done]").length, row.querySelectorAll(".world-bar-steps > *").length]).toEqual([done, total]);
+    expect((await axe.run(panel, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    await press("Back to the world");
+    expect(document.getElementById("world-details")).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector(".world h1"));
+  });
+
   it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
     drawn.on = true;
     await draw();
@@ -254,31 +273,42 @@ describe("the rover world", () => {
     expect(document.querySelector(".world")).not.toBeNull();
   });
 
-  it("opens finished changes even when they are read last", async () => {
-    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+  const finished = (number: number, project: string | null) => ({ ...fixturePrs()[0], number, title: `Finished change ${number}`, project });
+  const ready = (...prs: FlowPr[]): PrFlowView => ({ ...PR_FLOW_OFF, on: true, waiting: prs.length, prs, landed: [] });
+
+  it("merges from here: a change is named at its own project, and the sheet opens over the world", async () => {
+    flow.view = ready(finished(1, "midi-opener"), finished(2, null));
     await draw();
     await press("2 finished changes");
-    flow.view = PR_FLOW_OFF;
-    flow.read = "reading";
-    await press("Open it");
-    expect(document.querySelector(".one-front h1")?.textContent).toBe("One moment.");
-    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
-    flow.read = "ready";
-    await act(async () => { window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online")); await settle(); });
-    await act(settle);
-    expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
+    await press("Review and merge");
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
+    expect(document.querySelector(".world")).not.toBeNull();
   });
 
-  it("keeps finished changes asked for through a failed read, and opens them once it recovers", async () => {
-    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+  it("opens the finished changes asked for once a failed read recovers", async () => {
+    flow.view = ready(finished(1, null));
     await draw();
-    await press("2 finished changes");
+    await press("One finished change");
     flow.view = PR_FLOW_OFF;
     flow.read = "failed";
-    await press("Open it");
-    expect(document.querySelector(".one-front h1")?.textContent).toBe("Arcadia couldn't check everything.");
-    await answer({ ...PR_FLOW_OFF, on: true, waiting: 2 }, "ready");
-    expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
+    await press("Review and merge");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await answer(ready(finished(1, null)), "ready");
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
+  });
+
+  it("shows a launch only for a merge the host confirms, once the sheet is out of the way", async () => {
+    drawn.on = true;
+    flow.view = ready(finished(1, null), finished(2, null));
+    await draw();
+    await act(async () => { window.location.hash = "#/merge"; await settle(); });
+    const before = updates().length;
+    // One was merged; the other only left the list.
+    await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
+    expect(updates().length).toBe(before);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
+    expect(document.querySelector(".world-tour")?.textContent).toContain("You merged “Finished change 1”.");
+    expect((updates().at(-1)![1] as World).pad.landed.map(({ title }) => title)).toEqual(["Finished change 1"]);
   });
 
   it("opens the merge sheet from its link", async () => {

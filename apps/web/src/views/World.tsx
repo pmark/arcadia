@@ -8,7 +8,7 @@
  * (tour.ts), with the view on what each is about.
  *
  * A tap on a rover says what is happening there and opens the one calm screen
- * on it. The details say the same things in words, and stand in for the scene
+ * on it. The details (WorldDetails.tsx) say the same things in words, and stand in for the scene
  * wherever it can't be drawn. A view only: it answers nothing itself.
  */
 import { useEffect, useRef, useState } from "react";
@@ -21,13 +21,16 @@ import { Scope } from "../components/Scope.tsx";
 import type { RoverScene } from "../world/scene.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
-import { HOLD_MS, tourOf, useTour, type Stop } from "./tour.ts";
-import { drawnRovers, worldGroups, worldOf, worldWords, type Rover, type World as Facts } from "./world.ts";
+import { HOLD_MS, launchedStops, STOP_MS, tourOf, useTour, type Stop } from "./tour.ts";
+import { WorldDetails } from "./WorldDetails.tsx";
+import { drawnRovers, MERGE, worldOf, worldWords, type Rover, type World as Facts } from "./world.ts";
 
 /** Away this long, the operator comes back to the world, and sees what happened meanwhile. */
 export const AWAY_MS = 10 * 60_000;
 const SEEN_KEY = "arcadia.world.seen";
 const STILL_KEY = "arcadia.world.still";
+/** Long enough to fly there and see it go. */
+const LAUNCH_MS = STOP_MS + 5_000;
 /** Home base's key: what needs the operator and belongs to no one project. */
 const HOME = "";
 
@@ -110,12 +113,14 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
 function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.ReactNode; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
   const facts = useOneFacts();
   const [later, keepLater] = useLater(facts);
-  const { portfolio, priority, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
+  const { portfolio, priority, flow, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
   const [close, setClose] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const [flat, setFlat] = useState(false);
   const [paused, setPaused] = useState(() => read(STILL_KEY) === "1");
   const [held, setHeld] = useState(0);
+  const [sheet, setSheet] = useState(false);
+  const [cheer, setCheer] = useState<Stop[]>([]);
   const quiet = useReducedMotion() || paused;
   const overHttp = useOverHttp();
   // What finished since the last visit, or over the last day on a first one.
@@ -130,7 +135,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   }, [cameOut]);
 
   const known = ready && live && flowAnswer !== "reading";
-  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" }) : null;
+  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread", landedSince: from.toISOString(), flow, releases }) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
   const left = world ? world.rovers.length - drawn.length : 0;
@@ -143,10 +148,35 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const base = close === HOME ? world?.home ?? null : null;
 
   // The tour waits while the operator reads, turns the view or writes, and while nothing current can be shown.
-  const reading = opened(rover, base, close) !== null || details || flat || !!lost;
+  const reading = opened(rover, base, close) !== null || details || flat || !!lost || sheet;
   const stops = world ? tourOf({ world, projects: portfolio.data?.projects ?? [], drawn, handled, releases, now: new Date() }) : [];
-  const tour = useTour(stops, !quiet && !reading && !held && !!world?.rovers.length);
-  const stop = !reading && world?.rovers.length ? tour.stop : null;
+  const tour = useTour(stops, !quiet && !reading && !held && !cheer.length && !!world?.rovers.length);
+  // What the operator just merged goes before the tour: each project's own launch, then on as before.
+  const launched = !reading && cheer.length ? cheer[0] : null;
+  const stop = launched ?? (!reading && world?.rovers.length ? tour.stop : null);
+  useEffect(() => {
+    if (!launched) return;
+    const timer = window.setTimeout(() => setCheer((left) => left.slice(1)), LAUNCH_MS);
+    return () => window.clearTimeout(timer);
+  }, [launched]);
+  // The scene waits while the merge sheet covers it, so a launch is seen from its start.
+  const beforeSheet = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!world) return;
+    const landed = new Set([world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ key }) => key)));
+    if (sheet) {
+      beforeSheet.current ??= landed;
+      return;
+    }
+    const was = beforeSheet.current;
+    beforeSheet.current = null;
+    const news = was ? launchedStops(world, was) : [];
+    if (!news.length) return;
+    setClose(null);
+    setDetails(false);
+    setCheer(news);
+    // Only what happened while the sheet was open.
+  }, [sheet, world === null]);
   useEffect(() => {
     if (!held) return;
     const timer = window.setTimeout(() => setHeld(0), HOLD_MS);
@@ -178,6 +208,12 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   }, []);
 
   const open = (front: string | null) => {
+    // Merging is done right here, on the sheet, and its launch is seen from here.
+    if (front === MERGE) {
+      if (later.has(MERGE)) keepLater(new Set([...later].filter((key) => key !== MERGE)));
+      window.location.hash = MERGE_HASH;
+      return;
+    }
     // Opening what was put off brings it forward again.
     if (front && later.has(front)) keepLater(new Set([...later].filter((key) => key !== front)));
     onOpen(front);
@@ -187,51 +223,38 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     setClose(null);
   };
   const listed = details || flat;
+  // Each finished change is its own OK to give; everything else is one request.
+  const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, front) => n + (front.kind === "merge" ? front.count : 1), 0);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
 
   return (
     <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} shown={shown} onPick={setClose} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} shown={shown} onPick={setClose} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
       <h1 ref={words} className={lost || flat || (world?.unchecked && stop?.key !== "all") || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
       {listed && world && (
-        <section id="world-details" className="panel world-details" aria-label="Every project">
-          {world.home && (
-            <button type="button" className="one-row" onClick={() => setClose(HOME)}>
-              <span className="one-row-words t-heading">{world.home.title}</span>
-            </button>
-          )}
-          {worldGroups(world.rovers).map(({ name, rovers }) => (
-            <div key={name}>
-              <h2 className="t-small world-group">{name}</h2>
-              <ul>
-                {rovers.map((item) => (
-                  <Scope key={item.slug} kind="project" brand={item.brand} as="li">
-                    <button type="button" className="one-row" aria-current={item.slug === close ? "true" : undefined} onClick={() => setClose(item.slug)}>
-                      <Mark brand={item.brand} size="md" fallback={item.name} decorative />
-                      <span className="one-row-words">
-                        <span className="t-heading">{item.name}</span>
-                        <span className="t-small">{item.said}</span>
-                      </span>
-                      {item.total > 0 && <span className="t-small one-glance">{`${item.done} of ${item.total}`}</span>}
-                    </button>
-                  </Scope>
-                ))}
-              </ul>
-            </div>
-          ))}
-          {!flat && left > 0 && <p className="t-small world-group">{left === 1 ? "One project here isn't in the scene." : `${left} projects here aren't in the scene.`}</p>}
-        </section>
+        <WorldDetails
+          world={world}
+          left={flat ? 0 : left}
+          asked={asked}
+          released={releases ? releases.weeks[0]?.count ?? 0 : null}
+          chosen={close}
+          onPick={setClose}
+          onClose={flat ? null : () => {
+            setDetails(false);
+            words.current?.focus();
+          }}
+        />
       )}
-      {rover && <Close rover={rover} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} flat={flat} onMove={drawn.length > 1 && !flat ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
+      {rover && <Close rover={rover} launch={world!.launch} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} flat={flat} onMove={drawn.length > 1 && !flat ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
       {base && (
         <section className="panel world-close stack" aria-labelledby="world-close">
           <h2 id="world-close" className="t-heading" tabIndex={-1}>{base.title}</h2>
           <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />
         </section>
       )}
-      {stop && <Report stop={stop} at={tour.at} of={stops.length} onMove={tour.move} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
+      {stop && <Report stop={stop} at={tour.at} of={stops.length} fresh={!!launched} onMove={(by) => (launched ? setCheer([]) : tour.move(by))} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
       <div className="world-bar">
         {!flat && (
           <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => {
@@ -261,7 +284,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
         {recap}
       </div>
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
-      <MergeDock button={false} />
+      <MergeDock button={false} onSheet={setSheet} />
     </div>
   );
 }
@@ -273,7 +296,7 @@ const opened = (rover: Rover | null, base: Facts["home"], close: string | null) 
 const nextTo = (rovers: readonly Rover[], slug: string, by: number) => rovers[(Math.max(0, rovers.findIndex((rover) => rover.slug === slug)) + by + rovers.length) % rovers.length].slug;
 
 /** One report of the tour. It isn't announced as it changes: the details hold the same, all at once. */
-function Report({ stop, at, of, onMove, onOpen }: { stop: Stop; at: number; of: number; onMove: (by: number) => void; onOpen: (() => void) | null }) {
+function Report({ stop, at, of, fresh, onMove, onOpen }: { stop: Stop; at: number; of: number; /** What the operator just did, not one of the tour. */ fresh: boolean; onMove: (by: number) => void; onOpen: (() => void) | null }) {
   const words = (
     <>
       <span className="t-heading">{stop.title}</span>
@@ -282,7 +305,7 @@ function Report({ stop, at, of, onMove, onOpen }: { stop: Stop; at: number; of: 
     </>
   );
   return (
-    <section className="panel world-tour" aria-label={`Status report ${at + 1} of ${of}`}>
+    <section className="panel world-tour" aria-label={fresh ? "Just merged" : `Status report ${at + 1} of ${of}`}>
       <button type="button" className="btn btn-quiet" aria-label="Previous report" onClick={() => onMove(-1)}>
         <span aria-hidden="true">‹</span>
       </button>
@@ -299,7 +322,7 @@ function Report({ stop, at, of, onMove, onOpen }: { stop: Stop; at: number; of: 
 }
 
 /** The drawing. Its library is asked for only here, so nothing of it loads while the world is off. */
-function Scene({ world, live, still, close, look, shown, onPick, onTouch, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onFail: () => void }) {
+function Scene({ world, live, still, close, look, aside, shown, onPick, onTouch, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; /** The details stand beside the scene. */ aside: boolean; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onFail: () => void }) {
   const place = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<RoverScene | null>(null);
   const quiet = useReducedMotion() || still;
@@ -349,6 +372,9 @@ function Scene({ world, live, still, close, look, shown, onPick, onTouch, onFail
   useEffect(() => {
     scene?.look(look, look !== null && look === close);
   }, [scene, look, close]);
+  useEffect(() => {
+    scene?.setAside(aside);
+  }, [scene, aside]);
   return <div ref={place} className="world-scene" aria-hidden="true" />;
 }
 
@@ -364,6 +390,14 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
+/** What lasts at this site, in words. */
+function honorsLine({ reached, released }: Rover): string {
+  return [
+    reached && `${reached.count === 1 ? "One goal" : `${reached.count} goals`} reached${reached.title ? `${reached.count === 1 ? "" : ", the latest"}: ${reached.title}` : ""}.`,
+    released && `${released.count === 1 ? "One release" : `${released.count} releases`} reached customers in the last five weeks.`
+  ].filter(Boolean).join(" ");
+}
+
 /** What the scene shows being built here, in words. */
 function plansLine({ plans, upNext }: Rover): string {
   const said = [plans.running > 0 && `${plans.running} ${plans.running === 1 ? "plan" : "plans"} running`, plans.next > 0 && `${plans.next} up next`, plans.drafts > 0 && `${plans.drafts} not started`].filter(Boolean).join(" · ");
@@ -371,7 +405,8 @@ function plansLine({ plans, upNext }: Rover): string {
   return line && upNext ? `${line}. Next: ${upNext}` : line;
 }
 
-function Close({ rover, names, flat, onMove, onOpen, onLater, onClose }: { rover: Rover; /** The projects the same request holds up. */ names: readonly string[]; flat: boolean; onMove: ((by: number) => void) | null; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
+function Close({ rover, launch, names, flat, onMove, onOpen, onLater, onClose }: { rover: Rover; launch: Facts["launch"]; /** The projects the same request holds up. */ names: readonly string[]; flat: boolean; onMove: ((by: number) => void) | null; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
+  const { ready } = rover.pad;
   return (
     <Scope kind="project" brand={rover.brand}>
       <section className="panel world-close stack" aria-labelledby="world-close">
@@ -393,6 +428,15 @@ function Close({ rover, names, flat, onMove, onOpen, onLater, onClose }: { rover
             {rover.total > 0 && <span className="world-steps">{`${rover.done} of ${rover.total} steps`}</span>}
           </p>
         )}
+        {ready.length > 0 && (
+          <div className="world-launch">
+            <p>{ready.length === 1 ? "One finished change is ready to launch:" : `${ready.length} finished changes are ready to launch:`}</p>
+            <ul>{ready.slice(0, 4).map(({ key, title }) => <li key={key}>{title}</li>)}</ul>
+            {ready.length > 4 && <p className="t-small">{`And ${ready.length - 4} more.`}</p>}
+            {rover.front && <button type="button" className="btn" onClick={() => onOpen(MERGE)}>Review and merge</button>}
+          </div>
+        )}
+        {honorsLine(rover) && <p className="t-small">{honorsLine(rover)}</p>}
         {plansLine(rover) && <p className="t-small world-note">{plansLine(rover)}</p>}
         {names.length > 0 && <p className="t-small">{`The same thing holds up ${names.join(" and ")}.`}</p>}
         {rover.exact && (
@@ -401,7 +445,7 @@ function Close({ rover, names, flat, onMove, onOpen, onLater, onClose }: { rover
             <code className="plain-command t-small" tabIndex={0}>{rover.exact}</code>
           </details>
         )}
-        <Moves front={rover.front} later={rover.later} project={rover.slug} out={!flat} onOpen={onOpen} onLater={onLater} onClose={onClose} />
+        <Moves front={rover.front ?? (ready.length ? MERGE : null)} later={rover.front ? rover.later : !!launch?.later} project={rover.slug} out={!flat} onOpen={onOpen} onLater={onLater} onClose={onClose} />
       </section>
     </Scope>
   );
@@ -412,7 +456,7 @@ function Moves({ front, later, project, out = false, onOpen, onLater, onClose }:
     <div className="row world-moves">
       {front ? (
         <button type="button" className="btn btn-primary" onClick={() => onOpen(front)}>
-          Open it
+          {front === MERGE ? "Review and merge" : "Open it"}
         </button>
       ) : (
         project && <a className="btn" href={href({ name: "project", slug: project, tab: "map", sheet: null })}>Open project</a>

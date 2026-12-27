@@ -79,6 +79,11 @@ export const BASE_U = -18;
 /** What the plans have built stands on one side of the trail, what is only marked out on the other. */
 export const YARD_V = 13;
 
+/** Where a project's finished changes stand ready to launch: past its goal, in sight from base and trail. */
+export const padSpot = (place: number, n: number) => onSite(place, 25 - (n % 2) * 7.5, -15 - (n >> 1) * 7.5 - (n % 2) * 5);
+/** Where its reached goals are kept, newest first. */
+export const honorSpot = (place: number, n: number) => onSite(place, 14 + (n % 3) * 4.4, 11.5 + Math.floor(n / 3) * 4.6);
+
 /** One project's trail across its own site, from its base to its goal. */
 export function makeTrail(place: number): Trail {
   const bend = place % 2 ? 4 : -4;

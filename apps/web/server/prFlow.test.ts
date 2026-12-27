@@ -125,7 +125,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
     now: () => clock
   });
-  return { flow, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -398,6 +398,31 @@ describe("PR flow auto-merge", () => {
     const view = await h.flow.sweep();
     expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
     expect(view.prs[0].owner).toBe("operator");
+  });
+});
+
+describe("what landed", () => {
+  it("names the project, and records the operator's own merge", async () => {
+    const h = harness();
+    expect((await h.flow.sweep()).prs[0].project).toBe("storefront");
+    const { view } = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(view.landed).toEqual([{ repo: "acme/storefront", number: 12, title: "Add PDF export", project: "storefront", at: NOW.toISOString() }]);
+  });
+
+  it("records what was merged on GitHub, and not what was only closed", async () => {
+    for (const merged of [true, false]) {
+      const prs = [open()];
+      const h = harness({ prs });
+      await h.flow.sweep();
+      prs.length = 0;
+      Object.assign(h.pull, { state: "closed", merged });
+      expect((await h.flow.sweep()).landed?.map(({ number }) => number)).toEqual(merged ? [12] : []);
+    }
+  });
+
+  it("records what Arcadia merged itself", async () => {
+    const h = harness({ autoMerge: true });
+    expect((await h.flow.sweep()).landed).toHaveLength(1);
   });
 });
 

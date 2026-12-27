@@ -1,5 +1,5 @@
 /** An invented PR flow for the in-browser preview and tests. Repositories and people are made up. */
-import type { FlowPr, PrActInput, PrActResult, PrFlowView } from "../contract/prFlow.ts";
+import type { FlowLanded, FlowPr, PrActInput, PrActResult, PrFlowView } from "../contract/prFlow.ts";
 
 const minutesAgo = (now: number, m: number) => new Date(now - m * 60_000).toISOString();
 
@@ -42,8 +42,11 @@ function summarize(prs: FlowPr[]): PrFlowView {
   };
 }
 
-export function createFixturePrFlow(prs = fixturePrs()) {
-  let view = summarize(prs);
+/** `projectOf` gives each repository a project of the preview's own; without it the changes belong to none. */
+export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) => string | null = () => null) {
+  let landed: FlowLanded[] = [];
+  const summarized = (list: FlowPr[]): PrFlowView => ({ ...summarize(list), landed });
+  let view = summarized(prs.map((pr) => ({ ...pr, project: projectOf(pr) })));
   return {
     view: async (): Promise<PrFlowView> => view,
     act: async (input: PrActInput): Promise<PrActResult> => {
@@ -55,6 +58,7 @@ export function createFixturePrFlow(prs = fixturePrs()) {
       let next: FlowPr[];
       if (input.move === "merge" || input.move === "archive") {
         next = view.prs.filter((p) => p !== pr);
+        if (input.move === "merge") landed = [{ repo: pr.repo, number: pr.number, title: pr.title, project: pr.project ?? null, at: new Date().toISOString() }, ...landed];
         line = input.move === "merge" ? `Merged ${pr.repo}#${pr.number} “${pr.title}”.` : `Archived ${pr.repo}#${pr.number}: closed, its branch kept.`;
       } else if (input.move === "review") {
         next = view.prs.map((p) => (p === pr ? { ...p, stage: "reviewing", owner: "sage", move: "wait", why: "Its independent review is running.", review: { state: "running", startedAt: new Date().toISOString() } } : p));
@@ -63,7 +67,7 @@ export function createFixturePrFlow(prs = fixturePrs()) {
         next = view.prs.map((p) => (p === pr ? { ...p, fixing: true, move: "wait", why: `${p.why} Ellis is on it.` } : p));
         line = `Ellis is on #${pr.number}.`;
       }
-      view = summarize(next);
+      view = summarized(next);
       return { ok: true, line, view };
     }
   };

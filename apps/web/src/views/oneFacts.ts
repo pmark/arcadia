@@ -24,7 +24,7 @@ export function useOneFacts() {
   const { fronts, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
   const unchecked = !!priority.data?.unread || flowAnswer === "failed";
-  return { portfolio, cards, priority, flowAnswer, overHttp, connected, live, ready, fronts, held, unchecked };
+  return { portfolio, cards, priority, flow, flowAnswer, overHttp, connected, live, ready, fronts, held, unchecked };
 }
 
 const LATER_KEY = "arcadia.one.later";

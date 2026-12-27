@@ -28,6 +28,7 @@ import {
   DRAFT_QUIET_MS,
   escalate,
   holdEscalation,
+  noteLanded,
   fixable,
   operatorMergeReason,
   placePrs,
@@ -204,8 +205,14 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       canFix: !!opts.launch,
       autoMerge: !!opts.autoMerge,
       repos,
-      problems
+      problems,
+      landed: opts.api.prFlowLedger().landed ?? []
     };
+  };
+  const landed = (repo: string, number: number, title: string, project: string | null) => {
+    const ledger = opts.api.prFlowLedger();
+    noteLanded(ledger, { repo, number, title, project, at: now().toISOString() });
+    opts.api.savePrFlowLedger(ledger);
   };
 
   async function sweepOnce(): Promise<PrFlowView> {
@@ -259,6 +266,13 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         const fixing = slug ? opts.api.prFixing(slug, pr) : false;
         found.push({ pr, review, fixing, slug });
       }
+    }
+    // What left the list was merged or closed somewhere else, such as on GitHub: only a merge read back counts as one.
+    const listed = new Set(found.map(({ pr }) => prKey(pr)));
+    for (const pr of current.prs) {
+      if (listed.has(prKey(pr)) || unread.includes(pr.repo) || !repos.includes(pr.repo)) continue;
+      const after = await opts.pulls.read(pr.repo, pr.number).catch(() => null);
+      if (after?.merged) landed(pr.repo, pr.number, pr.title, pr.project ?? null);
     }
     const ledger = opts.api.prFlowLedger();
     let resweepSoon = false;
@@ -378,6 +392,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         const outcome = await mergeAt(slug, pr.repo, pr.number, pr.headSha).catch((error: unknown) => ({ ok: false, line: error instanceof Error ? error.message : String(error) }));
         if (outcome.ok) {
           prs = prs.filter((p) => p !== pr);
+          noteLanded(ledger, { repo: pr.repo, number: pr.number, title: pr.title, project: slug, at: now().toISOString() });
           resweepSoon = true;
           record({ move: "merge", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
           await note(slug, `${outcome.line} (Arcadia merged it: reviewed, green and nothing in it needed your call.)`);
@@ -443,6 +458,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const quiet = opts.quietNow?.(at) === true;
     if (quiet) holdEscalation(ledger, prs);
     const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
+    // A merge pressed while this sweep ran is kept.
+    for (const one of opts.api.prFlowLedger().landed ?? []) noteLanded(ledger, one);
     opts.api.savePrFlowLedger(ledger);
     if (ping && opts.ping) {
       try {
@@ -452,7 +469,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         problems.push(`The ping wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    current = summarize(prs, problems, repos, ledger.escalation.rung);
+    current = summarize(prs.map((pr) => ({ ...pr, project: slugOf.get(prKey(pr)) ?? null })), problems, repos, ledger.escalation.rung);
     return current;
   }
 
@@ -516,7 +533,10 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     record({ move: input.move, repo, number, headSha, outcome: "attempt" });
     try {
       const pr = await opts.pulls.read(repo, number);
-      if (pr.merged) return { ok: true, line: `#${number} is already merged.`, view: patch(repo, number, null) };
+      if (pr.merged) {
+        landed(repo, number, pr.title, slug);
+        return { ok: true, line: `#${number} is already merged.`, view: patch(repo, number, null) };
+      }
       if (pr.state !== "open") return { ok: true, line: `#${number} is already closed.`, view: patch(repo, number, null) };
       const moved = pr.headSha !== headSha && !pr.headSha.startsWith(headSha);
       switch (input.move) {
@@ -526,6 +546,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           const outcome = await mergeAt(slug, repo, number, headSha);
           if (!outcome.ok) return refuse(outcome.line);
           record({ move: "merge", repo, number, headSha, outcome: "done" });
+          landed(repo, number, pr.title, slug);
           await note(slug, `${outcome.line} (You pressed Merge.)`);
           void sweep().catch(() => {});
           return { ok: true, line: outcome.line, view: patch(repo, number, null) };

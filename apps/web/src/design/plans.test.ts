@@ -105,7 +105,15 @@ describe("Focus's plan lines", () => {
   it("counts drafts waiting for Start and plans running", () => {
     const plans = [plan("d", { status: "draft" }), plan("empty", { status: "draft" }), plan("r")];
     const tasks = [task("d", 1, "ready"), task("r", 1, "running")];
-    expect(planCounts({ plans, tasks })).toEqual({ toStart: [{ id: "d", title: "d" }], running: 1, next: [] });
+    expect(planCounts({ plans, tasks })).toEqual({ toStart: [{ id: "d", title: "d" }], running: 1, next: [], finished: { count: 0, latest: [] } });
+  });
+
+  it("names finished plans newest first, never one only skipped or one of the board's own", () => {
+    const plans = [plan("first"), plan("second"), plan("none"), plan("b", { source: { kind: "board" } })];
+    const tasks = [task("first", 1, "done"), task("second", 1, "done"), task("none", 1, "skipped"), task("b", 1, "done")].map((t, i) => ({ ...t, mergedAt: `2026-12-1${i}T00:00:00Z` }));
+    const { finished } = planCounts({ plans, tasks });
+    expect(finished.count).toBe(2);
+    expect(finished.latest.map(({ id }) => id)).toEqual(["second", "first"]);
   });
 
   it("lists the next started plans in queue order, paused ones marked", () => {
@@ -158,7 +166,7 @@ describe("a plan on the back burner", () => {
     const paused = plan("p", { status: "paused", priority: 2, parked });
     const other = plan("o", { priority: 3 });
     const tasks = [task("d", 1, "ready"), task("q", 1, "ready"), task("p", 1, "ready"), task("o", 1, "ready")];
-    expect(planCounts({ plans: [draft, queued, paused, other], tasks })).toEqual({ toStart: [], running: 0, next: [{ id: "o", title: "o", paused: false }] });
+    expect(planCounts({ plans: [draft, queued, paused, other], tasks })).toEqual({ toStart: [], running: 0, next: [{ id: "o", title: "o", paused: false }], finished: { count: 0, latest: [] } });
     for (const p of [draft, queued, paused]) {
       const state = planState(p, tasks);
       expect(state).toBe("parked");

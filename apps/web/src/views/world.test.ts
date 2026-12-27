@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, LoopTask, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import type { FlowLanded, FlowPr } from "../contract/prFlow.ts";
+import { fixturePrs } from "../fixtures/prFlow.ts";
 import { triesOf } from "../design/activeTasks.ts";
 import { frontsOf, type Front } from "./one.ts";
 import { DRAWN, drawnRovers, linksOf, worldGroups, worldOf, worldWords } from "./world.ts";
@@ -86,6 +88,48 @@ describe("what belongs to no rover", () => {
     const merge = frontsOf([], null, { on: true, waiting: 2 }).fronts;
     expect(world([project("a")], [], merge).home).toMatchObject({ front: "merge", later: false });
     expect(world([project("a")], [], fronts(card("1", "gone"))).home?.front).toBe("card:1");
+  });
+});
+
+describe("launches and what lasts", () => {
+  const pr = (number: number, slug: string | null, extra: Partial<FlowPr> = {}) => ({ ...fixturePrs()[0], number, title: `Change ${number} for you`, project: slug, ...extra });
+  const pads = (prs: FlowPr[], landed: FlowLanded[] = [], later: string[] = [], waiting = prs.length) =>
+    worldOf({ portfolio: { id: "p", title: "P", brand: null, projects: [project("a"), project("b")] }, statuses: [], fronts: frontsOf([], null, { on: true, waiting }).fronts, later: new Set(later), since: null, landedSince: "2026-12-20T00:00:00Z", unchecked: false, flow: { prs, landed } });
+
+  it("stands each change on its own project's pad, and lights home base only for what has no other place", () => {
+    const own = pads([pr(1, "a"), pr(2, "a")]);
+    expect(own.rovers.map(({ pad, you }) => [pad.ready.length, you])).toEqual([[2, false], [0, false]]);
+    expect(own.home).toBeNull();
+    expect(worldWords(own)).toBe("2 finished changes are ready for your OK.");
+    const loose = pads([pr(1, "a"), pr(2, null), pr(3, "gone")]);
+    expect(loose.pad.ready).toHaveLength(2);
+    expect(loose.home?.front).toBe("merge");
+    expect(worldWords(loose)).toBe("3 finished changes are ready for your OK.");
+    expect(worldGroups(own.rovers)[0]).toMatchObject({ name: "Ready to launch" });
+  });
+
+  it("puts nothing on a pad that isn't the operator's to merge", () => {
+    const old = pads([pr(1, "a", { stage: "stale", move: "archive" }), pr(2, "a", { owner: "arcadia" })], [], [], 1);
+    expect(old.rovers[0].pad.ready).toEqual([]);
+    expect(old.launch).toBeNull();
+    expect(old.home?.title).toBe("One old change waits for you to merge it or put it away.");
+  });
+
+  it("launches only what the host says was merged since the last look", () => {
+    const landed = (number: number, at: string) => ({ repo: "acme/storefront", number, title: `Change ${number}`, project: "b", at });
+    expect(pads([], [landed(1, "2026-12-21T00:00:00Z"), landed(2, "2026-12-19T00:00:00Z")]).rovers[1].pad.landed.map(({ key }) => key)).toEqual(["acme/storefront#1"]);
+  });
+
+  it("dims every pad with one Not now", () => {
+    const put = pads([pr(1, "a")], [], ["merge"]);
+    expect(put.launch?.later).toBe(true);
+    expect(worldWords(put)).toBe("Nothing needs you now. Something you put off can wait.");
+  });
+
+  it("claims no goal or release that isn't on record", () => {
+    expect(world([project("a")]).rovers[0]).toMatchObject({ reached: null, released: null });
+    const finished = { count: 7, latest: [{ id: "p", title: "Open the garden", at: "2026-12-20T00:00:00Z" }] };
+    expect(world([project("a", { plans: { toStart: [], running: 0, finished } })]).rovers[0].reached).toEqual({ count: 7, title: "Open the garden", at: "2026-12-20T00:00:00Z" });
   });
 });
 

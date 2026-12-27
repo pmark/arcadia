@@ -5,8 +5,9 @@
  * nothing: which requests are the operator's comes in as `fronts`, and every
  * rover that needs them says so alike.
  */
-import type { Brand, Portfolio, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
-import { frontProject, frontTitle, inPlainWords, type Front } from "./one.ts";
+import type { Brand, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView } from "../contract/operator.ts";
+import type { PrFlowView } from "../contract/prFlow.ts";
+import { frontProject, frontTitle, inPlainWords, mergeWords, type Front } from "./one.ts";
 import { zenWords } from "./zen.ts";
 
 export type RoverState =
@@ -29,6 +30,19 @@ export type RoverState =
 
 /** Tries at one piece of work before it is a hill rather than a breakdown. */
 export const HILL_TRIES = 3;
+
+/** One finished change: a rocket. */
+export interface Rocket {
+  /** repo#number */
+  key: string;
+  title: string;
+}
+
+/** A launch pad: the changes waiting for the operator's merge, and those merged since they last looked. */
+export interface Pad {
+  ready: Rocket[];
+  landed: Rocket[];
+}
 
 export interface Rover {
   slug: string;
@@ -53,6 +67,11 @@ export interface Rover {
   upNext: string | null;
   /** The other projects the same request holds up. Nothing else on record ties two projects together. */
   tied: string[];
+  pad: Pad;
+  /** Goals it reached, ever, and the newest. Absent times are never guessed: an older host names none. */
+  reached: { count: number; title: string | null; at: string } | null;
+  /** Releases of its product that reached customers in the weeks the record holds, and the newest. */
+  released: { count: number; version: string; at: string } | null;
   goal: string | null;
   done: number;
   total: number;
@@ -82,6 +101,9 @@ export interface World {
   weather: Air;
   /** What needs the operator and belongs to no one project, such as finished changes to merge: lit at home base. */
   home: { front: string; title: string; later: boolean } | null;
+  /** Finished changes ready for the operator's merge. Each stands on its own project's pad, or at home base when no project here owns it. */
+  launch: { title: string; later: boolean } | null;
+  pad: Pad;
   /** Something behind this couldn't be read, so nothing here may look like all is well. */
   unchecked: boolean;
 }
@@ -94,6 +116,10 @@ export interface WorldInput {
   /** When the operator last looked; null shows no replay. */
   since: string | null;
   unchecked: boolean;
+  /** Launches since then are news; without it none are. */
+  landedSince?: string | null;
+  flow?: Pick<PrFlowView, "prs" | "landed"> | null;
+  releases?: ReleasesView | null;
 }
 
 const SAID: Record<RoverState, string> = {
@@ -140,9 +166,31 @@ function own(project: ProjectSummary, status: ProjectWorkStatus | undefined, bot
   return "still";
 }
 
-export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }: WorldInput): World {
+const staleWords = (count: number) => (count === 1 ? "One old change waits for you to merge it or put it away." : `${count} old changes wait for you to merge them or put them away.`);
+
+/** The key of the one request that holds every finished change. */
+export const MERGE = "merge";
+
+/** A release's own newest first, over the weeks on record. */
+function releasedOf(releases: ReleasesView | null | undefined, slug: string): Rover["released"] {
+  const all = (releases?.weeks ?? []).flatMap((week) => week.products.filter((product) => product.slug === slug).flatMap((product) => product.releases)).sort((a, b) => b.firstUsableAt.localeCompare(a.firstUsableAt));
+  return all.length ? { count: all.length, version: all[0].version, at: all[0].firstUsableAt } : null;
+}
+
+export function worldOf({ portfolio, statuses, fronts: asked, later, since, unchecked, landedSince, flow, releases }: WorldInput): World {
+  const merge = asked.find((front) => front.kind === "merge");
+  const fronts = asked.filter((front) => front !== merge);
+  const slugs = new Set(portfolio.projects.map((project) => project.slug));
+  const rocket = ({ repo, number, title }: { repo: string; number: number; title: string }): Rocket => ({ key: `${repo}#${number}`, title: inPlainWords(title, portfolio.projects, `Change ${number}`).title });
+  const waiting = merge ? (flow?.prs ?? []).filter((pr) => pr.owner === "operator" && pr.stage === "ready") : [];
+  const landed = landedSince ? (flow?.landed ?? []).filter(({ at }) => Date.parse(at) > Date.parse(landedSince)) : [];
+  /** `slug` null: home base, for what no project here owns. */
+  const padOf = (slug: string | null): Pad => {
+    const here = ({ project }: { project?: string | null }) => (project && slugs.has(project) ? project : null) === slug;
+    return { ready: waiting.filter(here).map(rocket), landed: landed.filter(here).map(rocket) };
+  };
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
-  const known = new Set(portfolio.projects.map((project) => project.slug));
+  const known = slugs;
   const rovers = portfolio.projects.map((project): Rover => {
     const status = statusOf.get(project.slug);
     const here = fronts.filter((front) => slugsOf(front).includes(project.slug));
@@ -173,6 +221,9 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
       plans: { running: project.plans?.running ?? 0, next: project.plans?.next?.length ?? 0, drafts: project.plans?.toStart.length ?? 0 },
       upNext: project.plans?.next?.[0] ? zenWords(project.plans.next[0].title, portfolio.projects) : null,
       tied: [...new Set(here.flatMap(slugsOf))].filter((slug) => slug !== project.slug && known.has(slug)),
+      pad: padOf(project.slug),
+      reached: project.plans?.finished?.count ? { count: project.plans.finished.count, title: zenWords(project.plans.finished.latest[0].title, portfolio.projects), at: project.plans.finished.latest[0].at } : null,
+      released: releasedOf(releases, project.slug),
       goal: goal ? zenWords(goal.title, portfolio.projects) : null,
       done,
       total: goal?.total ?? 0,
@@ -187,11 +238,16 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
   });
   // Nothing that needs the operator goes undrawn because its project isn't in the portfolio.
   const loose = fronts.filter((front) => !slugsOf(front).some((slug) => known.has(slug)));
+  const pad = padOf(null);
+  // Merging has its own place in the scene. It is home base's only for what stands there: a change no project owns, or an old one to put away.
+  if (merge && (pad.ready.length > 0 || merge.count > waiting.length)) loose.push(merge);
   const first = loose.find((front) => !later.has(front.key)) ?? loose[0];
   return {
     rovers,
     weather: airOf(rovers, unchecked),
-    home: first ? { front: first.key, title: inPlainWords(frontTitle(first), portfolio.projects, "Something needs you.").title, later: later.has(first.key) } : null,
+    home: first ? { front: first.key, title: first === merge ? (pad.ready.length ? mergeWords(waiting.length) : staleWords(merge.count - waiting.length)) : inPlainWords(frontTitle(first), portfolio.projects, "Something needs you.").title, later: later.has(first.key) } : null,
+    launch: merge && waiting.length ? { title: mergeWords(waiting.length), later: later.has(merge.key) } : null,
+    pad,
     unchecked: unchecked || rovers.some((rover) => rover.state === "storm")
   };
 }
@@ -215,12 +271,13 @@ export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
 }
 
 /** The whole scene in one sentence: its accessible name, and the first line of the details. */
-export function worldWords({ rovers, home, unchecked }: World): string {
+export function worldWords({ rovers, home, launch, unchecked }: World): string {
+  // Finished changes are said once, wherever they stand.
+  const others = [...new Set([home, launch].flatMap((one) => (one && !one.later ? [one.title] : [])))].join(" ");
   const now = rovers.filter((rover) => rover.you && !rover.later).length;
-  const waiting = rovers.some((rover) => rover.later) || !!home?.later;
-  const base = home && !home.later;
-  if (now === 0 && !base) return unchecked ? "Arcadia couldn't check everything." : waiting ? "Nothing needs you now. Something you put off can wait." : "Nothing needs you.";
-  const said = now === 0 ? home!.title : `${now} ${now === 1 ? "project needs" : "projects need"} you.${base ? ` ${home.title}` : ""}`;
+  const waiting = rovers.some((rover) => rover.later) || !!home?.later || !!launch?.later;
+  if (now === 0 && !others) return unchecked ? "Arcadia couldn't check everything." : waiting ? "Nothing needs you now. Something you put off can wait." : "Nothing needs you.";
+  const said = now === 0 ? others : `${now} ${now === 1 ? "project needs" : "projects need"} you.${others && ` ${others}`}`;
   return unchecked ? `${said} Arcadia couldn't check everything.` : said;
 }
 
@@ -244,7 +301,7 @@ export const DRAWN = 12;
  * Only a new request where no place is left adds one.
  */
 export function drawnRovers(rovers: readonly Rover[], kept: ReadonlySet<string> = new Set()): Rover[] {
-  const must = new Set(rovers.filter((rover) => (rover.you && !rover.later) || kept.has(rover.slug)));
+  const must = new Set(rovers.filter((rover) => (rover.you && !rover.later) || rover.pad.ready.length > 0 || kept.has(rover.slug)));
   const room = Math.max(DRAWN, must.size);
   if (rovers.length <= room) return [...rovers];
   const quiet: RoverState[] = ["still", "arrived", "parked"];
@@ -259,6 +316,7 @@ export type WorldGroup = { name: string; rovers: Rover[] };
 export function worldGroups(rovers: readonly Rover[]): WorldGroup[] {
   const groups: [string, (rover: Rover) => boolean][] = [
     ["Needs you", (rover) => rover.you && !rover.later],
+    ["Ready to launch", (rover) => !rover.you && rover.pad.ready.length > 0],
     ["Can't be seen right now", (rover) => rover.state === "storm"],
     ["Broken or stuck", (rover) => !rover.you && (rover.state === "broken" || rover.state === "hill")],
     ["Waiting for room to start", (rover) => !rover.you && rover.state === "short"],

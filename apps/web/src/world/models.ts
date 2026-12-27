@@ -311,6 +311,99 @@ export function makePlan(kind: "running" | "next" | "draft", accent: string): TH
   return group;
 }
 
+// ---- launches, and what lasts
+
+/** Light that fades as it rises. */
+const rising = () =>
+  picture(64, (context) => {
+    const up = context.createLinearGradient(0, 0, 0, 64);
+    up.addColorStop(0, "rgba(255,255,255,0)");
+    up.addColorStop(1, "rgba(255,255,255,1)");
+    context.fillStyle = up;
+    context.fillRect(0, 0, 64, 64);
+  });
+
+export interface RocketModel {
+  group: THREE.Group;
+  /** `lift` is how high it has gone, `burn` how hard its engines run, 0 to 1. `gold`: the operator's merge would launch it. */
+  step(lift: number, burn: number, gold: "off" | "lantern" | "beacon", clock: number, still: boolean): void;
+}
+
+/** A finished change on its launch pad. While it waits for the operator, gold searchlights cross behind it. */
+export function makeRocket(accent: string): RocketModel {
+  const group = new THREE.Group();
+  const ship = new THREE.Group();
+  const paint = solid(accent, { roughness: 0.5 });
+  const white = solid(WHITE);
+  const grey = solid(GREY);
+  ship.add(part(tube(1, 1.12, 4.6, 16), white, 0, 3.6, 0), part(tube(0.62, 1, 1.3, 16), white, 0, 6.55, 0), part(tube(0.02, 0.62, 1.5, 16), paint, 0, 7.95, 0), part(tube(1.13, 1.13, 0.4, 16), paint, 0, 2.3, 0), part(tube(0.55, 0.85, 0.7, 12), solid(DARK), 0, 0.95, 0));
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Group();
+    fin.rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
+    const blade = part(box(1.1, 1.9, 0.18), paint, 1.35, 1.75, 0);
+    blade.rotation.z = 0.35;
+    fin.add(blade, part(ball(0.34), solid("#31508f", { roughness: 0.25, metalness: 0.4 }), 0.86, 5, 0));
+    ship.add(fin);
+  }
+  const flame = part(new THREE.ConeGeometry(0.75, 4.4, 14, 1, true), new THREE.MeshBasicMaterial({ color: "#fff1dc", transparent: true, opacity: 0.9, toneMapped: false, depthWrite: false, side: THREE.DoubleSide }), 0, -1.6, 0, false);
+  flame.rotation.x = Math.PI;
+  ship.add(flame);
+  const tower = new THREE.Group();
+  for (const [x, z] of [[-2.5, -0.5], [-2.5, 0.5], [-3.5, -0.5], [-3.5, 0.5]] as const) tower.add(part(tube(0.08, 0.08, 7.4, 5), grey, x, 3.7, z));
+  for (const y of [1.4, 3.2, 5, 6.8]) tower.add(part(box(1.1, 0.1, 1.1), grey, -3, y, 0));
+  tower.add(part(box(1.5, 0.16, 0.3), paint, -1.8, 5, 0));
+  const light = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false, map: rising() });
+  const beams = [1, -1].map((side) => {
+    const beam = part(new THREE.CylinderGeometry(1.25, 0.3, 17, 14, 1, true), light, side * 0.2, 8.2, -1.6, false);
+    beam.rotation.z = side * 0.42;
+    return beam;
+  });
+  const ring = part(new THREE.RingGeometry(2.45, 2.8, 40), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false }), 0, 0.42, 0, false);
+  ring.rotation.x = -Math.PI / 2;
+  const lantern = part(new THREE.OctahedronGeometry(0.34), glow(GOLD, 2.2), -3, 8, 0, false);
+  group.add(part(tube(2.9, 3.2, 0.4, 24), solid("#b9b0c4"), 0, 0.15, 0), ship, tower, ...beams, ring, lantern);
+  return {
+    group,
+    step(lift, burn, gold, clock, still) {
+      ship.position.y = lift + 0.3;
+      ship.visible = lift < 900;
+      flame.visible = burn > 0.01;
+      flame.scale.set(1, burn * (still ? 1 : 0.85 + Math.sin(clock * 41) * 0.15), 1);
+      const on = gold === "beacon";
+      light.opacity = still ? 0.34 : 0.3 + Math.sin(clock * 1.6) * 0.05;
+      beams.forEach((beam, i) => {
+        beam.visible = on;
+        beam.rotation.z = (i ? -1 : 1) * (0.42 + (still ? 0 : Math.sin(clock * 0.5) * 0.08));
+      });
+      ring.visible = on;
+      lantern.visible = gold === "lantern";
+    }
+  };
+}
+
+/** A goal that was reached, for good: an obelisk in the project's own color. The newest is the tallest. */
+export function makeMonument(accent: string, newest: boolean): THREE.Group {
+  const group = new THREE.Group();
+  const paint = solid(accent, { roughness: 0.45 });
+  const white = solid(WHITE);
+  const height = newest ? 6.4 : 4.2;
+  const shaft = part(tube(0.42, 0.72, height, 4), white, 0, 0.7 + height / 2, 0);
+  const tip = part(tube(0.01, 0.42, 0.8, 4), paint, 0, 1.1 + height, 0);
+  const halo = part(new THREE.TorusGeometry(newest ? 1.15 : 0.85, 0.13, 8, 28), paint, 0, 0.7 + height * 0.72, 0);
+  for (const one of [shaft, tip]) one.rotation.y = Math.PI / 4;
+  group.add(part(box(2.6, 0.4, 2.6), white, 0, 0.2, 0), part(box(1.9, 0.4, 1.9), paint, 0, 0.55, 0), shaft, tip, halo);
+  return group;
+}
+
+/** A release customers have: a satellite over its project. */
+export function makeSatellite(accent: string): THREE.Group {
+  const group = new THREE.Group();
+  const glass = solid("#31508f", { roughness: 0.25, metalness: 0.4 });
+  group.add(part(box(1, 1, 1.3), solid(WHITE), 0, 0, 0, false), part(box(1.04, 0.24, 1.34), solid(accent), 0, 0.1, 0, false), part(tube(0.5, 0.1, 0.35, 12), solid(WHITE), 0, -0.75, 0, false), part(ball(0.2), glow(CYAN, 2.4), 0, 0.68, 0, false));
+  for (const side of [1, -1]) group.add(part(box(2.3, 0.07, 1), glass, side * 1.9, 0, 0, false));
+  return group;
+}
+
 /** A project's own mark, standing over its site when it is seen from high up. The same size however far it is. */
 export function makePin(sign: (context: CanvasRenderingContext2D, size: number) => void): THREE.Sprite {
   const pin = new THREE.Sprite(new THREE.SpriteMaterial({ map: disc(sign), transparent: true, sizeAttenuation: false, depthTest: false, fog: false, toneMapped: false }));
@@ -328,13 +421,7 @@ export interface Beacon {
 /** Gold, and only for the operator: a beam while something needs them, a small lantern once they put it off. */
 export function makeBeacon(): Beacon {
   const group = new THREE.Group();
-  const fade = picture(64, (context) => {
-    const up = context.createLinearGradient(0, 0, 0, 64);
-    up.addColorStop(0, "rgba(255,255,255,0)");
-    up.addColorStop(1, "rgba(255,255,255,1)");
-    context.fillStyle = up;
-    context.fillRect(0, 0, 64, 64);
-  });
+  const fade = rising();
   const light = (extra: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false, ...extra });
   const beams = [0.22, 0.75].map((r) => part(new THREE.CylinderGeometry(r * 1.9, r, 26, 20, 1, true), light({ map: fade }), 0, 13, 0, false));
   const rings = [0, 0.5].map((offset) => {

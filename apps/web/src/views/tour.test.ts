@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ReleasesView } from "../contract/operator.ts";
 import type { Handled, HandledEntry } from "../design/handled.ts";
-import { tourOf } from "./tour.ts";
+import { launchedStops, tourOf } from "./tour.ts";
 import { airOf, type Rover, type World } from "./world.ts";
 
-const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, bots: 0, built: 0, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
-const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, unchecked: false });
+const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, bots: 0, built: 0, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
+const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, launch: null, pad: { ready: [], landed: [] }, unchecked: false });
 const NONE: Handled = { state: "none" };
 const now = new Date("2026-12-27T18:00:00Z");
 const tour = (of: World, extra: { handled?: Handled; releases?: ReleasesView; drawn?: Rover[] } = {}) => tourOf({ world: of, projects: [], drawn: extra.drawn ?? of.rovers, handled: extra.handled ?? NONE, releases: extra.releases ?? null, now, timeZone: "UTC" });
@@ -22,6 +22,19 @@ describe("the tour's reports", () => {
   it("says how far along a project is, who works on it and where it is going", () => {
     const [, stop] = tour(world(rover("a", { state: "drive", said: "Moving.", bots: 2, goal: "Open the garden", done: 2, total: 5, lastDoneAt: "2026-12-27T16:30:00Z" })));
     expect(stop).toMatchObject({ said: "Moving. On the way to: Open the garden", note: "2 of 5 steps · 2 agents working · last finished something 4:30 PM" });
+  });
+
+  it("gives a goal reached or a release this week its own report, and leaves older ones to the site", () => {
+    const goal = (at: string) => ({ reached: { count: 3, title: "Open the garden", at } });
+    const of = world(rover("a", goal("2026-12-26T18:00:00Z")), rover("b", goal("2026-12-01T18:00:00Z")), rover("c", { released: { count: 1, version: "1.2", at: "2026-12-25T18:00:00Z" } }));
+    const honors = tour(of).filter(({ key }) => key.startsWith("honor"));
+    expect(honors.map(({ look, title }) => [look, title])).toEqual([["a", "Project a reached a goal"], ["c", "Project c reached its customers"]]);
+    expect(honors[0]).toMatchObject({ said: "It finished Open the garden (yesterday 6:00 PM).", note: "3 goals reached so far." });
+  });
+
+  it("reports what was just merged at its own project, and nothing that landed before", () => {
+    const of = world(rover("a", { pad: { ready: [], landed: [{ key: "x#1", title: "Old" }, { key: "x#2", title: "New page" }] } }), rover("b"));
+    expect(launchedStops(of, new Set(["x#1"]))).toEqual([{ key: "launched:x#2", look: "a", title: "Liftoff at Project a", said: "You merged “New page”." }]);
   });
 
   it("counts the projects it doesn't visit", () => {

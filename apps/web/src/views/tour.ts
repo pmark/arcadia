@@ -40,17 +40,41 @@ export interface TourInput {
 
 const list = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
+const changes = (titles: readonly string[]) => (titles.length === 1 ? `“${titles[0]}”.` : `${titles.length} changes: ${titles.slice(0, 3).map((title) => title.replace(/[.\s]+$/, "")).join(" · ")}.`);
+
+/** What the operator just merged, one report for each project: everything landed that wasn't in `was`. */
+export function launchedStops({ rovers, pad }: World, was: ReadonlySet<string>): Stop[] {
+  const stop = (look: string, name: string | null, landed: Rover["pad"]["landed"]): Stop[] => {
+    const news = landed.filter(({ key }) => !was.has(key));
+    return news.length ? [{ key: `launched:${news[0].key}`, look, title: name ? `Liftoff at ${name}` : "Liftoff", said: `You merged ${changes(news.map(({ title }) => title))}` }] : [];
+  };
+  return [...rovers.flatMap((rover) => stop(rover.slug, rover.name, rover.pad.landed)), ...stop("", null, pad.landed)];
+}
+
+/** A goal reached or a release this recent is still news in the tour. */
+const NEWS_MS = 7 * 24 * 60 * 60_000;
+/** The project's own achievement, right after its status: only what a record says happened. */
+function honorOf({ slug, name, reached, released }: Rover, now: Date, timeZone?: string): Stop[] {
+  const recent = (at: string) => { const ago = now.getTime() - Date.parse(at); return ago >= 0 && ago < NEWS_MS; };
+  const goal = reached && recent(reached.at) ? reached : null;
+  const release = released && recent(released.at) ? released : null;
+  if (!goal && !release) return [];
+  const said = [goal && `It finished ${goal.title ?? "every step"} (${sinceClock(goal.at, now, timeZone)}).`, release && `Its newest release reached customers (${sinceClock(release.at, now, timeZone)}).`].filter(Boolean).join(" ");
+  return [{ key: `honor:${slug}`, look: slug, title: goal ? `${name} reached a goal` : `${name} reached its customers`, said, ...(reached ? { note: reached.count === 1 ? "Its first goal reached." : `${reached.count} goals reached so far.` } : {}) }];
+}
+
 export function tourOf({ world, projects, drawn, handled, releases, now, timeZone }: TourInput): Stop[] {
   const left = world.rovers.length - drawn.length;
   const stops: Stop[] = [{ key: "all", look: null, title: worldWords(world), said: world.weather.said, ...(left > 0 ? { note: left === 1 ? "One more project is in Details." : `${left} more projects are in Details.` } : {}) }];
   for (const rover of drawn) {
     const note = [
+      rover.pad.ready.length > 0 && (rover.pad.ready.length === 1 ? "one change ready to launch" : `${rover.pad.ready.length} changes ready to launch`),
       rover.total > 0 && `${rover.done} of ${rover.total} steps`,
       rover.bots > 0 && (rover.bots === 1 ? "one agent working" : `${rover.bots} agents working`),
       rover.lastDoneAt && `last finished something ${sinceClock(rover.lastDoneAt, now, timeZone)}`
     ].filter(Boolean).join(" · ");
     const goal = rover.goal && !rover.you && (rover.state === "drive" || rover.state === "still") ? ` ${rover.state === "drive" ? "On the way to" : "Next goal"}: ${rover.goal}` : "";
-    stops.push({ key: `project:${rover.slug}`, look: rover.slug, title: rover.name, said: `${rover.said}${goal}`, ...(note ? { note: note[0].toUpperCase() + note.slice(1) } : {}) });
+    stops.push({ key: `project:${rover.slug}`, look: rover.slug, title: rover.name, said: `${rover.said}${goal}`, ...(note ? { note: note[0].toUpperCase() + note.slice(1) } : {}) }, ...honorOf(rover, now, timeZone));
   }
   const line = handled.state === "read" && handled.count === 0 ? null : handledLine(handled, now, timeZone);
   if (line) {

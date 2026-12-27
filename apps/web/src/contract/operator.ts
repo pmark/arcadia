@@ -1174,7 +1174,7 @@ export interface ProjectSummary {
    * Focus's plan lines: drafts waiting for Start, how many run, and the next
    * few in the queue (started plans with nothing running, in Autopilot's order).
    */
-  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
+  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[]; /** Plans finished, newest first: each a goal reached. At most five are named. */ finished?: { count: number; latest: { id: string; title: string; at: string }[] } };
   /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
   lastDone?: { title: string; at: string } | null;
   milestoneEvidence?: import("../../../../src/loop/visionTrace.ts").MilestoneEvidence;

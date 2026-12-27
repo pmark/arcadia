@@ -54,7 +54,11 @@ One pure function decides all of it, for the scene and the words alike:
 | A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
 | Small robots, six at most beside one rover, and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
 | A **gold beam** | Only the operator can help. Every one shines alike; none is said to come first | the one calm screen's own requests (`frontsOf`, `views/one.ts`) |
-| A gold beam at home base | It needs the operator and belongs to no one project, such as finished changes to merge | the same |
+| A gold beam at home base | It needs the operator and belongs to no one project. A finished change stands there only when no project here owns its repository | the same |
+| A **rocket** on a project's pad, under crossed gold searchlights, four at most | A finished change, reviewed and passing its checks, that only the operator can merge | `GET /prs`: ready, owner `operator`, by its repository's project |
+| A rocket lifting off | That change was merged, by the operator or by Arcadia. A change that was only closed never launches | `landed`: Arcadia's own merges, and a merge read back from GitHub |
+| An obelisk with a ring, five at most, the newest the tallest | A goal the project reached: a plan of its own with every step finished | `plans.finished` |
+| A satellite over the site, five at most | A release customers have, in the five weeks the record holds | `GET /releases` |
 | A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
 | In a crevasse | It waits for an answer or a step from the operator | a request there |
 | At a steep hill, slipping back | The same work has failed three times or more, not counting questions it asked | `tries` |
@@ -72,6 +76,24 @@ rover first drives the steps it finished meanwhile; a project whose last plan
 finished meanwhile (the host's `finishedAt`, which leaves out bookkeeping plans
 such as the board) drives to its landmark. When they answer something
 and come back out, the ground closes and the rover drives on.
+
+## Merging, and what lasts
+
+The operator, 2026-12-27: merging "should be handled specifically, and with due
+recognition of notable achievements". So a merge is no longer one more beam. A
+beam asks a question; a rocket is finished work, waiting for a go.
+
+- A tap on its site names each change. **Review and merge** opens the merge
+  sheet over the world, with its own checks. The scene waits under the sheet,
+  then flies to each project that got a merge and shows the launch, with what
+  was merged in words. What merged while the operator was away lifts off when
+  they come back.
+- The host notes a merge only when it made it or read it back from GitHub, and
+  keeps a week of them (`src/loop/prFlow.ts` `noteLanded`).
+- Goals and releases stay at the site. One from the last week also gets its own
+  report in the tour, right after its project's.
+- With reduced motion or **Pause** nothing flies: the words say it, and the
+  rocket is gone.
 
 ## The weather
 
@@ -133,6 +155,11 @@ the sites spread deeper than wide.
 ## Without the scene
 
 **Details** gives every project in words, grouped by what one would ask first.
+At the top are three counts: what needs the operator (each request once, each
+finished change once), agents working, and releases that reached customers this
+week. Each project has its steps as a bar in its own color. The operator said
+they like it as a side panel (2026-12-27), so on a wide window it stands beside
+the scene, which moves over; on a phone it covers it, with **Back to the world**.
 The same list stands in for the scene where there is no WebGL, where the
 library doesn't load or where drawing fails. The page's heading holds the whole
 scene in one sentence for a screen reader, and the canvas is hidden from it.
@@ -147,9 +174,6 @@ It became the first screen on the operator's word before these were
 done, so they are owed now: the operator's own reaction to it on a phone; the four conditions
 of [theme-boundary.md §7](theme-boundary.md), including the eight-hour soak and
 frame times on real devices; battery use on a phone; and Safari.
-
-Releases that reached customers are in the tour's words only; nothing in the
-scene stands for one yet.
 
 Tests: `apps/web/src/views/world.test.ts` (the facts and the weather),
 `apps/web/src/views/tour.test.ts` (the reports),

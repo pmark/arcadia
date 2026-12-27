@@ -8,8 +8,11 @@
   /* Taps between the panels reach the scene. */
   pointer-events: none;
 }
-.world > * {
+/* The merge sheet and its scrim keep the places they have on every screen. */
+.world > :where(:not(.scrim, .sheet)) {
   position: relative;
+}
+.world > * {
   pointer-events: auto;
 }
 .world-scene {
@@ -45,11 +48,74 @@
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
   box-shadow: var(--elevation-overlay-shadow);
 }
+/* Beside the scene, from the bar above it to the foot of the window; over all of it on a phone. */
 .world-details {
-  padding: var(--space-gap-tight);
+  padding: var(--space-inset-card);
+}
+.world-details .t-title {
+  margin: 0;
+}
+.world:not([data-flat]) .world-details {
+  position: fixed;
+  inset-block: calc(1.4 * var(--size-target-min)) 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  width: 100%;
+  max-height: none;
+  border-radius: 0;
+  padding-bottom: max(var(--space-gap-section), env(safe-area-inset-bottom));
 }
 .world[data-flat] .world-details {
   max-height: none;
+}
+.world-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-gap-related);
+  margin: var(--space-gap-related) 0 0;
+}
+.world-counts > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+.world-counts dt {
+  color: var(--color-ink-secondary);
+}
+.world-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.world-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  padding-inline: 0;
+  overflow-wrap: anywhere;
+}
+.world-row .world-count {
+  color: var(--color-ink-secondary);
+}
+.world-said,
+.world-bar-steps {
+  grid-column: 1 / -1;
+}
+.world-bar-steps {
+  display: flex;
+  gap: var(--space-gap-tight);
+  height: var(--space-gap-related);
+  margin-block: var(--space-gap-tight);
+}
+.world-bar-steps > * {
+  flex: 1;
+  border-radius: var(--radius-round);
+  background: var(--color-line-subtle);
+}
+.world-bar-steps > [data-done] {
+  background: var(--color-brand-accent);
+}
+.world-details li + li {
+  border-block-start: 1px solid var(--color-line-subtle);
 }
 .world-details ul {
   margin: 0;
@@ -61,7 +127,7 @@
 }
 .world-group {
   margin: 0;
-  padding: var(--space-gap-related) var(--space-inset-control) 0;
+  padding: var(--space-gap-group) 0 0;
   color: var(--color-ink-secondary);
 }
 .world-close p,
@@ -80,6 +146,10 @@
   position: absolute;
   inset-block-start: var(--space-gap-tight);
   inset-inline-end: var(--space-gap-tight);
+}
+.world-launch ul {
+  margin: var(--space-gap-tight) 0;
+  padding-inline-start: var(--space-inset-card);
 }
 .world-steps {
   display: block;
@@ -145,11 +215,21 @@ button.world-report {
 .world:has(.world-close) .world-details {
   display: none;
 }
+@media (max-width: 900px) {
+  /* There the details cover everything, with their own way back. */
+  .world:not([data-flat], :has(.world-close)):has(.world-details) .world-bar {
+    display: none;
+  }
+}
 @media (min-width: 901px) {
   .world-bar {
     justify-content: flex-start;
   }
-  .world-details,
+  .world:not([data-flat]) .world-details {
+    /* world/scene.ts keeps what is looked at out from under this. */
+    width: min(50vw, var(--space-measure));
+  }
+  .world[data-flat] .world-details,
   .world-tour,
   .world-close {
     max-width: calc(9 * var(--size-target-min));
