@@ -8,13 +8,16 @@
  * (tour.ts), with the view on what each is about.
  *
  * A tap on a rover says what is happening there and opens the one calm screen
- * on it. The details (WorldDetails.tsx) say the same things in words, and stand in for the scene
- * wherever it can't be drawn. A view only: it answers nothing itself.
+ * on it. The details (WorldDetails.tsx) say the same things in words beside the
+ * scene. The list (WorldList.tsx) holds every fact the scene is drawn from and
+ * takes its place: when the operator chooses it, and wherever the scene can't
+ * be drawn. A view only: it answers nothing itself.
  */
 import { useEffect, useRef, useState } from "react";
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { useHandled } from "../components/HandledByItself.tsx";
+import { handledLine } from "../design/handled.ts";
 import { Mark } from "../components/Mark.tsx";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -24,12 +27,14 @@ import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 import { HOLD_MS, launchedStops, STOP_MS, tourOf, useTour, type Stop } from "./tour.ts";
 import { WorldDetails } from "./WorldDetails.tsx";
+import { useMedia, WorldList } from "./WorldList.tsx";
 import { drawnRovers, MERGE, worldOf, worldWords, type Rover, type World as Facts } from "./world.ts";
 
 /** Away this long, the operator comes back to the world, and sees what happened meanwhile. */
 export const AWAY_MS = 10 * 60_000;
 const SEEN_KEY = "arcadia.world.seen";
 const STILL_KEY = "arcadia.world.still";
+const LIST_KEY = "arcadia.world.list";
 /** Long enough to fly there and see it go. */
 const LAUNCH_MS = STOP_MS + 5_000;
 /** Home base's key: what needs the operator and belongs to no one project. */
@@ -121,7 +126,11 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const { portfolio, priority, flow, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
   const [close, setClose] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
-  const [flat, setFlat] = useState(false);
+  /** The scene can't be drawn here. */
+  const [undrawn, setUndrawn] = useState(false);
+  const [chose, setChose] = useState(() => read(LIST_KEY) === "1");
+  /** The list stands in the scene's place. */
+  const flat = undrawn || chose;
   const [paused, setPaused] = useState(() => read(STILL_KEY) === "1");
   const [held, setHeld] = useState(0);
   const [sheet, setSheet] = useState(false);
@@ -257,35 +266,36 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     keepLater(new Set([...later, front]));
     zoomOut();
   };
-  const listed = details || flat;
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, front) => n + (front.kind === "merge" ? front.count : 1), 0);
+  const shipped = releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null;
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
 
   return (
     <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} launch={launched ? `${launched.key}\n${launched.look}` : cheer.length ? "hold" : null} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : setClose(slug))} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} launch={launched ? `${launched.key}\n${launched.look}` : cheer.length ? "hold" : null} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : setClose(slug))} onTouch={() => setHeld((n) => n + 1)} onFail={() => setUndrawn(true)} />}
       <h1 ref={words} className={lost || flat || (world?.unchecked && stop?.key !== "all") || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
-      {listed && world && (
+      {flat && world && <WorldList world={world} asked={asked} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onOpen={open} onLater={(front) => keepLater(new Set([...later, front]))} />}
+      {details && !flat && world && (
         <WorldDetails
           world={world}
-          left={flat ? 0 : left}
+          left={left}
           asked={asked}
-          released={releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null}
+          released={shipped}
           maybeMore={!!releases?.unread.length}
           lost={lost || null}
           chosen={close}
           onPick={setClose}
-          onClose={flat ? null : () => {
+          onClose={() => {
             setDetails(false);
             words.current?.focus();
           }}
         />
       )}
-      {rover && <Close rover={rover} launch={world!.launch} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} flat={flat} onMove={drawn.length > 1 && !flat ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={zoomOut} />}
-      {base && (
+      {rover && !flat && <Close rover={rover} launch={world!.launch} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} onMove={drawn.length > 1 ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={zoomOut} />}
+      {base && !flat && (
         <section className="panel world-close stack" aria-labelledby="world-close">
           <h2 id="world-close" className="t-heading" tabIndex={-1}>{base.title}</h2>
           <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={zoomOut} />
@@ -294,12 +304,23 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
       {stop && <Report stop={stop} at={tour.at} of={stops.length} fresh={!!launched} onMove={(by) => (launched ? setCheer((left) => left.slice(1)) : tour.move(by))} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
       <div className="world-bar">
         {!flat && (
-          <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => {
+          <button type="button" className="btn world-beside" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => {
               // On a phone one rover's close-up covers the list, so asking for the list closes it.
               setClose(null);
               setDetails(!details || chosen !== null);
             }}>
             Details
+          </button>
+        )}
+        {!undrawn && (
+          <button type="button" className="btn" onClick={() => {
+              write(LIST_KEY, chose ? "0" : "1");
+              setChose(!chose);
+              setClose(null);
+              setDetails(false);
+              words.current?.focus();
+            }}>
+            {chose ? "Rovers" : "List"}
           </button>
         )}
         <button type="button" className="btn" onClick={() => open(null)}>
@@ -419,17 +440,7 @@ function Scene({ world, live, still, close, look, aside, launch, shown, onPick, 
   return <div ref={place} className="world-scene" aria-hidden="true" />;
 }
 
-function useReducedMotion(): boolean {
-  const query = "(prefers-reduced-motion: reduce)";
-  const [reduced, setReduced] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const media = matchMedia(query);
-    const change = () => setReduced(media.matches);
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, []);
-  return reduced;
-}
+const useReducedMotion = () => useMedia("(prefers-reduced-motion: reduce)");
 
 /** What lasts at this site, in words. */
 function honorsLine({ reached, released }: Rover): string {
@@ -446,7 +457,7 @@ function plansLine({ plans, upNext }: Rover): string {
   return line && upNext ? `${line}. Next: ${upNext}` : line;
 }
 
-function Close({ rover, launch, names, flat, onMove, onOpen, onLater, onClose }: { rover: Rover; launch: Facts["launch"]; /** The projects the same request holds up. */ names: readonly string[]; flat: boolean; onMove: ((by: number) => void) | null; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
+function Close({ rover, launch, names, onMove, onOpen, onLater, onClose }: { rover: Rover; launch: Facts["launch"]; /** The projects the same request holds up. */ names: readonly string[]; onMove: ((by: number) => void) | null; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
   const { ready } = rover.pad;
   return (
     <Scope kind="project" brand={rover.brand}>
@@ -477,16 +488,21 @@ function Close({ rover, launch, names, flat, onMove, onOpen, onLater, onClose }:
             {rover.front && <button type="button" className="btn" onClick={() => onOpen(MERGE)}>Review and merge</button>}
           </div>
         )}
-        {honorsLine(rover) && <p className="t-small">{honorsLine(rover)}</p>}
-        {plansLine(rover) && <p className="t-small world-note">{plansLine(rover)}</p>}
         {names.length > 0 && <p className="t-small">{`The same thing holds up ${names.join(" and ")}.`}</p>}
+        {(honorsLine(rover) || plansLine(rover)) && (
+          <details>
+            <summary className="t-small">More about it</summary>
+            {honorsLine(rover) && <p className="t-small">{honorsLine(rover)}</p>}
+            {plansLine(rover) && <p className="t-small world-note">{plansLine(rover)}</p>}
+          </details>
+        )}
         {rover.exact && (
           <details className="record">
             <summary className="t-small">Exact words</summary>
             <code className="plain-command t-small" tabIndex={0}>{rover.exact}</code>
           </details>
         )}
-        <Moves front={rover.front ?? (ready.length ? MERGE : null)} later={rover.front ? rover.later : !!launch?.later} project={rover.slug} out={!flat} onOpen={onOpen} onLater={onLater} onClose={onClose} />
+        <Moves front={rover.front ?? (ready.length ? MERGE : null)} later={rover.front ? rover.later : !!launch?.later} project={rover.slug} out onOpen={onOpen} onLater={onLater} onClose={onClose} />
       </section>
     </Scope>
   );

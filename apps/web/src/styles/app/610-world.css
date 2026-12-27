@@ -32,6 +32,25 @@
   opacity: 0.35;
   filter: grayscale(1);
 }
+/* Whatever lies over the scene lets it through, and still reads over its brightest sand and its darkest sky. */
+.world-details,
+.world-close,
+.world-tour,
+.world-bar .btn {
+  background: color-mix(in srgb, var(--color-surface-canvas) 66%, transparent);
+  backdrop-filter: blur(calc(var(--blur-chrome) / 2));
+  -webkit-backdrop-filter: blur(calc(var(--blur-chrome) / 2));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .world-details,
+  .world-close,
+  .world-tour,
+  .world-bar .btn {
+    background: var(--color-surface-canvas);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
 .world-words {
   justify-self: center;
   margin: 0;
@@ -45,7 +64,6 @@
   max-height: 50dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
   box-shadow: var(--elevation-overlay-shadow);
 }
 /* Beside the scene, from the bar above it to the foot of the window; over all of it on a phone. */
@@ -55,7 +73,7 @@
 .world-details .t-title {
   margin: 0;
 }
-.world:not([data-flat]) .world-details {
+.world .world-details {
   position: fixed;
   inset-block: calc(1.4 * var(--size-target-min)) 0;
   inset-inline-end: 0;
@@ -64,9 +82,6 @@
   max-height: none;
   border-radius: 0;
   padding-bottom: max(var(--space-gap-section), env(safe-area-inset-bottom));
-}
-.world[data-flat] .world-details {
-  max-height: none;
 }
 .world-counts {
   display: grid;
@@ -162,7 +177,6 @@
   align-items: center;
   width: 100%;
   padding: var(--space-gap-tight);
-  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
   box-shadow: var(--elevation-overlay-shadow);
 }
 .world-report {
@@ -195,9 +209,6 @@ button.world-report {
   justify-content: center;
   padding-bottom: max(var(--space-gap-related), env(safe-area-inset-bottom));
 }
-.world-bar .btn {
-  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
-}
 .world-bar .catchup {
   position: static;
 }
@@ -216,8 +227,12 @@ button.world-report {
   display: none;
 }
 @media (max-width: 900px) {
+  /* The list says all the details do, in the place they would cover. */
+  .world-beside {
+    display: none;
+  }
   /* There the details cover everything, with their own way back. */
-  .world:not([data-flat], :has(.world-close)):has(.world-details) .world-bar {
+  .world:not(:has(.world-close)):has(.world-details) .world-bar {
     display: none;
   }
 }
@@ -225,11 +240,10 @@ button.world-report {
   .world-bar {
     justify-content: flex-start;
   }
-  .world:not([data-flat]) .world-details {
+  .world .world-details {
     /* world/scene.ts keeps what is looked at out from under this. */
     width: min(50vw, var(--space-measure));
   }
-  .world[data-flat] .world-details,
   .world-tour,
   .world-close {
     max-width: calc(9 * var(--size-target-min));
@@ -240,4 +254,135 @@ button.world-report {
 }
 .main:has(.world) {
   padding-bottom: 0;
+}
+
+/* ---------- The list (views/WorldList.tsx) ---------- */
+.world[data-flat] {
+  align-content: start;
+}
+.world[data-flat] .world-bar {
+  position: sticky;
+  justify-self: center;
+  margin-block-end: max(var(--space-gap-tight), env(safe-area-inset-bottom));
+  flex-wrap: nowrap;
+  max-width: 100%;
+  padding: var(--space-gap-tight) 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+  inset-block-end: 0;
+  z-index: 1;
+}
+.world-list {
+  display: grid;
+  gap: var(--space-gap-group);
+}
+.world-list-top,
+.world-block {
+  display: grid;
+  gap: var(--space-gap-related);
+  justify-items: start;
+  padding: var(--space-inset-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-list-top > dl,
+.world-block > :where(dl, .world-now) {
+  width: 100%;
+}
+.world-list-top .world-counts {
+  margin: 0;
+}
+.world-look {
+  display: block;
+  color: var(--color-ink-secondary);
+  font-weight: 400;
+}
+.world-facts {
+  margin: 0;
+}
+.world-facts > div {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: var(--space-gap-related);
+  padding-block: var(--space-gap-related);
+  border-block-start: 1px solid var(--color-line-subtle);
+}
+.world-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.world-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  color: inherit;
+}
+.world-block h3,
+.world-now p {
+  margin: 0;
+}
+.world-now {
+  display: grid;
+  gap: var(--space-gap-related);
+  overflow-wrap: anywhere;
+}
+.world-asks,
+.world-changes {
+  display: grid;
+  gap: var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.world-asks > li {
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.world-blocks {
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.world-blocks-group,
+.world-scenery {
+  justify-self: start;
+  margin: 0;
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-table {
+  padding: var(--space-inset-card);
+  overflow-x: auto;
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.world-table :where(th, td) {
+  padding: var(--space-gap-related) var(--space-gap-tight);
+  border-block-end: 1px solid var(--color-line-subtle);
+  text-align: start;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+.world-table td:first-of-type {
+  min-width: calc(5 * var(--size-target-min));
+}
+.world-table .world-table-group {
+  padding-block-start: var(--space-gap-group);
+  color: var(--color-ink-secondary);
+}
+.world-line {
+  display: block;
+}
+.world-rest {
+  width: 100%;
+}
+.world-rest > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+  cursor: pointer;
 }

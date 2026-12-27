@@ -65,6 +65,9 @@ let root: Root | null = null;
 const text = () => document.querySelector("main")!.textContent ?? "";
 const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.includes(words));
 const press = (words: string) => act(async () => { button(words)!.click(); await settle(); });
+/** One project's own block in the list. */
+const block = (name: string) => document.querySelector(`.world-block[aria-label="${name}"]`)!;
+const pressIn = (name: string, words: string) => act(async () => { [...block(name).querySelectorAll("button")].find((el) => el.textContent === words)!.click(); await settle(); });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const updates = () => drawn.calls.filter(([name]) => name === "update");
 
@@ -123,9 +126,7 @@ describe("the rover world", () => {
 
   it("opens the one calm screen on what was tapped, and Back returns to the world", async () => {
     await draw();
-    await press("MIDI Opener");
-    expect(document.activeElement?.id).toBe("world-close");
-    await press("Open it");
+    await pressIn("MIDI Opener", "Open it");
     expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
@@ -139,8 +140,7 @@ describe("the rover world", () => {
       cards: async () => [],
       workPriority: async () => ({ revision: "r", rotationAvailable: false, ranked: [step] })
     });
-    await press("Private Practice Now");
-    await press("Open it");
+    await pressIn("Private Practice Now", "Open it");
     expect(document.querySelector(".one-front h1")?.textContent).toBe(step.title);
     await press("Open it");
     expect(document.querySelector<HTMLTextAreaElement>(".one-front textarea")?.value).toBeTruthy();
@@ -150,10 +150,9 @@ describe("the rover world", () => {
 
   it("puts one thing off without hiding it", async () => {
     await draw();
-    await press("MIDI Opener");
-    await press("Not now");
-    expect(text()).toContain("You put it off");
-    expect(button("MIDI Opener")).toBeDefined();
+    await pressIn("MIDI Opener", "Not now");
+    expect(block("MIDI Opener").textContent).toContain("You put it off");
+    expect(block("MIDI Opener").querySelector("button")?.textContent).toBe("Open it");
   });
 
   it("never looks calm when something couldn't be read", async () => {
@@ -218,7 +217,9 @@ describe("the rover world", () => {
   });
 
   it("opens the list from one rover's close-up, and leaves the merge sheet's own Escape alone", async () => {
+    drawn.on = true;
     await draw();
+    await press("Details");
     await act(async () => { document.querySelector<HTMLButtonElement>("#world-details .one-row")!.click(); await settle(); });
     expect(document.getElementById("world-close")).not.toBeNull();
     const sheet = document.body.appendChild(document.createElement("div"));
@@ -228,10 +229,7 @@ describe("the rover world", () => {
     sheet.remove();
     await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(document.getElementById("world-close")).toBeNull();
-    // With the scene drawn, one rover's close-up covers the list on a phone, so Details closes it.
-    await away();
-    drawn.on = true;
-    await draw();
+    // One rover's close-up covers the details on a narrow window, so Details closes it.
     await press("Details");
     await act(async () => { document.querySelectorAll<HTMLButtonElement>("#world-details li .one-row")[0].click(); await settle(); });
     expect(document.getElementById("world-close")).not.toBeNull();
@@ -266,7 +264,7 @@ describe("the rover world", () => {
     const view = (await source.releases!());
     const missing = { ...view, weeks: view.weeks.map((week) => ({ ...week, count: 0, products: [] })), unread: [{ slug: "a", title: "A", channels: ["web"] }] };
     await draw({ ...source, releases: async () => missing });
-    const panel = () => document.getElementById("world-details")!.textContent;
+    const panel = () => document.querySelector(".world")!.textContent;
     expect(panel()).toContain("Some releases couldn't be read, so there may be more.");
     expect(panel()).not.toContain("reached customers this week");
     await away();
@@ -306,9 +304,9 @@ describe("the rover world", () => {
   const ready = (...prs: FlowPr[]): PrFlowView => ({ ...PR_FLOW_OFF, on: true, waiting: prs.length, prs, landed: [] });
 
   it("merges from here: a change is named at its own project, and the sheet opens over the world", async () => {
-    flow.view = ready(finished(1, "midi-opener"), finished(2, null));
+    flow.view = ready(finished(1, "midi"), finished(2, null));
     await draw();
-    await press("2 finished changes");
+    expect(block("MIDI Opener").textContent).toContain("Finished change 1");
     await press("Review and merge");
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
     expect(document.querySelector(".world")).not.toBeNull();
@@ -317,7 +315,6 @@ describe("the rover world", () => {
   it("opens the finished changes asked for once a failed read recovers", async () => {
     flow.view = ready(finished(1, null));
     await draw();
-    await press("One finished change");
     flow.view = PR_FLOW_OFF;
     flow.read = "failed";
     await press("Review and merge");
@@ -350,6 +347,31 @@ describe("the rover world", () => {
     expect(document.querySelector(".world-tour")).toBeNull();
   });
 
+  it("puts the list in the scene's place, keeps that choice, and shows the same facts in a table where there is room", async () => {
+    drawn.on = true;
+    const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2], launchAt: [3] });
+    await draw(source);
+    await press("List");
+    expect(drawn.calls.at(-1)![0]).toBe("dispose");
+    expect(document.querySelector(".world-tour")).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector(".world h1"));
+    expect(document.querySelectorAll(".world-block")).toHaveLength(4);
+    expect(text()).toContain("Rover in a crevasse, a gold beam, a gold road");
+    await away();
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = ((query: string) => ({ ...real(query), matches: query.includes("1200px"), addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      await draw(source);
+      expect(document.querySelectorAll('.world-table th[scope="row"]')).toHaveLength(4);
+      const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
+      expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
+      await press("Rovers");
+      expect(document.querySelector(".world-scene")).not.toBeNull();
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
   it("opens the merge sheet from its link", async () => {
     flow.view = { ...PR_FLOW_OFF, on: true, waiting: 1 };
     await draw();
@@ -360,8 +382,7 @@ describe("the rover world", () => {
 
   it("puts focus where the operator went, both ways", async () => {
     await draw();
-    await press("MIDI Opener");
-    await press("Open it");
+    await pressIn("MIDI Opener", "Open it");
     expect(document.activeElement).toBe(document.querySelector(".one-front h1"));
     await press("Back to the rovers");
     expect(document.activeElement).toBe(document.querySelector(".world h1"));

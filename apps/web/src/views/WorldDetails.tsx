@@ -1,8 +1,7 @@
 /**
  * The rover world in words (docs/design/zen/rover-world.md, "The details"):
  * what counts right now, then every project, each with its steps. Beside the
- * scene on a wide screen, over it on a phone, and in its place where the scene
- * can't be drawn. It says only what the scene shows, from the same facts.
+ * scene on a wide screen, over it on a narrow one. It says only what the scene shows, from the same facts.
  */
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -23,14 +22,14 @@ export function WorldDetails({ world, left, asked, released, maybeMore, lost, ch
   lost: string | null;
   chosen: string | null;
   onPick: (slug: string) => void;
-  onClose: (() => void) | null;
+  onClose: () => void;
 }) {
   const working = world.rovers.reduce((n, rover) => n + rover.bots, 0);
   return (
     <section id="world-details" className="panel world-details" aria-label="Every project">
       <div className="spread">
         <h2 id="world-details-title" className="t-title" tabIndex={-1}>Details</h2>
-        {onClose && <button type="button" className="btn btn-quiet" onClick={onClose}>Back to the world</button>}
+        <button type="button" className="btn btn-quiet" onClick={onClose}>Back to the world</button>
       </div>
       {lost && <p className="world-group">{`${lost} This is what it last knew.`}</p>}
       <dl className="world-counts">
@@ -69,7 +68,7 @@ export function WorldDetails({ world, left, asked, released, maybeMore, lost, ch
   );
 }
 
-function Count({ n, words }: { n: number; words: string }) {
+export function Count({ n, words }: { n: number; words: string }) {
   return (
     <div>
       <dt className="t-small">{words}</dt>
@@ -81,7 +80,7 @@ function Count({ n, words }: { n: number; words: string }) {
 /** More steps than this are too thin to tell apart, so they are drawn as one bar. */
 const SEGMENTS = 20;
 /** The steps of the goal. The words beside it say the same, so it is hidden from a screen reader. */
-function Steps({ done, total }: { done: number; total: number }) {
+export function Steps({ done, total }: { done: number; total: number }) {
   if (total > SEGMENTS) return <span className="world-bar-steps" aria-hidden="true"><span data-done="" style={{ flexGrow: done }} /><span style={{ flexGrow: total - done }} /></span>;
   return <span className="world-bar-steps" aria-hidden="true">{Array.from({ length: total }, (_, i) => <span key={i} data-done={i < done ? "" : undefined} />)}</span>;
 }

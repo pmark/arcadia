@@ -4,8 +4,8 @@ import type { Handled, HandledEntry } from "../design/handled.ts";
 import { launchedStops, tourOf } from "./tour.ts";
 import { airOf, type Rover, type World } from "./world.ts";
 
-const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, bots: 0, built: 0, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
-const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, launch: null, pad: { ready: [], landed: [] }, unchecked: false });
+const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, asks: [], bots: 0, built: 0, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
+const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, asks: [], launch: null, pad: { ready: [], landed: [] }, unchecked: false });
 const NONE: Handled = { state: "none" };
 const now = new Date("2026-12-27T18:00:00Z");
 const tour = (of: World, extra: { handled?: Handled; releases?: ReleasesView; drawn?: Rover[] } = {}) => tourOf({ world: of, projects: [], drawn: extra.drawn ?? of.rovers, handled: extra.handled ?? NONE, releases: extra.releases ?? null, now, timeZone: "UTC" });

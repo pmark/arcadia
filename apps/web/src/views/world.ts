@@ -44,6 +44,16 @@ export interface Pad {
   landed: Rocket[];
 }
 
+/** One thing that needs the operator. */
+export interface Ask {
+  /** What opens on the one calm screen. */
+  key: string;
+  title: string;
+  /** The words themselves, where they are too technical to show unasked. */
+  exact?: string;
+  later: boolean;
+}
+
 export interface Rover {
   slug: string;
   name: string;
@@ -57,6 +67,8 @@ export interface Rover {
   front: string | null;
   /** Other requests here besides that one. */
   more: number;
+  /** All of them, those put off last. The scene draws them as one. */
+  asks: Ask[];
   /** Agents working now. */
   bots: number;
   /** Steps ever finished here: how much its base has grown. */
@@ -101,6 +113,8 @@ export interface World {
   weather: Air;
   /** What needs the operator and belongs to no one project, such as finished changes to merge: lit at home base. */
   home: { front: string; title: string; later: boolean } | null;
+  /** Everything that needs the operator and belongs to no one project, beside finished changes ready to merge. */
+  asks: Ask[];
   /** Finished changes ready for the operator's merge. Each stands on its own project's pad, or at home base when no project here owns it. */
   launch: { title: string; later: boolean } | null;
   pad: Pad;
@@ -189,6 +203,8 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     const here = ({ project }: { project?: string | null }) => (project && slugs.has(project) ? project : null) === slug;
     return { ready: waiting.filter(here).map(rocket), landed: landed.filter(here).map(rocket) };
   };
+  const asksOf = (from: readonly Front[], fallback: string): Ask[] =>
+    from.map((front) => ({ key: front.key, ...inPlainWords(frontTitle(front), portfolio.projects, fallback), later: later.has(front.key) })).sort((a, b) => Number(a.later) - Number(b.later));
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
   const known = slugs;
   const rovers = portfolio.projects.map((project): Rover => {
@@ -216,6 +232,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
       later: !!front && now.length === 0,
       front: front?.key ?? null,
       more: Math.max(0, here.length - 1),
+      asks: asksOf(here, state === "storm" ? SAID.crevasse : SAID[state]),
       bots,
       built: project.counts?.done ?? 0,
       plans: { running: project.plans?.running ?? 0, next: project.plans?.next?.length ?? 0, drafts: project.plans?.toStart.length ?? 0 },
@@ -239,15 +256,18 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
   // Nothing that needs the operator goes undrawn because its project isn't in the portfolio.
   const loose = fronts.filter((front) => !slugsOf(front).some((slug) => known.has(slug)));
   const pad = padOf(null);
+  const stale = merge ? merge.count - waiting.length : 0;
+  const asks = [...asksOf(loose, "Something needs you."), ...(merge && stale > 0 ? [{ key: merge.key, title: staleWords(stale), later: later.has(merge.key) }] : [])];
   // Merging has its own place in the scene. It is home base's only for what stands there: a change no project owns, or an old one to put away.
   if (merge && (pad.ready.length > 0 || merge.count > waiting.length)) loose.push(merge);
   const first = loose.find((front) => !later.has(front.key)) ?? loose[0];
   return {
     rovers,
     weather: airOf(rovers, unchecked),
-    home: first ? { front: first.key, title: first === merge ? (pad.ready.length ? mergeWords(waiting.length) : staleWords(merge.count - waiting.length)) : inPlainWords(frontTitle(first), portfolio.projects, "Something needs you.").title, later: later.has(first.key) } : null,
+    home: first ? { front: first.key, title: first === merge ? (pad.ready.length ? mergeWords(waiting.length) : staleWords(stale)) : inPlainWords(frontTitle(first), portfolio.projects, "Something needs you.").title, later: later.has(first.key) } : null,
     launch: merge && waiting.length ? { title: mergeWords(waiting.length), later: later.has(merge.key) } : null,
     pad,
+    asks,
     unchecked: unchecked || rovers.some((rover) => rover.state === "storm")
   };
 }
@@ -316,8 +336,8 @@ export type WorldGroup = { name: string; rovers: Rover[] };
 export function worldGroups(rovers: readonly Rover[]): WorldGroup[] {
   const groups: [string, (rover: Rover) => boolean][] = [
     ["Needs you", (rover) => rover.you && !rover.later],
-    ["Ready to launch", (rover) => !rover.you && rover.pad.ready.length > 0],
     ["Can't be seen right now", (rover) => rover.state === "storm"],
+    ["Ready to launch", (rover) => !rover.you && rover.pad.ready.length > 0],
     ["Broken or stuck", (rover) => !rover.you && (rover.state === "broken" || rover.state === "hill")],
     ["Waiting for room to start", (rover) => !rover.you && rover.state === "short"],
     ["Moving", (rover) => !rover.you && rover.state === "drive"],

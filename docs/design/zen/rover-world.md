@@ -130,6 +130,26 @@ couldn't be read says so.
   never goes by itself; the buttons cut from place to place.
 - It isn't announced as it changes. **Details** holds every project at once.
 
+## The list
+
+The operator, 2026-12-27: "a tabular view or a list view that contains all of
+the data that the view uses to render the scene", which "should be something
+that's a totally usable interface when I don't want to have a graphical view".
+**List** puts it in the scene's place, and that choice is kept on the device;
+**Rovers** goes back. It also stands in wherever the scene can't be drawn
+(`apps/web/src/views/WorldList.tsx`).
+
+- Every fact has its name, what it looks like in the scene, and what the record
+  says (`worldRows.ts`). A new thing in the scene that stands for something
+  needs its row there first.
+- It names every request at a project, each with **Open it** and **Not now**.
+  The scene draws them as one.
+- A table from 1,200 pixels wide. Narrower, one block for each project, with
+  the goal and what waits to merge in view and the rest one tap away.
+
+Panels over the scene let it show through, at a strength that keeps their words
+readable; a device set to less transparency gets solid ones.
+
 ## The land
 
 Modelled on Arcadia Planitia, which the operator chose: a wide, smooth lava

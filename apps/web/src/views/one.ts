@@ -19,9 +19,9 @@ export type Front =
   | { kind: "fix"; key: string; card: DecisionCard }
   | { kind: "merge"; key: string; count: number };
 
-/** A title without the loop's own prefixes: "Blocked: Fix PR #12: Tidy the header" is "Tidy the header". */
+/** A title without the loop's own prefixes and board codes: "Blocked: Fix PR #12: Tidy the header" is "Tidy the header", and "DEPLOY-0FCC9645C8: Deploy it" is "Deploy it". */
 export function plainTitle(title: string): string {
-  const bare = title.replace(/^(?:(?:Failed|Blocked|Stuck):\s*|Fix PR #\d+:\s*)+/i, "").trim();
+  const bare = title.replace(/^(?:(?:Failed|Blocked|Stuck):\s*|Fix PR #\d+:\s*|[A-Z]{2,10}-(?=[0-9A-F]*\d)[0-9A-F]+:\s*)+/i, "").trim();
   return bare || title;
 }
 
