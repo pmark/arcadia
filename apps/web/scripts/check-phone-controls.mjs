@@ -60,7 +60,7 @@ async function open(browser, { width, height, scheme = "light", sky = "night", h
     }
   });
   page.on("pageerror", (e) => fail(`page error on ${hash}: ${e.message}`));
-  await page.goto(`http://app.test/?source=fixtures${hash}`);
+  await page.goto(`http://app.test/?source=fixtures&world=0${hash}`);
   // The merge button arrives 1.2 s after the page settles.
   await page.waitForTimeout(1600);
   return { context, page };

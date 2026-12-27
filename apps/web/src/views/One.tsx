@@ -11,12 +11,11 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { About, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
-import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, useFailedAnswers, usePendingAnswer } from "../client/answerSoon.ts";
+import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
-import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
-import { usePrFlow } from "../client/prFlow.ts";
+import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
@@ -24,10 +23,10 @@ import { Line } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Markdown } from "../components/Markdown.tsx";
-import { MergeDock } from "../components/MergeDock.tsx";
+import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
-import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
+import { priorityHref } from "../components/WorkPriority.tsx";
 import type { Cause } from "../design/causes.ts";
 import { keepDraft, keptDraft } from "../client/keptWords.ts";
 import { threadKey } from "../contract/threads.ts";
@@ -35,7 +34,6 @@ import {
   arrivals,
   askedPlainly,
   frontProject,
-  frontsOf,
   frontTitle,
   frontUrgent,
   heldRows,
@@ -51,13 +49,13 @@ import {
   type Front,
   type HeldRow
 } from "./one.ts";
+import { useLater, useOneFacts } from "./oneFacts.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
 import { InlinePreparedStep } from "./StepSheet.tsx";
 import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
 
 /** How many rows show before "Everything else". */
 const ROWS = 6;
-const LATER_KEY = "arcadia.one.later";
 const ABOUT_KEY = "arcadia.one.about";
 
 interface Subject {
@@ -144,38 +142,15 @@ function startingSubject(): Subject | null {
   return about;
 }
 
-function loadLater(): ReadonlySet<string> {
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(LATER_KEY) ?? "[]") as unknown;
-    return new Set(Array.isArray(kept) ? kept.filter((key): key is string => typeof key === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveLater(keys: ReadonlySet<string>): void {
-  try {
-    sessionStorage.setItem(LATER_KEY, JSON.stringify([...keys]));
-  } catch {
-    // Storage off: it is put off while this page is open.
-  }
-}
-
-export function One({ recap }: { recap?: React.ReactNode }) {
-  const portfolio = useRead("portfolio", (s) => s.portfolio());
-  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
-  const priority = useWorkPriority();
+/** `start` is what the rover world was asked to open; `onWorld` goes back to it (views/World.tsx). */
+export function One({ start = null, onWorld, recap }: { start?: string | null; onWorld?: () => void; recap?: React.ReactNode } = {}) {
+  const facts = useOneFacts();
+  const { portfolio, cards, priority, flowAnswer, overHttp, connected, live, ready, unchecked, fronts: rankedFronts, held: rankedHeld } = facts;
   const board = useRead("board", (s) => s.board());
-  const { view: flow, read: flowAnswer } = usePrFlow();
-  const overHttp = useOverHttp();
-  const connected = useHostReachable();
-  const fresh = useHomeReadsLive();
-  useHomeReadRetry(overHttp, useBump());
-  const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
-  const [showing, setShowing] = useState<string | null>(null);
+  const [showing, setShowing] = useState<string | null>(start);
   const [openedStep, setOpenedStep] = useState<string | null>(null);
   const [settledStep, setSettledStep] = useState<string | null>(null);
-  const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
+  const [later, keepLater] = useLater(facts, settledStep);
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
   const [about, setAboutNow] = useState<Subject | null>(startingSubject);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -193,14 +168,20 @@ export function One({ recap }: { recap?: React.ReactNode }) {
   };
   /** What was there when the operator began writing; null while they aren't. Anything newer waits beside the box. */
   const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
+  // "Say anything" in the rover world leads straight to the box.
+  const says = useRef(!!onWorld && start === null && window.location.hash !== MERGE_HASH);
+  useEffect(() => {
+    if (!says.current || !box.current) return;
+    says.current = false;
+    // Not when the operator moved on while the box was still coming.
+    if (!document.activeElement?.matches("a, button, input, select, summary, textarea")) box.current.focus();
+  });
   /** The Project last written to: its exchange shows until Done, also when the words were only stored. */
   const [sentTo, setSentTo] = useState<string | null>(null);
 
   const p = portfolio.data;
   const open = cards.data;
-  const ready = !!p && !!open && priority.state !== "reading";
-  const ranked = ready ? frontsOf(open, priority.data ?? null, flow) : { fronts: [], held: [] };
-  const allKeys = requestKeys(ranked.fronts, ranked.held);
+  const allKeys = requestKeys(rankedFronts, rankedHeld);
   const keysNow = useRef(allKeys);
   keysNow.current = allKeys;
   const readyNow = useRef(ready);
@@ -214,72 +195,56 @@ export function One({ recap }: { recap?: React.ReactNode }) {
     setKnown((was) => (writingNow ? was ?? new Set(readyNow.current ? keysNow.current : []) : null));
   }, [writingNow]);
   const showWaiting = () => setKnown((was) => (was ? new Set(keysNow.current) : was));
-  const shown = arrivals(ranked.fronts, ranked.held, known);
+  const shown = arrivals(rankedFronts, rankedHeld, known);
   const { held } = shown;
   const fronts = shown.fronts.filter((item) => item.key !== settledStep);
   const waiting = [...shown.waiting, ...shown.waitingHeld.map((card): Front => ({ kind: "ask", key: `card:${card.id}`, card }))];
   const urgent = waiting.find((item) => frontUrgent(item, priority.data ?? null, Date.now())) ?? null;
-  const stillRanked = ranked.fronts.some((item) => item.key === settledStep);
+  const stillRanked = rankedFronts.some((item) => item.key === settledStep);
   useEffect(() => {
     if (settledStep && ready && priority.state === "ready" && !stillRanked) setSettledStep(null);
   }, [priority.state, ready, stillRanked, settledStep]);
-  const front = pickFront(fronts, showing, later);
+  // Finished changes are read apart from the rest: what the rover world asked to open waits until they have been read,
+  // also through a failed read, rather than giving way to another request it would then stay on.
+  const waitsForFlow = start === "merge" && showing === start && flowAnswer !== "ready" && !fronts.some(({ key }) => key === start);
+  // A step or other work comes from the priority read, and waits for that one in the same way.
+  const waitsForWork = start !== null && start !== "merge" && !/^(card|cause):/.test(start) && showing === start && priority.state !== "ready" && !fronts.some(({ key }) => key === start);
+  const settled = ready && !waitsForFlow && !waitsForWork;
+  const front = settled ? pickFront(fronts, showing, later) : null;
   const frontKey = front?.key ?? null;
   // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
   useEffect(() => {
-    if (ready) setShowing(frontKey);
-  }, [ready, frontKey]);
+    if (settled) setShowing(frontKey);
+  }, [settled, frontKey]);
   // Focus follows the operator's own move to the next thing, never an arrival while they are elsewhere on the page.
-  const moved = useRef(false);
+  // Coming in from the rover world is such a move.
+  const moved = useRef(start !== null);
   const before = useRef<string | null>(null);
+  const boardReading = front?.kind === "work" && front.work.target.kind === "step" && board.state === "reading";
   useEffect(() => {
-    if (!ready) return;
+    if (!settled || boardReading) return;
     const left = before.current !== null && document.activeElement === document.body;
     if (before.current !== frontKey && !(document.activeElement instanceof HTMLTextAreaElement) && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
     moved.current = false;
     before.current = frontKey;
-  }, [ready, frontKey]);
-  // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
-  const keys = ranked.fronts.filter((item) => item.key !== settledStep).map((item) => item.key).join("\n");
-  const failedKeys = useFailedAnswers();
-  const flowRead = flowAnswer === "ready";
-  useEffect(() => {
-    if (!live || !ready || !open) return;
-    const now = new Set(keys.split("\n"));
-    const cards = new Set(open.map((card) => card.id));
-    if (failedKeys) dropFailedAnswers((key) => !now.has(key) && !cards.has(key));
-    setLater((kept) => {
-      // A request the host holds back for now is still open, so it stays put off.
-      // Finished changes are read apart from the rest: until then, not seeing them says nothing.
-      const next = new Set([...kept].filter((key) => now.has(key) || cards.has(key.replace(/^card:/, "")) || (key === "merge" && !flowRead)));
-      if (next.size === kept.size) return kept;
-      saveLater(next);
-      return next;
-    });
-  }, [live, ready, open, keys, failedKeys, flowRead]);
-
-  const keepLater = (next: ReadonlySet<string>) => {
-    setLater(next);
-    saveLater(next);
-    moved.current = true;
-  };
+  }, [settled, frontKey, boardReading]);
   const putOff = (key: string) => {
     keepLater(new Set([...later, key]));
+    moved.current = true;
     setShowing(null);
   };
   const bringForward = (key: string) => {
     setOpenedStep(null);
     keepLater(new Set([...later].filter((other) => other !== key)));
+    moved.current = true;
     setShowing(key);
     window.scrollTo({ top: 0 });
   };
 
   const projects = p?.projects ?? [];
   const projectOf = (slug: string | null) => projects.find((project) => project.slug === slug) ?? null;
-  // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
-  const unchecked = !!priority.data?.unread || flowAnswer === "failed";
   const listedFront = openedStep ? fronts.find((item) => item.key === `step:${openedStep}`) ?? null : front;
-  const rows = ready ? heldRows(p, open, fronts, listedFront, held, Date.now()) : [];
+  const rows = ready && p && open ? heldRows(p, open, fronts, listedFront, held, Date.now()) : [];
   const preparedBoard = board.data?.preparedSteps ? board.data : null;
   const prepared = front?.kind === "work" && front.work.target.kind === "step" && board.state === "ready"
     ? preparedBoard?.steps.find((step) => step.code === front.work.target.id && step.kind === "you" && !step.doneAt && !step.parked)
@@ -304,6 +269,11 @@ export function One({ recap }: { recap?: React.ReactNode }) {
           if (event.target instanceof HTMLTextAreaElement) setTypingInFront(false);
         }}
       >
+        {onWorld && (
+          <button type="button" className="btn one-back" onClick={onWorld}>
+            Back to the rovers
+          </button>
+        )}
         {openedStep && preparedBoard ? (
           <InlinePreparedStep key={openedStep} code={openedStep} board={preparedBoard} live={live && board.state === "ready"} canAsk={preparedBoard.steps.some((step) => step.code === openedStep && !!projectOf(step.project))} onSaved={stepSaved} onClose={closeStep} />
         ) : refused ? (
@@ -312,16 +282,20 @@ export function One({ recap }: { recap?: React.ReactNode }) {
           <Plain title={overHttp && !connected ? "Arcadia can't be reached right now." : portfolio.state === "error" || cards.state === "error" ? ZEN_UNCHECKED : "One moment."} busy />
         ) : !live ? (
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
-        ) : front?.kind === "work" && front.work.target.kind === "step" && board.state === "reading" ? (
+        ) : boardReading ? (
           <Plain title="One moment." busy />
         ) : front ? (
           <InFront front={front} projects={projects} projectOf={projectOf} onOpenStep={prepared ? () => setOpenedStep(prepared.code) : undefined} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
+        ) : waitsForFlow && flowAnswer === "failed" ? (
+          <Plain title={ZEN_UNCHECKED} line="Your finished changes show here once Arcadia can read them." busy />
+        ) : waitsForWork ? (
+          <Plain title={ZEN_UNCHECKED} line="What you opened shows here once Arcadia can read it." busy />
         ) : flowAnswer === "reading" ? (
           <Plain title="One moment." busy />
         ) : waiting.length > 0 && !unchecked ? (
           <Plain title={WAITING_BELOW} line={WAITING_BELOW_LINE} />
         ) : (
-          <Plain title={restWords(p, fronts.length, held.length, unchecked)} line={projects.length === 0 ? "No projects yet." : unchecked ? "Something may need you." : ""} />
+          <Plain title={restWords(p!, fronts.length, held.length, unchecked)} line={projects.length === 0 ? "No projects yet." : unchecked ? "Something may need you." : ""} />
         )}
         <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
       </div>

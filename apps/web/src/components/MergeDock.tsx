@@ -24,7 +24,7 @@ import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { useSheetFocus } from "./useSheetFocus.ts";
 
-const MERGE_HASH = "#/merge";
+export const MERGE_HASH = "#/merge";
 
 /** `button={false}`: only the sheet, for a screen that says itself that something waits (views/One.tsx). */
 export function MergeDock({ button = true }: { button?: boolean } = {}) {

@@ -74,7 +74,7 @@ async function world() {
       context,
       tab,
       close,
-      url: `${served.url}?one=1#/`,
+      url: `${served.url}?one=1&world=0#/`,
       ask: (question: string) =>
         api.raiseCoordinatorCard(PROJECT, { question, body: "SAMPLE body.", options: [{ label: "SAMPLE yes", consequence: "SAMPLE." }, { label: "SAMPLE no", consequence: "SAMPLE." }] }).card
     };

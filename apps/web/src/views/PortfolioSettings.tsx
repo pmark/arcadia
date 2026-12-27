@@ -13,6 +13,7 @@
 import { useEffect, useState } from "react";
 import { DIGEST_MAX_MINUTES, PERSONA_NAME_MAX, type AgentSettings, type AgentSettingsView, type OperatorSource, type PersonaId, type PersonaNameRow, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
+import { saveWorld, worldOn } from "../client/oneScreen.ts";
 import { saveHome, useSavedHome } from "../client/zen.ts";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { WayPanel } from "../components/WayPanel.tsx";
@@ -110,20 +111,28 @@ export function PortfolioSettingsView({ row, field }: { row: string | null; fiel
 }
 
 function HomeSetting() {
-  const home = useSavedHome();
+  const saved = useSavedHome();
+  const [rovers, setRovers] = useState(worldOn);
+  const home = saved === "full" ? "full" : rovers ? "rovers" : "zen";
   return (
     <section className="panel row" aria-label="Home on this device">
       <span className="grow">Home on this device</span>
       <span className="seg">
-        {(["zen", "full"] as const).map((choice) => (
+        {(["rovers", "zen", "full"] as const).map((choice) => (
           <button key={choice} type="button" aria-pressed={home === choice} onClick={() => {
-            saveHome(choice);
+            saveHome(choice === "full" ? "full" : "zen");
+            if (choice !== "full") {
+              saveWorld(choice === "rovers");
+              setRovers(choice === "rovers");
+            }
             const url = new URL(window.location.href);
-            if (url.searchParams.has("zen")) {
+            // A link that named a home would choose it again on the next load.
+            if (url.searchParams.has("zen") || url.searchParams.has("world")) {
               url.searchParams.delete("zen");
+              url.searchParams.delete("world");
               window.history.replaceState(window.history.state, "", url);
             }
-          }}>{choice === "zen" ? "Zen" : "Full view"}</button>
+          }}>{choice === "rovers" ? "Rovers" : choice === "zen" ? "Zen" : "Full view"}</button>
         ))}
       </span>
     </section>

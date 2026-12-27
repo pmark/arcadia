@@ -24,7 +24,8 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       const home = `${host.url}#/`;
       const draft = "Check whether MIDI Opener remembers the input device";
 
-      await page.goto(host.url);
+      // Operator opens on the rovers; this journey is Zen's, chosen by its link and remembered.
+      await page.goto(`${host.url}?world=0`);
       await expect(show).toBeVisible();
       await expect(zen.locator(".zen-line").first()).toHaveText(LISTEN);
       await expect(zen.locator(".zen-choices .btn-large")).toHaveCount(2);
@@ -48,6 +49,10 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await homeSetting.getByRole("button", { name: "Full view" }).click();
       await page.goto(home);
       await expect(full).toBeVisible();
+      await page.goto(`${host.url}#/settings`);
+      await homeSetting.getByRole("button", { name: "Rovers", exact: true }).click();
+      await page.goto(home);
+      await expect(page.locator(".world h1")).toBeAttached();
       await page.goto(`${host.url}#/settings`);
       await homeSetting.getByRole("button", { name: "Zen", exact: true }).click();
       await page.goto(home);

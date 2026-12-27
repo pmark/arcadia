@@ -35,6 +35,8 @@ export interface ProjectWorkStatus {
   paused: boolean;
   milestone: { planId: string; title: string; done: number; total: number } | null;
   moving: { taskId: string; title: string }[];
+  /** With `complete`: when the last step of its plans ended (bookkeeping plans aside), or null when unknown. Absent from older hosts. */
+  finishedAt?: string | null;
 }
 
 export type SharedWorkPriority = WorkPriority & { observedAt: string; uncertain: boolean; /** A record behind this order couldn't be read or trusted, so nothing built on it may say all clear. */ unread: boolean; statuses: ProjectWorkStatus[] };
@@ -105,7 +107,7 @@ export function projectWorkStatus(p: SnapshotProject, ranked: readonly RankedWor
     });
   }
   const plans = { kind: "open-plans", label: "See plans", consequence: "Opens this project's plans. Nothing is approved until you approve it." } as const;
-  if (!milestone) return s.finished ? of("complete", "Every plan here is finished.", plans) : of("no-plan", "No plan is in motion here.", plans);
+  if (!milestone) return s.finished ? { ...of("complete", "Every plan here is finished.", plans), finishedAt: s.finishedAt } : of("no-plan", "No plan is in motion here.", plans);
   return of("waiting", "The remaining steps wait for earlier work.", CHECK);
 }
 

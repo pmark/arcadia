@@ -1,0 +1,134 @@
+---
+title: The rover world
+description: What Operator shows first. The whole portfolio as one near-wordless 3D scene. What each thing in it means, where each fact comes from, what it never does, and what is still unproven.
+---
+
+# The rover world
+
+The operator, 2026-12-24, on what to see first when coming back after a while:
+a scene with little to no text that conveys the whole portfolio in a single
+view, where every element is rich with data and trouble is abundantly clear. A
+rover broken down, stuck in a crevasse, facing a hill too steep, or too few
+rovers and builders. It should become obvious whether to engage at all. There
+may be several right next moves, and the operator makes one when they are
+ready. An excellent view of the data itself is always needed too.
+
+On 2026-12-27 the operator asked for it to be the first screen, "immediately".
+It is what an ordinary visit opens. **Settings → Home on this device → Zen**, or
+`?world=0`, goes back to Zen for a browser (`apps/web/src/client/oneScreen.ts`),
+and then none of the 3D library loads.
+
+## What each thing means
+
+One pure function decides all of it, for the scene and the words alike:
+`worldOf` in `apps/web/src/views/world.ts`.
+
+| In the scene | It means | Read from |
+|---|---|---|
+| A rover, its color and trail | One project, in the portfolio's own order, always in the same place | `portfolio.projects` |
+| The landmark at the end of its trail | The current goal, under the project's own mark | `statuses[].milestone` |
+| A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
+| Small robots, six at most beside one rover, and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
+| A **gold beam** | Only the operator can help. Every one shines alike; none is said to come first | the one calm screen's own requests (`frontsOf`, `views/one.ts`) |
+| A gold beam at home base | It needs the operator and belongs to no one project, such as finished changes to merge | the same |
+| A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
+| In a crevasse | It waits for an answer or a step from the operator | a request there |
+| At a steep hill, slipping back | The same work has failed three times or more, not counting questions it asked | `tries` |
+| Smoke, a wheel off | Something broke | a failure |
+| A bubble with a robot in it | Ready, but every agent here is busy or the day's starts are used up | cause `capacity` |
+| Panels folded, head down | The operator paused it, or Arcadia's own work is switched off; the words say which | `paused`, or cause `off` |
+| At its landmark | Every step of the goal is finished | cause `complete`, or all steps done |
+| A trail with no lamps | The project has no current goal | no milestone |
+| A dust storm over it | Arcadia can't read this project | `unavailable`, or cause `stale` |
+| The whole scene grey, with a line saying why | Arcadia can't be reached, or is checking | the host's reads |
+
+The sky is Arcadia's own (`sky/`); the scene is drawn over it and takes only
+its light from it. When the operator comes back after ten minutes or more, each
+rover first drives the steps it finished meanwhile; a project whose last plan
+finished meanwhile (the host's `finishedAt`, which leaves out bookkeeping plans
+such as the board) drives to its landmark. When they answer something
+and come back out, the ground closes and the rover drives on.
+
+## The weather
+
+The operator, 2026-12-27: the whole atmosphere should be involved, "using clear
+skies and dust storms to indicate something useful". One rule: **the weather is
+Arcadia's own work, and gold is the operator's.** Something waiting for the
+operator never darkens the sky. `airOf` in `world.ts` decides it.
+
+| Over the plain | It means |
+|---|---|
+| Clear skies, to the horizon | Arcadia could read everything, and nothing has broken down |
+| Dust in the air, thicker with each | Projects broke down, are stuck, or can't be read. A dust devil turns beyond each of them, five at most |
+| A dust storm | Arcadia can't see: a record behind the scene couldn't be read, or at least half of the projects |
+
+So dust over one project and dust over them all say the same thing. The haze is
+the color of the sky's own horizon, and it never hides a gold beam.
+
+## The tour
+
+Left alone, the view goes round a list of short status reports, for as long as
+the page is open (`apps/web/src/views/tour.ts`): the whole plain and its
+weather; each drawn project in the portfolio's own order, with what is
+happening, how far along it is, who is working and when it last finished
+something; what Arcadia finished without the operator since the last visit
+(the triage record); and the releases that reached customers this week (the
+releases record). A report with nothing behind it is left out, and a record that
+couldn't be read says so.
+
+- Each stays nine seconds. It waits while a project or the details are open and
+  while the page is hidden, and for half a minute after the operator touches
+  the scene.
+- **‹** and **›** step through it, and **Pause** stops it. With reduced motion it
+  never goes by itself; the buttons cut from place to place.
+- It isn't announced as it changes. **Details** holds every project at once.
+
+## The land
+
+Modelled on Arcadia Planitia, which the operator chose: a wide, smooth lava
+plain with broad craters floored with ice, ridges carved by the wind, small
+cinder cones, and Alba Mons low on the horizon. It says nothing about any
+project. Projects stand farther apart the more there are, and on a phone held
+upright the trails run deeper than wide.
+
+## What it never does
+
+- It never picks one next move for the operator, and never ranks. If better
+  triage arrives, it feeds the same request list, and this view needs no change.
+- It never looks calm when something couldn't be read: it says so in words.
+- It answers nothing. A tap says what is happening there; **Open it** opens
+  the one calm screen, with its own Undo, revision checks and confirmations.
+- It makes no claim of its own. The scene has room for twelve projects. With
+  more, it draws every one that needs the operator now, then what is stuck or
+  moving; the details name them all and say how many aren't drawn. What is
+  drawn keeps its place for the visit: answering one leaves its rover where it
+  stands while the ground closes, and only a new request with no place left
+  adds one. Tap areas shrink where rovers stand close, so a tap means one.
+- No sound, no flashing, and it moves no control.
+
+## Without the scene
+
+**Details** gives every project in words, grouped by what one would ask first.
+The same list stands in for the scene where there is no WebGL, where the
+library doesn't load or where drawing fails. The page's heading holds the whole
+scene in one sentence for a screen reader, and the canvas is hidden from it.
+With reduced motion or **Pause** the scene is a still picture of the
+same facts. It draws no frames while the page is hidden, and leaving it frees
+everything it made.
+
+## Still unproven
+
+It was checked in a desktop browser at phone and desktop sizes, on sample data.
+It became the first screen on the operator's word before these were
+done, so they are owed now: the operator's own reaction to it on a phone; the four conditions
+of [theme-boundary.md §7](theme-boundary.md), including the eight-hour soak and
+frame times on real devices; battery use on a phone; and Safari.
+
+Releases that reached customers are in the tour's words only; nothing in the
+scene stands for one yet.
+
+Tests: `apps/web/src/views/world.test.ts` (the facts and the weather),
+`apps/web/src/views/tour.test.ts` (the reports),
+`apps/web/src/world/ground.test.ts` (the land),
+`apps/web/src/a11y/world.test.tsx` (the whole app, without WebGL) and
+`apps/web/src/bundle3d.test.ts` (3D stays in its own chunk).

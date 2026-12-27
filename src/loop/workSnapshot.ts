@@ -115,6 +115,12 @@ export function stepLinks(task: LoopTask, step: BoardStep): boolean {
   return linked ? linked === task.id : task.boardCode === step.code;
 }
 
+/** When the last of these tasks was settled: its attempt ended, its pull request merged or the operator finished it, whichever came last. Null when none says. */
+function lastEnded(tasks: readonly LoopTask[]): string | null {
+  const ends = tasks.flatMap((task) => [task.attempts.at(-1)?.endedAt, task.mergedAt, task.operatorCompletedAt]).filter((at): at is string => !!at && Number.isFinite(Date.parse(at)));
+  return ends.length ? ends.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
+}
+
 function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<boolean>, now: Date, env: NodeJS.ProcessEnv) {
   const slug = input.slug;
   const p = valid(input.project, `project:${slug}`);
@@ -279,6 +285,9 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const counted = tasks.filter((task) => task.planId === plan.id && !task.withdrawn && task.status !== "skipped");
     return { planId: plan.id, title: plan.title, done: counted.filter(isSettled).length, total: counted.length, taskIds: counted.map((task) => task.id) };
   };
+  const goalPlans = (project?.plans ?? []).filter((plan) => !HAND_LAUNCHED.has(plan.source?.kind ?? ""));
+  const finished = goalPlans.some((plan) => plan.status === "done") &&
+    goalPlans.every((plan) => plan.status === "done" || !tasks.some((task) => task.planId === plan.id && open(task)));
   const status = {
     title: project?.title ?? slug,
     paused: project?.settings.paused === true,
@@ -288,11 +297,9 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     /** In motion, the lead first: the eligible task's plan, else a running one, else by plan priority. */
     milestones: lead ? [lead, ...inMotion.filter((plan) => plan !== lead)].map(milestone) : [],
     /** Complete only when no plan, in motion or not (paused, parked, draft), still has open work, and at least one is done. */
-    finished: (() => {
-      const relevant = (project?.plans ?? []).filter((plan) => !HAND_LAUNCHED.has(plan.source?.kind ?? ""));
-      return relevant.some((plan) => plan.status === "done") &&
-        relevant.every((plan) => plan.status === "done" || !tasks.some((task) => task.planId === plan.id && open(task)));
-    })(),
+    finished,
+    /** When the last step of those plans ended, so a step of a bookkeeping plan finishing later is not mistaken for arriving. */
+    finishedAt: finished ? lastEnded(tasks.filter((task) => goalPlans.some((plan) => plan.id === task.planId) && isSettled(task))) : null,
     nextTask: eligible ? { id: eligible, title: title(eligible) } : null,
     moving: activity.map((entry) => ({ taskId: entry.taskId, title: title(entry.taskId) })),
     failed: tasks.filter((task) => task.status === "failed" && !task.withdrawn).map((task) => ({ taskId: task.id, title: task.title }))
