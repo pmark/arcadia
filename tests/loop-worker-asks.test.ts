@@ -536,48 +536,93 @@ describe("the loop and a worker's questions", () => {
     expect(readAsks(asks).find((item) => item.id === "other")?.answer?.behavior).not.toBe("allow");
   });
 
-  it("Always allow saves a rule that answers this request, open cards like it, and later ones in any project", async () => {
+  it.each(["allow", "deny", "decline"])("offers a standing rule after three matching answers and handles %s", async (decision) => {
     const state = tempDir();
     const asks = path.join(tempDir(), "asks");
     mkdirSync(asks);
     const api = new LoopApi(state, {}, () => new Date("2026-12-12T08:00:00Z"));
-    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10, autoMode: false } });
     const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
     const launcher = new AskingLauncher(asks, tempDir());
     const deps = { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) };
     await api.launchTask("ppn", task.id, deps);
-    // Asked twice, so the first-time turn-down doesn't answer it.
-    ask(asks, "a1", "tail -n docs/a.md");
-    ask(asks, "b1", "tail -n docs/b.md docs/c.md");
+    const offers = () => api.listCards().filter((item) => item.questionKey.startsWith("standing-offer:"));
+    const behavior = decision === "deny" ? "deny" : "allow";
+    const different = behavior === "allow" ? "deny" : "allow";
+    const answer = async (id: string, optionId: string, command = `tail -n docs/${id}.md`) => {
+      ask(asks, id, command);
+      await api.pollWorkers(deps);
+      const card = api.listCards().find((item) => item.questionKey === `permit:w1:${id}`)!;
+      expect(card.options.map((option) => option.id)).not.toContain("standing");
+      api.answerCard(card.id, { optionId });
+      await api.pollWorkers(deps);
+    };
+    for (const [i, option] of [behavior, behavior, different, behavior, behavior].entries()) {
+      await answer(`read${i}`, option);
+      expect(offers()).toHaveLength(0);
+    }
+    await answer("other-kind", behavior, "head -n docs/read.md");
+    await answer("third", behavior);
+    expect(offers()).toHaveLength(1);
+    expect(offers()[0].body).toContain(`can ${behavior} this kind of request`);
+    expect(offers()[0].body).toContain("inside each worker's own copy");
+    expect(offers()[0].body).toContain("tail -n docs/third.md");
+    expect(api.standingAllows()).toEqual([]);
+    ask(asks, "open", "tail -n docs/open.md");
     await api.pollWorkers(deps);
-    ask(asks, "a2", "tail -n docs/a.md");
-    ask(asks, "b2", "tail -n docs/b.md docs/c.md");
-    ask(asks, "danger", "wrangler deploy");
-    await api.pollWorkers(deps);
-    const cards = api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you" && item.answer === null);
-    const first = cards.find((card) => card.questionKey === "permit:w1:a2");
-    expect(first?.options.map((option) => option.id)).toEqual(["allow", "standing", "always", "deny"]);
-    expect(first?.options[1].consequence).toContain("tail -n <files or words in its copy>");
-    expect(cards.find((card) => card.questionKey === "permit:w1:danger")?.options.map((option) => option.id)).toEqual(["allow", "deny"]);
+    expect(readAsks(asks).find((item) => item.id === "open")?.answer).toBeNull();
 
-    api.answerCard(first!.id, { optionId: "standing" });
+    api.answerCard(offers()[0].id, { optionId: decision === "decline" ? "decline" : `accept-${behavior}` });
+    if (decision === "decline") {
+      for (const id of ["again1", "again2", "again3"]) await answer(id, behavior);
+      expect(offers()).toHaveLength(1);
+      expect(api.standingAllows()).toEqual([]);
+      expect(readAsks(asks).find((item) => item.id === "open")?.answer).toBeNull();
+      return;
+    }
+    expect(api.standingAllows()).toEqual([expect.objectContaining({ behavior })]);
     await api.pollWorkers(deps);
-    expect(readAsks(asks).find((item) => item.id === "a2")?.answer).toMatchObject({ behavior: "allow", by: "operator" });
-    // The other open card of the same shape closes, allowed, without the operator.
-    const other = api.listCards({ project: "ppn" }).find((card) => card.questionKey === "permit:w1:b2");
-    expect(other?.answer).toMatchObject({ optionId: "standing", by: "arcadia" });
-    expect(readAsks(asks).find((item) => item.id === "b2")?.answer).toMatchObject({ behavior: "allow", by: "auto" });
-    expect(readAsks(asks).find((item) => item.id === "danger")?.answer).toBeNull();
-    // Later requests of that shape get no card at all, with auto mode off too.
-    api.updateSettings("ppn", { autoMode: false });
+    expect(readAsks(asks).find((item) => item.id === "open")?.answer).toMatchObject({ behavior, by: "auto" });
     ask(asks, "later", "tail -n src/x.ts");
     ask(asks, "outside", "tail -n /etc/passwd");
     await api.pollWorkers(deps);
-    expect(readAsks(asks).find((item) => item.id === "later")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
+    expect(readAsks(asks).find((item) => item.id === "later")).toMatchObject({ answer: { behavior, by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
     expect(readAsks(asks).find((item) => item.id === "outside")?.answer).toBeNull();
+    api.removeStandingAllow(api.standingAllows()[0].id);
+    expect(api.standingAllows()).toEqual([]);
+    await answer("after-removal", behavior);
+    expect(offers()).toHaveLength(1);
   });
 
-  it("opens the builder's own page with no card, and lets the operator always allow looking at the test browser", async () => {
+  it.each([
+    ["deploying", "wrangler deploy"],
+    ["publishing", "npm publish"],
+    ["spending", "aws ec2 run-instances"],
+    ["credentials", "cat ~/.ssh/id_rsa"],
+    ["deleting", "rm docs/old.md"],
+    ["messaging people", "gh pr comment 123 --body ready"],
+    ["operator-reserved merges", "gh pr merge 123"]
+  ])("never offers a standing rule for %s", async (_category, command) => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(tempDir(), {}, () => new Date());
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { autoMode: false } });
+    const { task } = api.addQuickTask("ppn", "Check permissions -- Record the result");
+    const deps = { launcher: new AskingLauncher(asks, tempDir()), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    for (const id of ["first", "second", "third"]) {
+      ask(asks, id, command);
+      await api.pollWorkers(deps);
+      const card = api.listCards().find((item) => item.questionKey === `permit:w1:${id}`)!;
+      expect(card.standingCandidate).toBeUndefined();
+      api.answerCard(card.id, { optionId: "allow" });
+      await api.pollWorkers(deps);
+    }
+    expect(api.listCards().some((item) => item.questionKey.startsWith("standing-offer:"))).toBe(false);
+    expect(api.standingAllows()).toEqual([]);
+  });
+
+  it("opens the builder's own page with no card, and offers to always allow looking at the test browser", async () => {
     const state = tempDir();
     const asks = path.join(tempDir(), "asks");
     mkdirSync(asks);
@@ -593,15 +638,20 @@ describe("the loop and a worker's questions", () => {
     await api.launchTask("lab", task.id, deps);
     const toolAsk = (id: string, tool: string, input: Record<string, unknown>) => writeFileSync(path.join(asks, `${id}.json`), JSON.stringify({ id, tool, input, at: new Date().toISOString() }));
     toolAsk("open", "mcp__chrome_devtools__new_page", { url: `file://${page}`, background: true, isolatedContext: "Lab Portland directory", timeout: 8000 });
-    toolAsk("shot", "mcp__chrome_devtools__take_screenshot", { fullPage: true });
     toolAsk("click", "mcp__chrome_devtools__click", { uid: "1_2" });
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "open")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
-    const card = api.listCards({ project: "lab" }).find((item) => item.questionKey === "permit:w1:shot");
-    expect(card?.options.map((option) => option.id)).toEqual(["allow", "standing", "deny"]);
-    expect(card?.options[1].consequence).toContain("Browser: take screenshot in its test browser");
-    api.answerCard(card!.id, { optionId: "standing" });
-    await api.pollWorkers(deps);
+    for (const id of ["shot-a", "shot-b", "shot-c"]) {
+      toolAsk(id, "mcp__chrome_devtools__take_screenshot", { fullPage: true });
+      await api.pollWorkers(deps);
+      const card = api.listCards({ project: "lab" }).find((item) => item.questionKey === `permit:w1:${id}`)!;
+      expect(card.options.map((option) => option.id)).toEqual(["allow", "deny"]);
+      api.answerCard(card.id, { optionId: "allow" });
+      await api.pollWorkers(deps);
+    }
+    const offer = api.listCards().find((item) => item.questionKey.startsWith("standing-offer:"))!;
+    expect(offer.body).toContain("Browser: take screenshot in its test browser");
+    api.answerCard(offer.id, { optionId: "accept-allow" });
     toolAsk("shot2", "mcp__chrome_devtools__take_screenshot", { format: "png" });
     await api.pollWorkers(deps);
     expect(readAsks(asks).find((item) => item.id === "shot2")).toMatchObject({ answer: { behavior: "allow", by: "auto", message: expect.stringContaining("standing rule") }, cardId: null });
