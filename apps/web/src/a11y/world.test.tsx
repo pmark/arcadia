@@ -93,8 +93,14 @@ it("is off until its own link turns it on, and leaves the rest as it was", async
   expect(worldOn()).toBe(false);
   adoptOneScreenLink("?world=1");
   expect(worldOn()).toBe(true);
+  await away();
+  await draw();
+  expect(document.querySelector(".world")).not.toBeNull();
   adoptOneScreenLink("?world=0");
   expect(worldOn()).toBe(false);
+  await away();
+  await draw();
+  expect(document.querySelector(".world")).toBeNull();
 });
 
 describe("the rover world", () => {

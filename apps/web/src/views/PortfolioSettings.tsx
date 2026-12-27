@@ -23,6 +23,7 @@ import { Chevron, Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, t
 
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",
+  triage: "Triage",
   agents: "Coding agents",
   names: "Agent names",
   push: "Push channels",
@@ -79,6 +80,8 @@ export function agentState(agent: AgentSettingsView["available"][number]): strin
 /** A row's closed line: its value in plain words, and a problem when it can't be used as set. */
 export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: PortfolioSettings): { value: string; problem: string | null } {
   switch (row) {
+    case "triage":
+      return { value: s.triage === undefined ? "Update the Arcadia checkout to choose" : s.triage ? "On" : "Off", problem: null };
     case "agents": {
       if (!s.agents) return { value: "Update the Arcadia checkout to choose", problem: null };
       const { order, available } = s.agents;
@@ -225,6 +228,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
               {isOpen && (
                 <div id={`${rowDomId(r)}-body`} className="settings-body stack">
                   {r === "autopilot" && <AutopilotRow flag={sw.data?.flag ?? null} />}
+                  {r === "triage" && s.triage !== undefined && <TriageRow enabled={s.triage} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "agents" && s.agents && <AgentsRow agents={s.agents} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "names" && s.personaNames && <NamesRow rows={s.personaNames} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
@@ -486,6 +490,25 @@ function PushRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: 
         </p>
       )}
       <p className="t-small">A project can follow these, keep quiet, or pick some of them, in its own Settings.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
+
+function TriageRow({ enabled, onSaved }: { enabled: boolean; onSaved: Saved }) {
+  const [draft, setDraft] = useState(enabled);
+  const row = useRowSave(enabled, onSaved);
+  const words = (value: boolean) => value ? "On" : "Off";
+  return (
+    <RowForm
+      save={row}
+      onPropose={() => row.propose(draft, readBack([{ label: "Triage", before: words(enabled), after: words(draft) }]))}
+      onConfirm={() => void row.confirm((src, triage) => save({ triage })(src))}
+    >
+      <label className="row">
+        <input id={fieldDomId("triage", "switch")} type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+        Prioritize open work by importance
+      </label>
       <Confirm save={row} label="Save" />
     </RowForm>
   );

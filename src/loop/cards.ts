@@ -42,6 +42,7 @@ export interface RaiseCardInput {
   recommended?: string | null;
   /** The ask in everyday words (plain.ts); words only. */
   plain?: PlainAsk;
+  permissionRequestedAt?: string;
   /** Only on a fix-it card (fixIt.ts raises them). */
   fixIt?: FixIt;
 }
@@ -74,6 +75,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     options,
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
+    ...(input.permissionRequestedAt ? { permissionRequestedAt: input.permissionRequestedAt } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
     observeWait: true,
     createdAt: now.toISOString(),

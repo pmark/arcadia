@@ -145,6 +145,19 @@ A step can name the pull requests it is about: `"prs": ["#1009"]` (resolved agai
 
 In the app, `ARCADIA_BOARD_REFRESH=1` refreshes at start, every 15 minutes (`ARCADIA_BOARD_REFRESH_MINUTES`, at least 2) and when the operator presses Refresh beside the board's "Status as of" time. A refresh never starts, launches or changes work, and needs no loop flag.
 
+### Releases that reached customers
+
+The North Star's measure (`NORTH_STAR.md`, gate `weekly-releases`) is one append-only record on the host, `<state>/releases.jsonl` (`src/loop/releases.ts`). Each line is one entry: the project and its title (the product), the channel, the version and the one before, what changed, when a customer could first use it, when it was recorded and the evidence (the address read, when, and what it showed). Lines are only ever added.
+
+Each project says how its releases are recognized in its settings (`releases`, set with `arcadia loop releases watch <slug>`): its App Store app by public bundle id, and any public https sites with a pattern whose first group finds the version the page serves (a build id in a meta tag, say). A project without that is **not tracked**, and the count shows it as such, never as 0. Only two reads feed the record, so merged code, an internal deploy or an app still in review never counts:
+
+- **An app:** Apple's public lookup (`itunes.apple.com/lookup`), which lists only the version anyone can download. A version in review doesn't show there. A new version is a release dated by the store's own release date, with its release notes as what changed.
+- **A site:** its public address, read with no cookies or keys, following at most four redirects, each to a public https name. A new version is a release, usable by the time of the read that first saw it. A site's first read is its **baseline**: it was already up, and when it went up is unknown, so it isn't counted.
+
+Reading the same version again adds nothing. Going back to a version the channel had before adds a **rollback** line, never counted, and coming forward again to one already recorded isn't a second release. A place that can't be read (no answer, not 200, or the pattern finds nothing) adds nothing; `<state>/release-checks.json` keeps each place's last read, and the count says a project "may be missing some" while one of its places isn't read. When counting, each channel's version counts once even if a line was ever written twice.
+
+`arcadia loop releases check` reads every place once; in the app, `ARCADIA_BOARD_REFRESH=1` also reads them on the board refresh timer. `arcadia loop releases` shows the last seven days by product (`--since` for another window). Reading is all this does: it writes nothing in any project's repository, deploys nothing, signs in nowhere and needs no key.
+
 ### Every board project has a coordinator
 
 A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.
@@ -224,13 +237,13 @@ A recovery start holds every rail a loop start does: the OFF switch, the project
 
 ### Triage: one verdict for everything open
 
-Off by default; `ARCADIA_TRIAGE=1` turns it on. `src/loop/triage.ts` reads the shared work snapshot and gives every open thing, across every project, one verdict from four questions. It starts nothing, answers nothing, sends nothing and allows nothing: the screens draw its list and never judge again.
+On by default. Turn it off in Projects › Settings › Triage. The next read and tick use the saved choice. `src/loop/triage.ts` reads the shared work snapshot and gives every open thing, across every project, one verdict from four questions. It starts nothing, answers nothing, sends nothing and allows nothing.
 
 | Question | Answers | Taken from |
 | --- | --- | --- |
 | Who can act? | Arcadia, the operator, or someone outside | The item's next move; a failure that is Arcadia's own (`notYours.ts`); a pull request waiting to merge; a coding agent out of usage |
-| How urgent? | Already happening, a date, or no date on record | The step's `consequenceAt` |
-| How important? | 1 a customer or money is harmed now, 2 stops a release reaching customers, 3 stops other work, 4 would be good, or not established | A deploy step or task it is or holds; the steps it holds up; a fix-it card's `blocks` |
+| How urgent? | Already happening, a date, or no date on record | The step's `consequenceAt` or the worker's permission deadline, whichever comes first |
+| How important? | 1 a customer or money is harmed now, 2 stops a release reaching customers, 3 stops other work, 4 would be good, or not established | A classified release request; a deploy step or task it is or holds; the steps it holds up; a fix-it card's `blocks` |
 
 | Verdict | When |
 | --- | --- |
@@ -238,10 +251,9 @@ Off by default; `ARCADIA_TRIAGE=1` turns it on. `src/loop/triage.ts` reads the s
 | `watch` | Someone outside must act, it is on the back burner, it is the operator's step whose turn hasn't come, or it is an agent's step that can't be started by hand right now (starts off, paused, at their limit, or the app's launch switch off); Arcadia checks again by itself |
 | `tell-now` | Only the operator can act, and the harm has landed or lands before they are next expected (12 hours when that isn't known) |
 | `tell-brief` | Only the operator can act, and it can wait for their next visit |
-| `let-go` | Level 4 with no date while something the operator is being told about, at levels 1 to 3 or of unknown level, is open. Kept in the list and the record, not shown |
 | `unread` | Its records couldn't be read or disagree. Nothing built on the list may say all clear |
 
-A level is given only on evidence. Nothing reports level 1 yet: it needs facts from outside the loop (payments, a site being down). Where the records don't say what an item holds up, the level is "not established", sorted after 3 and before 4, never guessed down, so such an item is never let go. One broken setup behind several cards (the same fix-it check and cause) is one item, keyed `fix:<check>:<cause>`, naming every project it touches; it takes the nearest date among them and their most important level (unknown, when one is unknown and none is at 3 or above).
+A level is given only on evidence. Level 1 needs facts from outside the loop, such as payments failing or a site being down. Where the records can't establish what an item holds up, it sorts after level 3 and before level 4. Requests only the operator can resolve stay visible in priority order, including when nothing depends on them or they lack a date. One broken setup behind several cards (the same fix-it check and cause) is one item, keyed `fix:<check>:<cause>`, naming every project it touches. It takes the nearest date and most important level. If a member has unknown impact and none is level 3 or higher, the merged level stays unknown.
 
 With the switch on, the shared order (`workPriority.ts`) sorts by level before "unblocks the most steps", and `GET /triage` in the operator app returns the list with each item's key, projects, level, urgency, verdict, one-sentence reason, recommended option and the request, card, task and step ids behind it.
 

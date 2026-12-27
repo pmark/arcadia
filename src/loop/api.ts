@@ -83,6 +83,7 @@ import {
 import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
+import { appStoreLookup, checkReleases, publicSiteReader, releaseSummary, releaseWatchesProblem, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary } from "./releases.js";
 import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -312,23 +313,25 @@ export class LoopApi {
     return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
   }
 
-  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while ARCADIA_TRIAGE is off. Reads only. */
+  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while triage is off. Reads only. */
   triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): TriageView | null {
     const result = this.triagePass(snapshot, launch);
     if (!result) return null;
     const since = new Date(this.clock().getTime() - 24 * 3_600_000).toISOString();
     try {
-      const entries = handledSince(readTriageRecord(this.store.stateDir), since);
+      const open = new Set(result.items.map((item) => item.key));
+      const entries = handledSince(readTriageRecord(this.store.stateDir), since).filter((entry) => !open.has(entry.key));
       return { ...result, handled: { since, count: entries.length, entries: entries.slice(0, HANDLED_SHOWN) } };
     } catch {
       return { ...result, handled: null };
     }
   }
 
-  /** The pass alone, without the record: what the shared order needs. Null while ARCADIA_TRIAGE is off. */
-  triagePass(snapshot: ReturnType<typeof readWorkSnapshot> = this.workSnapshot(), launch = true): Triage | null {
-    if (!triageOn(this.env)) return null;
-    return triage(snapshot, { ...triageFacts(this.store, snapshot.projects.map((project) => project.slug), this.env), launch });
+  /** The pass alone, without the record: what the shared order needs. Null while triage is off. */
+  triagePass(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): Triage | null {
+    if (!triageOn(this.store)) return null;
+    const work = snapshot ?? this.workSnapshot();
+    return triage(work, { ...triageFacts(work), launch });
   }
 
   observeRequestWaits(): void {
@@ -659,9 +662,40 @@ export class LoopApi {
       if (problem) throw new Error(problem);
     }
     if (settings.links !== undefined) settings = { ...settings, links: checkPlaceLinks(settings.links) };
+    if (settings.releases !== undefined) {
+      const problem = releaseWatchesProblem(settings.releases);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
+    });
+  }
+
+  /**
+   * Reads each tracked project's App Store listing and public sites once and
+   * appends what is new to the host's release record (releases.ts). Reads only:
+   * no repository, deploy, sign-in or key is touched.
+   */
+  checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
+    return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  /** Releases that reached customers in a window (default: the last seven days), by product, from the record alone. */
+  releases(window: { since?: Date; until?: Date } = {}): ReleaseSummary {
+    const until = window.until ?? this.clock();
+    return releaseSummary(this.store.stateDir, this.releaseProjects(), window.since ?? new Date(until.getTime() - 7 * 86_400_000), until);
+  }
+
+  private releaseProjects(): ReleaseProject[] {
+    return this.store.listProjectSlugs().flatMap((slug) => {
+      try {
+        const project = this.store.readProject(slug);
+        return project ? [{ slug, title: project.title, releases: project.settings.releases }] : [];
+      } catch {
+        // One unreadable project file mustn't stop the others being read.
+        return [];
+      }
     });
   }
 
@@ -1219,6 +1253,7 @@ export class LoopApi {
       autopilot: this.switches(),
       digestEveryMinutes: config.digestEveryMinutes,
       quietNights: config.quietNights !== false,
+      triage: config.triage !== false,
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -1249,6 +1284,10 @@ export class LoopApi {
       next.digestEveryMinutes = minutes;
     }
     if (patch.quietNights !== undefined) next.quietNights = patch.quietNights === true;
+    if (patch.triage !== undefined) {
+      if (typeof patch.triage !== "boolean") throw new Error("Triage must be on or off.");
+      next.triage = patch.triage;
+    }
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {
       if (patch.ntfy.server !== undefined) next.push.ntfy.server = assertHttpUrl(String(patch.ntfy.server).trim(), "The ntfy server");

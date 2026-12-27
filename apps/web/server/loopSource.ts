@@ -1103,8 +1103,11 @@ const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia
 const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
 
 function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
-  const { digestEveryMinutes, quietNights, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
-  return { digestEveryMinutes, ...(quietNights === undefined ? {} : { quietNights }), appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {}) };
+  const { digestEveryMinutes, quietNights, triage, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
+  return {
+    digestEveryMinutes, ...(quietNights === undefined ? {} : { quietNights }), ...(triage === undefined ? {} : { triage }),
+    appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {})
+  };
 }
 
 function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {

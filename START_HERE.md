@@ -76,6 +76,10 @@ up when you need it.
   are stuck, the tile, `arcadia loop status` and the tick log list what holds
   them up, starting with the blocker that holds the most tasks. A task waiting
   for two things counts once toward each.
+- **Changing triage.** In the Operator app, open Projects › Settings ›
+  Triage. It is on by default and sorts open work by importance first. Save it
+  off to sort by how many steps each item unblocks first. The next read uses
+  your choice.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
   command or on the Production page. It halts new work and does not kill a
@@ -108,6 +112,8 @@ Use **Full view** for the Focus Board and **Back to Zen** to return. To choose w
 To try the one calm screen in place of Zen on this device, open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
 
 When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
+
+After you answer a request on the calm screen, it says who has the work now and when to expect news. The time comes from how long the same kind of work took in that project lately; when nothing like it has finished recently, it says no time is known instead of guessing. In the list, running work shows **Late** once that time has passed, with what Arcadia is doing about it.
 
 To try the rover world instead, open Operator with `?world=1` in the same way. Every project is a rover driving to its goal. A gold beam means only you can help there: tap the rover, then **Open it** or **Not now**. **Details** lists every project in words, **Say anything** opens the one calm screen, and **Pause motion** keeps the scene still. When you come back after ten minutes or more, the rovers first drive the steps they finished while you were away. Open Operator with `?world=0` to turn it off.
 

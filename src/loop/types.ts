@@ -13,6 +13,7 @@ import type { AgentRouter } from "./agents.js";
 import type { BoardCameBack } from "./backBurner.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
+import type { ReleaseWatch } from "./releases.js";
 import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
@@ -428,6 +429,12 @@ export interface LoopProjectSettings {
    * written by the loop when that worker finishes, never by updateSettings.
    */
   placesDetection?: PlacesDetection;
+  /**
+   * How this project's releases to customers are recognized (src/loop/releases.ts):
+   * its App Store app, its public sites, or both. Unset or empty: not tracked,
+   * which the release count shows as such, never as zero.
+   */
+  releases?: ReleaseWatch[];
 }
 
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;
@@ -508,6 +515,7 @@ export interface PortfolioSettings {
   digestEveryMinutes: number;
   /** Pings that can wait are held from 10 PM to 7 AM. */
   quietNights: boolean;
+  triage: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -537,6 +545,7 @@ export interface PersonaNameRow {
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
   quietNights?: boolean;
+  triage?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -728,6 +737,8 @@ export interface DecisionCard {
   observeWait?: true;
   /** Host revision of the material request, independent of eligibility. */
   waitScopeRevision?: string;
+  /** When the worker began waiting on this permission card, before the next loop poll. */
+  permissionRequestedAt?: string;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { permitWaitMinutes } from "./permit.js";
 import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
@@ -166,13 +167,17 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const freshness = sources.find((source) => source.state !== "fresh")?.state ?? (mismatch ? "contradictory" : "fresh");
     const prerequisites = linked.every((task) => cardTaskReady(task, plansById.get(task.planId), tasksById)) &&
       !board.some((step) => step.parked);
-    const roots = linked.filter((t) => card ? t.openCardId === card.id : holds.has(t.id) || due.has(t.id));
+    const permit = card?.questionKey.startsWith("permit:") ? card : undefined;
+    // A worker keeps running while a permission card is open, so its task has no openCardId.
+    const roots = linked.filter((t) => card ? t.openCardId === card.id || permit?.taskId === t.id : holds.has(t.id) || due.has(t.id));
     const effects = [...new Set(roots.flatMap((t) => [...(holds.get(t.id)?.taskIds ?? [])].filter((id) => id !== t.id)))];
     const primary = orderedSteps[0];
     const instructions = primary?.instructions ?? linked[0]?.instructions ?? [];
     const minutes = primary?.minutes ?? (instructions.length && instructions.every((line) => line.minutes && line.minutes > 0)
       ? instructions.reduce((sum, line) => sum + line.minutes!, 0) : null);
-    const consequence = primary?.consequenceAt;
+    const boardDate = primary?.consequenceAt ? Date.parse(primary.consequenceAt) : NaN;
+    const permitDate = permit ? Date.parse(permit.permissionRequestedAt ?? permit.createdAt) + permitWaitMinutes(env) * 60_000 : NaN;
+    const consequence = Math.min(...[boardDate, permitDate].filter(Number.isFinite));
     const readyForReview = linked.every((task) => {
       const plan = plansById.get(task.planId);
       // Hand-launched work (board, PR flow's fix tasks, conversation) lives in deliberately paused plans.
@@ -202,7 +207,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       // "missing" is a project nobody set up here yet, which is no failure.
       withheld: freshness !== "fresh" && freshness !== "missing" &&
         (["answer", "check-setup", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
-      consequenceAt: consequence && Number.isFinite(Date.parse(consequence)) ? new Date(consequence).toISOString() : null,
+      consequenceAt: Number.isFinite(consequence) ? new Date(consequence).toISOString() : null,
       effortMinutes: minutes && Number.isFinite(minutes) && minutes > 0 ? minutes : null
     };
   }
@@ -394,6 +399,9 @@ function verify<T>(first: Read<T>, second: Read<T>): Read<T> {
   return { ...second, state: "contradictory" };
 }
 
+/** In-process evidence only. The work snapshot's JSON contract carries projections, not raw records. */
+export const workSnapshotReads = Symbol("workSnapshotReads");
+
 export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: Date, scope?: readonly string[]) {
   const collect = () => {
     const cards = read("cards", () => {
@@ -426,14 +434,17 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
   };
   const before = collect();
   const after = collect();
-  return projectWorkSnapshot({
+  const reads: WorkSnapshotReads = {
     observedAt: now.toISOString(), portfolio: verify(before.portfolio, after.portfolio),
     gate: verify(before.gate, after.gate), killed: verify(before.killed, after.killed),
     projects: after.projects.map((p) => {
       const prior = before.projects.find((entry) => entry.slug === p.slug);
       return prior ? { slug: p.slug, project: verify(prior.project, p.project), cards: verify(prior.cards, p.cards), board: verify(prior.board, p.board) } : p;
     })
-  }, env);
+  };
+  const snapshot = { ...projectWorkSnapshot(reads, env), [workSnapshotReads]: reads };
+  Object.defineProperty(snapshot, workSnapshotReads, { enumerable: false });
+  return snapshot;
 }
 
 /** Host observation is explicit. All normal projections remain read-only. */

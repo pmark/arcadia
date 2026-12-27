@@ -176,7 +176,7 @@ With `ARCADIA_COORDINATOR_ACTIONS=1`, Rowan may rewrite the step you're asking a
 
 ### Steps that arrive prepared (off by default)
 
-With `ARCADIA_TRIAGE=1`, Arcadia judges every open thing across the portfolio in one pass: who can act, how urgent, how important, and so whether to handle it, watch it, tell you now, hold it for your next visit or let it go (docs/loop.md, "Triage"). The shared order then leads with importance, and `GET /triage` serves the list and what Arcadia handled by itself in the last day. No screen shows it yet. Turn the switch off and the order is as it was.
+Triage is on by default. Arcadia judges who can act on each open item, when it needs action and what it holds up. The shared order leads with importance, and `GET /triage` serves the list and what Arcadia handled by itself in the last day. Turn Triage off in Projects › Settings to order work by how many steps it unblocks first.
 
 With `ARCADIA_PREPARED_STEPS=1`, a part of your own step can carry a message written for you: who it's for and every word, on the step. Change it if you like, then **Share** opens the phone's share sheet (**Copy** where there is none). Arcadia never sends it, and closing the share sheet changes nothing. When you say you sent it, the step waits for the reply until the day shown, leaves your next steps, and says nothing more is needed. It comes back once on that day; waiting never counts as putting it off. Rowan writes the message with `revise_step` (`message`, `message_to`, `message_part`), and **Put the earlier wording back** undoes any rewrite. In a board file it is `"message": { "to": "Sam", "body": "…" }` on an instruction. Turn the switch off and steps look as they did. Try it on fixtures: `?source=fixtures&prepared=1#/board/PPN-5`.
 

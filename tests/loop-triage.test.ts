@@ -1,10 +1,11 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import type { BoardStep } from "../src/loop/board.js";
 import { raiseCard } from "../src/loop/cards.js";
+import { plainForPermit } from "../src/loop/plain.js";
 import {
   foldTriage, handledSince, readTriageRecord, recordTriagePass, triage, triageEnding, triageLevels, triagePath, TRIAGE_KEEP,
   type TriageFacts, type TriageRecord
@@ -87,9 +88,11 @@ describe("triage pass", () => {
       item("passed", { consequenceAt: yesterday }),
       item("in an hour", { consequenceAt: inAnHour }),
       item("next week", { consequenceAt: nextWeek }),
+      item("invalid date", { consequenceAt: "not a date" }),
       item("no date", { heldTaskIds: ["x"] })
     ];
-    expect(verdicts(run(items))).toEqual({ "passed": "tell-now", "in an hour": "tell-now", "next week": "tell-brief", "no date": "tell-brief" });
+    expect(verdicts(run(items))).toEqual({ "passed": "tell-now", "in an hour": "tell-now", "next week": "tell-brief", "no date": "tell-brief", "invalid date": "tell-brief" });
+    expect(run(items).items.find((entry) => entry.key === "invalid date")?.urgency).toEqual({ kind: "none" });
     expect(run(items).items[0]).toMatchObject({ key: "passed", urgency: { kind: "now", since: yesterday } });
     // Back in half an hour: the hour away can wait for the visit.
     expect(verdicts(run(items, { expectedBackAt: "2026-12-24T18:30:00.000Z" }))["in an hour"]).toBe("tell-brief");
@@ -97,13 +100,13 @@ describe("triage pass", () => {
     expect(verdicts(run(items, { expectedBackAt: "2027-01-02T00:00:00.000Z" }))["next week"]).toBe("tell-now");
   });
 
-  it("lets a nice-to-have with no date go only while something that matters is open, and keeps it listed", () => {
-    const nice = item("nice");
+  it("keeps an operator-only decision visible even without a deadline or dependent work", () => {
+    const nice = item("nice", { request: { id: "r1" } as WorkItem["request"] });
     expect(verdicts(run([nice]))).toEqual({ nice: "tell-brief" });
     const both = run([nice, item("blocker", { heldTaskIds: ["x"] }), item("dated nice", { consequenceAt: nextWeek })]);
-    expect(verdicts(both)).toEqual({ blocker: "tell-brief", "dated nice": "tell-brief", nice: "let-go" });
-    expect(both.forOperator).toEqual(["blocker", "dated nice"]);
-    expect(both.counts).toMatchObject({ "tell-brief": 2, "let-go": 1 });
+    expect(verdicts(both)).toEqual({ blocker: "tell-brief", "dated nice": "tell-brief", nice: "tell-brief" });
+    expect(both.forOperator).toEqual(["blocker", "dated nice", "nice"]);
+    expect(both.counts).toMatchObject({ "tell-brief": 3, "let-go": 0 });
   });
 
   it("keeps Arcadia's own work and outside waits away from the operator", () => {
@@ -144,11 +147,12 @@ describe("triage pass", () => {
     const fix = (id: string, project: string): DecisionCard => ({
       id, project, kind: "fix-it", fixIt: { check: "github-jobs", cause: "unpaid", blocks: ["Checks"] }, recommended: null
     } as unknown as DecisionCard);
-    const cards = [fix("c1", "a"), fix("c2", "b")];
+    const a = fix("c1", "a");
+    const cards = [{ ...a, fixIt: { ...a.fixIt!, blocks: [] } }, fix("c2", "b")];
     const projects = new Map<string, LoopProject>();
     const result = triage({
       observedAt: at, uncertain: false, projects: [
-        { slug: "b", waits: [], items: [item("card:b:c2", { project: "b", cardId: "c2", move: "check-setup", heldTaskIds: null, request: { id: "r2" } as WorkItem["request"] })] },
+        { slug: "b", waits: [], items: [item("card:b:c2", { project: "b", cardId: "c2", move: "wait", heldTaskIds: null, request: { id: "r2" } as WorkItem["request"] })] },
         { slug: "a", waits: [], items: [item("card:a:c1", { cardId: "c1", move: "check-setup", heldTaskIds: null, consequenceAt: inAnHour })] }
       ]
     } as unknown as Parameters<typeof triage>[0], { projects, cards, board: [] });
@@ -156,9 +160,9 @@ describe("triage pass", () => {
     expect(result.items[0].why).toBe("It stops other work, and its date comes before you are next expected.");
     expect(result.items[0]).toMatchObject({
       key: "fix:github-jobs:unpaid", move: "check-setup", projects: ["a", "b"], level: 3, verdict: "tell-now", urgency: { kind: "date", at: inAnHour },
-      source: { itemIds: ["card:b:c2", "card:a:c1"], cardIds: ["c2", "c1"], requestIds: ["r2"] }
+      source: { itemIds: ["card:a:c1", "card:b:c2"], cardIds: ["c1", "c2"], requestIds: ["r2"] }
     });
-    expect([...triageLevels(result)]).toEqual([["card:b:c2", 3], ["card:a:c1", 3]]);
+    expect([...triageLevels(result)]).toEqual([["card:a:c1", 3], ["card:b:c2", 3]]);
     const ending = triageEnding({ projects, board: [], cards: [{ ...cards[0], answer: { by: "arcadia" } } as DecisionCard] });
     expect(ending("fix:github-jobs:unpaid")).toBe("arcadia");
     expect(ending("fix:github-jobs:other")).toBeNull();
@@ -252,7 +256,9 @@ describe("triage record", () => {
     record = foldTriage(record, pass([], inAnHour), () => null);
     expect(record.entries[0]).toMatchObject({ ending: "gone", endedAt: inAnHour });
     record = foldTriage(record, pass([open], nextWeek), () => null);
-    expect(record.entries.map((entry) => entry.endedAt)).toEqual([inAnHour, null]);
+    expect(record.entries).toHaveLength(1);
+    expect(record.entries[0]).toMatchObject({ firstSeenAt: at, endedAt: null, ending: null });
+    expect(handledSince(record, yesterday)).toEqual([]);
   });
 
   it("never counts a task the operator answered a question for", () => {
@@ -264,10 +270,26 @@ describe("triage record", () => {
     record = foldTriage(record, pass([asking], at, [work]), () => null);
     expect(record.entries.find((entry) => entry.key === "task:a:work")).toMatchObject({ ending: "gone", reachedOperator: true });
     record = foldTriage(record, pass([back], inAnHour, [work]), (key) => key.startsWith("question:") ? "operator" : null);
-    expect(record.entries.at(-1)).toMatchObject({ key: "task:a:work", endedAt: null, reachedOperator: true });
+    expect(record.entries.find((entry) => entry.key === "task:a:work")).toMatchObject({ endedAt: null, reachedOperator: true });
     record = foldTriage(record, pass([], nextWeek), () => "arcadia");
     expect(record.entries.filter((entry) => entry.ending === "arcadia")).toHaveLength(1);
     expect(handledSince(record, yesterday)).toEqual([]);
+  });
+
+  it("withdraws the handled count when an ended key returns and repairs old duplicate entries", () => {
+    const work = item("task:a:work", { owner: "agent", move: "wait" });
+    const first = foldTriage(empty, pass([work], yesterday), () => null);
+    const finished = foldTriage(first, pass([], at), () => "arcadia");
+    expect(handledSince(finished, yesterday)).toHaveLength(1);
+
+    const reopened = foldTriage(finished, pass([work], inAnHour), () => null);
+    expect(reopened.entries).toHaveLength(1);
+    expect(reopened.entries[0]).toMatchObject({ firstSeenAt: yesterday, endedAt: null, ending: null });
+    expect(handledSince(reopened, yesterday)).toEqual([]);
+
+    const legacy = { ...reopened, entries: [...finished.entries, { ...reopened.entries[0], firstSeenAt: inAnHour }] };
+    expect(handledSince(legacy, yesterday)).toEqual([]);
+    expect(foldTriage(legacy, pass([work], nextWeek), () => null).entries).toEqual(reopened.entries);
   });
 
   it("knows a task reached the operator even when its question was open before the task was first seen", () => {
@@ -326,11 +348,11 @@ describe("triage record", () => {
 describe("triage on a host", () => {
   const options = [{ id: "yes", label: "Yes", consequence: "Keep it" }, { id: "no", label: "No", consequence: "Leave it" }];
 
-  function host(env: Record<string, string>) {
+  function host() {
     const dir = mkdtempSync(path.join(tmpdir(), "arcadia-triage-"));
     dirs.push(dir);
     let now = new Date(at);
-    const api = new LoopApi(dir, { ARCADIA_LOOP: "1", ...env }, () => now);
+    const api = new LoopApi(dir, { ARCADIA_LOOP: "1" }, () => now);
     api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir });
     api.setEnabled(true);
     const plan = api.addPlan("midi", { title: "Ship", outcome: "Shipped" });
@@ -344,10 +366,9 @@ describe("triage on a host", () => {
     return { api, dir, card, first, advance: (to: string) => { now = new Date(to); } };
   }
 
-  it("is off unless switched on, and reading it writes nothing", () => {
-    const off = host({});
-    expect(off.api.triage()).toBeNull();
-    const on = host({ ARCADIA_TRIAGE: "1" });
+  it("is on by default, can switch both ways without restart, and changes only the triage setting", () => {
+    const on = host();
+    expect(on.api.portfolioSettings().triage).toBe(true);
     const view = on.api.triage()!;
     expect(view.items.map((entry) => [entry.title, entry.actor, entry.verdict, entry.level, entry.recommended])).toEqual([
       ["Use this device?", "operator", "tell-brief", 3, "yes"], ["Check it", "arcadia", "handle", null, null]
@@ -356,10 +377,57 @@ describe("triage on a host", () => {
     expect(view.handled).toEqual({ since: yesterday, count: 0, entries: [] });
     expect(() => readTriageRecord(on.dir)).not.toThrow();
     expect(readTriageRecord(on.dir).entries).toEqual([]);
+    const config = on.api.store.readConfig();
+    const cards = on.api.store.readCards();
+    expect(on.api.updatePortfolioSettings({ triage: false }).triage).toBe(false);
+    expect(on.api.triage()).toBeNull();
+    expect(on.api.updatePortfolioSettings({ triage: true }).triage).toBe(true);
+    expect(on.api.triage()!.items).toEqual(view.items);
+    expect(on.api.store.readConfig()).toEqual({ ...config, triage: true });
+    expect(on.api.store.readCards()).toEqual(cards);
+    expect(existsSync(triagePath(on.dir))).toBe(false);
+  });
+
+  it("uses the priority snapshot's evidence without rereading projects or cards", () => {
+    const { api, card } = host();
+    const snapshot = api.workSnapshot();
+    const readCards = vi.spyOn(api.store, "readCards");
+    const readProject = vi.spyOn(api.store, "readProject");
+    expect(api.triagePass(snapshot, true)?.items[0]).toMatchObject({ recommended: "yes", source: { cardIds: [card.id] } });
+    expect(readCards).not.toHaveBeenCalled();
+    expect(readProject).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a permission timeout using when the worker asked and the site's configured wait", () => {
+    const { api, dir, card, first } = host();
+    api.store.updateCards((file) => Object.assign(file.cards[0], {
+      questionKey: "permit:worker:permission", permissionRequestedAt: yesterday
+    }));
+    api.store.updateProject("midi", (project) => Object.assign(project.tasks.find((t) => t.id === first.id)!, {
+      status: "running", openCardId: null
+    }));
+    const live = new LoopApi(dir, { ARCADIA_LOOP: "1", ARCADIA_PERMIT_WAIT_MINUTES: "1440" }, () => new Date(at));
+    const pass = live.triage()!;
+    const request = pass.items.find((entry) => entry.source.cardIds.includes(card.id))!;
+    expect(request).toMatchObject({ actor: "operator", level: 3, verdict: "tell-now", urgency: { kind: "now", since: at } });
+    expect(pass.forOperator).toContain(request.key);
+    expect(api.store.readCards().cards[0].answer).toBeNull();
+  });
+
+  it("rates a classified deploy permission as a release blocker even without task or board impact", () => {
+    const { api, card } = host();
+    const plain = plainForPermit("Bash", { command: "wrangler deploy" });
+    expect(plain.tier).toBe("always-ask");
+    api.store.updateCards((file) => Object.assign(file.cards[0], { questionKey: "permit:worker:deploy", plain }));
+    const request = api.triage()!.items.find((entry) => entry.source.cardIds.includes(card.id));
+    expect(request).toMatchObject({
+      level: 2, verdict: "tell-now", urgency: { kind: "date", at: "2026-12-24T18:30:00.000Z" }
+    });
+    expect(api.store.readCards().cards[0].answer).toBeNull();
   });
 
   it("records each pass and says who ended what", () => {
-    const { api, dir, card, first, advance } = host({ ARCADIA_TRIAGE: "1" });
+    const { api, dir, card, first, advance } = host();
     recordTriagePass(api.store, { ARCADIA_LOOP: "1" }, new Date(at));
     expect(readTriageRecord(dir).entries.map((entry) => entry.verdict)).toEqual(["tell-brief", "handle"]);
     api.answerCard(card.id, { optionId: "yes" });
@@ -379,10 +447,12 @@ describe("triage on a host", () => {
 
   it("writes the record from a tick only while switched on, and drops a pass older than the record", async () => {
     const deps = { launcher: {} as never, provider: "claude", spendCheck: () => ({ ok: true as const }), mergeCheck: async () => "open" as const };
-    const off = host({});
+    const off = host();
+    off.api.updatePortfolioSettings({ triage: false });
     await off.api.tick(deps);
     expect(existsSync(triagePath(off.dir))).toBe(false);
-    const on = host({ ARCADIA_TRIAGE: "1" });
+    const on = off;
+    on.api.updatePortfolioSettings({ triage: true });
     on.advance(inAnHour);
     await on.api.tick(deps);
     const written = readTriageRecord(on.dir);
@@ -393,7 +463,7 @@ describe("triage on a host", () => {
   });
 
   it("answers the list with handled as null when the record can't be read", () => {
-    const { api, dir } = host({ ARCADIA_TRIAGE: "1" });
+    const { api, dir } = host();
     writeFileSync(triagePath(dir), "{");
     const view = api.triage()!;
     expect(view.handled).toBeNull();
