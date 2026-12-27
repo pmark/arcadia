@@ -3,6 +3,7 @@
  * touches the store directly. Every method returns plain JSON-safe data.
  */
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
+import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
@@ -1092,7 +1093,11 @@ export class LoopApi {
    */
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard {
     const at = this.clock();
-    let card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    let card = this.store.updateCards((file) => {
+      const answered = answerCardInFile(file, cardId, input, at);
+      if (answered.standingCandidate) recordStandingAnswer(file, answered, this.store.stateDir, triageOn(this.store), at);
+      return answered;
+    });
     reopenStrandedPlan(this.store, card, at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
     if (isMomentumCard(card)) {

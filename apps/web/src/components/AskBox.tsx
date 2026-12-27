@@ -77,12 +77,18 @@ export interface AskBoxProps {
    * and closed tabs, until the host has the message (client/keptWords.ts).
    */
   draftKey?: string;
+  /**
+   * Told whether a message is being written: words in the field while it (or
+   * the full-screen composer) is in use, or speech being heard. The one calm
+   * screen holds new arrivals back meanwhile (views/One.tsx).
+   */
+  onWriting?: (writing: boolean) => void;
 }
 
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [zen, setZen] = useState(false);
@@ -328,6 +334,14 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     }
   );
   const lastPointer = useRef(0);
+  const [inUse, setInUse] = useState(false);
+  const writing = (!!text.trim() && (inUse || zen)) || talk?.state === "held" || talk?.state === "latched";
+  const tellWriting = useRef(onWriting);
+  tellWriting.current = onWriting;
+  useEffect(() => {
+    tellWriting.current?.(writing);
+  }, [writing]);
+  useEffect(() => () => tellWriting.current?.(false), []);
   const talkLabel = !talk ? "" : talk.state === "held" ? "Listening. Let go to send" : talk.state === "latched" ? "Listening. Press again to send" : talk.state === "sending" ? "Sending what you said" : `Talk to ${name}. Hold to speak, let go to send`;
 
   return (
@@ -484,6 +498,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           placeholder={placeholder}
           aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
           onChange={(e) => setText(e.target.value)}
+          onFocus={() => setInUse(true)}
+          onBlur={() => setInUse(false)}
           onPaste={(e) => {
             const files = picturesIn(e.clipboardData);
             if (!canPicture || files.length === 0) return;

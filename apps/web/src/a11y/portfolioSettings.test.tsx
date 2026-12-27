@@ -139,6 +139,23 @@ describe("the portfolio's Settings view", () => {
     expect((await source.portfolioSettings!()).triage).toBe(true);
   });
 
+  it("shows accepted standing rules and removes one from Settings", async () => {
+    const rule = { id: "allow_test", label: "Deny · tail -n <files or words in its copy>", createdAt: "2026-12-27T00:00:00Z", project: null };
+    let rules = [rule];
+    const remove = vi.fn(async (id: string) => {
+      rules = [];
+      return { removed: id };
+    });
+    await draw({ ...createFixtureSource(), standingAllows: async () => rules, removeStandingAllow: remove }, "#/settings");
+    const panel = document.querySelector('[aria-labelledby="standing-allows-title"]')!;
+    expect(panel.textContent).toContain("Standing rules");
+    expect(panel.textContent).toContain(rule.label);
+    click(panel.querySelector("button")!);
+    await settle();
+    expect(remove).toHaveBeenCalledWith(rule.id);
+    expect(panel.textContent).toContain("None yet.");
+  });
+
   it("saves the digest window, the app address and the channels through updatePortfolioSettings, with Undo", async () => {
     const source = createFixtureSource();
     const update = vi.spyOn(source, "updatePortfolioSettings");

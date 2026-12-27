@@ -14,6 +14,7 @@ import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import type { HostWorkPriority } from "../../../../src/loop/workStatus.ts";
 import type { PrFlowRead } from "../client/prFlow.ts";
 import { UNDO_MS } from "../client/answerSoon.ts";
+import { threadKey } from "../contract/threads.ts";
 
 // The sample portfolio has changes waiting to merge; these tests bring their own work.
 vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, read: flow.read, act: vi.fn() }) }));
@@ -390,6 +391,207 @@ describe("the one calm screen", () => {
       expect(said).toContain("The builder has it.");
       expect(said.some((line) => /^News was expected around .*about 15 min\.$/.test(line ?? ""))).toBe(true);
       expect(said.some((line) => /^Late by 30 min\. Arcadia keeps watching it\./.test(line ?? ""))).toBe(true);
+    });
+  });
+
+  describe("while a message is being written", () => {
+    const arriving = () => card("q2", { kind: "needs-you", title: "Should the beta ship tonight?", body: "", options: [{ id: "x", label: "Ship it", consequence: "" }, { id: "y", label: "Wait", consequence: "" }] });
+    const dock = () => document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    const type = (box: HTMLTextAreaElement, words: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, words);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const reread = () => act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    const count = () => document.querySelector(".one-new-count")?.textContent ?? null;
+    const listed = () => document.querySelector(".one-held")?.textContent ?? "";
+    const rank = (id: string, extra: Partial<HostWorkPriority["ranked"][number]> = {}) =>
+      ({ target: { kind: "card", id }, title: id, project: "ppn", level: 3, consequenceAt: null, ...extra }) as HostWorkPriority["ranked"][number];
+
+    it("keeps a new request quietly behind a small count, never in front of the words or in the list", async () => {
+      open = [];
+      await draw();
+      const box = dock();
+      act(() => box.focus());
+      await type(box, "Half a thought about the footer");
+      open = [arriving()];
+      await reread();
+      expect(front()).toBe("Something new is waiting.");
+      expect(count()).toBe("1 new request");
+      expect(listed()).not.toContain("beta");
+      expect(document.querySelector(".one-urgent")).toBeNull();
+      expect(box.value).toBe("Half a thought about the footer");
+      expect(document.activeElement).toBe(box);
+      // The operator asks to see it: it comes forward, and the words stay as they were.
+      await act(async () => document.querySelector<HTMLButtonElement>(".one-new-count")!.click());
+      expect(front()).toBe("Should the beta ship tonight?");
+      expect(count()).toBeNull();
+      expect(dock().value).toBe("Half a thought about the footer");
+    });
+
+    it("leaves what is in front and the list as they were, and lets the arrivals in once the box is left", async () => {
+      open = [open[2]];
+      await draw();
+      expect(front()).toBe("Which blue should the header use?");
+      const box = dock();
+      act(() => box.focus());
+      await type(box, "One more thing");
+      open = [open[0], arriving()];
+      await reread();
+      expect(front()).toBe("Which blue should the header use?");
+      expect(listed()).not.toContain("beta");
+      expect(count()).toBe("1 new request");
+      act(() => box.blur());
+      expect(count()).toBeNull();
+      expect(listed()).toContain("Should the beta ship tonight?");
+      expect(dock().value).toBe("One more thing");
+    });
+
+    it("names only an urgent arrival, beside the box and outside it, without taking the cursor", async () => {
+      open = [];
+      priority = { revision: "r0", rotationAvailable: false, ranked: [] };
+      await draw();
+      const box = dock();
+      act(() => box.focus());
+      await type(box, "Draft in progress");
+      open = [card("calm", { kind: "needs-you", title: "Pick a footer font?", body: "" })];
+      priority = { revision: "r1", rotationAvailable: false, ranked: [rank("calm", { consequenceAt: new Date(Date.now() + 5 * 86_400_000).toISOString() })] };
+      await reread();
+      expect(count()).toBe("1 new request");
+      expect(document.querySelector(".one-urgent")).toBeNull();
+      open = [...open, card("u", { kind: "needs-you", title: "Is the booking page down for clients?", body: "" })];
+      priority = { revision: "r2", rotationAvailable: false, ranked: [rank("u", { level: 1 }), rank("calm")] };
+      await reread();
+      const warning = document.querySelector(".one-urgent")!;
+      expect(warning.textContent).toContain("Urgent: Is the booking page down for clients?");
+      expect(warning.getAttribute("role")).toBe("status");
+      expect(warning.closest(".one-dock")).not.toBeNull();
+      expect(warning.closest(".one-box")).toBeNull();
+      expect(box.closest(".one-box")?.contains(warning)).toBe(false);
+      expect(count()).toBe("2 new requests");
+      expect(front()).toBe("Something new is waiting.");
+      expect(document.activeElement).toBe(box);
+      expect(box.value).toBe("Draft in progress");
+      const { violations } = await (vi.useRealTimers(), axe.run(document.querySelector(".one-dock")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } }));
+      expect(violations).toEqual([]);
+    });
+
+    it("holds arrivals while words are typed into a prepared message in front", async () => {
+      open = [];
+      priority = { revision: "r", rotationAvailable: false, ranked: [{ target: { kind: "step", id: "PPN-5" }, title: "Prepared sample step", project: "ppn" } as HostWorkPriority["ranked"][number]] };
+      await draw(true);
+      await press("Open it");
+      const draft = document.querySelector<HTMLTextAreaElement>(".one-front textarea")!;
+      act(() => draft.focus());
+      await type(draft, `${draft.value} Thanks!`);
+      open = [card("new", { kind: "needs-you", title: "A new request" })];
+      priority = { ...priority, ranked: [rank("new"), ...priority.ranked] };
+      await reread();
+      expect(document.querySelector(".one-front textarea")).toBe(draft);
+      expect(draft.value).toMatch(/ Thanks!$/);
+      expect(listed()).not.toContain("A new request");
+      expect(count()).toBe("1 new request");
+    });
+
+    describe("by voice", () => {
+      class Heard {
+        lang = "";
+        continuous = false;
+        interimResults = false;
+        maxAlternatives = 1;
+        onresult = null;
+        onerror = null;
+        onend: (() => void) | null = null;
+        start() {}
+        stop() {}
+        abort() {}
+      }
+      beforeEach(() => {
+        (window as unknown as Record<string, unknown>).webkitSpeechRecognition = Heard;
+      });
+      afterEach(() => {
+        delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+      });
+
+      it("holds arrivals while the operator is speaking, with nothing typed", async () => {
+        open = [];
+        await draw();
+        const talk = document.querySelector<HTMLButtonElement>(".one-dock button.ask-talk")!;
+        await act(async () => {
+          const ev = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+          Object.assign(ev, { pointerId: 1, pointerType: "touch" });
+          talk.dispatchEvent(ev);
+        });
+        expect(talk.getAttribute("aria-pressed")).toBe("true");
+        open = [arriving()];
+        await reread();
+        expect(front()).toBe("Something new is waiting.");
+        expect(count()).toBe("1 new request");
+      });
+    });
+
+    it("keeps each tab's words with that tab's subject, whatever another tab chose since", async () => {
+      const mine = { slug: "ppn", about: { kind: "task" as const, id: "t-mine" }, label: "Tidy the footer" };
+      const theirs = { slug: "midi", about: { kind: "task" as const, id: "t-theirs" }, label: "Fix the export" };
+      sessionStorage.setItem("arcadia.one.about", JSON.stringify(mine));
+      // The other tab wrote last: its subject is the device's, its words under its own subject.
+      localStorage.setItem("arcadia.one.about", JSON.stringify(theirs));
+      localStorage.setItem(`arcadia:kept:one:ppn:${threadKey(mine.about)}`, "Words about the footer");
+      localStorage.setItem(`arcadia:kept:one:midi:${threadKey(theirs.about)}`, "Words about the export");
+      open = [];
+      await draw();
+      expect(dock().value).toBe("Words about the footer");
+      expect(document.querySelector(".one-dock .ask-about-text")?.textContent).toBe("Tidy the footer");
+      await act(async () => root!.unmount());
+      // A tab opened afresh takes the device's last subject, with its own words.
+      sessionStorage.clear();
+      root = null;
+      document.body.replaceChildren();
+      await draw();
+      expect(dock().value).toBe("Words about the export");
+      expect(document.querySelector(".one-dock .ask-about-text")?.textContent).toBe("Fix the export");
+    });
+
+    it("after an update from the build that kept every subject's words in one place, shows them with their subject", async () => {
+      const older = { slug: "ppn", about: { kind: "task" as const, id: "t-old" }, label: "Tidy the footer" };
+      localStorage.setItem("arcadia.one.about", JSON.stringify(older));
+      localStorage.setItem("arcadia:kept:one", "Words written before the update");
+      open = [];
+      await draw();
+      expect(dock().value).toBe("Words written before the update");
+      expect(document.querySelector(".one-dock .ask-about-text")?.textContent).toBe("Tidy the footer");
+      expect(localStorage.getItem("arcadia:kept:one")).toBeNull();
+      // Only once: loose words written later under "one" are never moved again.
+      await act(async () => root!.unmount());
+      root = null;
+      document.body.replaceChildren();
+      sessionStorage.setItem("arcadia.one.about", "none");
+      localStorage.setItem("arcadia:kept:one", "Loose words");
+      await draw();
+      expect(dock().value).toBe("Loose words");
+      expect(localStorage.getItem(`arcadia:kept:one:ppn:${threadKey(older.about)}`)).toBe("Words written before the update");
+    });
+
+    it("takes the words along when the operator moves the box to another subject", async () => {
+      reshape = (portfolio) => ({
+        ...portfolio,
+        projects: portfolio.projects.map((project) => project.slug !== "ppn" ? project : {
+          ...project,
+          activeTasks: [{ id: "t-move", title: "Tidy the footer", persona: "ellis", state: "working", startedAt: new Date().toISOString(), pending: [] }]
+        })
+      });
+      open = [];
+      await draw();
+      const box = dock();
+      act(() => box.focus());
+      await type(box, "Loose words first");
+      const row = [...document.querySelectorAll<HTMLButtonElement>(".one-row")].find((el) => el.textContent?.includes("Tidy the footer"))!;
+      await act(async () => row.click());
+      await press("Talk about this");
+      expect(dock().value).toBe("Loose words first");
+      expect(document.querySelector(".one-dock .ask-about-text")?.textContent).toBe("Tidy the footer");
+      expect(localStorage.getItem("arcadia:kept:one")).toBeNull();
+      expect(localStorage.getItem(`arcadia:kept:one:ppn:${threadKey({ kind: "task", id: "t-move" })}`)).toBe("Loose words first");
+      expect(JSON.parse(sessionStorage.getItem("arcadia.one.about")!).about.id).toBe("t-move");
     });
   });
 });

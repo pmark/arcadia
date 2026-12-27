@@ -115,6 +115,8 @@ When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the
 
 After you answer a request on the calm screen, it says who has the work now and when to expect news. The time comes from how long the same kind of work took in that project lately; when nothing like it has finished recently, it says no time is known instead of guessing. In the list, running work shows **Late** once that time has passed, with what Arcadia is doing about it.
 
+While you type or dictate in the calm screen's box, nothing new moves in front of you. Requests that arrive wait behind a small count above the box, such as **2 new requests**; tap it to see them, and your words stay where they are. They also come forward once you send or leave the box. Only an urgent request is named there, beside your message and never over it. A request counts as urgent when Arcadia's triage says harm is happening now, or its deadline is within 12 hours. What you write stays with the thing it is about, so two open tabs about different things never swap words, and a reload, a dropped connection or an app update brings your words back.
+
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
 ### The room display

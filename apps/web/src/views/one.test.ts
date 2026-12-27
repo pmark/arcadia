@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, Portfolio, WorkPriority } from "../contract/operator.ts";
-import { frontsOf, heldRows, inPlainWords, pickFront, plainTitle, restWords, shortSince } from "./one.ts";
+import { arrivals, frontsOf, frontUrgent, heldRows, inPlainWords, pickFront, plainTitle, requestKeys, restWords, shortSince, urgentWords, urgentWork, waitingWords } from "./one.ts";
 
 const off = { on: false, waiting: 0 };
 const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
@@ -111,5 +111,51 @@ describe("the list", () => {
     expect(plainTitle("Tidy the header")).toBe("Tidy the header");
     const ago = (minutes: number) => shortSince(new Date(NOW - minutes * 60_000).toISOString(), NOW);
     expect([ago(0), ago(59), ago(61), ago(47 * 60), ago(72 * 60), shortSince(undefined, NOW), ago(-5)]).toEqual(["now", "59 min", "1 h", "47 h", "3 days", "", ""]);
+  });
+});
+
+describe("while the operator writes", () => {
+  const hours = (n: number) => new Date(NOW + n * 3_600_000).toISOString();
+  it("calls urgent only harm now, or a consequence due within twelve hours or past", () => {
+    expect(urgentWork({ level: 1, consequenceAt: null }, NOW)).toBe(true);
+    expect(urgentWork({ level: 2, consequenceAt: hours(11) }, NOW)).toBe(true);
+    expect(urgentWork({ level: 3, consequenceAt: hours(-2) }, NOW)).toBe(true);
+    expect(urgentWork({ level: 2, consequenceAt: hours(13) }, NOW)).toBe(false);
+    expect(urgentWork({ level: null, consequenceAt: null }, NOW)).toBe(false);
+    expect(urgentWork({ consequenceAt: "not a date" }, NOW)).toBe(false);
+  });
+
+  it("reads a request's urgency from the host's order, for a card, a cause and a step", () => {
+    const priority = ranked(["card", "a"], ["card", "c"], ["step", "S-1"]);
+    priority.ranked[0].level = 1;
+    priority.ranked[1].consequenceAt = hours(1);
+    const { fronts } = frontsOf([card("a"), billed("c"), card("d")], priority, off);
+    const byKey = (key: string) => fronts.find((front) => front.key === key)!;
+    expect(frontUrgent(byKey("card:a"), priority, NOW)).toBe(true);
+    expect(frontUrgent(byKey("cause:github-bill"), priority, NOW)).toBe(true);
+    expect(frontUrgent(byKey("step:S-1"), priority, NOW)).toBe(false);
+    expect(frontUrgent(byKey("card:a"), null, NOW)).toBe(false);
+    expect(frontUrgent({ kind: "merge", key: "merge", count: 2 }, priority, NOW)).toBe(false);
+  });
+
+  it("holds back only what arrived after writing began, and nothing while not writing", () => {
+    const before = frontsOf([card("a")], null, off);
+    const known = new Set(requestKeys(before.fronts, before.held));
+    const after = frontsOf([card("a"), card("b")], null, off);
+    const held = [card("h")];
+    const shown = arrivals(after.fronts, held, known);
+    expect(shown.fronts.map(({ key }) => key)).toEqual(["card:a"]);
+    expect(shown.waiting.map(({ key }) => key)).toEqual(["card:b"]);
+    expect(shown.waitingHeld.map(({ id }) => id)).toEqual(["h"]);
+    expect(shown.held).toEqual([]);
+    expect(arrivals(after.fronts, held, null).waiting).toEqual([]);
+    expect(arrivals(after.fronts, held, null).fronts).toHaveLength(2);
+  });
+
+  it("says the count and the warning in a few plain words", () => {
+    expect(waitingWords(1)).toBe("1 new request");
+    expect(waitingWords(3)).toBe("3 new requests");
+    expect(urgentWords("Is the booking page down?")).toBe("Urgent: Is the booking page down?");
+    expect(urgentWords("The booking page is down")).toBe("Urgent: The booking page is down.");
   });
 });
