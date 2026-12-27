@@ -78,3 +78,39 @@ body[data-layout="front"] .pages { justify-content: flex-end; }
 @media (min-width: 50rem) { .own { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
 
 .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin-top: 2.5rem; padding-top: 0.25rem; border-top: var(--s-rule) solid var(--c-rule); font-size: 0.875rem; }
+
+/* A player starts only when pressed: its picture and a Play button, then the piece's shell in its place. */
+.player { position: relative; display: grid; margin: 0; place-items: center; min-width: 0; aspect-ratio: 4 / 3; border-radius: calc(var(--s-radius) * 0.6); overflow: hidden; background: var(--c-drawn); }
+.player > .art { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.player > .button { position: relative; box-shadow: 0 0 0 4px var(--c-paper); }
+.player iframe { display: block; width: 100%; height: 100%; border: 0; }
+
+/* Put it on your site: pick a size, see it, copy the line or the frame. Without JavaScript the radios still pick. */
+.put { display: grid; gap: 1rem; margin-top: 2.5rem; padding-top: 1rem; border-top: var(--s-rule) solid var(--c-rule); }
+.put h2 { font-size: clamp(1.5rem, 4vw, 2rem); }
+.put-sizes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; border: 0; }
+.put-sizes legend { padding: 0; margin-bottom: 0.5rem; font-weight: 600; }
+.put-sizes label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; padding: 0 0.875rem; border: 2px solid currentColor; border-radius: var(--s-button-radius); font-weight: 600; }
+.put-sizes label:has(:checked) { background: var(--c-ink); color: var(--c-paper); }
+.put-size { display: none; gap: 0.75rem; min-width: 0; }
+.put:has([value="player"]:checked) [data-show="player"], .put:has([value="card"]:checked) [data-show="card"], .put:has([value="banner"]:checked) [data-show="banner"], .put:has([value="button"]:checked) [data-show="button"] { display: grid; }
+.put-see { min-width: 0; padding: 1rem; border: 1px dashed var(--c-rule); border-radius: var(--s-radius); }
+.put pre { margin: 0; padding: 0.75rem; overflow-x: auto; border-radius: calc(var(--s-radius) * 0.6); background: var(--c-tile); color: var(--c-tile-ink); font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.put .button { justify-self: start; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
+
+/* An embed (/embed/<piece>/<size>/): the piece alone, filling the frame another site gives it. */
+body[data-layout="embed"] { max-width: none; margin: 0; padding: 0; background: transparent; font-size: 1rem; }
+.embed { display: grid; gap: 0.25rem; }
+.embed .by { font-size: 0.875rem; }
+.embed .by a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+.embed-player { height: 100vh; grid-template-rows: minmax(0, 1fr) auto; }
+.embed-player .player { aspect-ratio: auto; height: 100%; }
+.embed-player > .by { padding: 0 0.25rem; }
+.embed-card .piece h2 { font-size: 1.25rem; }
+.embed-banner .banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border-radius: var(--s-radius); background: var(--tile, var(--c-tile)); color: var(--tile-ink, var(--c-tile-ink)); }
+.embed-banner .art { width: 5.5rem; height: 5.5rem; aspect-ratio: auto; overflow: hidden; }
+.embed-banner .drawn span { display: none; }
+.embed-banner h2 { font-size: 1.125rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media (max-width: 30rem) { .embed-banner .art { display: none; } .embed-banner .banner { grid-template-columns: minmax(0, 1fr) auto; } }
+.embed-button { display: block; }
+.embed-button .button { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

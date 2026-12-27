@@ -374,7 +374,9 @@ describe("Preview", () => {
       expect(hop.status).toBe(308);
       expect(hop.headers.get("location")).toBe(`${body.href}play/trainer/`);
       // On the site trainer may sit only on its own pages; in Preview its shell's opaque page must frame it.
-      expect(readFileSync(join(h.build(), OUT, "_headers"), "utf8")).toMatch(/\/pieces\/trainer\/\*\n[^/]*frame-ancestors 'self'/);
+      // trainer's embedding is off, so it has no rule of its own: every piece's files answer frame-ancestors 'self' unless one says otherwise.
+      expect(readFileSync(join(h.build(), OUT, "_headers"), "utf8")).not.toContain("/pieces/trainer/");
+      expect(readFileSync(join(h.build(), OUT, "_headers"), "utf8")).toMatch(/\/pieces\/\*\n[^/]*frame-ancestors 'self'/);
       expect((await fetch(`${base}pieces/trainer/`)).headers.get("content-security-policy")).not.toMatch(/frame-ancestors/);
     } finally {
       h.close();

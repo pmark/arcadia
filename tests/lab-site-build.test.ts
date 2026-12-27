@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildSite, listFiles, readPost, readSite } from "../templates/lab/scripts/build-site.mjs";
 
 const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
-const EMPTY = ["_headers", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2", "index.html", "site.css"];
+const EMPTY = ["_headers", "embed.js", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2", "index.html", "lab-site.json", "site.css", "site.js"];
 const dirs: string[] = [];
 const scratch = () => {
   const dir = mkdtempSync(path.join(tmpdir(), "lab-site-"));
@@ -115,14 +115,20 @@ describe("building a Lab's public site", () => {
     const { lab } = fixtureLab();
     const report = buildSite(lab);
     const out = path.join(lab, "public-site");
+    const embeds = (id: string) => ["banner", "button", "card", "player"].map((show) => `embed/${id}/${show}/index.html`);
     expect(listFiles(out)).toEqual([
       "_headers",
+      "embed.js",
+      ...embeds("game"),
+      ...embeds("kites"),
+      ...embeds("shop"),
       "feed.xml",
       "fonts/OFL.txt",
       "fonts/public-sans.woff2",
       "game/index.html",
       "index.html",
       "kites/index.html",
+      "lab-site.json",
       "pieces/_lab/lab.js",
       "pieces/_lab/sound.js",
       "pieces/game/art/star.png",
@@ -135,7 +141,8 @@ describe("building a Lab's public site", () => {
       "play/shell.css",
       "play/shell.js",
       "shop/index.html",
-      "site.css"
+      "site.css",
+      "site.js"
     ]);
     expect(report.shown).toEqual(["game", "kites", "shop"]);
     const everything = listFiles(out).filter((f) => !f.startsWith("fonts/")).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");

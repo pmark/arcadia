@@ -61,7 +61,7 @@ export const SITE_LAYOUTS = ["front", "feed", "wall", "gallery"] as const;
 export type SiteLayout = (typeof SITE_LAYOUTS)[number];
 export const LAYOUT_NAME: Record<SiteLayout, string> = { front: "Front page", feed: "Feed", wall: "Wall", gallery: "Gallery" };
 /** Names the site keeps for itself (templates/lab/scripts/build-site.mjs RESERVED), never a page's. */
-export const SITE_RESERVED = ["_lab", "play", "pieces", "posts", "covers", "fonts", "embed.js", "lab-site.json", "feed.xml", "index.html"];
+export const SITE_RESERVED = ["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "feed.xml", "index.html"];
 export const PAGE_ID = EXPERIMENT_NAME;
 export const SITE_SIZES = ["small", "medium", "large"] as const;
 export type SiteSize = (typeof SITE_SIZES)[number];

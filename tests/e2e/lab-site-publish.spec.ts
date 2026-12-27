@@ -181,11 +181,12 @@ for (const [size, width, height] of [["phone", 390, 844], ["laptop", 1280, 800]]
         expect(commands.filter((command) => command !== "deployments")).toEqual(["whoami", "deploy"]);
         expect(published?.get("index.html")).toEqual(previewHtml);
         const files = [...published!.keys()];
+        const embeds = ["example-com", "kites", "lab-news", "tides"].flatMap((id) => ["banner", "button", "card", "player"].map((show) => `embed/${id}/${show}/index.html`));
         expect(files).toEqual([
-          "_headers", "example-com/index.html", "experiments-wall/index.html", "experiments-wall/other/index.html", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2",
-          "index.html", "kites/index.html", "lab-news/index.html", "news/index.html", "pieces/kites/experiment.json",
+          "_headers", "embed.js", ...embeds, "example-com/index.html", "experiments-wall/index.html", "experiments-wall/other/index.html", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2",
+          "index.html", "kites/index.html", "lab-news/index.html", "lab-site.json", "news/index.html", "pieces/kites/experiment.json",
           "pieces/kites/index.html", "pieces/tides/experiment.json", "pieces/tides/index.html",
-          "play/kites/index.html", "play/shell.css", "play/shell.js", "play/tides/index.html", "showcase/index.html", "showcase/kites/index.html", "site.css", "tides/index.html"
+          "play/kites/index.html", "play/shell.css", "play/shell.js", "play/tides/index.html", "showcase/index.html", "showcase/kites/index.html", "site.css", "site.js", "tides/index.html"
         ]);
         for (const [file, bytes] of published!) for (const marker of PRIVATE) expect(bytes.includes(marker), file).toBe(false);
         expect(published!.get("lab-news/index.html")?.toString()).toContain(POST);

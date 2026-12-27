@@ -26,12 +26,13 @@ const EARLIER: Record<string, string[]> = {
   "_github/workflows/deploy.yml": ["b62781d3ebfdc1c7"],
   "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0"],
   _gitignore: ["8fa716dadb80e7e3"],
-  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7"],
-  "scripts/serve-site.mjs": ["13b7cdd1f19c5f59"],
+  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9"],
+  "scripts/serve-site.mjs": ["13b7cdd1f19c5f59", "774edf177125e77e"],
   "scripts/site/lab.js": ["c6b40850d2d5a588"],
   "scripts/site/shell.js": ["b61455ac9fd9f319"],
-  "scripts/site/pages.mjs": ["a4da67477a781c6e"],
-  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0"]
+  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6"],
+  "scripts/site/site.css": ["14e5353f20c126ae"],
+  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270"]
 };
 export const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
 const PUBLIC = "public-site";
