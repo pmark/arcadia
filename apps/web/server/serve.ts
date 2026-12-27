@@ -336,6 +336,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     const reviewing = reviews?.active?.() ?? 0;
     if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
     if (flowBusy()) out.push("the PR sweep");
+    if (lab?.publishing()) out.push("your site publishing");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);

@@ -8,6 +8,14 @@
       "built": "Dated public path baseline and a defined 28-day business baseline and comparison for PPN-M01.",
       "missing": "Measured baseline guide views, qualified consultations and new customers from authorized PPN records.",
       "status": "open"
+    },
+    {
+      "id": "NB-lab-publish-rollback",
+      "asked": "If anything fails the old site stays up and the message says why.",
+      "askedSource": "docs/design/lab-site/README.md:71",
+      "built": "Publish reports the failure and leaves the previous verified receipt in place when it cannot verify the public version.",
+      "missing": "If Cloudflare accepts the upload and the subsequent read fails, the previous version is not automatically restored.",
+      "status": "open"
     }
   ]
 }

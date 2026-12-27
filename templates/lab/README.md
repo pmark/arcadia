@@ -73,17 +73,16 @@ your public site; an experiment is on it only with `"shown": true` there.
 `node scripts/build-site.mjs` builds the site into `public-site/` (Git ignores
 it) from only those pieces, and `wrangler.jsonc` serves that folder, never
 `experiments/`. Building publishes nothing, and a push to `main` only checks
-the Lab: the site goes to Cloudflare only when you publish it yourself
-(build, then `npx wrangler@4 deploy` here; the Operator app's **Publish** is
-coming to do both from your phone). A shown experiment then plays at
+the Lab. In the Operator app, open **Your site**, press **Publish**, review
+the changes and confirm to send that build from your phone. A published
+experiment then plays at
 `https://lab.<your-subdomain>.workers.dev/play/<name>/`; any other site can
 frame that address unless the piece's `"embed"` is `false`. Each piece also
 has its own page at `/<name>/`, and the site's pages (front page, feed, wall,
 gallery; see `site/FORMAT.md`) are plain HTML in one of two looks, newsprint
 or night. The feed is also at `/feed.xml`. To try the built
-site first, `node scripts/serve-site.mjs` serves it at `http://127.0.0.1:8788/`. Put that address (without
-the name) in `lab.json` as `url`, and the Operator app shows a share link
-beside every experiment.
+site first, use **Preview** in the Operator app. The Lab shows share links
+for experiments in the verified public build.
 
 ## Graduating
 

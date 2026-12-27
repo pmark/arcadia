@@ -9,7 +9,7 @@
  * Preview serves that same build under its own token, /lab/_/s<id>.<token>/: every answer is sandboxed (an
  * opaque origin, which the operator API refuses), so a shell there keeps saves only in the page and says so.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import { OperatorError } from "../src/contract/operator.ts";
 import { SITE_RESERVED, type SiteChanges } from "../src/contract/labSite.ts";
 import { pagesOf, writeWhole, type Doc } from "./labSite.ts";
+import { versionMarker } from "./siteDelivery.ts";
 
 /** The little of templates/lab/scripts/build-site.mjs and serve-site.mjs used here. */
 interface Builder {
@@ -41,7 +42,23 @@ const KEPT_FOLDERS = new Set(["notes", "tests", "test", "__tests__", "node_modul
 const KEPT_FILE = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|deno\.json|jsconfig\.json|composer\.json|tsconfig(?:\..*)?\.json|.*\.(?:test|spec)\.[a-z]+|check(?:[.-].*)?\.[a-z]+)$/i;
 
 /** What a build holds, kept beside it as build.json for Preview and Publish. */
-export interface Build { id: string; dir: string; files: string[]; shown: string[]; left: string[]; changes: SiteChanges }
+export interface Build { id: string; dir: string; files: string[]; hashes: Record<string, string>; shown: string[]; left: string[]; changes: SiteChanges }
+
+/** Pin both the asset names and bytes reviewed, and refuse links in the retained build. */
+export function buildDigest(dir: string): string {
+  const hash = createHash("sha256");
+  const walk = (root: string, prefix = "") => {
+    for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(root, entry.name);
+      const name = prefix + entry.name;
+      if (entry.isDirectory()) walk(path, name + "/");
+      else if (entry.isFile()) hash.update(JSON.stringify([name, createHash("sha256").update(readFileSync(path)).digest("hex")]));
+      else throw new OperatorError("conflict", "The saved preview contains a link or special file; open a fresh preview.");
+    }
+  };
+  walk(join(dir, OUT));
+  return hash.digest("hex");
+}
 
 /** What the output may hold, from site.json as Arcadia's builder reads it: the shown pieces and the pages' folders. */
 export interface Expected { experiments: Set<string>; own: Set<string>; pages: Set<string> }
@@ -111,7 +128,7 @@ export function changesAgainst(doc: Doc, live: Doc | null, built: string[], titl
 }
 
 /** The Worker name in the Lab's wrangler.jsonc when it is a plain one; nothing else of that file is read. */
-function workerName(lab: string): string {
+export function workerName(lab: string): string {
   const m = /"name"\s*:\s*"([a-z0-9][a-z0-9-]{0,62})"/.exec(existsSync(join(lab, "wrangler.jsonc")) ? readFileSync(join(lab, "wrangler.jsonc"), "utf8") : "");
   return m ? m[1] : "lab";
 }
@@ -131,14 +148,26 @@ export async function makeBuild(input: { lab: string; stateDir: string; template
   mkdirSync(root, { recursive: true });
   const id = randomBytes(6).toString("hex");
   const dir = join(root, id);
-  mkdirSync(dir);
+  mkdirSync(dir, { mode: 0o700 });
   try {
     const report = builder.buildSite(input.lab, { out: join(dir, OUT) });
     const files = builder.listFiles(join(dir, OUT));
     const bad = unexpected(files, await expected(input.lab, input.templateDir), builder.WEB_TYPES);
     if (bad.length) throw new OperatorError("conflict", `The build held ${bad.length === 1 ? "a file" : "files"} no shown piece accounts for, so nothing can be sent: ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.`);
+    const hashes = Object.fromEntries(files.map((file) => [file, createHash("sha256").update(readFileSync(join(dir, OUT, file))).digest("hex")]));
+    const changes = changesAgainst(input.doc, input.live, report.shown, input.titles);
+    if (input.live?.fileHashes && typeof input.live.fileHashes === "object") {
+      const before = input.live.fileHashes as Record<string, unknown>;
+      const affected = [...new Set([...Object.keys(before), ...files])].filter((file) => hashes[file] !== before[file]);
+      changes.updated = [...new Set(affected.map((file) => {
+        const [area, piece] = file.split("/");
+        return piece && area === "pieces" ? `${area}/${piece}` : area;
+      }))];
+    }
+    const index = join(dir, OUT, "index.html");
+    writeWhole(index, readFileSync(index, "utf8") + versionMarker(id));
     writeWhole(join(dir, "wrangler.jsonc"), wranglerConfig(workerName(input.lab)));
-    const build: Build = { id, dir, files, shown: report.shown, left: report.left, changes: changesAgainst(input.doc, input.live, report.shown, input.titles) };
+    const build: Build = { id, dir, files, hashes, shown: report.shown, left: report.left, changes };
     writeWhole(join(dir, "build.json"), `${JSON.stringify({ ...build, dir: undefined }, null, 2)}\n`);
     for (const other of readdirSync(root)) if (other !== id) rmSync(join(root, other), { recursive: true, force: true });
     return build;

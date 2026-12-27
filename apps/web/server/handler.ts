@@ -45,7 +45,7 @@ import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type Learne
 import type { LearnedStore } from "./learned.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
-import { LAB_SITE_COVER_PREFIX, LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, PAGE_ID, checkSiteChange } from "../src/contract/labSite.ts";
+import { LAB_SITE_COVER_PREFIX, LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, PAGE_ID, checkSiteChange } from "../src/contract/labSite.ts";
 import type { LabIdeas } from "./labIdeas.ts";
 import { LAB_IDEAS_ACT_PATH, LAB_IDEAS_PATH, LAB_IDEAS_PIC_PREFIX, LAB_IDEAS_SETTINGS_PATH, checkAddIdea, checkIdeaAct, checkIdeaName, checkIdeaSettings } from "../src/contract/labIdeas.ts";
 import { LIBRARY_ROUTE, newestFirst, type LibraryView } from "../src/contract/outputs.ts";
@@ -381,8 +381,24 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (path === LAB_IDEAS_ACT_PATH) return send(res, 200, await ideas.act(check(checkIdeaAct(body))));
         return send(res, 200, ideas.settings(check(checkIdeaSettings(body))));
       }
-      if (path === LAB_SITE_PATH || path === LAB_SITE_PREVIEW_PATH || path.startsWith(LAB_SITE_COVER_PREFIX)) {
+      if (path === LAB_SITE_PATH || path === LAB_SITE_PREVIEW_PATH || path === LAB_SITE_PUBLISH_PATH || path.startsWith(LAB_SITE_COVER_PREFIX)) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
+        if (path === LAB_SITE_PUBLISH_PATH && req.method === "POST") {
+          if (!req.headers.origin || req.headers["sec-fetch-site"] !== "same-origin" || opts.authenticateActivation?.(req) !== true) {
+            return send(res, 403, { error: "forbidden", message: "Open Your site over your Operator app's Tailscale address to publish as the verified operator." });
+          }
+          const body = (await readJson(req)) as Record<string, unknown> | null;
+          try {
+            if (body?.op === "review" && typeof body.address === "string" && (body.preview === undefined || typeof body.preview === "string")) {
+              return send(res, 200, await opts.lab.reviewPublish({ address: body.address, preview: body.preview }));
+            }
+            if (body?.op === "confirm" && typeof body.confirmation === "string") return send(res, 200, await opts.lab.confirmPublish(body.confirmation));
+            throw new OperatorError("invalid", "Review your site's changes before confirming Publish.");
+          } catch (error) {
+            if (error instanceof OperatorError) throw error;
+            throw new OperatorError("unavailable", "Publish couldn't read the Lab or its saved preview on this host.");
+          }
+        }
         if (req.method === "POST" && path === LAB_SITE_PREVIEW_PATH) return send(res, 200, await opts.lab.sitePreview());
         if (req.method === "GET" && path.startsWith(LAB_SITE_COVER_PREFIX)) {
           const piece = path.slice(LAB_SITE_COVER_PREFIX.length);

@@ -12,6 +12,7 @@ export const LAB_SITE_PATH = "/lab/site";
 export const LAB_SITE_COVER_PREFIX = "/lab/site/cover/";
 /** POST: builds what Publish will send and opens it privately (server/labSitePublish.ts). */
 export const LAB_SITE_PREVIEW_PATH = "/lab/site/preview";
+export const LAB_SITE_PUBLISH_PATH = "/lab/site/publish";
 
 /** What will change against what is live, by title. */
 export interface SiteChanges {
@@ -23,21 +24,36 @@ export interface SiteChanges {
   up: string[];
   /** Pieces taken down. */
   down: string[];
+  /** Published files with new content, grouped by their first folder. */
+  updated?: string[];
 }
 
 /** The plain list: one line per change, or one saying there is none. */
 export function changeLines(c: SiteChanges): string[] {
-  const lines = [...c.pages, ...c.up.map((t) => `Becomes public: ${t}`), ...c.down.map((t) => `Taken down: ${t}`)];
+  const lines = [...c.pages, ...c.up.map((t) => `Becomes public: ${t}`), ...c.down.map((t) => `Taken down: ${t}`), ...(c.updated ?? []).map((area) => `Published files change: ${area}`)];
   return lines.length ? lines : ["Nothing changes against what is live."];
 }
 
 export interface SitePreview {
+  id?: string;
   /** The private address of the exact build Publish will send, under its own token. */
   href: string | null;
   files: number;
   changes: SiteChanges;
   /** What the builder left out, named. */
   left: string[];
+}
+
+export interface SitePublishReview {
+  confirmation: string;
+  address: string;
+  preview: SitePreview;
+  legacy: string[];
+}
+
+export interface SitePublished {
+  address: string;
+  view: LabSiteView;
 }
 
 /** As in templates/lab/scripts/site/pages.mjs. */
@@ -90,6 +106,8 @@ export interface SitePiece {
 }
 
 export interface LabSiteView {
+  publicAddress?: string;
+  publishAddress?: string;
   /** Pages in order; a site without any shows its one implied front page. */
   pages: SitePage[];
   pieces: SitePiece[];

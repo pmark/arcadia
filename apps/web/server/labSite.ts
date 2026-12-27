@@ -89,7 +89,7 @@ function jsonc(text: string): unknown {
   return JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_m, s: string | undefined) => s ?? "").replace(/,(\s*[}\]])/g, "$1"));
 }
 
-const DEPLOYS = /wrangler(?:@[\w.^~-]+)?\s+(?:deploy|publish|pages\s+deploy)|cloudflare\/wrangler-action|cloudflare\/pages-action/i;
+const DEPLOYS = /wrangler(?:@[\w.^~-]+)?[^\n]*\b(?:deploy|publish)\b|cloudflare\/wrangler-action|cloudflare\/pages-action/i;
 
 /** One sentence naming the Lab's file that could still publish experiments/ as it is, or null. */
 export function deployRisk(lab: string): string | null {
@@ -97,12 +97,14 @@ export function deployRisk(lab: string): string | null {
   for (const other of ["wrangler.toml", "wrangler.json"]) if (existsSync(join(lab, other))) return `${other} ${tail}`;
   let dir: unknown;
   try {
-    const config = jsonc(readFileSync(join(lab, "wrangler.jsonc"), "utf8")) as { assets?: { directory?: unknown }; site?: unknown };
-    dir = config.site ? null : config.assets?.directory;
+    const config = jsonc(readFileSync(join(lab, "wrangler.jsonc"), "utf8")) as { assets?: { directory?: unknown }; site?: unknown; env?: unknown; main?: unknown; build?: unknown };
+    dir = config.site || config.env || config.build || (config.main && config.main !== "worker/index.js") ? null : config.assets?.directory;
   } catch {
     dir = existsSync(join(lab, "wrangler.jsonc")) ? null : PUBLIC;
   }
   if (typeof dir !== "string" || dir.replace(/^\.\//, "").replace(/\/$/, "") !== PUBLIC) return `wrangler.jsonc doesn't serve only ${PUBLIC}/ and ${tail}`;
+  const output = join(lab, PUBLIC);
+  if (existsSync(output) && realpathSync(output) !== join(realpathSync(lab), PUBLIC)) return `${PUBLIC}/ points outside its own folder and ${tail}`;
   const flows = join(lab, ".github", "workflows");
   for (const f of existsSync(flows) ? readdirSync(flows).filter((n) => /\.ya?ml$/.test(n)).sort() : []) {
     const words = readFileSync(join(flows, f), "utf8").replace(/^\s*#.*$/gm, "");

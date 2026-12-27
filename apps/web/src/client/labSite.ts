@@ -1,6 +1,6 @@
 /** Browser side of Your site (src/contract/labSite.ts, server/labSite.ts). */
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece, type SitePreview } from "../contract/labSite.ts";
+import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, LAYOUT_NAME, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SiteLook, type SitePage, type SitePiece, type SitePreview, type SitePublished, type SitePublishReview } from "../contract/labSite.ts";
 
 export interface LabSiteClient {
   /** Opens Your site: a Lab made earlier is brought up to date first. */
@@ -8,6 +8,8 @@ export interface LabSiteClient {
   change(change: SiteChange): Promise<SiteChangeReport>;
   /** Builds what Publish will send and gives its private address and what will change. */
   preview(): Promise<SitePreview>;
+  reviewPublish?(address: string, preview?: string): Promise<SitePublishReview>;
+  confirmPublish?(confirmation: string): Promise<SitePublished>;
 }
 
 export function httpLabSite(base = ""): LabSiteClient {
@@ -17,7 +19,13 @@ export function httpLabSite(base = ""): LabSiteClient {
     if (!res.ok) throw new Error(json.message ?? res.statusText);
     return json;
   };
-  return { open: () => post<LabSiteView>({}), change: (c) => post<SiteChangeReport>(c), preview: () => post<SitePreview>({}, LAB_SITE_PREVIEW_PATH) };
+  return {
+    open: () => post<LabSiteView>({}),
+    change: (c) => post<SiteChangeReport>(c),
+    preview: () => post<SitePreview>({}, LAB_SITE_PREVIEW_PATH),
+    reviewPublish: (address, preview) => post<SitePublishReview>({ op: "review", address, preview }, LAB_SITE_PUBLISH_PATH),
+    confirmPublish: (confirmation) => post<SitePublished>({ op: "confirm", confirmation }, LAB_SITE_PUBLISH_PATH)
+  };
 }
 
 const NEWSPRINT: SiteLook = { name: "newsprint", label: "Newsprint", scheme: "light", made: false, colors: { paper: "#fbf2e1", ink: "#1c1814", soft: "#4d4338", rule: "#1c1814", accent: "#1530d6", onAccent: "#ffffff", tile: "#fbf2e1", tileInk: "#1c1814", drawn: "#1c1814", drawnInk: "#fbf2e1" } };
