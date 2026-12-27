@@ -212,13 +212,19 @@ describe("Publish", () => {
     }
   });
 
-  it("keeps a live Lab's workers.dev address on a first Publish to a custom domain", async () => {
+  it("sends nothing to a new domain while the Lab is live at an address Arcadia doesn't know, and asks about the Worker it will change", async () => {
+    const lab = fixtureLab();
     const fake = cloud({ version: OLD });
-    const h = await host(fixtureLab(), { delivery: fake.delivery });
+    const h = await host(lab, { delivery: fake.delivery });
     try {
-      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://lab.example.com" });
-      expect((await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation })).status).toBe(200);
-      expect(JSON.parse(readFileSync(join(h.build(), "wrangler.jsonc"), "utf8"))).toMatchObject({ workers_dev: true, routes: [{ pattern: "lab.example.com" }] });
+      // The Lab's Worker is renamed after the preview was built, so the build's own config still has the old name.
+      const { body: preview } = await h.preview();
+      const config = join(lab, "wrangler.jsonc");
+      writeFileSync(config, readFileSync(config, "utf8").replace('"name": "lab"', '"name": "my-lab"'));
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://lab.example.com", preview: preview.id });
+      const refused = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(refused.body.message).toMatch(/^my-lab is already live in Cloudflare at another address, so nothing was sent;/);
+      expect(fake.wrangler.mock.calls.at(-1)![0]).toEqual(["deployments", "status", "--json", "--name", "my-lab", "--config", "wrangler.jsonc"]);
     } finally {
       h.close();
     }

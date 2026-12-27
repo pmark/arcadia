@@ -49,7 +49,7 @@ up when you need it.
   you want to share and use **Preview** to try the private build. Press
   **Publish** to review the address and changes, then **Confirm Publish**.
   The app shows the public link once it verifies the new version. If it can't,
-  it puts the version that was live before back and says so.
+  it tries to put the version that was live before back and says whether it did.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,

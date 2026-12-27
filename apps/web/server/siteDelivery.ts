@@ -72,9 +72,9 @@ const runWrangler: Wrangler = (args, cwd, env) => new Promise((resolve) => {
 });
 
 /** The version Cloudflare serves now; "none" when this Worker was never deployed, null when that can't be told. */
-async function liveVersion(run: Wrangler, dir: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+async function liveVersion(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv): Promise<string | null> {
   // Wrangler prints this JSON, and why a read failed, only at its ordinary log level.
-  const status = await run(["deployments", "status", "--json", "--config", "wrangler.jsonc"], dir, { ...env, WRANGLER_LOG_LEVEL: "log" });
+  const status = await run(["deployments", "status", "--json", "--name", name, "--config", "wrangler.jsonc"], dir, { ...env, WRANGLER_LOG_LEVEL: "log" });
   if (status.kind === "absent") return "none";
   if (status.kind !== "ok") return null;
   try {
@@ -86,12 +86,12 @@ async function liveVersion(run: Wrangler, dir: string, env: NodeJS.ProcessEnv): 
 }
 
 /** After a failed Publish: makes sure the version visitors had before is the live one, and says in one sentence what is live. */
-async function putBack(run: Wrangler, dir: string, env: NodeJS.ProcessEnv, before: string): Promise<string> {
+async function putBack(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv, before: string): Promise<string> {
   if (before === "none") return "There was no earlier version to put back.";
-  if ((await liveVersion(run, dir, env)) === before) return "The old site is still up.";
-  await run(["rollback", before, "--yes", "--message", "Arcadia: the new version couldn't be confirmed", "--config", "wrangler.jsonc"], dir, env);
+  if ((await liveVersion(run, name, dir, env)) === before) return "The old site is still up.";
+  await run(["rollback", before, "--yes", "--name", name, "--message", "Arcadia: the new version couldn't be confirmed", "--config", "wrangler.jsonc"], dir, env);
   // Cloudflare's own answer decides, not the command's exit.
-  if ((await liveVersion(run, dir, env)) === before) return "Arcadia put the old site back.";
+  if ((await liveVersion(run, name, dir, env)) === before) return "Arcadia put the old site back.";
   return "Arcadia couldn't confirm the old site is back; choose the previous version under this Worker's Deployments in Cloudflare.";
 }
 
@@ -119,7 +119,7 @@ export async function legacyPieces(address: URL, names: string[], network?: Fetc
 /** About a minute: a new address can take that long to start answering, and giving up now takes the new version down. */
 const VERIFY_TRIES = 12;
 
-export async function sendSite(input: { dir: string; id: string; name: string; address: URL; first: boolean; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
+export async function sendSite(input: { dir: string; id: string; name: string; address: URL; published: boolean; known: boolean; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
   const { dir, id, name, address, network } = input;
   const workers = address.hostname.endsWith(".workers.dev");
   if (workers && !new RegExp(`^${name}\\.[a-z0-9-]+\\.workers\\.dev$`).test(address.hostname)) {
@@ -132,11 +132,13 @@ export async function sendSite(input: { dir: string; id: string; name: string; a
   if (identity.kind !== "ok") throw fail(LOGIN_HELP);
 
   // Known before anything is sent, so a failure can always put it back.
-  const before = await liveVersion(run, dir, env);
+  const before = await liveVersion(run, name, dir, env);
   if (before === null) throw fail("Cloudflare didn't say which version of the site is live now, so nothing was sent.");
   // A site published from here has a version. None means the sign-in is for another account, where sending would create a stray site.
-  if (before === "none" && !input.first) throw fail(`The connected Cloudflare account has no site named ${name}, so nothing was sent; connect the account you published from.`);
-  const failed = async (message: string) => fail(`${message} ${await putBack(run, dir, env, before)}`);
+  if (before === "none" && input.published) throw fail(`The connected Cloudflare account has no site named ${name}, so nothing was sent; connect the account you published from.`);
+  // Sending to a new domain turns the old address off, and putting a version back doesn't bring an address back.
+  if (before !== "none" && !workers && !input.known) throw fail(`${name} is already live in Cloudflare at another address, so nothing was sent; publish to that address, or put it in the Lab's lab.json as "url" first.`);
+  const failed = async (message: string) => fail(`${message} ${await putBack(run, name, dir, env, before)}`);
 
   // The original Lab Worker already has this migration tag; retaining the class preserves
   // its objects while the new Worker exposes only static assets and no data endpoints.
@@ -151,9 +153,7 @@ export default { fetch(request, env) { return env.ASSETS.fetch(request); } };
     assets: { directory: "./public-site", binding: "ASSETS" },
     durable_objects: { bindings: [{ name: "STORE", class_name: "LabStore" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["LabStore"] }],
-    // Putting a version back doesn't bring back an address, so a Lab already live before its first Publish
-    // from here keeps its workers.dev one when the operator picks a custom domain.
-    workers_dev: workers || (input.first && before !== "none"),
+    workers_dev: workers,
     preview_urls: false,
     ...(workers ? {} : { routes: [{ pattern: address.hostname, custom_domain: true }] })
   }));
