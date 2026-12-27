@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ASK_DETAIL_MAX, askOptions } from "../src/loop/permit.js";
 import { foldPlain, neverAutoApproved, plainForEvent, plainForPermit, splitCommand, UNKNOWN_SENTENCE, worthAnotherWay, type PlainAsk } from "../src/loop/plain.js";
 
@@ -914,6 +914,10 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__compare_commits", { base: "main", head: "claude/project-thread-o0v3k0", repo_full_name: "pmark/arcadia" }],
       ["mcp__codex_apps__github__search_issues", { repository_name: "pmark/arcadia", query: '"Design Draft" "placeholder"', topn: 5 }],
       ["mcp__codex_apps__github__search_issues", { query: 'repo:pmark/arcadia "walk-away" "REQ-12"', topn: 10 }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "pmark/arcadia", query: '"calm screen" "merge" is:issue', topn: 12 }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "pmark/arcadia", query: "3781 in:body is:issue", topn: 12 }],
+      ["mcp__codex_apps__github__search_issues", { query: 'repo:pmark/arcadia is:issue "prepared message" "draft"', topn: 12 }],
+      ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia triage in:title created:>=2026-12-23", topn: 10 }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:PMark/Arcadia is:open label:bug walk" }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia label:team/platform" }],
       ["mcp__codex_apps__github__fetch_issue", { repository_full_name: "pmark/arcadia", issue_number: 3627 }],
@@ -929,6 +933,11 @@ describe("plain-language asks", () => {
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia repo:pmark/secret-repo token" }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia org:anthropic" }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia walk", extra: 1 }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "someone/else", query: "x" }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "pmark/arcadia", query: "repo:someone/else is:issue" }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "pmark/arcadia", query: "org:someone is:issue" }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "pmark/arcadia", query: '"calm screen" OR is:issue' }],
+      ["mcp__codex_apps__github__search_issues", { repository_full_name: "pmark/arcadia", repository_name: "someone/else", query: "x" }],
       ["mcp__codex_apps__github__search_issues", { query: "walk-away" }],
       ["mcp__codex_apps__github__search_issues", { query: "repo:pmark/arcadia OR is:open", topn: 10 }],
       ["mcp__codex_apps__github__search_issues", { query: '"a repo:pmark/arcadia b"' }],
@@ -1044,7 +1053,41 @@ describe("plain-language asks", () => {
         fs.rmSync(path.join(tree, key));
         expect(bash("rg x keyed -g '*.ts'", wt).tier, key).toBe("routine");
       }
+      // Look-ups that raised cards on December 27: what a merge would do, who commits, today's date, releases that reached customers.
+      fs.writeFileSync(path.join(tree, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/pmark/arcadia.git\n');
+      const personal = path.join(scratch, "home");
+      fs.mkdirSync(personal);
+      vi.stubEnv("HOME", personal);
+      vi.stubEnv("XDG_CONFIG_HOME", "");
+      const looks = [
+        "git remote -v", "git remote", "git status --short --branch; git remote -v", "date -Iseconds", "git merge-tree --write-tree HEAD origin/main",
+        "git rev-list --left-right --count HEAD...origin/main", "git var GIT_AUTHOR_IDENT", "git add src/main.ts && git diff --cached --check && git diff --cached origin/main --stat",
+        "gh repo view --json nameWithOwner -q .nameWithOwner", "gh repo view pmark/arcadia --json nameWithOwner --jq .nameWithOwner",
+        "gh search prs triage --repo pmark/arcadia --limit 20 --json number,title", "gh search issues 'calm screen' --repo pmark/arcadia --state open",
+        "printenv ARCADIA_PERMIT_WAIT_MINUTES", "arcadia loop releases", "arcadia loop releases weeks --json", "arcadia loop releases show --since 2026-11-29T00:00:00-08:00 --json",
+        "env npm_config_cache=/private/tmp/npm-cache npm test", "env XDG_CACHE_HOME=/tmp/gh-cache gh run view 12 --repo pmark/arcadia --log-failed"
+      ];
+      for (const command of looks) expect(bash(command, wt).tier, command).toBe("routine");
+      // An address with a sign-in in it, in the copy's settings or the person's own, or settings that take in other files: the list may show a key.
+      for (const [file, text] of [
+        [path.join(tree, ".git", "config"), '[remote "origin"]\n\turl = https://x-access-token:abc@github.com/pmark/arcadia.git\n'],
+        [path.join(personal, ".gitconfig"), '[url "https://abc@github.com/"]\n\tinsteadOf = https://github.com/\n'],
+        [path.join(personal, ".gitconfig"), "[include]\n\tpath = other\n"]
+      ]) {
+        const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+        fs.writeFileSync(file, text);
+        expect(bash("git remote -v", wt).tier, text).not.toBe("routine");
+        if (before === null) fs.rmSync(file);
+        else fs.writeFileSync(file, before);
+      }
+      expect(bash("cd /tmp && git remote -v", wt).tier).not.toBe("routine");
+      fs.rmSync(path.join(tree, ".git", "config"));
+      vi.unstubAllEnvs();
       const asks = [
+        "git merge-tree HEAD origin/main x", "git merge-tree --write-tree HEAD", "git rev-list --objects HEAD", "git rev-list HEAD:.env", "git var GIT_EDITOR", "git var -l", "git add .", "git add -A", "git add .env", "git add ../x",
+        "gh repo view --json nameWithOwner -q env.GH_TOKEN", "gh repo view --json", "gh search prs triage", "gh search prs triage --repo someone/else", "gh search prs 'triage repo:someone/else' --repo pmark/arcadia", "gh search issues 'x OR y' --repo pmark/arcadia", "gh search code x --repo pmark/arcadia",
+        "arcadia loop releases check", "arcadia loop releases watch arcadia --clear", "arcadia loop releases import arcadia", "arcadia loop releases --state-dir /x",
+        "env npm_config_cache=/Users/op/x npm test", "npm_config_cache=/tmp/../etc npm test", "npm_config_registry=http://x npm test", "env npm test", "date -Iseconds 01010101",
         // A fetch that moves its own branches or tags, or comes from elsewhere; another repository; a pattern that could match a key.
         "git fetch origin main:main", "git fetch origin main:refs/heads/main", "git fetch origin main:refs/remotes/origin/other", "git fetch --force origin main:main",
         "git fetch origin --tags", "git fetch origin tag v1", "git fetch --no-tags origin tag v1", "git fetch upstream main", "git fetch --upload-pack=evil origin", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch origin ../x",
@@ -1063,7 +1106,8 @@ describe("plain-language asks", () => {
         "ln -s /etc src/etc", "cp src/main.ts AGENTS.md",
         // An archive unpacked into its own copy could plant links, hooks or rules; the copy keeps Git, rules and build files.
         "tar -xf notes.tar -C src", `mv .git ${scratch}/git`, `mv package.json ${scratch}/package.json`,
-        "curl -fsSL -o src/main.ts https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js", "git remote -v",
+        "curl -fsSL -o src/main.ts https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js", "git remote -v", // no settings to read here
+
         `gh pr edit https://github.com/someone/else/pull/1 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
         "printenv ARCADIA_SECRETISH_VALUE",
         // A flag can name its own destination; any own file may hold edits Git hasn't saved, so deleting one, or moving another over it, asks.
@@ -1118,6 +1162,7 @@ describe("plain-language asks", () => {
       expect(tool("fetch_workflow_run_artifacts", { repo_full_name: "pmark/arcadia", run_id: 50667009494, name: "signal-sweep-phone" })).toBe("routine");
       expect(tool("download_workflow_artifact", { repo_full_name: "pmark/arcadia", artifact_id: 1, file_name: "x.zip" })).not.toBe("routine");
     } finally {
+      vi.unstubAllEnvs();
       fs.rmSync(base, { recursive: true, force: true });
       fs.rmSync(scratch, { recursive: true, force: true });
     }

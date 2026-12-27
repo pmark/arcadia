@@ -124,9 +124,21 @@ describe("escalate", () => {
     const ledger = readyFor(20);
     escalate(ledger, placePrs(ledger, [{ pr: pr(), review: pass }], NOW), NOW);
     const both = placePrs(ledger, [{ pr: pr(), review: pass }, { pr: pr({ number: 13, url: "https://github.com/acme/storefront/pull/13" }), review: pass }], NOW);
-    expect(escalate(ledger, both, NOW)?.message).toBe("Arcadia: 2 PRs ready to merge.");
+    // Within the hour it only waits its turn, however many sweeps pass; then one ping covers everything that joined.
+    expect(escalate(ledger, both, NOW)).toBeNull();
+    const three = [...both, ...placePrs(ledger, [{ pr: pr({ number: 14, url: "https://github.com/acme/storefront/pull/14" }), review: pass }], NOW)];
+    expect(escalate(ledger, three, new Date(NOW.getTime() + 30 * 60_000))).toBeNull();
+    const later = new Date(NOW.getTime() + 60 * 60_000);
+    expect(escalate(ledger, three, later)?.message).toBe("Arcadia: 3 PRs ready to merge.");
+    expect(escalate(ledger, three, new Date(later.getTime() + 60 * 60_000))).toBeNull();
     expect(escalate(ledger, placePrs(ledger, [], NOW), NOW)).toBeNull();
     expect(ledger.escalation.rung).toBe(0);
+  });
+  it("still pings at once when the wait itself climbs, even just after a ping", () => {
+    const ledger = readyFor(55);
+    escalate(ledger, placePrs(ledger, [{ pr: pr(), review: pass }], NOW), NOW);
+    const soon = new Date(NOW.getTime() + 10 * 60_000);
+    expect(escalate(ledger, placePrs(ledger, [{ pr: pr(), review: pass }], soon), soon)?.rung).toBe(2);
   });
   it("is silent for a fresh pull request", () => {
     const ledger = empty();
