@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adoptOneScreenLink, worldOn } from "../client/oneScreen.ts";
 import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import type { PrFlowRead } from "../client/prFlow.ts";
+import type { HostWorkPriority, OperatorSource } from "../contract/operator.ts";
 import type { World } from "../views/world.ts";
 
 const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
@@ -61,9 +62,9 @@ const press = (words: string) => act(async () => { button(words)!.click(); await
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const updates = () => drawn.calls.filter(([name]) => name === "update");
 
-async function draw() {
+async function draw(source: OperatorSource = createFixtureSource({ latencyMs: 0 })) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => { root!.render(<SourceProvider source={createFixtureSource({ latencyMs: 0 })}><App labs={false} /></SourceProvider>); await settle(); });
+  await act(async () => { root!.render(<SourceProvider source={source}><App labs={false} /></SourceProvider>); await settle(); });
   await act(settle);
 }
 async function away() {
@@ -114,6 +115,23 @@ describe("the rover world", () => {
     expect(document.activeElement?.id).toBe("world-close");
     await press("Open it");
     expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
+    await press("Back to the rovers");
+    expect(document.querySelector(".world")).not.toBeNull();
+  });
+
+  it("opens a prepared step from its rover and keeps the way back available", async () => {
+    const fixtures = createFixtureSource({ latencyMs: 0, preparedSteps: true });
+    const step = { target: { kind: "step", id: "PPN-5" }, title: "Prepared sample step", project: "ppn" } as HostWorkPriority["ranked"][number];
+    await draw({
+      ...fixtures,
+      cards: async () => [],
+      workPriority: async () => ({ revision: "r", rotationAvailable: false, ranked: [step] })
+    });
+    await press("Private Practice Now");
+    await press("Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toBe(step.title);
+    await press("Open it");
+    expect(document.querySelector<HTMLTextAreaElement>(".one-front textarea")?.value).toBeTruthy();
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
   });

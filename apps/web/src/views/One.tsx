@@ -10,7 +10,7 @@
  * decided in views/one.ts.
  */
 import { useEffect, useRef, useState } from "react";
-import type { About, DecisionCard, ProjectSummary } from "../contract/operator.ts";
+import type { About, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -32,6 +32,7 @@ import type { Cause } from "../design/causes.ts";
 import { askedPlainly, frontProject, frontTitle, heldRows, inPlainWords, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
+import { InlinePreparedStep } from "./StepSheet.tsx";
 import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
 
 /** How many rows show before "Everything else". */
@@ -57,9 +58,12 @@ function loadSubject(): Subject | null {
 /** `start` is what the rover world was asked to open; `onWorld` goes back to it (views/World.tsx). */
 export function One({ start = null, onWorld }: { start?: string | null; onWorld?: () => void } = {}) {
   const facts = useOneFacts();
-  const { portfolio, cards, flowAnswer, overHttp, connected, live, ready, unchecked, fronts, held } = facts;
+  const { portfolio, cards, priority, flowAnswer, overHttp, connected, live, ready, unchecked, fronts: rankedFronts, held } = facts;
+  const board = useRead("board", (s) => s.board());
   const [showing, setShowing] = useState<string | null>(start);
   const [later, keepLater] = useLater(facts);
+  const [openedStep, setOpenedStep] = useState<string | null>(null);
+  const [settledStep, setSettledStep] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
   const [about, setAbout] = useState<Subject | null>(loadSubject);
   useEffect(() => {
@@ -83,6 +87,11 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
 
   const p = portfolio.data;
   const open = cards.data;
+  const fronts = rankedFronts.filter((item) => item.key !== settledStep);
+  const stillRanked = rankedFronts.some((item) => item.key === settledStep);
+  useEffect(() => {
+    if (settledStep && ready && priority.state === "ready" && !stillRanked) setSettledStep(null);
+  }, [priority.state, ready, stillRanked, settledStep]);
   // Finished changes are read apart from the rest: what the rover world asked to open waits until they have been read,
   // also through a failed read, rather than giving way to another request it would then stay on.
   const waitsForFlow = start === "merge" && showing === start && flowAnswer !== "ready" && !fronts.some(({ key }) => key === start);
@@ -110,6 +119,7 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
     setShowing(null);
   };
   const bringForward = (key: string) => {
+    setOpenedStep(null);
     keepLater(new Set([...later].filter((other) => other !== key)));
     moved.current = true;
     setShowing(key);
@@ -118,7 +128,20 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
 
   const projects = p?.projects ?? [];
   const projectOf = (slug: string | null) => projects.find((project) => project.slug === slug) ?? null;
-  const rows = ready && p && open ? heldRows(p, open, fronts, front, held, Date.now()) : [];
+  const listedFront = openedStep ? fronts.find((item) => item.key === `step:${openedStep}`) ?? null : front;
+  const rows = ready && p && open ? heldRows(p, open, fronts, listedFront, held, Date.now()) : [];
+  const preparedBoard = board.data?.preparedSteps ? board.data : null;
+  const prepared = front?.kind === "work" && front.work.target.kind === "step" && board.state === "ready"
+    ? preparedBoard?.steps.find((step) => step.code === front.work.target.id && step.kind === "you" && !step.doneAt && !step.parked)
+    : undefined;
+  const closeStep = () => {
+    setOpenedStep(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".one-front h1")?.focus());
+  };
+  const stepSaved = (step: BoardStep) => {
+    setSettledStep(step.doneAt || step.parked ? `step:${step.code}` : null);
+    if (!step.doneAt && !step.parked) setShowing(`step:${step.code}`);
+  };
 
   return (
     <div className="one">
@@ -128,14 +151,18 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
             Back to the rovers
           </button>
         )}
-        {refused ? (
+        {openedStep && preparedBoard ? (
+          <InlinePreparedStep key={openedStep} code={openedStep} board={preparedBoard} live={live && board.state === "ready"} canAsk={preparedBoard.steps.some((step) => step.code === openedStep && !!projectOf(step.project))} onSaved={stepSaved} onClose={closeStep} />
+        ) : refused ? (
           <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={projects} onDone={() => setRefused(null)} />
         ) : !ready ? (
           <Plain title={overHttp && !connected ? "Arcadia can't be reached right now." : portfolio.state === "error" || cards.state === "error" ? ZEN_UNCHECKED : "One moment."} busy />
         ) : !live ? (
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
+        ) : front?.kind === "work" && front.work.target.kind === "step" && board.state === "reading" ? (
+          <Plain title="One moment." busy />
         ) : front ? (
-          <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
+          <InFront front={front} projects={projects} projectOf={projectOf} onOpenStep={prepared ? () => setOpenedStep(prepared.code) : undefined} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
         ) : waitsForFlow && flowAnswer === "failed" ? (
           <Plain title={ZEN_UNCHECKED} line="Your finished changes show here once Arcadia can read them." busy />
         ) : flowAnswer === "reading" ? (
@@ -173,7 +200,7 @@ function Plain({ title, line = "", busy = false }: { title: string; line?: strin
   );
 }
 
-function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Front; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void; onRefused: (card: DecisionCard, choice: ZenChoice) => void }) {
+function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }: { front: Front; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onOpenStep?: () => void; onLater: () => void; onRefused: (card: DecisionCard, choice: ZenChoice) => void }) {
   if (front.kind === "ask") {
     const card = askedPlainly(front.card);
     return <ZenAsk key={`${card.id}:${card.selectionRevision ?? ""}`} card={card} left={0} project={projectOf(card.project)} projects={projects} onBack={onLater} later onRefused={onRefused} />;
@@ -189,15 +216,17 @@ function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Fr
           {title}
         </h1>
         <div className="stack zen-choices">
-          <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
+          {onOpenStep ? <button type="button" className="btn btn-primary btn-large" onClick={onOpenStep}>Open it</button> : <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
             {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
-          </a>
+          </a>}
         </div>
-        <div className="row one-quiet">
-          <button type="button" className="btn btn-quiet" onClick={onLater}>
-            Not now
-          </button>
-        </div>
+        {!onOpenStep && (
+          <div className="row one-quiet">
+            <button type="button" className="btn btn-quiet" onClick={onLater}>
+              Not now
+            </button>
+          </div>
+        )}
         {exact && <Exact words={exact} />}
       </section>
     </Scope>

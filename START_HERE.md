@@ -48,7 +48,8 @@ up when you need it.
 - **Publishing your Lab site.** In **Lab → Your site**, switch on the pieces
   you want to share and use **Preview** to try the private build. Press
   **Publish** to review the address and changes, then **Confirm Publish**.
-  The app shows the public link once it verifies the new version.
+  The app shows the public link once it verifies the new version. If it can't,
+  it tries to put the version that was live before back and says whether it did.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,
@@ -105,6 +106,8 @@ Open Operator from your Home Screen or an ordinary bookmark to see Zen. **Show m
 Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=1` or `?zen=0` link still selects its home view. Project, card, step and pairing links open their own destinations.
 
 To try the one calm screen in place of Zen on this device, open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
+
+When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
 
 To try the rover world instead, open Operator with `?world=1` in the same way. Every project is a rover driving to its goal. A gold beam means only you can help there: tap the rover, then **Open it** or **Not now**. **Details** lists every project in words, **Say anything** opens the one calm screen, and **Pause motion** keeps the scene still. When you come back after ten minutes or more, the rovers first drive the steps they finished while you were away. Open Operator with `?world=0` to turn it off.
 
