@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adoptOneScreenLink, worldOn } from "../client/oneScreen.ts";
 import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import type { PrFlowRead } from "../client/prFlow.ts";
-import type { HostWorkPriority, OperatorSource } from "../contract/operator.ts";
+import type { OperatorSource, WorkPriority } from "../contract/operator.ts";
 import type { World } from "../views/world.ts";
 
 const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
@@ -121,7 +121,7 @@ describe("the rover world", () => {
 
   it("opens a prepared step from its rover and keeps the way back available", async () => {
     const fixtures = createFixtureSource({ latencyMs: 0, preparedSteps: true });
-    const step = { target: { kind: "step", id: "PPN-5" }, title: "Prepared sample step", project: "ppn" } as HostWorkPriority["ranked"][number];
+    const step = { target: { kind: "step", id: "PPN-5" }, title: "Prepared sample step", project: "ppn" } as WorkPriority["ranked"][number];
     await draw({
       ...fixtures,
       cards: async () => [],
