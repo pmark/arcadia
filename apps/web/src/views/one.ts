@@ -212,3 +212,67 @@ export function heldRows(portfolio: Portfolio, open: readonly DecisionCard[], fr
     return { ...row, title, said: said.filter(Boolean), ...(hidden ? { exact: hidden } : {}) };
   });
 }
+
+/*
+ * While the operator is writing (docs/design/OPERATOR-VISION.md: nothing pulls
+ * them out of a message): requests that arrive after they began wait behind a
+ * count beside the box. Only an urgent one is named there, and it is still
+ * not shown over the words or put in front.
+ */
+
+/** Mirrors src/loop/triage.ts SOON_HOURS: harm landing this soon is told at once. */
+export const URGENT_WITHIN_MS = 12 * 3_600_000;
+
+/**
+ * Urgent on the host's own evidence only: triage says a customer or money is
+ * being harmed now (level 1), or a consequence is due within twelve hours or
+ * has passed. Nothing else is guessed up to urgent.
+ */
+export function urgentWork(work: Pick<RankedWork, "level" | "consequenceAt">, now: number): boolean {
+  if (work.level === 1) return true;
+  const due = work.consequenceAt ? Date.parse(work.consequenceAt) : NaN;
+  return Number.isFinite(due) && due - now <= URGENT_WITHIN_MS;
+}
+
+/** Whether a request on the calm screen is urgent, from the host's order (none without one). */
+export function frontUrgent(front: Front, priority: Pick<WorkPriority, "ranked"> | null, now: number): boolean {
+  if (front.kind === "merge" || !priority) return false;
+  if (front.kind === "work") return urgentWork(front.work, now);
+  const cards = new Set(front.kind === "cause" ? front.cause.members.map(({ card }) => card.id) : [front.card.id]);
+  return priority.ranked.some((work) => work.target.kind === "card" && cards.has(work.target.id) && urgentWork(work, now));
+}
+
+/** The keys a request is known by on this screen: in front or in the list, and held back by the host. */
+export function requestKeys(fronts: readonly Front[], held: readonly DecisionCard[]): string[] {
+  return [...fronts.map((front) => front.key), ...held.map((card) => `card:${card.id}`)];
+}
+
+/**
+ * What arrived since the operator began writing (`known` is what was there
+ * then; null while they aren't writing). Those wait: left out of the front and
+ * the list until the operator has finished or asks to see them.
+ */
+export function arrivals(fronts: readonly Front[], held: readonly DecisionCard[], known: ReadonlySet<string> | null): { fronts: Front[]; held: DecisionCard[]; waiting: Front[]; waitingHeld: DecisionCard[] } {
+  if (!known) return { fronts: [...fronts], held: [...held], waiting: [], waitingHeld: [] };
+  return {
+    fronts: fronts.filter((front) => known.has(front.key)),
+    held: held.filter((card) => known.has(`card:${card.id}`)),
+    waiting: fronts.filter((front) => !known.has(front.key)),
+    waitingHeld: held.filter((card) => !known.has(`card:${card.id}`))
+  };
+}
+
+/** The small count beside the box. */
+export function waitingWords(count: number): string {
+  return count === 1 ? "1 new request" : `${count} new requests`;
+}
+
+/** The one warning beside the box, for an urgent arrival. */
+export function urgentWords(title: string): string {
+  const said = title.trim();
+  return `Urgent: ${/[.?!]$/.test(said) ? said : `${said}.`}`;
+}
+
+/** What the front says when nothing known stands there but new requests wait: never calm over them. */
+export const WAITING_BELOW = "Something new is waiting.";
+export const WAITING_BELOW_LINE = "It's beside your message, and comes here when you send it or look.";
