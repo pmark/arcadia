@@ -125,6 +125,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   let shared: PortfolioSettings = {
     digestEveryMinutes: 60,
     quietNights: true,
+    triage: true,
     appUrl: null,
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
@@ -841,6 +842,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         next.digestEveryMinutes = patch.digestEveryMinutes;
       }
       if (patch.quietNights !== undefined) next.quietNights = patch.quietNights;
+      if (patch.triage !== undefined) next.triage = patch.triage;
       if (patch.appUrl !== undefined) {
         const url = patch.appUrl?.trim() ?? "";
         if (url && !/^https?:\/\/[^\s/?#]+[^\s?#]*$/.test(url)) return Promise.reject(new OperatorError("invalid", "The app address must be a plain http(s) URL with no query or fragment."));

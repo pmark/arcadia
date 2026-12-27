@@ -168,13 +168,13 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
 
   await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
-  if (triageOn(deps.env)) {
-    try {
+  try {
+    if (triageOn(deps.store)) {
       recordTriagePass(deps.store, deps.env ?? process.env, now());
-    } catch (error) {
-      // The record is a view of the tick's work; trouble writing it never fails the tick.
-      console.error(`Triage record not written: ${(error as Error).message}`);
     }
+  } catch (error) {
+    // The record is a view of the tick's work; trouble writing it never fails the tick.
+    console.error(`Triage record not written: ${(error as Error).message}`);
   }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
@@ -382,6 +382,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           taskId: task.id,
           kind: "needs-you",
           questionKey: `permit:${workerId}:${ask.id}`,
+          permissionRequestedAt: ask.at,
           title: `${who} wants to ${action}`.slice(0, 200),
           body: [`While working on "${task.title}", ${who} asked to ${action}. It isn't on the worker's allow list, so it is waiting for you.`, detail].filter(Boolean).join("\n\n"),
           options: offered,

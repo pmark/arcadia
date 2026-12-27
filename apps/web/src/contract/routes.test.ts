@@ -30,7 +30,7 @@ describe("operator routes", () => {
     await expect(ROUTES.workPriority.call(createFixtureSource())).resolves.toBeNull();
   });
 
-  it("exposes triage as a read that answers null while its switch is off", async () => {
+  it("exposes triage as a read and supports a source without a triage projection", async () => {
     expect(matchRoute("GET", "/triage")?.name).toBe("triage");
     expect(matchRoute("POST", "/triage")).toBeNull();
     await expect(ROUTES.triage.call(createFixtureSource())).resolves.toBeNull();
@@ -54,6 +54,15 @@ describe("HTTP round trip", () => {
       server.close();
     }
   }
+
+  it("round trips the Triage setting and rejects a non-boolean choice", async () => {
+    await withServer(async (client) => {
+      expect((await client.portfolioSettings!()).triage).toBe(true);
+      expect((await client.updatePortfolioSettings!({ triage: false })).triage).toBe(false);
+      await expect(client.updatePortfolioSettings!({ triage: "on" as unknown as boolean })).rejects.toThrow(/triage/i);
+      expect((await client.portfolioSettings!()).triage).toBe(false);
+    });
+  });
 
   it("serves the portfolio, answers a card and seals it", async () => {
     await withServer(async (client) => {

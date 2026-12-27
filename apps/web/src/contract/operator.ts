@@ -109,6 +109,7 @@ export interface PortfolioSettings {
   digestEveryMinutes: number;
   /** Pings that can wait are held from 10 PM to 7 AM. Absent from an older host. */
   quietNights?: boolean;
+  triage?: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -201,6 +202,7 @@ export interface AgentSettingsView extends AgentSettings {
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
   quietNights?: boolean;
+  triage?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -1385,7 +1387,7 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
-  /** Every open thing with its verdict, and what Arcadia handled by itself (src/loop/triage.ts). Null while ARCADIA_TRIAGE is off. */
+  /** Every open thing with its verdict, and what Arcadia handled by itself (src/loop/triage.ts). Null while triage is off. */
   triage?(): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;

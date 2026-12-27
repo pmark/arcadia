@@ -66,6 +66,8 @@ export interface LoopConfig {
   digestEveryMinutes: number;
   /** Hold pings that can wait from 10 PM to 7 AM (quietNights.ts). Absent means on. */
   quietNights?: boolean;
+  /** Prioritize open work with triage. Absent means on. */
+  triage?: boolean;
   discord: LoopDiscordConfig;
   /** Phone push (ntfy, Pushover), beside or instead of Discord. All off by default. */
   push: LoopPushConfig;
