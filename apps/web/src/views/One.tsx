@@ -30,7 +30,28 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import type { Cause } from "../design/causes.ts";
-import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, inPlainWords, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
+import { keepDraft, keptDraft } from "../client/keptWords.ts";
+import { threadKey } from "../contract/threads.ts";
+import {
+  arrivals,
+  askedPlainly,
+  frontProject,
+  frontsOf,
+  frontTitle,
+  frontUrgent,
+  heldRows,
+  inPlainWords,
+  pickFront,
+  plainTitle,
+  requestKeys,
+  restWords,
+  urgentWords,
+  WAITING_BELOW,
+  WAITING_BELOW_LINE,
+  waitingWords,
+  type Front,
+  type HeldRow
+} from "./one.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
 import { InlinePreparedStep } from "./StepSheet.tsx";
 import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
@@ -46,14 +67,82 @@ interface Subject {
   label: string;
 }
 
-/** Kept with the draft it belongs to, so a refresh never sends those words somewhere else. */
+/**
+ * What the box is about, kept so a refresh never sends those words somewhere
+ * else. Each tab keeps its own (sessionStorage, which a reload keeps); the
+ * device keeps the last one too, for an app opened afresh. The words live
+ * under their subject's own key (draftKeyOf), so two tabs about different
+ * things never trade words, and a subject read back always finds its own.
+ */
 function loadSubject(): Subject | null {
+  const read = (storage: () => Storage) => {
+    try {
+      const kept = JSON.parse(storage().getItem(ABOUT_KEY) ?? "null") as Subject | null;
+      return kept && typeof kept.slug === "string" && typeof kept.label === "string" && !!kept.about && typeof kept.about.kind === "string" ? kept : null;
+    } catch {
+      return null;
+    }
+  };
   try {
-    const kept = JSON.parse(localStorage.getItem(ABOUT_KEY) ?? "null") as Subject | null;
-    return kept && typeof kept.slug === "string" && typeof kept.label === "string" && !!kept.about ? kept : null;
+    // This tab said "about nothing" last: that stands, whatever another tab chose since.
+    if (sessionStorage.getItem(ABOUT_KEY) === "none") return null;
   } catch {
-    return null;
+    // No tab store: the device's choice is all there is.
   }
+  return read(() => sessionStorage) ?? read(() => localStorage);
+}
+
+function saveSubject(about: Subject | null): void {
+  for (const storage of [() => sessionStorage, () => localStorage]) {
+    try {
+      if (about) storage().setItem(ABOUT_KEY, JSON.stringify(about));
+      else if (storage() === sessionStorage) storage().setItem(ABOUT_KEY, "none");
+      else storage().removeItem(ABOUT_KEY);
+    } catch {
+      // Storage off: it lasts while this page is open.
+    }
+  }
+}
+
+/** Where the box's words are kept: one place per subject. */
+export const draftKeyOf = (about: Subject | null): string => (about ? `one:${about.slug}:${threadKey(about.about)}` : "one");
+
+/**
+ * The operator moves the box to another subject: the words they have
+ * written go with it, after any words already kept there, so nothing is
+ * replaced or left behind.
+ */
+function carryWords(from: Subject | null, to: Subject | null, words: string): void {
+  const a = draftKeyOf(from);
+  const b = draftKeyOf(to);
+  if (a === b || !words.trim()) return;
+  const there = keptDraft(b);
+  keepDraft(b, there.trim() && there !== words ? `${there}\n\n${words}` : words);
+  keepDraft(a, "");
+}
+
+/** Set once this device's words are kept by subject (before, every subject shared the key "one"). */
+const BY_SUBJECT = "arcadia.one.drafts-by-subject";
+
+/**
+ * The first time this build opens on a device, words an older build kept
+ * under "one" while the box was about something move to that subject's key,
+ * so an app update never hides a half-written message.
+ */
+function adoptOlderDraft(about: Subject | null): void {
+  try {
+    if (localStorage.getItem(BY_SUBJECT)) return;
+    localStorage.setItem(BY_SUBJECT, "1");
+  } catch {
+    return;
+  }
+  if (about) carryWords(null, about, keptDraft(draftKeyOf(null)));
+}
+
+function startingSubject(): Subject | null {
+  const about = loadSubject();
+  adoptOlderDraft(about);
+  return about;
 }
 
 function loadLater(): ReadonlySet<string> {
@@ -89,16 +178,22 @@ export function One() {
   const [settledStep, setSettledStep] = useState<string | null>(null);
   const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
-  const [about, setAbout] = useState<Subject | null>(loadSubject);
-  useEffect(() => {
-    try {
-      if (about) localStorage.setItem(ABOUT_KEY, JSON.stringify(about));
-      else localStorage.removeItem(ABOUT_KEY);
-    } catch {
-      // Storage off: it lasts while this page is open.
-    }
-  }, [about]);
+  const [about, setAboutNow] = useState<Subject | null>(startingSubject);
   const box = useRef<HTMLTextAreaElement>(null);
+  const aboutNow = useRef(about);
+  aboutNow.current = about;
+  /** A new subject for the box: its words go along (carryWords), then the box reads them under the new key. */
+  const setAbout = (next: Subject | null | ((now: Subject | null) => Subject | null)) => {
+    const was = aboutNow.current;
+    const to = typeof next === "function" ? next(was) : next;
+    if (to === was) return;
+    carryWords(was, to, box.current?.value ?? "");
+    aboutNow.current = to;
+    saveSubject(to);
+    setAboutNow(to);
+  };
+  /** What was there when the operator began writing; null while they aren't. Anything newer waits beside the box. */
+  const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
   /** The Project last written to: its exchange shows until Done, also when the words were only stored. */
   const [sentTo, setSentTo] = useState<string | null>(null);
 
@@ -106,8 +201,25 @@ export function One() {
   const open = cards.data;
   const ready = !!p && !!open && priority.state !== "reading";
   const ranked = ready ? frontsOf(open, priority.data ?? null, flow) : { fronts: [], held: [] };
-  const { held } = ranked;
-  const fronts = ranked.fronts.filter((item) => item.key !== settledStep);
+  const allKeys = requestKeys(ranked.fronts, ranked.held);
+  const keysNow = useRef(allKeys);
+  keysNow.current = allKeys;
+  const readyNow = useRef(ready);
+  readyNow.current = ready;
+  /** The box is in use with words in it, or speech is being heard (AskBox onWriting). */
+  const [docked, setDocked] = useState(false);
+  /** Words typed into a message in front (a prepared step's), while it has the cursor. */
+  const [typingInFront, setTypingInFront] = useState(false);
+  const writingNow = docked || typingInFront;
+  useEffect(() => {
+    setKnown((was) => (writingNow ? was ?? new Set(readyNow.current ? keysNow.current : []) : null));
+  }, [writingNow]);
+  const showWaiting = () => setKnown((was) => (was ? new Set(keysNow.current) : was));
+  const shown = arrivals(ranked.fronts, ranked.held, known);
+  const { held } = shown;
+  const fronts = shown.fronts.filter((item) => item.key !== settledStep);
+  const waiting = [...shown.waiting, ...shown.waitingHeld.map((card): Front => ({ kind: "ask", key: `card:${card.id}`, card }))];
+  const urgent = waiting.find((item) => frontUrgent(item, priority.data ?? null, Date.now())) ?? null;
   const stillRanked = ranked.fronts.some((item) => item.key === settledStep);
   useEffect(() => {
     if (settledStep && ready && priority.state === "ready" && !stillRanked) setSettledStep(null);
@@ -129,7 +241,7 @@ export function One() {
     before.current = frontKey;
   }, [ready, frontKey]);
   // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
-  const keys = fronts.map((item) => item.key).join("\n");
+  const keys = ranked.fronts.filter((item) => item.key !== settledStep).map((item) => item.key).join("\n");
   const failedKeys = useFailedAnswers();
   const flowRead = flowAnswer === "ready";
   useEffect(() => {
@@ -184,7 +296,15 @@ export function One() {
 
   return (
     <div className="one">
-      <div className="one-front stack">
+      <div
+        className="one-front stack"
+        onInput={(event) => {
+          if (event.target instanceof HTMLTextAreaElement) setTypingInFront(true);
+        }}
+        onBlur={(event) => {
+          if (event.target instanceof HTMLTextAreaElement) setTypingInFront(false);
+        }}
+      >
         {openedStep && preparedBoard ? (
           <InlinePreparedStep key={openedStep} code={openedStep} board={preparedBoard} live={live && board.state === "ready"} canAsk={preparedBoard.steps.some((step) => step.code === openedStep && !!projectOf(step.project))} onSaved={stepSaved} onClose={closeStep} />
         ) : refused ? (
@@ -199,6 +319,8 @@ export function One() {
           <InFront front={front} projects={projects} projectOf={projectOf} onOpenStep={prepared ? () => setOpenedStep(prepared.code) : undefined} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
         ) : flowAnswer === "reading" ? (
           <Plain title="One moment." busy />
+        ) : waiting.length > 0 && !unchecked ? (
+          <Plain title={WAITING_BELOW} line={WAITING_BELOW_LINE} />
         ) : (
           <Plain title={restWords(p, fronts.length, held.length, unchecked)} line={projects.length === 0 ? "No projects yet." : unchecked ? "Something may need you." : ""} />
         )}
@@ -216,7 +338,20 @@ export function One() {
           }}
         />
       )}
-      <Dock onSent={setSentTo} projects={projects} about={about} onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))} field={box} />
+      <Dock
+        onSent={setSentTo}
+        projects={projects}
+        about={about}
+        onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))}
+        field={box}
+        onWriting={setDocked}
+        waiting={waiting.length}
+        urgent={urgent ? inPlainWords(frontTitle(urgent), projects, "Something needs you").title : null}
+        onShowWaiting={() => {
+          showWaiting();
+          window.scrollTo({ top: 0 });
+        }}
+      />
       {/* The merge sheet, opened by the front's own link; its floating button stays off this screen. */}
       <MergeDock button={false} />
     </div>
@@ -527,7 +662,32 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
   );
 }
 
-function Dock({ projects, about, onClearAbout, onSent, field }: { projects: ProjectSummary[]; onSent: (slug: string) => void; about: Subject | null; onClearAbout: (subject: Subject | null) => void; field: React.RefObject<HTMLTextAreaElement | null> }) {
+/**
+ * The box, and beside it (above, in the page's flow, never laid over the
+ * words) what waits while the operator writes: a small count, and a warning
+ * only for an urgent request. Neither takes focus or moves the box.
+ */
+function Dock({
+  projects,
+  about,
+  onClearAbout,
+  onSent,
+  field,
+  onWriting,
+  waiting,
+  urgent,
+  onShowWaiting
+}: {
+  projects: ProjectSummary[];
+  onSent: (slug: string) => void;
+  about: Subject | null;
+  onClearAbout: (subject: Subject | null) => void;
+  field: React.RefObject<HTMLTextAreaElement | null>;
+  onWriting: (writing: boolean) => void;
+  waiting: number;
+  urgent: string | null;
+  onShowWaiting: () => void;
+}) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const people = useRead("personas", (s) => s.personas());
   const name = people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
@@ -540,6 +700,18 @@ function Dock({ projects, about, onClearAbout, onSent, field }: { projects: Proj
   if (projects.length === 0) return null;
   return (
     <div className="one-dock">
+      {waiting > 0 && (
+        <div className="one-waiting-new row" data-urgent={urgent ? "" : undefined}>
+          {urgent && (
+            <p className="t-small one-urgent" role="status">
+              <StatusGlyph status="attention" size="sm" /> {urgentWords(urgent)}
+            </p>
+          )}
+          <button type="button" className="btn btn-quiet t-small one-new-count" onClick={onShowWaiting} aria-label={`${waitingWords(waiting)}. Show ${waiting === 1 ? "it" : "them"}; your message stays.`}>
+            {waitingWords(waiting)}
+          </button>
+        </div>
+      )}
       <div className="one-box">
         <CatchUpFab />
         <AskBox
@@ -558,7 +730,8 @@ function Dock({ projects, about, onClearAbout, onSent, field }: { projects: Proj
           field={field}
           rows={1}
           placeholder="Say anything"
-          draftKey="one"
+          draftKey={draftKeyOf(about)}
+          onWriting={onWriting}
         />
         {picks && (
           <label className="t-small one-to">
