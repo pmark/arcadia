@@ -4,6 +4,7 @@ import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { DecisionDetails, DecisionScope, isDeliberate, PendingStrip, ReplyTiming } from "./DecisionCardView.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
+import { CardPattern } from "./CardPattern.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { namedCard } from "../contract/personaNames.ts";
@@ -49,7 +50,8 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
     });
 
   return (
-    <article className="thread-card stack" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
+    <article className="thread-card stack card-surface" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
+      <CardPattern loading={busy || soon?.kind === "sending"} />
       <div className="row thread-card-head">
         <StatusGlyph status="attention" size="md" label="Needs you" />
         <Insignia persona={asker} size="md" plate people={people} />

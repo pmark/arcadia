@@ -126,6 +126,8 @@ export interface BoardDeploy {
   ship: string;
   /** The task's pull requests. */
   prs: string[];
+  /** What the operator asked for that this change leaves unbuilt (notBuilt.ts); absent when nothing is. */
+  leftOut?: string[];
 }
 
 /** A step's words before a rewrite, and who rewrote them and why. */

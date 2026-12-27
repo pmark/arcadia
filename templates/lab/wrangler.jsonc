@@ -1,17 +1,15 @@
-// One Worker for the whole Lab: static assets for every experiment, and a
-// Durable Object store per experiment at /_lab/kv/<experiment>/<key>.
+// One Worker for the Lab's public site. It serves only public-site/, which
+// `node scripts/build-site.mjs` builds from the pieces switched on in
+// site/site.json, never experiments/, so a hidden experiment can't be
+// published. public-site/_headers sandboxes every piece. There is no server
+// store: what a piece saves stays in the visitor's browser.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "lab",
   "main": "worker/index.js",
   "compatibility_date": "2025-11-01",
   "assets": {
-    "directory": "./experiments",
-    "binding": "ASSETS",
-    "run_worker_first": ["/_lab/kv/*"]
-  },
-  "durable_objects": {
-    "bindings": [{ "name": "STORE", "class_name": "LabStore" }]
-  },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LabStore"] }]
+    "directory": "./public-site",
+    "binding": "ASSETS"
+  }
 }

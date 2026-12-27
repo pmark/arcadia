@@ -15,6 +15,8 @@ export type RankedWork = PriorityFacts & {
   title: string;
   target: { kind: "card" | "step" | "task"; id: string };
   explanation: string;
+  /** Importance from the triage pass (triage.ts): 1 most, 4 least, null not established. Absent when triage is off. */
+  level?: 1 | 2 | 3 | 4 | null;
 };
 
 const stable = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -31,7 +33,10 @@ export function reconstructTurns(outcomes: readonly ServedOutcome[]): ServedOutc
 }
 
 /** One advisory order. The scheduler and the launch path never consume it. */
-export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly ServedOutcome[], historyReadable = true) {
+export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly ServedOutcome[], historyReadable = true,
+  levels?: ReadonlyMap<string, 1 | 2 | 3 | 4 | null>) {
+  // With triage on, importance leads the order. An unknown level sits between "stops other work" and "would be good".
+  const importance = (id: string) => levels ? levels.get(id) ?? 3.5 : 0;
   const turns = historyReadable ? reconstructTurns(outcomes) : [];
   const lastServed = new Map(turns.map(({ project }, index) => [project, index]));
   const ranked = items.flatMap((item) => {
@@ -51,10 +56,13 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
     if (facts.consequenceAt) parts.push(`consequence due ${facts.consequenceAt.slice(0, 10)} UTC`);
     if (facts.actionableAt) parts.push(`ready since ${facts.actionableAt.slice(0, 10)} UTC`);
     parts.push(facts.effortMinutes === null ? "effort is unknown" : `about ${facts.effortMinutes} min`);
-    const work: RankedWork = { ...facts, id: item.id, project: item.project, title: item.title, target, explanation: `${parts.join(", ")}.` };
+    const work: RankedWork = {
+      ...facts, id: item.id, project: item.project, title: item.title, target, explanation: `${parts.join(", ")}.`,
+      ...(levels ? { level: levels.get(item.id) ?? null } : {})
+    };
     return [{ work, readiness: item.move === "check-launch" ? 1 : 0 }];
   }).sort(({ work: a, readiness: ar }, { work: b, readiness: br }) =>
-    (b.impact ?? 0) - (a.impact ?? 0) || knownFirst(time(a.consequenceAt), time(b.consequenceAt)) ||
+    importance(a.id) - importance(b.id) || (b.impact ?? 0) - (a.impact ?? 0) || knownFirst(time(a.consequenceAt), time(b.consequenceAt)) ||
     knownFirst(time(a.actionableAt), time(b.actionableAt)) || knownFirst(a.effortMinutes ?? Infinity, b.effortMinutes ?? Infinity) ||
     ar - br || (lastServed.get(a.project) ?? -1) - (lastServed.get(b.project) ?? -1) || stable(a.id, b.id)
   ).map(({ work }) => work);

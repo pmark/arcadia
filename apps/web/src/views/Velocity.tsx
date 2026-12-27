@@ -388,7 +388,7 @@ function ProjectRows({ view, brandOf }: { view: PortfolioVelocity; brandOf: (slu
                 href={href({ name: "project", slug: p.project ?? "", tab: "velocity", sheet: null })}
                 aria-label={`${p.title}: ${tilePhrase("Merged", now, was, unit).replace(/^Merged: /, "merged ")}${n ? `, ${n} unsized` : ""}. Open its velocity.`}
               >
-                <Mark brand={brandOf(p.project)} size="md" fallback={p.title} decorative />
+                <Mark brand={brandOf(p.project)} size="md" fallback={p.title} project={p.project} decorative />
                 <span className="grow velocity-name" aria-hidden="true">{p.title}</span>
                 <svg width="56" height="18" viewBox="0 0 56 18" aria-hidden="true">
                   {miniBars(p.days, unit).map((h, i) => (h > 0 ? <rect key={i} className="velocity-bar" data-kind="merged" x={i * 8} y={18 - h} width="6" height={h} rx="1" /> : <rect key={i} className="velocity-baseline-mini" x={i * 8} y="17" width="6" height="1" />))}

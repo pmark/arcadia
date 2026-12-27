@@ -58,6 +58,21 @@ describe("plain-language asks", () => {
     expect(bash("arcadia learn search x --scope project:lab").tier).toBe("never-routine");
   });
 
+  it("reads a looked-up merge base, a quoted backslash and a versioned wrangler for what they are", () => {
+    const own = { ...ppn, workspace: process.cwd(), shellStartsInWorktree: true };
+    for (const command of [
+      "git diff --unified=0 $(git merge-base HEAD origin/main) HEAD -- package.json | cut -c1-250",
+      "git diff --stat $(git merge-base HEAD origin/main)..HEAD",
+      'grep -n "deploys every\\|share link" README.md'
+    ]) expect(bash(command, own).tier, command).toBe("routine");
+    for (const command of [
+      "git push origin $(git merge-base HEAD origin/main):refs/heads/x", "git diff $(git merge-base HEAD origin/main; rm -rf x)", "git diff $(git merge-base --all HEAD)x",
+      'grep -n "a\\$(rm -rf x)" README.md', 'grep -n "a\\\\" README.md', 'grep -n "a\\"; rm -rf x; echo "b" README.md', 'cat "../\\x"'
+    ]) expect(bash(command, own).tier, command).not.toBe("routine");
+    expect(bash("npx --yes wrangler@4 deploy --dry-run", own).sentence).toBe(bash("wrangler deploy --dry-run", own).sentence);
+    for (const command of ["npx wrangler@4 deploy", "npx wrangler deploy --dry-run false", "wrangler deploy --dry-run=false", "wrangler deploy --dry-run --no-dry-run"]) expect(bash(command, own).tier, command).toBe("always-ask");
+  });
+
   it("offers another way only for asks that name no danger", () => {
     const other = (command: string) => worthAnotherWay("Bash", { command }, bash(command));
     for (const command of ["for f in *; do cat $f; done", "gh api repos/pmark/arcadia/issues", "make lint-docs", "/bin/cat /runs/arcadia/w1/README.md", "cat $f | rg 'deploy|release'"]) expect(other(command), command).toBe(true);
@@ -198,6 +213,7 @@ describe("plain-language asks", () => {
         "gh api repos/pmark/arcadia/pulls/7/reviews -q '.[0].state'",
         "gh api repos/pmark/arcadia/compare/main...7e2695d2 --jq '{status,ahead_by}'",
         "command -v gh",
+        "gh api --allow-escape-sequences repos/pmark/arcadia/actions/jobs/159629143981/logs",
         "gh pr list --repo pmark/arcadia --json number --jq '.[].number'"
       ]) expect(gh(command).tier, command).toBe("routine");
       for (const command of [
@@ -651,7 +667,7 @@ describe("plain-language asks", () => {
       const wt = { project: "Arcadia", workspace: tree, shellStartsInWorktree: true };
       const edit = process.platform === "darwin" ? "sed -i '' -e" : "sed --in-place -e";
       for (const command of [
-        "rg -nF -C 2 --regexp=old src || true", "rg --files -g '!vendor/**' src",
+        "rg -nF -C 2 --regexp=old src || true", "rg --files -g '!vendor/**' src", "rg --files -g '*.ts' src",
         "rg -e old -t ts src | head -n 5", "sed -n '10,40p' src/main.ts",
         "sed -n '75,184p;779,814p' src/main.ts", "sed -n '/^## Guide/,/^## Experiment/p' src/main.ts",
         edit + " 's|old|new|g' src/main.ts 'src/two files.ts'", edit + " 's/old/new/' src/main.ts && git diff --stat"
@@ -659,7 +675,7 @@ describe("plain-language asks", () => {
       expect(bash(edit + " 's/old/new/' src/main.ts", wt)).toMatchObject({ happens: "Text changes in its own copy", undo: "Yes, if the previous text was saved" });
       for (const command of [
         "rg --files --follow src", "rg -nL old src", "rg -e old -- src/config.ts",
-        "rg --files -g '*.ts' src", "rg --files --ignore-file=/etc/hosts src", "rg --pre=/tmp/preprocess old src",
+        "rg --files -g '*.json' src", "rg --files -g '*' src", "rg --files --ignore-file=/etc/hosts src", "rg --pre=/tmp/preprocess old src",
         "rg old*", "rg -F -e old ../outside.ts", "rg old src/outside.ts",
         edit + " 's/old/new/e' src/main.ts", edit + " 's/old/new/w /tmp/x' src/main.ts",
         edit + " 's/.*/gone/' src/main.ts", edit + " 's/^[a-z]*/gone/' src/main.ts",
@@ -845,6 +861,10 @@ describe("plain-language asks", () => {
       "arcadia loop vision synthesis --json",
       "arcadia asset path asset:arcadia/chat/2026-12-20/6f90012486a27376.png",
       "arcadia asset list design --json",
+      "arcadia identity resolve --agent codex --tier heavy",
+      "arcadia identity resolve --agent codex --model gpt-5.5 --effort high --json",
+      "arcadia identity resolve --agent opencode --model opencode-go/glm-5.3-flash",
+      "ollama list",
       "arcadia loop --help",
       "arcadia --help",
       "rg -in 'x|y' docs/notes-to-self.md | cut -c1-220 | head -35",
@@ -864,6 +884,11 @@ describe("plain-language asks", () => {
       "arcadia asset path asset:arcadia/../ppn/x.png",
       "arcadia asset path asset:arcadia/x.png --workspace /elsewhere",
       "arcadia asset list --project ppn",
+      "arcadia identity resolve --agent codex --workspace /elsewhere",
+      "arcadia identity resolve --agent",
+      "arcadia identity set --agent codex",
+      "ollama rm llama3",
+      "ollama run llama3 hi",
       "arcadia asset add design shot.png",
       "arcadia loop vision trace --project ppn",
       "arcadia loop vision record --request-id x --entry '{}'",
@@ -920,6 +945,63 @@ describe("plain-language asks", () => {
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]
     ] as const) expect(plainForPermit(tool, input, ws).tier, tool).not.toBe("routine");
   });
+  it("lets plain files be copied into its own copy, and still asks when a copy reaches or carries more", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-plain-copy-"));
+    const scratch = fs.mkdtempSync("/tmp/harbor-repulsion.");
+    try {
+      const tree = path.join(base, "tree");
+      const game = path.join(tree, "experiments", "beacon-campaign");
+      fs.mkdirSync(path.join(game, "assets"), { recursive: true });
+      for (const folder of [".git/hooks", ".github/workflows", "node_modules/vitest"]) fs.mkdirSync(path.join(tree, folder), { recursive: true });
+      for (const file of ["AGENTS.md", "package.json", "node_modules/vitest/vitest.mjs", "experiments/beacon-campaign/index.html"]) fs.writeFileSync(path.join(tree, file), "x\n");
+      fs.mkdirSync(path.join(scratch, "final", "assets"), { recursive: true });
+      for (const file of ["final/index.html", "final/assets/index-CFtZCvV_.js", "harbor-repulsion.diff", "AGENTS.md", "package.json", ".env", "pre-commit"]) fs.writeFileSync(path.join(scratch, file), "x\n");
+      fs.writeFileSync(path.join(base, "private.txt"), "x\n");
+      fs.symlinkSync(path.join(base, "private.txt"), path.join(scratch, "link.txt"));
+      fs.symlinkSync(path.join(scratch, "final/index.html"), path.join(scratch, "inner-link.html"));
+      fs.symlinkSync(path.join(tree, ".git/hooks"), path.join(tree, "tools"));
+      fs.symlinkSync(path.join(base, "private.txt"), path.join(tree, "away.txt"));
+      fs.writeFileSync(path.join(tree, ".env"), "x\n");
+      fs.symlinkSync(path.join(tree, ".env"), path.join(tree, "notes.txt"));
+      fs.symlinkSync(base, path.join(tree, "-p"));
+      fs.writeFileSync(path.join(base, "shared.txt"), "x\n");
+      fs.linkSync(path.join(base, "shared.txt"), path.join(tree, "hard.txt"));
+      fs.mkdirSync(path.join(tree, "lib"));
+      fs.mkdirSync(path.join(tree, "sub"));
+      fs.symlinkSync(path.join(tree, "lib"), path.join(tree, "sub", "node_modules"));
+      const wt = { project: "Lab", workspace: tree, shellStartsInWorktree: true };
+      const to = "experiments/beacon-campaign";
+      const routine = [
+        // Ellis's three requests, December 25: a new file, one over its own page, and a new name.
+        `cp ${scratch}/final/assets/index-CFtZCvV_.js ${to}/assets/index-CFtZCvV_.js`, `cp ${scratch}/final/index.html ${to}/index.html`,
+        `cp ${scratch}/harbor-repulsion.diff ${to}/harbor-repulsion.patch`,
+        `cp -f ${scratch}/final/index.html ${scratch}/harbor-repulsion.diff ${to}`, `cp ${scratch}/final/index.html ${tree}/${to}/index.html`,
+        `cp ${to}/index.html ${to}/assets/copy.html`, `cp ${scratch}/final/index.html .`, `cp -p -- ${scratch}/final/index.html ${to}/index.html`,
+        `cd ${to} && cp ${scratch}/final/index.html index.html`
+      ];
+      for (const command of routine) expect(bash(command, wt).tier, command).toBe("routine");
+      const asks = [
+        `cp ${scratch}/final/index.html ../index.html`, `cp ${scratch}/final/index.html /etc/index.html`, `cp ${scratch}/final/index.html ~/index.html`,
+        `cp ${base}/private.txt ${to}/x.txt`, "cp /etc/hosts hosts.txt", "cp ~/.ssh/id_rsa key.txt", `cp ${scratch}/.env ${to}/settings.txt`,
+        `cp ${scratch}/link.txt ${to}/x.txt`, `cp ${scratch}/inner-link.html ${to}/x.html`, `cp ${scratch}/final/index.html away.txt`,
+        `cp ${scratch}/AGENTS.md .`, `cp ${scratch}/AGENTS.md ${to}`, `cp ${scratch}/final/index.html AGENTS.md`, `cp ${scratch}/package.json .`,
+        `cp ${scratch}/pre-commit .git/hooks`, `cp ${scratch}/pre-commit tools/pre-commit`, `cp ${scratch}/pre-commit .github/workflows/ci.yml`,
+        `cp ${scratch}/pre-commit node_modules/vitest/vitest.mjs`, `cp ${scratch}/final/index.html .env`,
+        `cp -R ${scratch}/final ${to}`, `cp ${scratch}/final/* ${to}`, `cp ${scratch}/missing.html ${to}/index.html`, `cp ${scratch}/final/../.env ${to}/x`,
+        `cp -t /etc ${scratch}/final/index.html`, `cp ${scratch}/final/index.html ${to}/nowhere/`, `mv ${scratch}/final/index.html ${to}/index.html`,
+        // "-p" after "--" or after a name is a folder here, and it leads outside.
+        `cp -- ${scratch}/final/index.html ${to}/index.html -p`, `cp ${scratch}/final/index.html ${to}/index.html -p`, `mv ${to}/index.html -- -p`,
+        // A second name for a file elsewhere, a link to a key, and links into Git's hooks or installed packages.
+        `cp ${scratch}/final/index.html hard.txt`, "cp notes.txt copy.txt", `cp ${to}/index.html tools/pre-commit`, `cp ${to}/index.html tools`,
+        `cp ${to}/index.html node_modules/new.txt`, `cp ${scratch}/final/index.html sub/node_modules/x.html`, `cp ${to}/index.html sub/node_modules/x.html`
+      ];
+      for (const command of asks) expect(bash(command, wt).tier, command).not.toBe("routine");
+      expect(bash(`cp ${scratch}/final/index.html ${to}/index.html`, { project: "Lab" }).tier).not.toBe("routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
   it("lets routine, reversible work in its own copy and its scratch folder through, and still asks for the rest", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-plain-routine-"));
     const scratch = fs.mkdtempSync("/tmp/arcadia-plain-scratch-");
@@ -939,6 +1021,11 @@ describe("plain-language asks", () => {
         "echo ready", "date -u '+%FT%TZ'", "type -a arcadia", "which node pnpm arcadia", "command -v node; command -v pnpm",
         "set -o pipefail", "gh --version", "/bin/ls -la src", "/bin/cat src/main.ts", "nl -ba src/main.ts | sed -n '1,9p'",
         "printenv GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL", "git rev-parse HEAD origin/main",
+        // Ellis's look-ups, December 26: the project's own saved work, its own page on GitHub, and a search in only some files.
+        "git fetch origin main:refs/remotes/origin/main\ngh pr view 3832 --repo pmark/arcadia --json headRefName,state,body,files\narcadia work monitor --no-pull-requests",
+        "git fetch origin", "git fetch -q origin main", "git fetch origin +refs/heads/main:refs/remotes/origin/main",
+        "gh repo view pmark/arcadia --json nameWithOwner,defaultBranchRef", "gh repo view --json nameWithOwner",
+        "rg -n 'assert\\(.*href|assert\\.ok\\(.*href' src --glob '*.test.ts' | head -15", "rg -n 'x' src -g '*.ts' -g '!old/**'", "rg -l 'x' src -g 'loop/*plan*.md'",
         `mktemp -d ${scratch}/x.XXXXXX`, `mkdir -p ${scratch}/base`, `cp src/main.ts ${scratch}/main.ts`, `mv notes.tar ${scratch}/notes.tar`,
         `tar -tf ${scratch}/a.tar`, `git archive HEAD -- src | tar -x -C ${scratch}/base`, `git archive --format=tar HEAD | tar -xf - -C ${scratch}/base`,
         `curl -fsSL --create-dirs --max-time 25 -o ${scratch}/cdn/phaser.js https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/phaser.esm.min.js`,
@@ -948,7 +1035,21 @@ describe("plain-language asks", () => {
         `gh api --method PATCH repos/pmark/arcadia/pulls/3709 -F body=@${scratch}/pr.md --jq .html_url`
       ];
       for (const command of routine) expect(bash(command, wt).tier, command).toBe("routine");
+      // A file named like a key, ignored or hidden, would still match "*.ts": then the search asks, wherever it sits below.
+      fs.mkdirSync(path.join(tree, "keyed/deep"), { recursive: true });
+      for (const key of ["keyed/deep/credentials.ts", "keyed/.env.ts"]) {
+        fs.writeFileSync(path.join(tree, key), "x\n");
+        for (const command of ["rg x keyed -g '*.ts'", "rg x -g '*.ts'", "rg --files -g '*.ts' keyed"]) expect(bash(command, wt).tier, `${key}: ${command}`).not.toBe("routine");
+        expect(bash("rg x src -g '*.ts'", wt).tier, key).toBe("routine");
+        fs.rmSync(path.join(tree, key));
+        expect(bash("rg x keyed -g '*.ts'", wt).tier, key).toBe("routine");
+      }
       const asks = [
+        // A fetch that moves its own branches or tags, or comes from elsewhere; another repository; a pattern that could match a key.
+        "git fetch origin main:main", "git fetch origin main:refs/heads/main", "git fetch origin main:refs/remotes/origin/other", "git fetch --force origin main:main",
+        "git fetch origin --tags", "git fetch origin tag v1", "git fetch --no-tags origin tag v1", "git fetch upstream main", "git fetch --upload-pack=evil origin", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch origin ../x",
+        "gh repo view someone/else --json nameWithOwner", "gh repo view pmark/arcadia --web", "gh repo view pmark/arcadia someone/else",
+        "rg x src -g '*'", "rg x src -g '*vision*'", "rg x src -g '*.json'", "rg x src -g '.env*.ts'", "rg x src -g '../*.ts'", "rg x src -g 'credentials*.ts'", "rg x src -g '.ssh/*.md'", "rg x src -g '*.{ts,pem}'",
         "echo $GH_TOKEN", "date -s 2020-01-01", "printenv GITHUB_TOKEN", "printenv DATABASE_URL", "/opt/bin/ls",
         "mktemp -d /etc/x.XXXXXX", "mktemp -d /tmp/fixed", `mkdir -p ${scratch}/../escape`, `cp src/main.ts ${scratch}/out/passwd`,
         "cp src/main.ts /etc/main.ts", `mv src/main.ts ${scratch}/out/x`, `tar -xf notes.tar -C .`, `tar -xPf notes.tar -C ${scratch}/base`,
@@ -965,9 +1066,9 @@ describe("plain-language asks", () => {
         "curl -fsSL -o src/main.ts https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/x.js", "git remote -v",
         `gh pr edit https://github.com/someone/else/pull/1 --repo pmark/arcadia --body-file ${scratch}/pr.md`,
         "printenv ARCADIA_SECRETISH_VALUE",
-        // A flag can name its own destination; any own file may hold edits Git hasn't saved, so overwriting or deleting one asks.
+        // A flag can name its own destination; any own file may hold edits Git hasn't saved, so deleting one, or moving another over it, asks.
         `cp -t /etc ${scratch}/a`, `cp --target-directory=/etc ${scratch}/a`, `mv -t /etc ${scratch}/a`, `mkdir -m 777 ${scratch}/m`,
-        "rm src/main.ts", "rm -f notes.tar src/main.ts", "mv notes.tar src/main.ts", "cp notes.tar .", "cp src/main.ts notes.tar",
+        "rm src/main.ts", "rm -f notes.tar src/main.ts", "mv notes.tar src/main.ts",
         "arcadia loop draft arcadia", "gh pr create --title x --body y",
         // A copy kept under /tmp is still its own copy; a folder carries what's inside it; a link lands where it points.
         `tar -xf ${scratch}/a.tar -C ${tree}/src`, `rm ${tree}/src/main.ts`, `cp ${scratch}/a ${tree}/AGENTS.md`, `mv src ${scratch}/src`,
@@ -978,7 +1079,7 @@ describe("plain-language asks", () => {
         "git archive HEAD && rm notes.tar && gh pr create --head loop/x --title x --body y",
         `mv src/main.ts ${scratch}/main-moved.ts`, `git archive --prefix=../../ HEAD | tar -x -C ${scratch}/base`,
         `git archive HEAD | tar -x -C src -C ${scratch}/base`, "gh api repos/pmark/arcadia/contents/.env",
-        "gh api repos/pmark/arcadia/actions/runs/1/logs", "gh api repos/pmark/arcadia/actions/artifacts",
+        "gh api repos/pmark/arcadia/actions/runs/1/logs", "gh api repos/pmark/arcadia/actions/jobs/1/x/logs", "gh api repos/pmark/arcadia/actions/artifacts",
         "gh pr create --fill", "gh pr create --head main --title x", "gh pr edit 1 --add-label x", "gh pr edit 1 --body x --repo someone/else",
         `gh pr edit 1 --body-file /etc/passwd`, "gh api --method PATCH repos/pmark/arcadia/pulls/1 -F state=closed",
         "gh api --method PATCH repos/someone/else/pulls/1 -F body=x", "gh pr comment 1 --body hi"

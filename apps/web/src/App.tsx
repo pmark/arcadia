@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { LearnedPortfolio, SparkGlyph } from "./views/Learned.tsx";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
 import { useRead } from "./client/data.tsx";
@@ -16,7 +16,7 @@ import { Remote } from "./views/Remote.tsx";
 import { Pair } from "./views/Pair.tsx";
 import { otherSide, pairDeviceId, rememberedPairs, sideOf, usePairs } from "./client/pairing.ts";
 import { Sky } from "./sky/Sky.tsx";
-import { Mark } from "./components/Mark.tsx";
+import { Mark, ProjectIconProvider } from "./components/Mark.tsx";
 import { ArcadiaMark } from "./components/ArcadiaMark.tsx";
 import { useNetworkBusy } from "./client/network.ts";
 import { Scope } from "./components/Scope.tsx";
@@ -27,6 +27,7 @@ import { Project } from "./views/Project.tsx";
 import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
+import { LabSite } from "./views/LabSite.tsx";
 import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
@@ -69,27 +70,39 @@ export function App({ labs = false }: { labs?: boolean }) {
   // A paired big screen stays in the session here too, so the host can let it go first with a milestone moment (REQ-11).
   if (place.name === "display") {
     return (
-      <SessionProvider enabled={pairing} role={remote ? "remote" : "stage"} device={device}>
-        <Sky />
-        <Ambient />
-      </SessionProvider>
+      <ProjectIcons>
+        <SessionProvider enabled={pairing} role={remote ? "remote" : "stage"} device={device}>
+          <Sky />
+          <Ambient />
+        </SessionProvider>
+      </ProjectIcons>
     );
   }
   return (
-    <AnnouncerProvider>
-      {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
-      <PersonaNamesSync />
-      <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
-        {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
-        <VoiceProvider enabled={labs || pairing}>
-          <TalkProvider>
-            <OutboxRunner />
-            <Shell labs={labs} paired={pairing} />
-          </TalkProvider>
-        </VoiceProvider>
-      </SessionProvider>
-    </AnnouncerProvider>
+    <ProjectIcons>
+      <AnnouncerProvider>
+        {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
+        <PersonaNamesSync />
+        <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
+          {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
+          <VoiceProvider enabled={labs || pairing}>
+            <TalkProvider>
+              <OutboxRunner />
+              <Shell labs={labs} paired={pairing} />
+            </TalkProvider>
+          </VoiceProvider>
+        </SessionProvider>
+      </AnnouncerProvider>
+    </ProjectIcons>
   );
+}
+
+/** Each Project's own app icon, from the portfolio every place reads, for every Mark that names a Project. */
+function ProjectIcons({ children }: { children: ReactNode }) {
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const projects = portfolio.data?.projects;
+  const icons = useMemo(() => new Map((projects ?? []).flatMap((p) => (p.icon ? [[p.slug, p.icon] as const] : []))), [projects]);
+  return <ProjectIconProvider icons={icons}>{children}</ProjectIconProvider>;
 }
 
 /**
@@ -150,7 +163,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
-              place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
+              place.experiment === "site" ? <LabSite /> : place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "voice-menu" ? (
               <VoiceMenu />
             ) : place.name === "health" ? (
@@ -265,7 +278,7 @@ function Places() {
             /
           </span>
           <a className="place" href={href({ name: "project", slug: place.slug, tab: "map", sheet: null })} aria-current="page">
-            <Mark brand={project?.brand ?? null} size="lg" fallback={project?.title ?? place.slug} />
+            <Mark brand={project?.brand ?? null} size="lg" fallback={project?.title ?? place.slug} project={place.slug} />
             <span>{project?.title ?? place.slug}</span>
           </a>
           <a className="seg-item" href={href({ name: "vision", project: place.slug })}>Vision</a>

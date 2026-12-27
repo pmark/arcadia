@@ -33,6 +33,8 @@ export function checkSettingsPatch(body: unknown): SettingsPatch {
       if (typeof value !== "string" || !validZone(value)) throw new OperatorError("invalid", "timeZone must be an IANA time zone, like America/Los_Angeles");
     } else if (key === "reviewSkill") {
       if (typeof value !== "string" || value.length > 200) throw new OperatorError("invalid", "reviewSkill must be text");
+    } else if (key === "icon") {
+      if (typeof value !== "string" || !value.trim() || value.length > 300) throw new OperatorError("invalid", 'icon must be "auto", "none" or a file inside the project\'s folder');
     } else if (key === "instructions") {
       if (typeof value !== "string" || value.trim().length > INSTRUCTIONS_MAX) throw new OperatorError("invalid", `Standing instructions are at most ${INSTRUCTIONS_MAX} characters`);
     } else if (key === "push") {
@@ -75,13 +77,14 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
+  only(raw, ["digestEveryMinutes", "quietNights", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
     if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > DIGEST_MAX_MINUTES) throw new OperatorError("invalid", `digestEveryMinutes must be a whole number from 0 to ${DIGEST_MAX_MINUTES}`);
     out.digestEveryMinutes = v;
   }
+  if (raw.quietNights !== undefined) out.quietNights = flag(raw.quietNights, "quietNights");
   if (raw.appUrl !== undefined) out.appUrl = text(raw.appUrl, "appUrl", true) ?? null;
   if (raw.ntfy !== undefined) {
     const n = object(raw.ntfy, "ntfy");
@@ -316,6 +319,7 @@ export const ROUTES = {
     call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
+  triage: { method: "GET", path: "/triage", call: (s) => s.triage?.() ?? Promise.resolve(null) },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {
     method: "POST",
@@ -495,6 +499,14 @@ export const ROUTES = {
       }
       if (!input.repoPath && !input.memoryIndex) throw new OperatorError("invalid", "Give repoPath or memoryIndex");
       return s.moveProject(p(pr, "slug"), input);
+    }
+  },
+  projectIcons: {
+    method: "GET",
+    path: "/projects/:slug/icons",
+    call: (s, pr) => {
+      if (!s.projectIcons) throw new OperatorError("unavailable", SETTINGS_OFF);
+      return s.projectIcons(p(pr, "slug"));
     }
   },
   setTheme: {

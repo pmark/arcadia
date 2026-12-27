@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; refuseFix?: boolean; refuseReady?: number } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -66,6 +66,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     prFixing: () => opts.fixing ?? false,
     prFixTried: () => false,
     prDraftAuthor: () => opts.author ?? null,
+    prGapHolds: () => opts.gaps ?? [],
     launchPrFix: async (slug, pr, _deps, by) => {
       if (opts.refuseFix) throw new Error("paused");
       fixes.push(`${slug} ${pr.repo}#${pr.number}${by ? ` ${by}` : ""}`);
@@ -118,6 +119,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     ping: (p) => {
       pings.push(p);
     },
+    quietNow: opts.quietNow,
     appUrl: "http://mac.local:3031",
     logFile: join(dir, "log.jsonl"),
     log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
@@ -130,6 +132,22 @@ describe("PR flow sweep", () => {
   it("says which Projects aren't getting Arcadia Way updates", async () => {
     const line = "Storefront isn't getting Arcadia Way updates: offline";
     expect((await harness({ way: [{ slug: "storefront", line }, { slug: null, line: "held" }] }).flow.sweep()).problems).toEqual([line, "held"]);
+  });
+
+  it("holds its pings while the night is quiet, then sends one", async () => {
+    let quiet = true;
+    const h = harness({ quietNow: () => quiet });
+    await h.flow.sweep();
+    for (const minutes of [20, 70, 300]) {
+      h.setClock(new Date(NOW.getTime() + minutes * 60_000));
+      await h.flow.sweep();
+    }
+    expect(h.pings).toEqual([]);
+    quiet = false;
+    h.setClock(new Date(NOW.getTime() + 310 * 60_000));
+    await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.pings).toHaveLength(1);
   });
 
   it("counts a ready pull request as waiting on the operator and escalates as it waits", async () => {
@@ -323,6 +341,15 @@ describe("PR flow auto-merge", () => {
     expect(view.prs[0]).toMatchObject({ stage: "ready", owner: "operator", move: "merge" });
     expect(view.prs[0].why).toMatch(/needs your merge because it changes CI/);
     expect(view.waiting).toBe(1);
+  });
+
+  it("leaves a pull request that leaves something out to the operator", async () => {
+    for (const from of [{ gaps: ["it leaves out part of what you asked for: “36 stops”"] }, { prs: [open({ mergeableState: "clean", labels: ["arcadia:auto-merge"], partial: ["36 stops"] })] }]) {
+      const h = harness({ autoMerge: true, ...from });
+      const view = await h.flow.sweep();
+      expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+      expect(view.prs[0].why).toMatch(/needs your merge because it (?:may leave|leaves) out part of what you asked for: “36 stops”/);
+    }
   });
 
   it("follows a label added after the first sweep on the same head", async () => {

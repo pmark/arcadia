@@ -66,6 +66,145 @@
   flex-wrap: wrap;
 }
 
+/* Your site (views/LabSite.tsx): pages as layout pictures, a switch per piece, the publish bar. */
+.site-page-row,
+.site-piece {
+  gap: var(--space-gap-related);
+  align-items: center;
+  text-align: start;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.site-words {
+  gap: 0;
+  min-width: 0;
+}
+.site-thumb {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 1fr;
+  gap: var(--space-gap-tight);
+  inline-size: var(--size-target-min);
+  block-size: var(--size-target-min);
+  padding: var(--space-gap-tight);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-subtle);
+}
+.site-thumb > span {
+  border-radius: var(--radius-control);
+  background: var(--color-line-strong);
+}
+.site-thumb[data-layout="front"] > span:first-child,
+.site-thumb[data-layout="gallery"] > span:first-child {
+  grid-column: 1 / -1;
+  background: var(--color-brand-accent);
+}
+.site-thumb[data-layout="feed"] {
+  grid-template-columns: 1fr;
+}
+.site-thumb[data-layout="wall"] > span:nth-child(2) {
+  grid-row: span 2;
+}
+.site-thumb[data-layout="gallery"] {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+.site-thumb[data-layout="gallery"] > span:last-child {
+  display: none;
+}
+.site-cover {
+  flex: none;
+  inline-size: calc(var(--size-target-min) * 2);
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+}
+.site-card {
+  display: grid;
+  place-items: center;
+  padding: var(--space-gap-tight);
+  overflow: hidden;
+  background: var(--color-surface-featured);
+  color: var(--color-ink-primary);
+  font: var(--type-small-weight) var(--type-small-size) / var(--type-small-line-height) var(--type-small-family);
+  text-align: center;
+}
+.site-seg,
+.site-links,
+.site-rename {
+  flex-wrap: wrap;
+}
+.site-rename {
+  align-items: flex-end;
+}
+.site-page .switch {
+  align-self: flex-start;
+  gap: var(--space-gap-tight);
+}
+.site-said {
+  align-items: flex-start;
+}
+.site-bar {
+  align-items: center;
+  gap: var(--space-gap-related);
+  border: 1px solid var(--color-line-strong);
+}
+/* Arrange a page: the page in the site's own look (--l-* from site.json), in its layout's shapes. */
+.arrange-page {
+  display: grid;
+  gap: var(--space-gap-related);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: var(--space-inset-card);
+  background: var(--l-paper);
+}
+.arrange-page[data-layout="wall"],
+.arrange-page[data-layout="gallery"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+.arrange-piece {
+  display: grid;
+  gap: var(--space-gap-tight);
+  align-content: start;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-tight);
+  border: 1px solid currentColor;
+  background: var(--l-tile);
+  color: var(--l-tile-ink);
+  text-align: left;
+}
+.arrange-piece[aria-pressed="true"] {
+  outline: thick solid var(--l-accent);
+  outline-offset: 1px;
+}
+.arrange-piece img,
+.arrange-drawn {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+.arrange-drawn {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--l-drawn);
+  color: var(--l-drawn-ink);
+}
+.arrange-line {
+  font-size: var(--type-small-size);
+}
+.arrange-page[data-layout="front"] .size-large,
+.arrange-page[data-layout="gallery"] .size-large,
+.arrange-page[data-layout="feed"] .arrange-piece {
+  grid-column: 1 / -1;
+}
+.arrange-page[data-layout="wall"] .size-large .arrange-drawn,
+.arrange-page[data-layout="wall"] .size-large img {
+  aspect-ratio: 3 / 4;
+}
+
 /* Velocity (docs/design/velocity/README.md): merged filled, planned outlined, change in ink. */
 .velocity-page,
 .velocity {

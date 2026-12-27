@@ -82,3 +82,11 @@
 .settings-fix {
   white-space: nowrap;
 }
+/* The App icon row: each icon found, drawn as the rooms will draw it, beside its path. */
+.icon-choice {
+  align-items: center;
+}
+.icon-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

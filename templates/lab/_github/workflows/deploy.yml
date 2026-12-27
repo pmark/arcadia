@@ -1,6 +1,6 @@
-# Deploys every experiment to Cloudflare Workers on a push to main, once the
-# repository has the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
-# Without them the deploy is skipped; the check still runs.
+# Checks the Lab on every push and pull request: every experiment has its page,
+# and the public site builds. It never deploys; only the operator's press of
+# Publish in the Arcadia Operator app sends the site to Cloudflare.
 name: Lab
 on:
   push:
@@ -17,22 +17,4 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/check.mjs
-  deploy:
-    needs: check
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        if: env.CLOUDFLARE_API_TOKEN != ''
-        with:
-          node-version: 22
-      - name: Deploy
-        if: env.CLOUDFLARE_API_TOKEN != ''
-        run: npx --yes wrangler@4 deploy
-      - name: Skipped
-        if: env.CLOUDFLARE_API_TOKEN == ''
-        run: echo "No CLOUDFLARE_API_TOKEN secret, so nothing was deployed. README.md says how to turn it on."
+      - run: node scripts/build-site.mjs

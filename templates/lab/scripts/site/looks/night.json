@@ -1,0 +1,15 @@
+{
+  "label": "Night",
+  "about": "Bright tiles on a deep blue night, round corners, a colour for each type of piece.",
+  "scheme": "dark",
+  "colors": { "paper": "#1a1140", "ink": "#ffffff", "soft": "#d9d3f5", "rule": "#3a2f78", "accent": "#ffd84a", "onAccent": "#1a1140", "tile": "#2c2170", "tileInk": "#ffffff", "drawn": "#ffd84a", "drawnInk": "#1a1140" },
+  "shape": { "radius": "1.25rem", "buttonRadius": "999px", "gap": "0.75rem", "cardRule": "0", "pad": "1rem", "rule": "0", "headingWeight": "800", "headingTracking": "-0.01em", "mastheadCase": "lowercase" },
+  "types": {
+    "game": ["#ff935a", "#1a1140"],
+    "puzzle": ["#ffd84a", "#1a1140"],
+    "music": ["#ff7eb6", "#1a1140"],
+    "art": ["#5fd4c4", "#1a1140"],
+    "tool": ["#21b8a0", "#1a1140"],
+    "other": ["#9bb8ff", "#1a1140"]
+  }
+}

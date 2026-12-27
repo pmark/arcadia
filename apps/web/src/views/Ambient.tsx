@@ -171,7 +171,7 @@ function Named({ tiles, privateMode, now, landscape, moment }: { tiles: AmbientT
         const body = (
           <>
             <span className="ambient-tile-head">
-              {!privateMode && <Mark brand={t.brand} size="lg" fallback={t.title} decorative />}
+              {!privateMode && <Mark brand={t.brand} size="lg" fallback={t.title} project={t.slug} decorative />}
               <span className="ambient-tile-name">{privateMode ? `Project ${t.code}` : t.title}</span>
               {!privateMode && <span className="ambient-code ambient-code-small">{t.code}</span>}
             </span>

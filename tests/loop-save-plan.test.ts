@@ -129,6 +129,9 @@ describe("arcadia loop save-plan: one write that saves and places a plan", () =>
     api.savePlan("ppn", { plan: mixedPlan("Queued one"), place: { to: "queued" }, operatorWords: "queue it" });
     expect(() => api.savePlan("ppn", { plan: mixedPlan("Queued one"), place: { to: "draft" } })).toThrow(/already here \(queued\)/);
     const done = api.savePlan("ppn", { plan: mixedPlan("Done one"), place: { to: "draft" } });
+    api.store.updateProject("ppn", (project) => {
+      for (const task of project.tasks.filter((item) => item.planId === done.plan.id)) task.status = "done";
+    });
     api.setPlanStatus("ppn", done.plan.id, "done");
     expect(() => api.savePlan("ppn", { plan: mixedPlan("Done one"), place: { to: "draft" } })).toThrow(/already here \(done\)/);
     const ran = api.savePlan("ppn", { plan: mixedPlan("Ran one"), place: { to: "draft" } });

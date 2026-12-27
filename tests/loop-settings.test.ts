@@ -277,6 +277,7 @@ describe("the portfolio's shared settings", () => {
     expect(rest).toEqual({
       autopilot: { enabled: false, killed: false, flag: false },
       digestEveryMinutes: 60,
+      quietNights: true,
       appUrl: null,
       push: {
         ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false },

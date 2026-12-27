@@ -268,7 +268,7 @@ export function Remote() {
             {p.projects.map((proj) => (
               <Scope key={proj.slug} kind="project" brand={proj.brand}>
                 <button type="button" className="btn remote-place" onClick={() => show(href({ name: "project", slug: proj.slug, tab: "map", sheet: null }), proj.title)}>
-                  <Mark brand={proj.brand} size="md" fallback={proj.title} />
+                  <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} />
                   <span className="grow">{proj.title}</span>
                   <StatusGlyph status={proj.health} size="sm" />
                 </button>

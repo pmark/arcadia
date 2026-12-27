@@ -93,6 +93,8 @@ export interface LoopPlan {
    * save queued it. Absent on plans queued in the app or never queued so.
    */
   operatorWords?: { text: string; at: string } | null;
+  /** What the operator asked for that this plan doesn't deliver, in the planner's words (notBuilt.ts). Shown before Start. */
+  leavesOut?: string[];
 }
 
 export interface TaskAttempt {
@@ -198,8 +200,22 @@ export interface WorkReport {
   decisions?: string[];
   /** Things it saw that are worth doing but out of this step's scope. Each becomes a proposal when the plan closes. */
   deferred?: string[];
+  /** What the operator asked for that the work doesn't deliver, even when the step was written that way (notBuilt.ts). */
+  notBuilt?: NotBuiltItem[];
   /** Project skills it created or updated in its change (skills.ts). */
   skills?: SkillChange[];
+}
+
+/** Part of what the operator asked for that isn't built (notBuilt.ts). */
+export interface NotBuiltItem {
+  /** The operator's words, or a record they approved, quoted. */
+  asked: string;
+  /** Where those words are: a file and line, a message, a Decision. */
+  askedSource: string;
+  built: string;
+  missing: string;
+  /** How much is built, when it can be counted: "12 of 48". */
+  share?: string;
 }
 
 /** A project skill a worker wrote, in its own pull request (skills.ts). */
@@ -236,6 +252,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (notBuilt.ts); absent when nothing is, and on older close-outs. */
+  notBuilt?: string[];
   /** Project skills the plan's workers created or updated; absent on older close-outs. */
   skills?: SkillChange[];
   /** The exploring proposals opened for the deferred items. */
@@ -327,6 +345,10 @@ export interface LoopTask {
    * withdrawn task never runs again; a worker already on it may finish.
    */
   withdrawn?: boolean;
+  /** The operator chose to leave it for now (hold.ts): a ready task no loop start touches until they start it by hand. */
+  onHold?: { at: string; choice: string };
+  /** When the operator ended that wait, by starting or resetting the task: an older "leave it" no longer speaks for it. */
+  holdEndedAt?: string;
   /** Why Arcadia set a stuck task aside without asking (recoverStuck.ts), in one line. */
   clearedBecause?: string;
   /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
@@ -370,6 +392,12 @@ export interface LoopProjectSettings {
    * .md procedure. Swapping it changes which review runs, never whether one runs.
    */
   reviewSkill?: string;
+  /**
+   * Which of its own icons the Project shows in the Operator app: "auto"
+   * (unset; the first found in its folder), "none" (the room's drawn mark),
+   * or a repo-relative image file. Arcadia only reads the file.
+   */
+  icon?: string;
   /**
    * Auto mode (unset means on): routine worker requests are approved without
    * a card. Claude Code workers run with its own auto mode (a classifier
@@ -478,6 +506,8 @@ export interface PortfolioSettings {
   autopilot: { enabled: boolean; killed: boolean; flag: boolean };
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Pings that can wait are held from 10 PM to 7 AM. */
+  quietNights: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -506,6 +536,7 @@ export interface PersonaNameRow {
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
+  quietNights?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -555,6 +586,18 @@ export function pushAllows(choice: RoomPush | undefined, channel: string): boole
 }
 
 export const REVIEW_SKILL_AUTO = "auto";
+
+/** The icon setting's values besides a file (LoopProjectSettings.icon). */
+export const ICON_AUTO = "auto";
+export const ICON_NONE = "none";
+
+/** null when an icon setting is usable; otherwise why not. The app checks the file itself before saving. */
+export function iconChoiceProblem(value: string): string | null {
+  const v = value.trim().replace(/\\/g, "/");
+  if (v === ICON_AUTO || v === ICON_NONE) return null;
+  if (/\.(png|jpe?g|webp|gif|svg|ico)$/i.test(v) && !v.startsWith("/") && !/^[a-z]:/i.test(v) && !v.split("/").includes("..") && !v.includes("\0") && v.length <= 300) return null;
+  return 'icon must be "auto", "none", or a repo-relative image file like public/icon.png.';
+}
 
 /** null when a reviewSkill setting is usable; otherwise why not. */
 export function reviewSkillProblem(value: string): string | null {
@@ -630,6 +673,8 @@ export interface CardOption {
   id: string;
   label: string;
   consequence: string;
+  /** Choosing it means "nothing for now": the task waits, and no worker starts, until the operator starts it (hold.ts). */
+  hold?: true;
 }
 
 /**

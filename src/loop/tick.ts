@@ -9,7 +9,7 @@
  * No heartbeats, generations or host-load gating: a tick is idempotent and
  * stateless between runs; every fact lives in the store.
  */
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
@@ -18,18 +18,23 @@ import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
 import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
+import { cardGaps } from "./notBuilt.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
 import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
+import { flagStrandedPlans } from "./strandedPlan.js";
 import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShape } from "./standing.js";
-import { answerForOption, askOptions, describeAsk, readAsks, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { answerForOption, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
+import { endHold, holdChoice } from "./hold.js";
 import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
+import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
@@ -48,6 +53,8 @@ export interface TickDeps {
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** For the app's worker watch: whether a digest would go anywhere now. Absent means yes. */
   notifyOn?: () => boolean;
+  /** Whether pings that can wait are held now (quietNights.ts). Absent means never. */
+  quietNow?: (now: Date) => boolean;
   /**
    * Sends one ping for each plan or Focus Board step that came back from the
    * back burner by itself (returns.ts). Absent: returns aren't pinged (and
@@ -126,6 +133,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
         await resolveMergedFailures(deps, slug, now);
+        flagStrandedPlans(deps.store, slug, now());
         // A parked plan whose time came is back before anything starts, so it can start this tick.
         wakeProjectPlans(deps.store, slug, now());
         await settleStuck(deps, slug, now);
@@ -160,6 +168,14 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
 
   await deliverReturns(deps, returns, now);
   await deliverDigest(deps, batch);
+  if (triageOn(deps.env)) {
+    try {
+      recordTriagePass(deps.store, deps.env ?? process.env, now());
+    } catch (error) {
+      // The record is a view of the tick's work; trouble writing it never fails the tick.
+      console.error(`Triage record not written: ${(error as Error).message}`);
+    }
+  }
   return { gate: gate.state, reason: gate.state === "killed" ? gate.reason : null, projects: reports, batch };
 }
 
@@ -295,6 +311,23 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
   } catch {
     return;
   }
+  const judge = (ask: PermitAsk, options: ReturnType<typeof askOptions>) => {
+    const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
+      project: projectTitle(deps, slug),
+      slug,
+      recordSlug: recordSlug(deps, slug),
+      workspace: worktreeFor(deps, workerId),
+      shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
+      repo: projectRepo(deps, slug),
+      isolatedBrowser: isolatedBrowserFor(deps, workerId)
+    }, options));
+    // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
+    // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
+    const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
+    // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
+    const allowed = plain?.tier === "routine" && auto && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete);
+    return { plain, auto, allowed };
+  };
   for (const ask of asks) {
     try {
       if (ask.answer === null && ask.cardId === null) {
@@ -315,14 +348,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const { action, detail } = describeAsk(ask.tool, ask.input);
         const who = personaName(task.persona);
         const options = askOptions(ask.tool, ask.input);
-        const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
-          project: projectTitle(deps, slug),
-          slug,
-          workspace: worktreeFor(deps, workerId),
-          shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
-          repo: projectRepo(deps, slug),
-          isolatedBrowser: isolatedBrowserFor(deps, workerId)
-        }, options));
+        const { plain, auto, allowed } = judge(ask, options);
         // A rule the operator saved with "Always allow requests like this" answers it, in any Project, auto mode or not,
         // unless the request now reads as always-ask or its card would offer no allow.
         const standing = plain && plain.tier !== "always-ask" && options.some((option) => option.id === "allow") ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId)) : null;
@@ -330,11 +356,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
           continue;
         }
-        // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
-        // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
-        const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
-        // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
-        if (plain?.tier === "routine" && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete) && auto) {
+        if (plain && allowed) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
           continue;
         }
@@ -388,7 +410,24 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const standing = card.answer || card.plain?.tier === "always-ask" || !card.options.some((option) => option.id === "allow") ? null : standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, standingContext(deps, slug, workerId));
         if (standing) {
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Allowed by the operator's standing rule: ${standing.label}`, by: "auto" });
-          closeAskCardAllowed(deps.store, card.id, `Allowed by your rule "${standing.label}".`, at);
+          closeAskCardAllowed(deps.store, card.id, STANDING_OPTION, `Allowed by your rule "${standing.label}".`, at);
+          continue;
+        }
+        // Arcadia learned since this card went up that the request is routine (an update, or auto mode turned on): it no longer needs the operator.
+        const now = card.answer || ended ? null : judge(ask, askOptions(ask.tool, ask.input));
+        if (now?.plain && now.allowed) {
+          // Another answer may have got there first: then the next poll closes the card with that one.
+          const delivered = writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${now.plain.sentence}`, by: "auto" });
+          if (delivered) closeAskCardAllowed(deps.store, card.id, "allow", "Arcadia now knows this is routine, so it went ahead without you.", at);
+          continue;
+        }
+        // The operator is away: the worker is told no and carries on without it, rather than holding its task and place for hours.
+        // This also reaches a worker started before the wait got shorter.
+        if (!card.answer && !ended && at.getTime() - Date.parse(ask.at) > permitWaitMinutes(deps.env) * 60_000) {
+          const none = { behavior: "deny" as const, message: NOBODY_ANSWERED, by: "timeout" as const };
+          if (writeAskAnswer(dir, ask.id, none)) ask.answer = none;
+          const waiting = asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !waiterGone(dir, other));
+          if (!waiting) closeAskCard(deps.store, card.id, "Nobody answered in time, so the worker was told no and carried on without it.", at);
           continue;
         }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
@@ -396,9 +435,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           if (shape) addStanding(deps.store.stateDir, { ...shape, from: { project: slug, cardId: card.id } }, at);
         }
         if (card.answer) {
-          const answer = card.answer.by === "arcadia"
+          // Two asks can share a card (a twin): one Arcadia allowed is allowed for both.
+          const wentAhead = card.answer.by === "arcadia" && (card.answer.optionId === "allow" || card.answer.optionId === STANDING_OPTION);
+          const answer = card.answer.by === "arcadia" && !wentAhead
             ? { behavior: "deny" as const, message: "Arcadia closed this question, so nothing was allowed.", by: "arcadia" as const }
-            : answerForOption(card.answer.optionId, card.answer.note);
+            : { ...answerForOption(card.answer.optionId, card.answer.note), ...(wentAhead ? { by: "auto" as const } : {}) };
           const delivered = writeAskAnswer(dir, ask.id, answer);
           // The server gave up a moment earlier: say so on the card, so an Allow there isn't mistaken for one that took effect.
           if (!delivered && answer.behavior === "allow") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
@@ -450,6 +491,9 @@ export function waiterGone(dir: string, ask: PermitAsk): boolean {
   return age > ASK_WAITER_GONE_MS;
 }
 
+/** What a worker hears when the operator didn't answer in time. */
+const NOBODY_ANSWERED = "The operator didn't answer in time, so this isn't allowed. Don't ask for it again: finish everything that doesn't need it and say in your report what was left out, or end with a needs-you outcome if the task can't be done without it.";
+
 /** What a worker hears when a request is turned down before the operator is asked. */
 const ANOTHER_WAY = [
   "Do it another way: run one plain command per call from the top of your own copy, with relative paths (cat, sed -n, rg, ls, git status, git log), and no loops, $VARIABLES or substitutions.",
@@ -483,6 +527,20 @@ function projectRepo(deps: TickDeps, slug: string): string | null {
   try {
     const folder = deps.store.readProject(slug)?.repoPath;
     return folder ? originRepo(folder) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The name the Project's own PROJECT.md gives it, which can differ from the loop's ("ppn" is "private-practice-now" there) and is
+ * the one a worker reads and uses. Read from the Project's main folder, never the worker's copy, which the worker can change.
+ */
+function recordSlug(deps: TickDeps, slug: string): string | null {
+  try {
+    const folder = deps.store.readProject(slug)?.repoPath;
+    const named = folder ? parseFrontmatter(readFileSync(path.join(folder, "PROJECT.md"), "utf8"))?.slug : null;
+    return typeof named === "string" && /^[a-z0-9][a-z0-9-]{0,80}$/.test(named) ? named : null;
   } catch {
     return null;
   }
@@ -542,10 +600,10 @@ function standingContext(deps: TickDeps, slug: string, workerId: string) {
 }
 
 /** Closes a card whose request a standing rule allowed. */
-function closeAskCardAllowed(store: LoopStore, cardId: string, note: string, at: Date): void {
+function closeAskCardAllowed(store: LoopStore, cardId: string, optionId: string, note: string, at: Date): void {
   store.updateCards((file) => {
     const card = file.cards.find((item) => item.id === cardId);
-    if (card && !card.answer) card.answer = { optionId: STANDING_OPTION, note, answeredAt: at.toISOString(), by: "arcadia" };
+    if (card && !card.answer) card.answer = { optionId, note, answeredAt: at.toISOString(), by: "arcadia" };
   });
 }
 
@@ -703,6 +761,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
 
   let nextStatus: LoopTask["status"];
   let cardId: string | null = null;
+  let held: string | null = null;
   const capReached = task.attempts.filter((attempt) => !attempt.usageLimited).length - (usageLimited ? 1 : 0) >= totalCap;
   const byOperator = task.attempts.at(-1)?.launchedBy === "operator";
   // Help over time's grant covers one attempt: its end never puts the task back for an unprompted retry.
@@ -730,13 +789,16 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     nextStatus = "done";
     // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
     const noted = deployNote(outcome.summary);
+    // Done as written isn't all that was asked: what is left out comes before anything else (notBuilt.ts).
+    const gaps = cardGaps(plan, task, outcome, prs.length > 0);
+    const gapText = gaps.lines.length > 0 ? `${gaps.lines.join("\n")}\n\n` : "";
     // The loop's own operator app pulls merged main and restarts itself: no step to launch, nothing to Allow.
     const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted, env);
     const ship = selfShips ? null : noted;
     let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : "";
     if (ship) {
       try {
-        addDeployStep(store.stateDir, project, task, ship, prs, at);
+        addDeployStep(store.stateDir, project, task, ship, prs, at, gaps.missing);
         deployLine = `${deployCardLine(ship, prs.length > 0)}\n`;
       } catch (error) {
         deployLine = `This isn't deployed yet (${ship}), and its Focus Board step couldn't be added: ${(error as Error).message}\n`;
@@ -749,8 +811,8 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const kept = skillLines(outcome.report);
     const done = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
-      body: `${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
+      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${gaps.title}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
+      body: `${gapText}${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
       links
     }, at));
     if (done.kind === "raised") showArtifacts(done.card.id);
@@ -761,8 +823,9 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
       links, options: outcome.options, recommended: outcome.recommended ?? null
     }, at));
     if (raised.kind === "already-answered") {
-      // Answered before: hand the stored answer to the next worker instead of asking again.
-      if (capReached || byHelp) {
+      // Answered before: hand the stored answer to the next worker instead of asking again, or keep waiting if it said wait.
+      held = holdChoice(raised.card);
+      if (!held && (capReached || byHelp)) {
         nextStatus = "needs-you";
         cardId = failureCard(store, slug, task, {
           summary: byHelp ? `${outcome.summary}${helpEnded}` : `${outcome.summary} (The worker kept asking "${outcome.question}", which was already answered.)`, links, retryable: false
@@ -791,6 +854,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     // A task withdrawn from its plan document is never re-queued automatically.
     target.status = target.withdrawn && nextStatus === "ready" ? "skipped" : nextStatus;
     target.openCardId = target.status === "skipped" ? null : cardId;
+    if (held && target.status === "ready") target.onHold = { at: at.toISOString(), choice: held };
     if (outcome.kind === "needs-you") target.askedKeys = [...new Set([...(target.askedKeys ?? []), outcome.questionKey])];
     target.updatedAt = at.toISOString();
     if (nextStatus === "done") {
@@ -1339,6 +1403,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         closeOrphanAsks(deps, slug, now());
         await resolveMerges(deps, slug, report, now);
         await resolveMergedFailures(deps, slug, now);
+        flagStrandedPlans(deps.store, slug, now());
         // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
         wakeProjectPlans(deps.store, slug, now());
         await settleStuck(deps, slug, now);
@@ -1388,7 +1453,10 @@ function applySetupChecks(deps: TickDeps, results: FixItResult[], at: Date, chec
  */
 function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
+  const quiet = deps.quietNow?.(now()) === true;
   return deps.store.updateCards((file) => {
+    // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
+    if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
     const asks = file.cards.some((card) => card.batchId === null && (card.kind === "needs-you" || card.kind === "fix-it") && card.answer === null);
@@ -1406,7 +1474,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
 function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
   try {
     wakeBoardSteps(deps.store, now());
-    if (!deps.returnPing || !(deps.notifyOn?.() ?? true)) return [];
+    if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.quietNow?.(now())) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
@@ -1485,7 +1553,7 @@ export function resumeBrief(message: string, attemptId: string, lead = "The oper
     "",
     message.trim(),
     "",
-    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line.",
+    "Carry on from where you left off. Finish the same way as before: end with exactly one JSON outcome line (done, needs-you or failed) on the last line. If anything the operator asked for is still not built, list it under notBuilt again: an empty list says it is built.",
     `Attempt id: ${attemptId}`
   ].join("\n");
 }
@@ -1625,6 +1693,7 @@ function claim(project: LoopProject, taskId: string, attemptId: string, at: Date
   if (!task || (task.status !== "ready" && !(recovery && task.status === "failed"))) throw new Error(`Task ${taskId} is no longer ready.`);
   if (last) delete last.recovering;
   if (recovery?.persona) task.persona = recovery.persona;
+  if (task.onHold) endHold(task, at);
   task.status = "running";
   task.attempts.push({ id: attemptId, persona: task.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [], ...(launchedBy !== "loop" ? { launchedBy } : {}), ...(requestKey ? { requestKey } : {}), ...(recovery && last ? { recovery: { situation: recovery.situation, of: last.id } } : {}) });
   task.updatedAt = at.toISOString();

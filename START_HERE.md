@@ -45,6 +45,10 @@ up when you need it.
   game's folder, `game-settings.js` holds the emoji, speeds, colours and
   sounds, so it's the file to change together. Describe your idea in the box
   and Rowan's crew builds it from there (details in the Lab's README).
+- **Publishing your Lab site.** In **Lab → Your site**, switch on the pieces
+  you want to share and use **Preview** to try the private build. Press
+  **Publish** to review the address and changes, then **Confirm Publish**.
+  The app shows the public link once it verifies the new version.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,
@@ -3404,6 +3408,19 @@ Install or repair the symlink with:
 
 ```sh
 ln -sf "$(pwd)/scripts/arcadia" ~/.local/bin/arcadia
+```
+
+### Backing up a Project's files
+
+`arcadia backup` copies files a Project keeps out of Git, such as store videos
+and screenshots, to Google Drive and prints their links. The Project lists them
+in `.arcadia/backup.json`; see `docs/project-backups.md`:
+
+```sh
+arcadia backup configure     # once: choose the Google Drive folder
+arcadia backup run           # preview this Project's backup
+arcadia backup run --apply   # make a new dated copy
+arcadia backup links         # links to the latest copy
 ```
 
 ### Cleaning up worktrees and branches

@@ -2,7 +2,7 @@
  * Carries out recovery.ts inside a tick, under its lock:
  *
  *   settleStuck    sets aside stuck work that no longer matters (its pull request merged or closed, a newer fix took over,
- *                  the operator already accepted it)
+ *                  the operator already accepted it), and lets a task the operator chose to leave for now wait quietly
  *   takeOver       closes the card of each failure Arcadia can clear itself, before anyone is pinged
  *   startRecovery  starts one fresh worker on the oldest of them, inside every rail a loop start holds
  *   handBack       reopens the card when Arcadia can't go on (the loop was turned off, the project paused, the plan parked)
@@ -10,6 +10,7 @@
  * A failure is never dropped: it is running again, waiting for its start with
  * `recovering` set, settled with a reason, or on the operator's card.
  */
+import { holdChoice } from "./hold.js";
 import { planInTheWay, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { notYours } from "./notYours.js";
 import { projectCap } from "./rails.js";
@@ -24,7 +25,6 @@ function failedCards(store: LoopStore, slug: string): (task: LoopTask) => Decisi
   return (task) => byKey.get(failureKey(task)) ?? null;
 }
 
-/** Closes an open card as Arcadia's. False when the operator answered first: then his answer stands. */
 /** Files an open card as answered by Arcadia. False when it is gone or was already answered. */
 export function closeCard(store: LoopStore, cardId: string, note: string, at: Date): boolean {
   return store.updateCards((file) => {
@@ -179,8 +179,39 @@ async function overtaken(deps: TickDeps, project: LoopProject, task: LoopTask, a
   return state === "merged" || state === "closed" ? `Pull request #${target.number} is already ${state}, so there is nothing left to fix.` : null;
 }
 
+/**
+ * Puts back a task the operator chose to leave for now and a worker ran anyway
+ * (before hold.ts existed, or a start that raced the answer). Their latest
+ * answer on it must be that choice, and no start or reset of theirs may follow it.
+ */
+function returnToHold(store: LoopStore, slug: string, at: Date): void {
+  const cards = store.readCards().cards.filter((card) => card.project === slug && card.answer?.by === "operator");
+  for (const task of store.requireProject(slug).tasks) {
+    const last = task.attempts.at(-1);
+    if (!stuck(task) || last?.outcome !== "failed" || last.cause !== "blocked") continue;
+    const latest = cards.filter((card) => card.taskId === task.id || (card.kind === "needs-you" && task.askedKeys?.includes(card.questionKey))).sort((a, b) => a.answer!.answeredAt.localeCompare(b.answer!.answeredAt)).at(-1);
+    const choice = latest ? holdChoice(latest) : null;
+    if (!latest || !choice) continue;
+    const since = latest.answer!.answeredAt;
+    if ((task.holdEndedAt ?? "") >= since || task.attempts.some((attempt) => attempt.launchedBy === "operator" && attempt.startedAt > since)) continue;
+    const cardId = task.openCardId;
+    if (cardId && !closeCard(store, cardId, `You chose "${choice}", so this waits until you start it.`, at)) continue;
+    store.updateProject(slug, (fresh) => {
+      const target = fresh.tasks.find((item) => item.id === task.id);
+      const attempt = target?.attempts.at(-1);
+      if (!target || target.status !== task.status || target.openCardId !== cardId || attempt?.id !== last.id) return;
+      target.status = "ready";
+      target.openCardId = null;
+      target.onHold = { at: since, choice };
+      delete attempt.recovering;
+      target.updatedAt = at.toISOString();
+    }, at);
+  }
+}
+
 export async function settleStuck(deps: TickDeps, slug: string, now: () => Date): Promise<void> {
   if (!recoveryOn(deps.env)) return;
+  returnToHold(deps.store, slug, now());
   const project = deps.store.requireProject(slug);
   for (const task of project.tasks) {
     // A queued fix goes stale the same way; other queued work is the plan's.

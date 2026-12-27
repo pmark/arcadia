@@ -264,7 +264,7 @@ export async function guard(policy, hookInput) {
     asksDir: policy.asksDir,
     tool,
     input: asked,
-    waitMinutes: policy.waitMinutes > 0 ? policy.waitMinutes : 240,
+    waitMinutes: policy.waitMinutes > 0 ? policy.waitMinutes : 30,
     deadline: Date.parse(policy.deadline ?? ""),
     pollMs: policy.pollMs > 0 ? policy.pollMs : 2000,
     alwaysScopes

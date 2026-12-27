@@ -31,6 +31,8 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /** Which of its own icons the Project shows (ICON_AUTO, unset: the first found; ICON_NONE: the room mark; else a repo-relative image file). */
+  icon?: string;
   /**
    * Auto mode; unset means on. Routine worker steps (look, test, build inside
    * its own copy) are approved with no card; going live, deleting, keys and
@@ -61,7 +63,7 @@ export type RoomPush = "follow" | "quiet" | PushChannel[];
 export const INSTRUCTIONS_MAX = 2_000;
 
 /** What a project's Settings view may change in one save (LoopApi.updateSettings). */
-export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links"] as const;
+export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links", "icon"] as const;
 export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
 
 /** A room's look, changed from its Settings (LoopApi.setTheme): one accent and one emoji mark (empty: the name's first letter). */
@@ -74,6 +76,21 @@ export interface ThemeInput {
 
 /** The mark that keeps (or puts back) the room's own drawn .svg mark (docs/design/themes/README.md). */
 export const DRAWN_MARK = "drawn";
+
+/** The Project's icon setting (LoopSettings.icon): the first icon found in its folder. Mirrors src/loop/types.ts. */
+export const ICON_AUTO = "auto";
+/** The Project's icon setting: no icon, the room's own mark. */
+export const ICON_NONE = "none";
+
+/** A Project's own icons, as its Settings offers them (apps/web/server/projectIcon.ts). */
+export interface ProjectIcons {
+  /** The setting: ICON_AUTO, ICON_NONE or a repo-relative file. */
+  choice: string;
+  /** The icon the rooms show now, or null for the room mark. */
+  current: { path: string; url: string } | null;
+  /** Icon files found in the usual places, best first, each with a preview address. */
+  found: { path: string; url: string }[];
+}
 
 /** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
 export interface ProjectMove {
@@ -90,6 +107,8 @@ export interface ProjectMove {
 export interface PortfolioSettings {
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Pings that can wait are held from 10 PM to 7 AM. Absent from an older host. */
+  quietNights?: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -181,6 +200,7 @@ export interface AgentSettingsView extends AgentSettings {
 /** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
+  quietNights?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -229,6 +249,8 @@ export interface LoopPlan {
   approvedAt: string | null;
   /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
   source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
+  /** What was asked for that this plan doesn't deliver (src/loop/notBuilt.ts). */
+  leavesOut?: string[];
   /** Planned against actual, written when the plan closes (src/loop/closeout.ts); absent on open and older plans. */
   closeout?: PlanCloseout;
   createdAt?: string;
@@ -286,6 +308,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (src/loop/notBuilt.ts). */
+  notBuilt?: string[];
   skills?: SkillChange[];
   proposalIds: string[];
 }
@@ -486,6 +510,8 @@ export interface LoopTask {
   sourceId?: string | null;
   /** The Focus Board step it came from (src/loop/types.ts); a DEPLOY- step is launched by the operator, never by the loop. */
   boardCode?: string | null;
+  /** The operator chose to leave it for now (src/loop/hold.ts): no worker starts until they start it. */
+  onHold?: { at: string; choice: string };
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
   /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */
@@ -1075,6 +1101,8 @@ export interface ProjectSummary {
   slug: string;
   title: string;
   brand: Brand | null;
+  /** The address of the Project's own app icon (apps/web/server/projectIcon.ts), or null for the room mark. Absent from older hosts. */
+  icon?: string | null;
   /** The one-sentence summary DESIGN.md §5 allows a screen. */
   summary: string;
   /** A wait must stay readable in full, including on compact tiles. */
@@ -1350,6 +1378,7 @@ export interface CardAnswerInput {
 }
 
 export type { RankedWork } from "../../../../src/loop/workPriority.ts";
+export type { TriageItem, TriageView } from "../../../../src/loop/triage.ts";
 export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
@@ -1360,6 +1389,8 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
+  /** Every open thing with its verdict, and what Arcadia handled by itself (src/loop/triage.ts). Null while ARCADIA_TRIAGE is off. */
+  triage?(): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;
@@ -1381,7 +1412,9 @@ export interface OperatorSource {
   watchSessions?(agent: SessionAgent, on: boolean): Promise<DirectSessionsView>;
   /** The operator links a session to a Project and, optionally, a task. Grants the session nothing. */
   linkSession?(input: SessionLink): Promise<DirectSessionsView>;
-  project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
+  project(slug: string): Promise<LoopProject & { brand: Brand | null; icon?: string | null }>;
+  /** The Project's own icons found in its folder, for its Settings. Absent on older hosts. */
+  projectIcons?(slug: string): Promise<ProjectIcons>;
   personas(): Promise<Persona[]>;
 
   /** With `about` (a thread key, e.g. task:t1), only that thread's messages. */
@@ -1561,6 +1594,8 @@ export interface OperatorSource {
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
   readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+  /** Server side only: the Project's icon bytes (its chosen or found icon, or `path` for a Settings preview), or null. */
+  readProjectIcon?(slug: string, path?: string | null): Promise<{ bytes: Uint8Array; type: string } | null>;
 }
 
 /** Every picture file an artifact names (mirror src/loop/artifacts.ts). */

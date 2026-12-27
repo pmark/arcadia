@@ -28,7 +28,13 @@ export const PERMIT_DIR_ENV = "ARCADIA_PERMIT_DIR";
 /** Env var for how long a question waits for the operator before the server says no. */
 export const PERMIT_WAIT_ENV = "ARCADIA_PERMIT_WAIT_MINUTES";
 /** Default wait: long enough for a phone ping to be seen, short of the 360-minute run backstop. */
-export const DEFAULT_PERMIT_WAIT_MINUTES = 240;
+export const DEFAULT_PERMIT_WAIT_MINUTES = 30;
+
+/** How long a question waits for the operator before it counts as a no, in minutes. */
+export function permitWaitMinutes(env: NodeJS.ProcessEnv = process.env): number {
+  const wait = env[PERMIT_WAIT_ENV];
+  return wait && /^\d{1,4}$/.test(wait) && Number.parseInt(wait, 10) > 0 ? Number.parseInt(wait, 10) : DEFAULT_PERMIT_WAIT_MINUTES;
+}
 /** ARCADIA_WORKER_ASKS=0 turns asking off: workers are refused quietly, as before. */
 export const WORKER_ASKS_ENV = "ARCADIA_WORKER_ASKS";
 
@@ -89,8 +95,7 @@ export function asksDirOf(runDir: string): string {
  * was dropped and its command never ran.
  */
 export function permitCallTimeoutMs(wait: string | undefined): number {
-  const minutes = wait && /^\d{1,4}$/.test(wait) && Number.parseInt(wait, 10) > 0 ? Number.parseInt(wait, 10) : DEFAULT_PERMIT_WAIT_MINUTES;
-  return (minutes + 10) * 60_000;
+  return (permitWaitMinutes({ [PERMIT_WAIT_ENV]: wait }) + 10) * 60_000;
 }
 
 /**

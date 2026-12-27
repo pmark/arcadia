@@ -23,7 +23,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadCascade } from "./css-inventory.mjs";
+import { loadCascade, parseCss } from "./css-inventory.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "../../..");
@@ -46,7 +46,7 @@ export function literalsInValue(value) {
 }
 
 /** Every literal in scope, keyed by file and then by "conditions › selectors › property". */
-export function findLiterals(cascade = loadCascade()) {
+export function findLiterals(cascade = loadLiteralCascade()) {
   const out = {};
   for (const sheet of cascade.sheets) {
     if (OUT_OF_SCOPE.has(sheet.file)) continue;
@@ -65,6 +65,13 @@ export function findLiterals(cascade = loadCascade()) {
   }
   for (const f of Object.values(out)) for (const k of Object.keys(f)) f[k].sort();
   return out;
+}
+
+export function loadLiteralCascade() {
+  const cascade = loadCascade();
+  const file = "src/styles/card-pattern.css";
+  cascade.sheets.push(parseCss(readFileSync(join(here, "..", file), "utf8"), file));
+  return cascade;
 }
 
 /** Literals found but not inventoried (new), and inventoried but not found (stale). */

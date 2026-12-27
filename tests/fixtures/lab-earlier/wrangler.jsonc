@@ -1,0 +1,17 @@
+// One Worker for the whole Lab: static assets for every experiment, and a
+// Durable Object store per experiment at /_lab/kv/<experiment>/<key>.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "lab",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./experiments",
+    "binding": "ASSETS",
+    "run_worker_first": ["/_lab/kv/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "STORE", "class_name": "LabStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LabStore"] }]
+}

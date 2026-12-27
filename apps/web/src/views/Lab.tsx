@@ -76,6 +76,11 @@ function Head({ view }: { view: LabView | null }) {
         <a className="btn btn-quiet" href={href({ name: "voice-menu" })}>
           Voice menu
         </a>
+        {lab && view?.site && (
+          <a className="btn btn-quiet" href={href({ name: "lab", experiment: "site" })}>
+            Your site
+          </a>
+        )}
         {lab && (
           <a className="btn btn-quiet" href={href({ name: "project", slug: lab.slug, tab: "map", sheet: null })}>
             Room
@@ -87,7 +92,7 @@ function Head({ view }: { view: LabView | null }) {
           <>
             {lab.shown}
             {lab.github ? ` · github.com/${lab.github}` : " · on this computer only"}
-            {lab.url ? ` · shared at ${lab.url}` : " · not deployed yet (README.md says how)"}
+            {lab.url ? ` · shared at ${lab.url}` : " · no published site recorded"}
           </>
         ) : (
           "Quick experiments: each one a page you can try right away, on your phone too."

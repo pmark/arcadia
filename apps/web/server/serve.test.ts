@@ -127,6 +127,26 @@ describe("arcadia loop serve", () => {
     }
   });
 
+  it("asks whether the night is quiet for the PR flow's pings and for the worker watch", async () => {
+    const { api, stateDir } = loop();
+    const flowQuiet = vi.fn(() => true);
+    const watchQuiet = vi.fn(() => true);
+    const served = await serveOperatorApp({
+      api, stateDir, port: 0, watchEveryMs: 50, log: () => {},
+      env: { ARCADIA_OPERATOR_APP: "1" },
+      launch: { launcher: new FakeLauncher(), provider: "claude", notify: () => {}, quietNow: watchQuiet },
+      prFlow: { everyMinutes: 10, list: async () => [], ping: () => {}, quietNow: flowQuiet }
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(flowQuiet).toHaveBeenCalled();
+        expect(watchQuiet).toHaveBeenCalled();
+      });
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+
   it("refuses unless ARCADIA_OPERATOR_APP=1", async () => {
     const { api, stateDir } = loop();
     await expect(serveOperatorApp({ api, stateDir, port: 0, env: {} })).rejects.toThrow(/ARCADIA_OPERATOR_APP=1/);

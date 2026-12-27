@@ -112,7 +112,7 @@ function SelectedStepSheet({
           <div className="spread sheet-head">
             <span className="row-tight">
               <SheetBack />
-              <Mark brand={brand} size="md" fallback={project?.title ?? code} />
+              <Mark brand={brand} size="md" fallback={project?.title ?? code} project={step?.project} />
               <span className="t-label sheet-place" title={project?.title}>
                 {project?.title ?? ""}
               </span>

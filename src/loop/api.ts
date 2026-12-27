@@ -10,6 +10,7 @@ import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { answerCard as answerCardInFile, answersForTask, fileOldReports, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
+import { reopenStrandedPlan } from "./strandedPlan.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
 import {
   addPlan,
@@ -51,7 +52,7 @@ import { portfolioVelocity, projectVelocity, type PortfolioVelocity, type Veloci
 import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
-import { draftAuthor, hasFixTask, isFixing, prepareFixTask, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
+import { draftAuthor, hasFixTask, isFixing, prepareFixTask, prGapHolds, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
 import {
   BOARD_SCHEMA,
   applyRefresh,
@@ -102,7 +103,9 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
+import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
+import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -118,7 +121,7 @@ import type {
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
-import { DIGEST_MAX_MINUTES, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
+import { DIGEST_MAX_MINUTES, iconChoiceProblem, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
 import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFilePath, withPushSecrets } from "./push.js";
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
@@ -307,6 +310,25 @@ export class LoopApi {
   workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
     const now = this.clock();
     return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
+  }
+
+  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while ARCADIA_TRIAGE is off. Reads only. */
+  triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): TriageView | null {
+    const result = this.triagePass(snapshot, launch);
+    if (!result) return null;
+    const since = new Date(this.clock().getTime() - 24 * 3_600_000).toISOString();
+    try {
+      const entries = handledSince(readTriageRecord(this.store.stateDir), since);
+      return { ...result, handled: { since, count: entries.length, entries: entries.slice(0, HANDLED_SHOWN) } };
+    } catch {
+      return { ...result, handled: null };
+    }
+  }
+
+  /** The pass alone, without the record: what the shared order needs. Null while ARCADIA_TRIAGE is off. */
+  triagePass(snapshot: ReturnType<typeof readWorkSnapshot> = this.workSnapshot(), launch = true): Triage | null {
+    if (!triageOn(this.env)) return null;
+    return triage(snapshot, { ...triageFacts(this.store, snapshot.projects.map((project) => project.slug), this.env), launch });
   }
 
   observeRequestWaits(): void {
@@ -610,6 +632,11 @@ export class LoopApi {
       const problem = reviewSkillProblem(settings.reviewSkill);
       if (problem) throw new Error(problem);
       settings = { ...settings, reviewSkill: settings.reviewSkill.trim() };
+    }
+    if (settings.icon !== undefined) {
+      const problem = typeof settings.icon === "string" ? iconChoiceProblem(settings.icon) : "icon must be text.";
+      if (problem) throw new Error(problem);
+      settings = { ...settings, icon: settings.icon.trim().replace(/\\/g, "/") };
     }
     if (settings.timeZone !== undefined) {
       let ok = typeof settings.timeZone === "string" && settings.timeZone.trim().length > 0;
@@ -943,6 +970,7 @@ export class LoopApi {
       task.status = to;
       task.openCardId = null;
       delete task.letGoAt;
+      endHold(task, at);
       task.updatedAt = at.toISOString();
       if (to === "skipped") settlePlanIfComplete(project, task.planId, at);
       return task;
@@ -1008,6 +1036,7 @@ export class LoopApi {
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard {
     const at = this.clock();
     let card = this.store.updateCards((file) => answerCardInFile(file, cardId, input, at));
+    reopenStrandedPlan(this.store, card, at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
     if (isMomentumCard(card)) {
       const answered = card;
@@ -1044,7 +1073,11 @@ export class LoopApi {
               title: `Unblock: ${task.title}`,
               body: [`${plan.title} (${task.id})`, card.body, ...card.links, ...answers, card.answer?.note].filter(Boolean).join("\n")
             }, at);
-          } else task.status = "ready";
+          } else {
+            task.status = "ready";
+            const choice = holdChoice(card);
+            if (choice) task.onHold = { at: at.toISOString(), choice };
+          }
           task.updatedAt = at.toISOString();
           if (task.status === "skipped") settlePlanIfComplete(project, task.planId, at);
         }
@@ -1064,7 +1097,12 @@ export class LoopApi {
     const input = askedCard(this.store.requireProject(slug), planId);
     if (!input) return null;
     const at = this.clock();
-    return this.store.updateCards((file) => raiseCardInFile(file, input, at));
+    return this.store.updateCards((file) => {
+      const raised = raiseCardInFile(file, input, at);
+      // The plan may have been saved again since the card was raised: its words, and what it leaves out, are the plan's now.
+      if (raised.kind === "reused-open") Object.assign(raised.card, { title: input.title, body: input.body });
+      return raised;
+    });
   }
 
   /**
@@ -1180,6 +1218,7 @@ export class LoopApi {
     return {
       autopilot: this.switches(),
       digestEveryMinutes: config.digestEveryMinutes,
+      quietNights: config.quietNights !== false,
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -1209,6 +1248,7 @@ export class LoopApi {
       if (!Number.isInteger(minutes) || minutes < 0 || minutes > DIGEST_MAX_MINUTES) throw new Error(`The digest window is a whole number of minutes from 0 to ${DIGEST_MAX_MINUTES.toLocaleString("en-US")}.`);
       next.digestEveryMinutes = minutes;
     }
+    if (patch.quietNights !== undefined) next.quietNights = patch.quietNights === true;
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {
       if (patch.ntfy.server !== undefined) next.push.ntfy.server = assertHttpUrl(String(patch.ntfy.server).trim(), "The ntfy server");
@@ -1910,6 +1950,11 @@ export class LoopApi {
   /** True when this head already has a fix task in this project, in any state. */
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean {
     return hasFixTask(this.store.readProject(slug), pr);
+  }
+
+  /** Why this pull request waits for the operator's merge because of what it leaves out. */
+  prGapHolds(slug: string, pr: { url: string; headRef: string }): string[] {
+    return prGapHolds(this.store.readProject(slug), pr);
   }
 
   /** Whether the worker that opened a draft is still on it. */

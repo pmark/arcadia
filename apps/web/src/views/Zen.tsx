@@ -278,7 +278,7 @@ function ZenHome({
                       data-needs={needs ? "" : undefined}
                       onClick={() => setOpen(open === project.slug ? null : project.slug)}
                     >
-                      <Mark brand={project.brand} size="lg" fallback={zenProjectName(project, projects)} decorative />
+                      <Mark brand={project.brand} size="lg" fallback={zenProjectName(project, projects)} project={project.slug} decorative />
                       <span className="zen-mark-glyph" aria-hidden="true">
                         {needs ? <span className="zen-amber">▲</span> : <StatusGlyph status={project.paused ? "idle" : project.health} size="sm" />}
                       </span>
@@ -315,7 +315,7 @@ export function ZenRefused({ card, choice, project, projects, onDone }: { card: 
       <Scope kind="project" brand={project?.brand ?? null}>
         <div className="panel zen-panel stack">
           <p className="t-heading row zen-where">
-            {project && <Mark brand={project.brand} size="md" fallback={where} decorative />}
+            {project && <Mark brand={project.brand} size="md" fallback={where} project={project.slug} decorative />}
             <span>{where}</span>
           </p>
           <h1 id="zen-refused-sentence" className="t-title row" tabIndex={-1} ref={heading}>
@@ -427,7 +427,7 @@ export function ZenAsk({
   );
   const whereRow = (
     <p className="t-heading row zen-where">
-      {project && <Mark brand={project.brand} size="md" fallback={where} decorative />}
+      {project && <Mark brand={project.brand} size="md" fallback={where} project={project.slug} decorative />}
       <span>{where}</span>
     </p>
   );
@@ -672,7 +672,7 @@ function ZenStart({ projects, live, onDone }: { projects: ProjectSummary[]; live
                       setStep({ kind: "check" });
                     }}
                   >
-                    <Mark brand={p.brand} size="md" fallback={zenProjectName(p, projects)} decorative /> {zenProjectName(p, projects)}
+                    <Mark brand={p.brand} size="md" fallback={zenProjectName(p, projects)} project={p.slug} decorative /> {zenProjectName(p, projects)}
                     {i === 0 && !rest && <span className="zen-suggests"> · suggested</span>}
                   </button>
                 </Scope>

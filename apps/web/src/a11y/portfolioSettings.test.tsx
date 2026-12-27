@@ -79,7 +79,7 @@ describe("the portfolio's Settings view", () => {
     expect(line("push").textContent).toContain("ntfy off · Discord on · Pushover off");
     expect(line("digest").textContent).toContain("once an hour");
     expect(line("app-link").textContent).toContain("Not set");
-    expect(line("digest").textContent).toBe("Ping at most, once an hour, shared by every project.");
+    expect(line("digest").textContent).toBe("Ping at most, once an hour, quiet at night, shared by every project.");
   });
 
   it("gives every row and field its own link, which opens that row and focuses that field", async () => {
@@ -136,6 +136,15 @@ describe("the portfolio's Settings view", () => {
     await settle();
     expect(update).toHaveBeenLastCalledWith({ digestEveryMinutes: 60 });
     expect((await source.portfolioSettings!()).digestEveryMinutes).toBe(60);
+
+    await draw(source, portfolioSettingsHref("digest"));
+    click(row("digest").querySelector<HTMLInputElement>("input[type=checkbox]")!);
+    expect(await saveRow("digest")).toEqual(["Quiet at night: on → off"]);
+    expect(update).toHaveBeenLastCalledWith({ quietNights: false });
+    expect(line("digest").textContent).not.toContain("quiet at night");
+    click([...row("digest").querySelectorAll("button")].find((b) => b.textContent === "Undo")!);
+    await settle();
+    expect(update).toHaveBeenLastCalledWith({ quietNights: true });
 
     await draw(source, portfolioSettingsHref("app-link"));
     type(document.getElementById(fieldDomId("app-link", "url")) as HTMLInputElement, "http://arcadia.local:5173");

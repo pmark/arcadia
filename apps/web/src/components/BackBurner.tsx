@@ -195,7 +195,7 @@ function ShelfRow({ entry, brand, projectTitle, now }: { entry: ShelfEntry; bran
   return (
     <li data-aged={aged ? "" : undefined}>
       <a className="shelf-row" href={href({ name: "board", step: first.code })} aria-label={`${name}, ${projectTitle}, ${wakeWords(parked, now)}${aged ? ", stir" : ""}: ${wakeSentence(first, now)}${parked.why ? `. ${parked.why}` : ""}`}>
-        <Mark brand={brand} size="sm" fallback={projectTitle} decorative />
+        <Mark brand={brand} size="sm" fallback={projectTitle} project={first.project} decorative />
         {!group && <span className="t-label step-code">{first.code}</span>}
         <span className="grow shelf-row-title">
           {group ? first.group : first.title}

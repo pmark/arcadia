@@ -24,10 +24,15 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
+import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview, type SitePublished, type SitePublishReview } from "../src/contract/labSite.ts";
+import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
+import { buildDigest, buildDir, makeBuild, servePreview, workerName, type Build } from "./labSitePublish.ts";
+import { legacyPieces, sendSite, siteAddress, type Wrangler } from "./siteDelivery.ts";
+import { addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
 
@@ -43,7 +48,7 @@ export const MAX_VALUE = 64 * 1024;
 export const MAX_KEYS = 1000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
-const TYPES: Record<string, string> = {
+export const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -111,6 +116,13 @@ export interface LabOptions {
   run?: Run;
   /** Pictures the operator added (pictures.ts); absent, a request with pictures is refused. */
   pictures?: { held(id: string): Picture | null };
+  /** Takes a piece's picture for Your site; default: headless Chromium on this host (labSite.ts). */
+  capture?: Capture;
+  /** Iris for Your site's words (one tool-less turn, agentSdkRuntime.ts); absent, words are kept and tapping still works. */
+  siteIris?: SiteIris;
+  /** How the host reads another site's page (publicFetch.ts); tests stand in for the network. */
+  fetch?: FetchOptions;
+  wrangler?: Wrangler;
 }
 
 export interface ExperimentContext {
@@ -144,6 +156,16 @@ export interface Lab {
   askWithFiles(req: LabAskRequest, files: Picture[]): Promise<LabReport>;
   /** What Iris reads about one experiment (labIdeas.ts): its title and about, recent changes, page text, and the Lab's other experiments. */
   context(name: string): Promise<ExperimentContext>;
+  /** Your site (ARCADIA_LAB_SITE=1): opening brings a Lab made before sites up to date; it and each change commit like a new experiment. */
+  site(): Promise<LabSiteView>;
+  changeSite(change: SiteChange): Promise<SiteChangeReport>;
+  /** A piece's picture from site/covers/, or null. */
+  siteCover(piece: string): Promise<{ bytes: Buffer; type: string } | null>;
+  /** Builds what Publish will send (labSitePublish.ts) and gives its private address and what will change. */
+  sitePreview(): Promise<SitePreview>;
+  reviewPublish(input: { address: string; preview?: string }): Promise<SitePublishReview>;
+  confirmPublish(confirmation: string): Promise<SitePublished>;
+  publishing(): boolean;
   /** Serves /lab/… pages and the store. False when the path isn't the Lab's. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
 }
@@ -618,6 +640,9 @@ export function createLab(opts: LabOptions): Lab {
   function experimentsOf(lab: Found, titles: Map<string, string>, open: { task: LabTask; words: string }[]): LabExperiment[] {
     const dir = join(lab.path, "experiments");
     const graduated = graduations();
+    const live = published(lab);
+    const shareBase = labSiteOn(env) ? publishedAddress(live) : lab.url;
+    const livePieces = new Set(Array.isArray(live?.publishedPages) ? live.publishedPages : []);
     return experimentNames(lab).map((name) => {
       const meta = readJson<{ title?: unknown; about?: unknown }>(join(dir, name, "experiment.json")) ?? {};
       const slug = graduated.get(name);
@@ -626,7 +651,7 @@ export function createLab(opts: LabOptions): Lab {
         title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name,
         about: typeof meta.about === "string" ? meta.about.trim().slice(0, 200) : "",
         href: `/lab/${name}/`,
-        share: lab.url ? `${lab.url}${name}/` : null,
+        share: shareBase && (!labSiteOn(env) || livePieces.has(name)) ? `${shareBase}${name}/` : null,
         graduated: slug ? { slug, title: titles.get(slug) ?? slug } : null,
         tasks: open.filter((o) => namesExperiment(o.words, name)).map((o) => o.task)
       };
@@ -828,7 +853,342 @@ export function createLab(opts: LabOptions): Lab {
     return { did, href: null, task: { id: task.id, title: task.title || title, status } };
   }
 
+  // ---- Your site ----
+
+  const capture = opts.capture ?? chromiumCapture(TYPES);
+  const publishFile = join(opts.stateDir, "lab-site-published.json");
+  const published = (lab: Found) => {
+    const saved = readJson<Record<string, unknown>>(publishFile);
+    return saved?.labPath === undefined || saved.labPath === lab.path ? saved : null;
+  };
+  const publishedAddress = (live: ReturnType<typeof published>) => {
+    try {
+      return typeof live?.buildId === "string" ? siteAddress(live.publicAddress).href : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  let reviewedBuild: { build: Build; lab: string; doc: string; digest: string } | undefined;
+  let confirmation: { token: string; address: URL; name: string; expires: number } | undefined;
+  let sendingSite = false;
+  const previewOf = (build: Build): SitePreview => ({
+    id: build.id,
+    href: `/lab/${KEYED}/s${build.id}.${tokenFor(`site/${build.id}`)}/`,
+    files: build.files.length,
+    changes: build.changes,
+    left: build.left
+  });
+  const siteOff = () => {
+    if (!labSiteOn(env)) throw new OperatorError("not_found", "Your site is off on this host (ARCADIA_LAB_SITE=1 turns it on).");
+  };
+
+  /** The Lab level with GitHub's and on main, as before a new experiment. */
+  async function ready(lab: Found, did: string[]): Promise<void> {
+    const behind = await sync(lab.path, true);
+    if (behind) did.push(behind);
+    const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+    if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+  }
+
+  /** Commits like a new experiment; pushes only while no Lab file could publish experiments/ as it is. */
+  async function commitSite(lab: Found, message: string, paths: string[], did: string[]): Promise<void> {
+    const saved = await commit(lab.path, message, paths);
+    if (!saved.ok) throw new OperatorError("conflict", `Couldn't commit it: ${saved.err}`);
+    if (!(await origin(lab.path))) return;
+    if (deployRisk(lab.path)) return void did.push("Committed it on this computer only.");
+    const push = await run("git", ["-C", lab.path, "push", "-q", "origin", "main"], lab.path);
+    if (!push.ok) did.push(`Committed it, but couldn't push: ${push.err}`);
+  }
+
+  const siteViewOf = (lab: Found, did: string[]) => {
+    const doc = readDoc(lab.path);
+    if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
+    const live = published(lab);
+    const publicAddress = publishedAddress(live);
+    return { ...siteView({ lab: lab.path, doc, published: live, experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` }),
+      publicAddress, publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
+  };
+
+  const document = (lab: Found) => {
+    const doc = readDoc(lab.path);
+    if (!doc) throw new OperatorError("conflict", "The site's settings can't be read; open Your site again.");
+    return doc;
+  };
+  async function prepareBuild(lab: Found) {
+    confirmation = undefined;
+    const doc = document(lab);
+    const view = siteViewOf(lab, []);
+    const build = await makeBuild({ lab: lab.path, stateDir: opts.stateDir, templateDir, doc, live: published(lab), titles: new Map(view.pieces.map((p) => [p.id, p.title])) });
+    reviewedBuild = { lab: lab.path, build, doc: JSON.stringify(doc), digest: buildDigest(build.dir) };
+    return reviewedBuild;
+  }
+  const checkPublishRisk = (lab: Found) => {
+    const risk = deployRisk(lab.path);
+    if (risk) throw new OperatorError("conflict", risk);
+  };
+
+  /** A free piece id from words: not an experiment's, a piece's, a page's or the site's own. */
+  const freeId = (lab: Found, doc: Record<string, unknown>, from: string) => {
+    const taken = new Set([...experimentNames(lab), ...SITE_RESERVED, ...[doc.pieces, doc.pages].flatMap((l) => (Array.isArray(l) ? l.map((e) => (e as { id?: string })?.id) : []))]);
+    const id = pageIdFrom(from);
+    let at = id;
+    for (let n = 2; taken.has(at) || existsSync(join(lab.path, "site", "posts", `${at}.md`)); n++) at = `${id}-${n}`;
+    return at;
+  };
+  const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+
+  /** Reads a link's page (and its picture) on this host before the change is queued, so a slow site holds nothing up. */
+  async function readLink(address: string): Promise<{ title: string; line: string; picture: { ext: string; bytes: Buffer } | null; problem: string | null }> {
+    const host = new URL(address).host;
+    try {
+      const page = await fetchPublic(address, opts.fetch);
+      const found = page.type.includes("html") ? linkDetails(page.body.toString("utf8"), page.url) : { title: host, line: "", picture: null };
+      const image = found.picture ? await fetchPublic(found.picture, { ...opts.fetch, maxBytes: 2_000_000 }).catch(() => null) : null;
+      const ext = image && PICTURE_EXT[image.type as keyof typeof PICTURE_EXT];
+      return { title: found.title, line: found.line, picture: image && ext ? { ext, bytes: image.body } : null, problem: null };
+    } catch (error) {
+      return { title: host, line: "", picture: null, problem: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async function takePicture(lab: Found, id: string, did: string[]): Promise<Buffer | null> {
+    if (!experimentNames(lab).includes(id)) throw new OperatorError("not_found", `Only an experiment's picture can be taken; there's no experiment called ${id}.`);
+    try {
+      return await capture(join(lab.path, "experiments"), id);
+    } catch (error) {
+      did.push(`Couldn't take ${id}'s picture (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); it keeps ${coverOf(lab.path, id) ? "its picture" : "its title card"}.`);
+      return null;
+    }
+  }
+
+  async function savePicture(lab: Found, id: string, png: Buffer, did: string[]): Promise<void> {
+    setCover(lab, id, ".png", png);
+    await commitSite(lab, `Take a picture of ${id} for the site`, ["site/covers"], did);
+    did.push(`Took ${id}'s picture from it running.`);
+  }
+
+  const backgroundPictures = new Map<string, Map<string, string[]>>();
+  async function takeBackgroundPicture(lab: Found, id: string): Promise<void> {
+    const did: string[] = [];
+    try {
+      const png = await takePicture(lab, id, did);
+      if (png) await serial(async () => {
+        await ready(lab, did);
+        const piece = siteViewOf(lab, []).pieces.find((candidate) => candidate.id === id);
+        if (piece?.shown && !piece.cover && experimentNames(lab).includes(id)) await savePicture(lab, id, png, did);
+      });
+    } catch (error) {
+      did.push(`Couldn't save ${id}'s picture: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (did.length) {
+      const pictures = backgroundPictures.get(lab.path) ?? new Map<string, string[]>();
+      pictures.set(id, did);
+      backgroundPictures.set(lab.path, pictures);
+    }
+  }
+
+  function setCover(lab: Found, id: string, ext: string, bytes: Buffer): void {
+    for (const other of COVER_TYPES) if (other !== ext) rmSync(join(lab.path, "site", "covers", `${id}${other}`), { force: true });
+    writeWhole(join(lab.path, "site", "covers", `${id}${ext}`), bytes);
+  }
+
   return {
+    async site() {
+      siteOff();
+      return serial(async () => {
+        const lab = await need();
+        const did: string[] = [];
+        let plan = upToDatePlan(lab.path, templateDir);
+        if (plan.write.length) {
+          await ready(lab, did);
+          plan = upToDatePlan(lab.path, templateDir);
+        }
+        if (plan.write.length) {
+          bringUpToDate(lab.path, templateDir, plan, lab.title, experimentNames(lab));
+          did.push(`Added the site's files to the Lab (${plan.write.length} ${plan.write.length === 1 ? "file" : "files"}); every experiment starts hidden.`);
+          await commitSite(lab, "Add the files for the Lab's own site", plan.write.map((w) => w.to), did);
+        }
+        if (plan.kept.length) did.push(`Left ${plan.kept.join(", ")} as ${plan.kept.length === 1 ? "it is: it was" : "they are: they were"} changed by hand.`);
+        const pictures = backgroundPictures.get(lab.path);
+        if (pictures) did.push(...[...pictures.values()].flat());
+        const view = siteViewOf(lab, did);
+        backgroundPictures.delete(lab.path);
+        return view;
+      });
+    },
+
+    async changeSite(change) {
+      siteOff();
+      if (change.op === "ask") {
+        const lab = await need();
+        const view = siteViewOf(lab, []);
+        const page = view.pages.find((p) => p.id === change.page);
+        if (!page) throw new OperatorError("not_found", `There's no page called ${change.page}.`);
+        if (!opts.siteIris) throw new OperatorError("unavailable", "Iris isn't on this host (she needs the Agent SDK coordinator). Your words are kept, and tapping still works.");
+        const reply = await opts.siteIris(siteIrisPrompt(view, page, change.words)).catch((error: unknown) => {
+          throw new OperatorError("unavailable", `Iris couldn't answer (${error instanceof Error ? error.message : String(error)}). Your words are kept, and tapping still works.`);
+        });
+        const { change: arrange, said } = siteIrisChange(lab.path, view, page, reply);
+        if (!arrange) return { did: said, view };
+        const report = await this.changeSite(arrange);
+        return { ...report, did: [...said, ...report.did, "Only you can see it until you publish; Undo puts it back."] };
+      }
+      const link = change.op === "add-link" ? (addressProblem(new URL(change.address)) ?? (await readLink(change.address))) : null;
+      if (typeof link === "string") throw new OperatorError("invalid", `Your site links only to public https: addresses. ${link}`);
+      const picture = change.op === "cover" ? heldPictures([change.picture])[0] : null;
+      return serial(async () => {
+        const lab = await need();
+        const did: string[] = [];
+        await ready(lab, did);
+        const doc = readDoc(lab.path);
+        if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Open Your site again, or fix the file.");
+        const names = experimentNames(lab);
+        if (change.op === "capture") {
+          const png = await takePicture(lab, change.piece, did);
+          if (png) {
+            await ready(lab, did);
+            await savePicture(lab, change.piece, png, did);
+          }
+        } else if (change.op === "cover") {
+          if (!names.includes(change.piece) && !(Array.isArray(doc.pieces) && doc.pieces.some((p) => (p as { id?: unknown })?.id === change.piece))) throw new OperatorError("not_found", `There's no piece called ${change.piece}.`);
+          setCover(lab, change.piece, PICTURE_EXT[picture!.type], picture!.bytes);
+          did.push(`${change.piece} has your picture now.`);
+          await commitSite(lab, `Use the operator's picture for ${change.piece}`, ["site/covers"], did);
+        }
+        const files = ["site/site.json"];
+        const pieces = (Array.isArray(doc.pieces) ? doc.pieces : (doc.pieces = [])) as Record<string, unknown>[];
+        const entry = "piece" in change ? pieces.find((p) => p?.id === change.piece) : undefined;
+        let undo: SiteChange | undefined;
+        const mark = did.length;
+        if (change.op === "add-link" && link) {
+          const id = freeId(lab, doc, new URL(change.address).hostname.replace(/^www\./, ""));
+          pieces.push({ id, kind: "link", shown: true, address: change.address, title: link.title, ...(link.line ? { line: link.line } : {}) });
+          if (link.picture) {
+            setCover(lab, id, link.picture.ext, link.picture.bytes);
+            files.push("site/covers");
+          }
+          did.push(link.problem ? `Couldn't read ${new URL(change.address).host} (${link.problem}); the link is named by its address. Change its name and line below.` : `Added a link to ${link.title}${link.picture ? ", with its picture" : ""}. Change its name, line or picture below.`);
+          undo = { op: "remove-piece", piece: id };
+        } else if (change.op === "add-post") {
+          const id = freeId(lab, doc, change.title ?? change.words.split(/\s+/).slice(0, 6).join(" "));
+          writePostFile(lab.path, id, { title: change.title, date: today(), words: change.words });
+          pieces.push({ id, kind: "post", shown: true });
+          files.push(`site/posts/${id}.md`);
+          did.push(`Added the post ${change.title ?? id}, dated today; it goes up when you publish.`);
+          undo = { op: "remove-piece", piece: id };
+        } else if (change.op === "edit-post") {
+          const was = entry?.kind === "post" ? readPostFile(lab.path, change.piece) : null;
+          if (!was) throw new OperatorError("not_found", `There's no post called ${change.piece}.`);
+          writePostFile(lab.path, change.piece, { title: change.title, date: was.date, words: change.words });
+          files.push(`site/posts/${change.piece}.md`);
+          did.push(`Saved the post ${change.title ?? change.piece}; it keeps its date.`);
+          undo = { op: "edit-post", piece: change.piece, words: was.words, ...(was.title ? { title: was.title } : {}) };
+        }
+        // A look made from words is checked however it arrives (Iris, Undo or the API): it must read before it is saved.
+        const look = change.op === "arrange" && change.look && typeof change.look === "object" ? checkLook(lab.path, change.look) : null;
+        if (typeof look === "string") throw new OperatorError("invalid", look);
+        const done = applyChange(doc, look && change.op === "arrange" ? { ...change, look: look.look } : change, { experiments: names });
+        if (change.op === "remove-piece" && entry?.kind === "post") {
+          const post = readPostFile(lab.path, change.piece);
+          rmSync(join(lab.path, "site", "posts", `${change.piece}.md`), { force: true });
+          files.push(`site/posts/${change.piece}.md`);
+          if (done.undo?.op === "restore-piece") done.undo.post = post?.source ?? null;
+        }
+        if (change.op === "restore-piece" && change.post !== null) {
+          writeWhole(join(lab.path, "site", "posts", `${String(change.entry.id)}.md`), change.post);
+          files.push(`site/posts/${String(change.entry.id)}.md`);
+        }
+        undo ??= done.undo;
+        if (change.op !== "capture" && change.op !== "cover") {
+          writeDoc(lab.path, doc);
+          did.push(...done.did);
+          await commitSite(lab, `Site: ${(did[mark] ?? done.did[0])?.replace(/\.$/, "").slice(0, 70) ?? change.op}`, files, did);
+        }
+        // A piece switched on without a picture gets one taken from it running, after this change.
+        if (change.op === "show" && change.shown && names.includes(change.piece) && !coverOf(lab.path, change.piece)) {
+          did.push(`Taking ${change.piece}'s picture on this computer; until then it shows its title card.`);
+          void takeBackgroundPicture(lab, change.piece);
+        }
+        return { did, view: siteViewOf(lab, []), ...(undo ? { undo } : {}) };
+      });
+    },
+
+    async sitePreview() {
+      siteOff();
+      const lab = await need();
+      return serial(async () => previewOf((await prepareBuild(lab)).build));
+    },
+
+    async reviewPublish(input) {
+      siteOff();
+      const lab = await need();
+      return serial(async () => {
+        checkPublishRisk(lab);
+        const address = siteAddress(input.address);
+        const previous = publishedAddress(published(lab)) ?? lab.url;
+        if (previous && address.href !== previous) throw new OperatorError("conflict", "Use the Lab's existing public address so Publish replaces the site visitors already use.");
+        const review = input.preview ? reviewedBuild : await prepareBuild(lab);
+        if (!review || (input.preview && input.preview !== review.build.id) || review.lab !== lab.path || review.doc !== JSON.stringify(document(lab))) {
+          throw new OperatorError("conflict", "The preview changed; open a fresh preview before publishing.");
+        }
+        // Include experiments since removed or renamed locally: an old Worker can still have them.
+        const history = await run("git", ["-C", lab.path, "log", "--all", "--format=", "--name-only", "--", "experiments/*/experiment.json"], lab.path);
+        const historical = history.ok ? [...history.out.matchAll(/^experiments\/([a-z0-9][a-z0-9-]{0,62})\/experiment\.json$/gm)].map((match) => match[1]) : [];
+        const legacy = await legacyPieces(address, [...new Set([...experimentNames(lab), ...historical])], opts.fetch);
+        const warning = legacy.names.length ? [`The old Lab still shows: ${legacy.names.join(", ")}.`] : [];
+        if (legacy.uncertain) warning.push("The host couldn't check every old experiment at this address.");
+        if (warning.length) warning.push("If an old Worker is live at this address, publishing replaces it and keeps its stored data, but visitors start fresh in their own browsers.");
+        confirmation = { token: randomBytes(24).toString("base64url"), address, name: workerName(lab.path), expires: Date.now() + 10 * 60_000 };
+        return { confirmation: confirmation.token, address: address.href, preview: previewOf(review.build), legacy: warning };
+      });
+    },
+
+    async confirmPublish(token) {
+      siteOff();
+      const lab = await need();
+      return serial(async () => {
+        const press = confirmation;
+        const review = reviewedBuild;
+        if (!press || press.token !== token || press.expires < Date.now() || !review || review.lab !== lab.path) {
+          throw new OperatorError("conflict", "This confirmation has expired; review what will change again.");
+        }
+        confirmation = undefined;
+        sendingSite = true;
+        try {
+          checkPublishRisk(lab);
+          if (press.name !== workerName(lab.path) || review.doc !== JSON.stringify(document(lab)) || review.digest !== buildDigest(review.build.dir)) {
+            throw new OperatorError("conflict", "The preview changed; open a fresh preview before publishing.");
+          }
+          const doc = document(lab);
+          const shown = new Set(review.build.shown);
+          const publicPages = review.build.shown.filter((id) => review.build.files.includes(`${id}/index.html`));
+          const pieces = Array.isArray(doc.pieces) ? (doc.pieces as Record<string, unknown>[]).filter((p) => p && typeof p.id === "string" && shown.has(p.id)) : [];
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, env, network: opts.fetch, wrangler: opts.wrangler });
+          const address = press.address.href;
+          try {
+            writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
+          } catch {
+            throw new OperatorError("unavailable", "The new version answered, but Arcadia couldn't record its live address on this host.");
+          }
+          return { address, view: siteViewOf(lab, []) };
+        } catch (error) {
+          if (error instanceof OperatorError) throw error;
+          throw new OperatorError("unavailable", "Publish couldn't finish checking the build or recording its live address.");
+        } finally {
+          sendingSite = false;
+        }
+      });
+    },
+
+    publishing: () => sendingSite,
+
+    async siteCover(piece) {
+      siteOff();
+      const lab = await need();
+      const file = coverOf(lab.path, piece);
+      return file ? { bytes: readFileSync(join(lab.path, file)), type: TYPES[extname(file)] ?? "application/octet-stream" } : null;
+    },
+
     async view() {
       const lab = await find();
       // The crew's merged work shows up here: the Lab follows GitHub's main at most once a minute.
@@ -842,13 +1202,14 @@ export function createLab(opts: LabOptions): Lab {
       const root = projectsRoot(env);
       const github = lab ? await origin(lab.path) : null;
       return {
-        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github, url: lab.url } : null,
+        lab: lab ? { slug: lab.slug, title: lab.title, shown: shownPath(lab.path), github, url: labSiteOn(env) ? publishedAddress(published(lab)) ?? null : lab.url } : null,
         experiments: lab ? experimentsOf(lab, new Map((await opts.source.portfolio()).projects.map((p) => [p.slug, p.title])), await openTasks(lab)) : [],
         suggestedFolder: shownPath(existsSync(join(root, "Dev")) ? join(root, "Dev") : root),
         githubLogin: lab ? null : await login(),
         pulls: lab && github ? await pulls(github) : [],
         copies: lab ? await copiesShown(lab) : [],
-        notice: lab ? syncProblem : null
+        notice: lab ? syncProblem : null,
+        ...(labSiteOn(env) ? { site: true } : {})
       };
     },
 
@@ -1160,6 +1521,14 @@ export function createLab(opts: LabOptions): Lab {
       };
       if (decoded[0] === KEYED) {
         const seg = decoded[1] ?? "";
+        // Your site's Preview: "s<build>.<token>", the build Publish will send, sandboxed throughout.
+        const built = /^s([0-9a-f]{12})\.(.+)$/.exec(seg);
+        if (built) {
+          const dir = labSiteOn(env) && tokenOk(`site/${built[1]}`, built[2]) ? buildDir(opts.stateDir, built[1]) : null;
+          if (!dir || (req.method !== "GET" && req.method !== "HEAD")) return notHere();
+          await servePreview(res, { dir, templateDir, base: `/lab/${KEYED}/${seg}/`, path: decoded.slice(2).join("/").replace(/\/$/, ""), slashed: pathname.endsWith("/"), query: queryOf(req.url) });
+          return true;
+        }
         // A pull request's preview is "p<number>.<token>", a worker's copy "w<id>.<token>"; the Lab itself is the bare token.
         const preview = /^p([1-9]\d{0,6})\.(.+)$/.exec(seg);
         const pr = preview ? Number(preview[1]) : null;

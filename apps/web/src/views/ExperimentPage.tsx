@@ -102,7 +102,7 @@ export function statusLine(x: LabExperiment, tasks: LabTask[], pulls: LabPull[])
   if (pulls.length) parts.push(`${pulls.length} waiting to merge`);
   if (parts.length === 0) parts.push(x.graduated ? `Now a project: ${x.graduated.title}` : "Nothing under way");
   const line = parts.join(" · ");
-  return x.share ? `${line}.` : `${line}. Not shared yet: the Lab isn't deployed.`;
+  return x.share ? `${line}.` : `${line}. No public share link yet.`;
 }
 
 function Head({ experiment: x, line }: { experiment: LabExperiment; line: string }) {

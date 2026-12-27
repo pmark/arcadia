@@ -93,7 +93,7 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
       return { value: problem ?? pushLine(s), problem };
     }
     case "digest":
-      return { value: digestWords(s.digestEveryMinutes), problem: null };
+      return { value: `${digestWords(s.digestEveryMinutes)}${s.quietNights ? ", quiet at night" : ""}`, problem: null };
     case "app-link":
       return s.appUrl ? { value: s.appUrl, problem: null } : { value: "Not set: pings carry no link", problem: null };
   }
@@ -492,23 +492,46 @@ function PushRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: 
 }
 
 function DigestRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: Saved }) {
-  const before = settings.digestEveryMinutes;
-  const [minutes, setMinutes] = useState(before);
+  const before = { minutes: settings.digestEveryMinutes, quiet: settings.quietNights };
+  const [draft, setDraft] = useState(before);
   const row = useRowSave(before, onSaved);
-  const write = (src: OperatorSource, value: number) => save({ digestEveryMinutes: value })(src);
-  const choices: number[] = DIGEST_CHOICES.includes(before as (typeof DIGEST_CHOICES)[number]) ? [...DIGEST_CHOICES] : [...DIGEST_CHOICES, before].sort((a, b) => a - b);
+  const on = (quiet: boolean | undefined) => (quiet ? "on" : "off");
+  // Only what changed travels, so a save or its Undo never rewrites the other choice.
+  const write = (src: OperatorSource, value: typeof before, from: typeof before) =>
+    save({
+      ...(value.minutes !== from.minutes ? { digestEveryMinutes: value.minutes } : {}),
+      ...(value.quiet !== from.quiet ? { quietNights: value.quiet } : {})
+    })(src);
+  const choices: number[] = DIGEST_CHOICES.includes(before.minutes as (typeof DIGEST_CHOICES)[number]) ? [...DIGEST_CHOICES] : [...DIGEST_CHOICES, before.minutes].sort((a, b) => a - b);
   return (
-    <RowForm save={row} onPropose={() => row.propose(minutes, readBack([{ label: "Ping at most", before: digestWords(before), after: digestWords(minutes) }]))} onConfirm={() => void row.confirm(write)}>
+    <RowForm
+      save={row}
+      onPropose={() =>
+        row.propose(
+          draft,
+          readBack([
+            { label: "Ping at most", before: digestWords(before.minutes), after: digestWords(draft.minutes) },
+            { label: "Quiet at night", before: on(before.quiet), after: on(draft.quiet) }
+          ])
+        )
+      }
+      onConfirm={() => void row.confirm(write)}
+    >
       <fieldset id={fieldDomId("digest", "window")} className="stack settings-choices" tabIndex={-1}>
         <legend className="t-label">New cards wait for one ping per window</legend>
         {choices
           .filter((m) => m <= DIGEST_MAX_MINUTES)
           .map((m) => (
             <label key={m} className="row">
-              <input type="radio" name="digest" checked={minutes === m} onChange={() => setMinutes(m)} /> {digestWords(m)}
+              <input type="radio" name="digest" checked={draft.minutes === m} onChange={() => setDraft((d) => ({ ...d, minutes: m }))} /> {digestWords(m)}
             </label>
           ))}
       </fieldset>
+      {settings.quietNights !== undefined && (
+        <label className="row">
+          <input type="checkbox" checked={draft.quiet === true} onChange={(e) => setDraft((d) => ({ ...d, quiet: e.target.checked }))} /> Hold pings from 10 PM to 7 AM, unless Arcadia's setup breaks
+        </label>
+      )}
       <p className="t-small">Cards still wait in the app at once; this limits only how often your phone is pinged.</p>
       <Confirm save={row} label="Save" />
     </RowForm>

@@ -25,7 +25,7 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
 import { createLabIdeas } from "./labIdeas.ts";
-import { createAgentSdkIris } from "./agentSdkRuntime.ts";
+import { createAgentSdkIris, createAgentSdkSiteIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
 import { liveAskCount } from "../../../src/loop/liveAsks.ts";
@@ -110,6 +110,8 @@ export interface LaunchDeps {
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
+  /** Whether pings that can wait are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   /** One ping per plan or board step back from the back burner (src/loop/returns.ts); absent pings nothing. */
   returnPing?: (pings: ReturnPing[]) => Promise<ReturnPing[] | void> | ReturnPing[] | void;
 }
@@ -125,6 +127,8 @@ export interface PrFlowDeps {
   everyMinutes: number;
   /** Sends one escalation ping; absent means none. */
   ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Whether its pings are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
@@ -332,6 +336,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     const reviewing = reviews?.active?.() ?? 0;
     if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
     if (flowBusy()) out.push("the PR sweep");
+    if (lab?.publishing()) out.push("your site publishing");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
@@ -387,6 +392,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           pulls: ghPullRequests,
           launch: opts.launch,
           ping: opts.prFlow.ping,
+          quietNow: opts.prFlow.quietNow,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
           autoMerge: opts.prFlow.autoMerge,
@@ -422,8 +428,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
-  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined }) : undefined;
-  // The Lab's idea board keeps ideas on the host; Iris reads them only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
+  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined, siteIris: coordinator && (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() === "agent-sdk" ? createAgentSdkSiteIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined }) : undefined;
+  // The Lab's idea board and Your site reach Iris only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
   const chat = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   const labIdeas = lab
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
@@ -467,7 +473,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {

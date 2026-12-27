@@ -27,6 +27,7 @@ import {
   DEFAULT_FLOW_SETTINGS,
   DRAFT_QUIET_MS,
   escalate,
+  holdEscalation,
   fixable,
   operatorMergeReason,
   placePrs,
@@ -58,6 +59,8 @@ export interface PrFlowApiLike {
   prFixTried(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
   /** Whether the worker that opened a draft is still on it; absent: unknown. */
   prDraftAuthor?(slug: string, pr: { headRef: string }): DraftAuthor;
+  /** Why it waits for the operator because of what it leaves out (src/loop/notBuilt.ts). */
+  prGapHolds?(slug: string, pr: { url: string; headRef: string }): string[];
   launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
 
@@ -84,6 +87,8 @@ export interface PrFlowOptions {
   launch?: unknown;
   /** Sends one escalation ping (Discord); absent means no pings. */
   ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Whether pings are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   /** Base URL of the app, for ping links. */
   appUrl?: string | null;
   /** Notes merges and archives in the owning Project's conversation. */
@@ -349,7 +354,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
             files = null;
           }
         }
-        const reason = operatorMergeReason(files, pr.labels, pr.headRef);
+        const owned = slugOf.get(prKey(pr));
+        const holds = [
+          ...((owned && opts.api.prGapHolds?.(owned, pr)) || []),
+          ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
+        ];
+        const reason = operatorMergeReason(files, pr.labels, pr.headRef, holds);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.
         if (!slugOf.get(prKey(pr))) pr.why = `Reviewed, green and merges cleanly. It needs your merge because no registered Project owns ${pr.repo}.`;
@@ -430,7 +440,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
 
-    const ping = escalate(ledger, prs, at, opts.appUrl);
+    const quiet = opts.quietNow?.(at) === true;
+    if (quiet) holdEscalation(ledger, prs);
+    const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
     opts.api.savePrFlowLedger(ledger);
     if (ping && opts.ping) {
       try {

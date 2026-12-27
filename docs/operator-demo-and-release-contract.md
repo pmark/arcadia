@@ -31,6 +31,9 @@ Observable software work should supply one Project proof set:
 - known-good Stable target, or an explicit reason none exists yet;
 - current Candidate target and source revision;
 - one-paragraph `What's changed` summary relative to Stable;
+- what the operator asked for that is not in it, from `docs/not-built.json`, or a
+  plain statement that nothing is (`docs/loop.md`, "What was asked for and isn't
+  built");
 - pull request or comparison link when one exists;
 - automated desktop and mobile screenshots for declared demonstration routes;
 - repository validation results and last verification time;

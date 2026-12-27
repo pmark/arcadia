@@ -73,7 +73,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
-    if (board.state !== "error") return <Reading what="the Focus Board" />;
+    if (board.state !== "error") return <Reading what="the Focus Board" card="wide" />;
     const selected = chosen?.kind === "card" ? allOpen.find((c) => c.id === chosen.id) : allOpen[0];
     const remaining = allOpen.filter((c) => c !== selected);
     return (
@@ -166,7 +166,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {!chosen && (priority.state === "reading" || recommended || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
-        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
+        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
@@ -624,7 +624,7 @@ function Stage({
         <section className="panel next-up stack" aria-labelledby="stage-title">
           <div className="row-tight stage-eyebrow">
             <span className="sr-only">{label}</span>
-            {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} />}
+            {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} />}
             {proj && <span className="t-label">{proj.title}</span>}
           </div>
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="sr-only">
@@ -647,7 +647,7 @@ function Stage({
       <section className="panel next-up stack" aria-labelledby="stage-title">
         <div className="row-tight stage-eyebrow">
           <span className="sr-only">{label}</span>
-          <Mark brand={brand} size="md" fallback={project?.title ?? step.project} />
+          <Mark brand={brand} size="md" fallback={project?.title ?? step.project} project={step.project} />
           <span className="t-label">{project?.title}</span>
         </div>
         <div className="row" style={{ alignItems: "flex-start" }}>
@@ -721,7 +721,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
               <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`${plan.title}, draft plan, ${proj.title}. Open it to start.`}>
                 <span className="step-line">
                   <Scope kind="project" brand={proj.brand}>
-                    <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                    <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                   </Scope>
                   <span className="step-title">{plan.title}</span>{" "}
                   <span className="t-small step-latest">Draft plan</span>
@@ -747,7 +747,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
               <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })}>
                 <span className="step-line">
                   <Scope kind="project" brand={proj.brand}>
-                    <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                    <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                   </Scope>
                   <span className="step-title">{plan.title}</span>
                   <span className="t-small step-latest">{plan.paused ? "Paused" : "Up next"}</span>
@@ -791,7 +791,7 @@ function WaitingCards({ cards, portfolio, unverified = false }: { cards: Decisio
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>
-                      <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                      <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                     </Scope>
                   )}
                   <span className="step-title">{withNames(c.title)}</span>{" "}
@@ -935,7 +935,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
       <section className="panel stack board-project" aria-labelledby={id} data-open={expanded ? "" : undefined}>
         <h2 className="board-project-head" style={{ margin: 0 }}>
           <button type="button" className="project-toggle" aria-expanded={expanded} aria-controls={`${id}-body`} onClick={() => setExpanded((v) => !v)}>
-            <Mark brand={brand} size="md" fallback={project.title} decorative />
+            <Mark brand={brand} size="md" fallback={project.title} project={project.slug} decorative />
             <span id={id} className="t-heading project-name">
               {project.title}
             </span>

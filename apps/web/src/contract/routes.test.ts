@@ -18,7 +18,8 @@ describe("operator routes", () => {
   it("covers every OperatorSource verb exactly once", () => {
     // A picture's address and bytes are served outside the JSON route table (handler.ts, ARTIFACT_PATH).
     // Server-side only: picture bytes, the coordinator's step rewrite and its draft_plan save (no HTTP route on purpose).
-    const notRoutes = new Set(["artifactUrl", "readArtifact", "reviseStep", "savePlan"]);
+    // A Project's icon bytes are served outside it too (handler.ts, PROJECT_ICON_PATH).
+    const notRoutes = new Set(["artifactUrl", "readArtifact", "readProjectIcon", "reviseStep", "savePlan"]);
     const verbs = Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)).sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
   });
@@ -27,6 +28,12 @@ describe("operator routes", () => {
     expect(matchRoute("GET", "/work-priority")?.name).toBe("workPriority");
     expect(matchRoute("POST", "/work-priority")).toBeNull();
     await expect(ROUTES.workPriority.call(createFixtureSource())).resolves.toBeNull();
+  });
+
+  it("exposes triage as a read that answers null while its switch is off", async () => {
+    expect(matchRoute("GET", "/triage")?.name).toBe("triage");
+    expect(matchRoute("POST", "/triage")).toBeNull();
+    await expect(ROUTES.triage.call(createFixtureSource())).resolves.toBeNull();
   });
 
   it("refuses unknown paths and methods", () => {

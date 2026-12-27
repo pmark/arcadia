@@ -26,9 +26,10 @@ describe("Settings links", () => {
 
   it("row ids are fixed: links in old pings and cards keep working", () => {
     // Changing this list breaks links already sent; add MOVED entries instead of renaming.
-    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look", "links"]);
+    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look", "icon", "links"]);
     expect(ROW_FIELDS.links).toEqual(["address"]);
     expect(ROW_FIELDS.look).toEqual(["colour", "mark"]);
+    expect(ROW_FIELDS.icon).toEqual(["choice", "path"]);
     expect(ROW_FIELDS.caps).toEqual(["at-once", "starts", "tries", "quiet", "longest", "auto", "pause", "day"]);
     for (const [from, to] of Object.entries(MOVED)) {
       expect(ROOM_ROWS).toContain(to);
