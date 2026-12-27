@@ -1125,7 +1125,9 @@ export function createLab(opts: LabOptions): Lab {
       return serial(async () => {
         checkPublishRisk(lab);
         const address = siteAddress(input.address);
-        const previous = publishedAddress(published(lab)) ?? lab.url;
+        const known = publishedAddress(published(lab)) ?? lab.url;
+        // Hand-written in lab.json, so its host may be in capitals.
+        const previous = known && URL.canParse(known) ? new URL(known).href : known;
         if (previous && address.href !== previous) throw new OperatorError("conflict", "Use the Lab's existing public address so Publish replaces the site visitors already use.");
         const review = input.preview ? reviewedBuild : await prepareBuild(lab);
         if (!review || (input.preview && input.preview !== review.build.id) || review.lab !== lab.path || review.doc !== JSON.stringify(document(lab))) {

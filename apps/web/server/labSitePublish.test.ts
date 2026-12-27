@@ -224,6 +224,18 @@ describe("Publish", () => {
     }
   });
 
+  it("takes the Lab's own address however lab.json writes its host, and no other", async () => {
+    const lab = fixtureLab();
+    writeFileSync(join(lab, "lab.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(lab, "lab.json"), "utf8")), url: "https://LAB.Example.workers.dev" }));
+    const h = await host(lab, { delivery: cloud().delivery });
+    try {
+      expect((await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target })).status).toBe(200);
+      expect((await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: "https://other.example.com" })).body.message).toMatch(/existing public address/);
+    } finally {
+      h.close();
+    }
+  });
+
   it("asks for one missing thing and passes owner-only keys solely to Wrangler for either address type", async () => {
     const fake = cloud({ login: false });
     const h = await host(fixtureLab(), { delivery: fake.delivery });
