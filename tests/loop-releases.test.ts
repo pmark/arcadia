@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findVersion, pageFingerprint, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
+import { findVersion, pageFingerprint, siteWatch, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -233,29 +233,30 @@ describe("a site with no version on the page", () => {
     const page1 = served("a1b2c3")().body;
     const page2 = served("a1b2c3")().body;
     expect(page1).not.toBe(page2);
-    expect(pageFingerprint(page1, page2).version).toBe(pageFingerprint(served("a1b2c3")().body, served("a1b2c3")().body).version);
-    expect(pageFingerprint(page1, page2).version).toMatch(/^page-[0-9a-f]{12}$/);
-    expect(pageFingerprint(page1, page2).version).not.toBe(pageFingerprint(served("d4e5f6")().body, served("d4e5f6")().body).version);
+    expect(pageFingerprint([page1, page2]).version).toBe(pageFingerprint([served("a1b2c3")().body, served("a1b2c3")().body]).version);
+    expect(pageFingerprint([page1, page2]).version).toMatch(/^page-[0-9a-f]{12}$/);
+    expect(pageFingerprint([page1, page2]).version).not.toBe(pageFingerprint([served("d4e5f6")().body, served("d4e5f6")().body]).version);
   });
 
   it("never counts a noisy page: five checks of a page that only changes by a token or a time add nothing past its baseline", async () => {
     const { api, state, readers, at, asked } = noPattern();
     const first = site(await api.checkReleases(readers));
     expect(first).toMatchObject({ outcome: "baseline" });
-    // Each check reads the page twice in a row to see what changes on every visit.
-    expect(asked.filter((url) => url.startsWith("https://ppn")).length).toBe(2);
+    // A fingerprint the record doesn't have yet is read six times before it is believed; one it has, twice.
+    expect(asked.filter((url) => url.startsWith("https://ppn")).length).toBe(6);
     for (let i = 0; i < 5; i++) {
       at(`2026-12-22T1${i}:00:00.000Z`);
       expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "same", version: first?.version });
     }
+    expect(asked.filter((url) => url.startsWith("https://ppn")).length).toBe(6 + 5 * 2);
     expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn").map((entry) => entry.kind)).toEqual(["baseline"]);
-    expect(readReleaseRecord(state).find((entry) => entry.project === "ppn")?.evidence.saw).toMatch(/parts compared, 1 that changed between two reads left out/);
+    expect(readReleaseRecord(state).find((entry) => entry.project === "ppn")?.evidence.saw).toMatch(/parts compared over 6 reads, 1 that changed between reads left out/);
   });
 
   it("reads a page that is mostly different on every visit as unreadable, never as releases", async () => {
     const { api, state, store, readers } = noPattern();
     store.site = () => ({ status: 200, body: ["<main>", ...Array.from({ length: 6 }, () => `offer ${Math.random()}`), "</main>"].join("\n") });
-    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", note: expect.stringContaining("between two reads in a row") });
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", note: expect.stringContaining("between reads in a row") });
     expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn")).toEqual([]);
   });
 
@@ -282,6 +283,64 @@ describe("a site with no version on the page", () => {
     expect(ppnRecord[1]).toMatchObject({ firstUsableAt: "2026-12-22T10:00:00.000Z", link: "https://ppn.example.com/", evidence: { read: "https://ppn.example.com/" } });
     const ppn = api.releases().projects.find((project) => project.slug === "ppn");
     expect(ppn?.tracked && ppn.releases.map((entry) => entry.version)).toEqual([seen.version]);
+  });
+
+  // A page that rotates variants: each read serves the next one in `order` (a random quote, an A/B test).
+  const rotating = (order: string) => {
+    let read = 0;
+    return () => {
+      const variant = order[read++ % order.length];
+      return { status: 200, body: served("a1b2c3")().body.replace("<h1>", `<blockquote>Quote ${variant}</blockquote>\n<h1>`) };
+    };
+  };
+
+  it("never counts a page's rotating variants as releases, even when one check sees only one variant and the next only another", async () => {
+    const { api, state, store, readers, at } = noPattern();
+    // The first check happens to see variant A on all six reads.
+    store.site = rotating("A");
+    const baseline = site(await api.checkReleases(readers))!;
+    expect(baseline).toMatchObject({ outcome: "baseline" });
+    // The next check sees only B on its first two reads; the fingerprint differs, so it reads on and sees A too.
+    store.site = rotating("BBABAB");
+    at("2026-12-22T10:00:00.000Z");
+    const learned = site(await api.checkReleases(readers))!;
+    expect(learned).toMatchObject({ outcome: "baseline", note: expect.stringContaining("left out from now on") });
+    expect(learned.version).not.toBe(baseline.version);
+    // From now on the quote is left out: only A, only B, or both, it is the same page.
+    for (const [i, order] of ["BB", "AA", "AB", "BA", "B"].entries()) {
+      store.site = rotating(order);
+      at(`2026-12-22T1${i + 1}:00:00.000Z`);
+      expect(site(await api.checkReleases(readers)), order).toMatchObject({ outcome: "same", version: learned.version });
+    }
+    expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn").map((entry) => entry.kind)).toEqual(["baseline", "baseline"]);
+    // A real build after that still counts.
+    store.site = () => ({ status: 200, body: rotating("AB")().body.replaceAll("a1b2c3", "d4e5f6") });
+    at("2026-12-23T10:00:00.000Z");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unconfirmed" });
+    at("2026-12-23T10:30:00.000Z");
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "release" });
+  });
+
+  it("learns a variant seen on two reads or more from the first check, and never remembers a part seen on one read only", () => {
+    const reads = ["ABAB", "AABB"].flatMap((order) => { const next = rotating(order); return [0, 1, 2, 3].map(() => next().body); });
+    const found = pageFingerprint(reads.slice(0, 4));
+    // Quote A and quote B: two parts learned; each read's request id appears once and is not remembered.
+    expect(found.learned).toHaveLength(2);
+    expect(found.shifted).toBe(false);
+    const again = pageFingerprint(reads.slice(4), { varying: new Set(found.learned), stable: new Set(found.kept) });
+    expect(again).toMatchObject({ version: found.version, learned: [], shifted: false });
+  });
+
+  it("starts a new baseline, never a release, when a site switches between a version pattern and comparing the page", async () => {
+    const { api, state, store, readers, at } = setUp();
+    store.site = { status: 200, body: served("a1b2c3")().body.replace("<head>", "<head>\n<meta name=\"build\" content=\"a1\">") };
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "baseline", version: "a1" });
+    api.updateSettings("ppn", { releases: [siteWatch(api.getProject("ppn").settings.releases ?? [], "https://ppn.example.com/", false)] });
+    at("2026-12-22T10:00:00.000Z");
+    const switched = site(await api.checkReleases(readers))!;
+    expect(switched).toMatchObject({ outcome: "baseline", version: expect.stringMatching(/^page-/) });
+    expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn").map((entry) => [entry.kind, entry.previous])).toEqual([["baseline", null], ["baseline", "a1"]]);
+    expect(api.releases().projects.find((project) => project.slug === "ppn")).toMatchObject({ releases: [] });
   });
 
   it("adds nothing when the site can't be reached, answers an error, or fails on the second read", async () => {
@@ -327,6 +386,14 @@ describe("how a project says its releases are recognized", () => {
     await expect(refusePrivateName("https://sneaky.example.com/", async () => ["93.184.216.34", "10.0.0.5"])).rejects.toThrow(/private or local/);
     await expect(refusePrivateName("https://ppn.example.com/", async () => ["93.184.216.34"])).resolves.toBeUndefined();
     await expect(refusePrivateName("https://gone.example.com/", async () => { throw new Error("ENOTFOUND"); })).rejects.toThrow(/couldn't be reached/);
+  });
+
+  it("keeps a site's version pattern when the site is named again without one, and drops it only with --no-pattern", () => {
+    const watched = [{ kind: "site" as const, url: "https://ppn.example.com/", version: "v(\\d+)" }];
+    expect(siteWatch(watched, "https://ppn.example.com/", undefined)).toEqual(watched[0]);
+    expect(siteWatch(watched, "https://ppn.example.com/", "build-(\\w+)")).toEqual({ kind: "site", url: "https://ppn.example.com/", version: "build-(\\w+)" });
+    expect(siteWatch(watched, "https://ppn.example.com/", false)).toEqual({ kind: "site", url: "https://ppn.example.com/" });
+    expect(siteWatch(watched, "https://other.example.com/", undefined)).toEqual({ kind: "site", url: "https://other.example.com/" });
   });
 
   it("is checked when a project's settings are saved", () => {

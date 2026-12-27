@@ -21,7 +21,7 @@ import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../a
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
-import { channelOf, type ReleaseWatch } from "../loop/releases.js";
+import { channelOf, siteWatch, type ReleaseWatch } from "../loop/releases.js";
 import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
@@ -1385,9 +1385,10 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
     .option("--app <bundleId>", "Its App Store app, by public bundle id")
     .option("--country <cc>", "The App Store country to read (default us)")
     .option("--site <url>", "A public https address of its website")
-    .option("--pattern <regex>", "With --site: a regular expression whose first (group) is the version the page serves (unset: the page itself is compared, leaving out what changes on every visit)")
+    .option("--pattern <regex>", "With --site: a regular expression whose first (group) is the version the page serves (a new site with none: the page itself is compared, leaving out what changes on every visit)")
+    .option("--no-pattern", "With --site: drop the site's version pattern and compare the page itself")
     .option("--clear", "Stop tracking this project's releases"))
-    .action((slug: string, options: Opts & { app?: string; country?: string; site?: string; pattern?: string; clear?: boolean }) => run(() => {
+    .action((slug: string, options: Opts & { app?: string; country?: string; site?: string; pattern?: string | false; clear?: boolean }) => run(() => {
       const loopApi = api(options);
       let watches = loopApi.getProject(slug).settings.releases ?? [];
       if (options.clear) watches = [];
@@ -1397,8 +1398,7 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       const put = (watch: ReleaseWatch) => { watches = [...watches.filter((had) => channelOf(had) !== channelOf(watch)), watch]; };
       if (options.app !== undefined) put({ kind: "app-store", bundleId: options.app, ...(options.country ? { country: options.country } : {}) });
       if (options.site !== undefined) {
-        // No pattern: the page itself is compared, with what changes on every visit left out.
-        put({ kind: "site", url: options.site, ...(options.pattern !== undefined ? { version: options.pattern } : {}) });
+        put(siteWatch(watches, options.site, options.pattern));
       }
       const changed = options.clear || options.app !== undefined || options.site !== undefined;
       const settings = changed ? loopApi.updateSettings(slug, { releases: watches }) : loopApi.getProject(slug).settings;
