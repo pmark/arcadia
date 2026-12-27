@@ -87,7 +87,7 @@ import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease }
 import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
-import { appOnlyRelease, closeLiveDeploys, foldDeploySteps, isDeployStep, stepDeploys } from "./deployStep.js";
+import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
@@ -1935,7 +1935,7 @@ export class LoopApi {
     // An open deploy step of the app's own project: its changes' pull requests say whether the running app has them.
     const isSelf = (slug: string) => isSelfProject({ slug }, this.env);
     const deployUrls = app ? steps.filter((step) => isDeployStep(step) && !step.doneAt && !step.keepOpen && isSelf(step.project))
-      .flatMap((step) => stepDeploys(step).filter((change) => appOnlyRelease(change.ship, this.env)).flatMap((change) => change.prs)) : [];
+      .flatMap((step) => stepDeploys(step).filter((change) => shipsWithApp(change.ship, this.env)).flatMap((change) => change.prs)) : [];
     const read = await readPrs([...urlsOf(steps), ...deployUrls], reader);
     const running = new Set<string>();
     for (const commit of new Set(deployUrls.flatMap((url) => { const pr = read.get(url); return pr?.mergeCommit ? [pr.mergeCommit] : []; }))) {

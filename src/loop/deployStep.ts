@@ -75,6 +75,28 @@ const GENERIC_WORDS = new Set(("a an the it its this that to from of with under 
   "run rebuild build restart start pull update updated install press use merge merged main latest new " +
   "app --frozen-lockfile").split(" "));
 
+/** Set to 1 to have changes that wait only for the beta channel raise a deploy step again. */
+export const BETA_DEPLOYS_ENV = "ARCADIA_BETA_DEPLOYS";
+const BETA_WORDS = new Set([...GENERIC_WORDS, ...("arcadia beta pilot channel release promote checked checks check pass passes passed ci green " +
+  "host hosts mac macs operator checkout repository repo commit revision sha merged-main-sha same automatically pick up in on at for before").split(" ")]);
+
+/**
+ * Whether a deploy note asks only for the beta channel: promote-beta.sh, and
+ * the beta machines picking it up. That script ships everything on main in
+ * one run, by hand, whenever the next beta goes out, so a step per change
+ * says nothing the next beta doesn't already cover. As narrow as
+ * appOnlyShip: any other command, setting or word keeps the step.
+ */
+export function betaOnlyShip(ship: string, env: NodeJS.ProcessEnv): boolean {
+  if (env[BETA_DEPLOYS_ENV] === "1" || ship.length >= 500) return false;
+  const promote = /(?<![\w./-])(?:bash )?(?:\.\/)?scripts\/pilot\/promote-beta\.sh(?![\w-])/g;
+  if (!promote.test(ship)) return false;
+  const rest = ship.replace(promote, " ").replace(/\barcadia-app (?:update|restart)(?![\w-])/g, " ");
+  // Only the beta machines' own arcadia-app restarts are the beta's: any other restart or build is a step of its own.
+  if (/[$=`|&]|--|\b(?:re)?(?:start|build|install|pull|press)\b/i.test(rest)) return false;
+  return (rest.toLowerCase().match(/[a-z0-9_.'’/-]+/g) ?? []).every((word) => BETA_WORDS.has(word.replace(/['’]s$/, "").replace(/[.]$/, "")));
+}
+
 /** The app pulls merged main and restarts on its own only under the supervisor with the PR flow's pull on (apps/web/server/serve.ts). */
 export function selfUpdatingApp(env: NodeJS.ProcessEnv): boolean {
   return env.ARCADIA_APP_SELF_RESTART === "1" && env.ARCADIA_PR_FLOW === "1" && env.ARCADIA_PR_FLOW_PULL !== "0";
@@ -85,6 +107,11 @@ export function selfShipCardLine(merged: boolean): string {
   return merged
     ? "This ships itself: once it merges, the operator app pulls main, rebuilds and restarts on its own when nothing is running. No deploy step."
     : "This ships itself: the operator app runs merged main on its own when nothing is running. No deploy step.";
+}
+
+/** The card line for a change that is only waiting for the beta channel. */
+export function betaCardLine(merged: boolean): string {
+  return `${merged ? "Once this merges, your own operator app updates itself" : "Your own operator app updates itself"}. Beta testers get it with the next beta release. No deploy step.`;
 }
 
 /** The board group deploy steps sit under. */
@@ -246,12 +273,20 @@ export function appOnlyRelease(ship: string, env: NodeJS.ProcessEnv): boolean {
   if (!MENTIONS_APP.test(ship) || NOT_THE_APP.test(ship)) return false;
   // A flag the app must be started with is a change the self-restart doesn't make.
   if ((ship.match(/(?<![\w-])--[\w-]+/g) ?? []).some((flag) => flag !== "--frozen-lockfile" && flag !== "--filter" && flag !== "--dir")) return false;
-  // The app restarts with the same environment: only a flag it already runs with is no change.
+  // The app restarts with the same environment: only a flag it already runs with, or one that is on by default, is no change.
   for (const assignment of ship.matchAll(/([\w.-]+)=([^\s,;)]*)/g)) {
-    if (!/^ARCADIA_\w+$/.test(assignment[1]) || assignment[2] !== "1" || env[assignment[1]] !== "1") return false;
+    const [, name, value] = assignment;
+    const on = env[name] === "1" || (ON_BY_DEFAULT.has(name) && env[name] !== "0");
+    if (!/^ARCADIA_\w+$/.test(name) || value !== "1" || !on) return false;
   }
   return true;
 }
+
+/** Flags older notes still name although the app has since turned them on for everyone (apps/web/server/labSite.ts). */
+const ON_BY_DEFAULT = new Set(["ARCADIA_LAB_SITE"]);
+
+/** A change the running app is proof of: it ships by the app alone, or waits only for the beta channel after it. */
+export const shipsWithApp = (ship: string, env: NodeJS.ProcessEnv): boolean => appOnlyRelease(ship, env) || betaOnlyShip(ship, env);
 
 /** A deploy step, by its code: launched, reworded or reopened ones included. */
 export function isDeployStep(step: BoardStep): boolean {
@@ -273,7 +308,7 @@ export interface LiveDeployFacts {
 /** Whether one change is in the operator app that is running now. */
 export function changeIsLive(slug: string, change: BoardDeploy, facts: LiveDeployFacts): boolean {
   // Only an app that pulls, builds and restarts itself onto merged main is proof: its running revision is what it built.
-  return selfUpdatingApp(facts.env) && facts.isSelf(slug) && change.prs.length > 0 && appOnlyRelease(change.ship, facts.env) &&
+  return selfUpdatingApp(facts.env) && facts.isSelf(slug) && change.prs.length > 0 && shipsWithApp(change.ship, facts.env) &&
     change.prs.every((url) => {
       const pr = facts.prs.get(url);
       return pr?.state === "merged" && !!pr.mergeCommit && facts.running.has(pr.mergeCommit);
