@@ -156,7 +156,7 @@ export interface Lab {
   askWithFiles(req: LabAskRequest, files: Picture[]): Promise<LabReport>;
   /** What Iris reads about one experiment (labIdeas.ts): its title and about, recent changes, page text, and the Lab's other experiments. */
   context(name: string): Promise<ExperimentContext>;
-  /** Your site (ARCADIA_LAB_SITE=1): opening brings a Lab made before sites up to date; it and each change commit like a new experiment. */
+  /** Opening Your site brings an older Lab up to date and commits the changes like a new experiment. */
   site(): Promise<LabSiteView>;
   changeSite(change: SiteChange): Promise<SiteChangeReport>;
   /** A piece's picture from site/covers/, or null. */
@@ -879,7 +879,7 @@ export function createLab(opts: LabOptions): Lab {
     left: build.left
   });
   const siteOff = () => {
-    if (!labSiteOn(env)) throw new OperatorError("not_found", "Your site is off on this host (ARCADIA_LAB_SITE=1 turns it on).");
+    if (!labSiteOn(env)) throw new OperatorError("not_found", "Your site is off on this host. Clear ARCADIA_LAB_SITE=0 to turn it back on.");
   };
 
   /** The Lab level with GitHub's and on main, as before a new experiment. */

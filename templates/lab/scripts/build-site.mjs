@@ -149,6 +149,7 @@ export function readSite(lab) {
   if (!existsSync(file)) return { site: { version: SITE_VERSION, pieces: [] }, pieces: [], problems: ["site/site.json is missing, so nothing is shown"] };
   let doc;
   try {
+    if (!plainFile(lab, "site", "site.json")) throw new Error("use a regular site settings file inside the Lab");
     doc = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     return { site: { version: SITE_VERSION, pieces: [] }, pieces: [], problems: [`site/site.json isn't JSON (${error.message}), so nothing is shown`] };
@@ -197,17 +198,26 @@ export function readPost(source) {
 
 const inside = (root, full) => full === root || full.startsWith(root + sep);
 
+/** Public inputs must be regular files with no links at any level below the Lab. */
+function plainFile(lab, ...parts) {
+  const root = realpathSync(lab);
+  const path = join(root, ...parts);
+  const st = lstatSync(path);
+  return inside(root, path) && st.isFile() && st.nlink === 1 && realpathSync(path) === path;
+}
+
 function experimentMeta(experiments, id) {
   const folder = join(experiments, id);
   try {
     // The folder itself, never a link (in or out of experiments/), and experiments/ inside the Lab.
     if (lstatSync(folder).isSymbolicLink() || !inside(realpathSync(dirname(experiments)), realpathSync(experiments))) return { problem: "is a link, not a folder of experiments/" };
     if (!statSync(folder).isDirectory()) return { problem: "isn't a folder" };
-    if (!lstatSync(join(folder, "index.html")).isFile()) return { problem: "has no index.html" };
+    if (!plainFile(dirname(experiments), "experiments", id, "index.html")) return { problem: "has no regular index.html" };
   } catch {
     return { problem: "isn't in experiments/" };
   }
   try {
+    if (!plainFile(dirname(experiments), "experiments", id, "experiment.json")) return { problem: "has no regular experiment.json" };
     const meta = JSON.parse(readFileSync(join(folder, "experiment.json"), "utf8"));
     if (!text(meta?.title)) return { problem: "has no title in experiment.json" };
     return { meta };
@@ -248,8 +258,7 @@ function copyCover(lab, work, id) {
   for (const ext of COVER_TYPES) {
     const src = join(lab, "site", "covers", `${id}${ext}`);
     try {
-      const st = lstatSync(src);
-      if (!st.isFile() || st.nlink > 1) continue;
+      if (!plainFile(lab, "site", "covers", `${id}${ext}`)) continue;
       mkdirSync(join(work, "covers"), { recursive: true });
       copyFileSync(src, join(work, "covers", `${id}${ext}`));
       return `covers/${id}${ext}`;
@@ -318,7 +327,7 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
       const file = join(lab, "site", "posts", `${piece.id}.md`);
       let read;
       try {
-        read = lstatSync(file).isFile() ? readPost(readFileSync(file, "utf8")) : { problem: "is a link" };
+        read = plainFile(lab, "site", "posts", `${piece.id}.md`) ? readPost(readFileSync(file, "utf8")) : { problem: "is a link" };
       } catch {
         read = { problem: "has no file in site/posts/" };
       }
@@ -351,7 +360,7 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
     try {
       // A real path equal to the plain one: no link anywhere on the way, and no hard link.
       ok =
-        !parts.some((s) => s === ".." || s.startsWith(".")) &&
+        !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) &&
         WEB_TYPES.has(extname(file).toLowerCase()) &&
         !kept(parts.at(-1)) &&
         realpathSync(src) === join(realpathSync(experiments), "_lab", ...parts) &&

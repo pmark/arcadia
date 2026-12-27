@@ -8,7 +8,9 @@ README.md once; these are the rules.
   small letters, numbers and dashes. Never touch another experiment's folder,
   and never change `experiments/_lab/`, `worker/` or `wrangler.jsonc` unless the
   task is about the Lab itself.
-- Nothing is public until the operator shows it. Never switch a piece on in
+- The operator switches pieces on in **Lab → Your site**, can try **Preview**,
+  then presses **Publish** and **Confirm Publish** to make them public.
+  A push to GitHub only runs checks. Never switch a piece on in
   `site/site.json` yourself, and never point `wrangler.jsonc` at anything but
   `public-site/` (built by `node scripts/build-site.mjs`). Keep notes, tests and
   check scripts in `notes/` or `tests/`, or name them `*.test.js` or `check.*`:
@@ -21,8 +23,8 @@ README.md once; these are the rules.
   `<script src="../_lab/lab.js"></script>`, then `await lab.get(key)`,
   `await lab.set(key, value)`, `await lab.remove(key)`, `await lab.keys()`.
   Values are JSON, up to 64 KB each. On the public site the same calls keep
-  values in the visitor's browser, and `lab.set` can fail (no room, or the
-  browser keeps nothing): catch it and keep playing.
+  each visitor's saves in their own browser on that device. If `lab.set`
+  fails because the browser cannot save, catch the error and keep playing.
 - Every piece runs in a sandbox with no origin of its own, in the Operator app
   and on the public site alike: no cookies, localStorage or reading the page
   around it. Load modules and fonts with relative addresses; they work.
