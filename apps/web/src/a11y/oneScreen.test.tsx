@@ -4,6 +4,7 @@
  * behind it, with Undo; and nothing pulls the operator out of their writing.
  */
 import "./dom.ts";
+import { Blob as NodeBlob } from "node:buffer";
 import { act } from "react";
 import axe from "axe-core";
 import { createRoot, type Root } from "react-dom/client";
@@ -18,11 +19,21 @@ import { threadKey } from "../contract/threads.ts";
 
 // The sample portfolio has changes waiting to merge; these tests bring their own work.
 vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, read: flow.read, act: vi.fn() }) }));
+vi.mock("../client/catchUp.ts", async (real) => ({ ...(await real<object>()), hostVoice: vi.fn(), unlockedPlayer: vi.fn() }));
+vi.mock("../client/talk.tsx", async (real) => {
+  const actual = await real<typeof import("../client/talk.tsx")>();
+  return { ...actual, useTalk: () => {
+    const talk = actual.useTalk();
+    return recapSend ? { ...talk, send: recapSend } : talk;
+  } };
+});
 
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { useBump } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
+const { hostVoice, unlockedPlayer } = await import("../client/catchUp.ts");
+let recapSend: ReturnType<typeof import("../client/talk.tsx").useTalk>["send"] | null = null;
 
 const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
   id, project: "ppn", taskId: null, kind: "failed", questionKey: `task:${id}`, title: `Blocked: Fix PR #1: Task ${id}`, body: "Blocked by GitHub Actions billing.", links: [], options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: `${id}-1`, ...extra
@@ -41,6 +52,13 @@ let reshape: ((portfolio: Portfolio) => Portfolio) | null = null;
 const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.trim() === words);
 const press = (words: string) => act(async () => button(words)!.click());
 const front = () => document.querySelector(".one-front h1")?.textContent;
+async function go(hash: string) {
+  await act(async () => {
+    history.replaceState(null, "", hash);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await vi.advanceTimersByTimeAsync(50);
+  });
+}
 
 let bump = () => {};
 function Refresh() {
@@ -70,10 +88,12 @@ async function draw(preparedSteps = false) {
 }
 
 beforeEach(() => {
+  history.replaceState(null, "", "#/");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   answers = [];
   priority = null;
   reshape = null;
+  recapSend = null;
   flow.view = PR_FLOW_OFF;
   flow.read = "ready";
   stale = false;
@@ -182,6 +202,72 @@ describe("the one calm screen", () => {
     expect(answers.map(([id, { optionId }]) => [id, optionId])).toEqual([["a", "unblocked"], ["b", "unblocked"]]);
   });
 
+  it("shows the same pending answer on every member's page and undoes it from there", async () => {
+    const billingCheck = card("f", {
+      kind: "fix-it", title: "GitHub checks stopped", options: [],
+      fixIt: {
+        check: "github-jobs", cause: "Unpaid bill", blocks: ["Running checks"],
+        action: { kind: "link", label: "Open GitHub billing", url: "https://github.com/settings/billing" },
+        closesWhen: "checks run again", command: "Check GitHub Actions", output: "No jobs started",
+        firstSeenAt: "2026-12-20T00:00:00Z", checkedAt: "2026-12-20T00:00:00Z"
+      }
+    });
+    open = [...open.slice(0, 2), billingCheck];
+    await draw();
+    await press("It's fixed");
+    const members = Array.from(document.querySelectorAll<HTMLAnchorElement>(".one-waiting a"), (link) => link.hash);
+    expect(members).toEqual(["#/focus/card/a", "#/focus/card/b", "#/focus/card/f"]);
+    const undo = () => document.querySelector<HTMLButtonElement>(".next-up [aria-label='Undo the group answer']");
+    for (const member of members) {
+      await go(member);
+      expect(undo()).not.toBeNull();
+    }
+    await act(async () => undo()!.click());
+    for (const member of members) {
+      await go(member);
+      expect(undo()).toBeNull();
+    }
+    await go("#/");
+    expect(button("It's fixed")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_MS + 50); });
+    expect(answers).toEqual([]);
+  });
+
+  it("offers desktop phone pairing from the calm screen's More menu", async () => {
+    await draw();
+    await act(async () => document.querySelector<HTMLButtonElement>(".more-button")!.click());
+    const pair = document.querySelector<HTMLAnchorElement>(".more-panel a[aria-label='Pair a phone']");
+    expect(pair?.textContent).toContain("Pair a phone");
+    expect(pair?.hash).toBe("#/pair");
+    await go(pair!.hash);
+    expect(document.querySelector("main h1")?.textContent).toContain("Pair a phone");
+  });
+
+  it("keeps the playing recap and replay across calm, project and display navigation", async () => {
+    const player = { play: vi.fn(async () => {}), pause: vi.fn(), onended: null as (() => void) | null };
+    recapSend = async (project) => ({
+      said: null,
+      storedOnly: false,
+      reply: { id: "recap", project, at: "2026-12-20T00:00:00Z", from: { kind: "persona", persona: "clara" }, parts: [{ kind: "text", text: "Here's what changed." }] }
+    });
+    vi.mocked(unlockedPlayer).mockReturnValueOnce(player as unknown as HTMLAudioElement);
+    vi.mocked(hostVoice).mockResolvedValueOnce(new NodeBlob(["test audio"]) as Blob);
+    await draw();
+    const recap = () => document.querySelector<HTMLButtonElement>(".catchup-fab")!;
+    await act(async () => { recap().click(); await vi.advanceTimersByTimeAsync(100); });
+    expect(recap().dataset.phase, document.querySelector(".catchup-note")?.textContent ?? undefined).toBe("playing");
+    await go("#/p/ppn");
+    expect(recap().dataset.phase).toBe("playing");
+    await go("#/display");
+    expect(recap()).toBeNull();
+    await go("#/");
+    expect(recap().dataset.phase).toBe("playing");
+    expect(player.play).toHaveBeenCalledTimes(1);
+    expect(player.pause).not.toHaveBeenCalled();
+    act(() => player.onended!());
+    expect(recap().dataset.phase).toBe("ready");
+  });
+
   it("says when one answer didn't go, and trying again sends only that one", async () => {
     open = open.slice(0, 2);
     refuse.add("b");
@@ -279,10 +365,21 @@ describe("the one calm screen", () => {
     expect(document.activeElement).toBe(box);
   });
 
-  it("keeps a request put off while it is open, even when it isn't one to bring forward now", async () => {
-    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["card:a", "card:gone"]));
-    await draw(); // "a" is open, inside the shared cause
-    expect(sessionStorage.getItem("arcadia.one.later")).toBe(JSON.stringify(["card:a"]));
+  it("keeps a deferred request in the list after the host holds it back and ranks it again", async () => {
+    open = [open[2]];
+    await draw();
+    expect(front()).toContain("Which blue");
+    await press("Not now");
+    priority = { revision: "held", rotationAvailable: false, ranked: [] };
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(sessionStorage.getItem("arcadia.one.later")).toBe(JSON.stringify(["card:q"]));
+    priority = null;
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(front()).toBe("Nothing else needs you.");
+    expect(document.querySelector(".one-held")?.textContent).toContain("Which blue");
+    open = [];
+    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    expect(sessionStorage.getItem("arcadia.one.later")).toBe("[]");
   });
 
   it("keeps finished changes put off across a refresh, before they are read again", async () => {

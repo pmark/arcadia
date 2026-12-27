@@ -64,24 +64,16 @@ const KNOWN: readonly KnownCause[] = [
     title: "GitHub needs a payment sorted out.",
     body: "It has stopped running checks, so finished work can't go out.",
     link: { label: "Open GitHub billing", url: "https://github.com/settings/billing" },
-    // A stopped task is titled by its work, so only its report counts; a question is asked in its title.
-    matches: (card) => (card.kind === "fix-it" ? isGitHubBill(card) : refusedOverBill(card.kind === "failed" ? card.body : card.title))
+    // A stopped task is titled by its work, so only its report counts.
+    matches: (card) => card.kind === "fix-it" ? isGitHubBill(card) : card.kind === "failed" && refusedOverBill(card.body)
   }
 ];
 
-/** "I'll fix billing, then re-run the checks": a question's own way to say the operator deals with the bill. */
-const DEALS_WITH_IT = /^(?:I['’]ll fix|I['’]ve fixed|I fixed|I have fixed) (?:the )?(?:GitHub )?(?:billing|bill|payment)\b/i;
-
 /**
  * What "It's fixed" means on one card: its own option for it, or null when it
- * has none. A question counts only when it asks about the bill itself and
- * exactly one of its options says the operator fixes it.
+ * has none. Worker questions always ask for their own answer.
  */
 export function fixedOption(card: DecisionCard): string | null {
-  if (card.kind === "needs-you") {
-    const says = refusedOverBill(card.title) ? card.options.filter((option) => DEALS_WITH_IT.test(option.label.trim())) : [];
-    return says.length === 1 ? says[0].id : null;
-  }
   // A fix-it card lists no options; the host takes "fixed" for every one and checks again at once.
   if (card.kind === "fix-it") return "fixed";
   // Only a task stopped by something outside it ("Try again: you confirm the blocker is fixed"), never an ordinary failure's retry.
