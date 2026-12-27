@@ -8,6 +8,7 @@ import { answersForTask } from "../src/loop/cards.js";
 import { addDeployStep } from "../src/loop/deployStep.js";
 import { syncOutsideRelease, type DeployHost } from "../src/loop/hostDeploy.js";
 import { launchTaskLocked } from "../src/loop/tick.js";
+import { returnUnstartedDeploy } from "../src/loop/recoverStuck.js";
 
 const revision = "a".repeat(40);
 const install = "pnpm arcadia go-broker install";
@@ -212,6 +213,32 @@ describe("Focus Board shared-host deploys", () => {
     await expect(h.launch()).rejects.toThrow("Deployment did not start: Launch this app release from the Focus Board");
     expect(h.card()).toBeUndefined();
     expect(h.writes).toEqual([]);
+    // The press was told why: no card stays behind, and the step can be launched once that is put right.
+    expect(h.api.listCards().filter((card) => !card.answer)).toEqual([]);
+    expect(h.task()).toMatchObject({ status: "ready", openCardId: null });
+    h.deployApp.owns = () => true;
+    await h.launch();
+    expect(h.card()).toBeDefined();
+  });
+
+  it("puts back a refused deploy an earlier version left on a card, never one that began", async () => {
+    const h = setup();
+    h.deployApp.owns = () => false;
+    await expect(h.launch()).rejects.toThrow("Deployment did not start");
+    const refusal = h.api.store.readCards().cards.find((card) => card.kind === "failed")!;
+    const leaveOnCard = (began: boolean) => {
+      h.api.store.updateCards((file) => { file.cards.find((card) => card.id === refusal.id)!.answer = null; });
+      h.api.store.updateProject("arcadia", (p) => {
+        const task = p.tasks.at(-1)!;
+        Object.assign(task, { status: "needs-you", openCardId: refusal.id });
+        if (began) task.attempts.at(-1)!.summary = "Deployment of abc incomplete. It broke.";
+      });
+      returnUnstartedDeploy(h.api.store, "arcadia", h.task().id, new Date());
+    };
+    leaveOnCard(false);
+    expect(h.task()).toMatchObject({ status: "ready", openCardId: null });
+    leaveOnCard(true);
+    expect(h.task()).toMatchObject({ status: "needs-you", openCardId: refusal.id });
   });
 
   it.each(["deny", "dirty", "frozen", "changed", "interrupted"])("does not deploy after %s", async (reason) => {

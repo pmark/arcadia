@@ -16,7 +16,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
-import { addDeployStep, appOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
+import { addDeployStep, appOnlyShip, betaCardLine, betaOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { cardGaps } from "./notBuilt.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
@@ -33,7 +33,7 @@ import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } fro
 import { buildPersonaBrief, personaName } from "./personas.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
-import { handBack, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
+import { handBack, returnUnstartedDeploy, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
 import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import type { CardsFile, LoopStore } from "./store.js";
@@ -799,9 +799,12 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     const gaps = cardGaps(plan, task, outcome, prs.length > 0);
     const gapText = gaps.lines.length > 0 ? `${gaps.lines.join("\n")}\n\n` : "";
     // The loop's own operator app pulls merged main and restarts itself: no step to launch, nothing to Allow.
-    const selfShips = !!noted && selfUpdatingApp(env) && isSelfProject(project, env) && appOnlyShip(noted, env);
-    const ship = selfShips ? null : noted;
-    let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : "";
+    const ownApp = !!noted && selfUpdatingApp(env) && isSelfProject(project, env);
+    const selfShips = ownApp && appOnlyShip(noted, env);
+    // Nor for the beta channel: its next release ships everything on main at once.
+    const betaShips = ownApp && !selfShips && betaOnlyShip(noted, env);
+    const ship = selfShips || betaShips ? null : noted;
+    let deployLine = selfShips ? `${selfShipCardLine(prs.length > 0)}\n` : betaShips ? `${betaCardLine(prs.length > 0)}\n` : "";
     if (ship) {
       try {
         addDeployStep(store.stateDir, project, task, ship, prs, at, gaps.missing);
@@ -1261,6 +1264,8 @@ export async function startTask(
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     applyOutcome(deps.store, slug, task.id, { kind: "failed", summary, retryable: !preparingRelease }, at);
+    // Whoever pressed Launch is told why right here, so no card is left behind asking about it.
+    if (preparingRelease) returnUnstartedDeploy(deps.store, slug, task.id, at);
     report.skipped = launchedBy === "loop" ? "worker failed to start" : summary;
     return null;
   }
