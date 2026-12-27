@@ -10,7 +10,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { boardFile, readBoard, BOARD_SCHEMA, type BoardFile, type BoardPrState, type BoardStep } from "../src/loop/board.js";
-import { appOnlyRelease, closeLiveDeploys, deployWords, type LiveDeployFacts } from "../src/loop/deployStep.js";
+import { appOnlyRelease, betaOnlyShip, closeLiveDeploys, deployWords, type LiveDeployFacts } from "../src/loop/deployStep.js";
 import type { LoopTask } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -74,6 +74,63 @@ describe("which ship notes the running app proves", () => {
       expect(appOnlyRelease(ship, {}), ship).toBe(false);
     }
     expect(appOnlyRelease("ARCADIA_BOARD_LAUNCH=1 arcadia loop serve", { ARCADIA_BOARD_LAUNCH: "1" })).toBe(true);
+  });
+});
+
+// Found 2026-12-27: "Deploy 16 merged changes" asked the operator for a beta release they had postponed.
+const BETA = "run scripts/pilot/promote-beta.sh from the Arcadia release checkout for the beta channel";
+describe("which ship notes wait only for the beta channel", () => {
+  it.each([
+    BETA,
+    "run scripts/pilot/promote-beta.sh from Arcadia main, then arcadia-app update on the beta Operator app host",
+    "run scripts/pilot/promote-beta.sh from the Arcadia checkout after main passes CI, then run arcadia-app restart on beta Operator hosts",
+    "run scripts/pilot/promote-beta.sh from Arcadia for the beta channel, then arcadia-app update on the pilot Operator Mac",
+    "run scripts/pilot/promote-beta.sh from the Arcadia repository after merge to release to the beta channel. Beta hosts pick it up automatically or via arcadia-app update",
+    "run scripts/pilot/promote-beta.sh from the Arcadia release checkout after the merged main commit passes its checks, then run arcadia-app update on the Operator Mac for the beta channel",
+    "run bash scripts/pilot/promote-beta.sh <merged-main-sha> from the release checkout"
+  ])("beta only: %s", (ship) => {
+    expect(betaOnlyShip(ship, SELF)).toBe(true);
+    expect(betaOnlyShip(ship, { ...SELF, ARCADIA_BETA_DEPLOYS: "1" })).toBe(false);
+  });
+
+  it.each([
+    APP,
+    `${BETA}, then scripts/services.sh restart`,
+    `${BETA}, then restart the Mac`,
+    `${BETA} && pnpm migrate`,
+    `${BETA}, then pnpm arcadia go-broker install`,
+    `${BETA} with ARCADIA_NEW_FLAG=1`,
+    `${BETA}, then save Coordinator = Relay in Settings`,
+    `${BETA}, then rotate the token`,
+    "run scripts/pilot/promote-beta.sh --force",
+    "run /tmp/scripts/pilot/promote-beta.sh from main",
+    "update the beta channel"
+  ])("not beta only: %s", (ship) => expect(betaOnlyShip(ship, SELF)).toBe(false));
+
+  it("leaves the step once the running app has the change, and keeps what is really left", () => {
+    const b = board([deployStep("DEPLOY-A", [
+      { n: 1, ship: BETA }, { n: 2, ship: "scripts/services.sh restart", title: "Restart the workers" }, { n: 3, ship: BETA },
+      { n: 4, ship: "run pnpm --filter arcadia-web build and start it with ARCADIA_LAB_SITE=1 arcadia loop serve" }
+    ], { taskId: "task_ready" })]);
+    // Change 3 merged but isn't running yet.
+    expect(closeLiveDeploys(b, facts([1, 2, 4], { task_ready: { status: "ready" } }, [1, 2, 3, 4]), NOW)).toEqual({ closed: [], trimmed: [{ code: "DEPLOY-A", live: 2 }] });
+    expect(b.steps[0].deploys!.map((change) => change.prs[0])).toEqual([U(2), U(3)]);
+    const only = board([deployStep("DEPLOY-B", [{ n: 1, ship: BETA }])]);
+    expect(closeLiveDeploys(only, facts([1]), NOW).closed).toEqual(["DEPLOY-B"]);
+    expect(closeLiveDeploys(board([{ ...deployStep("DEPLOY-C", [{ n: 1, ship: BETA }]), project: "lab" }]), facts([1]), NOW).closed).toEqual([]);
+  });
+
+  it("a flag that is on by default still counts as missing where the host turned it off", () => {
+    const ship = "ARCADIA_LAB_SITE=1 arcadia loop serve";
+    expect(appOnlyRelease(ship, {})).toBe(true);
+    expect(appOnlyRelease(ship, { ARCADIA_LAB_SITE: "0" })).toBe(false);
+  });
+
+  it("the board refresh reads those pull requests too", async () => {
+    const state = tempDir();
+    const api = new LoopApi(state, SELF, () => NOW);
+    writeFileSync(boardFile(state), JSON.stringify(board([deployStep("DEPLOY-A", [{ n: 1, ship: BETA }])])));
+    expect((await api.refreshBoard(async () => merged(1), { contains: async () => true })).deployed).toEqual(["DEPLOY-A"]);
   });
 });
 
