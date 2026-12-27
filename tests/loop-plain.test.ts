@@ -1021,13 +1021,21 @@ describe("plain-language asks", () => {
       const wt = { project: "Arcadia", workspace: tree, shellStartsInWorktree: true, repo: "pmark/arcadia" };
       for (const command of [
         "gh issue create --repo pmark/arcadia --title 'A bug' --body-file bug.md --label bug", "gh issue create --title 'A bug' --body 'What happens'",
-        "gh issue create -R pmark/arcadia -t x -b y -l 'bug,good first issue'",
+        "gh issue create -R pmark/arcadia -t x -b y -l 'bug,good first issue'", "gh issue create --title x --body 'see `@types/node`' && git status --short",
         "gh api repos/pmark/arcadia/issues --method POST -f 'title=A bug' -F body=@bug.md -f 'labels[]=bug' --jq .html_url"
       ]) expect(bash(command, wt), command).toMatchObject({ tier: "routine", sentence: expect.stringContaining("file a new issue") });
       for (const command of [
         "gh issue create --repo someone/else --title x --body y", "gh issue create --title x", "gh issue create --body y", "gh issue create --title x --body y --assignee someone",
         "gh issue create --title x --body y --web", "gh issue create --title x --body-file ping.md", "gh issue create --title 'cc @someone' --body y", "gh issue create --title x --body-file .env",
         "gh issue create --title x --body-file linked.md", "gh issue create --title x --body-file /etc/passwd", "gh issue create --title x --body-file missing.md", "cd /tmp && gh issue create --title x --body y",
+        // The file is read now and sent later: nothing beside it may change it in between.
+        "cp ping.md bug.md && gh issue create --title x --body-file bug.md", "cat ping.md > bug.md; gh issue create --title x --body-file bug.md", "git status --short; gh issue create --title x --body-file bug.md",
+        "cp ping.md bug.md && gh api repos/pmark/arcadia/issues --method POST -f title=x -F body=@bug.md",
+        // Backticks that don't make code on GitHub leave the name in plain sight.
+        "gh issue create --title x --body '\\\\`@someone\\\\`'", "gh issue create --title x --body '`@someone'", "gh issue create --title x --body 'a `\nb ` @someone ` c'", "gh issue create --title x --body '``@someone`'",
+        "gh issue create --title x --body y --body-file bug.md", "gh api repos/pmark/arcadia/issues --method POST -f title=x -f title=y -f body=z", "gh api repos/pmark/arcadia/issues --method POST -f title=x",
+        // What the shell would fill in isn't known yet.
+        'gh issue create --title x --body "$MESSAGE"', 'gh issue create --title x --body "$(cat ping.md)"', "gh issue create --title x --body $MESSAGE",
         "gh issue comment 1 --body x", "gh issue edit 1 --title x", "gh issue close 1", "gh issue reopen 1", "gh issue delete 1", "gh issue transfer 1 someone/else",
         "gh api repos/pmark/arcadia/issues/1/comments --method POST -f body=x", "gh api repos/pmark/arcadia/issues/1 --method PATCH -f title=x", "gh api repos/someone/else/issues --method POST -f title=x",
         "gh api repos/pmark/arcadia/issues --method POST -f title=x -f 'assignees[]=someone'", "gh api repos/pmark/arcadia/issues --method POST -f title=x -F body=@.env", "gh api repos/pmark/arcadia/issues --method POST -f body=x"
