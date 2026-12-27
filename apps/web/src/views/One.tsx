@@ -443,7 +443,8 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
   const cause = over ? whole : { ...whole, members: left };
   const key = `cause:${cause.id}`;
   const soon = usePendingAnswer(key);
-  const count = cause.members.length;
+  const listed = soon && soon.kind !== "failed" ? cause.members.filter(({ card }) => soon.pending.members?.includes(card.id)) : cause.members;
+  const count = listed.length;
   const kind = soon?.kind ?? null;
   const was = useRef(kind);
   // Its own steps are heard: the result with its Undo, and the question again after Undo.
@@ -468,10 +469,9 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
       if (failed) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
     });
   };
-  const listed = soon && soon.kind !== "failed" ? cause.members.filter(({ card }) => soon.pending.members?.includes(card.id)) : cause.members;
   const waiting = (
     <details className="record" open>
-      <summary className="t-small">{listed.length === 1 ? "One thing is waiting on this" : `${listed.length} things are waiting on this`}</summary>
+      <summary className="t-small">{count === 1 ? "One thing is waiting on this" : `${count} things are waiting on this`}</summary>
       <ul className="one-waiting t-small">
         {listed.map(({ card }) => (
           <li key={card.id}>

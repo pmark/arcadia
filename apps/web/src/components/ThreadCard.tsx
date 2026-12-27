@@ -29,7 +29,7 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
   const sealed = !!card.answer;
   // Answered elsewhere while one waited here: the waiting one is dropped, never sent.
   useEffect(() => {
-    if (sealed && soon && soon.kind !== "sending") undoAnswer(card.id);
+    if (sealed && soon && !soon.pending.members && soon.kind !== "sending") undoAnswer(card.id);
   }, [sealed, soon, card.id]);
 
   const plain = card.plain?.request ? card.plain : undefined;

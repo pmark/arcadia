@@ -53,8 +53,9 @@ function set(cardId: string, entry: Entry | null) {
   emit();
 }
 
-/** Starts one Undo window. An overlapping tap replaces a waiting answer, or waits for a send in progress. */
+/** Starts one Undo window. A waiting group must be undone before answering a member separately. */
 export function answerSoon(pending: Omit<PendingAnswer, "due">, send: () => Promise<unknown>, now = Date.now()): boolean {
+  if (answerKey(pending.cardId) !== pending.cardId) return false;
   const conflicts = new Set([pending.cardId, ...(pending.members ?? [])].map(answerKey));
   if ([...conflicts].some((key) => entries.get(key)?.state.kind === "sending")) return false;
   for (const key of conflicts) {

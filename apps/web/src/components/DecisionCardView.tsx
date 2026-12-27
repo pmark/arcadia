@@ -3,7 +3,7 @@ import { HelpOverTime } from "./HelpOverTime.tsx";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { isDeliberate } from "../design/deliberate.ts";
-import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
+import { answerSoon, answerStateOf, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { Mark } from "./Mark.tsx";
 import { Scope } from "./Scope.tsx";
@@ -55,7 +55,7 @@ function ReviewedCard(props: DecisionCardProps) {
     return <div className="stack" role="status">
       <p>This request changed.</p>
       <button type="button" className="btn" onClick={() => {
-        if (undoAnswer(card.id)) setRevision(card.selectionRevision);
+        if (answerStateOf(card.id)?.pending.members || undoAnswer(card.id)) setRevision(card.selectionRevision);
       }}>Review this request again</button>
     </div>;
   }
@@ -74,7 +74,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   const sealed = !!card.answer;
   // Answered elsewhere (another device, voice, Arcadia) while one waited here: the waiting one is dropped, never sent.
   useEffect(() => {
-    if (sealed && soon && soon.kind !== "sending") undoAnswer(card.id);
+    if (sealed && soon && !soon.pending.members && soon.kind !== "sending") undoAnswer(card.id);
   }, [sealed, soon, card.id]);
   const status = card.answer?.by === "arcadia" ? "idle" : sealed ? "done" : card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
   // DESIGN.md §6.4: up to four options. If the loop sends more, keep the

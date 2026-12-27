@@ -143,7 +143,7 @@ export function useCatchUp() {
     }
   }, [phase, slug, title, play, stop, release]);
 
-  return { phase, note, title: phase === "ready" ? recapTitle : title, press };
+  return { phase, note, title: phase === "idle" || phase === "failed" ? title : recapTitle, press };
 }
 
 export type CatchUp = ReturnType<typeof useCatchUp>;
