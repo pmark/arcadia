@@ -109,6 +109,8 @@ To try the one calm screen in place of Zen on this device, open Operator with `?
 
 When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
 
+After you answer a request on the calm screen, it says who has the work now and when to expect news. The time comes from how long the same kind of work took in that project lately; when nothing like it has finished recently, it says no time is known instead of guessing. In the list, running work shows **Late** once that time has passed, with what Arcadia is doing about it.
+
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
 ### The room display

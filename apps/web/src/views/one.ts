@@ -2,12 +2,13 @@
  * The one calm screen's order and words: what stands in front, and the list of
  * everything else Arcadia is holding. Pure, so the same choices are tested and
  * drawn. It invents nothing: a row says only what the host's own records say,
- * and never promises a time.
+ * and a time only where past runs give one (hearBack.ts).
  */
 import type { About, DecisionCard, Portfolio, ProjectSummary, RankedWork, Status, WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { groupByCause, type Cause } from "../design/causes.ts";
 import { ZEN_UNCHECKED, zenAsks, zenWords } from "./zen.ts";
+import { hearBackWhileRunning } from "./hearBack.ts";
 
 export type Front =
   | { kind: "cause"; key: string; cause: Cause }
@@ -150,9 +151,12 @@ function projectRows(project: ProjectSummary, asked: ReadonlySet<string>, now: n
     .map((task) => {
       const about: About = { kind: "task", id: task.id };
       const since = shortSince(task.startedAt, now);
-      if (task.state === "review") return row(task.id, task.title, { status: "waiting", glance: "Being checked", said: ["The work is done. It goes out once it has been checked and merged."], about });
+      if (task.state === "review") return row(task.id, task.title, { status: "waiting", glance: "Being checked", said: ["The work is done. It goes out once it has been checked and merged.", "No time is known for that yet."], about });
       if (task.state === "stuck") return row(task.id, task.title, { status: "blocked", glance: "Stuck", said: [oneLine(task.lastOutput) || "It stopped before it finished."], about });
-      return row(task.id, task.title, { status: "working", glance: since === "now" ? "Just started" : since || "Working", said: [oneLine(task.lastOutput) || "Being worked on now."], about });
+      // Who has it and when to expect news, from past runs; once that time passes the row says it is late and what Arcadia does.
+      const hear = hearBackWhileRunning(task, project, now);
+      const said = [oneLine(task.lastOutput) || "Being worked on now.", hear.who, hear.when, ...(hear.late ? [hear.late] : [])];
+      return row(task.id, task.title, { status: "working", glance: hear.late ? "Late" : since === "now" ? "Just started" : since || "Working", said, about });
     });
   const next = [
     ...(project.plans?.next ?? []).map((plan) =>
