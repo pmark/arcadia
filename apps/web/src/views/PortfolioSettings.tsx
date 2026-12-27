@@ -250,7 +250,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
   );
 }
 
-/** The "Always allow requests like this" rules a permission card saved: what each lets through, and Remove. */
+/** The rules the operator accepted and can remove. */
 function StandingAllowsPanel() {
   const rules = useRead("standing-allows", (s) => (s.standingAllows ? s.standingAllows() : Promise.resolve(null)));
   const { run, busy, error } = useWrite();
@@ -258,10 +258,10 @@ function StandingAllowsPanel() {
   return (
     <section className="panel stack settings-standing" aria-labelledby="standing-allows-title">
       <h2 id="standing-allows-title" className="t-subheading">
-        Always allowed
+        Standing rules
       </h2>
       <p className="t-small">
-        Requests you answered with "Always allow requests like this". Workers in every project do these without asking. Remove one and its requests ask again.
+        Arcadia uses these rules to answer matching requests across projects. Remove a rule to stop using it.
       </p>
       {!rules.data ? (
         rules.state === "error" ? <Failed error={rules.error} /> : <Reading what="the standing rules" />

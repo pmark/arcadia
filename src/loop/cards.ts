@@ -43,6 +43,7 @@ export interface RaiseCardInput {
   /** The ask in everyday words (plain.ts); words only. */
   plain?: PlainAsk;
   permissionRequestedAt?: string;
+  standingCandidate?: DecisionCard["standingCandidate"];
   /** Only on a fix-it card (fixIt.ts raises them). */
   fixIt?: FixIt;
 }
@@ -76,6 +77,7 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
     ...(input.permissionRequestedAt ? { permissionRequestedAt: input.permissionRequestedAt } : {}),
+    ...(input.standingCandidate ? { standingCandidate: input.standingCandidate } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
     observeWait: true,
     createdAt: now.toISOString(),
@@ -96,7 +98,8 @@ export function cardSelectionRevision(card: DecisionCard): string {
   const fixScope = fix && [fix.check, fix.cause, fix.blocks, fix.action, fix.closesWhen, fix.command];
   return createHash("sha256").update(JSON.stringify([
     card.id, card.project, card.taskId, card.questionKey, card.kind, card.title, card.body,
-    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision
+    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision,
+    ...(card.standingCandidate ? [card.standingCandidate] : [])
   ])).digest("hex");
 }
 
