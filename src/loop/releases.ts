@@ -199,13 +199,13 @@ export function readReleaseChecks(stateDir: string): Record<string, ReleaseCheck
 const key = (project: string, channel: string) => `${project} ${channel}`;
 
 /**
- * One channel's lines in the order its versions went live: those added later
- * (an import of past releases, appended whenever it ran) first, by when each
- * went live, then those read at the time, as written. So the last line is
- * still the newest version, whenever an import ran.
+ * Versions comparable to a live read, in order: imported App Store versions
+ * by release date, then live reads as recorded. Imported site deploys use
+ * commit SHAs and only contribute to the historical release record.
  */
 export function channelHistory(record: ReleaseEntry[], project: string, channel: string): ReleaseEntry[] {
-  const lines = record.filter((entry) => entry.project === project && entry.channel === channel);
+  const lines = record.filter((entry) => entry.project === project && entry.channel === channel
+    && !(entry.addedLater && channel.startsWith("site:")));
   const later = lines.filter((entry) => entry.addedLater).sort((a, b) => Date.parse(a.firstUsableAt ?? a.recordedAt) - Date.parse(b.firstUsableAt ?? b.recordedAt));
   return [...later, ...lines.filter((entry) => !entry.addedLater)];
 }

@@ -213,6 +213,31 @@ describe("production deploy checks on GitHub", () => {
     expect(raw(state)).toBe(before);
   });
 
+  it("starts a version-pattern site at a live baseline after importing deploy SHAs", async () => {
+    const { api, state, readers, live, at } = setUp();
+    api.updateSettings("midi", { releases: [] });
+    api.updateSettings("trek", { releases: [{ kind: "site", url: TREK.site, version: "build: ([a-z0-9]+)" }] });
+    await api.importPastReleases("trek", { since: SINCE, deploys: TREK }, readers);
+    let version = "build1";
+    const siteReaders = { ...live, site: async () => ({ status: 200, body: `build: ${version}` }) };
+    const check = async () => (await api.checkReleases(siteReaders)).results[0].outcome;
+
+    expect(await check()).toBe("baseline");
+    expect(readReleaseRecord(state).at(-1)).toMatchObject({ kind: "baseline", version: "build1", previous: null, firstUsableAt: null });
+    expect(await check()).toBe("same");
+    expect(api.releases({ since: SINCE }).count).toBe(1);
+
+    version = "build2";
+    at("2026-12-27T18:01:00.000Z");
+    expect(await check()).toBe("unconfirmed");
+    at("2026-12-27T18:02:00.000Z");
+    expect(await check()).toBe("release");
+    expect(readReleaseRecord(state).at(-1)).toMatchObject({
+      kind: "release", version: "build2", previous: "build1", firstUsableAt: "2026-12-27T18:01:00.000Z"
+    });
+    expect(api.releases({ since: SINCE }).count).toBe(2);
+  });
+
   it("a first deploy with nothing before it to compare with is unknown, and one whose comparison can't be read is too", async () => {
     const { api, state, readers } = setUp();
     const gh: GithubGet = async (apiPath) => {
