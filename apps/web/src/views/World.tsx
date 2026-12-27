@@ -54,7 +54,11 @@ const wasAway = () => Date.now() - (lastSeen() ?? 0) > AWAY_MS;
 /** Inside the one calm screen, and on what; null in the world. Kept with the browser's own Back. */
 type Inside = { front: string | null } | null;
 /** Back in the world without the operator's own Back: this place in the browser's history forgets what was open. */
-const forget = () => insideNow() && window.history.replaceState(null, "");
+const forget = () => {
+  if (!insideNow()) return;
+  const { world: _, ...rest } = window.history.state as Record<string, unknown>;
+  window.history.replaceState(rest, "");
+};
 const insideNow = (): Inside => (window.history.state as { world?: Inside } | null)?.world ?? null;
 
 export function World({ recap }: { recap?: React.ReactNode } = {}) {
