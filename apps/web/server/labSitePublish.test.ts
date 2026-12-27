@@ -81,7 +81,7 @@ const NEW = "22222222-2222-4222-8222-222222222222";
 /** Stand-ins for Wrangler and Cloudflare. `version` is what Cloudflare serves: "none" before a first deploy. */
 function cloud({ answer = true, login = true, legacy = false, version = "none", deploy = "ok", rollback = true, status = true }: { answer?: boolean; login?: boolean; legacy?: boolean; version?: string; deploy?: "ok" | "timeout" | "failed"; rollback?: boolean; status?: boolean } = {}) {
   let live: Buffer | undefined;
-  const at = { version };
+  const at = { version, answer };
   const wrangler = vi.fn<NonNullable<LabOptions["wrangler"]>>(async (args, dir, env) => {
     if (!login) return { kind: "login" };
     if (args[0] === "deployments") {
@@ -104,7 +104,7 @@ function cloud({ answer = true, login = true, legacy = false, version = "none", 
   });
   const get = vi.fn<NonNullable<NonNullable<LabOptions["fetch"]>["get"]>>(async (url) => {
     const isLegacy = legacy && url.pathname === "/secret/experiment.json";
-    const bytes = url.searchParams.has("build") ? (answer && live ? live : Buffer.from("old")) : Buffer.from("{}");
+    const bytes = url.searchParams.has("build") ? (at.answer && live ? live : Buffer.from("old")) : Buffer.from("{}");
     return {
       status: url.pathname === "/" || isLegacy ? 200 : 404,
       type: isLegacy ? "application/json" : "text/html",
@@ -179,7 +179,7 @@ describe("Publish", () => {
       ready = await review();
       const failed = await confirm(ready.body.confirmation);
       expect(failed.status).toBe(409);
-      expect(failed.body.message).toBe("Cloudflare received the build, but the new version didn't answer at the chosen address. There was no earlier version to put back.");
+      expect(failed.body.message).toBe("Cloudflare received the build, but the new version didn't answer at the chosen address. There was no earlier version to put back, so the new one may still be up; publish again to check it.");
       expect(fake.get.mock.calls.filter(([url]) => url.searchParams.has("build"))).toHaveLength(12);
       expect(existsSync(join(h.stateDir, "lab-site-published.json"))).toBe(false);
       expect(await h.shares()).toContainEqual(["rush", null]);
@@ -207,6 +207,23 @@ describe("Publish", () => {
       expect(ran.filter(([verb]) => verb === "rollback").map((args) => args[1])).toEqual(rolledBack ? [OLD] : []);
       if ("status" in given) expect(ran.map(([verb]) => verb)).not.toContain("deploy");
       expect(existsSync(join(h.stateDir, "lab-site-published.json"))).toBe(false);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("lets a first Publish to a custom domain that couldn't be confirmed be tried again there, and nowhere else", async () => {
+    const fake = cloud({ answer: false });
+    const h = await host(fixtureLab(), { delivery: fake.delivery });
+    const publish = async (address: string) => {
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address });
+      return h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+    };
+    try {
+      expect((await publish("https://lab.example.com")).body.message).toMatch(/didn't answer.*publish again to check it\.$/);
+      expect((await publish("https://other.example.com")).body.message).toMatch(/already live in Cloudflare at another address/);
+      fake.at.answer = true;
+      expect((await publish("https://lab.example.com")).status).toBe(200);
     } finally {
       h.close();
     }
