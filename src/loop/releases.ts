@@ -214,8 +214,8 @@ export function channelHistory(record: ReleaseEntry[], project: string, channel:
 export function judge(history: ReleaseEntry[], seen: { version: string; firstUsableAt: string | null; changes: string | null }, kind: ReleaseWatch["kind"]): { kind: "release" | "rollback" | "baseline"; previous: string | null } | null {
   const latest = history.at(-1);
   if (latest?.version === seen.version) return null;
-  // A site switched between a version pattern and comparing the page: the new reading starts a new baseline, never a release.
-  if (latest && kind === "site" && isPageVersion(latest.version) !== isPageVersion(seen.version)) return { kind: "baseline", previous: latest.version };
+  // A site switched between a version pattern, comparing the page and an imported deploy's commit: the new reading starts a new baseline, never a release.
+  if (latest && kind === "site" && siteVersionSpace(latest.version) !== siteVersionSpace(seen.version)) return { kind: "baseline", previous: latest.version };
   if (history.some((entry) => entry.version === seen.version)) return { kind: "rollback", previous: latest!.version };
   // A site's first read can't say when that version went up; the App Store says so for an app.
   if (!latest && kind === "site") return { kind: "baseline", previous: null };
@@ -357,6 +357,9 @@ export const PAGE_VARYING_MAX = 2_000;
 const partHash = (part: string) => createHash("sha256").update(part).digest("hex").slice(0, 16);
 /** A version found by comparing the page, not by a pattern. */
 export const isPageVersion = (version: string) => /^page-[0-9a-f]{12}$/.test(version);
+/** An imported production deploy's version is its full commit SHA, never what a live read of the site says. */
+const isDeployVersion = (version: string) => /^[0-9a-f]{40}$/.test(version);
+const siteVersionSpace = (version: string) => isPageVersion(version) ? "page" : isDeployVersion(version) ? "deploy" : "pattern";
 
 /**
  * The watch `releases watch --site` puts for an address. Naming a site

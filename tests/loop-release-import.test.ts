@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { parseVersionHistory, productionRun, visitorFile, type GithubGet } from "../src/loop/releaseImport.js";
-import { readReleaseRecord, recordFile, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
+import { judge, readReleaseRecord, recordFile, type AppReading, type ReleaseEntry, type ReleaseReaders } from "../src/loop/releases.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -211,6 +211,17 @@ describe("production deploy checks on GitHub", () => {
     const again = await api.importPastReleases("trek", { since: SINCE, deploys: TREK }, readers);
     expect(again.lines.every((line) => line.outcome === "already")).toBe(true);
     expect(raw(state)).toBe(before);
+  });
+
+  it("a site's first live read after imported deploys starts a baseline, never a release counted against a commit", () => {
+    const imported = { kind: "release", project: "trek", product: "Trek", channel: "site:https://trek.example.com/", version: sha(3), previous: null, changes: null, firstUsableAt: "2026-12-09T23:17:00Z", recordedAt: "2026-12-27T00:00:00Z", evidence: { read: "x", at: "2026-12-27T00:00:00Z", saw: "x" }, link: null, addedLater: true } as ReleaseEntry;
+    const read = (version: string) => ({ version, firstUsableAt: null, changes: null });
+    // A version pattern's reading and a page fingerprint each start their own baseline after an imported commit.
+    expect(judge([imported], read("2.4.0"), "site")).toEqual({ kind: "baseline", previous: sha(3) });
+    expect(judge([imported], read("page-0123456789ab"), "site")).toEqual({ kind: "baseline", previous: sha(3) });
+    // Once a live line follows, a new live version is a release as before.
+    const live = { ...imported, kind: "baseline", version: "2.4.0", previous: sha(3), addedLater: undefined } as ReleaseEntry;
+    expect(judge([imported, live], read("2.5.0"), "site")).toEqual({ kind: "release", previous: "2.4.0" });
   });
 
   it("a first deploy with nothing before it to compare with is unknown, and one whose comparison can't be read is too", async () => {
