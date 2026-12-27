@@ -75,6 +75,22 @@ describe("the list", () => {
     expect(new Set(rows.map(({ key }) => key)).size).toBe(rows.length);
   });
 
+  it("says who has running work and when to expect news, and once that time passes that it is late and what Arcadia does", () => {
+    const row = (recent: { startedAt: string; endedAt: string }[]) => {
+      const p = { projects: [{ ...portfolio.projects[0], recentTasks: recent.map((times, i) => ({ id: `r${i}`, title: "Earlier", persona: "ellis", outcome: "done", summary: null, links: [], session: false, ...times })) }] } as unknown as Portfolio;
+      return heldRows(p, [], [], null, [], NOW).find(({ key }) => key === "garden:t1")!;
+    };
+    // Nothing like it has finished lately: it says so, and is not late.
+    expect(row([])).toMatchObject({ glance: "40 min", said: ["Being worked on now.", "The builder has it.", expect.stringMatching(/^No time is known yet/)] });
+    // The builder's last run took an hour: news is expected in 20 minutes.
+    expect(row([{ startedAt: "2026-12-20T08:00:00Z", endedAt: "2026-12-20T09:00:00Z" }]).said[2]).toMatch(/^Expect news around .*about 1 h\.$/);
+    // It took 15 minutes: this one, 40 minutes in, is late, and says what Arcadia is doing.
+    const late = row([{ startedAt: "2026-12-20T08:00:00Z", endedAt: "2026-12-20T08:15:00Z" }]);
+    expect(late.glance).toBe("Late");
+    expect(late.said[2]).toMatch(/^News was expected around /);
+    expect(late.said[3]).toMatch(/^Late by 25 min\. Arcadia keeps watching it/);
+  });
+
   it("never calls it calm while a project can't be read, and lists that project", () => {
     const unread = { ...portfolio, projects: [...portfolio.projects, { slug: "lab", title: "Lab", unavailable: "Its record is damaged." }] } as unknown as Portfolio;
     expect([restWords(portfolio, 0, 0), restWords(portfolio, 1, 0), restWords(portfolio, 0, 1), restWords(unread, 0, 0)]).toEqual(["Nothing needs you.", "Nothing else needs you.", "Nothing needs you yet.", "One project can't be read right now."]);
@@ -85,7 +101,7 @@ describe("the list", () => {
 
   it("shows technical words only when asked for", () => {
     const row = heldRows({ projects: [{ slug: "g", title: "Garden", activeTasks: [{ id: "t9", title: "Fix src/app.ts for task_ab12", state: "building", lastOutput: "Ran `pnpm test`" }] }] } as unknown as Portfolio, [], [], null, [], NOW)[0];
-    expect(row).toMatchObject({ title: "A piece of work", said: ["Being worked on now."], exact: "Fix src/app.ts for task_ab12\nRan `pnpm test`" });
+    expect(row).toMatchObject({ title: "A piece of work", said: ["Being worked on now.", "Arcadia has it.", expect.stringMatching(/^No time is known yet/)], exact: "Fix src/app.ts for task_ab12\nRan `pnpm test`" });
     expect(inPlainWords("Water the beans", [], "x")).toEqual({ title: "Water the beans" });
   });
 

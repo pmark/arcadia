@@ -27,6 +27,7 @@ import {
   ZEN_UNCHECKED
 } from "./zen.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { hearBackAfterAnswer } from "./hearBack.ts";
 import { hasKeptDraft, RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
@@ -435,15 +436,23 @@ export function ZenAsk({
   // The result stays until the next ask arrives: while the answer waits with Undo, while it sends, and once it is sent.
   if (chosen) {
     const result = zenResult(card, chosen, project, projects);
+    // On the calm screen the operator closes the app on this: who has it now, and when they will hear back.
+    const now = Date.now();
+    const hear = later && soon?.kind !== "failed" ? hearBackAfterAnswer(card, chosen.optionId, project, card.answer ? Date.parse(card.answer.answeredAt) : now, now) : null;
     return (
       <section className="zen zen-ask" aria-labelledby="zen-ask-sentence">
         <Scope kind="project" brand={project?.brand ?? null}>
           <div className="panel zen-panel stack">
             {whereRow}
-            <h1 id="zen-ask-sentence" className="t-title row" tabIndex={-1} ref={heading}>
+            <h1 id="zen-ask-sentence" className="t-title row" tabIndex={-1} ref={heading} aria-describedby={hear ? "zen-hear-back" : undefined}>
               <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
               <span role="status">{soon?.kind === "failed" ? "That didn't go through." : result}</span>
             </h1>
+            {hear && (
+              <p id="zen-hear-back" className="zen-line">
+                {hear.who} {hear.when}
+              </p>
+            )}
             {soon?.kind === "waiting" && (
               <button type="button" className="btn btn-large" onClick={() => undoAnswer(card.id) && setChosen(null)}>
                 Undo

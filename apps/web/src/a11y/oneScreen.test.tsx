@@ -8,7 +8,7 @@ import { act } from "react";
 import axe from "axe-core";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CardAnswerInput, DecisionCard, OperatorSource } from "../contract/operator.ts";
+import type { CardAnswerInput, DecisionCard, OperatorSource, Portfolio } from "../contract/operator.ts";
 import { adoptOneScreenLink, oneScreenOn } from "../client/oneScreen.ts";
 import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import type { HostWorkPriority } from "../../../../src/loop/workStatus.ts";
@@ -35,6 +35,8 @@ let open: DecisionCard[];
 let answers: [string, CardAnswerInput][];
 let refuse: Set<string>;
 let priority: HostWorkPriority | null = null;
+/** Changes the sample portfolio a test reads, when set. */
+let reshape: ((portfolio: Portfolio) => Portfolio) | null = null;
 const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.trim() === words);
 const press = (words: string) => act(async () => button(words)!.click());
 const front = () => document.querySelector(".one-front h1")?.textContent;
@@ -50,6 +52,7 @@ async function draw(preparedSteps = false) {
   const source: OperatorSource = {
     ...fixtures,
     cards: async () => open,
+    portfolio: async () => (reshape ? reshape(await fixtures.portfolio()) : fixtures.portfolio()),
     workPriority: async () => priority,
     answerCard: async (id, input) => {
       if (refuse.has(id)) throw new Error("Host is busy");
@@ -69,6 +72,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   answers = [];
   priority = null;
+  reshape = null;
   flow.view = PR_FLOW_OFF;
   flow.read = "ready";
   stale = false;
@@ -339,5 +343,53 @@ describe("the one calm screen", () => {
     await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
     expect(front()).toBe("Which blue should the header use?");
     expect(document.activeElement).toBe(box);
+  });
+  describe("when the operator will hear back", () => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    /** The builder has the asking task; its runs here took `runs` minutes each, ending an hour ago. */
+    // Each test asks its own question: an answer still waiting with Undo belongs to its card.
+    const withRuns = (runs: number[], running: { id: string; startedMinAgo: number } | null = null, ask = "q-hear") => {
+      reshape = (portfolio) => ({
+        ...portfolio,
+        projects: portfolio.projects.map((project) => project.slug !== "ppn" ? project : {
+          ...project,
+          activeTasks: [
+            { id: "t-asks", title: "Pick the header blue", persona: "ellis", state: "stuck", pending: [] },
+            ...(running ? [{ id: running.id, title: "Tidy the footer", persona: "ellis" as const, state: "working" as const, startedAt: minutesAgo(running.startedMinAgo), pending: [] }] : [])
+          ],
+          recentTasks: runs.map((minutes, i) => ({ id: `r${i}`, title: "Earlier work", persona: "ellis" as const, outcome: "done" as const, startedAt: minutesAgo(60 + minutes), endedAt: minutesAgo(60), summary: null, links: [], session: false }))
+        })
+      });
+      open = [card(ask, { kind: "needs-you", taskId: "t-asks", title: "Which blue should the header use?", body: "", options: [{ id: "x", label: "Sky", consequence: "The builder uses sky blue." }, { id: "y", label: "Navy", consequence: "" }] })];
+    };
+    const hearing = () => document.getElementById("zen-hear-back")?.textContent ?? null;
+
+    it("after an answer says who has it, what happens next and when to expect news, from past runs", async () => {
+      withRuns([20, 30, 40]);
+      await draw();
+      await press("Sky");
+      expect(front()).toContain("Done. The builder uses sky blue.");
+      expect(hearing()).toMatch(/^The builder has it\. Expect news around \d{1,2}:\d\d [AP]M: the builder's last 3 runs here took about 30 min each\.$/);
+      expect(document.querySelector(".one-front h1")?.getAttribute("aria-describedby")).toBe("zen-hear-back");
+    });
+
+    it("says plainly that no time is known when nothing like it has run lately", async () => {
+      withRuns([], null, "q-hear-none");
+      await draw();
+      await press("Sky");
+      expect(hearing()).toBe("The builder has it. No time is known yet: nothing like it has finished here lately. You'll hear when it finishes or needs you.");
+    });
+
+    it("once that time has passed, the item says it is late and what Arcadia is doing about it", async () => {
+      withRuns([15], { id: "t-late", startedMinAgo: 45 }, "q-hear-late");
+      await draw();
+      const row = [...document.querySelectorAll<HTMLButtonElement>(".one-row")].find((el) => el.textContent?.includes("Tidy the footer"))!;
+      expect(row.querySelector(".one-glance")?.textContent).toBe("Late");
+      await act(async () => row.click());
+      const said = [...row.closest("li")!.querySelectorAll(".one-said p")].map((p) => p.textContent);
+      expect(said).toContain("The builder has it.");
+      expect(said.some((line) => /^News was expected around .*about 15 min\.$/.test(line ?? ""))).toBe(true);
+      expect(said.some((line) => /^Late by 30 min\. Arcadia keeps watching it\./.test(line ?? ""))).toBe(true);
+    });
   });
 });
