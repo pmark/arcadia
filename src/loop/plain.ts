@@ -1563,12 +1563,49 @@ const RG_SWITCH = /^-[nFiSsHhilwvxoqcIN]{1,10}$|^--(line-number|no-line-number|n
 const RG_NUMBER = /^(-[ABCm]|--(?:max-count|context|after-context|before-context|max-depth))$/;
 const RG_TYPE = /^(-[tT]|--type(?:-not)?)$/;
 const RG_GLOB = /^(-g|--i?glob)$/;
+/**
+ * "Only these files" ("*.test.ts", "docs/*vision*.md"): rg then also searches an ignored or hidden file of that name,
+ * though not inside ignored or hidden folders. So the name must end like source or a document, never like a key or
+ * settings, and no file named like a key may be there to match (keyWithin).
+ */
+const RG_ONLY_ENDING = /\.(tsx?|jsx?|mjs|cjs|css|html|md|swift|py|sh)$/i;
+const RG_ONLY = /^(?:[\w*][\w.*-]*\/){0,6}[\w*][\w.*-]*\.[a-z]+$/;
+/** More files than this are not looked through for keys: the search asks instead. */
+const KEY_SEARCH_MAX = 20_000;
+
+/**
+ * Whether a folder an "only these files" search covers holds a file named like
+ * a key with one of those endings ("credentials.ts", ".env.ts"): ignored or
+ * hidden, the pattern would still open it. Skips the folders rg skips.
+ */
+function keyWithin(place: string): boolean {
+  const waiting = [place];
+  let seen = 0;
+  while (waiting.length > 0) {
+    const folder = waiting.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      if (!fs.statSync(folder).isDirectory()) continue;
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return true;
+    }
+    for (const entry of entries) {
+      if ((seen += 1) > KEY_SEARCH_MAX) return true;
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith(".") && entry.name !== "node_modules") waiting.push(path.join(folder, entry.name));
+      } else if (RG_ONLY_ENDING.test(entry.name) && secretFile(entry.name)) return true;
+    }
+  }
+  return false;
+}
 
 /** Parse option values in order so none can take the place of a path check. */
 function rgPiece(args: string[], where: Where): Piece {
   const positional: string[] = [];
   let listing = false;
   let explicitPattern = false;
+  let only = false;
   let options = true;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -1590,7 +1627,11 @@ function rgPiece(args: string[], where: Where): Piece {
     if (value !== undefined) {
       if (RG_NUMBER.test(flag) && DIGITS.test(value)) continue;
       if (RG_TYPE.test(flag) && /^\w{1,20}$/.test(value)) continue;
-      // A positive glob can override ignore rules and expose ignored or hidden files.
+      // Any other positive glob can override ignore rules and expose ignored or hidden files.
+      if (RG_GLOB.test(flag) && value.length <= 120 && RG_ONLY.test(value) && RG_ONLY_ENDING.test(value) && !value.includes("..") && !secretFile(value)) {
+        only = true;
+        continue;
+      }
       if (RG_GLOB.test(flag) && /^![\w./*?-]{1,120}$/.test(value) && !value.startsWith("!/") && !value.split("/").includes("..")) continue;
       if (flag === "-e" || flag === "--regexp") {
         explicitPattern = true;
@@ -1600,8 +1641,10 @@ function rgPiece(args: string[], where: Where): Piece {
     return lookPiece("rg", args, where);
   }
   if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
-  const files = listing || explicitPattern ? positional : positional.slice(1);
-  return routineRead(files.length ? files : ["."], where);
+  const named = listing || explicitPattern ? positional : positional.slice(1);
+  const files = named.length ? named : ["."];
+  if (only && files.some((file) => routinePlaces(file, where)?.some((place) => keyWithin(path.join(where.root!, place))) ?? true)) return lookPiece("rg", args, where);
+  return routineRead(files, where);
 }
 
 /**
@@ -1844,7 +1887,7 @@ function gitPiece(args: string[]): Piece {
       return rest.length === 0 || (rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1])) ? { kind: "look" } : { kind: "unknown" };
     case "fetch":
       // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
-      return remoteNamed(rest) ? { kind: "catchup" } : { kind: "unknown" };
+      return remoteNamed(rest) ? { kind: "catchup", routine: ownFetch(rest) } : { kind: "unknown" };
     case "pull":
       return flags.some((flag) => flag === "--force" || flag === "-f") || !remoteNamed(rest) ? { kind: "unknown" } : { kind: "catchup" };
     case "rebase":
@@ -1882,6 +1925,26 @@ function gitPiece(args: string[]): Piece {
 const MAIN_LINE = /^(refs\/heads\/)?(main|master|trunk|develop|HEAD)$/;
 /** A remote by its name ("origin"), never a URL or a path. */
 const REMOTE_NAME = /^[A-Za-z][\w-]*$/;
+
+/**
+ * "git fetch origin main", or with that branch's own bookmark spelled out
+ * (main:refs/remotes/origin/main): it downloads the project's saved work and
+ * moves origin's bookmarks, adding any tag origin put on that work. It names no
+ * branch, file or tag of its own to change ("tag v1" is Git's way to ask for one).
+ */
+function ownFetch(rest: string[]): boolean {
+  const { flags, plain } = splitArgs(rest);
+  const [remote, ...refs] = plain;
+  return remote === "origin"
+    && flags.every((flag) => /^(-q|--quiet|--no-tags)$/.test(flag))
+    && !refs.includes("tag")
+    && refs.every((ref) => {
+      const [from, to, ...more] = ref.replace(/^\+/, "").split(":");
+      const branch = from.replace(/^refs\/heads\//, "");
+      return more.length === 0 && /^[A-Za-z0-9][\w./-]{0,120}$/.test(branch) && !branch.includes("..")
+        && (to === undefined || to === `refs/remotes/origin/${branch}`);
+    });
+}
 
 function remoteNamed(rest: string[]): boolean {
   const remote = splitArgs(rest).plain[0];
@@ -1937,9 +2000,15 @@ function ghPiece(args: string[], where: Where): Piece {
     return { kind: "github", change: verb === "rerun" ? "A test run starts again on GitHub" : verb === "cancel" ? "A test run on GitHub is stopped" : "A test run's record on GitHub is deleted" };
   }
   if (group === "workflow" && (verb === "enable" || verb === "disable")) return { kind: "github", change: "A GitHub workflow is switched on or off" };
-  // "gh repo view --json name…": which repository its own copy belongs to.
-  if (group === "repo" && verb === "view" && rest.every((arg, index) => (arg === "--json" && /^[a-zA-Z,]{1,200}$/.test(rest[index + 1] ?? "")) || (rest[index - 1] === "--json" && index > 0))
-    && where.confirmedCwd && where.cwds.every((cwd) => cwd === "")) return { kind: "look", routine: true, github: {} };
+  // "gh repo view --json name…": which repository its own copy belongs to, or the project's own by name ("gh repo view owner/name --json …").
+  if (group === "repo" && verb === "view") {
+    const named = rest[0] !== undefined && !rest[0].startsWith("-") ? rest[0] : null;
+    const options = named === null ? rest : rest.slice(1);
+    const own = named === null
+      ? where.confirmedCwd && where.cwds.every((cwd) => cwd === "")
+      : Boolean(where.repo) && ghRepoName(named) === where.repo!.toLowerCase();
+    if (own && options.every((arg, index) => (arg === "--json" && /^[a-zA-Z,]{1,200}$/.test(options[index + 1] ?? "")) || (index > 0 && options[index - 1] === "--json"))) return { kind: "look", routine: true, github: {} };
+  }
   if (group === "api" && ownRepoRead(args.slice(1), where)) return { kind: "look", routine: true, github: {} };
   if (group === "api") {
     const own = ownPullRequestPatch(args.slice(1), where);

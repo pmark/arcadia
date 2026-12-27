@@ -667,7 +667,7 @@ describe("plain-language asks", () => {
       const wt = { project: "Arcadia", workspace: tree, shellStartsInWorktree: true };
       const edit = process.platform === "darwin" ? "sed -i '' -e" : "sed --in-place -e";
       for (const command of [
-        "rg -nF -C 2 --regexp=old src || true", "rg --files -g '!vendor/**' src",
+        "rg -nF -C 2 --regexp=old src || true", "rg --files -g '!vendor/**' src", "rg --files -g '*.ts' src",
         "rg -e old -t ts src | head -n 5", "sed -n '10,40p' src/main.ts",
         "sed -n '75,184p;779,814p' src/main.ts", "sed -n '/^## Guide/,/^## Experiment/p' src/main.ts",
         edit + " 's|old|new|g' src/main.ts 'src/two files.ts'", edit + " 's/old/new/' src/main.ts && git diff --stat"
@@ -675,7 +675,7 @@ describe("plain-language asks", () => {
       expect(bash(edit + " 's/old/new/' src/main.ts", wt)).toMatchObject({ happens: "Text changes in its own copy", undo: "Yes, if the previous text was saved" });
       for (const command of [
         "rg --files --follow src", "rg -nL old src", "rg -e old -- src/config.ts",
-        "rg --files -g '*.ts' src", "rg --files --ignore-file=/etc/hosts src", "rg --pre=/tmp/preprocess old src",
+        "rg --files -g '*.json' src", "rg --files -g '*' src", "rg --files --ignore-file=/etc/hosts src", "rg --pre=/tmp/preprocess old src",
         "rg old*", "rg -F -e old ../outside.ts", "rg old src/outside.ts",
         edit + " 's/old/new/e' src/main.ts", edit + " 's/old/new/w /tmp/x' src/main.ts",
         edit + " 's/.*/gone/' src/main.ts", edit + " 's/^[a-z]*/gone/' src/main.ts",
@@ -1021,6 +1021,11 @@ describe("plain-language asks", () => {
         "echo ready", "date -u '+%FT%TZ'", "type -a arcadia", "which node pnpm arcadia", "command -v node; command -v pnpm",
         "set -o pipefail", "gh --version", "/bin/ls -la src", "/bin/cat src/main.ts", "nl -ba src/main.ts | sed -n '1,9p'",
         "printenv GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL", "git rev-parse HEAD origin/main",
+        // Ellis's look-ups, December 26: the project's own saved work, its own page on GitHub, and a search in only some files.
+        "git fetch origin main:refs/remotes/origin/main\ngh pr view 3832 --repo pmark/arcadia --json headRefName,state,body,files\narcadia work monitor --no-pull-requests",
+        "git fetch origin", "git fetch -q origin main", "git fetch origin +refs/heads/main:refs/remotes/origin/main",
+        "gh repo view pmark/arcadia --json nameWithOwner,defaultBranchRef", "gh repo view --json nameWithOwner",
+        "rg -n 'assert\\(.*href|assert\\.ok\\(.*href' src --glob '*.test.ts' | head -15", "rg -n 'x' src -g '*.ts' -g '!old/**'", "rg -l 'x' src -g 'loop/*plan*.md'",
         `mktemp -d ${scratch}/x.XXXXXX`, `mkdir -p ${scratch}/base`, `cp src/main.ts ${scratch}/main.ts`, `mv notes.tar ${scratch}/notes.tar`,
         `tar -tf ${scratch}/a.tar`, `git archive HEAD -- src | tar -x -C ${scratch}/base`, `git archive --format=tar HEAD | tar -xf - -C ${scratch}/base`,
         `curl -fsSL --create-dirs --max-time 25 -o ${scratch}/cdn/phaser.js https://cdn.jsdelivr.net/npm/phaser@4.3.0/dist/phaser.esm.min.js`,
@@ -1030,7 +1035,21 @@ describe("plain-language asks", () => {
         `gh api --method PATCH repos/pmark/arcadia/pulls/3709 -F body=@${scratch}/pr.md --jq .html_url`
       ];
       for (const command of routine) expect(bash(command, wt).tier, command).toBe("routine");
+      // A file named like a key, ignored or hidden, would still match "*.ts": then the search asks, wherever it sits below.
+      fs.mkdirSync(path.join(tree, "keyed/deep"), { recursive: true });
+      for (const key of ["keyed/deep/credentials.ts", "keyed/.env.ts"]) {
+        fs.writeFileSync(path.join(tree, key), "x\n");
+        for (const command of ["rg x keyed -g '*.ts'", "rg x -g '*.ts'", "rg --files -g '*.ts' keyed"]) expect(bash(command, wt).tier, `${key}: ${command}`).not.toBe("routine");
+        expect(bash("rg x src -g '*.ts'", wt).tier, key).toBe("routine");
+        fs.rmSync(path.join(tree, key));
+        expect(bash("rg x keyed -g '*.ts'", wt).tier, key).toBe("routine");
+      }
       const asks = [
+        // A fetch that moves its own branches or tags, or comes from elsewhere; another repository; a pattern that could match a key.
+        "git fetch origin main:main", "git fetch origin main:refs/heads/main", "git fetch origin main:refs/remotes/origin/other", "git fetch --force origin main:main",
+        "git fetch origin --tags", "git fetch origin tag v1", "git fetch --no-tags origin tag v1", "git fetch upstream main", "git fetch --upload-pack=evil origin", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch origin ../x",
+        "gh repo view someone/else --json nameWithOwner", "gh repo view pmark/arcadia --web", "gh repo view pmark/arcadia someone/else",
+        "rg x src -g '*'", "rg x src -g '*vision*'", "rg x src -g '*.json'", "rg x src -g '.env*.ts'", "rg x src -g '../*.ts'", "rg x src -g 'credentials*.ts'", "rg x src -g '.ssh/*.md'", "rg x src -g '*.{ts,pem}'",
         "echo $GH_TOKEN", "date -s 2020-01-01", "printenv GITHUB_TOKEN", "printenv DATABASE_URL", "/opt/bin/ls",
         "mktemp -d /etc/x.XXXXXX", "mktemp -d /tmp/fixed", `mkdir -p ${scratch}/../escape`, `cp src/main.ts ${scratch}/out/passwd`,
         "cp src/main.ts /etc/main.ts", `mv src/main.ts ${scratch}/out/x`, `tar -xf notes.tar -C .`, `tar -xPf notes.tar -C ${scratch}/base`,
