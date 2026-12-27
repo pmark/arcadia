@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; list?: () => "ok" | "down"; during?: () => Promise<void> } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -77,15 +77,22 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
   const notes: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
   let clock = NOW;
-  const flow = createPrFlow({
+  let badReads = 0;
+  const make = () => createPrFlow({
     api,
-    list: async () => opts.prs ?? [open()],
+    list: async () => {
+      if (opts.list?.() === "down") throw new Error("HTTP 502");
+      const prs = [...(opts.prs ?? [open()])];
+      await opts.during?.();
+      return prs;
+    },
     repos: async () => ["acme/storefront"],
     projectOf: async (repo) => (opts.project !== undefined ? opts.project : repo === "acme/storefront" ? "storefront" : null),
     reviews,
     pulls: {
       read: async (repo, n) => {
         calls.push(`read ${repo}#${n}`);
+        if (badReads-- > 0) throw new Error("HTTP 502");
         return { ...pull };
       },
       markReady: async (repo, n) => {
@@ -125,7 +132,8 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
     now: () => clock
   });
-  return { flow, pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  const flow = make();
+  return { flow, restart: make, failReads: (n: number) => void (badReads = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -418,6 +426,34 @@ describe("what landed", () => {
       Object.assign(h.pull, { state: "closed", merged });
       expect((await h.flow.sweep()).landed?.map(({ number }) => number)).toEqual(merged ? [12] : []);
     }
+  });
+
+  it("still records a merge after a failed read, an unread repository or a restart", async () => {
+    const prs = [open()];
+    let list: "ok" | "down" = "ok";
+    const h = harness({ prs, list: () => list });
+    await h.flow.sweep();
+    prs.length = 0;
+    Object.assign(h.pull, { state: "closed", merged: true });
+    list = "down";
+    expect((await h.flow.sweep()).landed).toEqual([]);
+    list = "ok";
+    h.failReads(1);
+    const failed = await h.flow.sweep();
+    expect(failed.landed).toEqual([]);
+    expect(failed.problems.join()).toContain("couldn't say whether it merged");
+    // A new process knows only what was kept.
+    expect((await h.restart().sweep()).landed?.map(({ number }) => number)).toEqual([12]);
+  });
+
+  it("doesn't list a change as waiting once it merged during the sweep", async () => {
+    let press: (() => Promise<unknown>) | null = null;
+    const h = harness({ list: () => "ok", during: async () => { const go = press; press = null; await go?.(); } });
+    await h.flow.sweep();
+    press = () => h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    const view = await h.flow.sweep();
+    expect(view.landed).toHaveLength(1);
+    expect([view.prs, view.waiting]).toEqual([[], 0]);
   });
 
   it("records what Arcadia merged itself", async () => {

@@ -34,7 +34,7 @@ describe("the tour's reports", () => {
 
   it("reports what was just merged at its own project, and nothing that landed before", () => {
     const of = world(rover("a", { pad: { ready: [], landed: [{ key: "x#1", title: "Old" }, { key: "x#2", title: "New page" }] } }), rover("b"));
-    expect(launchedStops(of, new Set(["x#1"]))).toEqual([{ key: "launched:x#2", look: "a", title: "Liftoff at Project a", said: "You merged “New page”." }]);
+    expect(launchedStops(of, new Set(["x#1"]))).toEqual([{ key: "launched:x#2", look: "a", title: "Liftoff at Project a", said: "Merged: “New page”." }]);
   });
 
   it("counts the projects it doesn't visit", () => {

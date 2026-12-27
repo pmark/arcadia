@@ -198,7 +198,12 @@ describe("the rover world", () => {
       expect(document.querySelector(".world-tour")).toBeNull();
       await pass(STOP_MS * 3);
       await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent === "Zoom out")!.click());
-      expect(report()).toBe(`Status report 2 of ${of}`);
+      // Up to the whole plain, not back to the project the tour was at, and it stays there a while.
+      expect(report()).toBe(`Status report 1 of ${of}`);
+      expect(looked()).toBeNull();
+      await pass(STOP_MS * 2);
+      expect(report()).toBe(`Status report 1 of ${of}`);
+      await act(async () => button("Next report").click());
       await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === "Pause")!.click());
       await pass(STOP_MS * 3);
       expect(report()).toBe(`Status report 2 of ${of}`);
@@ -244,9 +249,26 @@ describe("the rover world", () => {
     const [, done, total] = row.textContent.match(/(\d+) of (\d+) steps/)!.map(Number);
     expect([row.querySelectorAll("[data-done]").length, row.querySelectorAll(".world-bar-steps > *").length]).toEqual([done, total]);
     expect((await axe.run(panel, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    expect(document.activeElement).toBe(panel.querySelector("h2"));
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
+    expect(document.activeElement).toBe(document.querySelector(".world h1"));
+    await press("Details");
     await press("Back to the world");
     expect(document.getElementById("world-details")).toBeNull();
     expect(document.activeElement).toBe(document.querySelector(".world h1"));
+  });
+
+  it("never shows releases that couldn't be read as none", async () => {
+    const source = createFixtureSource({ latencyMs: 0 });
+    const view = (await source.releases!());
+    const missing = { ...view, weeks: view.weeks.map((week) => ({ ...week, count: 0, products: [] })), unread: [{ slug: "a", title: "A", channels: ["web"] }] };
+    await draw({ ...source, releases: async () => missing });
+    const panel = () => document.getElementById("world-details")!.textContent;
+    expect(panel()).toContain("Some releases couldn't be read, so there may be more.");
+    expect(panel()).not.toContain("reached customers this week");
+    await away();
+    await draw({ ...source, releases: async () => { throw new Error("down"); } });
+    expect(panel()).toContain("Arcadia couldn't check everything");
   });
 
   it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
@@ -307,7 +329,7 @@ describe("the rover world", () => {
     await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
     expect(updates().length).toBe(before);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
-    expect(document.querySelector(".world-tour")?.textContent).toContain("You merged “Finished change 1”.");
+    expect(document.querySelector(".world-tour")?.textContent).toContain("Merged: “Finished change 1”.");
     expect((updates().at(-1)![1] as World).pad.landed.map(({ title }) => title)).toEqual(["Finished change 1"]);
   });
 

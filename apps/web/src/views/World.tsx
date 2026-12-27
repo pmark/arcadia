@@ -130,7 +130,8 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   // What finished since the last visit, or over the last day on a first one.
   const [from] = useState(() => new Date(since ?? Date.now() - 24 * 60 * 60_000));
   const handled = useHandled(from);
-  const releases = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null)).data ?? null;
+  const releaseRead = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null));
+  const releases = releaseRead.data ?? null;
   const words = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // Back from inside: the page says where the operator is now.
@@ -139,7 +140,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   }, [cameOut]);
 
   const known = ready && live && flowAnswer !== "reading";
-  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread", landedSince: from.toISOString(), flow, releases }) : null;
+  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || releaseRead.state === "error", landedSince: from.toISOString(), flow, releases }) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
   const left = world ? world.rovers.length - drawn.length : 0;
@@ -201,11 +202,32 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     if (chosen !== null) document.getElementById("world-close")?.focus();
     else if (document.activeElement === document.body) words.current?.focus();
   }, [chosen]);
+  const listing = useRef(details);
+  useEffect(() => {
+    if (listing.current === details) return;
+    listing.current = details;
+    // On a phone the button that opened the details is under them.
+    if (details) document.getElementById("world-details-title")?.focus();
+    else if (document.activeElement === document.body) words.current?.focus();
+  }, [details]);
+  /** Back over the whole plain, for as long as after a touch; the tour goes on from its start. */
+  const zoomOut = () => {
+    setClose(null);
+    setCheer([]);
+    tour.first();
+    setHeld((n) => n + 1);
+  };
+  const escape = useRef(() => {});
+  useEffect(() => {
+    escape.current = () => {
+      if (chosen !== null) zoomOut();
+      setDetails(false);
+    };
+  });
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [role=dialog]")) return;
-      setClose(null);
-      setDetails(false);
+      escape.current();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -224,7 +246,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   };
   const putOff = (front: string) => {
     keepLater(new Set([...later, front]));
-    setClose(null);
+    zoomOut();
   };
   const listed = details || flat;
   // Each finished change is its own OK to give; everything else is one request.
@@ -233,7 +255,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
 
   return (
     <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} shown={shown} onPick={setClose} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : setClose(slug))} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
       <h1 ref={words} className={lost || flat || (world?.unchecked && stop?.key !== "all") || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
@@ -242,7 +264,9 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
           world={world}
           left={flat ? 0 : left}
           asked={asked}
-          released={releases ? releases.weeks[0]?.count ?? 0 : null}
+          released={releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null}
+          maybeMore={!!releases?.unread.length}
+          lost={lost || null}
           chosen={close}
           onPick={setClose}
           onClose={flat ? null : () => {
@@ -251,11 +275,11 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
           }}
         />
       )}
-      {rover && <Close rover={rover} launch={world!.launch} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} flat={flat} onMove={drawn.length > 1 && !flat ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
+      {rover && <Close rover={rover} launch={world!.launch} names={rover.tied.map((slug) => world!.rovers.find((other) => other.slug === slug)!.name)} flat={flat} onMove={drawn.length > 1 && !flat ? (by) => setClose(nextTo(drawn, rover.slug, by)) : null} onOpen={open} onLater={putOff} onClose={zoomOut} />}
       {base && (
         <section className="panel world-close stack" aria-labelledby="world-close">
           <h2 id="world-close" className="t-heading" tabIndex={-1}>{base.title}</h2>
-          <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />
+          <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={zoomOut} />
         </section>
       )}
       {stop && <Report stop={stop} at={tour.at} of={stops.length} fresh={!!launched} onMove={(by) => (launched ? setCheer([]) : tour.move(by))} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}

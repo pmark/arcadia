@@ -267,9 +267,9 @@ const LANDED_FOR_MS = 7 * DAY;
 
 /** Notes one merge, once, and lets the old ones go. */
 export function noteLanded(ledger: FlowLedger, one: FlowLanded): void {
-  const others = (ledger.landed ?? []).filter((was) => prKey(was) !== prKey(one) && Date.parse(one.at) - Date.parse(was.at) < LANDED_FOR_MS);
-  const before = ledger.landed?.find((was) => prKey(was) === prKey(one));
-  ledger.landed = [before ?? one, ...others].sort((a, b) => b.at.localeCompare(a.at)).slice(0, LANDED_KEPT);
+  const kept = ledger.landed ?? [];
+  const all = (kept.some((was) => prKey(was) === prKey(one)) ? [...kept] : [one, ...kept]).sort((a, b) => b.at.localeCompare(a.at));
+  ledger.landed = all.filter(({ at }) => Date.parse(all[0].at) - Date.parse(at) < LANDED_FOR_MS).slice(0, LANDED_KEPT);
 }
 
 export interface FlowLedger {

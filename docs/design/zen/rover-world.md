@@ -89,7 +89,8 @@ beam asks a question; a rocket is finished work, waiting for a go.
   was merged in words. What merged while the operator was away lifts off when
   they come back.
 - The host notes a merge only when it made it or read it back from GitHub, and
-  keeps a week of them (`src/loop/prFlow.ts` `noteLanded`).
+  keeps a week of them (`src/loop/prFlow.ts` `noteLanded`). It asks again after
+  a failed read or a restart. It doesn't note who merged, so no report says so.
 - Goals and releases stay at the site. One from the last week also gets its own
   report in the tour, right after its project's.
 - With reduced motion or **Pause** nothing flies: the words say it, and the

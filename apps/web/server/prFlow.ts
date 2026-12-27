@@ -268,15 +268,28 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
     // What left the list was merged or closed somewhere else, such as on GitHub: only a merge read back counts as one.
+    // The kept record says what was listed, so a restart or a repository that couldn't be read loses none.
     const listed = new Set(found.map(({ pr }) => prKey(pr)));
-    for (const pr of current.prs) {
-      if (listed.has(prKey(pr)) || unread.includes(pr.repo) || !repos.includes(pr.repo)) continue;
-      const after = await opts.pulls.read(pr.repo, pr.number).catch(() => null);
-      if (after?.merged) landed(pr.repo, pr.number, pr.title, pr.project ?? null);
+    const readable = new Map(repos.filter((repo) => !unread.includes(repo)).map((repo) => [repo.toLowerCase(), repo]));
+    const askAgain = new Set<string>();
+    for (const key of Object.keys(opts.api.prFlowLedger().prs)) {
+      const cut = key.lastIndexOf("#");
+      const repo = readable.get(key.slice(0, cut));
+      if (!repo || listed.has(key)) continue;
+      const number = Number(key.slice(cut + 1));
+      try {
+        const after = await opts.pulls.read(repo, number);
+        if (after.merged) landed(repo, number, after.title, await opts.projectOf(repo).catch(() => null));
+      } catch (error) {
+        askAgain.add(key);
+        problems.push(`${repo}#${number} left the list, and GitHub couldn't say whether it merged: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     const ledger = opts.api.prFlowLedger();
+    const asked = Object.entries(ledger.prs).filter(([key]) => askAgain.has(key));
     let resweepSoon = false;
     let prs = placePrs(ledger, found, at, settings, unread);
+    for (const [key, was] of asked) ledger.prs[key] = was;
     const slugOf = new Map(found.map((f) => [prKey(f.pr), f.slug]));
 
     const refused = new Set([...prs.filter((pr) => pr.checksRefused).map((pr) => pr.repo), ...(ledger.checksRefused ?? []).filter((repo) => unread.includes(repo))]);
@@ -455,11 +468,13 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
 
+    // A merge pressed while this sweep ran is kept, and no longer waits.
+    for (const one of opts.api.prFlowLedger().landed ?? []) noteLanded(ledger, one);
+    const merged = new Set(ledger.landed?.map(prKey));
+    prs = prs.filter((pr) => !merged.has(prKey(pr)));
     const quiet = opts.quietNow?.(at) === true;
     if (quiet) holdEscalation(ledger, prs);
     const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
-    // A merge pressed while this sweep ran is kept.
-    for (const one of opts.api.prFlowLedger().landed ?? []) noteLanded(ledger, one);
     opts.api.savePrFlowLedger(ledger);
     if (ping && opts.ping) {
       try {

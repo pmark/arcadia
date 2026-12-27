@@ -858,6 +858,7 @@ function free(object: THREE.Object3D) {
     object.material.dispose();
   }
   if (!(object instanceof THREE.Mesh || object instanceof THREE.Points)) return;
+  if (object instanceof THREE.InstancedMesh) object.dispose();
   (object.geometry as THREE.BufferGeometry).dispose();
   const material = object.material as THREE.Material | THREE.Material[];
   (Array.isArray(material) ? material : [material]).forEach((one) => {

@@ -42,11 +42,11 @@ const list = (words: readonly string[]) => (words.length < 2 ? words.join("") : 
 
 const changes = (titles: readonly string[]) => (titles.length === 1 ? `“${titles[0]}”.` : `${titles.length} changes: ${titles.slice(0, 3).map((title) => title.replace(/[.\s]+$/, "")).join(" · ")}.`);
 
-/** What the operator just merged, one report for each project: everything landed that wasn't in `was`. */
+/** What merged while the sheet was open, one report for each project, without saying who merged it: everything landed that wasn't in `was`. */
 export function launchedStops({ rovers, pad }: World, was: ReadonlySet<string>): Stop[] {
   const stop = (look: string, name: string | null, landed: Rover["pad"]["landed"]): Stop[] => {
     const news = landed.filter(({ key }) => !was.has(key));
-    return news.length ? [{ key: `launched:${news[0].key}`, look, title: name ? `Liftoff at ${name}` : "Liftoff", said: `You merged ${changes(news.map(({ title }) => title))}` }] : [];
+    return news.length ? [{ key: `launched:${news[0].key}`, look, title: name ? `Liftoff at ${name}` : "Liftoff", said: `Merged: ${changes(news.map(({ title }) => title))}` }] : [];
   };
   return [...rovers.flatMap((rover) => stop(rover.slug, rover.name, rover.pad.landed)), ...stop("", null, pad.landed)];
 }
@@ -69,6 +69,7 @@ export function tourOf({ world, projects, drawn, handled, releases, now, timeZon
   for (const rover of drawn) {
     const note = [
       rover.pad.ready.length > 0 && (rover.pad.ready.length === 1 ? "one change ready to launch" : `${rover.pad.ready.length} changes ready to launch`),
+      rover.pad.landed.length > 0 && (rover.pad.landed.length === 1 ? "one change merged lately" : `${rover.pad.landed.length} changes merged lately`),
       rover.total > 0 && `${rover.done} of ${rover.total} steps`,
       rover.bots > 0 && (rover.bots === 1 ? "one agent working" : `${rover.bots} agents working`),
       rover.lastDoneAt && `last finished something ${sinceClock(rover.lastDoneAt, now, timeZone)}`
@@ -94,7 +95,7 @@ export function tourOf({ world, projects, drawn, handled, releases, now, timeZon
  * after the last, and waits while the page is hidden. A report whose project
  * went away gives its turn to the next.
  */
-export function useTour(stops: readonly Stop[], running: boolean): { at: number; stop: Stop | null; move: (by: number) => void } {
+export function useTour(stops: readonly Stop[], running: boolean): { at: number; stop: Stop | null; move: (by: number) => void; first: () => void } {
   const [{ key, place }, setShown] = useState({ key: "all", place: 0 });
   const found = stops.findIndex((stop) => stop.key === key);
   const at = found >= 0 ? found : Math.min(place, Math.max(0, stops.length - 1));
@@ -124,5 +125,5 @@ export function useTour(stops: readonly Stop[], running: boolean): { at: number;
       document.removeEventListener("visibilitychange", arm);
     };
   }, [running, keys, at]);
-  return { at, stop: stops[at] ?? null, move: (by) => go(at + by) };
+  return { at, stop: stops[at] ?? null, move: (by) => go(at + by), first: () => go(0) };
 }

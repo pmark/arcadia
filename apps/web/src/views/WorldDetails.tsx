@@ -9,7 +9,7 @@ import { Scope } from "../components/Scope.tsx";
 import { sinceClock } from "../design/digest.ts";
 import { worldGroups, type Rover, type World } from "./world.ts";
 
-export function WorldDetails({ world, left, asked, released, chosen, onPick, onClose }: {
+export function WorldDetails({ world, left, asked, released, maybeMore, lost, chosen, onPick, onClose }: {
   world: World;
   /** Projects the scene has no room for. */
   left: number;
@@ -17,6 +17,10 @@ export function WorldDetails({ world, left, asked, released, chosen, onPick, onC
   asked: number;
   /** Releases that reached customers this week; null when no record says. */
   released: number | null;
+  /** Some releases couldn't be read, so the count may be short. */
+  maybeMore: boolean;
+  /** Why these facts may be old, said here too because on a phone this covers the page's own words. */
+  lost: string | null;
   chosen: string | null;
   onPick: (slug: string) => void;
   onClose: (() => void) | null;
@@ -25,15 +29,17 @@ export function WorldDetails({ world, left, asked, released, chosen, onPick, onC
   return (
     <section id="world-details" className="panel world-details" aria-label="Every project">
       <div className="spread">
-        <h2 className="t-title">Details</h2>
+        <h2 id="world-details-title" className="t-title" tabIndex={-1}>Details</h2>
         {onClose && <button type="button" className="btn btn-quiet" onClick={onClose}>Back to the world</button>}
       </div>
+      {lost && <p className="world-group">{`${lost} This is what it last knew.`}</p>}
       <dl className="world-counts">
         <Count n={asked} words={asked === 1 ? "needs you" : "need you"} />
         <Count n={working} words={working === 1 ? "agent working" : "agents working"} />
         {released !== null && <Count n={released} words="reached customers this week" />}
       </dl>
       {world.unchecked && <p className="t-small world-group">Arcadia couldn't check everything, so there may be more.</p>}
+      {maybeMore && <p className="t-small world-group">Some releases couldn't be read, so there may be more.</p>}
       {world.home && (
         <button type="button" className="one-row" onClick={() => onPick("")}>
           <span className="one-row-words t-heading">{world.home.title}</span>
