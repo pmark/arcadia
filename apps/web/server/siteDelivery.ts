@@ -134,6 +134,8 @@ export async function sendSite(input: { dir: string; id: string; name: string; a
   // Known before anything is sent, so a failure can always put it back.
   const before = await liveVersion(run, dir, env);
   if (before === null) throw fail("Cloudflare didn't say which version of the site is live now, so nothing was sent.");
+  // A site published from here has a version. None means the sign-in is for another account, where sending would create a stray site.
+  if (before === "none" && !input.first) throw fail(`The connected Cloudflare account has no site named ${name}, so nothing was sent; connect the account you published from.`);
   const failed = async (message: string) => fail(`${message} ${await putBack(run, dir, env, before)}`);
 
   // The original Lab Worker already has this migration tag; retaining the class preserves

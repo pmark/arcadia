@@ -236,6 +236,20 @@ describe("Publish", () => {
     }
   });
 
+  it("sends nothing when a site already published from here isn't in the connected Cloudflare account", async () => {
+    const lab = fixtureLab();
+    const fake = cloud();
+    const h = await host(lab, { delivery: fake.delivery, live: { ...JSON.parse(readFileSync(join(lab, "site/site.json"), "utf8")), labPath: lab, publicAddress: target, buildId: "abcabcabcabc" } });
+    try {
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target });
+      const refused = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(refused.body.message).toBe("The connected Cloudflare account has no site named lab, so nothing was sent; connect the account you published from.");
+      expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami", "deployments"]);
+    } finally {
+      h.close();
+    }
+  });
+
   it("asks for one missing thing and passes owner-only keys solely to Wrangler for either address type", async () => {
     const fake = cloud({ login: false });
     const h = await host(fixtureLab(), { delivery: fake.delivery });
