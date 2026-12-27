@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BASE_U, featureAt, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, SITE, siteAt, TALL, WIDE, YARD_V } from "./ground.ts";
+import { BASE_U, featureAt, fitDistance, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, SITE, siteAt, TALL, WIDE, YARD_V } from "./ground.ts";
 
 const apart = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -10,6 +10,22 @@ describe("the land", () => {
       sites.forEach((a, i) => sites.slice(i + 1).forEach((b) => expect(apart(a, b)).toBeGreaterThan(2 * 30 * MAP_SCALE)));
     }
     expect(siteAt(0)).toEqual({ x: 0, z: 0 });
+  });
+
+  it("stands far enough off for every site to be in the picture, however many there are", () => {
+    for (const [spread, aspect, pitch, fov] of [[WIDE, 16 / 9, 0.27, 38], [TALL, 390 / 844, 0.36, 50]] as const) {
+      for (const count of [1, 4, 8, 12]) {
+        const spots = Array.from({ length: count + 1 }, (_, place) => siteAt(place, spread));
+        const half = Math.tan((fov * Math.PI) / 360);
+        const far = fitDistance(spots, 300, () => ({ x: 0, z: 0 }), { pitch, yaw: 0, half, aspect, low: 0.25 });
+        for (const { x, z } of spots) {
+          const depth = far - z * Math.cos(pitch);
+          expect(Math.abs(x) / (depth * half * aspect)).toBeLessThan(0.91);
+          expect((z * Math.sin(pitch)) / (depth * half)).toBeLessThan(0.26);
+          expect((-z * Math.sin(pitch)) / (depth * half)).toBeLessThan(0.91);
+        }
+      }
+    }
   });
 
   it("keeps all of a project on its own site", () => {

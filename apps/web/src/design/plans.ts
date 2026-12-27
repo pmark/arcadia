@@ -222,9 +222,10 @@ export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonl
     .map((plan) => ({ id: plan.id, title: plan.title, paused: plan.status === "paused" }));
   // Waiting plans first; paused ones follow so Focus can count them apart. At most 3 a project.
   const next = [...queued.filter((p) => !p.paused), ...queued.filter((p) => p.paused)].slice(0, 3);
-  // A finished plan is a goal that was reached. One whose steps were all skipped reached nothing.
+  // A finished plan is a goal that was reached, once every step is done and merged. One whose steps were all skipped reached nothing.
   const reached = groups.done.flatMap(({ plan }) => {
-    const mine = isHandLaunched(plan) ? [] : project.tasks.filter((t) => t.planId === plan.id && live(t) && t.status === "done");
+    const steps = isHandLaunched(plan) ? [] : project.tasks.filter((t) => t.planId === plan.id && live(t) && t.status !== "skipped");
+    const mine = steps.every((t) => t.status === "done" && !t.pendingMerges?.length) ? steps : [];
     const at = mine.map((t) => t.mergedAt ?? t.attempts.at(-1)?.endedAt ?? t.updatedAt).filter(Boolean).sort().at(-1);
     return at ? [{ id: plan.id, title: plan.title, at }] : [];
   }).sort((a, b) => b.at.localeCompare(a.at));

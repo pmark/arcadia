@@ -154,35 +154,41 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const base = close === HOME ? world?.home ?? null : null;
 
   // The tour waits while the operator reads, turns the view or writes, and while nothing current can be shown.
-  const reading = opened(rover, base, close) !== null || details || flat || !!lost || sheet;
+  const busy = opened(rover, base, close) !== null || details || !!lost || sheet;
+  const reading = busy || flat;
   const stops = world ? tourOf({ world, projects: portfolio.data?.projects ?? [], drawn, handled, releases, now: new Date() }) : [];
   const tour = useTour(stops, !quiet && !reading && !held && !cheer.length && !!world?.rovers.length);
-  // What the operator just merged goes before the tour: each project's own launch, then on as before.
-  const launched = !reading && cheer.length ? cheer[0] : null;
+  // What merges while the operator is here goes before the tour: each project's own launch, then on as before.
+  const launched = !busy && cheer.length ? cheer[0] : null;
   const stop = launched ?? (!reading && world?.rovers.length ? tour.stop : null);
   useEffect(() => {
-    if (!launched) return;
+    if (!launched || quiet) return;
     const timer = window.setTimeout(() => setCheer((left) => left.slice(1)), LAUNCH_MS);
     return () => window.clearTimeout(timer);
-  }, [launched]);
+  }, [launched, quiet]);
   // The scene waits while the merge sheet covers it, so a launch is seen from its start.
-  const beforeSheet = useRef<Set<string> | null>(null);
+  // A merge can also be confirmed after the sheet is closed. Its report then waits until nothing is being read.
+  const seen = useRef<Set<string> | null>(null);
+  const underSheet = useRef(false);
+  const landedKeys = world && known ? [world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ key }) => key)).join("\n") : null;
   useEffect(() => {
-    if (!world) return;
-    const landed = new Set([world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ key }) => key)));
-    if (sheet) {
-      beforeSheet.current ??= landed;
-      return;
-    }
-    const was = beforeSheet.current;
-    beforeSheet.current = null;
-    const news = was ? launchedStops(world, was) : [];
+    if (landedKeys === null || !world) return;
+    const first = !seen.current;
+    seen.current ??= new Set(landedKeys.split("\n"));
+    if (sheet) underSheet.current = true;
+    if (sheet || first) return;
+    const news = launchedStops(world, seen.current);
+    landedKeys.split("\n").forEach((key) => seen.current!.add(key));
+    const wasUnder = underSheet.current;
+    underSheet.current = false;
     if (!news.length) return;
-    setClose(null);
-    setDetails(false);
-    setCheer(news);
-    // Only what happened while the sheet was open.
-  }, [sheet, world === null]);
+    if (wasUnder) {
+      setClose(null);
+      setDetails(false);
+    }
+    setCheer((left) => [...left, ...news]);
+    // `world` is made anew on every render; what landed is what counts.
+  }, [sheet, landedKeys]);
   useEffect(() => {
     if (!held) return;
     const timer = window.setTimeout(() => setHeld(0), HOLD_MS);
@@ -258,7 +264,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
 
   return (
     <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : setClose(slug))} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} aside={details && !flat} launch={launched ? `${launched.key}\n${launched.look}` : cheer.length ? "hold" : null} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : setClose(slug))} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
       <h1 ref={words} className={lost || flat || (world?.unchecked && stop?.key !== "all") || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
@@ -285,7 +291,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
           <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={zoomOut} />
         </section>
       )}
-      {stop && <Report stop={stop} at={tour.at} of={stops.length} fresh={!!launched} onMove={(by) => (launched ? setCheer([]) : tour.move(by))} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
+      {stop && <Report stop={stop} at={tour.at} of={stops.length} fresh={!!launched} onMove={(by) => (launched ? setCheer((left) => left.slice(1)) : tour.move(by))} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
       <div className="world-bar">
         {!flat && (
           <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => {
@@ -353,7 +359,7 @@ function Report({ stop, at, of, fresh, onMove, onOpen }: { stop: Stop; at: numbe
 }
 
 /** The drawing. Its library is asked for only here, so nothing of it loads while the world is off. */
-function Scene({ world, live, still, close, look, aside, shown, onPick, onTouch, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; /** The details stand beside the scene. */ aside: boolean; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onFail: () => void }) {
+function Scene({ world, live, still, close, look, aside, launch, shown, onPick, onTouch, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; /** The details stand beside the scene. */ aside: boolean; /** The merge being reported, as its report and its project; "hold" while a report waits, null when none does. */ launch: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onFail: () => void }) {
   const place = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<RoverScene | null>(null);
   const quiet = useReducedMotion() || still;
@@ -403,6 +409,10 @@ function Scene({ world, live, still, close, look, aside, shown, onPick, onTouch,
   useEffect(() => {
     scene?.look(look, look !== null && look === close);
   }, [scene, look, close]);
+  // Each rocket goes when its own report is up, so none leaves unseen.
+  useEffect(() => {
+    if (launch !== "hold") scene?.liftoff(launch === null ? null : launch.split("\n")[1]);
+  }, [scene, launch]);
   useEffect(() => {
     scene?.setAside(aside);
   }, [scene, aside]);

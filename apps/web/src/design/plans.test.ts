@@ -116,6 +116,12 @@ describe("Focus's plan lines", () => {
     expect(finished.latest.map(({ id }) => id)).toEqual(["second", "first"]);
   });
 
+  it("counts no goal as reached while a step is open or waits to merge", () => {
+    const plans = [plan("open", { status: "done" }), plan("unmerged", { status: "done" })];
+    const tasks = [task("open", 1, "done"), task("open", 2, "ready"), task("unmerged", 1, "done", { pendingMerges: ["pr-1"] })];
+    expect(planCounts({ plans, tasks }).finished).toEqual({ count: 0, latest: [] });
+  });
+
   it("lists the next started plans in queue order, paused ones marked", () => {
     const plans = [plan("b", { priority: 2 }), plan("a", { priority: 1 }), plan("p", { priority: 3, status: "paused" }), plan("run", { priority: 0 })];
     const tasks = [task("a", 1, "ready"), task("b", 1, "ready"), task("p", 1, "ready"), task("run", 1, "running")];

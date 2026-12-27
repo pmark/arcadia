@@ -85,7 +85,7 @@ beam asks a question; a rocket is finished work, waiting for a go.
 
 - A tap on its site names each change. **Review and merge** opens the merge
   sheet over the world, with its own checks. The scene waits under the sheet,
-  then flies to each project that got a merge and shows the launch, with what
+  then flies to each project that got a merge and shows its launch, with what
   was merged in words. What merged while the operator was away lifts off when
   they come back.
 - The host notes a merge only when it made it or read it back from GitHub, and

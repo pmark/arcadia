@@ -48,6 +48,7 @@ vi.mock("../world/scene.ts", () => ({
     restore = (world: World) => drawn.calls.push(["restore", world]);
     look = (slug: string | null) => drawn.calls.push(["look", slug]);
     setAside = () => {};
+    liftoff = (slug: string | null) => drawn.calls.push(["liftoff", slug]);
     setStill = (still: boolean) => drawn.calls.push(["still", still]);
     dispose = () => drawn.calls.push(["dispose", null]);
   }
@@ -337,6 +338,16 @@ describe("the rover world", () => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
     expect(document.querySelector(".world-tour")?.textContent).toContain("Merged: “Finished change 1”.");
     expect((updates().at(-1)![1] as World).pad.landed.map(({ title }) => title)).toEqual(["Finished change 1"]);
+    expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
+  });
+
+  it("reports a merge confirmed after the sheet was closed, and also where the scene can't be drawn", async () => {
+    flow.view = ready(finished(1, null));
+    await draw();
+    await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
+    expect(document.querySelector(".world-tour")?.textContent).toContain("Merged: “Finished change 1”.");
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Next report"]')!.click(); await settle(); });
+    expect(document.querySelector(".world-tour")).toBeNull();
   });
 
   it("opens the merge sheet from its link", async () => {

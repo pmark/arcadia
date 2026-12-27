@@ -184,3 +184,33 @@ export function groundAt(x: number, z: number, features: readonly Feature[]): nu
   }
   return y;
 }
+
+/**
+ * How far off the view stands so that every spot is in the picture, the near
+ * ones included: they need more room than those at the distance looked at.
+ * `aim` says what is looked at from a given distance. Never closer than `base`.
+ */
+export function fitDistance(spots: readonly { x: number; z: number }[], base: number, aim: (far: number) => { x: number; z: number }, { pitch, yaw, half, aspect, low }: { pitch: number; yaw: number; half: number; aspect: number; /** How far below the middle a spot may be, as a share of the way down: on a phone the words cover the rest. */ low: number }): number {
+  const fits = (far: number) => {
+    const to = aim(far);
+    return spots.every(({ x, z }) => {
+      const dx = x - to.x;
+      const dz = z - to.z;
+      const side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      const toward = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+      const depth = far - toward * Math.cos(pitch);
+      // A little room is kept for the site itself.
+      return depth > 0 && Math.abs(side) <= depth * half * aspect * 0.9 && toward * Math.sin(pitch) <= depth * half * low && -toward * Math.sin(pitch) <= depth * half * 0.9;
+    });
+  };
+  if (fits(base)) return base;
+  let near = base;
+  let far = base * 2;
+  for (let i = 0; i < 6 && !fits(far); i++) far *= 2;
+  for (let i = 0; i < 16; i++) {
+    const middle = (near + far) / 2;
+    if (fits(middle)) far = middle;
+    else near = middle;
+  }
+  return far;
+}

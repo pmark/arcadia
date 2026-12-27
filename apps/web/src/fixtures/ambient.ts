@@ -81,7 +81,7 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, now = Date.now
   return { portfolio: { id: "room", title: "Portfolio", brand: null, projects }, priority: { revision: `fixture-${seed}`, ranked: [], rotationAvailable: false, statuses } };
 }
 
-/** The preview's finished changes, one for each of these places. Merging one here lands it, as the host would. */
+/** The preview's two finished changes, shared out over these places. Merging one here lands it, as the host would. */
 export function ambientPrFlow(places: readonly number[]) {
   const all = fixturePrs().filter(({ stage }) => stage !== "stale");
   const yours = all.filter(({ stage, owner }) => stage === "ready" && owner === "operator");

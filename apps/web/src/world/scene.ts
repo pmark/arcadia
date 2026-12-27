@@ -8,7 +8,7 @@ import * as THREE from "three";
 import type { Brand } from "../contract/operator.ts";
 import { altitude, nightAt, phaseSince } from "../sky/sol-phase.ts";
 import { inTrouble, linksOf, MERGE, type Pad, type Rover, type World } from "../views/world.ts";
-import { BASE_U, chance, FEATURE_REACH, featureAt, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, honorSpot, padSpot, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
+import { BASE_U, chance, FEATURE_REACH, featureAt, fitDistance, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, honorSpot, padSpot, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
 import { makeBase, makeBeacon, makeBot, makeHome, makeLandmark, makeMonument, makePin, makePlan, makeRocket, makeRover, makeSatellite, makeStorm, makeWish, Puffs, type Beacon, type RocketModel, type RoverModel } from "./models.ts";
 import { Weather } from "./weather.ts";
 
@@ -26,10 +26,14 @@ interface Ship {
   key: string;
   model: RocketModel;
   flight: number | null;
+  /** Merged, and standing until its report calls its launch. */
+  held?: boolean;
 }
 interface PadModel {
   group: THREE.Group;
   ships: Ship[];
+  /** Fills the places a launch left free. */
+  refill?: () => void;
 }
 
 /** One project's own site, far from the others. All it holds is placed from the site's own middle. */
@@ -175,15 +179,30 @@ export class RoverScene {
     const placed = this.units.map(({ rover }) => looks(rover)).join();
     const first = !this.world;
     this.world = world;
-    if (places !== placed) this.place(world.rovers, replay && !this.options.still);
+    if (places !== placed || !this.plain) this.place(world.rovers, replay && !this.options.still);
     this.units.forEach((unit, i) => this.fit(unit, world.rovers[i]));
     this.units.forEach((unit) => this.shape(unit));
     // With no replay asked for, what merged earlier is over; motion off shows only that it has gone.
     const quiet = this.options.still || (first && !replay);
-    this.units.forEach((unit, i) => this.stock(unit.pad, unit.rover.pad, `#${unit.model.color.getHexString()}`, (n) => padSpot(i + 1, n), quiet));
-    this.stock(this.homePad, world.pad, "#6cb4ff", (n) => ({ x: 9 + (n % 2) * 8, z: -7 + (n >> 1) * 8 }), quiet);
+    // What merges while the operator is here waits for its report (liftoff).
+    this.units.forEach((unit, i) => this.stock(unit.pad, unit.rover.pad, `#${unit.model.color.getHexString()}`, (n) => padSpot(i + 1, n), quiet, !first));
+    this.stock(this.homePad, world.pad, "#6cb4ff", (n) => ({ x: 9 + (n % 2) * 8, z: -7 + (n >> 1) * 8 }), quiet, !first);
     this.link(world.rovers);
     this.home.pads(world.rovers.reduce((n, rover) => n + rover.bots, 0));
+    this.run();
+  }
+
+  /** Launches what merged at one project (home base is ""), now that its report is up; null launches all that still stands. */
+  liftoff(slug: string | null) {
+    for (const [at, pad] of [[HOME, this.homePad], ...this.units.map((unit) => [unit.slug, unit.pad])] as [string, PadModel][]) {
+      if (slug !== null && slug !== at) continue;
+      // One after another, so each is seen to go.
+      pad.ships.filter(({ held }) => held).forEach((ship, i) => {
+        ship.held = false;
+        ship.flight = -1.6 * i;
+      });
+    }
+    if (this.options.still) this.settle();
     this.run();
   }
 
@@ -338,12 +357,14 @@ export class RoverScene {
   }
 
   /** The rockets on one pad: those waiting, and those whose merge is news, which launch. */
-  private stock(pad: PadModel, { ready, landed }: Pad, accent: string, spot: (n: number) => { x: number; z: number }, quiet: boolean) {
-    const waiting = ready.slice(0, SHIPS).map(({ key }) => key);
+  private stock(pad: PadModel, { ready, landed }: Pad, accent: string, spot: (n: number) => { x: number; z: number }, quiet: boolean, hold: boolean) {
+    pad.refill = () => this.stock(pad, { ready, landed }, accent, spot, quiet, hold);
+    const going = pad.ships.filter((ship) => ship.flight !== null || ship.held);
     const news = landed.map(({ key }) => key).filter((key) => !this.flown.has(key));
     news.forEach((key) => this.flown.add(key));
-    const fly = quiet ? [] : news.slice(0, SHIPS);
-    const keep = pad.ships.filter((ship) => ship.flight !== null || waiting.includes(ship.key) || fly.includes(ship.key));
+    const fly = quiet ? [] : news.slice(0, SHIPS - going.length);
+    const waiting = ready.slice(0, SHIPS - going.length - fly.length).map(({ key }) => key);
+    const keep = pad.ships.filter((ship) => going.includes(ship) || waiting.includes(ship.key) || fly.includes(ship.key));
     for (const ship of pad.ships) {
       if (keep.includes(ship)) continue;
       pad.group.remove(ship.model.group);
@@ -356,7 +377,11 @@ export class RoverScene {
     }
     pad.ships = keep;
     // One after another, so each is seen to go.
-    fly.forEach((key, i) => (keep.find((ship) => ship.key === key)!.flight = -1.6 * i));
+    fly.forEach((key, i) => {
+      const ship = keep.find((one) => one.key === key)!;
+      if (hold) ship.held = true;
+      else ship.flight = -1.6 * i;
+    });
     // Each stays on the pad it has; a new one takes the first that is free.
     const taken = new Set(keep.flatMap(({ model }) => (model.group.userData.pad === undefined ? [] : [model.group.userData.pad as number])));
     for (const { model } of keep) {
@@ -383,13 +408,14 @@ export class RoverScene {
         pad.ships = pad.ships.filter((other) => other !== ship);
         pad.group.remove(ship.model.group);
         ship.model.group.traverse(free);
+        pad.refill?.();
         continue;
       }
       const { group } = ship.model;
       group.scale.setScalar(tall);
       const lift = flight === null ? 0 : liftOf(flight);
       const burn = flight === null ? 0 : smooth(flight, IGNITE_S, LIFT_S);
-      ship.model.step(lift, burn, flight === null ? gold : "off", this.clock, still);
+      ship.model.step(lift, burn, flight === null && !ship.held ? gold : "off", this.clock, still);
       if (burn > 0 && !still && !jump && Math.random() < dt * 40) {
         const size = site.scale.x * tall;
         const low = lift < 14;
@@ -691,8 +717,12 @@ export class RoverScene {
     } else {
       const all = this.extent();
       const half = Math.tan((this.camera.fov * Math.PI) / 360);
-      distance = Math.max(all.wide / (half * this.camera.aspect * this.open), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : this.open < 1 ? 1.22 : 1.04) * this.zoom;
-      to.set(all.x, 0, all.z + distance * (tall ? 0.15 : 0.05));
+      const aim = (far: number) => to.set(all.x, 0, all.z + far * (tall ? 0.15 : 0.05));
+      const base = Math.max(all.wide / (half * this.camera.aspect * this.open), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : this.open < 1 ? 1.22 : 1.04);
+      const spots = [{ x: 0, z: 0 }, ...this.units.map((one) => one.site.position)];
+      const shape = { pitch, yaw: facing + this.yaw, half, aspect: this.camera.aspect * this.open, low: tall ? 0.25 : 0.9 };
+      distance = fitDistance(spots, base, (far) => aim(far), shape) * this.zoom;
+      aim(distance);
     }
     const eye = new THREE.Vector3(to.x + Math.sin(yaw) * Math.cos(pitch) * distance, to.y + Math.sin(pitch) * distance, to.z + Math.cos(yaw) * Math.cos(pitch) * distance);
     this.glide = dt > 1 ? 1 : Math.min(1, this.glide + dt / GLIDE_S);
@@ -765,7 +795,10 @@ export class RoverScene {
       const box = this.canvas.getBoundingClientRect();
       ray.setFromCamera(new THREE.Vector2(((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2), this.camera);
       const areas = [...this.units.map(({ site }) => site.children.find(({ userData }) => userData.slug)!), ...(this.world?.home ? [this.homeHit] : [])];
-      return (ray.intersectObjects(areas, false)[0]?.object.userData.slug as string | undefined) ?? null;
+      // From high up the areas of near sites overlap: the one whose middle was tapped closest to wins.
+      const aside = ({ object, distance }: THREE.Intersection) => ray.ray.distanceToPoint(object.getWorldPosition(this.eyeing)) / distance;
+      const hits = ray.intersectObjects(areas, false).map((hit) => ({ slug: hit.object.userData.slug as string, off: aside(hit) }));
+      return hits.sort((a, b) => a.off - b.off)[0]?.slug ?? null;
     };
     const redraw = () => this.options.still && this.settle();
     const closer = (by: number) => {

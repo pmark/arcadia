@@ -448,6 +448,18 @@ describe("what landed", () => {
     expect((await h.restart().sweep()).landed?.map(({ number }) => number)).toEqual([12]);
   });
 
+  it("asks again about one reopened since the list was read, and lets week-old merges go", async () => {
+    const prs = [open()];
+    const h = harness({ prs });
+    await h.flow.sweep();
+    prs.length = 0;
+    await h.flow.sweep();
+    Object.assign(h.pull, { state: "closed", merged: true });
+    expect((await h.flow.sweep()).landed).toHaveLength(1);
+    h.setClock(new Date(NOW.getTime() + 8 * 24 * 60 * 60_000));
+    expect((await h.flow.sweep()).landed).toEqual([]);
+  });
+
   it("doesn't list a change as waiting once it merged during the sweep", async () => {
     let press: (() => Promise<unknown>) | null = null;
     const h = harness({ list: () => "ok", during: async () => { const go = press; press = null; await go?.(); } });

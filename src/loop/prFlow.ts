@@ -272,6 +272,13 @@ export function noteLanded(ledger: FlowLedger, one: FlowLanded): void {
   ledger.landed = all.filter(({ at }) => Date.parse(all[0].at) - Date.parse(at) < LANDED_FOR_MS).slice(0, LANDED_KEPT);
 }
 
+/** Lets go of merges older than a week, also when nothing new merged. */
+export function dropOldLanded(ledger: FlowLedger, now: Date): void {
+  const kept = ledger.landed?.filter(({ at }) => now.getTime() - Date.parse(at) < LANDED_FOR_MS);
+  if (kept?.length) ledger.landed = kept;
+  else delete ledger.landed;
+}
+
 export interface FlowLedger {
   /** key repo#number → the stage, the head it was seen at, and when it entered the stage. */
   prs: Record<string, { stage: FlowStage; headSha: string; since: string }>;

@@ -50,24 +50,28 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead
   const [answered, setAnswered] = useState<PrFlowRead>("reading");
   useEffect(() => {
     let live = true;
+    let turn = 0;
     let off = false;
     const read = () => {
       // A host that says the flow is off stays off until the page reloads.
       if (off || document.visibilityState !== "visible") return;
+      const asked = turn;
       client.current
         .view()
         .then((v) => {
-          if (!live) return;
+          // An answer from before a merge was pressed is older than what the press brought back.
+          if (!live || asked !== turn) return;
           off = !v.on;
           setView(v);
           setAnswered("ready");
         })
         .catch(() => {
-          if (live) setAnswered("failed");
+          if (live && asked === turn) setAnswered("failed");
         });
     };
     read();
     const hear = (v: PrFlowView) => {
+      turn += 1;
       setView(v);
       setAnswered("ready");
     };

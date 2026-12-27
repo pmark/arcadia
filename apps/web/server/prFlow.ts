@@ -28,6 +28,7 @@ import {
   DRAFT_QUIET_MS,
   escalate,
   holdEscalation,
+  dropOldLanded,
   noteLanded,
   fixable,
   operatorMergeReason,
@@ -280,6 +281,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       try {
         const after = await opts.pulls.read(repo, number);
         if (after.merged) landed(repo, number, after.title, await opts.projectOf(repo).catch(() => null));
+        // Reopened since the list was read: the next sweep lists it, or asks again.
+        else if (after.state === "open") askAgain.add(key);
       } catch (error) {
         askAgain.add(key);
         problems.push(`${repo}#${number} left the list, and GitHub couldn't say whether it merged: ${error instanceof Error ? error.message : String(error)}`);
@@ -469,8 +472,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
 
     // A merge pressed while this sweep ran is kept, and no longer waits.
     for (const one of opts.api.prFlowLedger().landed ?? []) noteLanded(ledger, one);
-    const merged = new Set(ledger.landed?.map(prKey));
-    prs = prs.filter((pr) => !merged.has(prKey(pr)));
+    dropOldLanded(ledger, now());
+    const unmerged = (all: FlowPr[]) => {
+      const merged = new Set(opts.api.prFlowLedger().landed?.map(prKey));
+      return all.filter((pr) => !merged.has(prKey(pr)));
+    };
+    prs = unmerged(prs);
     const quiet = opts.quietNow?.(at) === true;
     if (quiet) holdEscalation(ledger, prs);
     const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
@@ -485,7 +492,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         problems.push(`The ping wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    current = summarize(prs.map((pr) => ({ ...pr, project: slugOf.get(prKey(pr)) ?? null })), problems, repos, ledger.escalation.rung);
+    // Once more: a merge can be pressed while the ping is on its way.
+    current = summarize(unmerged(prs).map((pr) => ({ ...pr, project: slugOf.get(prKey(pr)) ?? null })), problems, repos, ledger.escalation.rung);
     return current;
   }
 
