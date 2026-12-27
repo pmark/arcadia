@@ -61,6 +61,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Health & Status";
     case "velocity":
       return "Velocity";
+    case "releases":
+      return "Releases";
     case "voice-menu":
       return "Voice menu";
     case "activity":

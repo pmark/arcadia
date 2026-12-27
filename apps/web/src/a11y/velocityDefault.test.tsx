@@ -43,11 +43,12 @@ describe("Velocity with no flag", () => {
     expect(localStorage.getItem("arcadia.velocity")).toBeNull();
   });
 
-  it("shows the portfolio home's Velocity row", async () => {
+  it("shows separate Releases and Velocity links on the portfolio home", async () => {
     await draw("#/projects");
-    const row = document.querySelector<HTMLAnchorElement>("a.velocity-home");
-    expect(row).not.toBeNull();
-    expect(row!.getAttribute("href")).toBe("#/velocity");
+    const releases = document.querySelector('a[aria-label^="Releases:"]');
+    const velocity = document.querySelector('a[aria-label^="Velocity."]');
+    expect(releases?.getAttribute("href")).toBe("#/releases");
+    expect(velocity?.getAttribute("href")).toBe("#/velocity");
     expect(localStorage.getItem("arcadia.velocity")).toBeNull();
   });
 

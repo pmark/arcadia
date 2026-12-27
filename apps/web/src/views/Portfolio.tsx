@@ -13,6 +13,7 @@ import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { CardPattern } from "../components/CardPattern.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { VelocityHomeRow } from "./Velocity.tsx";
+import { ReleasesHomeRow } from "./Releases.tsx";
 import { portfolioSettingsHref } from "../design/settingsRows.ts";
 
 const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
@@ -59,6 +60,7 @@ export function Portfolio() {
           </a>
         </div>
       </section>
+      <ReleasesHomeRow />
       <VelocityHomeRow />
       <a className="panel row settings-home" href={portfolioSettingsHref()}>
         <span className="grow">Settings shared by every project</span>

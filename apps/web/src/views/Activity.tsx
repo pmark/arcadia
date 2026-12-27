@@ -164,6 +164,11 @@ export function ActivityPage() {
           <ActivityBody projects={projects} people={people.data ?? []} now={now} query={query} showOverview={false} showRecent={history.data === null || (history.state === "error" && !history.data)} />
           <ActivitySessions projects={projects} query={query} now={now} />
           <History read={history} projects={projects} now={now} />
+          <a className="panel row needs-row" href={href({ name: "releases" })}>
+            <span className="t-heading grow">Releases</span>
+            <span className="t-small muted">What reached customers, and what waits</span>
+            <span className="chevron" aria-hidden="true" />
+          </a>
           <a className="panel row needs-row" href={href({ name: "velocity" })}>
             <span className="t-heading grow">Velocity</span>
             <span className="t-small muted">Delivery over time</span>

@@ -204,6 +204,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     linkSession: (input) => call("linkSession", {}, {}, input),
     velocity: (slug) => call("velocity", { slug }),
     portfolioVelocity: () => call("portfolioVelocity"),
+    releases: () => call("releases"),
     draftPlan: (slug, draft) => call("draftPlan", { slug }, {}, draft),
     revisePlan: (slug, id, revision) => call("revisePlan", { slug, id }, {}, revision),
     setPaused: (slug, paused) => call("setPaused", { slug }, {}, { paused }),

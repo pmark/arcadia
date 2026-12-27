@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { readReleaseRecord, recordFile, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
+import { findVersion, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -101,21 +101,52 @@ describe("the release record", () => {
   it("records a rollback without counting it, and a return to the rolled-back version isn't a second release", async () => {
     const { api, state, store, readers, at } = setUp();
     await api.checkReleases(readers);
-    at("2026-12-22T10:00:00.000Z");
-    store.site = page("b2");
-    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "release", version: "b2" });
-    at("2026-12-22T11:00:00.000Z");
-    store.site = page("a1");
-    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "rollback", version: "a1" });
-    at("2026-12-22T12:00:00.000Z");
-    store.site = page("b2");
-    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "rollback", version: "b2" });
+    // A site's new version is recorded once a second read in a row shows it, dated by the first.
+    const twice = async (build: string, first: string, second: string) => {
+      store.site = page(build);
+      at(first);
+      expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unconfirmed", version: build });
+      at(second);
+      return site(await api.checkReleases(readers));
+    };
+    expect(await twice("b2", "2026-12-22T10:00:00.000Z", "2026-12-22T10:30:00.000Z")).toMatchObject({ outcome: "release", version: "b2" });
+    expect(await twice("a1", "2026-12-22T11:00:00.000Z", "2026-12-22T11:30:00.000Z")).toMatchObject({ outcome: "rollback", version: "a1" });
+    expect(await twice("b2", "2026-12-22T12:00:00.000Z", "2026-12-22T12:30:00.000Z")).toMatchObject({ outcome: "rollback", version: "b2" });
     const ppnRecord = readReleaseRecord(state).filter((entry) => entry.project === "ppn");
     expect(ppnRecord.map((entry) => [entry.kind, entry.version, entry.previous])).toEqual([["baseline", "a1", null], ["release", "b2", "a1"], ["rollback", "a1", "b2"], ["rollback", "b2", "a1"]]);
-    expect(ppnRecord[1]).toMatchObject({ firstUsableAt: "2026-12-22T10:00:00.000Z", changes: "a1 → b2", evidence: { read: "https://ppn.example.com/" } });
+    expect(ppnRecord[1]).toMatchObject({ firstUsableAt: "2026-12-22T10:00:00.000Z", changes: "a1 → b2", link: "https://ppn.example.com/", evidence: { read: "https://ppn.example.com/", at: "2026-12-22T10:30:00.000Z" } });
     const ppn = api.releases().projects.find((project) => project.slug === "ppn");
     expect(ppn).toMatchObject({ tracked: true });
     expect(ppn?.tracked && ppn.releases.map((entry) => entry.version)).toEqual(["b2"]);
+  });
+
+  it("never counts a pattern that catches something new on every read", async () => {
+    const { api, state, store, readers, at } = setUp();
+    await api.checkReleases(readers);
+    for (let i = 0; i < 5; i++) {
+      at(`2026-12-22T1${i}:00:00.000Z`);
+      store.site = page(`nonce-${i}`);
+      expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unconfirmed" });
+    }
+    expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn").map((entry) => entry.kind)).toEqual(["baseline"]);
+  });
+
+  it("stops a version pattern that backtracks without end, and reads the place as unreadable", async () => {
+    expect(() => findVersion("(a+)+$", `${"a".repeat(40)}!`, 50)).toThrow(/longer than/);
+    expect(findVersion("v=(\\d+)", "x v=12 y")).toBe("12");
+    const { api, state, store, readers } = setUp();
+    api.updateSettings("ppn", { releases: [{ kind: "site", url: "https://ppn.example.com/", version: "(a+)+$" }] });
+    store.site = { status: 200, body: `${"a".repeat(32)}!` };
+    expect(site(await api.checkReleases(readers))).toMatchObject({ outcome: "unreadable", note: expect.stringContaining("longer than") });
+    expect(readReleaseRecord(state).filter((entry) => entry.project === "ppn")).toEqual([]);
+  }, 20_000);
+
+  it("keeps every place's last read when two checks run at once", async () => {
+    const { api, state, readers } = setUp();
+    await Promise.all([api.checkReleases(readers), api.checkReleases(readers)]);
+    const checks = JSON.parse(readFileSync(path.join(state, "release-checks.json"), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(checks).sort()).toEqual(["ppn site:https://ppn.example.com/", "trek app-store:com.example.trek"]);
+    expect(readReleaseRecord(state)).toHaveLength(2);
   });
 
   it("adds nothing when a site can't be reached, and shows that it couldn't be read", async () => {
@@ -178,6 +209,16 @@ describe("how a project says its releases are recognized", () => {
     expect(releaseWatchesProblem([{ kind: "app-store", bundleId: "trek" }])).toMatch(/bundle id/);
     expect(releaseWatchesProblem([{ kind: "app-store", bundleId: "com.a.b" }, { kind: "app-store", bundleId: "com.a.b" }])).toMatch(/twice/);
     expect(releaseWatchesProblem([{ kind: "app-store", bundleId: "com.a.b", country: "gb" }, { kind: "site", url: "https://a.example.com/x", version: "v(\\d+)" }])).toBeNull();
+  });
+
+  it("refuses a trailing-dot local name, and a public-looking name that points at a private address", async () => {
+    expect(publicSiteProblem("https://localhost./")).toMatch(/public name/);
+    expect(publicSiteProblem("https://router.home../")).toMatch(/public name/);
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254", "100.100.1.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1"]) expect(privateAddress(ip), ip).toBe(true);
+    for (const ip of ["93.184.216.34", "2606:2800:220:1::1", "172.32.0.1"]) expect(privateAddress(ip), ip).toBe(false);
+    await expect(refusePrivateName("https://sneaky.example.com/", async () => ["93.184.216.34", "10.0.0.5"])).rejects.toThrow(/private or local/);
+    await expect(refusePrivateName("https://ppn.example.com/", async () => ["93.184.216.34"])).resolves.toBeUndefined();
+    await expect(refusePrivateName("https://gone.example.com/", async () => { throw new Error("ENOTFOUND"); })).rejects.toThrow(/couldn't be reached/);
   });
 
   it("is checked when a project's settings are saved", () => {
