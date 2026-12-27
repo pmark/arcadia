@@ -75,7 +75,7 @@ export interface LabView {
    * their changes before any pull request exists. Gone once the worker's folder is.
    */
   copies: LabCopy[];
-  /** Your site (#/lab/site) is on: ARCADIA_LAB_SITE=1. Absent while it is off. */
+  /** Your site (#/lab/site) is available. Absent with ARCADIA_LAB_SITE=0. */
   site?: true;
 }
 

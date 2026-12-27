@@ -68,13 +68,16 @@ over the same link as the app.
 
 ## Sharing it
 
-Nothing here is public until you show it. `site/site.json` lists the pieces of
-your public site; an experiment is on it only with `"shown": true` there.
+In the Operator app, open **Lab → Your site** and switch on the experiments
+you want visitors to see. Use **Preview** to try your changes privately.
+Press **Publish** to review the changes, then **Confirm Publish** to make
+them public. A push to GitHub only runs checks.
+
+`site/site.json` records which pieces are shown.
 `node scripts/build-site.mjs` builds the site into `public-site/` (Git ignores
 it) from only those pieces, and `wrangler.jsonc` serves that folder, never
-`experiments/`. Building publishes nothing, and a push to `main` only checks
-the Lab. In the Operator app, open **Your site**, press **Publish**, review
-the changes and confirm to send that build from your phone. A published
+`experiments/`. Building publishes nothing. On the public site, each
+visitor's saves stay in their own browser on that device. A published
 experiment then plays at
 `https://lab.<your-subdomain>.workers.dev/play/<name>/`; any other site can
 frame that address unless the piece's `"embed"` is `false`. Each piece also

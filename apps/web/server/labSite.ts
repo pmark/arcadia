@@ -12,8 +12,8 @@ import { OperatorError } from "../src/contract/operator.ts";
 import { LAYOUT_NAME, LOOK_COLORS, PAGE_ID, SITE_LAYOUTS, SITE_RESERVED, pageIdFrom, type LabSiteView, type LookColor, type LookSpec, type PieceStatus, type SiteChange, type SiteLook, type SitePage, type SitePiece, type SitePlace } from "../src/contract/labSite.ts";
 
 export const LAB_SITE_ENV = "ARCADIA_LAB_SITE";
-/** Off unless ARCADIA_LAB_SITE=1, until the plan's proving step turns it on. */
-export const labSiteOn = (env: NodeJS.ProcessEnv = process.env) => env[LAB_SITE_ENV] === "1";
+/** Your site is available by default. Set ARCADIA_LAB_SITE=0 to turn it off. */
+export const labSiteOn = (env: NodeJS.ProcessEnv = process.env) => env[LAB_SITE_ENV] !== "0";
 
 /** The template's site files, by their template path (the Lab's own names: _github is .github, _gitignore is .gitignore). */
 const SITE_FILES = ["wrangler.jsonc", "_github/workflows/deploy.yml", "worker/index.js", "_gitignore", "scripts/build-site.mjs", "scripts/serve-site.mjs", "site/FORMAT.md"];

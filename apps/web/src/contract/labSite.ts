@@ -2,7 +2,7 @@
  * Your site (docs/design/lab-site/README.md, section 6): the Lab's own public
  * site, kept in the Lab's site/ files (templates/lab/site/FORMAT.md) and
  * changed one small change at a time from #/lab/site. Nothing here publishes.
- * Server: server/labSite.ts. Behind ARCADIA_LAB_SITE=1 until the plan's proving step.
+ * Server: server/labSite.ts. Set ARCADIA_LAB_SITE=0 to turn it off.
  */
 import { EXPERIMENT_NAME } from "./lab.ts";
 
