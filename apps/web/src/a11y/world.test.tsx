@@ -15,7 +15,23 @@ import type { PrFlowRead } from "../client/prFlow.ts";
 import type { World } from "../views/world.ts";
 
 const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
-vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: flow.view, read: flow.read, act: vi.fn() }) }));
+const flowHeard = new Set<() => void>();
+/** A new answer from the host, heard by every screen reading it, as the real poll would be. */
+const answer = (view: PrFlowView, read: PrFlowRead) => act(async () => { Object.assign(flow, { view, read }); flowHeard.forEach((fn) => fn()); await settle(); });
+vi.mock("../client/prFlow.ts", async (real) => {
+  const { useReducer, useEffect } = await import("react");
+  return {
+    ...(await real<object>()),
+    usePrFlow: () => {
+      const [, heard] = useReducer((n: number) => n + 1, 0);
+      useEffect(() => {
+        flowHeard.add(heard);
+        return () => void flowHeard.delete(heard);
+      }, []);
+      return { view: flow.view, read: flow.read, act: vi.fn() };
+    }
+  };
+});
 
 /** Stands in for the drawing where a test needs one; without it, jsdom's missing WebGL fails it as a browser would. */
 const drawn: { on: boolean; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
@@ -165,6 +181,18 @@ describe("the rover world", () => {
     flow.read = "ready";
     await act(async () => { window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online")); await settle(); });
     await act(settle);
+    expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
+  });
+
+  it("keeps finished changes asked for through a failed read, and opens them once it recovers", async () => {
+    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+    await draw();
+    await press("2 finished changes");
+    flow.view = PR_FLOW_OFF;
+    flow.read = "failed";
+    await press("Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toBe("Arcadia couldn't check everything.");
+    await answer({ ...PR_FLOW_OFF, on: true, waiting: 2 }, "ready");
     expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
   });
 

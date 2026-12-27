@@ -85,6 +85,20 @@ describe("a portfolio larger than the scene", () => {
     expect(drawn).toEqual([...drawn].sort((a, b) => names.indexOf(a) - names.indexOf(b)));
   });
 
+  it("keeps each drawn rover in its place when the operator answers one, with more than twelve needing them", () => {
+    const names = Array.from({ length: 20 }, (_, i) => `p${i}`);
+    const asked = (slugs: string[]) => world(names.map((slug) => project(slug)), [], fronts(...slugs.map((slug) => card(slug, slug)))).rovers;
+    const before = drawnRovers(asked(names.slice(0, 14))).map(({ slug }) => slug);
+    expect(before).toEqual(names.slice(0, 14));
+    // p3 is answered: without what is drawn already, it would leave and every trail would move.
+    const after = asked(names.slice(0, 14).filter((slug) => slug !== "p3"));
+    expect(drawnRovers(after).map(({ slug }) => slug)).not.toEqual(before);
+    expect(drawnRovers(after, new Set(before)).map(({ slug }) => slug)).toEqual(before);
+    // A new request where no place is left adds one; nothing drawn goes.
+    const more = drawnRovers(asked([...names.slice(0, 14).filter((slug) => slug !== "p3"), "p19", "p18"]), new Set(before)).map(({ slug }) => slug);
+    expect(more).toEqual([...before, "p18", "p19"]);
+  });
+
   it("draws every project that needs the operator now, however many", () => {
     const names = Array.from({ length: 15 }, (_, i) => `p${i}`);
     const { rovers } = world(names.map((slug) => project(slug)), [], fronts(...names.slice(1).map((slug) => card(slug, slug))));
@@ -96,9 +110,18 @@ describe("what the host can't say by itself", () => {
   const done = { id: "t", title: "Last step", persona: "ellis" as const, outcome: "done" as const, startedAt: "2026-12-24T09:00:00Z", endedAt: "2026-12-24T10:00:00Z", summary: "", links: [], session: false } as unknown as NonNullable<ProjectSummary["recentTasks"]>[number];
 
   it("knows a goal reached while away, though a finished goal has no name", () => {
-    const facts = (since: string) => world([project("a", { recentTasks: [done] })], [status("a", "complete", { milestone: null })], [], { since }).rovers[0];
+    const facts = (since: string) => world([project("a", { recentTasks: [done] })], [status("a", "complete", { milestone: null, finishedAt: done.endedAt })], [], { since }).rovers[0];
     expect(facts("2026-12-24T08:00:00Z")).toMatchObject({ state: "arrived", justArrived: true });
     expect(facts("2026-12-24T11:00:00Z").justArrived).toBe(false);
+  });
+
+  it("doesn't drive a long-finished project to its landmark again when a task of another plan finishes", () => {
+    const other = { ...done, id: "u", planId: "board" };
+    const facts = (finishedAt?: string | null) => world([project("a", { recentTasks: [other] })], [status("a", "complete", { milestone: null, ...(finishedAt === undefined ? {} : { finishedAt }) })], [], { since: "2026-12-24T08:00:00Z" }).rovers[0];
+    expect(facts("2026-11-01T10:00:00Z")).toMatchObject({ state: "arrived", justArrived: false });
+    // An older host doesn't say when its plans finished: nothing replays.
+    expect(facts().justArrived).toBe(false);
+    expect(facts(null).justArrived).toBe(false);
   });
 
   it("doesn't replay a step that still waits to merge", () => {

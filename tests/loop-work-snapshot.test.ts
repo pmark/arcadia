@@ -388,6 +388,27 @@ describe("shared work snapshot", () => {
     expect(api.workSnapshot().projects[0].state).toBe("complete");
   });
 
+  it("says when every plan finished, and a later step of a bookkeeping plan doesn't move that", () => {
+    const { api, add } = setup();
+    const shared = () => {
+      const snap = api.workSnapshot();
+      return withWorkStatus(rankReadyWork(snap.projects.flatMap((project) => project.items), []), snap).statuses[0];
+    };
+    const goal = add("midi");
+    const ended = "2026-12-18T17:00:00.000Z";
+    patchTask(api, goal.id, { status: "done", attempts: [{ ...attempt, endedAt: ended, outcome: "done" }] });
+    api.setPlanStatus("midi", goal.planId, "done");
+    expect(shared()).toMatchObject({ cause: "complete", finishedAt: ended });
+    const board = api.addPlan("midi", { title: "Focus board", outcome: "Steps" });
+    api.store.updateProject("midi", (project) => { project.plans.find((plan) => plan.id === board.id)!.source = { kind: "board" }; }, later);
+    const step = api.addTask("midi", { planId: board.id, title: "A board step", acceptance: ["Done"] });
+    patchTask(api, step.id, { status: "done", attempts: [{ ...attempt, id: "attempt-2", endedAt: later.toISOString(), outcome: "done" }] });
+    expect(shared()).toMatchObject({ cause: "complete", finishedAt: ended });
+    // Not finished: no time is claimed.
+    add("midi");
+    expect(shared().finishedAt).toBeUndefined();
+  });
+
   it("keeps an answered but refused Start with the refusal and no execution", () => {
     const { api } = setup();
     const plan = api.addPlan("midi", { title: "Draft", outcome: "Ready" });

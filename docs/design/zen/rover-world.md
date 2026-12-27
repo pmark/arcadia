@@ -43,7 +43,9 @@ One pure function decides all of it, for the scene and the words alike:
 
 The sky is Arcadia's own (`sky/`); the scene is drawn over it and takes only
 its light from it. When the operator comes back after ten minutes or more, each
-rover first drives the steps it finished meanwhile. When they answer something
+rover first drives the steps it finished meanwhile; a project whose last plan
+finished meanwhile (the host's `finishedAt`, which leaves out bookkeeping plans
+such as the board) drives to its landmark. When they answer something
 and come back out, the ground closes and the rover drives on.
 
 ## What it never does
@@ -55,7 +57,10 @@ and come back out, the ground closes and the rover drives on.
   the one calm screen, with its own Undo, revision checks and confirmations.
 - It makes no claim of its own. The scene has room for twelve projects. With
   more, it draws every one that needs the operator now, then what is stuck or
-  moving; the details name them all and say how many aren't drawn.
+  moving; the details name them all and say how many aren't drawn. What is
+  drawn keeps its place for the visit: answering one leaves its rover where it
+  stands while the ground closes, and only a new request with no place left
+  adds one. Tap areas shrink where rovers stand close, so a tap means one.
 - No sound, no flashing, and it moves no control.
 
 ## Without the scene

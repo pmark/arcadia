@@ -50,7 +50,7 @@ export interface Rover {
   total: number;
   /** Steps finished when the operator last looked: where the replay starts. */
   from: number;
-  /** The goal was reached since then. The host names no goal once every step is done, so it is known by its last finished task. */
+  /** The goal was reached since then. The host names no goal once every step is done, so it is known by when the host says the last plan finished. */
   justArrived: boolean;
   said: string;
   exact?: string;
@@ -150,7 +150,8 @@ export function worldOf({ portfolio, statuses, fronts, later, since, unchecked }
       done,
       total: goal?.total ?? 0,
       from: Math.max(0, done - lately),
-      justArrived: state === "arrived" && !goal && finished.length > 0,
+      // The host says when the last plan's last step ended; a later step of a bookkeeping plan is no arrival. An older host doesn't say, so nothing replays.
+      justArrived: state === "arrived" && !goal && !!since && !!status?.finishedAt && Date.parse(status.finishedAt) > Date.parse(since),
       // A project Arcadia can't see says so, also when an older request of its own is still open.
       said: unread && front ? `${SAID.storm} ${words.title}` : words.title,
       ...("exact" in words && words.exact ? { exact: words.exact } : {}),
@@ -180,12 +181,19 @@ export function worldWords({ rovers, home, unchecked }: World): string {
 /** How many places the scene has room for. More are made only for projects that need the operator now. */
 export const DRAWN = 12;
 
-/** The rovers that are drawn, in the portfolio's order. With more projects than places, the quietest are left to the details. */
-export function drawnRovers(rovers: readonly Rover[]): Rover[] {
-  const room = Math.max(DRAWN, rovers.filter((rover) => rover.you && !rover.later).length);
+/**
+ * The rovers that are drawn, in the portfolio's order. With more projects than
+ * places, the quietest are left to the details. `kept` is what the scene
+ * already draws on this visit: each keeps its place, so answering one never
+ * takes a rover away or moves the others (its ground closes where it stands).
+ * Only a new request where no place is left adds one.
+ */
+export function drawnRovers(rovers: readonly Rover[], kept: ReadonlySet<string> = new Set()): Rover[] {
+  const must = new Set(rovers.filter((rover) => (rover.you && !rover.later) || kept.has(rover.slug)));
+  const room = Math.max(DRAWN, must.size);
   if (rovers.length <= room) return [...rovers];
   const quiet: RoverState[] = ["still", "arrived", "parked"];
-  const rank = (rover: Rover) => (rover.you && !rover.later ? 0 : rover.you ? 2 : quiet.includes(rover.state) ? 4 : rover.state === "drive" ? 3 : 1);
+  const rank = (rover: Rover) => (must.has(rover) ? 0 : rover.you ? 2 : quiet.includes(rover.state) ? 4 : rover.state === "drive" ? 3 : 1);
   const chosen = new Set([...rovers].sort((a, b) => rank(a) - rank(b)).slice(0, room));
   return rovers.filter((rover) => chosen.has(rover));
 }

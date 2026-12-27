@@ -8,7 +8,7 @@ import * as THREE from "three";
 import type { Brand } from "../contract/operator.ts";
 import { altitude, nightAt, phaseSince } from "../sky/sol-phase.ts";
 import type { Rover, World } from "../views/world.ts";
-import { edgeAt, featureAt, groundAt, makeTrail, RADIUS, type Feature, type Trail } from "./ground.ts";
+import { edgeAt, featureAt, groundAt, makeTrail, RADIUS, TAP_RADIUS, tapRadii, type Feature, type Trail } from "./ground.ts";
 import { makeBeacon, makeBot, makeHome, makeLandmark, makeRover, makeStorm, makeWish, Puffs, type Beacon, type RoverModel } from "./models.ts";
 
 export interface SceneOptions {
@@ -36,6 +36,8 @@ interface Unit {
 }
 
 const HOME = "";
+/** Home base's tap area, around the middle of the world. */
+const HOME_TAP = 3.6;
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
 const smooth = THREE.MathUtils.smoothstep;
@@ -57,7 +59,7 @@ export class RoverScene {
   private readonly ground = groundMesh();
   private readonly home = makeHome();
   private readonly homeBeacon = makeBeacon();
-  private readonly homeHit = hitArea(HOME, 3.6);
+  private readonly homeHit = hitArea(HOME, HOME_TAP);
   private readonly puffs = new Puffs(150);
   private readonly wish = makeWish();
   private readonly observer: ResizeObserver;
@@ -166,7 +168,7 @@ export class RoverScene {
       const landmark = makeLandmark(i, color, signOf(rover.brand, rover.name));
       landmark.scale.setScalar(scale);
       landmark.position.set(trail.end.x, groundAt(trail.end.x, trail.end.z, []) - 0.15, trail.end.z);
-      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], hit: hitArea(rover.slug, 2.5), landmark, rover, t: replay ? startOf(rover) : placeOf(rover), feature: null, hop: 0 };
+      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], hit: hitArea(rover.slug, TAP_RADIUS), landmark, rover, t: replay ? startOf(rover) : placeOf(rover), feature: null, hop: 0 };
       this.scene.add(model.group, unit.beacon.group, unit.storm, unit.crew, unit.hit, landmark);
       return unit;
     });
@@ -268,6 +270,9 @@ export class RoverScene {
     }
     if (moved) this.shape();
     this.units.forEach((unit, i) => this.drive(unit, i, jump ? 1000 : dt, night, tall));
+    // Tap areas never overlap, however many rovers stand close together.
+    const radii = tapRadii(this.units.map(({ hit }) => hit.position), this.world.home ? HOME_TAP : null);
+    this.units.forEach(({ hit }, i) => hit.scale.setScalar(radii[i] / TAP_RADIUS));
     this.home.step(this.clock, night);
     const home = this.world.home;
     this.homeBeacon.group.position.set(0, 0.4, 0);

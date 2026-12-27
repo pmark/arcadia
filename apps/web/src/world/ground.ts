@@ -80,3 +80,23 @@ export function groundAt(x: number, z: number, features: readonly Feature[]): nu
   }
   return y;
 }
+
+/** The largest tap area any rover has. */
+export const TAP_RADIUS = 2.5;
+
+/**
+ * How large each rover's tap area may be where they stand now, so no two
+ * overlap and none reaches into home base's (`home`, when it is lit): each
+ * takes at most just under half the way to its nearest neighbour. With many
+ * projects close together, a tap still means exactly one of them.
+ */
+export function tapRadii(points: readonly { x: number; y: number; z: number }[], home: number | null): number[] {
+  return points.map((point, i) => {
+    let room = TAP_RADIUS;
+    points.forEach((other, j) => {
+      if (j !== i) room = Math.min(room, 0.48 * Math.hypot(point.x - other.x, point.y - other.y, point.z - other.z));
+    });
+    if (home !== null) room = Math.min(room, 0.96 * (Math.hypot(point.x, point.y, point.z) - home));
+    return Math.max(0.01, room);
+  });
+}

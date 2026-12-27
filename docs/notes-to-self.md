@@ -235,7 +235,7 @@ Never retry the denied write in the unchanged sandbox, disable restrictions, gue
 
 ## Lint or tests fail in an agent worktree but not in CI
 
-keys: lint, worktree, bridge, node_modules, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
+keys: lint, worktree, bridge, node_modules, checkout, older branch, .claude/skills, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
 
 Bridge dependencies with the script, never with a hand-made symlink:
 
@@ -274,6 +274,14 @@ In a sandboxed agent session the operator app's HTTP suites
 time out at 120 s: the sandbox refuses local port binding, so the test server
 never answers. That is not a regression. Re-run those files outside the
 sandbox; on 2026-12-14 all 65 `apps/web` files passed there.
+
+Moving a loop worktree onto an older pull request's branch: the sandbox
+refuses writes under `.claude/skills`, so a sandboxed `git checkout` aborts
+half-way, leaving HEAD on the old branch and the new tree staged. Run
+`git checkout -f <branch>` outside the sandbox. If `git merge origin/main` then
+refuses an untracked `.claude/skills/<name>`, compare `readlink` with
+`git show origin/main:.claude/skills/<name>`; when they match, remove the link
+and merge, which puts it back. Verified 2026-12-26 (#3799).
 
 When a CI job has failed but the workflow still runs, `gh run view <run> --job
 <job> --log-failed` may say the log is unavailable. The read-only endpoint

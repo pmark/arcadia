@@ -83,8 +83,10 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
 
   const p = portfolio.data;
   const open = cards.data;
-  // Finished changes are read apart from the rest: what the rover world asked to open waits for them rather than giving way to another request.
-  const settled = ready && !(start !== null && showing === start && flowAnswer === "reading" && !fronts.some(({ key }) => key === start));
+  // Finished changes are read apart from the rest: what the rover world asked to open waits until they have been read,
+  // also through a failed read, rather than giving way to another request it would then stay on.
+  const waitsForFlow = start === "merge" && showing === start && flowAnswer !== "ready" && !fronts.some(({ key }) => key === start);
+  const settled = ready && !waitsForFlow;
   const front = settled ? pickFront(fronts, showing, later) : null;
   const frontKey = front?.key ?? null;
   // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
@@ -134,6 +136,8 @@ export function One({ start = null, onWorld }: { start?: string | null; onWorld?
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
         ) : front ? (
           <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
+        ) : waitsForFlow && flowAnswer === "failed" ? (
+          <Plain title={ZEN_UNCHECKED} line="Your finished changes show here once Arcadia can read them." busy />
         ) : flowAnswer === "reading" ? (
           <Plain title="One moment." busy />
         ) : (

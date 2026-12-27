@@ -118,7 +118,8 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
 
   const known = ready && live && flowAnswer !== "reading";
   const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked }) : null;
-  const drawn = world ? drawnRovers(world.rovers) : [];
+  // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
+  const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
   const left = world ? world.rovers.length - drawn.length : 0;
   // The scene waits for the first full read, so its replay starts from facts. After that it stays while Arcadia is out of reach, and says so.
   const started = useRef(false);
