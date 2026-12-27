@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import type { BoardStep } from "../src/loop/board.js";
+import { BOARD_SCHEMA, readBoard, writeBoard, type BoardStep } from "../src/loop/board.js";
 import { raiseCard } from "../src/loop/cards.js";
 import { plainForPermit } from "../src/loop/plain.js";
 import {
@@ -398,18 +398,29 @@ describe("triage on a host", () => {
     expect(readProject).not.toHaveBeenCalled();
   });
 
-  it("surfaces a permission timeout using when the worker asked and the site's configured wait", () => {
+  it.each([3, 4])("gives a permission request the running task's level %i and its own deadline", (level) => {
     const { api, dir, card, first } = host();
-    api.store.updateCards((file) => Object.assign(file.cards[0], {
-      questionKey: "permit:worker:permission", permissionRequestedAt: yesterday
-    }));
-    api.store.updateProject("midi", (project) => Object.assign(project.tasks.find((t) => t.id === first.id)!, {
-      status: "running", openCardId: null
-    }));
+    const board = readBoard(dir) ?? { schema: BOARD_SCHEMA, title: "Sample board", asOf: null, updatedAt: at, projects: [], steps: [] };
+    board.steps.push({
+      code: "BUILD-1", project: "midi", group: "Build", kind: "agent", title: "Build it", detail: "Build a sample",
+      taskId: first.id, consequenceAt: yesterday
+    });
+    writeBoard(dir, board);
+    api.store.updateCards((file) => { file.cards[0].answer = { by: "arcadia", optionId: null, note: null, answeredAt: yesterday }; });
+    api.store.updateProject("midi", (project) => {
+      Object.assign(project.tasks[0], { status: "running", openCardId: null });
+      if (level === 4) project.tasks[1].dependsOn = [];
+    });
     const live = new LoopApi(dir, { ARCADIA_LOOP: "1", ARCADIA_PERMIT_WAIT_MINUTES: "1440" }, () => new Date(at));
+    const running = live.triage()!.items.find((entry) => entry.key === `task:midi:${first.id}`);
+    expect(running).toMatchObject({ level, urgency: { kind: "now", since: yesterday } });
+    api.store.updateCards((file) => Object.assign(file.cards[0], {
+      answer: null, questionKey: "permit:worker:permission", permissionRequestedAt: yesterday
+    }));
     const pass = live.triage()!;
     const request = pass.items.find((entry) => entry.source.cardIds.includes(card.id))!;
-    expect(request).toMatchObject({ actor: "operator", level: 3, verdict: "tell-now", urgency: { kind: "now", since: at } });
+    expect(request).toMatchObject({ actor: "operator", level, verdict: "tell-now", urgency: { kind: "now", since: at } });
+    if (level === 4) expect(request.why).toContain("The running task is waiting for permission");
     expect(pass.forOperator).toContain(request.key);
     expect(api.store.readCards().cards[0].answer).toBeNull();
   });
@@ -418,10 +429,12 @@ describe("triage on a host", () => {
     const { api, card } = host();
     const plain = plainForPermit("Bash", { command: "wrangler deploy" });
     expect(plain.tier).toBe("always-ask");
-    api.store.updateCards((file) => Object.assign(file.cards[0], { questionKey: "permit:worker:deploy", plain }));
+    api.store.updateProject("midi", (project) => Object.assign(project.tasks[0], { status: "ready", openCardId: null }));
+    api.store.updateCards((file) => Object.assign(file.cards[0], { questionKey: "permit:worker:deploy", taskId: null, plain }));
     const request = api.triage()!.items.find((entry) => entry.source.cardIds.includes(card.id));
     expect(request).toMatchObject({
-      level: 2, verdict: "tell-now", urgency: { kind: "date", at: "2026-12-24T18:30:00.000Z" }
+      level: 2, verdict: "tell-now", urgency: { kind: "date", at: "2026-12-24T18:30:00.000Z" },
+      why: expect.stringContaining("It stops a release reaching customers"), source: { taskIds: [], stepCodes: [] }
     });
     expect(api.store.readCards().cards[0].answer).toBeNull();
   });

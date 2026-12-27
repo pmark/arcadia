@@ -86,5 +86,6 @@ folder or a single file.
 
 ## Not covered
 
-This doesn't back up the Arcadia workspace itself, such as its database, and
-nothing runs on a schedule.
+This doesn't back up the Arcadia workspace itself, such as its database:
+`docs/workspace-backup.md` covers that. Project backups don't run on a
+schedule.

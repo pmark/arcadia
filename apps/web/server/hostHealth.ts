@@ -11,14 +11,14 @@ const services: [string, number, string][] = [
 ];
 const run = promisify(execFile);
 async function backupCheck(): Promise<HealthCheck> {
-  if (platform() !== "darwin") return unknown("Backups");
+  if (platform() !== "darwin") return unknown("Time Machine");
   try {
     const { stdout } = await run("/usr/bin/tmutil", ["destinationinfo", "-X"], { timeout: 2000, maxBuffer: 65536 });
     const contents = stdout.match(/<plist[^>]*>\s*<dict>([\s\S]*)<\/dict>\s*<\/plist>/)?.[1];
-    if (contents === undefined) return unknown("Backups");
-    if (!contents.trim()) return { name: "Backups", level: "warning", message: "Time Machine has no backup disk selected. Check Time Machine settings." };
-    return { name: "Backups", level: "unknown", message: "Time Machine has a backup disk selected. The last successful backup is unverified." };
-  } catch { return unknown("Backups"); }
+    if (contents === undefined) return unknown("Time Machine");
+    if (!contents.trim()) return { name: "Time Machine", level: "warning", message: "Time Machine has no backup disk selected. Check Time Machine settings." };
+    return { name: "Time Machine", level: "unknown", message: "Time Machine has a backup disk selected. The last successful backup is unverified." };
+  } catch { return unknown("Time Machine"); }
 }
 const unknown = (name: string): HealthCheck => ({ name, level: "unknown", message: "Could not verify this check." });
 

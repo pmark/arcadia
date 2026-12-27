@@ -124,8 +124,8 @@ function levelWords(level: TriageLevel | null, held: number): string {
 }
 
 /** The operator's verdict and its reason, from the level and when harm lands. */
-function tell(level: TriageLevel | null, held: number, urgency: TriageUrgency, horizon: number): Pick<TriageItem, "verdict" | "why"> {
-  const words = levelWords(level, held);
+function tell(level: TriageLevel | null, held: number, urgency: TriageUrgency, horizon: number, waitsForPermission = false): Pick<TriageItem, "verdict" | "why"> {
+  const words = level === 4 && waitsForPermission ? "The running task is waiting for permission" : levelWords(level, held);
   const lands = urgency.kind === "now" || (urgency.kind === "date" && Date.parse(urgency.at) <= horizon);
   return {
     verdict: lands ? "tell-now" : "tell-brief",
@@ -198,7 +198,9 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         why = "It is an agent's step that can't be started right now. Arcadia keeps it until it can.";
       } else if (OPERATOR_MOVES.has(item.move)) {
         actor = "operator";
-        ({ verdict, why } = tell(level, holds, urgency, horizon));
+        const waitsForPermission = card?.questionKey?.startsWith("permit:") &&
+          linked.some((task) => task.id === card.taskId && task.status === "running");
+        ({ verdict, why } = tell(level, holds, urgency, horizon, waitsForPermission));
       } else if (item.owner === "operator") {
         actor = "operator";
         verdict = "watch";
