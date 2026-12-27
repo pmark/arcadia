@@ -2,6 +2,14 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-triage-audit-followup",
+      "asked": "Other wrong verdicts are fixed or filed as Issues.",
+      "askedSource": "Fix what the check found and turn triage on, acceptance criterion 1",
+      "built": "Triage keeps operator requests visible, prioritizes permission deadlines and uses linked task and release evidence.",
+      "missing": "The GitHub Issue for requests that later became moot or were closed by Arcadia, candidates for review under existing permission policy, and questions whose producers did not record an impact link. The host's approval request timed out before the Issue could be filed.",
+      "status": "open"
+    },
+    {
       "id": "NB-PPN-M01-BASELINE",
       "asked": "Document the verified claims, preview, predicted effect, baseline, comparison, review window, harm threshold and rollback.",
       "askedSource": "Prepare a PPN marketing experiment and monitoring checks, acceptance criterion 1",
