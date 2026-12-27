@@ -71,7 +71,7 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     const phone = await phoneContext.newPage();
     phone.on("dialog", (dialog) => { nativePrompts.push(dialog.message()); void dialog.dismiss(); });
     for (const page of [desk, phone]) await page.clock.install({ time: AT });
-    await Promise.all([desk.goto(`${host.url}?zen=0#/board`), phone.goto(`${host.url}?zen=1#/board`)]);
+    await Promise.all([desk.goto(`${host.url}?zen=0#/board`), phone.goto(`${host.url}?zen=1&world=0#/board`)]);
     expect(host.api.listCards({ open: true })).toEqual([]);
     const snapshot = host.api.workSnapshot();
     const requests = snapshot.projects.flatMap(({ items }) => items).filter(({ request }) => request?.eligible);

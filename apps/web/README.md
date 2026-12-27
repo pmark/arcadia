@@ -186,9 +186,9 @@ The same switch puts everything about not doing a step now in one place. **Later
 
 **The one calm screen** (`?one=1`, remembered on this browser; `?one=0` turns it off). In place of Zen's home: one thing in front, finished where it stands, or "Nothing needs you"; everything else Arcadia is holding in one list; and one box for anything you want to say. Requests with one outside cause, such as an unpaid GitHub bill, are asked once, and "It's fixed" gives each its own "try again". What you put off with **Not now** waits in the list for this tab. Every other place is in the ••• menu. Try it on fixtures: `?source=fixtures&one=1`.
 
-### The rover world (off by default)
+### The rover world (what Operator opens on)
 
-**The rover world** (`?world=1`, remembered on this browser; `?world=0` turns it off) opens in place of Zen's home: the whole portfolio as one 3D scene with hardly a word, where a gold beam marks what only the operator can help with. Tap a rover to see what is happening and open the one calm screen on it. **Details** says the same in words, and stands in for the scene where it can't be drawn. `three` loads only while it is on. What everything means: [rover-world.md](../../docs/design/zen/rover-world.md). Try it on fixtures: `?source=fixtures&world=1`, and add `&projects=6&seed=2612` for goals and progress.
+**The rover world** is what an ordinary visit opens (`?world=0`, or Zen in Settings, goes back to Zen on this browser; `?world=1` returns): the whole portfolio as one 3D scene with hardly a word, where a gold beam marks what only the operator can help with. Tap a rover to see what is happening and open the one calm screen on it. **Details** says the same in words, and stands in for the scene where it can't be drawn. `three` loads only while it is on. What everything means: [rover-world.md](../../docs/design/zen/rover-world.md). Try it on fixtures: `?source=fixtures`, and add `&projects=6&seed=2612` for goals and progress.
 
 ## Keep pull requests moving (PR flow, off by default)
 

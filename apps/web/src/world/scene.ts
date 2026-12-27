@@ -67,6 +67,7 @@ export class RoverScene {
   private units: Unit[] = [];
   private world: World | null = null;
   private frame = 0;
+  private gone = false;
   private last = 0;
   private clock = 0;
   private focus: string | null = null;
@@ -138,6 +139,8 @@ export class RoverScene {
   }
 
   dispose() {
+    if (this.gone) return;
+    this.gone = true;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.observer.disconnect();

@@ -79,7 +79,7 @@ measurement, revised measurement, observation and evidence link for each trial.
 Keep the base open wherever physical evidence is missing or a requirement
 fails. Record the operator's explicit base UI and UX acceptance before opening
 the theme question. No 3D is part of this work; the
-[rover world](rover-world.md), asked for separately, is off by default.
+[rover world](rover-world.md), asked for separately, became the first screen on 2026-12-27.
 
 ## Automated checks
 

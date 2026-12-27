@@ -9,7 +9,7 @@ import { act } from "react";
 import axe from "axe-core";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptOneScreenLink, worldOn } from "../client/oneScreen.ts";
+import { adoptOneScreenLink, openOnRovers, saveWorld, worldOn } from "../client/oneScreen.ts";
 import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import type { PrFlowRead } from "../client/prFlow.ts";
 import type { OperatorSource, WorkPriority } from "../contract/operator.ts";
@@ -86,7 +86,7 @@ afterEach(async () => {
   sessionStorage.clear();
 });
 
-it("is off until its own link turns it on, and leaves the rest as it was", async () => {
+it("draws only where the app's entry or its own link asks for it", async () => {
   await draw();
   expect(document.querySelector(".world")).toBeNull();
   adoptOneScreenLink("?one=1");
@@ -238,4 +238,25 @@ describe("the rover world", () => {
     await press("Say anything");
     expect(document.activeElement).toBe(document.querySelector(".one-dock textarea"));
   });
+});
+
+it("is what an ordinary visit opens, until the operator chooses Zen on this device", async () => {
+  openOnRovers(); // as main.tsx does; it lasts for the page, so this test stays last
+  expect(worldOn()).toBe(true);
+  await draw();
+  expect(document.querySelector(".world")).not.toBeNull();
+  await away();
+  window.history.replaceState(null, "", "#/settings");
+  await draw();
+  const home = document.querySelector("[aria-label='Home on this device']")!;
+  const pressed = () => home.querySelector("[aria-pressed='true']")?.textContent;
+  const choose = (words: string) => act(async () => { [...home.querySelectorAll("button")].find((el) => el.textContent === words)!.click(); await settle(); });
+  expect(pressed()).toBe("Rovers");
+  await choose("Zen");
+  expect([pressed(), worldOn()]).toEqual(["Zen", false]);
+  await choose("Full view");
+  expect(pressed()).toBe("Full view");
+  await choose("Rovers");
+  expect([pressed(), worldOn()]).toEqual(["Rovers", true]);
+  saveWorld(false);
 });

@@ -18,7 +18,8 @@ thing Operator shows, and, asked whether to allow 3D before accepting the
 current screens, chose "Yes, build it switched off". It is built that way:
 [rover-world.md](rover-world.md). It isn't a theme in this note's sense but a
 view of its own, over the same sky. Sections 1 to 4 still bind the sky and any
-theme, and section 7 still decides whether the world may become the default.
+theme, and section 7 lists what is owed for the world. On 2026-12-27 the operator asked
+for it to be the first screen at once, ahead of those checks.
 
 ## 1. The one attachment point
 

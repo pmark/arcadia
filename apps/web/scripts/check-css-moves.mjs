@@ -289,7 +289,7 @@ if (isMain) {
             await route.fulfill({ status: 404, body: "" });
           }
         });
-        await page.goto(`http://app.test/?source=fixtures${hash}`);
+        await page.goto(`http://app.test/?source=fixtures&world=0${hash}`);
         await page.waitForTimeout(1600);
         const found = await page.evaluate(
           ({ selectors, css }) => {

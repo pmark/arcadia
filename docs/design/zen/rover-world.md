@@ -1,6 +1,6 @@
 ---
 title: The rover world
-description: What Operator can show first, off by default. The whole portfolio as one near-wordless 3D scene. What each thing in it means, where each fact comes from, what it never does, and what is still owed before it could be the default.
+description: What Operator shows first. The whole portfolio as one near-wordless 3D scene. What each thing in it means, where each fact comes from, what it never does, and what is still unproven.
 ---
 
 # The rover world
@@ -13,9 +13,10 @@ rovers and builders. It should become obvious whether to engage at all. There
 may be several right next moves, and the operator makes one when they are
 ready. An excellent view of the data itself is always needed too.
 
-`?world=1` turns it on for a browser, `?world=0` off
-(`apps/web/src/client/oneScreen.ts`). Off, Operator is unchanged and none of
-the 3D library loads.
+On 2026-12-27 the operator asked for it to be the first screen, "immediately".
+It is what an ordinary visit opens. **Settings → Home on this device → Zen**, or
+`?world=0`, goes back to Zen for a browser (`apps/web/src/client/oneScreen.ts`),
+and then none of the 3D library loads.
 
 ## What each thing means
 
@@ -73,10 +74,11 @@ With reduced motion or **Pause motion** the scene is a still picture of the
 same facts. It draws no frames while the page is hidden, and leaving it frees
 everything it made.
 
-## Before it could be the default
+## Still unproven
 
 It was checked in a desktop browser at phone and desktop sizes, on sample data.
-Still owed: the operator's own reaction to it on a phone; the four conditions
+It became the first screen on the operator's word before these were
+done, so they are owed now: the operator's own reaction to it on a phone; the four conditions
 of [theme-boundary.md §7](theme-boundary.md), including the eight-hour soak and
 frame times on real devices; battery use on a phone; and Safari.
 
