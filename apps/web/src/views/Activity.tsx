@@ -33,6 +33,8 @@ import { ActivityItem, ProjectMark } from "../components/ActivityItem.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
 import { ActivitySessions } from "./ActivitySessions.tsx";
+import { HandledByItself, useHandled } from "../components/HandledByItself.tsx";
+import { lastLooked } from "../client/zen.ts";
 import { OUTCOME_WORDS, activityAttention, activityCounts, activitySentence, countPhrases, elapsedWords, freshnessWords, progressWords, pullRequests, spanWords, glanceSpan, type ActivityCounts } from "../design/activity.ts";
 import { withNames } from "../contract/personaNames.ts";
 
@@ -68,6 +70,8 @@ export function ActivityPage() {
   ]);
   const projectOf = (slug: string) => projects.find((p) => p.slug === slug) ?? null;
   const attention = blockers.length + stalls.length;
+  // What Arcadia finished without the operator since they last looked (the same mark as Zen's), from the triage record.
+  const handled = useHandled(lastLooked(new Date(now)));
   return (
     <div className="activity-page stack-group">
       <header className="panel stack activity-head">
@@ -82,6 +86,7 @@ export function ActivityPage() {
         {portfolio.data && (
           <>
             <ActivityOverview projects={projects} />
+            <HandledByItself handled={handled} now={new Date(now)} className="t-small" />
             <fieldset className="activity-filters">
               <legend className="sr-only">Filter Activity</legend>
               <label className="activity-filter">

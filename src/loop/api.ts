@@ -313,11 +313,18 @@ export class LoopApi {
     return withWaitTiming(readWorkSnapshot(this.store, this.env, now, scope), this.waits, now);
   }
 
-  /** The triage pass over a snapshot (triage.ts), with what Arcadia handled in the last day. Null while triage is off. Reads only. */
-  triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true): TriageView | null {
+  /**
+   * The triage pass over a snapshot (triage.ts), with what Arcadia handled by
+   * itself since `since` (the operator's last visit; the last day when absent,
+   * unreadable or in the future). Null while triage is off. Reads only.
+   */
+  triage(snapshot?: ReturnType<typeof readWorkSnapshot>, launch = true, since?: string | null): TriageView | null {
     const result = this.triagePass(snapshot, launch);
     if (!result) return null;
-    const since = new Date(this.clock().getTime() - 24 * 3_600_000).toISOString();
+    const now = this.clock().getTime();
+    const asked = since ? Date.parse(since) : NaN;
+    const from = Number.isFinite(asked) && asked <= now ? asked : now - 24 * 3_600_000;
+    since = new Date(from).toISOString();
     try {
       const open = new Set(result.items.map((item) => item.key));
       const entries = handledSince(readTriageRecord(this.store.stateDir), since).filter((entry) => !open.has(entry.key));

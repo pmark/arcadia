@@ -15,6 +15,7 @@ import { OperatorError, type About, type ConversationMessage, type DecisionCard,
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isRecapAsk, isTldrAsk, recapSince, tldrSince, tldrSnapshot } from "./tldr.ts";
+import { handledLine, handledOf } from "../src/design/handled.ts";
 import { memoryForTurn } from "./memory.ts";
 import { preferencesPath, readPreferences } from "./preferences.ts";
 import { learnedLines, takeCitations, type LearnedStore } from "./learned.ts";
@@ -440,7 +441,17 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           const board = await opts.source.board().catch(() => null);
           const since = skin === "recap" ? recapSince(thread, now()) : tldrSince(thread, now());
           snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now(), approvals: readApprovals(project) });
-          if (skin === "recap") snapshot.push(...(opts.source.milestoneRecap?.(slug, since.toISOString()) ?? []));
+          if (skin === "recap") {
+            snapshot.push(...(opts.source.milestoneRecap?.(slug, since.toISOString()) ?? []));
+            // What Arcadia finished without the operator over the window, counted from the triage record; an unread record says so.
+            let handled: string | null;
+            try {
+              handled = handledLine(handledOf(await opts.source.triage?.(since.toISOString())), now());
+            } catch {
+              handled = handledLine(handledOf(undefined, true), now());
+            }
+            if (handled) snapshot.push(handled);
+          }
         }
         // Kept in the workspace only now, just before the message that cites them is written.
         const pictures = keys.map((held) => {

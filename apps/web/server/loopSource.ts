@@ -117,7 +117,7 @@ export interface LoopApiLike {
   refreshDue?(): void;
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
-  triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").TriageView | null;
+  triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean, since?: string | null): import("../../../src/loop/triage.ts").TriageView | null;
   triagePass?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").Triage | null;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
@@ -577,7 +577,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined), snapshot);
     }),
 
-    triage: () => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch) ?? null),
+    triage: (since) => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch, since) ?? null),
 
     cards: (o) => Promise.resolve().then(() => {
       const query = { project: o?.project, open: o?.open === true ? true : undefined };

@@ -74,4 +74,47 @@ describe("a recap turn through the coordinator", () => {
     expect(seen[0].actions).toBeUndefined();
     expect(seen[0].snapshot?.[0]).toMatch(/^Recap snapshot for /);
   });
+
+  async function recapWith(triage: (since?: string) => Promise<unknown>): Promise<{ snapshot: string[]; asked: (string | undefined)[] }> {
+    const seen: CoordinatorTurnInput[] = [];
+    const asked: (string | undefined)[] = [];
+    const runtime: CoordinatorRuntime = {
+      async *turn(input) {
+        seen.push(input);
+        yield { kind: "done", text: "This past week, about ten things moved." };
+      }
+    };
+    let append: (m: ConversationMessage) => void = () => {};
+    const fixture = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const source = { ...fixture, triage: (since?: string) => { asked.push(since); return triage(since); } } as typeof fixture;
+    const coordinator = createCoordinatorChat({ source, log: { append: (m) => append(m) }, runtime, actions: () => [] });
+    const server = createServer(operatorAppHandler({ source, coordinator, distDir: "/nonexistent-dist" }));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const slug = (await source.portfolio()).projects[0].slug;
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/projects/${slug}/conversation/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: CATCH_UP_WORDS }) });
+      for await (const _ of readCoordinatorEvents(res.body!)) void _;
+    } finally {
+      server.close();
+    }
+    return { snapshot: seen[0].snapshot ?? [], asked };
+  }
+
+  it("tells the recap what Arcadia finished without the operator, from the triage record over the recap's window", async () => {
+    const handled = { since: "2026-03-01T16:00:00.000Z", count: 2, entries: [] };
+    const { snapshot, asked } = await recapWith(() => Promise.resolve({ items: [], handled }));
+    expect(asked).toHaveLength(1);
+    expect(Number.isFinite(Date.parse(asked[0]!))).toBe(true);
+    expect(snapshot.at(-1)).toMatch(/, Arcadia finished 2 things without you\.$/);
+  });
+
+  it("says the record couldn't be read, never zero, when it couldn't", async () => {
+    for (const triage of [() => Promise.resolve({ items: [], handled: null }), () => Promise.reject(new Error("down"))]) {
+      const { snapshot } = await recapWith(triage);
+      expect(snapshot.at(-1)).toBe("Arcadia couldn't read its record of what it finished without you, so it can't say how many.");
+    }
+    const off = await recapWith(() => Promise.resolve(null));
+    expect(off.snapshot.join("\n")).not.toMatch(/without you/);
+  });
 });

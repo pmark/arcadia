@@ -38,7 +38,16 @@ describe("operator routes", () => {
   it("exposes triage as a read and supports a source without a triage projection", async () => {
     expect(matchRoute("GET", "/triage")?.name).toBe("triage");
     expect(matchRoute("POST", "/triage")).toBeNull();
-    await expect(ROUTES.triage.call(createFixtureSource())).resolves.toBeNull();
+    await expect(ROUTES.triage.call(createFixtureSource(), {}, new URLSearchParams())).resolves.toBeNull();
+  });
+
+  it("passes the operator's last visit to triage, and refuses a since that isn't a time", async () => {
+    const asked: (string | undefined)[] = [];
+    const source = { ...createFixtureSource(), triage: (since?: string) => { asked.push(since); return Promise.resolve(null); } };
+    await ROUTES.triage.call(source, {}, new URLSearchParams("since=2026-12-24T15:00:00.000Z"));
+    await ROUTES.triage.call(source, {}, new URLSearchParams());
+    expect(asked).toEqual(["2026-12-24T15:00:00.000Z", undefined]);
+    expect(() => ROUTES.triage.call(source, {}, new URLSearchParams("since=soon"))).toThrow(/since/);
   });
 
   it("refuses unknown paths and methods", () => {
