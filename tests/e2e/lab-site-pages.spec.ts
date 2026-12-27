@@ -16,6 +16,8 @@ import { labSiteFixture, PNG } from "../fixtures/labSiteFixture.mjs";
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const LOOKS = ["newsprint", "night"] as const;
 const servers: Record<string, { server: Server; at: string; pages: string[] }> = {};
+// axe-core goes in as an inline script; the embeds' own CSP (script-src 'self') would refuse it.
+test.use({ bypassCSP: true });
 
 test.beforeAll(async () => {
   for (const look of LOOKS) {
@@ -105,7 +107,8 @@ test("the pages read without JavaScript", async ({ browser }) => {
   await stubMaker(page);
   for (const p of servers.newsprint.pages) {
     await page.goto(`${servers.newsprint.at}${p}`);
-    await expect(page.locator("main h1, main h2").first(), p).toBeVisible();
+    // A page's heading, or an embedded button's one link.
+    await expect(page.locator("main h1, main h2, main .button").first(), p).toBeVisible();
   }
   await page.goto(`${servers.newsprint.at}/`);
   await expect(page.locator('[data-piece="rush"] h2')).toHaveText("Water Level Rush");

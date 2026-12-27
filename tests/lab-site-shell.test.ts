@@ -78,7 +78,8 @@ describe("a piece's shell and its raw files", () => {
       expect((await fetch(`${s.url}/pieces/game/part.mjs`)).headers.get("content-type")).toMatch(/javascript/);
       expect((await fetch(`${s.url}/pieces/game/f.woff2`)).headers.get("content-type")).toBe("font/woff2");
       // The site's pages aren't sandboxed: a sandboxed page would sandbox the shells it frames.
-      expect((await fetch(`${s.url}/`)).headers.get("content-security-policy")).toBeNull();
+      // They may only sit on the site's own pages.
+      expect((await fetch(`${s.url}/`)).headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
       expect(await (await fetch(`${s.url}/`)).text()).toContain('href="play/game/"');
       expect((await fetch(`${s.url}/_headers`)).status).toBe(404);
     } finally {
@@ -102,10 +103,12 @@ describe("a piece's shell and its raw files", () => {
 
   it("writes one rule per header and path, so no two policies join, and refuses a site Cloudflare couldn't read whole", () => {
     const rules = readHeaders(siteHeaders([{ id: "game", embed: true }]));
-    expect(rules.map((r: { pattern: string }) => r.pattern)).toEqual(["/*", "/pieces/_lab/*", "/pieces/game/*", "/play/game/*"]);
-    for (const p of ["/play/game/", "/pieces/game/a.js", "/pieces/_lab/lab.js"]) expect(headersFor(rules, p)["content-security-policy"]).not.toContain(", ");
-    expect(() => siteHeaders(Array.from({ length: 50 }, (_, i) => ({ id: `p${i}`, embed: true })))).toThrow(/up to 49 experiments/);
-    expect(() => siteHeaders(Array.from({ length: 49 }, (_, i) => ({ id: `p${i}`, embed: true })))).not.toThrow();
+    expect(rules.map((r: { pattern: string }) => r.pattern)).toEqual(["/*", "/embed.js", "/embed/*", "/lab-site.json", "/pieces/*", "/pieces/_lab/*", "/pieces/game/*", "/play/*", "/play/game/*"]);
+    // A piece with embedding off needs no rule of its own.
+    expect(readHeaders(siteHeaders([{ id: "game", embed: true }, { id: "quiet", embed: false }])).length).toBe(rules.length);
+    for (const p of ["/play/game/", "/pieces/game/a.js", "/pieces/_lab/lab.js", "/embed/game/card/", "/game/"]) for (const value of Object.values(headersFor(rules, p))) expect(value, p).not.toContain(", ");
+    expect(() => siteHeaders(Array.from({ length: 47 }, (_, i) => ({ id: `p${i}`, embed: true })))).toThrow(/let others embed up to 46 experiments/);
+    expect(() => siteHeaders(Array.from({ length: 46 }, (_, i) => ({ id: `p${i}`, embed: true })))).not.toThrow();
   });
 });
 

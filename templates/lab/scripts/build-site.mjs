@@ -17,14 +17,14 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { atomFeed, escape, readLook, readPages, renderPages, siteCss } from "./site/pages.mjs";
+import { EMBED_SHOWS, EMBED_SIZES, atomFeed, embedPage, escape, readLook, readPages, renderPages, siteCss } from "./site/pages.mjs";
 
 export const SITE_VERSION = 1;
 export const OUT = "public-site";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
-const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed.js", "lab-site.json", "feed.xml", "index.html"]);
+const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "feed.xml", "index.html"]);
 const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
 /** A piece's picture, site/covers/<id>.<one of these>. SVG stays home: opened directly it could run on the site. */
 const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
@@ -37,27 +37,48 @@ export const PIECE_SANDBOX = "allow-scripts allow-forms allow-popups allow-modal
 export const MAX_HEADER_RULES = 100;
 
 /**
- * public-site/_headers for the shown experiments ({ id, embed }). A piece's raw
- * files (/pieces/<id>/*, and the shared /pieces/_lab/*) are sandboxed by CSP and readable
- * from the frame's opaque origin, so module scripts and fonts load. Its shell
- * (/play/<id>/*) may frame only this site's files. Both may sit on any other
- * site's page unless the piece's embedding is off: frame-ancestors checks
- * every page above, so the raw files allow what their shell allows.
+ * public-site/_headers for the shown experiments ({ id, embed }). Every page answers frame-ancestors 'self' unless
+ * a rule below detaches that: a piece with embedding off needs no rule of its own, so any number of them hold.
+ * A piece's raw files (/pieces/<id>/*, and the shared /pieces/_lab/*) are sandboxed by CSP and readable from the
+ * frame's opaque origin, so module scripts and fonts load. Its shell (/play/<id>/*) may frame only this site's files.
+ * Only a piece whose embedding is on gets the two rules that let any site's page frame its shell and raw files
+ * (frame-ancestors checks every page above). /embed/* holds only such pieces, so any site may frame it.
+ * Cloudflare applies rules in the byte order of their paths, so they are written in that order, and each rule
+ * that sets a policy first detaches the one an earlier rule set (`! Name`): two policies never join.
  */
 export function siteHeaders(experiments) {
   const ancestors = (embed) => (embed ? "*" : "'self'");
-  const raw = (embed) => [`Content-Security-Policy: sandbox ${PIECE_SANDBOX}; frame-ancestors ${ancestors(embed)}`, "Access-Control-Allow-Origin: *", "Cross-Origin-Resource-Policy: cross-origin", "Referrer-Policy: no-referrer"];
-  const shell = (embed) => [
-    `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${ancestors(embed)}`,
-    "Referrer-Policy: no-referrer"
-  ];
+  const csp = (policy) => ["! Content-Security-Policy", `Content-Security-Policy: ${policy}`];
+  // A piece's own rules change only the policy; the rest comes once from /pieces/* or /play/*.
+  const raw = (embed) => csp(`sandbox ${PIECE_SANDBOX}; frame-ancestors ${ancestors(embed)}`);
+  const shell = (embed) => csp(`default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${ancestors(embed)}`);
+  const referrer = "Referrer-Policy: no-referrer";
+  const anywhere = ["Access-Control-Allow-Origin: *", "Cross-Origin-Resource-Policy: cross-origin"];
   const rules = [
-    ["/*", ["X-Content-Type-Options: nosniff"]],
-    ["/pieces/_lab/*", raw(true)]
+    ["/*", ["X-Content-Type-Options: nosniff", "Content-Security-Policy: frame-ancestors 'self'"]],
+    ["/embed.js", anywhere],
+    ["/embed/*", [...csp("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; base-uri 'self'; form-action 'none'; frame-ancestors *"), referrer]],
+    ["/lab-site.json", anywhere],
+    ["/pieces/*", [...raw(false), ...anywhere, referrer]],
+    ["/pieces/_lab/*", raw(true)],
+    ["/play/*", [...shell(false), referrer]]
   ];
-  for (const p of experiments) rules.push([`/pieces/${p.id}/*`, raw(p.embed)], [`/play/${p.id}/*`, shell(p.embed)]);
-  if (rules.length > MAX_HEADER_RULES) throw new Error(`The site can show up to ${(MAX_HEADER_RULES - 2) / 2} experiments at once; switch some off and build again`);
-  return `# Made by scripts/build-site.mjs: each shown piece's raw files are sandboxed, and its shell is /play/<piece>/.\n${rules.map(([path, lines]) => `${path}\n${lines.map((l) => `  ${l}`).join("\n")}`).join("\n")}\n`;
+  for (const p of experiments) if (p.embed) rules.push([`/pieces/${p.id}/*`, raw(true)], [`/play/${p.id}/*`, shell(true)]);
+  if (rules.length > MAX_HEADER_RULES) throw new Error(`The site can let others embed up to ${(MAX_HEADER_RULES - 7) >> 1} experiments at once; turn embedding off for some, or switch some off, and build again`);
+  rules.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  return `# Made by scripts/build-site.mjs: each shown piece's raw files are sandboxed, its shell is /play/<piece>/, and only pieces others may embed can be framed elsewhere.\n${rules.map(([path, lines]) => `${path}\n${lines.map((l) => `  ${l}`).join("\n")}`).join("\n")}\n`;
+}
+
+/**
+ * /lab-site.json: the shown pieces others may embed, readable from any site, with every address relative to this
+ * file. A piece with embedding off, a hidden one or a borrowed one is never in it.
+ */
+export function siteList(site, shown) {
+  const address = typeof site.address === "string" && /^https:\/\/[^/\s]+/.test(site.address) ? new URL("./", site.address).href : undefined;
+  const pieces = shown
+    .filter((p) => p.embed && p.kind !== "borrowed")
+    .map((p) => ({ id: p.id, kind: p.kind, type: p.type, title: p.title, line: p.line, date: p.date, page: p.page, picture: p.cover, embed: Object.fromEntries(EMBED_SHOWS.map((show) => [show, `embed/${p.id}/${show}/`])) }));
+  return `${JSON.stringify({ version: SITE_VERSION, name: text(site.name) ?? "Lab", maker: text(site.maker), address, script: "embed.js", pieces }, null, 2)}\n`;
 }
 
 /** /play/<id>/: the piece in a sandboxed frame without allow-same-origin, and the shell that keeps its saves. */
@@ -394,6 +415,15 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
     writeFileSync(join(work, file), html);
   }
   writeFileSync(join(work, "feed.xml"), atomFeed(site, shown, pages));
+  // The four sizes of every own piece others may embed, the line that makes them, and the public list of them.
+  for (const p of shown.filter((s) => s.embed && s.kind !== "borrowed"))
+    for (const show of EMBED_SHOWS) {
+      mkdirSync(join(work, "embed", p.id, show), { recursive: true });
+      writeFileSync(join(work, "embed", p.id, show, "index.html"), embedPage(site, p, show));
+    }
+  writeFileSync(join(work, "embed.js"), HERE("embed.js").replace("/* SIZES */ {}", JSON.stringify(Object.fromEntries(EMBED_SHOWS.map((show) => [show, { css: EMBED_SIZES[show].css }])))));
+  writeFileSync(join(work, "site.js"), HERE("site.js"));
+  writeFileSync(join(work, "lab-site.json"), siteList(site, shown));
   writeFileSync(join(work, "site.css"), siteCss(look));
   mkdirSync(join(work, "fonts"));
   for (const font of ["public-sans.woff2", "OFL.txt"]) copyFileSync(new URL(`./site/fonts/${font}`, import.meta.url), join(work, "fonts", font));

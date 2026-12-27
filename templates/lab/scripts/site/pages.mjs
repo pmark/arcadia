@@ -128,6 +128,7 @@ function document_({ site, pages, current, up, title, layout, body }) {
     <title>${escape(title === name ? name : `${title} · ${name}`)}</title>
     <link rel="stylesheet" href="${up}site.css" />
     <link rel="alternate" type="application/atom+xml" href="${up}feed.xml" title="${escape(name)}" />
+    <script src="${up}site.js" defer></script>
   </head>
   <body data-layout="${layout}">
     <header class="top">
@@ -189,13 +190,14 @@ export function renderPages(site, shown, pages) {
   }
   for (const p of shown.filter((s) => s.page)) {
     const date = p.date ? `<p class="line"><time datetime="${p.date}">${p.date}</time></p>` : "";
+    const act = p.kind === "experiment" ? "" : acts(p, "../");
     const body = `      <article class="own type-${p.type} kind-${p.kind}" data-piece="${escape(p.id)}">
-        ${art(p, "../")}
+        ${p.kind === "experiment" ? player(p, "../") : art(p, "../")}
         <div>
           <h1>${escape(p.title)}</h1>
-          ${p.line && !p.words ? `<p class="line">${escape(p.line)}</p>` : ""}${date}${words(p)}${acts(p, "../") ? `<p class="acts">${acts(p, "../")}</p>` : ""}
+          ${p.line && !p.words ? `<p class="line">${escape(p.line)}</p>` : ""}${date}${words(p)}${act ? `<p class="acts">${act}</p>` : ""}
         </div>
-      </article>`;
+      </article>${p.embed ? `\n${putOnYourSite(site, p)}` : ""}`;
     files[`${p.page}index.html`] = doc(null, 1, p.title, "piece", body);
   }
   return files;
@@ -229,5 +231,100 @@ export function atomFeed(site, shown, pages) {
   <link rel="alternate" type="text/html" href="${base ?? "./"}" />
 ${entries.join("\n")}
 </feed>
+`;
+}
+
+// ---- the four sizes: Play here, Card, Banner, Button ----
+
+/**
+ * How each size sits on another site's page, used by /embed.js and by the plain iframe offered beside it.
+ * `css` is set on the frame (as !important, so the host page's styles can't change it); the card's and the
+ * banner's heights and the button's width follow what the frame reports.
+ */
+export const EMBED_SIZES = {
+  player: { label: "Play here", width: 640, height: 480, css: { display: "block", width: "100%", "max-width": "640px", height: "auto", "aspect-ratio": "4 / 3" } },
+  card: { label: "Card", width: 320, height: 420, css: { display: "block", width: "100%", "max-width": "320px", height: "420px" } },
+  banner: { label: "Banner", width: 728, height: 120, css: { display: "block", width: "100%", "max-width": "728px", height: "120px" } },
+  button: { label: "Button", width: 240, height: 48, css: { display: "inline-block", width: "240px", "max-width": "100%", height: "48px", "vertical-align": "middle" } }
+};
+export const EMBED_SHOWS = Object.keys(EMBED_SIZES);
+const maker = (site) => text(site.maker) ?? text(site.name) ?? "Lab";
+const verb = (p) => (p.kind === "experiment" ? "Play" : p.kind === "link" ? "Visit" : "Read");
+
+/** A piece that starts only when pressed: its picture and a Play link that, with JavaScript, puts the piece's shell in its place. */
+function player(p, up) {
+  return `<figure class="player" data-play="${up}${p.play}" data-title="${escape(p.title)}">
+          ${art(p, up)}
+          <a class="button play" href="${up}${p.play}" data-press>Play ${escape(p.title)}</a>
+        </figure>`;
+}
+
+/** The line to paste for `show`, and the plain frame for places that refuse scripts. `base` is the site's https: address, or a stand-in site.js fills. */
+export function embedLines(base, id, show) {
+  const { width, height } = EMBED_SIZES[show];
+  const style = show === "player" ? "width:100%;max-width:640px;height:auto;aspect-ratio:4/3;border:0" : show === "button" ? "max-width:100%;border:0;vertical-align:middle" : "width:100%;border:0";
+  return {
+    script: `<script src="${base}embed.js" data-piece="${id}" data-show="${show}" async></script>`,
+    frame: `<iframe src="${base}embed/${id}/${show}/" title="${id}" width="${width}" height="${height}" style="${style}" allow="autoplay; fullscreen" loading="lazy"></iframe>`
+  };
+}
+export const SITE_STAND_IN = "https://your-site.example/";
+const siteBase = (site) => (typeof site.address === "string" && /^https:\/\/[^/\s]+/.test(site.address) ? new URL("./", site.address).href : undefined);
+
+/** "Put it on your site" on a piece's own page: pick a size, see it, copy the line or the plain frame. */
+function putOnYourSite(site, p) {
+  const base = siteBase(site);
+  const sizes = EMBED_SHOWS.map((show) => {
+    const lines = embedLines(base ?? SITE_STAND_IN, p.id, show);
+    const box = (kind, label) => `<p>${label}</p>
+          <pre><code id="put-${show}-${kind}">${escape(lines[kind])}</code></pre>
+          <button type="button" class="button" data-copy="put-${show}-${kind}">Copy the ${kind === "script" ? "line" : "iframe"}</button>`;
+    return `        <div class="put-size" data-show="${show}">
+          <div class="put-see">${embedLines("../", p.id, show).frame.replace(` title="${p.id}"`, ` title="${escape(p.title)}, as ${EMBED_SIZES[show].label.toLowerCase()}"`)}</div>
+          ${box("script", "Paste this line where it should show:")}
+          ${box("frame", "Or, where scripts aren't allowed, this frame:")}
+        </div>`;
+  });
+  const radios = EMBED_SHOWS.map((show, i) => `<label><input type="radio" name="put-show" value="${show}"${i ? "" : " checked"} /> ${EMBED_SIZES[show].label}</label>`).join("\n          ");
+  return `      <section class="put" aria-labelledby="put-title"${base ? "" : ` data-stand-in="${SITE_STAND_IN}"`}>
+        <h2 id="put-title">Put it on your site</h2>
+        <fieldset class="put-sizes">
+          <legend>Size</legend>
+          ${radios}
+        </fieldset>
+${sizes.join("\n")}
+      </section>`;
+}
+
+/** /embed/<piece>/<show>/: one piece at one size, for a frame on any site. Links open on the maker's site, in a new tab. */
+export function embedPage(site, p, show) {
+  const up = "../../../";
+  const by = `<p class="by">By <a href="${up}">${escape(maker(site))}</a></p>`;
+  let body;
+  if (show === "player") body = p.kind === "experiment" ? `${player(p, up)}\n        <p class="by"><a href="${up}${p.page}">${escape(p.title)}</a> by <a href="${up}">${escape(maker(site))}</a></p>` : `${card({ piece: p, size: "large", place: 0 }, up, { long: true })}\n        ${by}`;
+  else if (show === "card") body = `${card({ piece: p, size: "small", place: 0 }, up)}\n        ${by}`;
+  else if (show === "banner")
+    body = `<article class="banner type-${p.type} kind-${p.kind}" data-piece="${escape(p.id)}">
+          ${art(p, up)}
+          <div><h2>${escape(p.title)}</h2>${by}</div>
+          <a class="button${p.kind === "experiment" ? " play" : ""}" href="${escape(p.kind === "experiment" ? `${up}${p.play}` : p.kind === "link" ? p.address : `${up}${p.page}`)}" aria-label="${verb(p)} ${escape(p.title)}">${verb(p)}</a>
+        </article>`;
+  else body = `<a class="button${p.kind === "experiment" ? " play" : ""}" href="${up}${p.page}" title="${escape(p.title)} by ${escape(maker(site))}">${verb(p)} ${escape(p.title)}</a>`;
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escape(p.title)} · ${escape(maker(site))}</title>
+    <base target="_blank" />
+    <link rel="stylesheet" href="${up}site.css" />
+    <script src="${up}site.js" defer></script>
+  </head>
+  <body data-layout="embed" data-show="${show}" data-title="${escape(p.title)}">
+    <main class="embed embed-${show}">
+        ${body}
+    </main>
+  </body>
+</html>
 `;
 }

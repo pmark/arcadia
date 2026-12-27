@@ -25,8 +25,8 @@
       "id": "NB-lab-site-embeds-and-borrowing",
       "asked": "Any shown piece can be embedded on another web page as a player, card, banner or button, and another Arcadia site can borrow it by address.",
       "askedSource": "Operators' own Lab sites, Plan done-when",
-      "built": "Shown experiments have a sandboxed player. The builder can render borrowed entries already in site settings.",
-      "missing": "Four public embed sizes, public discovery of embeddable pieces, and borrowing a piece by address in the Operator app.",
+      "built": "Shown experiments have a sandboxed player. The builder can render borrowed entries already in site settings. Every own shown piece with embedding on can be put on any web page as a player, card, banner or button with one line of /embed.js or a plain iframe, offered on its page under Put it on your site, and /lab-site.json lists those pieces for any site to read (tests/e2e/lab-site-embed.spec.ts).",
+      "missing": "Borrowing a piece by address in the Operator app.",
       "status": "open"
     },
     {

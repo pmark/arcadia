@@ -19,8 +19,9 @@ function build(options?: { look?: string; frontLayout?: string }) {
   const report = buildSite(lab);
   const out = path.join(lab, "public-site");
   const read = (f: string) => readFileSync(path.join(out, f), "utf8");
-  const html = listFiles(out).filter((f: string) => f.endsWith(".html") && !f.startsWith("pieces/") && !f.startsWith("play/"));
-  return { lab, out, report, read, html, files: listFiles(out) as string[] };
+  const html = listFiles(out).filter((f: string) => f.endsWith(".html") && !f.startsWith("pieces/") && !f.startsWith("play/") && !f.startsWith("embed/"));
+  const embeds = listFiles(out).filter((f: string) => f.startsWith("embed/"));
+  return { lab, out, report, read, html, embeds, files: listFiles(out) as string[] };
 }
 const doc = (html: string) => new JSDOM(html).window.document;
 /** Each drawn piece on a page: its name, size, place and words. */
@@ -77,7 +78,7 @@ describe("the site's pages", () => {
     expect([...feed.querySelectorAll("entry updated")].every((date) => /^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(date.textContent ?? ""))).toBe(true);
   });
 
-  it("draws the four layouts and each own piece's page as plain HTML, with relative links and no script", () => {
+  it("draws the four layouts and each own piece's page as plain HTML, with relative links and only the site's own script", () => {
     const { html, read, report, files } = build();
     expect(html).toEqual([
       "feed/index.html",
@@ -108,7 +109,8 @@ describe("the site's pages", () => {
     expect(report.left.join("\n")).toContain('page 5 (rebus): "rebus" is already an experiment\'s, a piece\'s or the site\'s own name, so the page is at rebus-2/');
     for (const file of html) {
       const page = read(file);
-      expect(page, file).not.toMatch(/<script/i);
+      // Only site.js, which starts a player when pressed and copies a line; every page reads without it.
+      expect([...page.matchAll(/<script[^>]*>/gi)].map((m) => m[0]), file).toEqual([`<script src="${"../".repeat(file.split("/").length - 1)}site.js" defer>`]);
       // Every address is relative, or one of the pieces' own https: addresses.
       for (const [, url] of page.matchAll(/(?:href|src)="([^"]*)"/g)) expect(url, file).toMatch(/^(?![a-z]+:|\/)|^https:\/\/(shop|maker)\.example\//);
       // Every relative address names a file in the build.
@@ -217,8 +219,8 @@ describe("the site's pages", () => {
   });
 
   it("escapes operator text everywhere: markup in a title, a post and a link is only text", () => {
-    const { read, html } = build();
-    for (const file of [...html, "feed.xml"]) {
+    const { read, html, embeds } = build();
+    for (const file of [...html, ...embeds, "feed.xml"]) {
       const page = read(file);
       expect(page, file).not.toContain("<img src=x");
       expect(page, file).not.toContain("<script>");
@@ -229,7 +231,7 @@ describe("the site's pages", () => {
     expect(front.querySelector(".masthead")?.textContent).toBe("Juniper's <b>Lab</b>");
     expect(front.querySelector('[data-piece="shop"] .button')?.getAttribute("href")).toBe("https://shop.example/a?b=1&c=2");
     expect(doc(read("words/index.html")).querySelector(".words")?.textContent).toContain("<script>window.__ran=1</script>");
-    expect(front.querySelectorAll("img[onerror], script")).toHaveLength(0);
+    expect(front.querySelectorAll('img[onerror], script:not([src="site.js"])')).toHaveLength(0);
   });
 
   it("reads a post the Operator app wrote, and draws a look made from words on a shipped look's shape", () => {

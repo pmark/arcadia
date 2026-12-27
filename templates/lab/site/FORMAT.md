@@ -114,6 +114,27 @@ saves in the visitor's browser (`play/shell.js`). The Lab's own
 shell instead of a server. `_headers` gives each shown experiment's files and
 `_lab/` a sandbox CSP and `Access-Control-Allow-Origin: *` (so modules and
 fonts load from the frame's opaque origin), and its shell a CSP that frames
-only the site's files. With `"embed": false`, both answer
-`frame-ancestors 'self'`. Cloudflare reads up to 100 rules, so a site shows up
-to 49 experiments at once; a build with more stops and says so.
+only the site's files. Every page of the site answers `frame-ancestors
+'self'`, so with `"embed": false` no other site can frame the piece, its page,
+its shell or its files, however many such pieces there are. Only a piece others
+may embed gets the two rules that let any site frame its shell and files.
+Cloudflare reads up to 100 rules, so up to 46 experiments may be embeddable at
+once; a build with more stops and says so.
+
+## Embedding
+
+Each shown piece of your own (not a borrowed one) with embedding on gets four
+sizes under `embed/<id>/`: `player/` (starts only when pressed and names you,
+with a link), `card/`, `banner/` and `button/`. On any web page, one line makes
+one of them:
+
+    <script src="https://<your site>/embed.js" data-piece="<id>" data-show="player|card|banner|button" async></script>
+
+`embed.js` reads only its own tag, adds one frame after it and sizes it so the
+page's styles can't bend it. For places that refuse scripts, a plain `<iframe>`
+of the same address works. The piece's own page has **Put it on your site**,
+with both lines for each size; set `address` in `site.json` so they name your
+site (without it the page fills in the address it was opened at).
+`lab-site.json` lists those pieces, readable from any site, with addresses
+relative to it. `site.js` starts a player when pressed, copies a line, and lets
+an embed tell its frame its size.

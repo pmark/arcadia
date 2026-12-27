@@ -1,7 +1,9 @@
 // Serves a built public-site/ on this machine the way Cloudflare's static
 // assets serve it once published: index.html for a folder, a redirect to add a
 // folder's slash, and the headers in public-site/_headers (rules with a "*"
-// splat; a header set by two rules is joined with ", "). It is a stand-in for
+// splat, applied in the byte order of their paths; a header set by two rules
+// is joined with ", ", and "! Name" detaches one an earlier rule set, before
+// the rule's own are set). It is a stand-in for
 // trying the site and for tests. It never talks to Cloudflare and publishes
 // nothing.
 //
@@ -20,19 +22,26 @@ const TYPES = {
   ".wasm": "application/wasm", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".vtt": "text/vtt", ".xml": "application/xml", ".txt": "text/plain; charset=utf-8"
 };
 
-/** The rules of a _headers file: [{ pattern, set: [[name, value]] }]. */
+/** The rules of a _headers file, in the order Cloudflare applies them: [{ pattern, detach: [name], set: [[name, value]] }]. */
 export function readHeaders(text) {
   const rules = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim() || line.trim().startsWith("#")) continue;
-    if (!/^\s/.test(line)) rules.push({ pattern: line.trim(), set: [] });
-    else {
+    if (!/^\s/.test(line)) {
+      const pattern = line.trim();
+      // Blocks with the same path are one rule.
+      if (!rules.some((r) => r.pattern === pattern)) rules.push({ pattern, detach: [], set: [] });
+      rules.push(rules.splice(rules.findIndex((r) => r.pattern === pattern), 1)[0]);
+    } else if (/^!\s/.test(line.trim())) {
+      if (!rules.length) throw new Error(`_headers line isn't under a path: ${line.trim()}`);
+      rules.at(-1).detach.push(line.trim().slice(1).trim().toLowerCase());
+    } else {
       const at = line.indexOf(":");
       if (!rules.length || at < 0) throw new Error(`_headers line isn't "Name: value" under a path: ${line.trim()}`);
       rules.at(-1).set.push([line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()]);
     }
   }
-  return rules;
+  return rules.sort((a, b) => Buffer.compare(Buffer.from(a.pattern), Buffer.from(b.pattern)));
 }
 
 const matches = (pattern, path) => new RegExp(`^${pattern.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(path);
@@ -40,7 +49,11 @@ const matches = (pattern, path) => new RegExp(`^${pattern.split("*").map((s) => 
 /** The headers the rules give `path`, by lower-case name. */
 export function headersFor(rules, path) {
   const out = {};
-  for (const rule of rules) if (matches(rule.pattern, path)) for (const [name, value] of rule.set) out[name] = out[name] ? `${out[name]}, ${value}` : value;
+  for (const rule of rules)
+    if (matches(rule.pattern, path)) {
+      for (const name of rule.detach ?? []) delete out[name];
+      for (const [name, value] of rule.set) out[name] = out[name] ? `${out[name]}, ${value}` : value;
+    }
   return out;
 }
 

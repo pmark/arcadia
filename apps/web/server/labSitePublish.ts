@@ -22,7 +22,7 @@ import { versionMarker } from "./siteDelivery.ts";
 /** The little of templates/lab/scripts/build-site.mjs and serve-site.mjs used here. */
 interface Builder {
   buildSite: (lab: string, opts: { out: string }) => { files: string[]; shown: string[]; left: string[] };
-  readSite: (lab: string) => { site: Record<string, unknown>; pieces: { id: string; kind: string; shown: boolean; type: string; title?: string }[] };
+  readSite: (lab: string) => { site: Record<string, unknown>; pieces: { id: string; kind: string; shown: boolean; embed: boolean; type: string; title?: string }[] };
   listFiles: (dir: string) => string[];
   WEB_TYPES: Set<string>;
   PIECE_SANDBOX: string;
@@ -39,6 +39,8 @@ export const BUILD_ID = /^[0-9a-f]{12}$/;
 const COVERS = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
 /** Folders and files the builder never copies; finding one means the output isn't the builder's. */
 const KEPT_FOLDERS = new Set(["notes", "tests", "test", "__tests__", "node_modules"]);
+/** The four sizes the builder makes for a piece others may embed (scripts/site/pages.mjs EMBED_SHOWS). */
+const EMBED_SHOWS = ["player", "card", "banner", "button"];
 const KEPT_FILE = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|deno\.json|jsconfig\.json|composer\.json|tsconfig(?:\..*)?\.json|.*\.(?:test|spec)\.[a-z]+|check(?:[.-].*)?\.[a-z]+)$/i;
 
 /** What a build holds, kept beside it as build.json for Preview and Publish. */
@@ -61,7 +63,8 @@ export function buildDigest(dir: string): string {
 }
 
 /** What the output may hold, from site.json as Arcadia's builder reads it: the shown pieces and the pages' folders. */
-export interface Expected { experiments: Set<string>; own: Set<string>; pages: Set<string> }
+/** `embeds`: own pieces others may embed, each with /embed/<piece>/<size>/. */
+export interface Expected { experiments: Set<string>; own: Set<string>; embeds: Set<string>; pages: Set<string> }
 
 export async function expected(lab: string, templateDir: string): Promise<Expected> {
   const builder = await load<Builder>(templateDir, "scripts/build-site.mjs");
@@ -78,6 +81,7 @@ export async function expected(lab: string, templateDir: string): Promise<Expect
   return {
     experiments: new Set(shown.filter((p) => p.kind === "experiment").map((p) => p.id)),
     own: new Set(shown.filter((p) => p.kind !== "borrowed").map((p) => p.id)),
+    embeds: new Set(shown.filter((p) => p.kind !== "borrowed" && p.embed).map((p) => p.id)),
     pages: new Set(readPages(site, shown, taken).pages.map((p) => p.folder.replace(/\/$/, "")))
   };
 }
@@ -89,11 +93,12 @@ export function unexpected(files: string[], want: Expected, webTypes: Set<string
     const parts = file.split("/");
     if (parts.some((s) => !s || s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) || KEPT_FILE.test(parts.at(-1)!)) return false;
     const [top, second] = parts;
-    if (parts.length === 1) return ["index.html", "site.css", "feed.xml", "_headers"].includes(top);
+    if (parts.length === 1) return ["index.html", "site.css", "site.js", "embed.js", "lab-site.json", "feed.xml", "_headers"].includes(top);
     if (top === "fonts") return file === "fonts/public-sans.woff2" || file === "fonts/OFL.txt";
     if (!webTypes.has(extname(file).toLowerCase())) return false;
     if (top === "play") return played && (parts.length === 2 ? ["shell.js", "shell.css"].includes(second) : parts.length === 3 && want.experiments.has(second) && parts[2] === "index.html");
     if (top === "pieces") return parts.length > 2 && (second === "_lab" ? played : want.experiments.has(second));
+    if (top === "embed") return parts.length === 4 && want.embeds.has(second) && EMBED_SHOWS.includes(parts[2]) && parts[3] === "index.html";
     if (top === "covers") return parts.length === 2 && COVERS.some((ext) => want.own.has(second.slice(0, -ext.length)) && second.endsWith(ext));
     if (parts.at(-1) !== "index.html") return false;
     return (parts.length === 2 && want.own.has(top)) || (parts.length <= 3 && want.pages.has(top));
