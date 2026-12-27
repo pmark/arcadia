@@ -1125,7 +1125,9 @@ export function createLab(opts: LabOptions): Lab {
       return serial(async () => {
         checkPublishRisk(lab);
         const address = siteAddress(input.address);
-        const previous = publishedAddress(published(lab)) ?? lab.url;
+        const known = publishedAddress(published(lab)) ?? lab.url;
+        // Hand-written in lab.json, so its host may be in capitals.
+        const previous = known && URL.canParse(known) ? new URL(known).href : known;
         if (previous && address.href !== previous) throw new OperatorError("conflict", "Use the Lab's existing public address so Publish replaces the site visitors already use.");
         const review = input.preview ? reviewedBuild : await prepareBuild(lab);
         if (!review || (input.preview && input.preview !== review.build.id) || review.lab !== lab.path || review.doc !== JSON.stringify(document(lab))) {
@@ -1163,7 +1165,7 @@ export function createLab(opts: LabOptions): Lab {
           const shown = new Set(review.build.shown);
           const publicPages = review.build.shown.filter((id) => review.build.files.includes(`${id}/index.html`));
           const pieces = Array.isArray(doc.pieces) ? (doc.pieces as Record<string, unknown>[]).filter((p) => p && typeof p.id === "string" && shown.has(p.id)) : [];
-          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, env, network: opts.fetch, wrangler: opts.wrangler });
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, published: Boolean(publishedAddress(published(lab))), known: Boolean(publishedAddress(published(lab)) ?? lab.url), env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
           try {
             writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
