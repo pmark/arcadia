@@ -13,6 +13,7 @@ import type { AgentRouter } from "./agents.js";
 import type { BoardCameBack } from "./backBurner.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
+import type { ReleaseWatch } from "./releases.js";
 import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
@@ -428,6 +429,12 @@ export interface LoopProjectSettings {
    * written by the loop when that worker finishes, never by updateSettings.
    */
   placesDetection?: PlacesDetection;
+  /**
+   * How this project's releases to customers are recognized (src/loop/releases.ts):
+   * its App Store app, its public sites, or both. Unset or empty: not tracked,
+   * which the release count shows as such, never as zero.
+   */
+  releases?: ReleaseWatch[];
 }
 
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;

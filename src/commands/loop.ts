@@ -320,6 +320,8 @@ export function registerLoopCommands(program: Command): void {
       print(options, { slug, reviewSkill: value }, () => [`${slug}: PRs pass the "${value}" review before the coordinator merges them.`]);
     })());
 
+  registerReleaseCommands(loop, common);
+
   common(loop.command("add <slug> <line...>").description('Add a task in one line: "[module/][plan:] Title -- criterion; criterion @persona"'))
     .action((slug: string, words: string[], options: Opts) => run(() => {
       const result = api(options).addQuickTask(slug, words.join(" "));
@@ -832,7 +834,7 @@ export function registerLoopCommands(program: Command): void {
               notifyOn: () => digestDeliverable(loopApi),
               quietNow: (now) => quietNow(loopApi.store.readConfig(), now) }
           : undefined,
-        refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, everyMinutes: boardRefreshMinutes() } : undefined,
+        refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, releases: () => loopApi.checkReleases(), everyMinutes: boardRefreshMinutes() } : undefined,
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
               list: githubOpenPrs,
@@ -1035,7 +1037,7 @@ interface OperatorAppModule {
     port: number;
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
-    refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; everyMinutes: number };
+    refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
@@ -1268,5 +1270,68 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
         ...(options.corrects === undefined ? {} : { corrects: Number(options.corrects) })
       });
       print(options, receipt, () => [`${receipt.outcome}${receipt.replayed ? " (replayed)" : ""}: revision ${receipt.headRevision}`, ...receipt.nonActions]);
+    })());
+}
+
+/**
+ * Releases that reached customers (src/loop/releases.ts): what each project
+ * watches, a read of those public places, and the week's count by product.
+ * Nothing here deploys, signs in or writes in a project's repository.
+ */
+function registerReleaseCommands(loop: Command, common: (command: Command) => Command): void {
+  const releases = loop.command("releases").description("Releases that reached customers: recorded from the App Store's public lookup and sites' public addresses");
+  const when = (iso: string | null) => iso ? new Intl.DateTimeFormat("en-US", { timeZone: VELOCITY_TIME_ZONE, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso)) : "unknown";
+  common(releases.command("show", { isDefault: true }).description("Which releases reached customers, by product (default: the last seven days); reads the record only")
+    .option("--since <date>", "Start of the window (an ISO date or time)"))
+    .action((options: Opts & { since?: string }) => run(() => {
+      const since = options.since === undefined ? undefined : new Date(options.since);
+      if (since && Number.isNaN(since.getTime())) throw new Error(`--since ${options.since} isn't a date.`);
+      const summary = api(options).releases({ since });
+      const tracked = summary.projects.filter((project) => project.tracked);
+      const unread = (places: { last: { ok: boolean } | null }[]) => places.filter((place) => !place.last?.ok).length;
+      print(options, summary, () => [
+        tracked.length === 0
+          ? "No project says how its releases are recognized yet, so nothing is counted. Set one: arcadia loop releases watch <slug> --app <bundle id> | --site <https address> --pattern <regex>"
+          : `${summary.count} ${summary.count === 1 ? "release" : "releases"} reached customers from ${when(summary.since)} to ${when(summary.until)} (Pacific).`,
+        ...summary.projects.flatMap((project) => !project.tracked ? [`  ${project.title}: not tracked`] : [
+          `  ${project.title}: ${project.releases.length}${unread(project.places) ? ` so far (${unread(project.places)} of ${project.places.length} ${project.places.length === 1 ? "place" : "places"} not read, so this may be missing some)` : ""}`,
+          ...project.releases.map((entry) => `    ${entry.version} (${entry.channel}), usable ${when(entry.firstUsableAt)}${entry.changes ? `: ${entry.changes.split("\n")[0].slice(0, 100)}` : ""}`),
+          ...project.places.filter((place) => !place.last || !place.last.ok).map((place) => `    ${place.channel}: ${place.last ? `couldn't be read at ${when(place.last.at)}: ${place.last.note}` : "not read yet"}`)
+        ])
+      ]);
+    })());
+  common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
+    .action((options: Opts) => run(async () => {
+      const report = await api(options).checkReleases();
+      print(options, report, () => [
+        `Read ${report.results.length} ${report.results.length === 1 ? "place" : "places"}.`,
+        ...report.results.map((result) => `  ${result.project} ${result.channel}: ${result.outcome}${result.version ? ` ${result.version}` : ""}${result.note ? ` (${result.note})` : ""}`),
+        ...(report.notTracked.length > 0 ? [`Not tracked: ${report.notTracked.join(", ")}.`] : [])
+      ]);
+    })());
+  common(releases.command("watch <slug>").description("Show or set how a project's releases are recognized")
+    .option("--app <bundleId>", "Its App Store app, by public bundle id")
+    .option("--country <cc>", "The App Store country to read (default us)")
+    .option("--site <url>", "A public https address of its website")
+    .option("--pattern <regex>", "With --site: a regular expression whose first (group) is the version the page serves")
+    .option("--clear", "Stop tracking this project's releases"))
+    .action((slug: string, options: Opts & { app?: string; country?: string; site?: string; pattern?: string; clear?: boolean }) => run(() => {
+      const loopApi = api(options);
+      let watches = loopApi.getProject(slug).settings.releases ?? [];
+      if (options.clear) watches = [];
+      if (options.pattern !== undefined && options.site === undefined) throw new Error("--pattern goes with --site.");
+      if (options.country !== undefined && options.app === undefined) throw new Error("--country goes with --app.");
+      if (options.app !== undefined) watches = [...watches, { kind: "app-store", bundleId: options.app, ...(options.country ? { country: options.country } : {}) }];
+      if (options.site !== undefined) {
+        if (options.pattern === undefined) throw new Error("A site needs --pattern <regex>: how its page shows the version it serves.");
+        watches = [...watches, { kind: "site", url: options.site, version: options.pattern }];
+      }
+      const changed = options.clear || options.app !== undefined || options.site !== undefined;
+      const settings = changed ? loopApi.updateSettings(slug, { releases: watches }) : loopApi.getProject(slug).settings;
+      const now = settings.releases ?? [];
+      print(options, { slug, releases: now }, () => now.length === 0 ? [`${slug}: not tracked.`] : [
+        `${slug} releases are recognized from:`,
+        ...now.map((watch) => watch.kind === "app-store" ? `  the App Store app ${watch.bundleId} (${watch.country ?? "us"})` : `  ${watch.url}, version found by /${watch.version}/`)
+      ]);
     })());
 }

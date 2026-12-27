@@ -76,6 +76,8 @@ export interface RefreshDeps {
   reader: (url: string) => Promise<unknown>;
   /** What the App Store has live for the app in a checkout (src/loop/appStore.ts appStoreReader). */
   store?: (repoPath: string) => Promise<unknown>;
+  /** Reads each tracked project's public App Store listing and sites into the release record (src/loop/releases.ts), on the same timer. */
+  releases?: () => Promise<unknown>;
   everyMinutes: number;
 }
 
@@ -493,7 +495,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     log(`Telegram front door: off (${front.off}).`);
   }
   if (refresh) {
-    const quietly = () => void refresh().catch((error: unknown) => log(`Refreshing the board failed: ${error instanceof Error ? error.message : String(error)}`));
+    const releases = opts.refresh!.releases;
+    const quietly = () => {
+      void refresh().catch((error: unknown) => log(`Refreshing the board failed: ${error instanceof Error ? error.message : String(error)}`));
+      void releases?.().catch((error: unknown) => log(`Reading releases failed: ${error instanceof Error ? error.message : String(error)}`));
+    };
     quietly();
     const timer = setInterval(quietly, Math.max(2, opts.refresh!.everyMinutes) * 60_000);
     timer.unref();

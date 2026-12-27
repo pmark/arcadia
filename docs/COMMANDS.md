@@ -2692,6 +2692,9 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `status` | Show the switches and each project's queue. |
 | `register <slug> <repoPath>` | Register a project for the loop (`--title`). |
 | `review-skill <slug> [skill]` | Show or set the code review every PR must pass before the coordinator merges it: `auto` (the agent's code-review skill, else `arcadia-code-review`), a skill name, or a repo-relative `.md` procedure. |
+| `releases [--since <date>]` | Which releases reached customers, by product (default: the last seven days), from the host's record alone. A project that says nothing about its releases shows "not tracked", never 0. See [loop.md](loop.md) "Releases that reached customers". |
+| `releases check` | Read each tracked project's App Store listing (Apple's public lookup) and public sites once, and append new releases to the record. No sign-in, key or deploy. |
+| `releases watch <slug>` | Show or set how a project's releases are recognized: `--app <bundleId>` (`--country`, default `us`), `--site <https address> --pattern <regex>` (its first group is the version the page serves), `--clear`. |
 | `import <slug> <planFile>` | Import a governed plan from `docs/plans/` as a draft loop plan, or refresh one (`--module`). |
 | `add <slug> <line...>` | Add a task in one line: `"[module/][plan:] Title -- criterion; criterion @persona"`. |
 | `propose <slug> <title>` | Capture an idea as a proposal (`--body`, `--module`). |
