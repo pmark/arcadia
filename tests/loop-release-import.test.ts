@@ -213,17 +213,17 @@ describe("production deploy checks on GitHub", () => {
     expect(raw(state)).toBe(before);
   });
 
-  it("starts a version-pattern site at a live baseline after importing deploy SHAs", async () => {
+  it.each(["build1", sha(6)])("starts a version-pattern site at a live baseline for %s after importing deploy SHAs", async (initialVersion) => {
     const { api, state, readers, live, at } = setUp();
     api.updateSettings("midi", { releases: [] });
     api.updateSettings("trek", { releases: [{ kind: "site", url: TREK.site, version: "build: ([a-z0-9]+)" }] });
     await api.importPastReleases("trek", { since: SINCE, deploys: TREK }, readers);
-    let version = "build1";
+    let version = initialVersion;
     const siteReaders = { ...live, site: async () => ({ status: 200, body: `build: ${version}` }) };
     const check = async () => (await api.checkReleases(siteReaders)).results[0].outcome;
 
     expect(await check()).toBe("baseline");
-    expect(readReleaseRecord(state).at(-1)).toMatchObject({ kind: "baseline", version: "build1", previous: null, firstUsableAt: null });
+    expect(readReleaseRecord(state).at(-1)).toMatchObject({ kind: "baseline", version: initialVersion, previous: null, firstUsableAt: null });
     expect(await check()).toBe("same");
     expect(api.releases({ since: SINCE }).count).toBe(1);
 
@@ -233,7 +233,7 @@ describe("production deploy checks on GitHub", () => {
     at("2026-12-27T18:02:00.000Z");
     expect(await check()).toBe("release");
     expect(readReleaseRecord(state).at(-1)).toMatchObject({
-      kind: "release", version: "build2", previous: "build1", firstUsableAt: "2026-12-27T18:01:00.000Z"
+      kind: "release", version: "build2", previous: initialVersion, firstUsableAt: "2026-12-27T18:01:00.000Z"
     });
     expect(api.releases({ since: SINCE }).count).toBe(2);
   });
