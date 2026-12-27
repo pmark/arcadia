@@ -334,6 +334,8 @@ function byUrgency(a: FlowPr, b: FlowPr): number {
  */
 export const ESCALATION_LADDER = [15, 60, 240, 720] as const;
 export const ESCALATION_REPEAT_MINUTES = 720;
+/** Pull requests that join a wait already pinged share one ping: at most one an hour, however many arrive. */
+export const JOINED_PING_MINUTES = 60;
 
 export interface FlowPing {
   message: string;
@@ -359,9 +361,10 @@ export function formatWait(minutes: number): string {
 
 /**
  * The one ping this sweep owes, or null. It pings only when the oldest wait
- * climbs to a new rung, or when a pull request joins the waiting set at the
- * same rung, so a quiet operator hears more as time passes and never the same
- * line twice. Updates the ledger's escalation.
+ * climbs to a new rung, or when a pull request has joined the waiting set at
+ * the same rung and the last ping is an hour old, so a quiet operator hears
+ * more as time passes, never the same line twice, and once when several join
+ * together. Updates the ledger's escalation.
  */
 export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, appUrl?: string | null): FlowPing | null {
   const waiting = prs.filter(waitsOnOperator);
@@ -377,7 +380,13 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
   // A merge or archive lowers the rung only when the oldest wait does; keep the keys current either way.
   const previous = ledger.escalation;
   ledger.escalation = { rung, at: previous.at, keys };
-  if (rung === 0 || !(climbed || (added && rung >= previous.rung && previous.rung > 0))) return null;
+  const joined = added && rung >= previous.rung && previous.rung > 0;
+  if (rung > 0 && !climbed && joined && previous.at && now.getTime() - Date.parse(previous.at) < JOINED_PING_MINUTES * 60_000) {
+    // Too soon after the last ping: only what was already mentioned stays known, so the first sweep after the hour mentions the rest.
+    ledger.escalation.keys = keys.filter((key) => previous.keys.includes(key));
+    return null;
+  }
+  if (rung === 0 || !(climbed || joined)) return null;
   ledger.escalation.at = now.toISOString();
   const ready = waiting.filter((pr) => pr.stage === "ready").length;
   const stale = waiting.length - ready;
