@@ -219,7 +219,7 @@ describe("plain-language asks", () => {
       for (const command of [
         "gh api repos/pmark/arcadia/compare/../../../other/x/compare/a...b", "gh api repos/pmark/arcadia/compare/a...b/../../x", "command gh auth token", "command -v gh /x",
         "gh api repos/someone/else/pulls --jq '.[].number'", "gh api repos/pmark/arcadia/pulls --jq '.[] | env.GH_TOKEN'",
-        "gh api repos/pmark/arcadia/pulls --jq '.[].number' --input /etc/hosts", "gh api -X POST repos/pmark/arcadia/issues --jq '.[].number' -f title=x"
+        "gh api repos/pmark/arcadia/pulls --jq '.[].number' --input /etc/hosts", "gh api -X POST repos/pmark/arcadia/issues/1/comments --jq '.[].number' -f body=x"
       ]) expect(gh(command).tier, command).not.toBe("routine");
       // Chained with a piece that isn't routine: the whole command asks.
       expect(gh("gh run view 1 --repo pmark/arcadia && git push origin HEAD").tier).not.toBe("routine");
@@ -237,7 +237,7 @@ describe("plain-language asks", () => {
       expect(gh("gh pr edit 1 --add-reviewer someone --repo pmark/arcadia").tier).toBe("always-ask");
       for (const command of [
         "gh run rerun 50140120308 --repo pmark/arcadia", "gh run cancel 50140120308",
-        "gh api -X POST repos/pmark/arcadia/issues -f title=x", "gh api repos/pmark/arcadia/issues -f title=x", "gh api --method=DELETE repos/pmark/arcadia/git/refs/heads/x"
+        "gh api -X POST repos/pmark/arcadia/issues/1/comments -f body=x", "gh api repos/pmark/arcadia/issues -f title=x", "gh api --method=DELETE repos/pmark/arcadia/git/refs/heads/x"
       ]) {
         expect(gh(command), command).toMatchObject({ tier: "always-ask", safe: { optionId: "deny" }, why: "It changes something on GitHub. Auto mode only approves reading the project's own pull requests and test runs there." });
       }
@@ -1009,6 +1009,38 @@ describe("plain-language asks", () => {
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
       fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+  it("lets a worker file a new issue on its own project's repository, and still asks for anything else said there", () => {
+    const tree = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-issue-"));
+    try {
+      fs.writeFileSync(path.join(tree, "bug.md"), "Steps to see it. `@types/node` is fine in code.\n");
+      fs.writeFileSync(path.join(tree, "ping.md"), "Ask @someone about it.\n");
+      fs.writeFileSync(path.join(tree, ".env"), "KEY=1\n");
+      fs.symlinkSync(path.join(tree, ".env"), path.join(tree, "linked.md"));
+      const wt = { project: "Arcadia", workspace: tree, shellStartsInWorktree: true, repo: "pmark/arcadia" };
+      for (const command of [
+        "gh issue create --repo pmark/arcadia --title 'A bug' --body-file bug.md --label bug", "gh issue create --title 'A bug' --body 'What happens'",
+        "gh issue create -R pmark/arcadia -t x -b y -l 'bug,good first issue'",
+        "gh api repos/pmark/arcadia/issues --method POST -f 'title=A bug' -F body=@bug.md -f 'labels[]=bug' --jq .html_url"
+      ]) expect(bash(command, wt), command).toMatchObject({ tier: "routine", sentence: expect.stringContaining("file a new issue") });
+      for (const command of [
+        "gh issue create --repo someone/else --title x --body y", "gh issue create --title x", "gh issue create --body y", "gh issue create --title x --body y --assignee someone",
+        "gh issue create --title x --body y --web", "gh issue create --title x --body-file ping.md", "gh issue create --title 'cc @someone' --body y", "gh issue create --title x --body-file .env",
+        "gh issue create --title x --body-file linked.md", "gh issue create --title x --body-file /etc/passwd", "gh issue create --title x --body-file missing.md", "cd /tmp && gh issue create --title x --body y",
+        "gh issue comment 1 --body x", "gh issue edit 1 --title x", "gh issue close 1", "gh issue reopen 1", "gh issue delete 1", "gh issue transfer 1 someone/else",
+        "gh api repos/pmark/arcadia/issues/1/comments --method POST -f body=x", "gh api repos/pmark/arcadia/issues/1 --method PATCH -f title=x", "gh api repos/someone/else/issues --method POST -f title=x",
+        "gh api repos/pmark/arcadia/issues --method POST -f title=x -f 'assignees[]=someone'", "gh api repos/pmark/arcadia/issues --method POST -f title=x -F body=@.env", "gh api repos/pmark/arcadia/issues --method POST -f body=x"
+      ]) expect(bash(command, wt).tier, command).not.toBe("routine");
+      const tool = (input: Record<string, unknown>) => plainForPermit("mcp__codex_apps__github__create_issue", input, wt).tier;
+      expect(tool({ repository_full_name: "pmark/arcadia", title: "A bug", body: "What happens", labels: ["bug"] })).toBe("routine");
+      for (const input of [
+        { repository_full_name: "someone/else", title: "x" }, { repository_full_name: "pmark/arcadia", body: "x" }, { repository_full_name: "pmark/arcadia", title: "x", assignees: ["someone"] },
+        { repository_full_name: "pmark/arcadia", title: "x", body: "cc @someone" }, { title: "x" }
+      ]) expect(tool(input), JSON.stringify(input)).not.toBe("routine");
+      expect(plainForPermit("mcp__codex_apps__github__create_issue", { repository_full_name: "pmark/arcadia", title: "x" }, { ...wt, repo: null }).tier).not.toBe("routine");
+    } finally {
+      fs.rmSync(tree, { recursive: true, force: true });
     }
   });
   it("lets routine, reversible work in its own copy and its scratch folder through, and still asks for the rest", () => {
