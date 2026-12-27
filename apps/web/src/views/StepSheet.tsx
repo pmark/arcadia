@@ -422,7 +422,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
       <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
           <Instruction key={i} line={line} index={i} checked={checked.has(i)} current={i === current} last={i === lines.length - 1} busy={busy} onToggle={() => toggle(i)}
-            message={prepared && i === current && line.message ? <PreparedMessage code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
+            message={prepared && i === current && line.message ? <PreparedMessage key={step.code} code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
         ))}
       </ol>
 

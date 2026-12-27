@@ -123,6 +123,17 @@ export function keptDraft(key: string): string {
   return get(PREFIX + key);
 }
 
+/** Read drafts from an older key family without moving or deleting them. */
+export function keptDraftsStartingWith(prefix: string): string[] {
+  try {
+    const storage = store();
+    if (!storage) return [];
+    return Object.keys(storage).filter((key) => key.startsWith(PREFIX + prefix)).sort().map(get).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 /** A home screen can offer to resume without opening or migrating the draft. */
 export function hasKeptDraft(key: string): boolean {
   return !!get(PREFIX + key).trim();

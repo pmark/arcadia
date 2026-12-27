@@ -59,9 +59,13 @@ export function awaitedPart(step: Pick<BoardStep, "instructions" | "cameBack" | 
   return ticks.some((tick) => tick > part) ? null : part;
 }
 
-/** Where a message's unsent edits are kept: any change to who it is for or what it says starts fresh, so old words never cover new ones. */
+export function messageDraftKey(code: string, index: number): string {
+  return `step-message:${code}:${index}`;
+}
+
+/** The old, revision-specific storage key. Keep reading it for drafts saved by earlier builds. */
 export function editsKey(code: string, index: number, message: StepMessage): string {
   let hash = 5381;
   for (const char of `${message.to}\n${message.body}`) hash = (Math.imul(hash, 33) ^ char.codePointAt(0)!) >>> 0;
-  return `step-message:${code}:${index}:${message.body.length}:${hash.toString(36)}`;
+  return `${messageDraftKey(code, index)}:${message.body.length}:${hash.toString(36)}`;
 }
