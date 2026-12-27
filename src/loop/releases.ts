@@ -46,9 +46,12 @@ export const RELEASE_WATCHES_MAX = 10;
  * channel never had before, counted once. "rollback": the channel went back to
  * a version it had before; never counted. "baseline": what a site already
  * served when tracking began; its first day is unknown, so it isn't counted.
+ * Only an import of past releases (releaseImport.ts) writes the other two:
+ * "unchanged", a production deploy that changed nothing a visitor gets, and
+ * "unknown", one that can't be judged; neither is counted.
  */
 export interface ReleaseEntry {
-  kind: "release" | "rollback" | "baseline";
+  kind: "release" | "rollback" | "baseline" | "unchanged" | "unknown";
   project: string;
   /** The project's title when this was recorded. */
   product: string;
@@ -62,7 +65,8 @@ export interface ReleaseEntry {
   /**
    * When a customer could first use it: the App Store's own release date, or
    * for a site the read that first saw it (it was live by then). Null on a
-   * rollback or baseline.
+   * rollback or baseline. On an imported "unchanged" or "unknown" deploy, when
+   * that deploy went live.
    */
   firstUsableAt: string | null;
   recordedAt: string;
@@ -70,6 +74,8 @@ export interface ReleaseEntry {
   evidence: { read: string; at: string; saw: string };
   /** Where a customer finds it: the App Store page, or the site. Absent on lines written before links were kept (releaseLink reads them back). */
   link?: string | null;
+  /** Added later, from public evidence of a release before the record saw it (releaseImport.ts), not by a read at the time. */
+  addedLater?: true;
 }
 
 /** The last read of one channel, so a page that can't be reached shows as that, not as quiet. */
@@ -176,7 +182,7 @@ export function readReleaseRecord(stateDir: string): ReleaseEntry[] {
 }
 
 /** Adds one line; nothing already written is ever changed. */
-function append(stateDir: string, entry: ReleaseEntry): void {
+export function appendReleaseEntry(stateDir: string, entry: ReleaseEntry): void {
   mkdirSync(stateDir, { recursive: true });
   appendFileSync(recordFile(stateDir), `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
 }
@@ -192,8 +198,20 @@ export function readReleaseChecks(stateDir: string): Record<string, ReleaseCheck
 
 const key = (project: string, channel: string) => `${project} ${channel}`;
 
+/**
+ * One channel's lines in the order its versions went live: those added later
+ * (an import of past releases, appended whenever it ran) first, by when each
+ * went live, then those read at the time, as written. So the last line is
+ * still the newest version, whenever an import ran.
+ */
+export function channelHistory(record: ReleaseEntry[], project: string, channel: string): ReleaseEntry[] {
+  const lines = record.filter((entry) => entry.project === project && entry.channel === channel);
+  const later = lines.filter((entry) => entry.addedLater).sort((a, b) => Date.parse(a.firstUsableAt ?? a.recordedAt) - Date.parse(b.firstUsableAt ?? b.recordedAt));
+  return [...later, ...lines.filter((entry) => !entry.addedLater)];
+}
+
 /** What one read means against what the channel had. Pure, so the record's rules are tested on their own. */
-export function judge(history: ReleaseEntry[], seen: { version: string; firstUsableAt: string | null; changes: string | null }, kind: ReleaseWatch["kind"]): { kind: ReleaseEntry["kind"]; previous: string | null } | null {
+export function judge(history: ReleaseEntry[], seen: { version: string; firstUsableAt: string | null; changes: string | null }, kind: ReleaseWatch["kind"]): { kind: "release" | "rollback" | "baseline"; previous: string | null } | null {
   const latest = history.at(-1);
   if (latest?.version === seen.version) return null;
   // A site switched between a version pattern and comparing the page: the new reading starts a new baseline, never a release.
@@ -229,7 +247,7 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
       };
       let seen: { version: string; firstUsableAt: string | null; changes: string | null; read: string; saw: string; link: string | null; page?: { kept: string[]; learned: string[]; shifted: boolean } } | null;
       try {
-        const recorded = readReleaseRecord(stateDir).filter((entry) => entry.project === project.slug && entry.channel === channel).at(-1)?.version ?? null;
+        const recorded = channelHistory(readReleaseRecord(stateDir), project.slug, channel).at(-1)?.version ?? null;
         seen = watch.kind === "app-store" ? await readApp(watch, readers.app) : await readSite(watch, readers.site, at, { recorded, memory: { varying: new Set(page?.varying), stable: new Set(page?.stable) } });
       } catch (error) {
         note("unreadable", null, error instanceof Error ? error.message : String(error));
@@ -243,7 +261,7 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
       if (found.page) page = { varying: [...(page?.varying ?? []), ...found.page.learned].slice(-PAGE_VARYING_MAX), stable: found.page.kept };
       // Re-read the record under its lock for each place, so a second check running meanwhile can't make a twin.
       const outcome = withFileLock(recordFile(stateDir), (): { kind: CheckOutcome; text: string | null } => {
-        const history = readReleaseRecord(stateDir).filter((entry) => entry.project === project.slug && entry.channel === channel);
+        const history = channelHistory(readReleaseRecord(stateDir), project.slug, channel);
         const judged = judge(history, found, watch.kind);
         if (!judged) return { kind: "same", text: null };
         // A part the last read kept is now seen to change and is left out from now on, so the fingerprint moved for that alone: a new baseline, never a release.
@@ -253,7 +271,7 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
         const firstSeen = last?.ok && last.version === found.version ? last.at : null;
         if (watch.kind === "site" && verdict.kind !== "baseline" && !firstSeen) return { kind: "unconfirmed", text: "Seen once; it is recorded when the next read shows it too." };
         const counted = verdict.kind === "release";
-        append(stateDir, {
+        appendReleaseEntry(stateDir, {
           kind: verdict.kind, project: project.slug, product: project.title, channel, version: found.version, previous: verdict.previous,
           changes: counted ? found.changes ?? (verdict.previous ? `${verdict.previous} → ${found.version}` : null) : null,
           firstUsableAt: counted ? (watch.kind === "site" ? firstSeen : found.firstUsableAt) ?? at : null,
@@ -551,6 +569,8 @@ export interface ReleaseLine {
   link: string;
   firstUsableAt: string;
   changes: string | null;
+  /** Added later from public evidence (releaseImport.ts), not read at the time. */
+  addedLater?: true;
 }
 
 /** One week: seven calendar days in the operator's time zone, `from` and `to` included. */
@@ -560,7 +580,7 @@ export interface ReleaseWeek {
   to: string;
   count: number;
   /** Every tracked product, with the releases that reached customers that week (none is a fact too). */
-  products: { slug: string; title: string; releases: ReleaseLine[] }[];
+  products: { slug: string; title: string; releases: ReleaseLine[]; unknown: ReleaseLine[] }[];
 }
 
 export interface ReleaseWeeks {
@@ -586,15 +606,27 @@ function dayShift(day: string, n: number): string {
 export function releaseWeeks(stateDir: string, projects: ReleaseProject[], now: Date, timeZone: string): ReleaseWeeks {
   const today = localDay(now, timeZone);
   const startOf = (day: string) => zonedInstant(day, timeZone) ?? new Date(`${day}T00:00:00Z`);
+  const record = readReleaseRecord(stateDir);
+  const line = (entry: ReleaseEntry): ReleaseLine => ({
+    version: entry.version, channel: entry.channel, link: releaseLink(entry), firstUsableAt: entry.firstUsableAt ?? entry.recordedAt, changes: entry.changes,
+    ...(entry.addedLater ? { addedLater: true as const } : {})
+  });
   const weeks = Array.from({ length: RELEASE_WEEKS }, (_, i): ReleaseWeek => {
     const to = dayShift(today, -7 * i);
     const from = dayShift(to, -6);
-    const summary = releaseSummary(stateDir, projects, startOf(from), new Date(startOf(dayShift(to, 1)).getTime() - 1));
-    const products = summary.projects.flatMap((project) => project.tracked ? [{
-      slug: project.slug, title: project.title,
-      releases: project.releases.map((entry) => ({ version: entry.version, channel: entry.channel, link: releaseLink(entry), firstUsableAt: entry.firstUsableAt ?? entry.recordedAt, changes: entry.changes }))
-        .sort((a, b) => Date.parse(b.firstUsableAt) - Date.parse(a.firstUsableAt))
-    }] : []);
+    const [weekStart, weekEnd] = [startOf(from).getTime(), startOf(dayShift(to, 1)).getTime() - 1];
+    const summary = releaseSummary(stateDir, projects, new Date(weekStart), new Date(weekEnd));
+    const newestFirst = (a: ReleaseLine, b: ReleaseLine) => Date.parse(b.firstUsableAt) - Date.parse(a.firstUsableAt);
+    const products = summary.projects.flatMap((project) => {
+      if (!project.tracked) return [];
+      const channels = new Set(project.places.map((place) => place.channel));
+      // An imported deploy that can't be judged is listed as unknown, never counted.
+      const unknown = record.filter((entry) => {
+        const live = Date.parse(entry.firstUsableAt ?? "");
+        return entry.kind === "unknown" && entry.project === project.slug && channels.has(entry.channel) && live >= weekStart && live <= weekEnd;
+      });
+      return [{ slug: project.slug, title: project.title, releases: project.releases.map(line).sort(newestFirst), unknown: unknown.map(line).sort(newestFirst) }];
+    });
     return { from, to, count: summary.count, products };
   });
   const now0 = releaseSummary(stateDir, projects, now, now);

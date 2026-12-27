@@ -41,6 +41,22 @@ describe("the Releases view", () => {
     expect(html).toContain("Sent to the App Store; Apple&#x27;s public listing doesn&#x27;t show it yet (in review).");
   });
 
+  it("marks a release added later from public evidence, and lists a deploy that can't be judged without counting it", () => {
+    const week = view.weeks[1];
+    const later = {
+      ...view,
+      weeks: [{ ...week, products: [
+        ...week.products.filter((product) => product.slug !== "trek"),
+        { slug: "number-trek", title: "Number Trek", releases: [{ version: "df8f5ae", channel: "site:https://numbertrek.com/", link: "https://numbertrek.com/", firstUsableAt: "2026-12-16T17:21:22Z", changes: "Release 2026-12-16", addedLater: true as const }],
+          unknown: [{ version: "5c98a1b", channel: "site:https://numbertrek.com/", link: "https://numbertrek.com/", firstUsableAt: "2026-12-15T23:17:04Z", changes: null }] }
+      ] }]
+    };
+    const shown = renderToStaticMarkup(createElement(ReleasesBody, { view: later }));
+    expect(shown).toContain("Release 2026-12-16 (added later)");
+    expect(shown).toContain("1 deploy that week can&#x27;t be judged, so it isn&#x27;t counted (unknown).");
+    expect(shown).not.toContain("5c98a1b");
+  });
+
   it("states facts only: no streak, score, comparison or reminder", () => {
     const text = html.replace(/<[^>]+>/g, " ");
     expect(text).not.toMatch(/streak|score|in a row|goal|target|↑|↓|up \d|down \d|remember|don['’]t forget|keep it up|great/i);

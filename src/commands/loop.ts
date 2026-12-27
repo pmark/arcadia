@@ -21,11 +21,11 @@ import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../a
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
-import { channelOf, siteWatch, type ReleaseWatch } from "../loop/releases.js";
+import { appStoreLookup, channelOf, publicSiteReader, siteWatch, type ReleaseWatch } from "../loop/releases.js";
 import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
-import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
+import { ghJson, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
 import { quietNow } from "../loop/quietNights.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -1364,7 +1364,10 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       print(options, view, () => [
         ...view.weeks.flatMap((week, i) => [
           `${i === 0 ? "This week" : `${i} ${i === 1 ? "week" : "weeks"} before`} (${week.from} to ${week.to}): ${week.count} ${week.count === 1 ? "release" : "releases"} reached customers.`,
-          ...week.products.flatMap((product) => product.releases.map((release) => `  ${product.title} ${release.version}, ${day(release.firstUsableAt)}: ${release.link}`))
+          ...week.products.flatMap((product) => [
+            ...product.releases.map((release) => `  ${product.title} ${release.version}, ${day(release.firstUsableAt)}${release.addedLater ? " (added later)" : ""}: ${release.link}`),
+            ...(product.unknown.length > 0 ? [`  ${product.title}: ${product.unknown.length} more ${product.unknown.length === 1 ? "deploy" : "deploys"} can't be judged, so not counted (unknown).`] : [])
+          ])
         ]),
         ...(view.notTracked.length > 0 ? [`Not tracked: ${view.notTracked.map((project) => project.title).join(", ")}.`] : []),
         ...view.unread.map((project) => `${project.title} may be missing some: ${project.channels.join(", ")} wasn't read last time.`),
@@ -1379,6 +1382,31 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
         `Read ${report.results.length} ${report.results.length === 1 ? "place" : "places"}.`,
         ...report.results.map((result) => `  ${result.project} ${result.channel}: ${result.outcome}${result.version ? ` ${result.version}` : ""}${result.note ? ` (${result.note})` : ""}`),
         ...(report.notTracked.length > 0 ? [`Not tracked: ${report.notTracked.join(", ")}.`] : [])
+      ]);
+    })());
+  common(releases.command("import <slug>").description("Add past releases from public evidence, read only: each watched app's App Store version history, and with --deploys a watched site's production deploy checks on GitHub. Each line is marked as added later; running it again adds nothing")
+    .option("--since <date>", "Start of the window: a day (Pacific) or an ISO time (default: four weeks ago)")
+    .option("--deploys <owner/name>", "The GitHub repository whose production deploy checks show the site's releases")
+    .option("--site <url>", "With --deploys: the watched site those deploys serve")
+    .option("--branch <name...>", "With --deploys: the branches production deployed from (default main)")
+    .option("--check <name>", "With --deploys: the deploy check run's exact name", "Cloudflare Pages")
+    .option("--paths <list>", "With --deploys: comma-separated paths whose change is what a visitor gets, like site/,public/")
+    .option("--dry-run", "Say what it would add, and write nothing"))
+    .action((slug: string, options: Opts & { since?: string; deploys?: string; site?: string; branch?: string[]; check: string; paths?: string; dryRun?: boolean }) => run(async () => {
+      const since = options.since === undefined ? new Date(Date.now() - 28 * 86_400_000) : zonedInstant(options.since, VELOCITY_TIME_ZONE);
+      if (!since) throw new Error(`--since ${options.since} isn't a date.`);
+      if ((options.site !== undefined || options.paths !== undefined || options.branch !== undefined) && options.deploys === undefined) throw new Error("--site, --branch and --paths go with --deploys.");
+      if (options.deploys !== undefined && (options.site === undefined || options.paths === undefined)) throw new Error("--deploys needs --site (the watched site) and --paths (what a visitor gets).");
+      const deploys = options.deploys === undefined ? undefined : {
+        repo: options.deploys, site: options.site!, check: options.check, branches: options.branch ?? ["main"],
+        paths: options.paths!.split(",").map((part) => part.trim()).filter(Boolean)
+      };
+      const report = await api(options).importPastReleases(slug, { since, deploys, dryRun: options.dryRun }, { app: appStoreLookup, page: publicSiteReader, github: ghJson });
+      const added = report.lines.filter((line) => line.outcome === "added");
+      const count = (kind: string) => added.filter((line) => line.kind === kind).length;
+      print(options, report, () => [
+        `${report.dryRun ? "Would add" : "Added"} ${added.length} of ${report.lines.length} past ${report.lines.length === 1 ? "line" : "lines"} found from ${when(report.since)} to ${when(report.until)} (Pacific): ${count("release")} counted as releases, ${count("unchanged")} deploys that changed nothing a visitor gets, ${count("unknown")} unknown.`,
+        ...report.lines.map((line) => `  ${line.outcome === "already" ? "already recorded" : line.kind} ${line.channel} ${line.version.length === 40 ? line.version.slice(0, 7) : line.version}, live ${when(line.at)}: ${line.saw}`)
       ]);
     })());
   common(releases.command("watch <slug>").description("Show or set how a project's releases are recognized")
