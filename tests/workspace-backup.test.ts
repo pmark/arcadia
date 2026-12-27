@@ -139,6 +139,18 @@ describe("workspace backup", () => {
     expect(readFileSync(path.join(f.workspace, "loop/config.json"), "utf8")).toContain("topic-value");
   });
 
+  it("still backs up when the loop's settings are broken, without repeating what they hold", async () => {
+    const f = fixture();
+    put(f.workspace, "loop/config.json", '{"push":{"ntfy":{"token": tk_value');
+    put(f.workspace, "loop/config.json.bak", "{}");
+    put(f.workspace, "database/arcadia.sqlite3-before-upgrade", "kept");
+    const result = (await f.copy(day(1)))!;
+    expect(result.copies[0].error).toBeUndefined();
+    expect(result.skipped.map((file) => file.path).sort()).toEqual(["loop/config.json", "loop/config.json.bak"]);
+    expect(JSON.stringify(result)).not.toContain("tk_");
+    expect(readFileSync(path.join(f.backups, "2026-12-01/manifest.json"), "utf8")).toContain("arcadia.sqlite3-before-upgrade");
+  });
+
   it("keeps package lockfiles, other databases' unsaved changes and file times", async () => {
     const f = fixture();
     put(f.workspace, "artifacts/yarn.lock", "y".repeat(2000));
@@ -175,6 +187,7 @@ describe("workspace backup", () => {
     writeFileSync(path.join(f.backups, "2026-12-05/manifest.json"), "{");
     expect((await f.copy(day(10), true))!.copies[0]).toMatchObject({ removed: [], removeError: expect.stringContaining("2026-12-05") });
     saveWorkspaceBackupConfig(f.configFile, { daily: true });
+    await f.copy(day(10)); // a copy by hand removes nothing, so it can't clear the warning
     expect(backupHealth(f.workspace, f.configFile, day(10))).toMatchObject({ level: "warning", message: expect.stringContaining("piling up") });
   });
 

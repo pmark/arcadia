@@ -71,7 +71,8 @@ arcadia backup restore "<dated folder>" "<new folder>"
 ```
 
 This builds the workspace in a new folder and checks every file and the
-database. If some files are damaged, it restores the rest and names them. It never touches the running workspace. On a new Mac, install Arcadia
+database. If some big files are damaged, it restores the rest and names them. If an
+archive itself is damaged, use another dated folder. It never touches the running workspace. On a new Mac, install Arcadia
 and let Google Drive finish syncing first.
 
 To switch to the restored workspace:

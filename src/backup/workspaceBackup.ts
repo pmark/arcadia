@@ -99,15 +99,23 @@ const TOKEN_TEXT = /sk-ant-[A-Za-z0-9_-]{20}|gh[pousr]_[A-Za-z0-9]{30}|github_pa
  * older one holds them, and an ntfy topic works as a password. The copy has those fields emptied.
  */
 const PUSH_SETTINGS = "loop/config.json";
-function withoutPushKeys(file: string): boolean {
-  const config = JSON.parse(readFileSync(file, "utf8")) as { push?: Record<string, Record<string, unknown> | undefined> };
+/** Leftovers and hand-made copies of it, such as `config.json.bak`, are left out whole. */
+const PUSH_SETTINGS_COPY = /^loop\/config\.json./;
+/** What to say about it, or null when it held no keys. Unreadable settings are left out: `drop`. */
+function emptyPushKeys(file: string): { drop: boolean; reason: string } | null {
+  let config: { push?: Record<string, Record<string, unknown> | undefined> } | null;
+  try {
+    config = JSON.parse(readFileSync(file, "utf8")) as typeof config;
+  } catch {
+    return { drop: true, reason: "isn't valid JSON, so it can't be checked for phone-push keys" }; // the parser's own message can quote a key
+  }
   let found = false;
   for (const [service, field] of [["ntfy", "topic"], ["ntfy", "token"], ["pushover", "user"], ["pushover", "token"]]) {
-    const settings = config.push?.[service];
+    const settings = config?.push?.[service];
     if (settings?.[field]) { settings[field] = null; found = true; }
   }
   if (found) writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
-  return found;
+  return found ? { drop: false, reason: "copied without its phone-push keys" } : null;
 }
 
 /** A process's lock is tiny; a bigger `.lock` is a package manager's, and a record. */
@@ -116,7 +124,7 @@ const LOCK_BYTES = 1024;
 /** Files that only mean something to a running process, and the main database, which SQLite copies itself. */
 function excluded(relative: string, bytes: number): boolean {
   const name = path.posix.basename(relative);
-  return relative === DATABASE || relative.startsWith(`${DATABASE}-`) || /\.(?:sqlite3?|db)-shm$/.test(name)
+  return relative === DATABASE || [`${DATABASE}-wal`, `${DATABASE}-journal`].includes(relative) || /\.(?:sqlite3?|db)-shm$/.test(name)
     || /\.(?:pid|sock|heartbeat)$|^pid$|^serve\.lock\.json$/.test(name) || (name.endsWith(".lock") && bytes < LOCK_BYTES);
 }
 
@@ -136,19 +144,19 @@ export function listWorkspace(root: string): { files: Listed[]; skipped: Skipped
       if (code !== "ENOENT") skipped.push({ path: folder, reason: "couldn't be read" }); // else deleted since it was listed
       return;
     }
+    // A linked Git worktree has a `.git` file; its commits live in the main repository.
+    if (folder && entries.some((entry) => entry.name === ".git" && entry.isFile())) {
+      skipped.push({ path: folder, reason: "a Git worktree" });
+      return;
+    }
     for (const entry of entries) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name === ".pnpm-store" || relative === STATE_DIR.split(path.sep).join("/")) continue;
-        // A linked Git worktree has a `.git` file; its commits live in the main repository.
-        if (lstatSync(path.join(root, relative, ".git"), { throwIfNoEntry: false })?.isFile()) {
-          skipped.push({ path: relative, reason: "a Git worktree" });
-          continue;
-        }
         visit(relative);
       } else if (entry.isSymbolicLink()) skipped.push({ path: relative, reason: "a link" });
       else if (!entry.isFile()) continue;
-      else if (secretName(entry.name)) skipped.push({ path: relative, reason: "looks like a key or sign-in" });
+      else if (secretName(entry.name) || PUSH_SETTINGS_COPY.test(relative)) skipped.push({ path: relative, reason: "looks like a key or sign-in" });
       else {
         const stat = lstatSync(path.join(root, relative), { throwIfNoEntry: false });
         if (stat && !excluded(relative, stat.size)) files.push({ path: relative, bytes: stat.size, mtimeMs: stat.mtimeMs });
@@ -254,7 +262,9 @@ async function stage(workspace: string, work: string, now: Date, known: Map<stri
       skipped.push({ path: file.path, reason: "couldn't be read" });
       continue;
     }
-    if (file.path === PUSH_SETTINGS && withoutPushKeys(held)) skipped.push({ path: file.path, reason: "copied without its phone-push keys" });
+    const keys = file.path === PUSH_SETTINGS ? emptyPushKeys(held) : null;
+    if (keys) skipped.push({ path: file.path, reason: keys.reason });
+    if (keys?.drop) { rmSync(held); continue; }
     if (!large) utimesSync(held, new Date(), new Date(file.mtimeMs)); // the archive keeps it, and some records are read by age
     const { bytes, sha256, secret } = digest(held, true);
     if (secret) {
@@ -357,7 +367,7 @@ export function copiesToKeep(createdAt: string[]): Set<string> {
 /** Remove copies past their keep-by, then big files no remaining copy uses. Leaves everything if any copy can't be read. */
 function prune(home: string): string[] {
   const { copies, unreadable } = copiesIn(home);
-  if (unreadable.length) throw new Error(`Nothing was removed, because these folders don't hold a readable copy: ${unreadable.join(", ")}. Move them out of ${home}.`);
+  if (unreadable.length) throw new Error(`Nothing was removed, because these folders don't hold a readable copy: ${unreadable.join(", ")}. If Google Drive or iCloud is still syncing, wait; if one stays broken, delete it.`);
   const keep = copiesToKeep(copies.map((copy) => copy.manifest.createdAt));
   const old = copies.filter((copy) => !keep.has(copy.manifest.createdAt));
   if (!old.length) return [];
@@ -591,8 +601,9 @@ export async function backUpWorkspace(input: WorkspaceBackupInput): Promise<Work
       }
       return result;
     });
-    const { error: _error, removeError: _removeError, alertedAt, ...state } = readBackupState(workspace);
-    const removeError = copies.map((copy) => copy.removeError).filter(Boolean).join(" ");
+    const { error: _error, removeError: earlierRemoveError, alertedAt, ...state } = readBackupState(workspace);
+    // Only a daily run removes copies, so only a daily run can say that it works again.
+    const removeError = input.prune ? copies.map((copy) => copy.removeError).filter(Boolean).join(" ") : earlierRemoveError;
     const good = copies.filter((copy) => !copy.error).map((copy) => copy.destination);
     const failed = copies.filter((copy) => copy.error);
     writeBackupState(workspace, {
