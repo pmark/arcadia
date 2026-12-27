@@ -277,8 +277,10 @@ sandbox; on 2026-12-14 all 65 `apps/web` files passed there.
 
 Moving a loop worktree onto an older pull request's branch: the sandbox
 refuses writes under `.claude/skills`, so a sandboxed `git checkout` aborts
-half-way, leaving HEAD on the old branch and the new tree staged. Run
-`git checkout -f <branch>` outside the sandbox. If `git merge origin/main` then
+half-way, leaving HEAD on the old branch and the new tree staged. A forced
+checkout then discards every uncommitted change, so first read `git status`
+and commit or copy out anything that isn't on `<branch>`; stop if you can't
+tell whose it is. Then run `git checkout -f <branch>` outside the sandbox. If `git merge origin/main` then
 refuses an untracked `.claude/skills/<name>`, compare `readlink` with
 `git show origin/main:.claude/skills/<name>`; when they match, remove the link
 and merge, which puts it back. Verified 2026-12-26 (#3799).

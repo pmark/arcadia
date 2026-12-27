@@ -28,14 +28,14 @@ One pure function decides all of it, for the scene and the words alike:
 | A rover, its color and trail | One project, in the portfolio's own order, always in the same place | `portfolio.projects` |
 | The landmark at the end of its trail | The current goal, under the project's own mark | `statuses[].milestone` |
 | A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
-| Small robots, and as many dark pads at home base | Agents working now | `activeTasks` |
+| Small robots, six at most beside one rover, and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
 | A **gold beam** | Only the operator can help. Every one shines alike; none is said to come first | the one calm screen's own requests (`frontsOf`, `views/one.ts`) |
 | A gold beam at home base | It needs the operator and belongs to no one project, such as finished changes to merge | the same |
 | A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
 | In a crevasse | It waits for an answer or a step from the operator | a request there |
 | At a steep hill, slipping back | The same work has failed three times or more, not counting questions it asked | `tries` |
 | Smoke, a wheel off | Something broke | a failure |
-| A bubble with a robot in it | Ready, but no agent is free | cause `capacity` |
+| A bubble with a robot in it | Ready, but every agent here is busy or the day's starts are used up | cause `capacity` |
 | Panels folded, head down | The operator paused it, or Arcadia's own work is switched off; the words say which | `paused`, or cause `off` |
 | At its landmark | Every step of the goal is finished | cause `complete`, or all steps done |
 | A trail with no lamps | The project has no current goal | no milestone |

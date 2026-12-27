@@ -123,6 +123,7 @@ export class RoverScene {
 
   /** The newest facts. The first ones start from where the operator left off, and drive to now. */
   update(world: World, replay: boolean) {
+    if (this.gone) return;
     const looks = ({ slug, name, brand }: Rover) => JSON.stringify([slug, name, brand?.accent, brand?.mark]);
     const places = world.rovers.map(looks).join();
     const placed = this.units.map(({ rover }) => looks(rover)).join();
@@ -187,6 +188,7 @@ export class RoverScene {
   // ---- building
 
   private place(rovers: readonly Rover[], replay: boolean) {
+    const before = new Map(this.units.map((unit) => [unit.slug, unit]));
     for (const unit of this.units) {
       for (const object of [unit.model.group, unit.beacon.group, unit.storm, unit.crew, unit.hit, unit.landmark, unit.tracks, ...unit.lamps]) {
         this.scene.remove(object);
@@ -194,13 +196,15 @@ export class RoverScene {
       }
     }
     this.units = rovers.map((rover, i) => {
+      // What was here goes on where it was: how far it came, and the ground opening or closing before it.
+      const was = before.get(rover.slug);
       const color = rover.brand?.accent ?? PALETTE[i % PALETTE.length];
       const trail = makeTrail(i, rovers.length, this.tall ? TALL : WIDE);
       const model = makeRover(color);
       const landmark = makeLandmark(i, color, signOf(rover.brand, rover.name));
       landmark.scale.setScalar(1.35);
       landmark.position.set(trail.end.x, groundAt(trail.end.x, trail.end.z, []) - 0.15, trail.end.z);
-      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], tracks: tracksOf(trail), hit: hitArea(rover.slug, TAP_RADIUS), landmark, rover, t: replay ? startOf(rover) : placeOf(rover), feature: null, hop: 0 };
+      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], tracks: tracksOf(trail), hit: hitArea(rover.slug, TAP_RADIUS), landmark, rover, t: replay ? startOf(rover) : was?.t ?? placeOf(rover), feature: was?.feature ? { ...featureAt(was.feature.kind, trail, placeOf(was.rover)), k: was.feature.k } : null, hop: 0 };
       this.scene.add(model.group, unit.beacon.group, unit.storm, unit.crew, unit.hit, unit.tracks, landmark);
       return unit;
     });
@@ -223,7 +227,7 @@ export class RoverScene {
       });
     }
     const bots = rover.state === "short" ? 0 : Math.min(rover.bots, 6);
-    if (unit.crew.children.length !== bots || (rover.state === "short") !== !!unit.crew.userData.wish) {
+    if (unit.crew.children.length !== (rover.state === "short" ? 1 : bots) || (rover.state === "short") !== !!unit.crew.userData.wish) {
       unit.crew.children.forEach((child) => !(child instanceof THREE.Sprite) && child.traverse(free));
       unit.crew.clear();
       unit.crew.userData.wish = rover.state === "short";
@@ -254,6 +258,7 @@ export class RoverScene {
 
   /** Frames only while there is something to see: none hidden, none paused. */
   private run() {
+    if (this.gone) return;
     if (document.hidden || this.options.still || !this.world) {
       cancelAnimationFrame(this.frame);
       this.frame = 0;
@@ -289,7 +294,7 @@ export class RoverScene {
   }
 
   private step(dt: number) {
-    if (!this.world || !this.canvas.clientWidth) return;
+    if (this.gone || !this.world || !this.canvas.clientWidth) return;
     const jump = dt > 1;
     if (!jump) this.clock += dt;
     const night = this.light(jump ? 1000 : dt);

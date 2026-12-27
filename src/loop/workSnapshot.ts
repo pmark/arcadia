@@ -115,9 +115,9 @@ export function stepLinks(task: LoopTask, step: BoardStep): boolean {
   return linked ? linked === task.id : task.boardCode === step.code;
 }
 
-/** The latest end among these tasks' last attempts, or null when none says when it ended. */
+/** When the last of these tasks was settled: its attempt ended, its pull request merged or the operator finished it, whichever came last. Null when none says. */
 function lastEnded(tasks: readonly LoopTask[]): string | null {
-  const ends = tasks.map((task) => task.attempts.at(-1)?.endedAt).filter((at): at is string => !!at && Number.isFinite(Date.parse(at)));
+  const ends = tasks.flatMap((task) => [task.attempts.at(-1)?.endedAt, task.mergedAt, task.operatorCompletedAt]).filter((at): at is string => !!at && Number.isFinite(Date.parse(at)));
   return ends.length ? ends.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
 }
 

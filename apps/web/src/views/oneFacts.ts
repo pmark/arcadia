@@ -29,7 +29,11 @@ export function useOneFacts() {
 
 const LATER_KEY = "arcadia.one.later";
 
+/** Kept for this page where the browser keeps nothing, so going between the rovers and a request forgets nothing. */
+let unsaved: ReadonlySet<string> | null = null;
+
 function loadLater(): ReadonlySet<string> {
+  if (unsaved) return unsaved;
   try {
     const kept = JSON.parse(sessionStorage.getItem(LATER_KEY) ?? "[]") as unknown;
     return new Set(Array.isArray(kept) ? kept.filter((key): key is string => typeof key === "string") : []);
@@ -41,8 +45,9 @@ function loadLater(): ReadonlySet<string> {
 function saveLater(keys: ReadonlySet<string>): void {
   try {
     sessionStorage.setItem(LATER_KEY, JSON.stringify([...keys]));
+    unsaved = null;
   } catch {
-    // Storage off: it is put off while this page is open.
+    unsaved = keys;
   }
 }
 

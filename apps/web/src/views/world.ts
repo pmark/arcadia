@@ -17,7 +17,7 @@ export type RoverState =
   /** Something broke. */
   | "broken"
   | "drive"
-  /** Ready, but no agent is free. */
+  /** Ready, but held by a limit: every agent here is busy, or the day's starts are used up. */
   | "short"
   /** Nothing is running, and nothing is wrong. */
   | "still"
@@ -93,7 +93,7 @@ const SAID: Record<RoverState, string> = {
   hill: "Several tries haven't worked.",
   broken: "It broke down.",
   drive: "Moving.",
-  short: "Ready to go, but no agent is free.",
+  short: "Ready to go. Arcadia starts it as soon as its limits allow.",
   still: "Nothing is running here right now.",
   parked: "Resting, because you paused it.",
   arrived: "Arrived. Every step is finished.",
@@ -240,7 +240,7 @@ export function worldGroups(rovers: readonly Rover[]): WorldGroup[] {
     ["Needs you", (rover) => rover.you && !rover.later],
     ["Can't be seen right now", (rover) => rover.state === "storm"],
     ["Broken or stuck", (rover) => !rover.you && (rover.state === "broken" || rover.state === "hill")],
-    ["Waiting for a free agent", (rover) => !rover.you && rover.state === "short"],
+    ["Waiting for room to start", (rover) => !rover.you && rover.state === "short"],
     ["Moving", (rover) => !rover.you && rover.state === "drive"],
     ["You put it off", (rover) => rover.later],
     ["Arrived", (rover) => !rover.you && rover.state === "arrived"],

@@ -207,6 +207,29 @@ describe("the rover world", () => {
     expect((await axe.run(document.body, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
   });
 
+  it("opens the list from one rover's close-up, and leaves the merge sheet's own Escape alone", async () => {
+    await draw();
+    await act(async () => { document.querySelector<HTMLButtonElement>("#world-details .one-row")!.click(); await settle(); });
+    expect(document.getElementById("world-close")).not.toBeNull();
+    const sheet = document.body.appendChild(document.createElement("div"));
+    sheet.setAttribute("role", "dialog");
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(document.getElementById("world-close")).not.toBeNull();
+    sheet.remove();
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(document.getElementById("world-close")).toBeNull();
+    // With the scene drawn, one rover's close-up covers the list on a phone, so Details closes it.
+    await away();
+    drawn.on = true;
+    await draw();
+    await press("Details");
+    await act(async () => { document.querySelectorAll<HTMLButtonElement>("#world-details li .one-row")[0].click(); await settle(); });
+    expect(document.getElementById("world-close")).not.toBeNull();
+    await press("Details");
+    expect(document.getElementById("world-close")).toBeNull();
+    expect(document.getElementById("world-details")).not.toBeNull();
+  });
+
   it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
     drawn.on = true;
     await draw();

@@ -173,7 +173,8 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
   useEffect(() => {
     if (!says.current || !box.current) return;
     says.current = false;
-    box.current.focus();
+    // Not when the operator moved on while the box was still coming.
+    if (!document.activeElement?.matches("a, button, input, select, summary, textarea")) box.current.focus();
   });
   /** The Project last written to: its exchange shows until Done, also when the words were only stored. */
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -206,7 +207,9 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
   // Finished changes are read apart from the rest: what the rover world asked to open waits until they have been read,
   // also through a failed read, rather than giving way to another request it would then stay on.
   const waitsForFlow = start === "merge" && showing === start && flowAnswer !== "ready" && !fronts.some(({ key }) => key === start);
-  const settled = ready && !waitsForFlow;
+  // A step or other work comes from the priority read, and waits for that one in the same way.
+  const waitsForWork = start !== null && start !== "merge" && !/^(card|cause):/.test(start) && showing === start && priority.state !== "ready" && !fronts.some(({ key }) => key === start);
+  const settled = ready && !waitsForFlow && !waitsForWork;
   const front = settled ? pickFront(fronts, showing, later) : null;
   const frontKey = front?.key ?? null;
   // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
@@ -217,13 +220,14 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
   // Coming in from the rover world is such a move.
   const moved = useRef(start !== null);
   const before = useRef<string | null>(null);
+  const boardReading = front?.kind === "work" && front.work.target.kind === "step" && board.state === "reading";
   useEffect(() => {
-    if (!settled) return;
+    if (!settled || boardReading) return;
     const left = before.current !== null && document.activeElement === document.body;
     if (before.current !== frontKey && !(document.activeElement instanceof HTMLTextAreaElement) && (moved.current || left)) document.querySelector<HTMLElement>(".one-front h1")?.focus();
     moved.current = false;
     before.current = frontKey;
-  }, [settled, frontKey]);
+  }, [settled, frontKey, boardReading]);
   const putOff = (key: string) => {
     keepLater(new Set([...later, key]));
     moved.current = true;
@@ -278,12 +282,14 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
           <Plain title={overHttp && !connected ? "Arcadia can't be reached right now." : portfolio.state === "error" || cards.state === "error" ? ZEN_UNCHECKED : "One moment."} busy />
         ) : !live ? (
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
-        ) : front?.kind === "work" && front.work.target.kind === "step" && board.state === "reading" ? (
+        ) : boardReading ? (
           <Plain title="One moment." busy />
         ) : front ? (
           <InFront front={front} projects={projects} projectOf={projectOf} onOpenStep={prepared ? () => setOpenedStep(prepared.code) : undefined} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
         ) : waitsForFlow && flowAnswer === "failed" ? (
           <Plain title={ZEN_UNCHECKED} line="Your finished changes show here once Arcadia can read them." busy />
+        ) : waitsForWork ? (
+          <Plain title={ZEN_UNCHECKED} line="What you opened shows here once Arcadia can read it." busy />
         ) : flowAnswer === "reading" ? (
           <Plain title="One moment." busy />
         ) : waiting.length > 0 && !unchecked ? (

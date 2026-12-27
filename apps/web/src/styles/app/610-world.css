@@ -116,6 +116,12 @@ button.world-report {
 .world-bar .btn {
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
 }
+.world-bar .catchup {
+  position: static;
+}
+.world-bar .catchup-fab {
+  min-height: var(--size-target-min);
+}
 .world-bar .btn[aria-pressed="true"] {
   text-decoration: underline;
 }

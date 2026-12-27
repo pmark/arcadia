@@ -72,7 +72,8 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
     const leave = () => shown.current && write(SEEN_KEY, String(Date.now()));
     const seen = () => {
       if (document.hidden) return leave();
-      const writing = document.activeElement instanceof HTMLTextAreaElement && document.activeElement.value.trim() !== "";
+      const field = document.activeElement;
+      const writing = (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type === "text")) && field.value.trim() !== "";
       if (!shown.current || !wasAway() || writing) return;
       shown.current = null;
       setVisit(({ n }) => ({ n: n + 1, since: lastSeen() }));
@@ -89,6 +90,7 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
     };
   }, []);
 
+  // The recap goes on playing when the operator comes back out, so its Stop is here too.
   if (inside) return <One recap={recap} start={inside.front} onWorld={() => (insideNow() ? window.history.back() : setInside(null))} />;
   return (
     <Outside
@@ -96,6 +98,7 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
       since={visit.since}
       shown={shown}
       cameOut={cameOut}
+      recap={recap}
       onOpen={(front) => {
         window.history.pushState({ world: { front } }, "");
         setInside({ front });
@@ -104,7 +107,7 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
   );
 }
 
-function Outside({ since, shown, cameOut, onOpen }: { since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
+function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.ReactNode; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
   const facts = useOneFacts();
   const [later, keepLater] = useLater(facts);
   const { portfolio, priority, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
@@ -166,7 +169,7 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
   }, [chosen]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [role=dialog]")) return;
       setClose(null);
       setDetails(false);
     };
@@ -231,7 +234,11 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
       {stop && <Report stop={stop} at={tour.at} of={stops.length} onMove={tour.move} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
       <div className="world-bar">
         {!flat && (
-          <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => setDetails(!details)}>
+          <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => {
+              // On a phone one rover's close-up covers the list, so asking for the list closes it.
+              setClose(null);
+              setDetails(!details || chosen !== null);
+            }}>
             Details
           </button>
         )}
@@ -251,6 +258,7 @@ function Outside({ since, shown, cameOut, onOpen }: { since: number | null; show
             Pause
           </button>
         )}
+        {recap}
       </div>
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
       <MergeDock button={false} />
