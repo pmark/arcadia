@@ -28,7 +28,7 @@ import { SetUpProject } from "../components/SetUpProject.tsx";
 import { aboutLabel } from "../client/ask.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
-import { BackMark, ParkPanel, ParkQuestion } from "../components/BackBurner.tsx";
+import { BackMark, ParkPanel, ParkQuestion, wakeSentence } from "../components/BackBurner.tsx";
 import { cameBackRecently } from "../../../../src/loop/backBurner.ts";
 import { waitFacts } from "../design/waitFacts.ts";
 import { useStepSelection } from "../client/stepSelection.ts";
@@ -195,6 +195,60 @@ function StepAsk({ step, board, portfolio }: { step: BoardStep; board: Board; po
 
 type MarkStep = (source: OperatorSource, patch: StepPatch) => Promise<BoardStep>;
 
+/** The same operator instructions and revision check, with a receipt in place of a route change. */
+export function InlinePreparedStep({ code, board, live, canAsk, onSaved, onClose }: {
+  code: string;
+  board: Board;
+  live: boolean;
+  canAsk: boolean;
+  onSaved: (step: BoardStep) => void;
+  onClose: () => void;
+}) {
+  const { step, stale, review, adopt } = useStepSelection(code, board.steps.find((item) => item.code === code && item.kind === "you"));
+  const { run, busy, error } = useWrite();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const phase = !step ? "missing" : step.doneAt ? "done" : stale ? "changed" : step.parked ? "parked" : "open";
+  useEffect(() => {
+    if (!(document.activeElement instanceof HTMLTextAreaElement)) heading.current?.focus();
+  }, [phase]);
+  const mark: MarkStep = async (source, patch) => {
+    if (!live || !step || stale) throw new Error("Review the current step before changing it.");
+    const saved = await source.markStep(code, { ...patch, expectedRevision: step.selectionRevision });
+    adopt(saved, patch.restoreWording);
+    onSaved(saved);
+    return saved;
+  };
+  const current = live && !stale;
+  const waiting = phase === "parked" && !!step?.parked?.waitingOn;
+  const receipt = phase === "done" || waiting;
+  return (
+    <section className="panel zen-panel stack" aria-labelledby={receipt ? "step-title" : "one-step-title"}>
+      {!receipt && <h1 className="t-title zen-sentence" id="one-step-title" tabIndex={-1} ref={heading}>{step?.title ?? "This step is unavailable."}</h1>}
+      {!live && <p role="status">Checking for current work.</p>}
+      {step && phase === "changed" && (
+        <>
+          <p role="status">This step changed.</p>
+          <button type="button" className="btn" disabled={!live} onClick={review}>Review this step again</button>
+        </>
+      )}
+      {step && phase === "open" && (
+        <Instructions step={step} board={board} mark={mark} canAsk={canAsk} ask={null} inline disabled={!current} />
+      )}
+      {step && phase === "done" && <Ended step={step} mark={mark} onClose={onClose} disabled={!current} />}
+      {step?.parked && phase === "parked" && (waiting ? (
+        <WaitingForReply step={step} busy={busy || !current} error={error} onMark={(patch) => void run((source) => mark(source, patch))} onClose={onClose} />
+      ) : (
+        <>
+          <p role="status">Put off. It {wakeSentence(step)}.</p>
+          <button type="button" className="btn" disabled={busy || !current} onClick={() => void run((source) => mark(source, { park: null }))}>Undo</button>
+          {error && <p role="alert">{error.message}</p>}
+        </>
+      ))}
+      {!receipt && <button type="button" className="btn btn-quiet" onClick={onClose}>Close</button>}
+    </section>
+  );
+}
+
 /** The step's message went out: what it waits for, in place of its instructions. */
 function Waiting({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClose: () => void }) {
   const { run, busy, error } = useWrite();
@@ -202,7 +256,7 @@ function Waiting({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onC
 }
 
 /** The step is finished, or let go: what that means, what it asked, and the way back. */
-function Ended({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClose: () => void }) {
+function Ended({ step, mark, onClose, disabled }: { step: BoardStep; mark: MarkStep; onClose: () => void; disabled?: boolean }) {
   const { run, busy, error } = useWrite();
   const heading = useRef<HTMLHeadingElement>(null);
   // The pressed button went away: the reader lands on what it did.
@@ -228,7 +282,7 @@ function Ended({ step, mark, onClose }: { step: BoardStep; mark: MarkStep; onClo
         Close
       </button>
       <div className="row">
-        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run((s) => mark(s, { done: false }))}>
+        <button type="button" className="btn btn-quiet" disabled={busy || disabled} onClick={() => void run((s) => mark(s, { done: false }))}>
           Undo
         </button>
       </div>
@@ -269,8 +323,9 @@ function Reworded({ step, busy, onRestore }: { step: BoardStep; busy: boolean; o
   );
 }
 
-function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; board?: Board; ask: React.ReactNode; canAsk: boolean; mark: MarkStep }) {
-  const { run, busy, error } = useWrite();
+function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { step: BoardStep; board?: Board; ask: React.ReactNode; canAsk: boolean; mark: MarkStep; inline?: boolean; disabled?: boolean }) {
+  const { run, busy: saving, error } = useWrite();
+  const busy = saving || !!disabled;
   const lines = step.instructions ?? [];
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
   const serverTicks = JSON.stringify([step.checked ?? [], step.checkedAt ?? null]);
@@ -287,7 +342,7 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
   const awaited = prepared ? awaitedPart(step, ticks.ticks) : null;
   // Put off twice already: one different way, beside Later. Not while a reply is what's missing.
   const way = prepared && awaited === null ? anotherWay(step, ticks.ticks, canAsk) : null;
-  const later = !step.doneAt && board ? <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} /> : null;
+  const later = !step.doneAt && board ? <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} inline={inline} disabled={busy} /> : null;
   const notDoing = () => void run((s) => mark(s, NOT_DOING));
   const [waitLonger, setWaitLonger] = useState(false);
   const noReply = useRef<HTMLButtonElement>(null);
@@ -318,9 +373,9 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
           <KindTag step={step} />
           <StepStatus step={step} />
         </span>
-        <h2 id="step-title" className="t-title">
+        {!inline && <h2 id="step-title" className="t-title">
           {step.title}
-        </h2>
+        </h2>}
         {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
         {step.planTask && !step.doneAt && (
           <dl className="plain-facts t-small">
@@ -357,7 +412,12 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
         ))}
 
       {/* Before the parts: on a long step it would sit below them all, out of sight. */}
-      {way && <AnotherWayOffer step={step} at={current} way={way} busy={busy} later={later} onNotDoing={notDoing} />}
+      {inline ? (
+        <details className="record">
+          <summary>Another way</summary>
+          <AnotherWayOffer step={step} at={current} way={way ?? (canAsk ? "talk" : "needed")} busy={busy} later={null} onNotDoing={notDoing} inline />
+        </details>
+      ) : way && <AnotherWayOffer step={step} at={current} way={way} busy={busy} later={later} onNotDoing={notDoing} />}
 
       <ol ref={list} className="instructions" aria-label="Parts">
         {lines.map((line, i) => (
@@ -374,11 +434,11 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
 
       {prepared && <Reworded step={step} busy={busy} onRestore={() => void run((s) => mark(s, { restoreWording: true }))} />}
 
-      {!step.doneAt && board && <Preparation step={step} board={board} />}
+      {!inline && !step.doneAt && board && <Preparation step={step} board={board} />}
 
       {!step.doneAt && <HelpOverTime help={step.help} />}
 
-      {!way && later}
+      {(inline || !way) && later}
 
       {ask}
 
@@ -416,7 +476,7 @@ function Instructions({ step, board, ask, canAsk, mark }: { step: BoardStep; boa
                 })
               }
             >
-              {prepared ? (allDone ? "Mark done" : "Already done") : shownCode(step.code) ? `Mark ${step.code} done` : "Mark done"}
+              {inline && allDone ? "Done" : prepared ? (allDone ? "Mark done" : "Already done") : shownCode(step.code) ? `Mark ${step.code} done` : "Mark done"}
             </button>
           </>
         )}
@@ -522,7 +582,7 @@ function Instruction({
  * explicit way back, then one park that keeps the blocker, the saved ticks
  * and the parts still to do. Never skipped, abandoned or done.
  */
-function CantDoNowPanel(props: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[] }) {
+function CantDoNowPanel(props: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[]; inline?: boolean; disabled?: boolean }) {
   const { step, board } = props;
   const [open, setOpen] = useState(false);
   const [more, setMore] = useState(false);
@@ -531,8 +591,8 @@ function CantDoNowPanel(props: { step: BoardStep; board: Board; mark: MarkStep; 
   if (!open)
     return (
       <div className="row">
-        <button type="button" ref={button} className="btn btn-quiet" onClick={() => setOpen(true)}>
-          {board.preparedSteps ? "Later" : "I can't do this now"}
+        <button type="button" ref={button} className="btn btn-quiet" disabled={props.disabled} onClick={() => setOpen(true)}>
+          {props.inline ? "Not now" : board.preparedSteps ? "Later" : "I can't do this now"}
         </button>
       </div>
     );
@@ -544,7 +604,7 @@ function CantDoNowPanel(props: { step: BoardStep; board: Board; mark: MarkStep; 
   if (!board.preparedSteps) return <NotNow {...props} onCancel={close} />;
   return (
     <FocusHere key={more ? "more" : "later"}>
-      {more ? <ParkQuestion step={step} board={board} now={new Date()} onDone={close} /> : <NotNow {...props} onCancel={close} onMore={() => setMore(true)} />}
+      {more ? <ParkQuestion step={step} board={board} now={new Date()} onDone={close} /> : <NotNow {...props} onCancel={close} onMore={props.inline ? undefined : () => setMore(true)} />}
     </FocusHere>
   );
 }
@@ -563,7 +623,7 @@ function FocusHere({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NotNow({ step, board, mark, ticks, onCancel, onMore }: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[]; onCancel: () => void; onMore?: () => void }) {
+function NotNow({ step, board, mark, ticks, onCancel, onMore, inline, disabled }: { step: BoardStep; board: Board; mark: MarkStep; ticks: readonly number[]; onCancel: () => void; onMore?: () => void; inline?: boolean; disabled?: boolean }) {
   const { run, busy, error } = useWrite();
   const [choice, setChoice] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -573,7 +633,9 @@ function NotNow({ step, board, mark, ticks, onCancel, onMore }: { step: BoardSte
   const picked = plan.returns.find((r) => r.key === choice) ?? null;
   const submit = () => {
     if (!picked) return;
-    void run((s) => mark(s, deferralPatch(plan, picked, reason, undefined))).then((saved) => saved && go({ name: "board", step: null }));
+    void run((s) => mark(s, deferralPatch(plan, picked, reason, undefined))).then((saved) => {
+      if (saved && !inline) go({ name: "board", step: null });
+    });
   };
   return (
     <section className="park-question stack" aria-labelledby={`cant-${step.code}`}>
@@ -584,7 +646,7 @@ function NotNow({ step, board, mark, ticks, onCancel, onMore }: { step: BoardSte
       <p className="t-small" style={{ margin: 0 }}>
         Safe instead:{" "}
         {plan.alternative.kind === "step" ? (
-          <a href={href({ name: "board", step: plan.alternative.code })}>{plan.alternative.title}</a>
+          inline ? plan.alternative.title : <a href={href({ name: "board", step: plan.alternative.code })}>{plan.alternative.title}</a>
         ) : (
           "leave it as it is. Nothing here is half-changed by stopping."
         )}
@@ -611,7 +673,7 @@ function NotNow({ step, board, mark, ticks, onCancel, onMore }: { step: BoardSte
         <input type="text" maxLength={160} placeholder="What stops you (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="row">
-        <button type="button" className={`btn btn-primary grow${board.preparedSteps ? " btn-wrap" : ""}`} disabled={!picked || busy} onClick={submit}>
+        <button type="button" className={`btn btn-primary grow${board.preparedSteps ? " btn-wrap" : ""}`} disabled={!picked || busy || disabled} onClick={submit}>
           {picked ? `Put it off: ${picked.label.toLowerCase()}` : "Choose when it comes back"}
         </button>
         <button type="button" className="btn btn-quiet" onClick={onCancel}>

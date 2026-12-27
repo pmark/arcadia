@@ -189,6 +189,91 @@ const check = (name: string, run: (use: (options?: Parameters<typeof world>[0]) 
     }
   }]);
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+  for (const input of ["touch", "keyboard"] as const) {
+    check(`calm screen: ${viewport.width}x${viewport.height}, ${input}`, async (use) => {
+      const link = "https://example.com/sample";
+      const [first, second] = WITH_PLAIN.steps;
+      const board = { ...WITH_PLAIN, steps: [{ ...first, instructions: [{ ...first.instructions[0], link }, first.instructions[1]] }, second] };
+      const w = await use({ board });
+      const page = await w.phone("works", { viewport, isMobile: viewport.width === 390 });
+      const press = async (control: import("@playwright/test").Locator) => {
+        await expect(control).toBeVisible();
+        if (input === "touch") {
+          await control.tap();
+          return;
+        }
+        for (let i = 0; i < 80 && !(await control.evaluate((el) => el === document.activeElement)); i++) {
+          await page.keyboard.press("Tab");
+        }
+        await expect(control).toBeFocused();
+        await page.keyboard.press("Enter");
+      };
+      const main = home(page);
+      const action = (name: string | RegExp) => main.getByRole("button", { name, exact: typeof name === "string" });
+      const list = main.getByRole("region", { name: "Everything else Arcadia is holding" });
+      await w.open(page, "?one=1");
+      const address = page.url();
+      await press(action("Open it"));
+      const message = main.getByRole("textbox", { name: `Message to ${PERSON}` });
+      await expect(message).toHaveValue(BODY);
+      await expect(main.getByRole("link", { name: /Open example.com/ })).toHaveAttribute("href", link);
+      await expect(main).toContainText("About 2 min");
+      await press(main.getByText("Another way", { exact: true }));
+      await expect(action("Talk it through")).toBeVisible();
+      await press(action("Not now"));
+      await press(main.getByRole("radio", { name: "Tomorrow" }));
+      await press(action(/^Put it off:/));
+      await expect(main).toContainText("Put off.");
+      await expect(list.getByRole("button", { name: new RegExp(PLAIN) })).toBeVisible();
+      await expect(list.getByRole("button", { name: new RegExp(ASK) })).toHaveCount(0);
+      assert.ok(w.step().parked);
+      await press(action("Undo"));
+      await expect(message).toHaveValue(BODY);
+      assert.equal(w.step().parked ?? null, null);
+
+      await message.fill(`${BODY}\nSAMPLE draft edit.`);
+      w.api.raiseCoordinatorCard(PROJECT, {
+        question: "SAMPLE urgent question", body: "SAMPLE: answer later.", recommended: 0,
+        options: [{ label: "Yes", consequence: "SAMPLE: go." }, { label: "No", consequence: "SAMPLE: stop." }]
+      });
+      await wake(page);
+      await expect(list.getByRole("button", { name: /SAMPLE urgent question/ })).toBeVisible();
+      await expect(message).toBeFocused();
+      await expect(message).toHaveValue(`${BODY}\nSAMPLE draft edit.`);
+      await press(action("Share"));
+      assert.deepEqual((await seen(page)).shared, [`${BODY}\nSAMPLE draft edit.`]);
+      await press(action("Yes, I sent it"));
+      await expect(main).toContainText(`Waiting for ${PERSON}`);
+      await press(action(`${PERSON} replied`));
+      await press(action(/^Done: tick part 2/));
+      await press(action("Done"));
+      await expect(main).toContainText("Done just now");
+      assert.ok(w.step().doneAt);
+      await expect(list.getByRole("button", { name: new RegExp(ASK) })).toHaveCount(0);
+      await press(action("Undo"));
+      await expect(action("Done")).toBeVisible();
+      assert.equal(w.step().doneAt ?? null, null);
+      await press(action("Done"));
+      await press(action("Close"));
+      await expect(main).toContainText("SAMPLE urgent question");
+      assert.equal(page.url(), address);
+      await expect(sheet(page)).toHaveCount(0);
+      return "read, shared, waited, finished and postponed with Undo on the same page";
+    });
+  }
+}
+
+check("calm screen: live source switch off", async (use) => {
+  const w = await use({ prepared: false });
+  const page = await w.phone();
+  await w.open(page, "?one=1&prepared=1");
+  await expect(home(page).getByRole("link", { name: "Open it" })).toHaveAttribute("href", "#/board/SAM-1");
+  await expect(home(page).getByRole("button", { name: "Open it" })).toHaveCount(0);
+  await expect(home(page).getByRole("textbox", { name: `Message to ${PERSON}` })).toHaveCount(0);
+  return "the host switch controls inline steps even with a fixture query flag";
+});
+
 check("1a act: read, share, sent, done for now", async (use) => {
   const w = await use();
   const page = await w.phone();

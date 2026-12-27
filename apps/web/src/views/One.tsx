@@ -10,7 +10,7 @@
  * decided in views/one.ts.
  */
 import { useEffect, useRef, useState } from "react";
-import type { About, DecisionCard, ProjectSummary } from "../contract/operator.ts";
+import type { About, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, dropFailedAnswers, sendNow, undoAnswer, useFailedAnswers, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
@@ -32,6 +32,7 @@ import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import type { Cause } from "../design/causes.ts";
 import { askedPlainly, frontProject, frontsOf, frontTitle, heldRows, inPlainWords, pickFront, plainTitle, restWords, type Front, type HeldRow } from "./one.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
+import { InlinePreparedStep } from "./StepSheet.tsx";
 import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
 
 /** How many rows show before "Everything else". */
@@ -76,6 +77,7 @@ export function One() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
+  const board = useRead("board", (s) => s.board());
   const { view: flow, read: flowAnswer } = usePrFlow();
   const overHttp = useOverHttp();
   const connected = useHostReachable();
@@ -83,6 +85,8 @@ export function One() {
   useHomeReadRetry(overHttp, useBump());
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const [showing, setShowing] = useState<string | null>(null);
+  const [openedStep, setOpenedStep] = useState<string | null>(null);
+  const [settledStep, setSettledStep] = useState<string | null>(null);
   const [later, setLater] = useState<ReadonlySet<string>>(loadLater);
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
   const [about, setAbout] = useState<Subject | null>(loadSubject);
@@ -101,7 +105,13 @@ export function One() {
   const p = portfolio.data;
   const open = cards.data;
   const ready = !!p && !!open && priority.state !== "reading";
-  const { fronts, held } = ready ? frontsOf(open, priority.data ?? null, flow) : { fronts: [], held: [] };
+  const ranked = ready ? frontsOf(open, priority.data ?? null, flow) : { fronts: [], held: [] };
+  const { held } = ranked;
+  const fronts = ranked.fronts.filter((item) => item.key !== settledStep);
+  const stillRanked = ranked.fronts.some((item) => item.key === settledStep);
+  useEffect(() => {
+    if (settledStep && ready && priority.state === "ready" && !stillRanked) setSettledStep(null);
+  }, [priority.state, ready, stillRanked, settledStep]);
   const front = pickFront(fronts, showing, later);
   const frontKey = front?.key ?? null;
   // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
@@ -147,6 +157,7 @@ export function One() {
     setShowing(null);
   };
   const bringForward = (key: string) => {
+    setOpenedStep(null);
     keepLater(new Set([...later].filter((other) => other !== key)));
     setShowing(key);
     window.scrollTo({ top: 0 });
@@ -156,19 +167,36 @@ export function One() {
   const projectOf = (slug: string | null) => projects.find((project) => project.slug === slug) ?? null;
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
   const unchecked = !!priority.data?.unread || flowAnswer === "failed";
-  const rows = ready ? heldRows(p, open, fronts, front, held, Date.now()) : [];
+  const listedFront = openedStep ? fronts.find((item) => item.key === `step:${openedStep}`) ?? null : front;
+  const rows = ready ? heldRows(p, open, fronts, listedFront, held, Date.now()) : [];
+  const preparedBoard = board.data?.preparedSteps ? board.data : null;
+  const prepared = front?.kind === "work" && front.work.target.kind === "step" && board.state === "ready"
+    ? preparedBoard?.steps.find((step) => step.code === front.work.target.id && step.kind === "you" && !step.doneAt && !step.parked)
+    : undefined;
+  const closeStep = () => {
+    setOpenedStep(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".one-front h1")?.focus());
+  };
+  const stepSaved = (step: BoardStep) => {
+    setSettledStep(step.doneAt || step.parked ? `step:${step.code}` : null);
+    if (!step.doneAt && !step.parked) setShowing(`step:${step.code}`);
+  };
 
   return (
     <div className="one">
       <div className="one-front stack">
-        {refused ? (
+        {openedStep && preparedBoard ? (
+          <InlinePreparedStep key={openedStep} code={openedStep} board={preparedBoard} live={live && board.state === "ready"} canAsk={preparedBoard.steps.some((step) => step.code === openedStep && !!projectOf(step.project))} onSaved={stepSaved} onClose={closeStep} />
+        ) : refused ? (
           <ZenRefused card={refused.card} choice={refused.choice} project={projectOf(refused.card.project)} projects={projects} onDone={() => setRefused(null)} />
         ) : !ready ? (
           <Plain title={overHttp && !connected ? "Arcadia can't be reached right now." : portfolio.state === "error" || cards.state === "error" ? ZEN_UNCHECKED : "One moment."} busy />
         ) : !live ? (
           <Plain title={connected ? "Checking for current work." : "Arcadia can't be reached right now."} line={connected ? "" : "What you write is kept here until it can."} busy />
+        ) : front?.kind === "work" && front.work.target.kind === "step" && board.state === "reading" ? (
+          <Plain title="One moment." busy />
         ) : front ? (
-          <InFront front={front} projects={projects} projectOf={projectOf} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
+          <InFront front={front} projects={projects} projectOf={projectOf} onOpenStep={prepared ? () => setOpenedStep(prepared.code) : undefined} onLater={() => putOff(front.key)} onRefused={(card, choice) => setRefused({ card, choice })} />
         ) : flowAnswer === "reading" ? (
           <Plain title="One moment." busy />
         ) : (
@@ -204,7 +232,7 @@ function Plain({ title, line = "", busy = false }: { title: string; line?: strin
   );
 }
 
-function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Front; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void; onRefused: (card: DecisionCard, choice: ZenChoice) => void }) {
+function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }: { front: Front; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onOpenStep?: () => void; onLater: () => void; onRefused: (card: DecisionCard, choice: ZenChoice) => void }) {
   if (front.kind === "ask") {
     const card = askedPlainly(front.card);
     return <ZenAsk key={`${card.id}:${card.selectionRevision ?? ""}`} card={card} left={0} project={projectOf(card.project)} projects={projects} onBack={onLater} later onRefused={onRefused} />;
@@ -220,9 +248,9 @@ function InFront({ front, projects, projectOf, onLater, onRefused }: { front: Fr
           {title}
         </h1>
         <div className="stack zen-choices">
-          <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
+          {onOpenStep ? <button type="button" className="btn btn-primary btn-large" onClick={onOpenStep}>Open it</button> : <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
             {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
-          </a>
+          </a>}
         </div>
         <div className="row one-quiet">
           <button type="button" className="btn btn-quiet" onClick={onLater}>
