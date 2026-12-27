@@ -8,7 +8,7 @@ import os from "node:os";
 import type { Command } from "commander";
 import { projectSlugFrom } from "../assets/workspaceAssets.js";
 import { backUpProject, checkDriveFolder, defaultDriveFolder, driveLinks, prepareDriveFolder, readDriveFolder, saveDriveFolder, type SetBackup, type SetLinks } from "../backup/projectBackup.js";
-import { backupDue, backUpWorkspace, prepareICloudFolder, previewWorkspace, readBackupState, readWorkspaceBackupConfig, recordFailure, restoreWorkspace, saveWorkspaceBackupConfig, workspaceDestinations, type WorkspaceBackupResult } from "../backup/workspaceBackup.js";
+import { backupDue, backUpWorkspace, prepareICloudFolder, previewWorkspace, readBackupState, readWorkspaceBackupConfig, recordFailure, restoreWorkspace, saveWorkspaceBackupConfig, workspaceDestinations, writeBackupState, type WorkspaceBackupResult } from "../backup/workspaceBackup.js";
 import { enclosingProjectRoot, invocationRoot, resolveInvocationPath } from "../cli/invocation.js";
 import { getWorkspacePaths } from "../workspace/paths.js";
 import { requireResolvedWorkspace } from "../workspace/resolve.js";
@@ -171,6 +171,7 @@ export function registerBackupCommands(program: Command): void {
         const problem = destinations.find((destination) => destination.problem)?.problem;
         if (problem) throw new Error(problem);
       }
+      if (state === "on" && !readWorkspaceBackupConfig(paths.configFile).daily) writeBackupState(paths.root, { ...readBackupState(paths.root), dailySince: new Date().toISOString() });
       if (state) saveWorkspaceBackupConfig(paths.configFile, { daily: state === "on" });
       return { daily: readWorkspaceBackupConfig(paths.configFile).daily, ...readBackupState(paths.root) };
     }, (value) => [

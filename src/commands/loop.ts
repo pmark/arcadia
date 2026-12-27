@@ -40,7 +40,7 @@ import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
 import { getWorkspacePaths } from "../workspace/paths.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
-import { backupHealth, backupStopped, readBackupState, readWorkspaceBackupConfig, writeBackupState, type BackupHealth } from "../backup/workspaceBackup.js";
+import { backupHealth, backupStopped, readBackupState, readWorkspaceBackupConfig, recordFailure, writeBackupState, type BackupHealth } from "../backup/workspaceBackup.js";
 import { assetsRoot } from "../assets/workspaceAssets.js";
 
 export const LOOP_STATE_ENV = "ARCADIA_LOOP_STATE";
@@ -993,6 +993,8 @@ export function workspaceBackupFor(loopApi: LoopApi, env: NodeJS.ProcessEnv = pr
           (error, _stdout, stderr) => { child = null; resolve(error && !stopped ? new Error(tidyFailure(error, stderr)) : null); }
         );
       });
+      // A child that was killed or timed out couldn't say so itself.
+      if (failure && !readBackupState(home).error) recordFailure(home, failure.message);
       if (!stopped) await tell();
       if (failure) throw failure;
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -126,11 +126,56 @@ describe("workspace backup", () => {
     await restoreWorkspace(path.join(f.backups, "2026-12-04"), path.join(temp(), "restored"));
   });
 
-  it("removes nothing while a copy can't be read", async () => {
+  it("copies the loop's settings without phone-push keys", async () => {
+    const f = fixture();
+    put(f.workspace, "loop/config.json", JSON.stringify({ appUrl: "https://app", push: { ntfy: { enabled: true, topic: "topic-value", token: "token-value" }, pushover: { enabled: true, user: "user-value", token: "app-value" } } }));
+    const result = (await f.copy(day(1)))!;
+    expect(result.skipped).toEqual([{ path: "loop/config.json", reason: "copied without its phone-push keys" }]);
+    const target = path.join(temp(), "restored");
+    await restoreWorkspace(result.copies[0].folder!, target);
+    const text = readFileSync(path.join(target, "loop/config.json"), "utf8");
+    expect(text).not.toContain("-value");
+    expect(JSON.parse(text)).toMatchObject({ appUrl: "https://app", push: { ntfy: { enabled: true } } });
+    expect(readFileSync(path.join(f.workspace, "loop/config.json"), "utf8")).toContain("topic-value");
+  });
+
+  it("keeps package lockfiles, other databases' unsaved changes and file times", async () => {
+    const f = fixture();
+    put(f.workspace, "artifacts/yarn.lock", "y".repeat(2000));
+    put(f.workspace, "loop/run.lock", "123");
+    utimesSync(path.join(f.workspace, "loop/cards.json"), day(1), new Date(2020, 1, 1));
+    utimesSync(path.join(f.workspace, "artifacts/picture.png"), day(1), new Date(2020, 1, 1));
+    const other = new Database(path.join(f.workspace, "loop/other.sqlite3"));
+    open.push(other);
+    other.pragma("journal_mode = WAL");
+    other.exec("CREATE TABLE t (x); INSERT INTO t VALUES (1)");
+    const target = path.join(temp(), "restored");
+    await restoreWorkspace((await f.copy(day(2)))!.copies[0].folder!, target);
+    expect(existsSync(path.join(target, "artifacts/yarn.lock"))).toBe(true);
+    expect(existsSync(path.join(target, "loop/run.lock"))).toBe(false);
+    for (const file of ["loop/cards.json", "artifacts/picture.png"]) expect(statSync(path.join(target, file)).mtime.getFullYear(), file).toBe(2020);
+    const restored = new Database(path.join(target, "loop/other.sqlite3"));
+    try { expect(restored.prepare("SELECT x FROM t").pluck().get()).toBe(1); } finally { restored.close(); }
+  });
+
+  it("replaces a big file that was damaged in the backup folder, within a week", async () => {
+    const f = fixture();
+    await f.copy(day(1));
+    const [name] = largeFiles(f.backups);
+    writeFileSync(path.join(f.backups, "large-files", name.slice(0, 2), name), picture(0));
+    writeFileSync(path.join(f.backups, "large-files", name.slice(0, 2), ".partial-left"), "x");
+    const { folder } = (await f.copy(day(8)))!.copies[0];
+    expect(largeFiles(f.backups)).toEqual([name]);
+    await restoreWorkspace(folder!, path.join(temp(), "restored"));
+  });
+
+  it("removes nothing while a copy can't be read, and says so", async () => {
     const f = fixture();
     for (let n = 1; n <= 9; n++) await f.copy(day(n));
     writeFileSync(path.join(f.backups, "2026-12-05/manifest.json"), "{");
-    expect((await f.copy(day(10), true))!.copies[0].removed).toEqual([]);
+    expect((await f.copy(day(10), true))!.copies[0]).toMatchObject({ removed: [], removeError: expect.stringContaining("2026-12-05") });
+    saveWorkspaceBackupConfig(f.configFile, { daily: true });
+    expect(backupHealth(f.workspace, f.configFile, day(10))).toMatchObject({ level: "warning", message: expect.stringContaining("piling up") });
   });
 
   it("refuses to restore a damaged copy", async () => {
@@ -138,7 +183,9 @@ describe("workspace backup", () => {
     const { folder } = (await f.copy(day(1)))!.copies[0];
     const [name] = largeFiles(f.backups);
     writeFileSync(path.join(f.backups, "large-files", name.slice(0, 2), name), picture(9));
-    await expect(restoreWorkspace(folder!, path.join(temp(), "restored"))).rejects.toThrow(/artifacts\/picture.png/);
+    const target = path.join(temp(), "restored");
+    await expect(restoreWorkspace(folder!, target)).rejects.toThrow(/^1 of 7 files .*artifacts\/picture.png/);
+    expect(existsSync(path.join(target, "loop/cards.json"))).toBe(true);
     await expect(restoreWorkspace(f.backups, path.join(temp(), "restored"))).rejects.toThrow(/dated folders/);
   });
 
@@ -191,6 +238,24 @@ describe("daily workspace backup", () => {
     expect(retry!.copies[0].error).toBeUndefined();
     expect(readBackupState(f.workspace).error).toBeUndefined();
     expect(workspaceDestinations(f.configFile, f.home).map((place) => place.problem)).toEqual([undefined, undefined]);
+  });
+
+  it("never calls a backup that has not worked yet healthy, and records a killed run", async () => {
+    const f = fixture();
+    saveWorkspaceBackupConfig(f.configFile, { daily: true });
+    writeBackupState(f.workspace, { dailySince: day(1).toISOString(), lastAttemptAt: day(1).toISOString() });
+    expect(backupHealth(f.workspace, f.configFile, day(1))).toMatchObject({ level: "warning", message: expect.stringContaining("No copy has been made yet") });
+    expect(backupHealth(f.workspace, f.configFile, day(4))).toMatchObject({ level: "warning", message: expect.stringContaining("hasn't been backed up") });
+
+    const killed = path.join(temp(), "killed.js");
+    writeFileSync(killed, "process.kill(process.pid, 'SIGKILL');");
+    const ping = vi.fn(async () => undefined);
+    const store = { stateDir: path.join(f.workspace, "loop"), readConfig: () => ({ appUrl: null, quietNights: false }) };
+    const argv = process.argv[1];
+    process.argv[1] = killed;
+    try { await expect(workspaceBackupFor({ store } as never, { ARCADIA_WORKSPACE: f.workspace }, ping)!.run()).rejects.toThrow(/SIGKILL/); } finally { process.argv[1] = argv; }
+    expect(readBackupState(f.workspace).error).toContain("SIGKILL");
+    expect(ping).toHaveBeenCalledTimes(1);
   });
 
   it("reports a stopped backup on the Health page, and pings once a day outside quiet hours", async () => {

@@ -10,7 +10,7 @@
  */
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -37,6 +37,8 @@ const DAILY_COPIES = 7;
 const WEEKLY_COPIES = 5;
 /** A lock older than this belongs to a run that died with its PID since reused. */
 const LOCK_STALE_MS = 6 * HOUR;
+/** How often the big files already in a destination are read back in full, not just looked for. */
+const RECHECK_MS = 7 * 24 * HOUR;
 
 export interface Destination {
   name: string;
@@ -58,6 +60,12 @@ export interface WorkspaceBackupState {
   lastAttemptAt?: string;
   /** When each destination last got a good copy, by its name. */
   succeeded?: Record<string, string>;
+  /** When each destination's big files were last all read back. */
+  checked?: Record<string, string>;
+  /** When the daily backup was turned on: what "no copy for two days" counts from before the first one. */
+  dailySince?: string;
+  /** Why old copies couldn't be removed on the latest daily run. */
+  removeError?: string;
   /** Why the latest attempt failed; absent after a success. */
   error?: string;
   /** When the operator was last told that backups stopped. */
@@ -86,11 +94,30 @@ function secretName(name: string): boolean {
 }
 const TOKEN_TEXT = /sk-ant-[A-Za-z0-9_-]{20}|gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{30}|xox[abprs]-[0-9A-Za-z-]{20}|AKIA[0-9A-Z]{16}|[sr]k_live_[0-9A-Za-z]{20}|pdl_live_[0-9A-Za-z_]{20}|AIza[0-9A-Za-z_-]{35}/;
 
-/** Files that only mean something to a running process, and SQLite's side files (the database is copied by SQLite). */
-function excluded(relative: string): boolean {
+/**
+ * The loop's settings file, the one place that can hold phone-push keys beside things worth keeping: an
+ * older one holds them, and an ntfy topic works as a password. The copy has those fields emptied.
+ */
+const PUSH_SETTINGS = "loop/config.json";
+function withoutPushKeys(file: string): boolean {
+  const config = JSON.parse(readFileSync(file, "utf8")) as { push?: Record<string, Record<string, unknown> | undefined> };
+  let found = false;
+  for (const [service, field] of [["ntfy", "topic"], ["ntfy", "token"], ["pushover", "user"], ["pushover", "token"]]) {
+    const settings = config.push?.[service];
+    if (settings?.[field]) { settings[field] = null; found = true; }
+  }
+  if (found) writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+  return found;
+}
+
+/** A process's lock is tiny; a bigger `.lock` is a package manager's, and a record. */
+const LOCK_BYTES = 1024;
+
+/** Files that only mean something to a running process, and the main database, which SQLite copies itself. */
+function excluded(relative: string, bytes: number): boolean {
   const name = path.posix.basename(relative);
-  return relative === DATABASE || /\.sqlite3?-(?:wal|shm|journal)$|\.db-(?:wal|shm|journal)$/.test(name)
-    || /\.(?:lock|pid|sock|heartbeat)$|^pid$|^serve\.lock\.json$/.test(name);
+  return relative === DATABASE || relative.startsWith(`${DATABASE}-`) || /\.(?:sqlite3?|db)-shm$/.test(name)
+    || /\.(?:pid|sock|heartbeat)$|^pid$|^serve\.lock\.json$/.test(name) || (name.endsWith(".lock") && bytes < LOCK_BYTES);
 }
 
 interface Listed { path: string; bytes: number; mtimeMs: number }
@@ -100,7 +127,16 @@ export function listWorkspace(root: string): { files: Listed[]; skipped: Skipped
   const files: Listed[] = [];
   const skipped: Skipped[] = [];
   const visit = (folder: string): void => {
-    for (const entry of readdirSync(path.join(root, folder), { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = readdirSync(path.join(root, folder), { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!folder || (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM")) throw error;
+      if (code !== "ENOENT") skipped.push({ path: folder, reason: "couldn't be read" }); // else deleted since it was listed
+      return;
+    }
+    for (const entry of entries) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name === ".pnpm-store" || relative === STATE_DIR.split(path.sep).join("/")) continue;
@@ -111,11 +147,11 @@ export function listWorkspace(root: string): { files: Listed[]; skipped: Skipped
         }
         visit(relative);
       } else if (entry.isSymbolicLink()) skipped.push({ path: relative, reason: "a link" });
-      else if (!entry.isFile() || excluded(relative)) continue;
+      else if (!entry.isFile()) continue;
       else if (secretName(entry.name)) skipped.push({ path: relative, reason: "looks like a key or sign-in" });
       else {
         const stat = lstatSync(path.join(root, relative), { throwIfNoEntry: false });
-        if (stat) files.push({ path: relative, bytes: stat.size, mtimeMs: stat.mtimeMs });
+        if (stat && !excluded(relative, stat.size)) files.push({ path: relative, bytes: stat.size, mtimeMs: stat.mtimeMs });
       }
     }
   };
@@ -218,6 +254,8 @@ async function stage(workspace: string, work: string, now: Date, known: Map<stri
       skipped.push({ path: file.path, reason: "couldn't be read" });
       continue;
     }
+    if (file.path === PUSH_SETTINGS && withoutPushKeys(held)) skipped.push({ path: file.path, reason: "copied without its phone-push keys" });
+    if (!large) utimesSync(held, new Date(), new Date(file.mtimeMs)); // the archive keeps it, and some records are read by age
     const { bytes, sha256, secret } = digest(held, true);
     if (secret) {
       rmSync(held, { force: true });
@@ -260,11 +298,13 @@ async function unpack(manifest: WorkspaceManifest, from: string, target: string)
   await pipeline(createReadStream(path.join(from, DATABASE_ARCHIVE)), createGunzip(), createWriteStream(path.join(target, DATABASE), { flags: "wx", mode: 0o600 }));
 }
 
+/** Every file, so one damaged file is named without hiding another. */
 function checkFiles(files: Entry[], root: string): void {
-  for (const file of files) {
+  const bad = files.filter((file) => {
     const target = path.join(root, file.path);
-    if (!lstatSync(target, { throwIfNoEntry: false })?.isFile() || digest(target).sha256 !== file.sha256) throw new Error(`${file.path} is missing from the backup or doesn't match it.`);
-  }
+    return !lstatSync(target, { throwIfNoEntry: false })?.isFile() || digest(target).sha256 !== file.sha256;
+  });
+  if (bad.length) throw new Error(`${bad.length} of ${files.length} files are missing from the backup or don't match it: ${bad.slice(0, 20).map((file) => file.path).join(", ")}${bad.length > 20 ? ", ..." : ""}.`);
 }
 
 // ---- Copies in a destination --------------------------------------------------------
@@ -317,11 +357,16 @@ export function copiesToKeep(createdAt: string[]): Set<string> {
 /** Remove copies past their keep-by, then big files no remaining copy uses. Leaves everything if any copy can't be read. */
 function prune(home: string): string[] {
   const { copies, unreadable } = copiesIn(home);
-  if (unreadable.length) return [];
+  if (unreadable.length) throw new Error(`Nothing was removed, because these folders don't hold a readable copy: ${unreadable.join(", ")}. Move them out of ${home}.`);
   const keep = copiesToKeep(copies.map((copy) => copy.manifest.createdAt));
   const old = copies.filter((copy) => !keep.has(copy.manifest.createdAt));
   if (!old.length) return [];
-  for (const copy of old) rmSync(copy.folder, { recursive: true });
+  for (const copy of old) {
+    // Renamed first, so a run stopped here leaves a partial folder that the next one clears, not a broken copy.
+    const going = path.join(home, `${PARTIAL}${randomUUID()}`);
+    renameSync(copy.folder, going);
+    rmSync(going, { recursive: true });
+  }
   const used = new Set(copies.filter((copy) => !old.includes(copy)).flatMap((copy) => copy.manifest.files.filter((file) => file.large).map((file) => file.sha256)));
   for (const prefix of existsSync(path.join(home, LARGE)) ? readdirSync(path.join(home, LARGE)) : []) {
     if (!/^[a-f0-9]{2}$/.test(prefix)) continue;
@@ -332,16 +377,24 @@ function prune(home: string): string[] {
   return old.map((copy) => path.basename(copy.folder));
 }
 
-function copyTo(destination: Destination, workspace: string, staged: Staged): { folder: string; bytesAdded: number } {
+function clearPartials(folder: string): void {
+  for (const name of readdirSync(folder)) if (name.startsWith(PARTIAL)) rmSync(path.join(folder, name), { recursive: true, force: true });
+}
+
+/** `recheck` reads every big file already here, so one that was damaged is replaced while the original still exists. */
+function copyTo(destination: Destination, workspace: string, staged: Staged, recheck: boolean): { folder: string; bytesAdded: number } {
   const home = backupHome(destination.folder, workspace);
   mkdirSync(home, { recursive: true });
   // Left by a run that was killed; the lock means no other run is using them.
-  for (const name of readdirSync(home)) if (name.startsWith(PARTIAL)) rmSync(path.join(home, name), { recursive: true, force: true });
+  clearPartials(home);
+  for (const prefix of existsSync(path.join(home, LARGE)) ? readdirSync(path.join(home, LARGE), { withFileTypes: true }) : []) {
+    if (prefix.isDirectory()) clearPartials(path.join(home, LARGE, prefix.name));
+  }
   writeFileSync(path.join(home, "README.txt"), README);
   let bytesAdded = 0;
   for (const file of staged.manifest.files.filter((entry) => entry.large)) {
     const target = largeFile(home, file.sha256);
-    if (lstatSync(target, { throwIfNoEntry: false })?.size === file.bytes) continue;
+    if (lstatSync(target, { throwIfNoEntry: false })?.size === file.bytes && (!recheck || digest(target).sha256 === file.sha256)) continue;
     // Known to another destination but missing here: read the original again.
     const held = largeFile(staged.work, file.sha256);
     placeVerified(existsSync(held) ? held : path.join(workspace, file.path), target, file.sha256);
@@ -371,7 +424,8 @@ Without Arcadia: unpack files.tar.gz, then unpack database.sqlite3.gz as
 database/arcadia.sqlite3 beside those files. manifest.json lists every file. One
 marked "large" is large-files/<first 2 characters of its sha256>/<sha256>.
 
-Keys and sign-ins are not in these copies.
+Files that look like keys or sign-ins were left out; manifest.json lists them
+under "skipped". Keep this folder private all the same.
 `;
 
 // ---- Settings -----------------------------------------------------------------------
@@ -460,9 +514,12 @@ export function backupStopped(workspace: string, config: WorkspaceBackupConfig, 
   const state = readBackupState(workspace);
   const names = [...(config.googleDriveFolder ? ["Google Drive"] : []), ...(config.icloudFolder ? ["iCloud Drive"] : [])];
   // With no good copy ever, a failed try is enough to say so.
+  if (!names.length) return "The daily workspace backup is on but has nowhere to go. Run: arcadia backup configure";
   const late = names.filter((name) => {
     const at = state.succeeded?.[name];
-    return at ? now.getTime() - Date.parse(at) >= BACKUP_STOPPED_AFTER_MS : Boolean(state.error);
+    if (!at && state.error) return true;
+    const since = at ?? state.dailySince;
+    return !since || now.getTime() - Date.parse(since) >= BACKUP_STOPPED_AFTER_MS;
   });
   if (!late.length) return null;
   const last = late.map((name) => state.succeeded?.[name]).filter((at) => at !== undefined).sort()[0];
@@ -477,11 +534,15 @@ export function backupHealth(workspace: string, configFile: string, now: Date): 
   const name = "Arcadia workspace backup";
   try {
     const config = readWorkspaceBackupConfig(configFile);
-    const last = Object.values(readBackupState(workspace).succeeded ?? {}).sort()[0];
+    const state = readBackupState(workspace);
+    const last = Object.values(state.succeeded ?? {}).sort()[0];
     const when = last ? `Last good copy: ${new Date(last).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}.` : "No copy has been made yet.";
     if (!config.daily) return { name, level: "warning", message: `The daily backup is off. ${when} Turn it on with: arcadia backup daily on` };
     const stopped = backupStopped(workspace, config, now);
-    return stopped ? { name, level: "warning", message: stopped } : { name, level: "good", message: `Backed up daily. ${when}` };
+    if (stopped) return { name, level: "warning", message: stopped };
+    if (!last) return { name, level: "warning", message: "The daily backup is on. No copy has been made yet; the first is tried within the hour." };
+    if (state.removeError) return { name, level: "warning", message: `Backed up daily. ${when} Old copies are piling up. ${state.removeError}` };
+    return { name, level: "good", message: `Backed up daily. ${when}` };
   } catch (error) {
     return { name, level: "warning", message: `The backup settings can't be read. ${(error as Error).message}` };
   }
@@ -501,7 +562,8 @@ export async function backUpWorkspace(input: WorkspaceBackupInput): Promise<Work
   if (!takePidLock(lock, LOCK_STALE_MS)) return null;
   const work = path.join(workspace, STATE_DIR, "work");
   try {
-    writeBackupState(workspace, { ...readBackupState(workspace), lastAttemptAt: now.toISOString() });
+    // The earlier error goes: if this run is killed, whoever started it records that instead.
+    writeBackupState(workspace, { ...readBackupState(workspace), lastAttemptAt: now.toISOString(), error: undefined });
     rmSync(work, { recursive: true, force: true });
     mkdirSync(work, { recursive: true, mode: 0o700 });
     const known = new Map<string, Entry>();
@@ -514,11 +576,13 @@ export async function backUpWorkspace(input: WorkspaceBackupInput): Promise<Work
       }
     }
     const staged = await stage(workspace, work, now, known);
+    const { checked } = readBackupState(workspace);
+    const recheck = (name: string) => !checked?.[name] || now.getTime() - Date.parse(checked[name]) >= RECHECK_MS;
     const copies = input.destinations.map((destination): CopyResult => {
       let result: CopyResult;
       try {
         if (destination.problem) throw new Error(destination.problem);
-        result = { destination: destination.name, ...copyTo(destination, workspace, staged), removed: [] };
+        result = { destination: destination.name, ...copyTo(destination, workspace, staged, recheck(destination.name)), removed: [] };
       } catch (error) {
         return { destination: destination.name, folder: null, bytesAdded: 0, removed: [], error: (error as Error).message };
       }
@@ -527,11 +591,15 @@ export async function backUpWorkspace(input: WorkspaceBackupInput): Promise<Work
       }
       return result;
     });
-    const { error: _error, alertedAt, ...state } = readBackupState(workspace);
+    const { error: _error, removeError: _removeError, alertedAt, ...state } = readBackupState(workspace);
+    const removeError = copies.map((copy) => copy.removeError).filter(Boolean).join(" ");
+    const good = copies.filter((copy) => !copy.error).map((copy) => copy.destination);
     const failed = copies.filter((copy) => copy.error);
     writeBackupState(workspace, {
       ...state,
-      succeeded: { ...state.succeeded, ...Object.fromEntries(copies.filter((copy) => !copy.error).map((copy) => [copy.destination, now.toISOString()])) },
+      succeeded: { ...state.succeeded, ...Object.fromEntries(good.map((name) => [name, now.toISOString()])) },
+      checked: { ...checked, ...Object.fromEntries(good.filter(recheck).map((name) => [name, now.toISOString()])) },
+      ...(removeError ? { removeError } : {}),
       ...(failed.length ? { alertedAt, error: failed.map((copy) => `${copy.destination}: ${copy.error}`).join(" ") } : {})
     });
     const { files, skipped } = staged.manifest;
@@ -564,7 +632,11 @@ export async function restoreWorkspace(snapshot: string, target: string): Promis
   for (const file of manifest.files.filter((entry) => entry.large)) {
     const to = path.join(target, file.path);
     mkdirSync(path.dirname(to), { recursive: true });
-    copyFileSync(largeFile(home, file.sha256), to, constants.COPYFILE_EXCL);
+    try { copyFileSync(largeFile(home, file.sha256), to, constants.COPYFILE_EXCL); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      continue; // checkFiles names it, after the rest is restored
+    }
+    if (file.mtimeMs !== undefined) utimesSync(to, new Date(), new Date(file.mtimeMs));
   }
   checkFiles(manifest.files, target);
   const db = new Database(path.join(target, DATABASE), { readonly: true, fileMustExist: true });
