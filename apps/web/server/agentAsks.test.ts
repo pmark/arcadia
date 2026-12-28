@@ -55,8 +55,27 @@ it("shows an inline Ask (intent auto), and a Project's own Asks even when others
   const others = Array.from({ length: 22 }, (_, i) => ask(`agentask_p${i}`, `2026-12-27T${String(i).padStart(2, "0")}:00:00Z`, { project: "ppn" }));
   const inline = ask("agentask_inline", "2026-12-20T00:00:00Z", { intent: "auto", project: "midi-opener" });
   const { source } = setUp([...others, inline]);
-  expect(await source.cards({ open: true })).toHaveLength(20);
+  // Twenty per Project: ppn's newest twenty and midi-opener's one.
+  expect(await source.cards({ open: true })).toHaveLength(21);
   expect((await source.cards({ project: "midi-opener", open: true })).map((c) => c.id)).toEqual([`${ASK_CARD_PREFIX}agentask_inline`]);
+});
+
+it("says what is left to do when a settle applied but didn't finish, and drops a stale card when the workspace can't be read", async () => {
+  let readable = true;
+  const pending = [ask("agentask_r", "2026-12-20T00:00:00Z")];
+  const api = new LoopApi(join(root, "state"));
+  let at = NOW.getTime();
+  const asks = createAskCards({
+    read: () => { if (!readable) throw new Error("locked"); return pending; },
+    settle: async () => ({ reason: "the queue sync failed", remedy: "Run `arcadia docs sync`." }),
+    now: () => new Date(at)
+  });
+  const source = asks.source(createLoopSource(asks.api(api), { conversationsDir: join(root, "conversations") }));
+  await expect(source.answerCard(`${ASK_CARD_PREFIX}agentask_r`, { optionId: "accept" })).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(/Accept was recorded, but it didn't finish: the queue sync failed Run `arcadia docs sync`\./) });
+  expect(asks.settling()).toBe(0);
+  readable = false;
+  at += 60_000;
+  expect(await source.cards({ open: true })).toEqual([]);
 });
 
 it("shows a pending Ask as an open card that turns the weather amber", async () => {

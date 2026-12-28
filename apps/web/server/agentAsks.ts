@@ -21,6 +21,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runAgentAskPendingCommand, type AgentAskPendingItem } from "../../../src/commands/agentAsk.ts";
+import { resolveReadyWorkspace } from "../../../src/cli/workspace.ts";
 import { OperatorError, type CardAnswerInput, type DecisionCard, type OperatorSource } from "../src/contract/operator.ts";
 import type { LoopApiLike } from "./loopSource.ts";
 
@@ -35,8 +36,10 @@ const MAX_TITLE = 160;
 
 export type PendingAskReader = () => AgentAskPendingItem[];
 export type AskDisposition = "accepted" | "rejected";
-/** Settles one Ask; resolves on success, rejects with the refusal's message. */
-export type AskSettler = (item: Pick<AgentAskPendingItem, "proposalId">, disposition: AskDisposition) => Promise<void>;
+/** What a settlement that applied still needs (the receipt's `recovery`, src/ask/settlement.ts). */
+export interface AskRecovery { reason: string; remedy: string }
+/** Settles one Ask; resolves with null when it finished, its recovery when it applied but needs finishing; rejects with a refusal's message. */
+export type AskSettler = (item: Pick<AgentAskPendingItem, "proposalId">, disposition: AskDisposition) => Promise<AskRecovery | null | void>;
 
 export const isAskCardId = (id: string): boolean => id.startsWith(ASK_CARD_PREFIX);
 
@@ -113,6 +116,8 @@ export interface AskCardsOptions {
 export interface AskCards {
   /** The current Ask cards (cached briefly; an unreadable workspace shows none). */
   cards(): DecisionCard[];
+  /** How many Accept or Reject presses are settling now, so a restart waits for them. */
+  settling(): number;
   /** The api, with Ask cards added to every card list. */
   api<T extends LoopApiLike>(api: T): T;
   /** The source, with Accept and Reject on an Ask card settling that Ask. */
@@ -132,15 +137,22 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
     try {
       read = waitingAsks(opts.read(), now(), windowDays);
     } catch {
-      // An unreadable workspace hides Ask cards; every loop card still shows.
-      read = cache?.items ?? [];
+      // An unreadable workspace hides Ask cards (never stale ones); every loop card still shows.
+      read = [];
     }
     cache = { at, items: read };
     return read;
   };
-  // The cap applies after the Project filter, so a Project's own view shows its newest Asks even when others' fill the portfolio's.
-  const asksFor = (project?: string) =>
-    items().filter((item) => !settling.has(item.proposalId) && (!project || item.project === project)).slice(0, MAX_ASK_CARDS).map(askCard);
+  // The cap is per Project: each Project shows its own newest, and the portfolio's lists, counts and amber agree with each Project's view.
+  const asksFor = (project?: string) => {
+    const perProject = new Map<string, number>();
+    return items().filter((item) => {
+      if (settling.has(item.proposalId) || (project && item.project !== project)) return false;
+      const n = perProject.get(item.project) ?? 0;
+      perProject.set(item.project, n + 1);
+      return n < MAX_ASK_CARDS;
+    }).map(askCard);
+  };
   const cards = () => asksFor();
   const matching = (query?: { project?: string; open?: boolean }) =>
     // Ask cards are always open (answer null), so an open-only or unfiltered list includes them; an answered-only list never does.
@@ -148,6 +160,7 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
 
   return {
     cards,
+    settling: () => settling.size,
     api<T extends LoopApiLike>(api: T): T {
       const listCards: LoopApiLike["listCards"] = (query) => [...api.listCards(query), ...matching(query)];
       const withTiming = api.cardsWithWaitTiming?.bind(api);
@@ -180,14 +193,17 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
         if (input.optionId !== "accept" && input.optionId !== "reject") throw new OperatorError("invalid", "An Ask takes Accept or Reject.");
         if (settling.has(proposalId)) throw new OperatorError("conflict", "This Ask is already being settled.");
         settling.add(proposalId);
+        let recovery: AskRecovery | null | void;
         try {
-          await opts.settle(item, input.optionId === "accept" ? "accepted" : "rejected");
+          recovery = await opts.settle(item, input.optionId === "accept" ? "accepted" : "rejected");
         } catch (error) {
           settling.delete(proposalId);
           throw error instanceof OperatorError ? error : new OperatorError("conflict", `Arcadia couldn't settle this Ask: ${firstLine(error)}`);
         }
         cache = null;
         settling.delete(proposalId);
+        // The choice is recorded but something after it didn't finish: say so and how to finish it, never a plain success.
+        if (recovery) throw new OperatorError("conflict", `Your ${input.optionId === "accept" ? "Accept" : "Reject"} was recorded, but it didn't finish: ${recovery.reason} ${recovery.remedy}`);
         return { ...card, answer: { optionId: input.optionId, note: input.note ?? null, answeredAt: now().toISOString(), by: "operator" } };
       };
       return source;
@@ -204,9 +220,12 @@ function firstLine(error: unknown): string {
 /* ---------- The live reader and settler ---------- */
 
 /** The same read-only list `arcadia agent-ask pending` prints, in this process. */
-export const livePendingAskReader: PendingAskReader = () =>
-  // No workspace given: Arcadia resolves its configured default, as the CLI does.
-  runAgentAskPendingCommand({ workspace: undefined as unknown as string }).data.pending;
+export const livePendingAskReader: PendingAskReader = () => runAgentAskPendingCommand({ workspace: liveWorkspace() }).data.pending;
+
+/** The workspace Arcadia resolves here, passed to the settle commands too so the read and the settle use the same one. */
+export function liveWorkspace(): string {
+  return resolveReadyWorkspace().workspacePath;
+}
 
 const repoRoot = () => resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -238,8 +257,9 @@ function runCliJson<T>(args: string[], timeoutMs: number): Promise<T> {
 export const liveAskSettler: AskSettler = async (item, disposition) => {
   // A fresh settlement request id, shared by the preview and its apply (the Ask's own request id names the proposal, not this settle).
   const requestId = `operator-settle-${item.proposalId}-${Date.now()}`;
-  const base = ["agent-ask", "settle", "--proposal", item.proposalId, "--request-id", requestId, "--disposition", disposition];
+  const base = ["agent-ask", "settle", "--proposal", item.proposalId, "--request-id", requestId, "--disposition", disposition, "--workspace", liveWorkspace()];
   const preview = await runCliJson<{ receipt: { previewFingerprint: string } }>(base, 60_000);
-  const applied = await runCliJson<{ receipt: { applied: boolean } }>([...base, "--preview", preview.receipt.previewFingerprint, "--apply"], 120_000);
+  const applied = await runCliJson<{ receipt: { applied: boolean; recovery?: AskRecovery } }>([...base, "--preview", preview.receipt.previewFingerprint, "--apply"], 120_000);
   if (!applied.receipt.applied) throw new Error("the settlement did not apply");
+  return applied.receipt.recovery ? { reason: applied.receipt.recovery.reason, remedy: applied.receipt.recovery.remedy } : null;
 };

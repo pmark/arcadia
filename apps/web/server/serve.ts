@@ -363,6 +363,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
     const asks = liveAskCount(store);
     if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
+    // An Accept or Reject on an Agent Ask is settling in a child process: let it finish and answer.
+    const settling = askCards?.settling() ?? 0;
+    if (settling) out.push(settling === 1 ? "an Agent Ask settling" : `${settling} Agent Asks settling`);
     return out;
   };
   const selfRestart =
