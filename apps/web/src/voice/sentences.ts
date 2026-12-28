@@ -68,6 +68,7 @@ export function cardSentence(card: DecisionCard, projectTitle?: string): string 
     const chosen = card.options.find((o) => o.id === card.answer!.optionId);
     return `${head} Already answered${chosen ? `: ${chosen.label}` : ""}.`;
   }
+  if (card.kind === "product-outage") return `${head} ${card.body} This request closes when the product recovers.`;
   if (card.options.length === 0) {
     const body = card.body ? ` ${firstSentence(card.body)}` : "";
     return `${head}${body} Say seen to clear it.`;

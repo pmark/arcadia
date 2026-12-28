@@ -92,7 +92,8 @@ up when you need it.
   your choice.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
-  and when Arcadia first saw it. It closes when the product answers again.
+  and when Arcadia first saw it. There’s no answer to send. The request
+  closes when a health check confirms recovery, even if you’ve read it.
   Your existing push settings control whether you also get a ping.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by

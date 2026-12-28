@@ -6,7 +6,7 @@
  * (docs/design/eyes-free-loop/README.md §4 and §5).
  */
 import "./dom.ts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { OperatorSource } from "../contract/operator.ts";
@@ -143,6 +143,26 @@ describe("spoken commands: read back, then a spoken yes", () => {
     expect(said).toMatch(/^\w+ things? needs? you\. First, in .+?: /);
     expect(said).not.toMatch(/Say yes/);
     expect(pendingShown()).toBe(false);
+  }, 60_000);
+
+  it("reads a focused outage and leaves it open when the operator says 'seen'", async () => {
+    const source = createFixtureSource();
+    const [request] = await source.cards({ open: true });
+    const outage = {
+      ...request, id: "outage", kind: "product-outage" as const, project: "ppn", plain: undefined,
+      title: "Example website is having a problem", body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC.",
+      options: [], recommended: null, answer: null
+    };
+    const notice = { ...outage, id: "notice", kind: "done" as const, title: "Export is ready" };
+    source.cards = async ({ open } = {}) => open ? [outage] : [notice, outage];
+    const answer = vi.spyOn(source, "answerCard");
+    await mount(source);
+
+    const said = await talk("read the card");
+    expect(said).toContain(`${outage.title}. ${outage.body}`);
+    expect(said).not.toContain("Say seen");
+    expect(await talk("seen")).toBe("This request closes when the product recovers.");
+    expect(answer).not.toHaveBeenCalled();
   }, 60_000);
 
   it("'answer A' reads the option back and answers only on yes", async () => {

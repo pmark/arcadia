@@ -168,6 +168,20 @@ describe("answer it (§3.2, §3.3, §5.2)", () => {
     expect(zenResult(card("a"), view.big[0], null)).toBe("Got it.");
   });
 
+  it("shows the outage and its evidence without offering an answer", () => {
+    const view = zenAskView(card("a", {
+      kind: "product-outage",
+      title: "Example website is having a problem",
+      body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC."
+    }), projects);
+    expect(view).toMatchObject({
+      sentence: "Example website is having a problem.",
+      line: "Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC.",
+      big: [],
+      other: []
+    });
+  });
+
   it("never offers one tap on what it can't explain: the safe pick and Look closer only", () => {
     const unknown = zenAskView(
       card("a", { questionKey: "permit:w:1", plain: plain({ sentence: "The builder wants to do something technical I can't explain simply.", tier: "never-routine" }), options: allowDeny }),

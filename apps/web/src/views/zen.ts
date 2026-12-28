@@ -219,7 +219,8 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
   }
   const line = plain ? "" : (zenWords(firstLine(card.body), projects) ?? "");
   if (card.options.length === 0) {
-    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big: [{ optionId: null, label: "Got it", consequence: "", suggested: false }], other: [], lookCloser: false, confirm: false, exact };
+    const big = card.kind === "product-outage" ? [] : [{ optionId: null, label: "Got it", consequence: "", suggested: false }];
+    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big, other: [], lookCloser: false, confirm: false, exact };
   }
   const suggestedId = card.recommended ?? safeId;
   const first = card.options.find((o) => o.id === suggestedId) ?? card.options[0];
