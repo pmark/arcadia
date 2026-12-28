@@ -1,0 +1,220 @@
+// Builds a phone app's web files from the Lab's site: the same shown pieces, on one
+// arcade screen, packaged with Capacitor. It writes app/www/ and app/capacitor.config.json,
+// and a package.json the first time; Capacitor makes the Xcode and Android Studio
+// projects beside them. Building sends nothing to anyone. site/app.json is
+// described in site/FORMAT.md.
+//
+// Which files of a piece may leave is build-site.mjs's rule, not a second one here. Three
+// things differ from the public site. Everything is inside the app: a piece that loads
+// code or styles from the internet is left out, named, and every piece's page carries a
+// policy that lets it reach only the app's own files. A piece isn't in an opaque frame:
+// a phone's web view sends no CORS headers for the app's files, so module scripts and
+// fonts would fail there, and best scores in localStorage would be lost. And every page is
+// named in full (pieces/<id>/index.html), because the web view answers a folder's address
+// with the app's first page.
+//
+//   node scripts/build-app.mjs [lab-folder]
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildSite, listFiles } from "./build-site.mjs";
+import { escape, readLook, siteCss } from "./site/pages.mjs";
+
+const HERE = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+/** Letters and numbers only, so the same id is accepted by both the App Store and Google Play. */
+const APP_ID = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){1,}$/i;
+
+/** What a piece's page may reach: the app's own files and what it makes itself, never the internet. */
+export const PIECE_POLICY =
+  "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' 'unsafe-inline' data: blob:; base-uri 'self'; form-action 'none'";
+
+const PACKAGE = {
+  private: true,
+  type: "module",
+  scripts: {
+    ios: "cap sync ios && cap open ios",
+    android: "cap sync android && cap open android",
+    icons: "capacitor-assets generate"
+  },
+  engines: { node: ">=24" },
+  dependencies: {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/preferences": "^9.0.2"
+  },
+  devDependencies: { "@capacitor/assets": "^4.0.0", "@capacitor/cli": "^9.2.1" }
+};
+
+/** site/app.json, or a plain reason it can't be used. */
+export function readApp(lab) {
+  const file = join(lab, "site", "app.json");
+  if (!existsSync(file)) throw new Error('There is no site/app.json yet. Start with { "version": 1, "name": "My Arcade", "id": "com.example.arcade" }; the id can never change once the app is in a store');
+  let app;
+  try {
+    app = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`site/app.json isn't JSON (${error.message})`, { cause: error });
+  }
+  if (!app || typeof app !== "object" || Array.isArray(app)) throw new Error("site/app.json isn't an object");
+  if ((app.version ?? 1) !== 1) throw new Error(`site/app.json is version ${app.version}; this builder reads 1`);
+  if (!text(app.name)) throw new Error('site/app.json needs a "name", the one under the app\'s icon');
+  if (typeof app.id !== "string" || !APP_ID.test(app.id)) throw new Error('site/app.json needs an "id" such as com.example.arcade: letters and numbers between dots');
+  if (app.pieces !== undefined && !(Array.isArray(app.pieces) && app.pieces.every((p) => typeof p === "string"))) throw new Error('site/app.json "pieces" is a list of experiment names, in the order the app shows them');
+  return { ...app, name: text(app.name), line: text(app.line) };
+}
+
+const REMOTE = String.raw`(?:https?:)?//[^"'\s)]+`;
+/** Ways a page asks the internet for code or styles. A plain link to a web page isn't one. */
+const LOADS = [
+  new RegExp(String.raw`<script\b[^>]*\ssrc\s*=\s*["']?(${REMOTE})`, "i"),
+  new RegExp(String.raw`<link\b(?=[^>]*\brel\s*=\s*["']?(?:stylesheet|modulepreload|preload))[^>]*\shref\s*=\s*["']?(${REMOTE})`, "i"),
+  new RegExp(String.raw`<script\b[^>]*importmap[^>]*>[^<]*["'](${REMOTE})`, "i"),
+  new RegExp(String.raw`\b(?:from|import)\s*\(?\s*["'](${REMOTE})`),
+  new RegExp(String.raw`@import\s+(?:url\(\s*)?["']?(${REMOTE})`, "i")
+];
+/** The first address `source` loads code or styles from, if any. */
+export function loadsFromInternet(source) {
+  for (const pattern of LOADS) {
+    const found = pattern.exec(source);
+    if (found) return found[1];
+  }
+  return undefined;
+}
+
+/** A piece's page with the policy ahead of everything in it that could load. */
+export function withPolicy(html) {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${PIECE_POLICY}">`;
+  const at = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
+  const end = at ? at.index + at[0].length : 0;
+  return `${html.slice(0, end)}${meta}${html.slice(end)}`;
+}
+
+function arcadePage(app, pieces, look) {
+  const cards = pieces.map(
+    (p) => `        <li><button type="button" class="type-${p.type}" data-piece="${escape(p.id)}" data-title="${escape(p.title)}">
+          ${p.cover ? `<img src="${escape(p.cover)}" alt="" loading="lazy" />` : `<span class="drawn" aria-hidden="true">${escape(p.title)}</span>`}
+          <strong>${escape(p.title)}</strong>${p.line ? `\n          <span class="line">${escape(p.line)}</span>` : ""}
+        </button></li>`
+  );
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="${escape(look.colors.paper)}" />
+    <meta name="lab-arcade" content="1" />
+    <title>${escape(app.name)}</title>
+    <link rel="stylesheet" href="app.css" />
+    <script src="shell.js"></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main id="wall">
+      <h1>${escape(app.name)}</h1>${app.line ? `\n      <p>${escape(app.line)}</p>` : ""}
+      <ul>
+${cards.join("\n")}
+      </ul>
+    </main>
+    <section id="playing" hidden aria-labelledby="now">
+      <header><button type="button" id="back">Back</button><h2 id="now"></h2></header>
+      <div id="stage"></div>
+    </section>
+  </body>
+</html>
+`;
+}
+
+/** Capacitor writes the id into its projects only when it makes them, so a later change would be missed in silence. */
+function checkProjects(folder, id) {
+  for (const [file, has] of [
+    ["ios/App/App.xcodeproj/project.pbxproj", `PRODUCT_BUNDLE_IDENTIFIER = ${id};`],
+    ["android/app/build.gradle", `"${id}"`]
+  ]) {
+    const path = join(folder, file);
+    if (existsSync(path) && !readFileSync(path, "utf8").includes(has)) throw new Error(`app/${file} was made for another id than ${id} in site/app.json. Put the old id back, or change it in that project too`);
+  }
+}
+
+/** Builds `lab`'s app into `lab`/app. Returns the pieces in it and everything left out, named. */
+export function buildApp(lab) {
+  const app = readApp(lab);
+  const folder = join(lab, "app");
+  const www = join(folder, "www");
+  for (const path of [folder, www]) if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`${path} is a link; take it away and build again`);
+  checkProjects(folder, app.id);
+  const scratch = mkdtempSync(join(tmpdir(), "lab-app-"));
+  const work = join(folder, `.www-${process.pid}`);
+  try {
+    const site = join(scratch, "site");
+    const built = buildSite(lab, { out: site });
+    const left = [...built.left];
+    const shown = new Map(built.pieces.filter((p) => p.kind === "experiment").map((p) => [p.id, p]));
+    const wanted = app.pieces ? [...new Set(app.pieces)] : [...shown.keys()];
+    const pieces = [];
+    rmSync(work, { recursive: true, force: true });
+    mkdirSync(join(work, "pieces"), { recursive: true });
+    if (existsSync(join(site, "pieces", "_lab"))) cpSync(join(site, "pieces", "_lab"), join(work, "pieces", "_lab"), { recursive: true });
+    const shared = existsSync(join(work, "pieces", "_lab")) ? listFiles(join(work, "pieces", "_lab")) : [];
+    for (const id of wanted) {
+      const piece = shown.get(id);
+      if (!piece) {
+        left.push(`${id} is in site/app.json but isn't an experiment shown on the site; left out of the app`);
+        continue;
+      }
+      const from = join(site, "pieces", id);
+      const pages = listFiles(from).filter((f) => /\.(html?|m?js|css)$/i.test(f)).map((f) => [f, readFileSync(join(from, f), "utf8")]);
+      const uses = shared.filter((f) => /\.(m?js|css)$/i.test(f) && pages.some(([, source]) => source.includes(`_lab/${f}`))).map((f) => [`_lab/${f}`, readFileSync(join(work, "pieces", "_lab", f), "utf8")]);
+      const remote = [...pages, ...uses].map(([f, source]) => [f, loadsFromInternet(source)]).find(([, address]) => address);
+      if (remote) {
+        left.push(`${id} loads ${remote[1]} from the internet (in ${remote[0]}), so it can't play inside an app; keep a copy of it in the experiment's folder. Left out of the app`);
+        continue;
+      }
+      cpSync(from, join(work, "pieces", id), { recursive: true });
+      for (const [f, source] of pages) if (/\.html?$/i.test(f)) writeFileSync(join(work, "pieces", id, f), withPolicy(source));
+      if (piece.cover) {
+        mkdirSync(join(work, "covers"), { recursive: true });
+        copyFileSync(join(site, piece.cover), join(work, piece.cover));
+      }
+      pieces.push(piece);
+    }
+    if (!pieces.length) throw new Error(`There is nothing to put in the app: switch on an experiment in site/site.json first${left.length ? `\n${left.join("\n")}` : ""}`);
+    const { look } = readLook(built.look);
+    cpSync(join(site, "fonts"), join(work, "fonts"), { recursive: true });
+    writeFileSync(join(work, "index.html"), arcadePage(app, pieces, look));
+    writeFileSync(join(work, "app.css"), siteCss(look, HERE("./app/app.css")));
+    writeFileSync(join(work, "app.js"), HERE("./app/app.js"));
+    writeFileSync(join(work, "shell.js"), HERE("./site/shell.js"));
+    rmSync(www, { recursive: true, force: true });
+    renameSync(work, www);
+    writeFileSync(join(folder, "capacitor.config.json"), `${JSON.stringify({ appId: app.id, appName: app.name, webDir: "www", backgroundColor: look.colors.paper, ios: { contentInset: "never", scrollEnabled: false }, plugins: { SystemBars: { insetsHandling: "css", style: look.scheme === "dark" ? "DARK" : "LIGHT" } } }, null, 2)}\n`);
+    if (!existsSync(join(folder, "package.json"))) writeFileSync(join(folder, "package.json"), `${JSON.stringify({ name: app.id.split(".").at(-1).toLowerCase(), ...PACKAGE }, null, 2)}\n`);
+    if (!existsSync(join(folder, ".gitignore"))) writeFileSync(join(folder, ".gitignore"), "node_modules/\n/www/\n/.www-*/\n");
+    const icon = join(lab, "site", "app-icon.png");
+    if (existsSync(icon)) {
+      mkdirSync(join(folder, "assets"), { recursive: true });
+      copyFileSync(icon, join(folder, "assets", "icon.png"));
+    } else left.push("site/app-icon.png (1024 by 1024) is missing, so the app has Capacitor's own icon, which a store won't take");
+    return { folder, pieces: pieces.map((p) => p.id), files: listFiles(www), left };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  try {
+    const { folder, pieces, files, left } = buildApp(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
+    for (const line of left) console.log(`Note: ${line}`);
+    const first = !existsSync(join(folder, "node_modules"));
+    console.log(`Built ${join(folder, "www")}: ${pieces.length} piece(s), ${files.length} file(s). Nothing was sent anywhere.`);
+    console.log(`Next, in ${folder}: ${first ? "npm install, then " : ""}${existsSync(join(folder, "ios")) ? "npm run ios" : "npx cap add ios, then npm run ios"} (or the same with android).`);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

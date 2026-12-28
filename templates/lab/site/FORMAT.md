@@ -155,3 +155,22 @@ still offers it. When the maker takes it down, turns embedding off or doesn't
 answer within 8 seconds, or its frame doesn't say it is there within 12, the
 piece leaves the page by itself and no gap or broken frame stays. A borrowed
 piece is never in this site's own `lab-site.json`.
+
+## site/app.json
+
+Only for a phone app made from the site (`node scripts/build-app.mjs`).
+
+```json
+{ "version": 1, "name": "Pocket Arcade", "id": "com.example.arcade", "line": "Small games for a spare minute.", "pieces": ["hello"] }
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | The format's version, 1. |
+| `name` | The app's name, under its icon and at the top of its wall. |
+| `id` | The app's id in the stores: letters and numbers between dots. It can never change once the app has been sent to a store. |
+| `line` | One line under the name, optional. |
+| `pieces` | Which shown experiments are in the app, in order. Missing means all of them, in the order of `site.json`. A hidden one is never in the app. Links, posts and borrowed pieces aren't either. |
+
+The app takes the site's look, titles, lines and covers. `site/app-icon.png`, 1024
+by 1024, is its icon.

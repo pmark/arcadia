@@ -1,0 +1,102 @@
+// The phone app built from a Lab's site (templates/lab/scripts/build-app.mjs): what is in it,
+// what is left out and why. Nothing here runs Capacitor or sends anything to a store.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildApp, loadsFromInternet, withPolicy } from "../templates/lab/scripts/build-app.mjs";
+
+const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
+const dirs: string[] = [];
+afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+const PIECES = [
+  { id: "rush", shown: true, type: "game", title: "Rush <b>" },
+  { id: "cdn", shown: true },
+  { id: "secret", shown: false },
+  { id: "shop", kind: "link", shown: true, address: "https://shop.example/" },
+  { id: "tide", kind: "borrowed", shown: true, address: "https://maker.example/tide/", site: "https://maker.example/", from: "tide" },
+  { id: "hello", shown: true }
+];
+function lab(app: unknown = { version: 1, name: "Pocket Arcade", id: "com.example.arcade" }): { dir: string; put: (file: string, body: string) => void } {
+  const dir = path.join(mkdtempSync(path.join(tmpdir(), "lab-app-")), "lab");
+  dirs.push(path.dirname(dir));
+  cpSync(TEMPLATE, dir, { recursive: true });
+  const put = (file: string, body: string) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), body);
+  };
+  put("site/site.json", JSON.stringify({ version: 1, name: "My Lab", look: "night", pieces: PIECES }));
+  if (app) put("site/app.json", JSON.stringify(app));
+  put("site/covers/rush.png", "png");
+  for (const [id, html] of [["rush", '<!doctype html><head><title>Rush</title></head><a href="https://example.com/">Web</a>'], ["cdn", '<script src="https://cdn.example/phaser.js"></script>'], ["secret", "SECRET"]]) {
+    put(`experiments/${id}/index.html`, html);
+    put(`experiments/${id}/experiment.json`, JSON.stringify({ title: id }));
+  }
+  put("experiments/rush/notes/plan.md", "NOTES");
+  return { dir, put };
+}
+const read = (dir: string, file: string) => readFileSync(path.join(dir, "app", file), "utf8");
+
+describe("the phone app", () => {
+  it("holds only the shown experiments that need no internet, and names what it left out", () => {
+    const { dir } = lab();
+    const { pieces, files, left } = buildApp(dir);
+    expect(pieces).toEqual(["rush", "hello"]);
+    expect(files).toEqual(["app.css", "app.js", "covers/rush.png", "fonts/OFL.txt", "fonts/public-sans.woff2", "index.html", "pieces/_lab/lab.js", "pieces/hello/experiment.json", "pieces/hello/index.html", "pieces/rush/experiment.json", "pieces/rush/index.html", "shell.js"]);
+    expect(left.join("\n")).toMatch(/cdn loads https:\/\/cdn\.example\/phaser\.js from the internet \(in index\.html\)/);
+    expect(left.join("\n")).toMatch(/app-icon\.png .* is missing/);
+    expect(read(dir, "www/index.html")).toContain("Rush &lt;b&gt;");
+    expect(read(dir, "www/index.html")).not.toMatch(/secret|shop|tide/);
+    expect(read(dir, "www/pieces/rush/index.html")).toMatch(/^<!doctype html><head><meta http-equiv="Content-Security-Policy"/);
+    expect(JSON.parse(read(dir, "capacitor.config.json"))).toMatchObject({ appId: "com.example.arcade", appName: "Pocket Arcade", webDir: "www" });
+  });
+
+  it("takes the order and the choice from app.json, and never a hidden experiment", () => {
+    const { dir } = lab({ name: "A", id: "com.example.a", pieces: ["hello", "secret", "rush", "hello"] });
+    const { pieces, left } = buildApp(dir);
+    expect(pieces).toEqual(["hello", "rush"]);
+    expect(left.join("\n")).toMatch(/secret is in site\/app\.json but isn't an experiment shown on the site/);
+  });
+
+  it("builds again over the last one, and keeps a package.json changed by hand", () => {
+    const { dir, put } = lab();
+    buildApp(dir);
+    put("app/package.json", '{"mine":true}');
+    put("app/www/stale.js", "old");
+    buildApp(dir);
+    expect(read(dir, "package.json")).toBe('{"mine":true}');
+    expect(existsSync(path.join(dir, "app/www/stale.js"))).toBe(false);
+  });
+
+  it("refuses, with a reason, a missing or unusable app.json, an empty app and an id its project wasn't made for", () => {
+    expect(() => buildApp(lab(null).dir)).toThrow(/There is no site\/app\.json yet/);
+    for (const id of [undefined, "arcade", "com.my-app.x", "com.9lives.x"]) expect(() => buildApp(lab({ name: "A", id }).dir)).toThrow(/needs an "id"/);
+    expect(() => buildApp(lab({ id: "com.example.a" }).dir)).toThrow(/needs a "name"/);
+    expect(() => buildApp(lab({ name: "A", id: "com.example.a", pieces: ["cdn"] }).dir)).toThrow(/nothing to put in the app[^]*cdn loads/);
+    const { dir, put } = lab();
+    buildApp(dir);
+    const before = read(dir, "www/index.html");
+    put("app/ios/App/App.xcodeproj/project.pbxproj", "PRODUCT_BUNDLE_IDENTIFIER = com.example.other;");
+    expect(() => buildApp(dir)).toThrow(/was made for another id than com\.example\.arcade/);
+    expect(read(dir, "www/index.html")).toBe(before);
+  });
+
+  it("knows code and styles from the internet apart from a link to a page", () => {
+    for (const loads of [
+      `<script async src='//cdn.example/a.js'></script>`,
+      `<link href="https://fonts.example/css" rel="stylesheet">`,
+      `<script type="importmap">{"imports":{"three":"https://cdn.example/three.js"}}</script>`,
+      `import * as THREE from "https://cdn.example/three.js";`,
+      `const p = await import("https://cdn.example/p.js")`,
+      `@import url("https://fonts.example/css");`
+    ])
+      expect(loadsFromInternet(loads), loads).toMatch(/example/);
+    for (const fine of [`<a href="https://example.com">x</a>`, `<link rel="canonical" href="https://example.com/">`, `<svg xmlns="http://www.w3.org/2000/svg">`, `<script src="./a.js"></script>`, `import "./a.js"; // see https://example.com`]) expect(loadsFromInternet(fine), fine).toBeUndefined();
+  });
+
+  it("puts the policy first in a page with no head of its own", () => {
+    expect(withPolicy("<!doctype html><p>Hi")).toMatch(/^<!doctype html><meta http-equiv/);
+    expect(withPolicy("<p>Hi")).toMatch(/^<meta http-equiv/);
+  });
+});

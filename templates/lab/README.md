@@ -20,6 +20,9 @@ scripts/build-site.mjs builds public-site/ from only the shown pieces
 scripts/site/          the site's pages and stylesheet, its two looks, its font, the
                        shell each shown piece plays in, and the site's lab.js
 scripts/serve-site.mjs serves public-site/ on this machine as Cloudflare would
+site/app.json          a phone app made from the site: its name, its id, its pieces
+scripts/build-app.mjs  builds that app's files into app/, for Capacitor
+scripts/app/           the app's one screen
 worker/index.js        one Cloudflare Worker serves public-site/; it keeps no data
 wrangler.jsonc         that Worker's settings
 lab.json               marks this repository as an Arcadia Lab
@@ -86,6 +89,27 @@ gallery; see `site/FORMAT.md`) are plain HTML in one of two looks, newsprint
 or night. The feed is also at `/feed.xml`. To try the built
 site first, use **Preview** in the Operator app. The Lab shows share links
 for experiments in the verified public build.
+
+## A phone app from the site
+
+The shown experiments can also be one app for iPhone and Android: an arcade
+wall, and one piece playing at a time. It works with no connection, and
+everything a piece saves stays on the phone.
+
+1. Write `site/app.json` (see `site/FORMAT.md`) and put a 1024 by 1024 picture
+   at `site/app-icon.png`.
+2. `node scripts/build-app.mjs` writes `app/`. It names every experiment it
+   left out and why. The usual reason is a library from a CDN: an app holds
+   all its own code, so keep a copy of the library in the experiment's folder.
+3. The first time, in `app/`: `npm install`, `npx cap add ios`, and
+   `npm run icons`. For Android too, `npx cap add android`.
+4. `npm run ios` opens it in Xcode, `npm run android` in Android Studio. Press
+   run there to play it on a phone.
+
+After changing an experiment, do steps 2 and 4 again. Commit `app/`, with the
+Xcode and Android Studio projects in it: they hold the app's version and
+signing. Only its `node_modules/` and `www/` are ignored. It needs Node 24, and
+Xcode 27 or Android Studio. Building sends nothing to a store.
 
 ## Graduating
 
