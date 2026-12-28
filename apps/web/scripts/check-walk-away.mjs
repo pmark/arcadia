@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium, devices } from "@playwright/test";
+import { devices } from "@playwright/test";
+import { launchCheckBrowser } from "./check-browser.mjs";
 
 // Another build of the app, or the one in dist.
 const built = process.env.ARCADIA_WEB_DIST ? pathToFileURL(`${process.env.ARCADIA_WEB_DIST}/`) : new URL("../dist/", import.meta.url);
-const browser = await chromium.launch();
+const browser = await launchCheckBrowser();
 try {
   const page = await browser.newPage(devices["iPhone 13"]);
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
