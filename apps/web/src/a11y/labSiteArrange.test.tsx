@@ -29,6 +29,11 @@ it("shows approximate weekly totals and their sources, or says why there are no 
   expect(el.textContent).toContain("No plays this week.");
   await draw(null);
   expect(el.textContent).toContain("Couldn't read this week's plays.");
+  await draw("publish");
+  expect(el.textContent).toContain("Play counts start after you publish an update.");
+  expect(el.textContent).not.toContain("Couldn't read");
+  await draw(undefined);
+  expect(el.textContent).toContain("Reopen Your site to read this week's plays.");
 });
 afterEach(() => {
   act(() => root?.unmount());

@@ -6,7 +6,7 @@
  * the exact preview before asking for confirmation.
  */
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, borrowNotice, changeLines, type BorrowableSite, type LabSiteView, type SiteChangeReport, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SitePublishReview, type SiteSize } from "../contract/labSite.ts";
+import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, borrowNotice, changeLines, type BorrowableSite, type LabSiteView, type SiteChangeReport, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SitePlayCount, type SitePublishReview, type SiteSize } from "../contract/labSite.ts";
 import { useLab } from "../client/lab.ts";
 import { fixtureLabSite, httpLabSite, type LabSiteClient } from "../client/labSite.ts";
 import { holdPicture } from "../client/ask.ts";
@@ -59,7 +59,8 @@ function SiteScreen() {
       const report = await client.change(c);
       // Reading another site changes nothing here, so Undo, the preview and the publish review stay.
       if (c.op === "read-site") return report;
-      setView((previous) => ({ ...report.view, plays: previous?.plays }));
+      setView((previous) => report.view.plays === undefined && previous?.publicAddress === report.view.publicAddress
+        ? { ...report.view, plays: previous?.plays } : report.view);
       setDid(report.did);
       setUndo(report.undo ?? null);
       setPreview(null);
@@ -183,10 +184,9 @@ function SiteScreen() {
   );
 }
 
-/** The build Publish will send: its private address, and a plain list of what changes against what is live. */
 export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces" | "publicAddress"> }) {
-  const byPiece = new Map<string, NonNullable<LabSiteView["plays"]>>();
-  for (const row of view.plays ?? []) {
+  const byPiece = new Map<string, SitePlayCount[]>();
+  for (const row of Array.isArray(view.plays) ? view.plays : []) {
     const rows = byPiece.get(row.piece) ?? [];
     rows.push(row);
     byPiece.set(row.piece, rows);
@@ -197,7 +197,9 @@ export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces"
     <section className="panel stack lab-list" aria-labelledby="site-plays-head">
       <h2 className="t-heading" id="site-plays-head">Plays this week</h2>
       <p className="t-small lab-note">Approximate plays and minutes since Monday (UTC).</p>
-      {view.plays == null && view.publicAddress ? <p>Couldn't read this week's plays.</p> :
+      {view.plays === "publish" ? <p>Play counts start after you publish an update.</p> :
+        view.plays === null ? <p>Couldn't read this week's plays.</p> :
+        view.plays === undefined && view.publicAddress ? <p>Reopen Your site to read this week's plays.</p> :
         !byPiece.size ? <p>No plays this week.</p> :
         <ul className="stack">
           {[...byPiece].map(([piece, rows]) => (

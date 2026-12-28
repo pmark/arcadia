@@ -103,6 +103,10 @@ function cloud({ answer = true, login = true, legacy = false, version = "none", 
     return { kind: "ok" };
   });
   const get = vi.fn<NonNullable<NonNullable<LabOptions["fetch"]>["get"]>>(async (url) => {
+    if (url.pathname === "/_lab/plays") {
+      return { status: 200, type: "application/json", location: null, close() {},
+        body: (async function* () { yield Buffer.from("[]"); })() };
+    }
     const isLegacy = legacy && url.pathname === "/secret/experiment.json";
     const bytes = url.searchParams.has("build") ? (at.answer && live ? live : Buffer.from("old")) : Buffer.from("{}");
     return {
@@ -144,6 +148,7 @@ describe("Publish", () => {
       const published = await h.post(LAB_SITE_PUBLISH_PATH, press);
       expect(published.status).toBe(200);
       expect(published.body.address).toBe(target);
+      expect(published.body.view.plays).toEqual([]);
       expect((await h.post(LAB_SITE_PUBLISH_PATH, press)).status).toBe(409);
       expect(fake.wrangler.mock.calls.map(([args]) => args[0])).toEqual(["whoami", "deployments", "deploy"]);
       const config = JSON.parse(readFileSync(join(h.build(), "wrangler.jsonc"), "utf8"));
@@ -165,6 +170,21 @@ describe("Publish", () => {
       expect(JSON.parse(readFileSync(join(h.stateDir, "lab-site-published.json"), "utf8"))).toMatchObject({ buildId: preview.id, publicAddress: target });
       expect(await h.shares()).toEqual(expect.arrayContaining([["rush", `${target}rush/`], ["secret", null]]));
       expect(listFiles(join(h.build(), OUT)).filter((file) => /secret|\bnotes\/|\btests\/|\.patch$/.test(file))).toEqual([]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("asks sites published before play counts to publish an update without querying the old Worker", async () => {
+    const lab = fixtureLab();
+    const fake = cloud();
+    const h = await host(lab, { delivery: fake.delivery });
+    try {
+      writeFileSync(join(h.stateDir, "lab-site-published.json"), JSON.stringify({ labPath: lab, buildId: "old", publicAddress: target }));
+      const opened = await h.post(LAB_SITE_PATH, {});
+      expect(opened.status).toBe(200);
+      expect(opened.body.plays).toBe("publish");
+      expect(fake.get).not.toHaveBeenCalled();
     } finally {
       h.close();
     }

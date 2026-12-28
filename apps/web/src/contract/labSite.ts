@@ -121,8 +121,8 @@ export function borrowNotice(site: Pick<BorrowableSite, "address" | "maker">): s
 export interface SitePlayCount { piece: string; host: string; plays: number; seconds: number }
 
 export interface LabSiteView {
-  /** This week (UTC). Missing before first publish, null when the site could not be read. */
-  plays?: SitePlayCount[] | null;
+  /** This week (UTC). `publish` means the live version needs updating. Null means a read failed. */
+  plays?: SitePlayCount[] | "publish" | null;
   publicAddress?: string;
   publishAddress?: string;
   /** Pages in order; a site without any shows its one implied front page. */

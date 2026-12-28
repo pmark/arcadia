@@ -912,14 +912,18 @@ export function createLab(opts: LabOptions): Lab {
     if (!push.ok) did.push(`Committed it, but couldn't push: ${push.err}`);
   }
 
-  const siteViewOf = (lab: Found, did: string[]) => {
+  const siteViewOf = (lab: Found, did: string[]): LabSiteView => {
     const doc = readDoc(lab.path);
     if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
     const live = published(lab);
     const publicAddress = publishedAddress(live);
     return { ...siteView({ lab: lab.path, doc, published: live, experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` }),
-      publicAddress, publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
+      publicAddress, plays: publicAddress && live?.playCounts !== true ? "publish" : undefined,
+      publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
   };
+
+  const withPlays = async (view: LabSiteView): Promise<LabSiteView> =>
+    view.publicAddress && view.plays !== "publish" ? { ...view, plays: await readPlays(view.publicAddress) } : view;
 
   const document = (lab: Found) => {
     const doc = readDoc(lab.path);
@@ -1025,7 +1029,7 @@ export function createLab(opts: LabOptions): Lab {
         if (pictures) did.push(...[...pictures.values()].flat());
         const view = siteViewOf(lab, did);
         backgroundPictures.delete(lab.path);
-        return view.publicAddress ? { ...view, plays: await readPlays(view.publicAddress) } : view;
+        return withPlays(view);
       });
     },
 
@@ -1205,11 +1209,11 @@ export function createLab(opts: LabOptions): Lab {
           await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, readKey: playKey(press.address.href), published: Boolean(publishedAddress(published(lab))), known: sentHere || Boolean(publishedAddress(published(lab)) ?? lab.url), onFirst, env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
           try {
-            writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
+            writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes, playCounts: true }));
           } catch {
             throw new OperatorError("unavailable", "The new version answered, but Arcadia couldn't record its live address on this host.");
           }
-          return { address, view: siteViewOf(lab, []) };
+          return { address, view: await withPlays(siteViewOf(lab, [])) };
         } catch (error) {
           if (error instanceof OperatorError) throw error;
           throw new OperatorError("unavailable", "Publish couldn't finish checking the build or recording its live address.");
