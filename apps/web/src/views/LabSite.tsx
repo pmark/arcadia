@@ -169,11 +169,14 @@ function SiteScreen() {
         </section>
       ) : preview && <PreviewPanel preview={preview} />}
       {!view.publicAddress && client.reviewPublish && !review && (
-        <label className="panel stack">
-          Public site address
-          <input type="url" className="field" value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
-          <span className="t-small">Use your workers.dev address or a domain already on your Cloudflare account.</span>
-        </label>
+        <section className="panel stack">
+          <ConnectCloudflare name={view.siteName ?? "lab"} />
+          <label className="stack">
+            Public site address
+            <input type="url" className="field" value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
+            <span className="t-small">Use your workers.dev address or a domain already on your Cloudflare account.</span>
+          </label>
+        </section>
       )}
       <div className="panel row site-bar">
         <span className="grow" role="status">{sending ? "Sending your site and checking it is live…" : view.pending === 0 ? "There are no site settings waiting to go up." : `${view.pending} ${view.pending === 1 ? "change" : "changes"} only you can see`}</span>
@@ -181,6 +184,22 @@ function SiteScreen() {
         <button type="button" className="btn btn-primary" disabled={busy || !!review || !client.reviewPublish || !!view.risk} onClick={(event) => { if (event.nativeEvent.isTrusted) void reviewPublish(); }}>Publish</button>
       </div>
     </div>
+  );
+}
+
+/** What a first Publish needs, for someone who has never used Cloudflare. */
+function ConnectCloudflare({ name }: { name: string }) {
+  return (
+    <details className="site-connect">
+      <summary>First time? Connect Cloudflare</summary>
+      <p className="t-small lab-note">Your site is hosted by Cloudflare, in your own account. Its free plan is enough to start. You do this once.</p>
+      <ol className="stack">
+        <li>Make a free account at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer">cloudflare.com</a>.</li>
+        <li>On the computer that runs Arcadia, open Terminal and install Cloudflare's tool: <code>npm install -g wrangler</code></li>
+        <li>Then sign in with <code>wrangler login</code> and press Allow in the browser page it opens.</li>
+        <li>In Cloudflare, open Workers &amp; Pages and find Your subdomain. If yours is <code>you.workers.dev</code>, your site's address is <code>{`https://${name}.you.workers.dev`}</code>. Type it below, then press Publish.</li>
+      </ol>
+    </details>
   );
 }
 

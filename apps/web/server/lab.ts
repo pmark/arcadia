@@ -919,7 +919,7 @@ export function createLab(opts: LabOptions): Lab {
     const publicAddress = publishedAddress(live);
     return { ...siteView({ lab: lab.path, doc, published: live, experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` }),
       publicAddress, plays: publicAddress && live?.playCounts !== true ? "publish" : undefined,
-      publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
+      publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined), siteName: workerName(lab.path) };
   };
 
   const withPlays = async (view: LabSiteView): Promise<LabSiteView> =>

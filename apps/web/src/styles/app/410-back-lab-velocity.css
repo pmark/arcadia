@@ -424,3 +424,11 @@
   color: inherit;
   text-decoration: none;
 }
+
+/* The Connect Cloudflare steps carry commands and an address longer than a narrow phone. */
+.site-connect { min-width: 0; }
+.site-connect summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.site-connect ol { margin: 0; padding-inline-start: 1.5rem; }
+.site-connect code { overflow-wrap: anywhere; }
+/* A long switch label wraps instead of widening a narrow phone. */
+.site-page .switch { white-space: normal; text-align: start; max-inline-size: 100%; }
