@@ -1,5 +1,5 @@
 // Built games copied into a Lab as experiments (templates/lab/scripts/add-games.mjs).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,7 +37,7 @@ describe("adding built games to a Lab", () => {
   it("adds every game but not the lists of games, hidden until switched on", () => {
     const { root, lab, games, read, json } = setUp();
     const before = read("lab/site/site.json");
-    expect(addGames(lab, games)).toEqual({ added: ["pond", "tide"], kept: [], lists: ["play", "retro"], on: [] });
+    expect(addGames(lab, games)).toEqual({ added: ["pond", "tide"], kept: [], lists: ["play", "retro"], unpublished: [], on: [] });
     expect(json("lab/experiments/tide/experiment.json")).toMatchObject({ title: "Tide & Co", about: 'Don’t let the water "win".' });
     expect(read("lab/experiments/tide/assets/tide.js")).toBe("1");
     expect(read("lab/site/covers/tide.jpg")).toBe("PICTURE");
@@ -132,7 +132,32 @@ describe("adding built games to a Lab", () => {
     expect(existsSync(path.join(lab, "experiments/tide"))).toBe(false);
   });
 
+  it("puts back what a stopped run had moved aside, and deletes no other folder", () => {
+    const { root, lab, games, put, json } = setUp();
+    addGames(lab, games, ["tide"]);
+    put("lab/experiments/tide/experiment.json", JSON.stringify({ ...json("lab/experiments/tide/experiment.json"), title: "High Tide" }));
+    renameSync(path.join(lab, "experiments/tide"), path.join(lab, "experiments/.replaced-tide"));
+    put("lab/experiments/tide.adding/mine.txt", "MINE");
+    addGames(lab, games, ["tide"]);
+    expect(json("lab/experiments/tide/experiment.json").title).toBe("High Tide");
+    expect(readdirSync(path.join(root, "lab/experiments")).filter((name) => name.includes("tide") || name.startsWith("."))).toEqual(["tide", "tide.adding"]);
+  });
+
+  it("goes on past a game it can't read, and names files the site won't take", () => {
+    const { lab, games, put, json } = setUp();
+    addGames(lab, games);
+    symlinkSync("nowhere", path.join(lab, "experiments/pond/link"));
+    mkdirSync(path.join(games, "odd/index.html"), { recursive: true });
+    put("games/tide/level.bin", "1");
+    put("games/tide/play.js", "draw('picture.jpg')");
+    const { added, kept, unpublished } = addGames(lab, games, [], { show: true });
+    expect([added, kept, unpublished]).toEqual([["tide"], ["pond was changed here since it was added"], ["tide: level.bin"]]);
+    expect(existsSync(path.join(lab, "experiments/tide/picture.jpg"))).toBe(true);
+    expect(json("lab/site/site.json").pieces).toMatchObject([{ id: "tide", shown: true }]);
+  });
+
   it("reads a page's words from either kind of description", () => {
     expect(describePage("<title>\n A &#8217; B </title><meta name='description' content='It > that'>")).toEqual({ title: "A ’ B", about: "It > that" });
+    expect(describePage('<title>A</title><meta name="description" content="right"><meta name="description-long" content="wrong">').about).toBe("right");
   });
 });

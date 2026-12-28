@@ -10,10 +10,12 @@
 // or a game whose files were changed since. --show also switches the games on in
 // site/site.json; without it that file is only read.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RESERVED, listFiles, plainFile } from "./build-site.mjs";
+import * as builder from "./build-site.mjs";
+
+const { RESERVED, WEB_TYPES, listFiles, plainFile } = builder;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PICTURES = ["png", "jpg", "jpeg", "webp", "avif", "gif"];
@@ -33,7 +35,7 @@ const plain = (html) =>
 export function describe(html) {
   let about = "";
   for (const [tag] of html.matchAll(/<meta\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi)) {
-    if (!/\s(?:name|property)\s*=\s*["']?(?:og:)?description\b/i.test(tag)) continue;
+    if (!/\s(?:name|property)\s*=\s*(["']?)(?:og:)?description\1(?=[\s/>])/i.test(tag)) continue;
     const content = /\scontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     about = plain(content?.[1] ?? content?.[2] ?? "") || about;
   }
@@ -44,18 +46,27 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0,
 /** Hidden files and installed packages are no part of a built game, so they are never copied in. */
 const isPart = (file) => !file.split("/").some((part) => part.startsWith(".") || part === "node_modules");
 
-/** One value for all in a game's folder but experiment.json, the operator's to reword, and what Finder leaves by opening it. */
+/**
+ * One value for all in a game's folder but experiment.json, the operator's to reword, and what Finder leaves by opening
+ * it. None when something in it can't be read, such as a link to nowhere: this command makes no folder like that.
+ */
 function fingerprint(folder) {
   const hash = createHash("sha256");
-  for (const file of listFiles(folder)) if (file !== "experiment.json" && !/(^|\/)\.DS_Store$/.test(file)) hash.update(`${file}\0`).update(readFileSync(join(folder, file))).update("\0");
+  try {
+    for (const file of listFiles(folder)) if (file !== "experiment.json" && !/(^|\/)\.DS_Store$/.test(file)) hash.update(`${file}\0`).update(readFileSync(join(folder, file))).update("\0");
+  } catch {
+    return undefined;
+  }
   return hash.digest("hex").slice(0, 16);
 }
+
+const hasPage = (from, name) => existsSync(join(from, name, "index.html")) && !statSync(join(from, name, "index.html")).isDirectory();
 
 /** Why a folder can't be added as a game, if it can't. */
 function problemWith(from, name) {
   const folder = join(from, name);
   if (!NAME.test(name) || RESERVED.has(name)) return "isn't a name an experiment can have";
-  if (!existsSync(folder) || !lstatSync(folder).isDirectory() || !existsSync(join(folder, "index.html"))) return `has no ${name}/index.html there`;
+  if (!existsSync(folder) || !lstatSync(folder).isDirectory() || !hasPage(from, name)) return `has no ${name}/index.html there`;
   if (!listFiles(folder).filter(isPart).every((file) => plainFile(folder, file))) return "holds a link to another file";
   if (!describe(readFileSync(join(folder, "index.html"), "utf8")).title) return "has no title on its page";
   return undefined;
@@ -72,18 +83,34 @@ function readJson(file) {
   }
 }
 
+/** Where a game's last copy waits during a swap. */
+const replaced = (to) => join(dirname(to), `.replaced-${basename(to)}`);
+
+/** Puts back a copy that a run stopped midway had moved aside, with the operator's words in it. */
+function recover(to) {
+  if (!existsSync(replaced(to))) return;
+  if (existsSync(to)) rmSync(replaced(to), { recursive: true });
+  else renameSync(replaced(to), to);
+}
+
+/** Whether a game's own page, code or styles use its picture.jpg; the tags for link previews don't count. */
+const drawsPicture = (folder) =>
+  listFiles(folder).some((file) => /\.(html?|m?js|css|json)$/i.test(file) && readFileSync(join(folder, file), "utf8").replace(/<meta\b[^>]*>/gi, "").includes("picture.jpg"));
+
 /** Copies one game over its experiment: a complete new folder, then a swap. */
 function copyGame(from, to, meta, imported) {
-  const next = `${to}.adding`;
-  const last = `${to}.replaced`;
-  rmSync(next, { recursive: true, force: true });
-  cpSync(from, next, { recursive: true, filter: (file) => isPart(relative(from, file).split(sep).join("/")) });
-  // The picture is the site's cover, not a file of the game, unless its page draws it too.
-  if (!readFileSync(join(next, "index.html"), "utf8").replace(/<meta\b[^>]*>/gi, "").includes("picture.jpg")) rmSync(join(next, "picture.jpg"), { force: true });
-  writeFileSync(join(next, "experiment.json"), `${JSON.stringify({ ...meta, added: { ...imported, files: fingerprint(next) } }, null, 2)}\n`);
-  if (existsSync(to)) renameSync(to, last);
-  renameSync(next, to);
-  rmSync(last, { recursive: true, force: true });
+  const next = mkdtempSync(join(dirname(to), ".adding-"));
+  try {
+    cpSync(from, next, { recursive: true, filter: (file) => isPart(relative(from, file).split(sep).join("/")) });
+    // The picture is the site's cover, not a file of the game, unless the game draws it too.
+    if (!drawsPicture(next)) rmSync(join(next, "picture.jpg"), { force: true });
+    writeFileSync(join(next, "experiment.json"), `${JSON.stringify({ ...meta, added: { ...imported, files: fingerprint(next) } }, null, 2)}\n`);
+    if (existsSync(to)) renameSync(to, replaced(to));
+    renameSync(next, to);
+    rmSync(replaced(to), { recursive: true, force: true });
+  } finally {
+    rmSync(next, { recursive: true, force: true });
+  }
 }
 
 /** Why the site would not show a game of this name, if it wouldn't: its address is already something else's. */
@@ -94,37 +121,36 @@ function takenOnSite(doc, name) {
   return undefined;
 }
 
-/** Puts a game's picture on the site unless the operator chose another; returns what to remember of it. */
-function addCover(lab, folder, name, last) {
-  const picture = join(folder, "picture.jpg");
+/** The picture to put on the site for a game, unless the operator chose another cover or took ours away. */
+function newCover(lab, folder, name, last) {
   const covers = join(lab, "site", "covers");
   const cover = join(covers, `${name}.jpg`);
   const has = PICTURES.map((type) => join(covers, `${name}.${type}`)).filter((file) => existsSync(file));
-  // Ours, untouched since; or none, and we never put one there (one we did was taken away on purpose).
   const ours = has.length ? has.length === 1 && has[0] === cover && sha(readFileSync(cover)) === last : !last;
-  if (!existsSync(picture) || !ours) return last;
-  mkdirSync(covers, { recursive: true });
-  cpSync(picture, cover);
-  return sha(readFileSync(cover));
+  return ours && existsSync(join(folder, "picture.jpg")) ? readFileSync(join(folder, "picture.jpg")) : undefined;
 }
 
 /**
  * Adds the named games (or all of them) from `from`. `kept` says which were left alone and why, `lists` which folders
- * were taken for lists of games, and `on` which of the added games the site shows.
+ * were taken for lists of games, `on` which of the added games the site shows, and `unpublished` which files of them neither
+ * the site nor the phone app will take.
  */
 export function addGames(lab, from, names = [], { show = false } = {}) {
+  // A Lab whose builder was changed by hand keeps its own, which can be older than this command.
+  if (!RESERVED || !plainFile) throw new Error("This Lab's scripts/build-site.mjs was changed by hand and is older than this command needs. Bring in Arcadia's current one first");
   if (!existsSync(from) || !lstatSync(realpathSync(from)).isDirectory()) throw new Error(`${from} isn't a folder`);
   const site = join(lab, "site", "site.json");
   const doc = readJson(site);
   if (existsSync(site) && (!doc || (doc.pieces !== undefined && !Array.isArray(doc.pieces)))) throw new Error("site/site.json can't be read, so nothing was added");
   if (show && !doc) throw new Error("There is no site/site.json yet, so nothing can be switched on. Open Lab, Your site once to make it");
-  const folders = readdirSync(from).filter((name) => existsSync(join(from, name, "index.html"))).sort();
+  const folders = readdirSync(from).filter((name) => hasPage(from, name)).sort();
   const lists = names.length ? [] : folders.filter((name) => isList(from, name));
   const wanted = names.length ? [...new Set(names)] : folders.filter((name) => !lists.includes(name));
   if (!wanted.length) throw new Error(`${from} has no games in it: one folder per game, each with an index.html`);
 
   const added = [];
   const kept = [];
+  const unpublished = [];
   for (const name of wanted) {
     const problem = problemWith(from, name) ?? takenOnSite(doc, name);
     if (problem) {
@@ -133,6 +159,7 @@ export function addGames(lab, from, names = [], { show = false } = {}) {
     }
     const folder = join(from, name);
     const to = join(lab, "experiments", name);
+    recover(to);
     const page = describe(readFileSync(join(folder, "index.html"), "utf8"));
     let meta = page;
     let last;
@@ -150,7 +177,14 @@ export function addGames(lab, from, names = [], { show = false } = {}) {
       meta = { ...before };
       for (const field of ["title", "about"]) if (before[field] === last[field]) meta[field] = page[field];
     }
-    copyGame(folder, to, meta, { ...page, cover: addCover(lab, folder, name, last?.cover) });
+    const cover = newCover(lab, folder, name, last?.cover);
+    copyGame(folder, to, meta, { ...page, cover: cover ? sha(cover) : last?.cover });
+    if (cover) {
+      mkdirSync(join(lab, "site", "covers"), { recursive: true });
+      writeFileSync(join(lab, "site", "covers", `${name}.jpg`), cover);
+    }
+    const stays = listFiles(to).filter((file) => file !== ".DS_Store" && !WEB_TYPES.has(extname(file).toLowerCase()) && !/\.(md|map|txt)$/i.test(file));
+    if (stays.length) unpublished.push(`${name}: ${stays.join(", ")}`);
     added.push(name);
   }
 
@@ -164,7 +198,7 @@ export function addGames(lab, from, names = [], { show = false } = {}) {
     writeFileSync(`${site}.new`, `${JSON.stringify(doc, null, 2)}\n`);
     renameSync(`${site}.new`, site);
   }
-  return { added, kept, lists, on: added.filter((id) => doc?.pieces?.some((p) => p?.id === id && p.shown === true)) };
+  return { added, kept, lists, unpublished, on: added.filter((id) => doc?.pieces?.some((p) => p?.id === id && p.shown === true)) };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
@@ -173,11 +207,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const [from, ...names] = args.filter((arg) => arg !== "--show");
   try {
     if (!from || args.some((arg) => arg.startsWith("--") && arg !== "--show")) throw new Error("Use: node scripts/add-games.mjs <folder-of-games> [name ...] [--show]");
-    const { added, kept, lists, on } = addGames(fileURLToPath(new URL("../", import.meta.url)), resolve(from), names, { show });
-    console.log(`${added.length} ${added.length === 1 ? "game is" : "games are"} in the Lab${added.length ? `: ${added.join(", ")}` : ""}.`);
+    const { added, kept, lists, unpublished, on } = addGames(fileURLToPath(new URL("../", import.meta.url)), resolve(from), names, { show });
+    console.log(added.length ? `Added or brought up to date: ${added.join(", ")}.` : "No games were added.");
     if (on.length) console.log(`Switched on for your site, public when you next publish: ${on.length === added.length ? "all of them" : on.join(", ")}.`);
     if (on.length < added.length) console.log(`${on.length ? "The others are hidden" : "Hidden"} from your site until you switch them on in Lab, Your site.`);
     if (lists.length) console.log(`Not taken for games, because they link to the folders beside them: ${lists.join(", ")}. Name one to add it anyway.`);
+    for (const line of unpublished) console.log(`Your site and app won't take these files, so check that the game plays without them. ${line}`);
     for (const line of kept) console.log(`Left alone: ${line}`);
     if (!added.length) process.exitCode = 1;
   } catch (error) {

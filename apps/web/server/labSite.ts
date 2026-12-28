@@ -31,7 +31,7 @@ export const SHIPPED_FILES: Record<string, string[]> = {
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59", "774edf177125e77e", "3b5806ec17e25508", "ad3d1c97ac1aa8fc"],
   "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270", "038dc254e2bc01ad", "85d21ff59964ea0a", "2413e35409f6a3a1", "49a6c311f7b992cd", "5cc1c5991fd7fd6e"],
   "scripts/build-app.mjs": ["66c4bf5c1858a62e"],
-  "scripts/add-games.mjs": ["08ee071228d25ce2"],
+  "scripts/add-games.mjs": ["4511828c8e482b36"],
   "scripts/app/app.css": ["2e7513327f9efe14"],
   "scripts/app/app.js": ["49e8172daaa61fc4"],
   "scripts/site/embed.js": ["7d82abf450c77d3f", "0e869de233eb61da"],
