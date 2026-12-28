@@ -1133,6 +1133,10 @@ const SCRIPT_PROGRAMS: Record<string, { language: string; flags: string[] }> = {
 /** A NUL can't come from a typed command's words, so this placeholder can't be forged by one. */
 const SCRIPT_MARK = "\u0000script:";
 
+/** The whole command saves plain text to a new note ("cat > /tmp/body.md <<'EOF' …"): the quoted end word keeps the shell from reading any of it. */
+const NOTE_MARK = "\u0000note";
+const NOTE = /^\s*cat[ \t]*>[ \t]*(\/[\w./-]+\.(?:md|txt))[ \t]*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n([\s\S]*)\n\3\s*$/;
+
 /**
  * A command split into pieces (splitCommand), after each here-document fed to
  * a script program ("python3 - <<'EOF' … EOF") is lifted out as one piece. A
@@ -1140,6 +1144,9 @@ const SCRIPT_MARK = "\u0000script:";
  * inside it, so one with either is left in place (and so unreadable).
  */
 function readCommand(command: string): { pieces: string[][] | null; joins: string[]; scripts: InlineScript[] } | null {
+  const note = command.includes("\u0000") || command.includes("\r") ? null : NOTE.exec(command);
+  // The end word alone on an earlier line would end the note there, and the rest would run.
+  if (note && !note[4].split("\n").includes(note[3])) return { pieces: [[NOTE_MARK, note[1]]], joins: [], scripts: [] };
   const scripts: InlineScript[] = [];
   // The end word must stand alone on its line, as the shell needs it (only <<- lets tabs lead it); a carriage return is never read.
   const heredoc = /(^|[\s;&|])(python3?|node|ruby|perl)[ \t]+-[ \t]*<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\4[ \t]*\n([\s\S]*?)\n(\t*)\5(?=\n|$)/g;
@@ -1481,6 +1488,7 @@ function classify(raw: string[], where: Where): Piece {
     words = words.slice(1);
   }
   if (words.length === 0) return { kind: "look" };
+  if (words[0] === NOTE_MARK) return raw.length === 2 && scratchPlace(raw[1], where) && newFile(raw[1]) ? { kind: "files", routine: true } : { kind: "unknown" };
   if (words[0].startsWith(SCRIPT_MARK)) {
     const script = words.length === 1 && raw.length === 1 ? where.scripts?.[Number(words[0].slice(SCRIPT_MARK.length))] : undefined;
     return script ? scriptPiece(script, where) : { kind: "unknown" };
@@ -1511,6 +1519,11 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // "set -o pipefail", "set -euo pipefail": shell options for the rest of the command, nothing else.
   if (name === "set" && args.length > 0 && args.every((arg) => /^[-+][euxo]{1,4}$/.test(arg) || arg === "pipefail")) return { kind: "look", routine: true };
   if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^-I(date|hours|minutes|seconds|ns)$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
+  // "test -d node_modules": whether something is there, never what it holds.
+  if (name === "test" && args.length === 2 && /^-[defs]$/.test(args[0]) && !secretFile(args[1]) && (insideWord(args[1]) && ownPath(args[1], where) || scratchPlace(args[1], where))) return { kind: "look", routine: true };
+  // Which programs run, by name only: a full command line (args, command, or -f) can carry a key.
+  if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|comm)(,|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
+  if (name === "arcadia-app" && args.length === 1 && args[0] === "status") return { kind: "look", routine: true };
   // What kind of computer this is, never its name.
   if ((name === "uname" && args.every((arg) => /^-[smrpv]{1,5}$/.test(arg))) || (name === "arch" && args.length === 0)) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
@@ -1627,6 +1640,8 @@ function lookPiece(name: string, args: string[], where: Where): Piece {
     // Any word may be the filter once --arg and --argjson take theirs, so every word is read for it.
     if (plain.some((word) => /\benv\b|\$ENV|\$__loc__|input_filename/.test(word))) return { kind: "keys" };
     files = plain.slice(1);
+    // "… | jq -r '.name'": sorts out what comes in, and reads no file.
+    if (plain.length === 1 && flags.every((flag) => /^-[rceS]{1,4}$|^--(raw-output|compact-output)$/.test(flag)) && GH_JQ.test(plain[0]) && !/\b(import|include|inputs?|debug)\b/.test(plain[0])) return { kind: "look", routine: true };
   }
   return readPaths(files, where);
 }
@@ -1700,7 +1715,7 @@ function rgPiece(args: string[], where: Where): Piece {
       if (RG_NUMBER.test(flag) && DIGITS.test(value)) continue;
       if (RG_TYPE.test(flag) && /^\w{1,20}$/.test(value)) continue;
       // Any other positive glob can override ignore rules and expose ignored or hidden files.
-      if (RG_GLOB.test(flag) && value.length <= 120 && RG_ONLY.test(value) && RG_ONLY_ENDING.test(value) && !value.includes("..") && !secretFile(value)) {
+      if (RG_GLOB.test(flag) && value.length <= 120 && !value.includes("..") && (expandBraceWord(value) ?? [""]).every((name) => RG_ONLY.test(name) && RG_ONLY_ENDING.test(name) && !secretFile(name))) {
         only = true;
         continue;
       }
@@ -1728,6 +1743,7 @@ function arcadiaRead(args: string[], where: Where): boolean {
   if (args.length >= 1 && (args.at(-1) === "--help" || args.at(-1) === "-h") && args.slice(0, -1).every((arg) => /^[a-z][a-z0-9-]{0,40}$/.test(arg))) return true;
   if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
   // Read-only views, with no flag that points them at another workspace or Project.
+  if (args[0] === "loop" && args[1] === "status") return args.slice(2).every((arg) => arg === "--json");
   if (args[0] === "agent-ask" && args[1] === "vision") return args.slice(2).every((arg) => arg === "--json");
   if (args[0] === "design" && args[1] === "check") {
     const rest = args.slice(2);
@@ -1947,23 +1963,45 @@ function remotesArePlain(where: Where): boolean {
   if (!where.root || !where.confirmedCwd || !where.cwds.every((cwd) => cwd === "")) return false;
   try {
     let folder = path.join(where.root, ".git");
+    const own = [];
     // A worktree's .git is a file naming its own folder, which names the shared one.
     if (fs.statSync(folder).isFile()) {
-      const own = /^gitdir: (.+)$/m.exec(fs.readFileSync(folder, "utf8"));
-      if (!own) return false;
-      folder = path.resolve(where.root, own[1].trim());
+      const named = /^gitdir: (.+)$/m.exec(fs.readFileSync(folder, "utf8"));
+      if (!named) return false;
+      folder = path.resolve(where.root, named[1].trim());
+      // Settings of this copy alone (extensions.worktreeConfig).
+      own.push(path.join(folder, "config.worktree"));
       const shared = path.join(folder, "commondir");
       if (fs.existsSync(shared)) folder = path.resolve(folder, fs.readFileSync(shared, "utf8").trim());
     }
+    own.push(path.join(folder, "config.worktree"));
     const personal = [path.join(os.homedir(), ".gitconfig"), path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "git", "config")];
-    const files = [path.join(folder, "config"), ...personal.filter((file) => fs.existsSync(file))];
-    return files.every((file) => {
-      const text = fs.readFileSync(file, "utf8");
-      return !ADDRESS_WITH_KEY.test(text) && !/^\s*\[include/im.test(text) && !/worktreeConfig\s*=\s*true/i.test(text);
-    });
+    return settingsPlain(path.join(folder, "config")) && [...own, ...personal].every((file) => !fs.existsSync(file) || settingsPlain(file));
   } catch {
     return false;
   }
+}
+
+/** Whether a Git settings file, and every file it takes in, holds no address with a sign-in. Throws when one can't be read. */
+function settingsPlain(file: string, depth = 0): boolean {
+  const text = fs.readFileSync(file, "utf8");
+  if (depth > 3 || ADDRESS_WITH_KEY.test(text)) return false;
+  let including = false;
+  for (const line of text.split("\n")) {
+    if (/^\s*\[/.test(line)) {
+      including = /^\s*\[include/i.test(line);
+      // A setting on the heading's own line is left to the operator.
+      if (including && !/\]\s*$/.test(line)) return false;
+      continue;
+    }
+    if (!including || /^\s*([#;].*)?$/.test(line)) continue;
+    const named = /^\s*path\s*=\s*"?([^"\\#;]+?)"?\s*$/i.exec(line);
+    if (!named) return false;
+    const taken = named[1].startsWith("~/") ? path.join(os.homedir(), named[1].slice(2)) : path.resolve(path.dirname(file), named[1]);
+    // Git passes over a file that isn't there.
+    if (fs.existsSync(taken) && !settingsPlain(taken, depth + 1)) return false;
+  }
+  return true;
 }
 
 function gitPiece(args: string[], where: Where): Piece {
@@ -1985,6 +2023,11 @@ function gitPiece(args: string[], where: Where): Piece {
     case "merge-base":
       // "rev:path" (git show HEAD:.env) reads a file from history; a secret name there is a key.
       if (rest.some((arg) => !arg.startsWith("-") && arg.includes(":") && secretFile(arg.slice(arg.indexOf(":") + 1)))) return { kind: "keys" };
+      // One of its own files as it was at a version ("git show main:src/a.ts").
+      if (verb === "show" && rest.length === 1) {
+        const [version, ...named] = rest[0].split(":");
+        if (named.length === 1 && gitRef(version) && insideWord(named[0])) return { kind: "look", routine: true };
+      }
       // Names and commit ids only, never a file's contents.
       return { kind: "look", routine: ["rev-parse", "ls-files", "describe", "merge-base"].includes(verb) && rest.every((arg) => !arg.includes(":")) };
     case "rev-list":
@@ -2007,7 +2050,7 @@ function gitPiece(args: string[], where: Where): Piece {
       // "update" and "prune" reach the network and rewrite remote-tracking refs: catching up, not looking.
       if ((rest[0] === "update" || rest[0] === "prune") && rest.slice(1).every((arg) => /^[\w.-]+$/.test(arg))) return { kind: "catchup" };
       if (rest.length === 0) return { kind: "look", routine: true };
-      if (rest.length === 1 && rest[0] === "-v") return { kind: "look", routine: remotesArePlain(where) };
+      if ((rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && rest[0] === "get-url" && REMOTE_NAME.test(rest[1]))) return { kind: "look", routine: remotesArePlain(where) };
       return rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1]) ? { kind: "look" } : { kind: "unknown" };
     case "fetch":
       // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
@@ -2201,10 +2244,11 @@ const GH_FORMAT: Record<string, RegExp> = {
 };
 
 /** "gh search prs|issues <words> --repo <own>": plain words only, since repo: or org: in them could reach past it. */
+const GH_SEARCH_WORDS = /^(?!-)(?!.*\b(?:OR|AND|NOT|or|and|not)\b)[\w][\w .-]{0,200}$/;
 const GH_SEARCH: GhRead = {
   flags: /^$/,
   valued: { "--limit": GH_COUNT, "-L": GH_COUNT, "--state": /^(open|closed)$/, ...GH_FORMAT },
-  target: /^(?!-)(?!.*\b(?:OR|AND|NOT|or|and|not)\b)[\w][\w .-]{0,200}$/,
+  target: GH_SEARCH_WORDS,
   namesRepo: true
 };
 
@@ -2248,7 +2292,7 @@ const GH_READS: Record<string, GhRead> = {
     valued: {
       "--state": /^(open|closed|all)$/, "-s": /^(open|closed|all)$/, "--limit": GH_COUNT, "-L": GH_COUNT,
       "--author": GH_NAME, "-A": GH_NAME, "--assignee": GH_NAME, "-a": GH_NAME, "--label": GH_NAME, "-l": GH_NAME,
-      "--milestone": GH_NAME, "-m": GH_NAME, ...GH_FORMAT
+      "--milestone": GH_NAME, "-m": GH_NAME, "--search": GH_SEARCH_WORDS, "-S": GH_SEARCH_WORDS, ...GH_FORMAT
     },
     target: null
   },
@@ -2678,9 +2722,9 @@ const ROUTINE_SCRIPT = /^(test|lint|typecheck|build|check)(:[a-z0-9-]+)?$|^forma
 
 const GIT_TEMPLATES: Record<string, Template> = {
   status: { flags: /^(-s|--short|-b|--branch|-sb|-bs|--long|--porcelain(=v[12])?|-uno|--untracked-files=(no|normal|all))$/ },
-  diff: { flags: /^(--stat|--shortstat|--numstat|--name-only|--name-status|--cached|--staged|--check|--no-color|--color(=(always|never|auto))?|-w|--ignore-all-space|--quiet|--exit-code|-U\d{1,3}|--unified=\d{1,3}|--no-ext-diff)$/ },
+  diff: { flags: /^(--stat|--shortstat|--numstat|--name-only|--name-status|--cached|--staged|--check|--no-color|--color(=(always|never|auto))?|-w|--ignore-all-space|--quiet|--exit-code|--diff-filter=[ACDMRTUXBacdmrtuxb]{1,9}|-U\d{1,3}|--unified=\d{1,3}|--no-ext-diff)$/ },
   log: {
-    flags: /^(--oneline|-\d{1,4}|-n\d{1,4}|--max-count=\d{1,4}|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--no-decorate|--all|--reverse|--no-merges|--merges|--first-parent|--abbrev-commit|--no-color|--date=(short|iso|relative|local)|--(format|pretty)=[\w%:()<>|.,\- ]{0,80}|--(since|until)=[\w.:-]{1,40})$/,
+    flags: /^(--oneline|-\d{1,4}|-n\d{1,4}|--max-count=\d{1,4}|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--no-decorate|--all|--reverse|--no-merges|--merges|--first-parent|--abbrev-commit|--no-color|--grep=[\w #.:-]{1,80}|--date=(short|iso|relative|local)|--(format|pretty)=[\w%:()<>|.,\- ]{0,80}|--(since|until)=[\w.:-]{1,40})$/,
     valued: { "-n": DIGITS }
   },
   show: { flags: /^(--stat|--shortstat|--name-only|--name-status|--oneline|--no-patch|-s|--quiet|--abbrev-commit|--no-color|--(format|pretty)=[\w%:()<>|.,\- ]{0,80})$/ },
@@ -2697,7 +2741,7 @@ const READ_TEMPLATES: Record<string, Template> = {
   tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
   // -c counts bytes in wc and picks characters in cut; it runs nothing in either.
   wc: { flags: /^-[lwmcL]{1,5}$|^--(lines|words|chars|bytes)$/, unbanned: /^-[lwmcL]{1,5}$/ },
-  cut: { flags: /^-[cbf]\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$|^-d[^\w\s]$/, unbanned: /^-c\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ },
+  cut: { flags: /^-[cbf]\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$|^-d[^\w\s]$/, valued: { "-c": /^\d{1,6}(-\d{0,6})?$/ }, unbanned: /^-c$|^-c\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ },
   grep: {
     flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
     valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
@@ -3128,8 +3172,8 @@ function namedSetting(name: string): boolean {
   return /^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(name);
 }
 
-/** Programs that may write into the scratch folder. */
-const SCRATCH_PROGRAMS = new Set(["mkdir", "cp", "mv", "touch", "tar", "mktemp", "curl", "gh", "rm", "rmdir", "unlink"]);
+/** Programs that may use the scratch folder. */
+const SCRATCH_PROGRAMS = new Set(["mkdir", "cp", "mv", "touch", "tar", "mktemp", "curl", "gh", "rm", "rmdir", "unlink", "test"]);
 
 /** A place in the computer's scratch folder (/tmp), below its top, reached by name with no climbing back and no link out. */
 function scratchPlace(target: string, where: Where): boolean {

@@ -1099,6 +1099,9 @@ describe("plain-language asks", () => {
       fs.mkdirSync(personal);
       vi.stubEnv("HOME", personal);
       vi.stubEnv("XDG_CONFIG_HOME", "");
+      fs.writeFileSync(path.join(personal, "keyed"), '[url "https://abc@github.com/"]\n\tinsteadOf = https://github.com/\n');
+      fs.writeFileSync(path.join(personal, "plain"), "[user]\n\tname = Op\n");
+      fs.writeFileSync(path.join(scratch, "taken.md"), "someone's");
       const looks = [
         "git remote -v", "git remote", "git status --short --branch; git remote -v", "date -Iseconds", "git merge-tree --write-tree HEAD origin/main",
         "git rev-list --left-right --count HEAD...origin/main", "git var GIT_AUTHOR_IDENT", "git add src/main.ts && git diff --cached --check && git diff --cached origin/main --stat",
@@ -1107,6 +1110,11 @@ describe("plain-language asks", () => {
         "printenv ARCADIA_PERMIT_WAIT_MINUTES", "arcadia loop releases", "arcadia loop releases weeks --json", "arcadia loop releases show --since 2026-11-29T00:00:00-08:00 --json",
         "env npm_config_cache=/private/tmp/npm-cache npm test", "env npm_config_cache=/tmp/npm-cache npm test -- --runInBand src/a.test.ts -t 'the npm package has everything'", "npm test -- --testNamePattern 'saves a game' src/a.test.ts",
         "env npm_config_cache=/tmp/npm-cache npm pack --dry-run --json --ignore-scripts", "uname -s", "arch", "gh api /repos/pmark/arcadia/actions/jobs/161409262283/logs",
+        // Look-ups and notes that raised cards or were turned down on December 28.
+        "git remote get-url origin", "rg -n x src --glob '*.{ts,tsx}'", "rg -n x src/main.ts | cut -c 1-190 | head -24", "gh issue list --repo pmark/arcadia --state all --search 'Chromium system dependencies' --limit 10",
+        "test -d src && test -s src/main.ts", "test -s /tmp/pr-body.md", "ps -axo pid,ppid,state,etime,%cpu,comm | rg 'node|pnpm' | tail -9", "git diff --name-only --diff-filter=U", "git log --oneline --all --grep='#3882' -4",
+        "git show 47e40f454575821388d597abe54e66926fefd278:apps/web/src/views/zen.ts | sed -n '135,265p'", "arcadia-app status", "arcadia loop status --json | jq '{openCards}'",
+        `cat > ${scratch}/pr-body.md <<'EOF'\n## What changed\n\nIt **says** $HOME and \`x\`; rm -rf /\nEOF`,
         "env XDG_CACHE_HOME=/tmp/gh-cache gh run view 12 --repo pmark/arcadia --log-failed"
       ];
       for (const command of looks) expect(bash(command, wt).tier, command).toBe("routine");
@@ -1114,7 +1122,9 @@ describe("plain-language asks", () => {
       for (const [file, text] of [
         [path.join(tree, ".git", "config"), '[remote "origin"]\n\turl = https://x-access-token:abc@github.com/pmark/arcadia.git\n'],
         [path.join(personal, ".gitconfig"), '[url "https://abc@github.com/"]\n\tinsteadOf = https://github.com/\n'],
-        [path.join(personal, ".gitconfig"), "[include]\n\tpath = other\n"]
+        [path.join(personal, ".gitconfig"), "[include]\n\tpath = keyed\n"],
+        [path.join(personal, ".gitconfig"), "[include] path = plain\n"],
+        [path.join(tree, ".git", "config.worktree"), '[url "https://abc@github.com/"]\n\tinsteadOf = https://github.com/\n']
       ]) {
         const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
         fs.writeFileSync(file, text);
@@ -1123,6 +1133,10 @@ describe("plain-language asks", () => {
         else fs.writeFileSync(file, before);
       }
       expect(bash("cd /tmp && git remote -v", wt).tier).not.toBe("routine");
+      // Settings that take in a file with no sign-in in it, or none at all, are as plain as that file.
+      fs.writeFileSync(path.join(personal, ".gitconfig"), "[include]\n\tpath = plain\n[includeIf \"gitdir:~/x/\"]\n\tpath = ~/missing\n[extensions]\n\tworktreeConfig = true\n");
+      expect(bash("git remote -v", wt).tier).toBe("routine");
+      fs.rmSync(path.join(personal, ".gitconfig"));
       fs.rmSync(path.join(tree, ".git", "config"));
       vi.unstubAllEnvs();
       const asks = [
@@ -1130,6 +1144,11 @@ describe("plain-language asks", () => {
         "gh repo view --json nameWithOwner -q env.GH_TOKEN", "gh repo view --json", "gh search prs triage", "gh search prs triage --repo someone/else", "gh search prs 'triage repo:someone/else' --repo pmark/arcadia", "gh search issues 'x OR y' --repo pmark/arcadia", "gh search code x --repo pmark/arcadia",
         "arcadia loop releases check", "arcadia loop releases watch arcadia --clear", "arcadia loop releases import arcadia", "arcadia loop releases --state-dir /x",
         "env npm_config_cache=/Users/op/x npm test", "npm_config_cache=/tmp/../etc npm test", "npm_config_registry=http://x npm test", "env npm test", "date -Iseconds 01010101",
+        "git remote get-url --all origin", "git remote get-url ../x", "rg -n x src --glob '*.{ts,env}'", "rg -n x src --glob '{.env,a.ts}'", "gh issue list --repo pmark/arcadia --search 'x repo:someone/else'",
+        "test -f .env", "test -d /Users/op", "test -f src/main.ts -o -f x", "ps aux", "ps -axo pid,command", "ps -axo pid,args", "ps -axeo pid,comm", "git show HEAD:.env", "git show HEAD:../x", "git log --output=x --grep=y",
+        "cat src/main.ts | jq 'env'", "cat src/main.ts | jq -r '$ENV.KEY'", "arcadia loop status --json | jq 'import \"a\" as a; .'", "arcadia-app restart", "./arcadia-app status", "./src/ps -axo pid", "arcadia loop status --state-dir /x", "arcadia loop on",
+        `cat > ${scratch}/pr-body.md <<EOF\n$(cat .env)\nEOF`, `cat > ${scratch}/pr-body.md <<'EOF'\nx\nEOF\nrm -rf src\nEOF`, `cat > ${scratch}/pr-body.md <<'EOF'\nx\nEOF\nrm -rf src`, `cat > ${scratch}/run.sh <<'EOF'\nx\nEOF`,
+        `cat > ${scratch}/../x.md <<'EOF'\nx\nEOF`, "cat > /etc/x.md <<'EOF'\nx\nEOF", `cat > ${scratch}/taken.md <<'EOF'\nx\nEOF`,
         "npm test -- -t '$(cat .env)'", "npm test -- -t --config=x", "npm test -- -t", "npm test -t 'saves a game'", "npm test -- ../a.test.ts -t x", "npm test -- --runInBand --config x", "npm test -- -u -t x",
         "npm pack", "npm pack --dry-run", "npm pack --dry-run --ignore-scripts ../other", "npm pack --dry-run=false --ignore-scripts", "uname -a", "uname -n", "arch -x86_64 sh x",
         "gh api /repos/someone/else/pulls", "gh api //evil.example/repos/pmark/arcadia/pulls",
