@@ -128,7 +128,8 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
   const now = opts.now ?? (() => new Date());
   const windowDays = opts.windowDays ?? DEFAULT_WINDOW_DAYS;
   let cache: { at: number; items: AgentAskPendingItem[] } | null = null;
-  const settling = new Set<string>();
+  // Asks being settled, kept as they were read, so a reread that no longer lists one can't take its card away mid-settle.
+  const settling = new Map<string, AgentAskPendingItem>();
 
   const items = (): AgentAskPendingItem[] => {
     const at = now().getTime();
@@ -146,8 +147,10 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
   // The cap is per Project: each Project shows its own newest, and the portfolio's lists, counts and amber agree with each Project's view.
   const asksFor = (project?: string) => {
     const perProject = new Map<string, number>();
-    return items().filter((item) => {
-      // A card being settled stays until its settle answers, so a poll can't take it away before its result (or its recovery) arrives.
+    const read = items();
+    // A card being settled stays until its settle answers, even if a reread already misses it, so its result (or its recovery) arrives on it.
+    const held = [...settling.values()].filter((item) => !read.some((r) => r.proposalId === item.proposalId));
+    return [...held, ...read].filter((item) => {
       if (project && item.project !== project) return false;
       const n = perProject.get(item.project) ?? 0;
       perProject.set(item.project, n + 1);
@@ -193,7 +196,7 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
         const card = askCard(item);
         if (input.optionId !== "accept" && input.optionId !== "reject") throw new OperatorError("invalid", "An Ask takes Accept or Reject.");
         if (settling.has(proposalId)) throw new OperatorError("conflict", "This Ask is already being settled.");
-        settling.add(proposalId);
+        settling.set(proposalId, item);
         let recovery: AskRecovery | null | void;
         try {
           recovery = await opts.settle(item, input.optionId === "accept" ? "accepted" : "rejected");

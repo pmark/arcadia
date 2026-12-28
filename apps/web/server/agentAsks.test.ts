@@ -102,6 +102,25 @@ it("settles the Ask on Accept, and the card is gone afterwards", async () => {
   expect(await source.cards({ open: true })).toEqual([]);
 });
 
+it("keeps the card while its settle runs, even when a reread no longer lists the Ask", async () => {
+  const pending = [ask("agentask_s", "2026-12-20T00:00:00Z")];
+  let release!: () => void;
+  let at = NOW.getTime();
+  const api = new LoopApi(join(root, "state"));
+  const asks = createAskCards({
+    read: () => pending,
+    settle: () => new Promise((done) => { pending.splice(0, pending.length); release = () => done(null); }),
+    now: () => new Date(at)
+  });
+  const source = asks.source(createLoopSource(asks.api(api), { conversationsDir: join(root, "conversations") }));
+  const pressed = source.answerCard(`${ASK_CARD_PREFIX}agentask_s`, { optionId: "reject" });
+  at += 60_000;
+  expect((await source.cards({ open: true })).map((c) => c.id)).toEqual([`${ASK_CARD_PREFIX}agentask_s`]);
+  release();
+  await pressed;
+  expect(await source.cards({ open: true })).toEqual([]);
+});
+
 it("refuses a choice other than Accept or Reject, and reports a refused settlement without hiding the card", async () => {
   const pending = [ask("agentask_b", "2026-12-20T00:00:00Z")];
   const { source } = setUp(pending, async () => {
