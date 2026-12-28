@@ -136,13 +136,21 @@ Board (select a step) or from the calm screen's item in front when that item
 is a step or task. The whole app then becomes one solid view on the opaque
 canvas: no sky, header, board text, badge, merge button, companion, catch-up
 or routine announcement is drawn in or around it, in light or dark and in
-every Project's room. It shows the step and the outcome of its plan. Ask
-for status to see the other open steps and their back-burner wake, the
-open decisions and the host's work order
-(`consequenceAt`). Where a record is missing, the view says so: "No plan
-outcome is recorded for this step", "when it comes back isn't recorded",
-"whether any of it is due before you're back is unknown". The Focus Board's
-own holding plan doesn't count as a plan outcome.
+every Project's room. It shows the step, the outcome of its plan and one
+line on why the rest can wait, before Check status is pressed, whether the
+host or this browser keeps the focus. The line counts the other open steps
+and their recorded returns and the open decisions, and names no Project or
+item. When the host keeps the focus it ends with the host firewall's own
+verdict: nothing records customer harm now or a cost of waiting before the
+return; or so many decisions are dated before the return with no recorded
+cost, so they are held; or only the decision shown above can't wait (harm now or a cost before
+the return). A browser-kept focus gives the earliest recorded deadline
+instead. Ask for status to see the other open steps and their back-burner
+wake, the open decisions and the host's work order (`consequenceAt`). Where
+a record is missing, the view says so: "No plan outcome is recorded for this
+step", "when it comes back isn't recorded", "whether any of it is due before
+you're back is unknown". The Focus Board's own holding plan doesn't count as
+a plan outcome.
 
 **Check status** shows one row for each other Project, including Projects off
 the Focus Board. Each row shows the current commitment, who has it, the last
@@ -151,16 +159,18 @@ loop's existing work and board records. A recorded return comes first, and a
 known queue position or dependency can explain the wait. The row says when a
 Project is blocked, its evidence is stale, it has no steps, or a fact is
 unknown. Open decisions remain below the Project rows, each with its recorded
-cost of waiting or "no deadline recorded". **Hide status** closes this list
+cost of waiting, "Held · dated …, no cost of waiting recorded" for a
+date-only decision, or "no deadline recorded". **Hide status** closes this list
 while the focus stays protected.
 **Planned return** sets the focus horizon. The live host keeps one focus in
 the existing cards journal, shared across browsers and restarts. A verified
-open decision interrupts only for recorded customer harm now or a consequence
-strictly before the planned return. The alert and the corresponding phone or
-Discord digest name the decision, why now, when and what waiting costs.
-The shared order reads the linked board step's `consequenceAt`, optional
-`waitingCost` or `customerHarm` evidence, or the existing permission expiry.
-An unrecorded cost says so. Routine digests, back-burner returns and PR
+open decision interrupts only for recorded customer harm now, or for a
+recorded cost of waiting (`waitingCost`, or the existing permission expiry)
+whose `consequenceAt` lands strictly before the planned return. A date alone
+never interrupts: the host keeps such a decision in the view's `held` list,
+and the view and the return summary show it as held, with its date. The
+alert and the corresponding phone or Discord digest name the decision, why
+now, when and what waiting costs. Routine digests, back-burner returns and PR
 escalations wait. Existing channel and Project delivery settings apply.
 Passing the planned return leaves both the focus and its unanswered decisions
 open.
@@ -169,7 +179,8 @@ open.
 watch as **Unknown coverage**. A restarted watcher can show a short gap.
 A gap with no restart evidence is flagged after 20 minutes. Automated evidence includes a host
 replay against the real loop and notifier code in
-`tests/loop-work-snapshot.test.ts`, the live-path app read in
+`tests/loop-work-snapshot.test.ts` (including a date-only decision held
+beside a costly one that interrupts), the live-path app read in
 `a11y/protectedFocus.test.tsx`, and a sample-data browser check
 (`pnpm run test:browser protected-focus`) across four rooms, light and dark,
 at phone and laptop sizes. The installed-host walkthrough on real Projects

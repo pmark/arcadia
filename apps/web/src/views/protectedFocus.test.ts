@@ -35,9 +35,19 @@ describe("why the rest can wait", () => {
     expect(restLine(restFacts(focus, board(steps), [], []))).toBe("2 other open steps wait, 1 with a recorded return; no decision is open; nothing records a deadline, so none is known to land before you're back.");
   });
 
-  it("names the earliest recorded cost of waiting", () => {
+  it("gives the earliest recorded deadline without naming the item", () => {
     const ranked = [{ target: { kind: "card", id: "c" }, title: "Pick an email", consequenceAt: "2026-12-29T18:00:00.000Z" }] as never;
-    expect(restLine(restFacts(focus, board(steps), [{ id: "c" }] as never, ranked))).toMatch(/^2 other open steps wait, 1 with a recorded return; 1 decision is open; the earliest recorded cost of waiting is Pick an email, /);
+    const line = restLine(restFacts(focus, board(steps), [{ id: "c" }] as never, ranked));
+    expect(line).toMatch(/^2 other open steps wait, 1 with a recorded return; 1 decision is open; the earliest recorded deadline is /);
+    expect(line).not.toContain("Pick an email");
+  });
+
+  it("uses the host's firewall verdict when the host keeps the focus", () => {
+    const facts = (alert: boolean, held: number) => restFacts(focus, board(steps), [{ id: "c" }] as never, [],
+      { alert: alert ? { cardId: "c", title: "T", why: "", dueAt: null, waitingCost: "" } : null, held: Array.from({ length: held }, (_, i) => ({ cardId: `h${i}`, title: "H", dueAt: "2026-12-29T18:00:00.000Z" })) });
+    expect(restLine(facts(false, 0))).toBe("2 other open steps wait, 1 with a recorded return; 1 decision is open; no open decision records customer harm now or a cost of waiting before your return.");
+    expect(restLine(facts(false, 2))).toMatch(/2 decisions are dated before your return with no cost of waiting recorded, so they are held\.$/);
+    expect(restLine(facts(true, 1))).toMatch(/only the decision above can't wait; the rest is held\.$/);
   });
 
   it("says what isn't known instead of calling it calm", () => {

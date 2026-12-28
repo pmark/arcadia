@@ -39,35 +39,62 @@ export interface FocusRecord extends FocusPeriod {
   notices?: FocusRecap["held"];
 }
 
+/** An open decision dated before the return with no recorded cost or harm: a date alone never interrupts. */
+export interface FocusHeldDate {
+  cardId: string;
+  title: string;
+  dueAt: string;
+}
+
 export interface FocusView {
   period: FocusPeriod;
   alert: FocusAlert | null;
+  /** Date-only decisions due before the return, kept back with their dates. */
+  held?: FocusHeldDate[];
 }
 
 export interface FocusRecap {
-  held: { id: string; title: string; project: string }[];
+  held: { id: string; title: string; project: string; dueAt?: string }[];
   gaps: CoverageGap[];
   unanswered?: FocusAlert[];
   recordsUnknown?: boolean;
 }
 
-/** The horizon is a promise to stay quiet, never an answer or automatic end. */
-export function focusAlerts(focus: FocusPeriod, order: readonly RankedWork[], cards: readonly DecisionCard[]): FocusAlert[] {
-  const open = new Map(cards.filter((card) => card.kind === "needs-you" && card.answer === null && card.options.length > 0)
+function openDecisions(cards: readonly DecisionCard[]) {
+  return new Map(cards.filter((card) => card.kind === "needs-you" && card.answer === null && card.options.length > 0)
     .map((card) => [card.id, card]));
+}
+
+function dueBeforeReturn(focus: FocusPeriod, work: RankedWork): boolean {
+  const due = work.consequenceAt ? Date.parse(work.consequenceAt) : NaN;
+  return Number.isFinite(due) && due < Date.parse(focus.returnAt);
+}
+
+/**
+ * The horizon is a promise to stay quiet, never an answer or automatic end.
+ * Only customer harm now, or a recorded cost of waiting that lands before the
+ * return, interrupts. A date alone is held (focusHeldDates).
+ */
+export function focusAlerts(focus: FocusPeriod, order: readonly RankedWork[], cards: readonly DecisionCard[]): FocusAlert[] {
+  const open = openDecisions(cards);
   return order.flatMap((work) => {
     if (work.target.kind !== "card" || !open.has(work.target.id)) return [];
-    const due = work.consequenceAt ? Date.parse(work.consequenceAt) : NaN;
-    const beforeReturn = Number.isFinite(due) && due < Date.parse(focus.returnAt);
-    if (!work.customerHarm && !beforeReturn) return [];
-    const cost = work.waitingCost ?? work.customerHarm ??
-      (work.waitsOn?.length ? `Still waiting: ${work.waitsOn.join(", ")}.` : "The cost of waiting isn't recorded.");
+    if (work.customerHarm) {
+      return [{ cardId: work.target.id, title: work.title, dueAt: null, why: "Customers are being harmed now.", waitingCost: work.customerHarm }];
+    }
+    if (!work.waitingCost || !dueBeforeReturn(focus, work)) return [];
     return [{
-      cardId: work.target.id, title: work.title, dueAt: work.customerHarm ? null : work.consequenceAt,
-      why: work.customerHarm ? "Customers are being harmed now." : "Its consequence is due before your planned return.",
-      waitingCost: cost
+      cardId: work.target.id, title: work.title, dueAt: work.consequenceAt,
+      why: "Its cost of waiting lands before your planned return.", waitingCost: work.waitingCost
     }];
   });
+}
+
+/** Open decisions with only a date before the return: held, and shown as held with that date. */
+export function focusHeldDates(focus: FocusPeriod, order: readonly RankedWork[], cards: readonly DecisionCard[]): FocusHeldDate[] {
+  const open = openDecisions(cards);
+  return order.flatMap((work) => work.target.kind === "card" && open.has(work.target.id) && !work.customerHarm && !work.waitingCost &&
+    dueBeforeReturn(focus, work) ? [{ cardId: work.target.id, title: work.title, dueAt: work.consequenceAt! }] : []);
 }
 
 /** Count the cards kept back, even if one closed quietly before the operator returned. */
