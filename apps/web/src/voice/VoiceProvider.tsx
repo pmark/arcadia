@@ -427,7 +427,9 @@ function Voice({ children }: { children: ReactNode }) {
       }
       case "seen": {
         const all = (await source.cards({ open: false })).filter((c) => !c.answer && c.options.length === 0);
-        const card = all.find((c) => c.id === focusRef.current) ?? all[0];
+        const focused = all.find((c) => c.id === focusRef.current);
+        if (focused?.kind === "product-outage") return say("This request closes when the product recovers.");
+        const card = focused ?? all.find((c) => c.kind !== "product-outage");
         if (!card) return say("There's nothing to clear.");
         await source.answerCard(card.id, { optionId: null });
         refresh();

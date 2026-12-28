@@ -107,7 +107,7 @@ export interface TriageFacts {
   launch?: boolean;
 }
 
-const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-setup", "do-step", "check-launch", "review-task"]);
+const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-setup", "review-outage", "do-step", "check-launch", "review-task"]);
 const VERDICT_ORDER: Record<TriageVerdict, number> = { "unread": 0, "tell-now": 1, "tell-brief": 2, "let-go": 3, "watch": 4, "handle": 5 };
 const stable = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const releaseTask = (task: LoopTask | undefined) => task?.boardCode?.toUpperCase().startsWith("DEPLOY-") === true;
@@ -195,7 +195,9 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       // Its own stopped task is work it stops, though nothing else waits behind it (Issue 3880).
       const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (item.stoppedTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
       // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
-      const level: TriageLevel | null = release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
+      // A confirmed outage is happening now, whatever its recorded start time says (missing, unreadable or ahead of the clock).
+      const outage = item.move === "review-outage";
+      const level: TriageLevel | null = outage ? 1 : release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
 
       // Who can act, and so the verdict.
       const mine = notYours(last);
@@ -207,6 +209,10 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         actor = item.owner === "operator" ? "operator" : "arcadia";
         verdict = "unread";
         why = "Its records couldn't be read or disagree, so Arcadia can't say whether it needs you.";
+      } else if (outage) {
+        actor = "operator";
+        verdict = "tell-now";
+        why = `${item.title}. ${item.outage}`;
       } else if (item.move === "review-task" && mine) {
         actor = "arcadia";
         verdict = "handle";
@@ -294,7 +300,7 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
 
   // Unknown importance sorts after 3 and before 4: it may matter, and nothing shows that it does.
   const levelRank = (level: TriageLevel | null) => level ?? 3.5;
-  items.sort((a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || levelRank(a.level) - levelRank(b.level) ||
+  items.sort((a, b) => Number(b.level === 1) - Number(a.level === 1) || VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || levelRank(a.level) - levelRank(b.level) ||
     (urgencyRank(a.urgency) === urgencyRank(b.urgency) ? 0 : urgencyRank(a.urgency) < urgencyRank(b.urgency) ? -1 : 1) || stable(a.key, b.key));
   const counts: Record<TriageVerdict, number> = { "handle": 0, "watch": 0, "tell-now": 0, "tell-brief": 0, "let-go": 0, "unread": 0 };
   for (const entry of items) counts[entry.verdict] += 1;

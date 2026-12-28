@@ -162,7 +162,7 @@ export interface ZenAskView {
   big: ZenChoice[];
   /** The rest, behind the quiet "Other choices". */
   other: ZenChoice[];
-  /** "Look closer" opens this one card in the full app: Zen couldn't explain it, so it never offers one tap on it. */
+  /** "Look closer" opens this card in the full app. */
   lookCloser: boolean;
   /** Zen asks "Yes?" before sending any pick but the safe one (an ask the full app always keeps deliberate). */
   confirm: boolean;
@@ -221,7 +221,9 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
   }
   const line = plain ? "" : (zenWords(firstLine(card.body), projects) ?? "");
   if (card.options.length === 0) {
-    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big: [{ optionId: null, label: "Got it", consequence: "", suggested: false }], other: [], lookCloser: false, confirm: false, exact };
+    const outage = card.kind === "product-outage";
+    const big = outage ? [] : [{ optionId: null, label: "Got it", consequence: "", suggested: false }];
+    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big, other: [], lookCloser: outage, confirm: false, exact };
   }
   const suggestedId = card.recommended ?? safeId;
   const first = card.options.find((o) => o.id === suggestedId) ?? card.options[0];

@@ -65,6 +65,20 @@ describe("the morning brief", () => {
     return { s, requests };
   }
 
+  it("opens a live outage on the existing Focus card route without an answer button", async () => {
+    const { s, requests } = await noSteps(1);
+    requests[0] = {
+      ...requests[0], kind: "product-outage", title: "Example website is having a problem",
+      body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC.", options: [], recommended: null
+    };
+    await draw(s, "#/focus/card/request-0", false);
+    expect(document.querySelector(".next-up")?.textContent).toContain(requests[0].body);
+    expect(document.querySelector(".next-up .btn-answer")).toBeNull();
+    requests.pop();
+    await draw(s, "#/focus/card/request-0", false);
+    expect(document.body.textContent).toContain("no longer open");
+  });
+
   it.each([1, 5])("accounts for all %i requests with the last selected on a stepless board", async count => {
     const { s, requests } = await noSteps(count);
     await draw(s, "#/focus/card/" + requests[count - 1].id, false);

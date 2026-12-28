@@ -20,7 +20,7 @@ const HAND_LAUNCHED: ReadonlySet<string> = new Set(["board", "pr-flow", "convers
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
 type Evidence = Omit<Read<unknown>, "value">;
-type Move = "answer" | "check-setup" | "do-step" | "check-launch" | "review-task" | "wait" | "refresh" | "none";
+type Move = "answer" | "check-setup" | "review-outage" | "do-step" | "check-launch" | "review-task" | "wait" | "refresh" | "none";
 type ProjectState = "uncertain" | "operator-due" | "starts-paused" | "running" | "eligible-idle" | "external-wait" | "waiting" | "complete";
 
 export interface WorkItem {
@@ -66,6 +66,8 @@ export interface WorkItem {
   waitsOn: string[] | null;
   /** A pull request to review: what it changes, in the words of the worker that made it. Null when it isn't one or nobody said. */
   changes: string | null;
+  /** Customer impact described by a confirmed outage card. */
+  outage?: string;
 }
 
 /** A direct yes/no, or its equivalent on a routine permission request. */
@@ -155,11 +157,11 @@ export function cardItemId(card: DecisionCard): string {
 }
 
 function requiresAction(card: DecisionCard): boolean {
-  return card.kind === "fix-it" || card.options.length > 0;
+  return card.kind === "fix-it" || card.kind === "product-outage" || card.options.length > 0;
 }
 
 function actionable(card: DecisionCard): boolean {
-  return card.answer === null && requiresAction(card);
+  return card.answer === null && card.kind !== "product-outage" && requiresAction(card);
 }
 
 export function stepLinks(task: LoopTask, step: BoardStep): boolean {
@@ -210,7 +212,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
 
   function item(id: string, title: string, owner: WorkItem["owner"], move: Move, linked: LoopTask[], board: BoardStep[], card?: DecisionCard): WorkItem {
     const orderedSteps = [...board].sort((a, b) => a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
-    const sources = [p, c, b, ...((move === "check-launch" || linked.some((t) => t.id === eligible)) ? [gate, killed] : [])].map(evidence);
+    const outage = card?.kind === "product-outage" ? card : undefined;
+    const sources = (outage ? [c] : [p, c, b, ...((move === "check-launch" || linked.some((t) => t.id === eligible)) ? [gate, killed] : [])]).map(evidence);
     const mismatch = linked.some((t) => unresolved.has(t.id)) || (card?.taskId != null && actionable(card) && !linked.some((t) => t.id === card.taskId)) || board.some((step) => {
       const ref = step.planTask ?? step.taskId;
       const task = linked.find((t) => t.id === ref);
@@ -254,7 +257,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       : (stopped ?? []).map((taskId) => tasksById.get(taskId)?.title ?? taskId);
     const boardDate = primary?.consequenceAt ? Date.parse(primary.consequenceAt) : NaN;
     const permitDate = permit ? Date.parse(permit.permissionRequestedAt ?? permit.createdAt) + permitWaitMinutes(env) * 60_000 : NaN;
-    const consequence = permit ? permitDate : boardDate;
+    const consequence = outage ? Date.parse(outage.outageSince ?? "") : permit ? permitDate : boardDate;
     const readyForReview = linked.every((task) => {
       const plan = plansById.get(task.planId);
       // Hand-launched work (board, PR flow's fix tasks, conversation) lives in deliberately paused plans.
@@ -262,7 +265,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       const manual = plan?.status === "paused" && !!plan.source && HAND_LAUNCHED.has(plan.source.kind);
       return cardTaskReady(task, manual ? { ...plan, status: "approved" } : plan, tasksById);
     }) && !orderedSteps.some((step) => step.parked);
-    const actionableMove = move === "answer" || move === "check-setup" || move === "do-step" || move === "review-task" ||
+    const actionableMove = move === "answer" || move === "check-setup" || move === "review-outage" || move === "do-step" || move === "review-task" ||
       (move === "check-launch" && !launchRefusal && !project?.settings.paused);
     return {
       id, title, cardId: card?.id ?? null, project: slug, owner, evidence: sources, freshness,
@@ -272,7 +275,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       answer: c.state === "fresh" ? card?.answer ?? null : null,
       firstActionableAt: null,
       wait: null,
-      request: card ? {
+      request: card && !outage ? {
         id: requestWaitId(card, id), newRequest: card.observeWait === true,
         eligible: freshness === "fresh" && actionable(card) && prerequisites,
         continuity: waitContinuity(linked, board),
@@ -285,13 +288,14 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       recommendable: freshness === "fresh" && readyForReview && actionableMove,
       // "missing" is a project nobody set up here yet, which is no failure.
       withheld: freshness !== "fresh" && freshness !== "missing" &&
-        (["answer", "check-setup", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
+        (["answer", "check-setup", "review-outage", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
       consequenceAt: Number.isFinite(consequence) ? new Date(consequence).toISOString() : null,
       customerHarm: primary?.customerHarm,
       waitingCost: permit ? "The worker's permission request expires without approval." : primary?.waitingCost,
       effortMinutes: effort?.minutes ?? null,
       effort,
-      changes: changesFor(tasks, linked, board)
+      changes: changesFor(tasks, linked, board),
+      ...(outage ? { outage: outage.body } : {})
     };
   }
 
@@ -303,7 +307,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // An open or conflicting question governs the next move for its linked work.
     if (entries.some(actionable) || entries.length > 1) for (const task of linked) represented.add(task.id);
     const board = steps.filter((step) => linked.some((task) => stepLinks(task, step)));
-    const question = item(id, card.title, "operator", card.answer ? "none" : card.kind === "fix-it" ? "check-setup" : "answer", linked, board, card);
+    const move = card.kind === "product-outage" ? "review-outage" : card.kind === "fix-it" ? "check-setup" : "answer";
+    const question = item(id, card.title, "operator", card.answer ? "none" : move, linked, board, card);
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
@@ -345,7 +350,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   });
   const uncertain = [p, c, b, gate, killed].some((source) => source.state !== "fresh") ||
     items.some((entry) => entry.move === "refresh") || activity.some((entry) => entry.execution === "unverified");
-  const needsOperator = items.some((entry) => ["answer", "check-setup", "do-step", "check-launch", "review-task"].includes(entry.move));
+  const needsOperator = items.some((entry) => ["answer", "check-setup", "review-outage", "do-step", "check-launch", "review-task"].includes(entry.move));
   const waits = tasks.flatMap((task) => (task.pendingMerges ?? []).map((url) => ({ taskId: task.id, url })));
   const parked = [
     ...(project?.plans.flatMap((plan) => plan.parked ? [{ id: plan.id, wake: plan.parked.wake }] : []) ?? []),

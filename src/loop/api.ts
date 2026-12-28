@@ -717,7 +717,7 @@ export class LoopApi {
   }
 
   checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }) {
-    return checkProductHealth(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+    return checkProductHealth(this.store, this.releaseProjects(), readers, this.clock());
   }
 
   productHealth() {
@@ -2327,7 +2327,7 @@ function nothingToStart(project: LoopProject, planId: string): string {
 
 function isOpen(card: DecisionCard): boolean {
   // A fix-it card asks nothing but waits on the operator until its check passes.
-  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it");
+  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it" || card.kind === "product-outage");
 }
 
 /** A Project's new name: one line, 1 to 80 characters. */

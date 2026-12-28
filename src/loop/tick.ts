@@ -1596,7 +1596,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
-    const asks = file.cards.some((card) => card.batchId === null && (card.kind === "needs-you" || card.kind === "fix-it") && card.answer === null);
+    const asks = file.cards.some((card) => card.batchId === null && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage") && card.answer === null);
     if (!asks && last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
     return batchPending(file, now());
   });
@@ -1638,7 +1638,16 @@ async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Da
   }
 }
 
-async function deliverDigest(deps: TickDeps, batch: CardBatch | null): Promise<void> {
+/** Outages use the same batch claim even on a host that does not watch workers. */
+export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notify" | "notifyOn" | "quietNow">, now: Date): Promise<void> {
+  if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
+  const isOutage = (card: DecisionCard) => card.kind === "product-outage";
+  if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
+  const batch = deps.store.updateCards((file) => batchPending(file, now, isOutage));
+  await deliverDigest(deps, batch);
+}
+
+async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: CardBatch | null): Promise<void> {
   if (!batch || !deps.notify) return;
   try {
     // A focus can start after the tick claims an ordinary batch but before the sender runs.

@@ -61,7 +61,9 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
       </div>
       <DecisionScope card={card} />
       {artifacts.length > 0 && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {soon && !deliberate ? (
+      {card.kind === "product-outage" ? (
+        <p className="t-small">{card.body}</p>
+      ) : soon && !deliberate ? (
         <PendingStrip state={soon} cardId={card.id} />
       ) : card.options.length === 0 ? (
         <button type="button" className="option thread-card-seen" disabled={busy} onClick={() => void run((s) => s.answerCard(card.id, { optionId: null }))} aria-label="Seen">

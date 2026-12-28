@@ -642,7 +642,7 @@ export interface LoopProject {
  * answer "fixed" (Arcadia checks again at once) or "check-wrong" (no card for
  * that cause until the check next passes).
  */
-export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it" | "product-outage";
 
 /** The setup checks that raise fix-it cards, one open card each at most. */
 export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
@@ -733,6 +733,8 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** First failed sample of a confirmed customer-facing outage. */
+  outageSince?: string;
   /** Requests raised with host wait observation available. Older cards have no such proof. */
   observeWait?: true;
   /** Host revision of the material request, independent of eligibility. */
