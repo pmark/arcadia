@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
+import { createAskCards, liveAskSettler, livePendingAskReader, type AskCardsOptions } from "./agentAsks.ts";
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
 import { createLabIdeas } from "./labIdeas.ts";
@@ -188,6 +189,11 @@ export interface ServeOptions {
   workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => HealthCheck };
   /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
   assetsDir?: string;
+  /**
+   * Shows recent pending Agent Asks as "needs you" cards, settled by Accept or Reject (agentAsks.ts).
+   * true reads and settles the live workspace; the CLI passes it unless ARCADIA_OPERATOR_ASKS=0. Tests pass their own.
+   */
+  agentAsks?: boolean | AskCardsOptions;
 }
 
 export interface Served {
@@ -299,7 +305,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           },
           logDir: join(opts.stateDir, "web", "dev-services")
         });
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
+  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  askCards?.source(source);
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,

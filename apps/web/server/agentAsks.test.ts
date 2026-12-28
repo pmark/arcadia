@@ -1,0 +1,94 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { LoopApi } from "../../../src/loop/api.ts";
+import type { AgentAskPendingItem } from "../../../src/commands/agentAsk.ts";
+import { ROUTES } from "../src/contract/routes.ts";
+import { ASK_CARD_PREFIX, createAskCards, recentAsks, type AskSettler } from "./agentAsks.ts";
+import { createLoopSource } from "./loopSource.ts";
+
+const NOW = new Date("2026-12-28T15:00:00Z");
+
+const ask = (id: string, createdAt: string, over: Partial<AgentAskPendingItem> = {}): AgentAskPendingItem => ({
+  proposalId: id,
+  requestId: `request-${id}`,
+  project: "arcadia",
+  intent: "proposal",
+  desiredResult: `Add the ${id} skill family`,
+  rationale: "So the app can launch and grow.",
+  requestedAuthority: "propose",
+  gateQuestion: null,
+  options: [],
+  requiredDecisions: [],
+  effects: ["create proposal"],
+  createdAt,
+  ...over
+});
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "arcadia-operator-asks-"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function setUp(pending: AgentAskPendingItem[], settle: AskSettler = async () => {}) {
+  const api = new LoopApi(join(root, "state"));
+  const asks = createAskCards({ read: () => pending, settle, now: () => NOW });
+  const source = asks.source(createLoopSource(asks.api(api), { conversationsDir: join(root, "conversations") }));
+  return { api, source, asks };
+}
+
+it("keeps only recent Asks that wait for a choice, newest first, so an old backlog doesn't flood Focus", () => {
+  const old = ask("agentask_old", "2026-09-03T10:00:00Z");
+  const items = Array.from({ length: 25 }, (_, i) => ask(`agentask_${String(i).padStart(2, "0")}`, `2026-12-${String(1 + i).padStart(2, "0")}T00:00:00Z`));
+  const log = ask("agentask_log", "2026-12-27T00:00:00Z", { intent: "log" });
+  const done = ask("agentask_done", "2026-12-27T00:00:00Z", { intent: "complete" });
+  const kept = recentAsks([old, log, done, ...items], NOW, 30);
+  expect(kept).toHaveLength(20);
+  expect(kept[0].proposalId).toBe("agentask_24");
+  expect(kept.some((k) => ["agentask_old", "agentask_log", "agentask_done"].includes(k.proposalId))).toBe(false);
+});
+
+it("shows a pending Ask as an open card that turns the weather amber", async () => {
+  const pending = [ask("agentask_874164f9065017528d", "2026-12-16T20:33:00Z")];
+  const { source } = setUp(pending);
+  const cards = await ROUTES.cards.call(source, {}, new URLSearchParams("open=true")) as { id: string; options: { id: string }[]; project: string }[];
+  expect(cards).toEqual([expect.objectContaining({ id: `${ASK_CARD_PREFIX}agentask_874164f9065017528d`, project: "arcadia" })]);
+  expect(cards[0].options.map((o) => o.id)).toEqual(["accept", "reject"]);
+  const weather = await source.weather();
+  expect(weather.health).toBe("attention");
+  expect(weather.line).toBe("1 card waits for you.");
+});
+
+it("settles the Ask on Accept, and the card is gone afterwards", async () => {
+  const pending = [ask("agentask_a", "2026-12-20T00:00:00Z")];
+  const calls: string[] = [];
+  const { source } = setUp(pending, async (item, disposition) => {
+    calls.push(`${item.proposalId}:${disposition}`);
+    pending.splice(0, pending.length);
+  });
+  const answered = await source.answerCard(`${ASK_CARD_PREFIX}agentask_a`, { optionId: "accept" });
+  expect(answered.answer).toMatchObject({ optionId: "accept", by: "operator" });
+  expect(calls).toEqual(["agentask_a:accepted"]);
+  expect(await source.cards({ open: true })).toEqual([]);
+});
+
+it("refuses a choice other than Accept or Reject, and reports a refused settlement without hiding the card", async () => {
+  const pending = [ask("agentask_b", "2026-12-20T00:00:00Z")];
+  const { source } = setUp(pending, async () => {
+    throw new Error("VALIDATION_ERROR: Agent Ask preview fingerprint is stale.");
+  });
+  const id = `${ASK_CARD_PREFIX}agentask_b`;
+  await expect(source.answerCard(id, { optionId: "later" })).rejects.toMatchObject({ code: "invalid" });
+  await expect(source.answerCard(id, { optionId: "reject" })).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("fingerprint is stale") });
+  expect((await source.cards({ open: true })).map((c) => c.id)).toEqual([id]);
+});
+
+it("shows no Ask cards when the workspace can't be read, and leaves loop cards alone", async () => {
+  const api = new LoopApi(join(root, "state"));
+  const asks = createAskCards({ read: () => { throw new Error("no workspace"); }, settle: async () => {}, now: () => NOW });
+  const source = asks.source(createLoopSource(asks.api(api), { conversationsDir: join(root, "conversations") }));
+  expect(await source.cards({ open: true })).toEqual([]);
+  await expect(source.answerCard("card-missing", { optionId: "x" })).rejects.toMatchObject({ code: "not_found" });
+});
