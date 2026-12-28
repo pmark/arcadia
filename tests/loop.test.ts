@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -516,6 +516,30 @@ describe("review fixes", () => {
     const report = await api.tick({ launcher, provider: "claude", spendCheck: clear });
     expect(report.reason).toBe("Another tick is still running.");
     expect(launcher.started).toHaveLength(0);
+  });
+
+  it("waits for the app's worker watch to let go of the lock, then starts the ready work", async () => {
+    const { api, launcher, state } = setup();
+    approvedPlanWithTasks(api, ["A"]);
+    const lock = path.join(state, "tick.lock");
+    writeFileSync(lock, "1 now\n");
+    setTimeout(() => rmSync(lock), 400);
+    const report = await api.tick({ launcher, provider: "claude", spendCheck: clear, tickLockWaitMs: 5_000 });
+    expect(report.reason).toBeNull();
+    expect(launcher.started).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("starts nothing when the loop was turned off while the tick waited", async () => {
+    const { api, launcher, state } = setup();
+    approvedPlanWithTasks(api, ["A"]);
+    const lock = path.join(state, "tick.lock");
+    writeFileSync(lock, "1 now\n");
+    setTimeout(() => { api.setEnabled(false); rmSync(lock); }, 400);
+    const report = await api.tick({ launcher, provider: "claude", spendCheck: clear, tickLockWaitMs: 5_000 });
+    expect(report.gate).toBe("disabled");
+    expect(launcher.started).toHaveLength(0);
+    expect(existsSync(lock)).toBe(false);
   });
 });
 
