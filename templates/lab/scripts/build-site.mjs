@@ -24,7 +24,8 @@ export const OUT = "public-site";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
-const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
+/** Names the site keeps for itself. */
+export const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
 const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
 /** A piece's picture, site/covers/<id>.<one of these>. SVG stays home: opened directly it could run on the site. */
 const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
@@ -125,6 +126,11 @@ const kept = (name) =>
   /^tsconfig(\..*)?\.json$/i.test(name) ||
   /\.(test|spec)\.[a-z]+$/i.test(name) ||
   /^check([.-].*)?\.[a-z]+$/i.test(name);
+/** Whether a file, by its path in its folder, is of a kind and place that the site publishes. */
+export const isPublished = (file) => {
+  const parts = file.split("/");
+  return !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) && WEB_TYPES.has(extname(file).toLowerCase()) && !kept(parts.at(-1));
+};
 
 // ---- reading, tolerantly ----
 
@@ -389,9 +395,7 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
     try {
       // A real path equal to the plain one: no link anywhere on the way, and no hard link.
       ok =
-        !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) &&
-        WEB_TYPES.has(extname(file).toLowerCase()) &&
-        !kept(parts.at(-1)) &&
+        isPublished(file) &&
         realpathSync(src) === join(realpathSync(experiments), "_lab", ...parts) &&
         inside(realpathSync(lab), realpathSync(experiments)) &&
         lstatSync(src).isFile() &&
