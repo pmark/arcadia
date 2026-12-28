@@ -191,12 +191,12 @@ export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces"
     rows.push(row);
     byPiece.set(row.piece, rows);
   }
-  const counts = (plays: number, seconds: number) =>
-    `${plays} ${plays === 1 ? "play" : "plays"}, ${(seconds / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })} minutes`;
+  const counts = (plays: number, seconds: number, fresh = 0) =>
+    `${plays} ${plays === 1 ? "play" : "plays"}, ${fresh ? `${fresh} new ${fresh === 1 ? "player" : "players"}, ` : ""}${(seconds / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })} minutes`;
   return (
     <section className="panel stack lab-list" aria-labelledby="site-plays-head">
       <h2 className="t-heading" id="site-plays-head">Plays this week</h2>
-      <p className="t-small lab-note">Approximate plays and minutes since Monday (UTC).</p>
+      <p className="t-small lab-note">Approximate plays and minutes since Monday (UTC). A new player is a browser that hadn't played the piece before.</p>
       {view.plays === "publish" ? <p>Play counts start after you publish an update.</p> :
         view.plays === null ? <p>Couldn't read this week's plays.</p> :
         view.plays === undefined && view.publicAddress ? <p>Reopen Your site to read this week's plays.</p> :
@@ -205,8 +205,8 @@ export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces"
           {[...byPiece].map(([piece, rows]) => (
             <li key={piece}>
               <strong>{view.pieces.find((entry) => entry.id === piece)?.title ?? piece}</strong>
-              <p>{counts(rows.reduce((total, row) => total + row.plays, 0), rows.reduce((total, row) => total + row.seconds, 0))}</p>
-              <ul>{rows.map((row) => <li key={row.host}>{row.host === "unknown" ? "Unknown site" : row.host} · {counts(row.plays, row.seconds)}</li>)}</ul>
+              <p>{counts(rows.reduce((total, row) => total + row.plays, 0), rows.reduce((total, row) => total + row.seconds, 0), rows.reduce((total, row) => total + row.newcomers, 0))}</p>
+              <ul>{rows.map((row) => <li key={row.host}>{row.host === "unknown" ? "Unknown site" : row.host} · {counts(row.plays, row.seconds, row.newcomers)}</li>)}</ul>
             </li>
           ))}
         </ul>}

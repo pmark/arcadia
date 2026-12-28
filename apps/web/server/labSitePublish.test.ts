@@ -165,7 +165,7 @@ describe("Publish", () => {
         return { status: 200, type: "application/json", location: null, close() {},
           body: (async function* () { yield Buffer.from('[{"piece":"rush","host":"borrower.test","plays":2,"seconds":90}]'); })() };
       });
-      expect((await h.post(LAB_SITE_PATH, {})).body.plays).toEqual([{ piece: "rush", host: "borrower.test", plays: 2, seconds: 90 }]);
+      expect((await h.post(LAB_SITE_PATH, {})).body.plays).toEqual([{ piece: "rush", host: "borrower.test", plays: 2, seconds: 90, newcomers: 0 }]);
       await expect((await fetch(`${h.url}${preview.href}`)).text()).resolves.toContain(preview.id);
       expect(JSON.parse(readFileSync(join(h.stateDir, "lab-site-published.json"), "utf8"))).toMatchObject({ buildId: preview.id, publicAddress: target });
       expect(await h.shares()).toEqual(expect.arrayContaining([["rush", `${target}rush/`], ["secret", null]]));

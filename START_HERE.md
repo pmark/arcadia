@@ -54,7 +54,8 @@ up when you need it.
   it tries to put the version that was live before back and says whether it did.
   Reopen **Your site** to see approximate plays and minutes since Monday (UTC)
   for each played piece, including the sites where it ran. Counts start after
-  you publish this version and use no cookies or visitor IDs.
+  you publish this version and use no cookies or visitor IDs. New players are
+  counted per browser: it remembers only that it has played the piece.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,

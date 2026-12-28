@@ -241,8 +241,20 @@
         var at = new URL(outer || doc.referrer || "about:blank");
         if (/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(at.hostname)) host = at.hostname;
       } catch { /* attribution is optional */ }
-      function count(plays, seconds) {
-        var fields = new URLSearchParams({ piece: piece, host: host, plays: plays, seconds: seconds });
+      // Has this browser played the piece before? It alone remembers, as a plain "1" with no date or name, and only
+      // the yes or no is sent. A browser that keeps nothing can't say, so it never counts as new.
+      function firstTime() {
+        try {
+          var key = "lab-played:" + piece;
+          if (root.localStorage.getItem(key) !== null) return 0;
+          root.localStorage.setItem(key, "1");
+          return 1;
+        } catch {
+          return 0;
+        }
+      }
+      function count(plays, seconds, isNew) {
+        var fields = new URLSearchParams({ piece: piece, host: host, plays: plays, seconds: seconds, new: isNew });
         void root.fetch("/_lab/plays?" + fields, {
           method: "POST", headers: { "x-lab-play": "1" }, mode: "same-origin",
           credentials: "omit", referrerPolicy: "no-referrer", keepalive: true
@@ -250,12 +262,12 @@
       }
       // One play per shell document, even if its game reloads. Measure
       // foreground time only, and never retry a failed signal.
-      count(1, 0);
+      count(1, 0, firstTime());
       var started = doc.hidden ? null : performance.now();
       function flush() {
         if (started === null) return;
         var elapsed = Math.floor((performance.now() - started) / 1000);
-        if (elapsed > 0) count(0, Math.min(60, elapsed));
+        if (elapsed > 0) count(0, Math.min(60, elapsed), 0);
         started += elapsed * 1000;
       }
       root.setInterval(flush, 15000);

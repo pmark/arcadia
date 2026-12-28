@@ -44,8 +44,8 @@ export function parsePlayCounts(body: string): SitePlayCount[] | null {
     if (!row || typeof row.piece !== "string" || !PAGE_ID.test(row.piece) ||
         typeof row.host !== "string" || row.host.length > 253 ||
         (row.host !== "unknown" && !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(row.host)) ||
-        !count(row.plays) || !count(row.seconds)) return null;
-    clean.push({ piece: row.piece, host: row.host, plays: row.plays, seconds: row.seconds });
+        !count(row.plays) || !count(row.seconds) || !count(row.newcomers ?? 0)) return null;
+    clean.push({ piece: row.piece, host: row.host, plays: row.plays, seconds: row.seconds, newcomers: row.newcomers ?? 0 });
   }
   return clean;
 }

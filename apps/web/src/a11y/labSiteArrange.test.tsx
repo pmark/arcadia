@@ -18,12 +18,12 @@ it("shows approximate weekly totals and their sources, or says why there are no 
     <SitePlays view={{ ...view, publicAddress: "https://maker.test/", plays }} />
   ));
   await draw([
-    { piece: "hello", host: "borrower.test", plays: 2, seconds: 90 },
-    { piece: "hello", host: "maker.test", plays: 1, seconds: 30 }
+    { piece: "hello", host: "borrower.test", plays: 2, seconds: 90, newcomers: 2 },
+    { piece: "hello", host: "maker.test", plays: 1, seconds: 30, newcomers: 0 }
   ]);
   expect(el.textContent).toContain("Approximate plays and minutes since Monday (UTC).");
-  expect(el.textContent).toContain("Hello, Lab3 plays, 2 minutes");
-  expect(el.textContent).toContain("borrower.test · 2 plays, 1.5 minutes");
+  expect(el.textContent).toContain("Hello, Lab3 plays, 2 new players, 2 minutes");
+  expect(el.textContent).toContain("borrower.test · 2 plays, 2 new players, 1.5 minutes");
   expect(el.textContent).toContain("maker.test · 1 play, 0.5 minutes");
   await draw([]);
   expect(el.textContent).toContain("No plays this week.");
