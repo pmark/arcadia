@@ -4,6 +4,7 @@ import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
 import { isMomentumCard, momentumPlanIds } from "./momentum.js";
+import { neverAutoApproved } from "./plain.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopPlan, LoopProject, LoopTask } from "./types.js";
@@ -67,6 +68,7 @@ export interface WorkItem {
 /** A direct yes/no, or its equivalent on a routine permission request. */
 function isSimpleChoice(card: DecisionCard): boolean {
   if (card.kind !== "needs-you" || card.options.length !== 2) return false;
+  if (card.plain && neverAutoApproved(card.plain.tier)) return false;
   if (card.questionKey.startsWith("permit:")) {
     return card.plain?.tier === "routine" &&
       card.options.some(({ id }) => id === "allow") && card.options.some(({ id }) => id === "deny");

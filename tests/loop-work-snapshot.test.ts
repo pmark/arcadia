@@ -702,8 +702,10 @@ describe("request facts: what waits, minutes and a pull request's change", () =>
       seenBy: "The worker", tier: "routine" as const, safe: { label: "Don't allow", optionId: "deny" } };
     const read = card(api, "permit:read", time, { options: permissions, plain: routine });
     const deploy = card(api, "permit:deploy", time, { options: permissions, plain: { ...routine, tier: "always-ask", sentence: "Deploy to production" } });
+    const review = card(api, "production", time, { plain: deploy.plain });
     expect(itemOf(api, read.id)).toMatchObject({ effort: { minutes: 0, from: "yes-no" }, effortMinutes: 0 });
     expect(itemOf(api, deploy.id)).toMatchObject({ effort: null, effortMinutes: null });
+    expect(itemOf(api, review.id)).toMatchObject({ effort: null, effortMinutes: null });
   });
 
   it("says what a pull request to review changes, from the worker that opened it", () => {

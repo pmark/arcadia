@@ -25,7 +25,13 @@ export function waitWords(work: RankedWork, now: number): string {
 
 /** The estimate and where it comes from, or null: with nothing to go on, the line is left out. */
 export function effortWords(work: RankedWork): string | null {
-  const minutes = work.effort?.minutes ?? work.effortMinutes;
+  let minutes: number | null;
+  switch (work.effort?.from) {
+    case "instructions": minutes = work.effort.minutes; break;
+    case "yes-no": return "Under a minute";
+    case undefined: minutes = work.effortMinutes; break;
+    default: return null; // Older payloads can still contain estimates made from answer delays.
+  }
   if (minutes === null) return null;
   if (minutes === 0) return "Under a minute";
   return `About ${span(minutes * 60_000)}, by its instructions`;
