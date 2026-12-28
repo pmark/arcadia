@@ -117,6 +117,22 @@ export function useFailedAnswers(): string {
   );
 }
 
+/**
+ * The keys of answers not yet through, one per line: waiting out Undo, on
+ * their way, or failed. A screen opened meanwhile (the rover world, back
+ * from the calm screen) finds them here, so their Undo is never lost.
+ */
+export function usePendingKeys(): string {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => [...entries.keys()].join("\n"),
+    () => ""
+  );
+}
+
 /** Answers not yet through: waiting out Undo, on their way, or failed and kept for another try. */
 export function pendingAnswers(): number {
   return entries.size;

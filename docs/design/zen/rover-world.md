@@ -93,7 +93,20 @@ press (`views/decision.ts`, `views/Decide.tsx`):
   suggest it says that Arcadia can't tell. That one, and any the card itself
   marks as always deliberate, is asked twice. The answers behind **Something
   else** follow the same rule, each with its own warning.
-- Every answer waits a moment with **Undo**, as on the one calm screen.
+- Every answer waits a moment with **Undo**, as on the one calm screen. An
+  answer given on the one calm screen keeps its Undo when the operator goes
+  back to the rovers before it is sent: it stands in front there, in the
+  scene or the list, until it is sent, undone or fails (`views/World.tsx`,
+  `client/answerSoon.ts` `usePendingKeys`).
+- **Not now** lasts on this device (localStorage), also after the app is
+  closed. A read that leaves a put-off request out doesn't end it: only a
+  second, different full read in a row without it does, and a read that says
+  a record behind the order couldn't be read counts for nothing
+  (`views/oneFacts.ts` `pruneLater`).
+- On the one calm screen, words written about something (a task, a request, a
+  step, or its project) that is gone when they are read back stay in the box.
+  Nothing is sent until the operator chooses a project for them, even where
+  Arcadia could work one out (`views/One.tsx` `useSubjectGone`).
 - Which question comes first is the request list's order, so better triage
   changes it with no change here.
 
@@ -267,6 +280,9 @@ beam asks a question; a rocket is finished work, waiting for a go.
   keeps a week of them, at most the newest 40 (`src/loop/prFlow.ts`
   `noteLanded`), so only those can lift off on a return. It asks again after
   a failed read or a restart. It doesn't note who merged, so no report says so.
+- A merge pressed anywhere, the scene's button, the sheet or the one calm
+  screen, shows on every screen at once, also on one opened after it, and in
+  the app's other tabs on the same device (`client/prFlow.ts` `tellAll`).
 - Goals and releases stay at the site. One from the last week also gets its own
   report in the tour, right after its project's.
 - With reduced motion or the rovers kept still, nothing flies: the words say it, and the
