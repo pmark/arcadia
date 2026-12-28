@@ -142,7 +142,7 @@ function SiteScreen() {
       {screen.kind === "arrange" && <Arrange view={view} pageId={screen.page} busy={busy} change={change} undo={undo} words={words} setWords={setWords} />}
       {screen.kind === "add" && <AddScreen view={view} busy={busy} change={change} />}
       {screen.kind === "site" && <Pages pages={view.pages} busy={busy} change={change} arrange={(page) => setScreen({ kind: "arrange", page })} />}
-      {screen.kind === "site" && <SitePlays view={view} />}
+      {screen.kind === "site" && <SitePlays view={view} busy={busy} change={change} />}
       {screen.kind === "site" && (
         <section className="panel stack lab-list" aria-labelledby="site-pieces-head">
           <h2 className="t-heading" id="site-pieces-head">Experiments</h2>
@@ -184,7 +184,7 @@ function SiteScreen() {
   );
 }
 
-export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces" | "publicAddress"> }) {
+export function SitePlays({ view, busy, change }: { view: Pick<LabSiteView, "plays" | "pieces" | "publicAddress" | "hot">; busy: boolean; change: Change }) {
   const byPiece = new Map<string, SitePlayCount[]>();
   for (const row of Array.isArray(view.plays) ? view.plays : []) {
     const rows = byPiece.get(row.piece) ?? [];
@@ -210,6 +210,8 @@ export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces"
             </li>
           ))}
         </ul>}
+      <Switch on={view.hot} label="Show visitors what's hot" shown busy={busy} onFlip={() => void change({ op: "hot", hot: !view.hot })} />
+      <p className="t-small lab-note">Visitors see "Hot now" and a piece's numbers once it has 20 plays in 7 days.</p>
     </section>
   );
 }

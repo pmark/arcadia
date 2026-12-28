@@ -56,6 +56,8 @@ up when you need it.
   for each played piece, including the sites where it ran. Counts start after
   you publish this version and use no cookies or visitor IDs. New players are
   counted per browser: it remembers only that it has played the piece.
+  Visitors see **Hot now** and a piece's numbers once it has 20 plays in 7
+  days. **Show visitors what's hot** in Your site turns that off.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,

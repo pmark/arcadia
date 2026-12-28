@@ -92,6 +92,7 @@ try {
         const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 400, hasTouch: width < 400 });
         let assets = up;
         const counted = [];
+        let hot = null;
         let release;
         const hold = new Promise((done) => { release = done; });
         const env = { get ASSETS() { return assets; }, STORE: {
@@ -109,6 +110,7 @@ try {
           if (path === "/embeds/") return route.fulfill({ contentType: "text/html", body: embedLines });
           if (path.startsWith("/preview/")) return preview(route, build.dir);
           if (path === "/_lab/plays") return route.fulfill({ status: 204 });
+          if (path === "/hot.json" && hot) return route.fulfill({ json: { pieces: hot } });
           return fulfill(route, own.fetch(await asRequest(route)));
         });
         try {
@@ -131,6 +133,19 @@ try {
           await page.goto(`${borrower}/`);
           await expect(page.getByRole("link", { name: /My shop/ }).first()).toBeVisible();
           await expect(page.getByRole("link", { name: /A post/ }).first()).toBeVisible();
+          // Quiet: the built file names the shown experiments without numbers, so nothing shows. Then a hot one.
+          await expect(page.locator(".hot, .count")).toHaveCount(0);
+          hot = [{ id: "rush", title: "Rush <b>hour</b>", plays: 1240, newcomers: 310, growth: 48 }];
+          const words = "About 1,240 plays this week, 310 new players, up 48% on the week before";
+          await page.goto(`${borrower}/`);
+          await expect(page.getByRole("region", { name: "Hot now" }).getByText(words)).toBeVisible();
+          await expect(page.locator('article[data-piece="rush"] .count').first()).toHaveText(words);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `hot now fits at ${width}`);
+          await page.getByRole("region", { name: "Hot now" }).getByRole("link", { name: "Rush <b>hour</b>" }).click();
+          await expect(page).toHaveURL(`${borrower}/rush/`);
+          await expect(page.locator(".count")).toHaveText(words);
+          hot = null;
+          await page.goto(`${borrower}/`);
           const borrowed = page.locator('article[data-from="tide"]');
           await expect(borrowed.getByText("From Juniper")).toBeVisible();
           const embed = borrowed.frameLocator("iframe.borrowed");

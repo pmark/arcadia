@@ -24,7 +24,7 @@ export const OUT = "public-site";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
-const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "feed.xml", "index.html"]);
+const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
 const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
 /** A piece's picture, site/covers/<id>.<one of these>. SVG stays home: opened directly it could run on the site. */
 const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
@@ -431,6 +431,8 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
   writeFileSync(join(work, "embed.js"), HERE("embed.js").replace("/* SIZES */ {}", JSON.stringify(Object.fromEntries(EMBED_SHOWS.map((show) => [show, { css: EMBED_SIZES[show].css }])))));
   writeFileSync(join(work, "site.js"), HERE("site.js"));
   writeFileSync(join(work, "lab-site.json"), siteList(site, shown));
+  // The experiments whose plays visitors may see; the Worker adds the numbers. Off in site.json, there's no file.
+  if (site.hot !== false) writeFileSync(join(work, "hot.json"), `${JSON.stringify({ pieces: played.map((p) => ({ id: p.id, title: p.title })) })}\n`);
   writeFileSync(join(work, "site.css"), siteCss(look));
   mkdirSync(join(work, "fonts"));
   for (const font of ["public-sans.woff2", "OFL.txt"]) copyFileSync(new URL(`./site/fonts/${font}`, import.meta.url), join(work, "fonts", font));

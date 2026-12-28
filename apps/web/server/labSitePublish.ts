@@ -109,7 +109,7 @@ export function unexpected(files: string[], want: Expected, webTypes: Set<string
     const parts = file.split("/");
     if (parts.some((s) => !s || s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) || KEPT_FILE.test(parts.at(-1)!)) return false;
     const [top, second] = parts;
-    if (parts.length === 1) return ["index.html", "site.css", "site.js", "embed.js", "lab-site.json", "feed.xml", "_headers"].includes(top);
+    if (parts.length === 1) return ["index.html", "site.css", "site.js", "embed.js", "lab-site.json", "hot.json", "feed.xml", "_headers"].includes(top);
     if (top === "fonts") return file === "fonts/public-sans.woff2" || file === "fonts/OFL.txt";
     if (!webTypes.has(extname(file).toLowerCase())) return false;
     if (top === "play") return played && (parts.length === 2 ? ["shell.js", "shell.css"].includes(second) : parts.length === 3 && want.experiments.has(second) && parts[2] === "index.html");
@@ -140,6 +140,7 @@ export function changesAgainst(doc: Doc, live: Doc | null, built: string[], titl
   }
   for (const [id, { p }] of pagesWas) if (!pagesNow.has(id)) pages.push(`Taken off: ${pageTitle(p)}`);
   if (live && JSON.stringify(doc.look ?? "newsprint") !== JSON.stringify(live.look ?? "newsprint")) pages.push("Every page: the look changes");
+  if (live && (doc.hot !== false) !== (live.hot !== false)) pages.push(doc.hot !== false ? "Every page: visitors see what's hot" : "Every page: play numbers are hidden from visitors");
   return {
     live: live !== null,
     pages,

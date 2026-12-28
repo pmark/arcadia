@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import worker, { LabStore } from "../templates/lab/worker/index.js";
 import { parsePlayCounts } from "../apps/web/server/labSitePublish.ts";
 
-function fixture() {
+function fixture(hotFile = true) {
   const db = new DatabaseSync(":memory:");
   const sql = { exec: (query: string, ...args: (string | number)[]) => ({
     toArray: () => db.prepare(query).all(...args)
@@ -16,7 +16,7 @@ function fixture() {
   } } });
   const forwarded = vi.fn((request: Request) => store.fetch(request));
   const env = {
-    ASSETS: { fetch: (request: Request) => new URL(request.url).pathname === "/play/game/" ? new Response("<p>game</p>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 404 }) },
+    ASSETS: { fetch: (request: Request) => new URL(request.url).pathname === "/hot.json" && hotFile ? Response.json({ pieces: [{ id: "game", title: "Game" }, { id: "quiet", title: "Quiet" }] }) : ["/play/game/", "/play/quiet/", "/play/gone/"].includes(new URL(request.url).pathname) ? new Response("<p>game</p>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 404 }) },
     STORE: { idFromName: (name: string) => name, get: () => ({ fetch: forwarded }) },
     PLAY_READ_KEY: "test-only"
   };
@@ -25,7 +25,8 @@ function fixture() {
     method: "POST", headers: { "x-lab-play": signal, cookie: "visitor=1", "user-agent": "browser details", "cf-connecting-ip": "192.0.2.1", referer: "https://borrower.test/private" }
   }), env);
   const read = (key: string) => worker.fetch(new Request(url, { headers: { authorization: `Bearer ${key}` } }), env);
-  return { db, post, read, forwarded };
+  const hot = () => worker.fetch(new Request("https://maker.test/hot.json"), env);
+  return { db, post, read, hot, forwarded };
 }
 
 describe("Lab Worker play totals", () => {
@@ -83,6 +84,47 @@ describe("Lab Worker play totals", () => {
       vi.useRealTimers();
       db.close();
     }
+  });
+
+  it("tells visitors only what's hot: shown pieces with 20 plays in 7 days, the recent first, with growth", async () => {
+    const { db, post, hot } = fixture();
+    const play = async (piece: string, times: number, fresh = 0) => {
+      for (let i = 0; i < times; i++) await post(`piece=${piece}&host=maker.test&plays=1&seconds=0&new=${i < fresh ? 1 : 0}`);
+    };
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+      await play("game", 20);
+      vi.setSystemTime(new Date("2026-12-27T12:00:00Z"));
+      await play("game", 30, 12);
+      await play("quiet", 19);
+      await play("gone", 40);
+      const answer = await hot();
+      expect(answer.headers.get("cache-control")).toBe("public, max-age=300");
+      expect(await answer.json()).toEqual({ pieces: [{ id: "game", title: "Game", plays: 30, newcomers: 12, growth: 50 }] });
+      // What was played today is hotter than as much a few days ago; new plays show within 5 minutes.
+      vi.setSystemTime(new Date("2026-12-29T12:00:00Z"));
+      await play("quiet", 11);
+      expect((await (await hot()).json()).pieces.map((p: { id: string; growth: number | null }) => [p.id, p.growth])).toEqual([["quiet", null], ["game", 50]]);
+      await play("game", 20);
+      expect((await (await hot()).json()).pieces[0].id).toBe("quiet");
+      vi.setSystemTime(new Date("2026-12-29T12:06:00Z"));
+      expect((await (await hot()).json()).pieces.map((p: { id: string }) => p.id)).toEqual(["game", "quiet"]);
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it("tells visitors nothing when the operator turned it off, and no numbers when the counter fails", async () => {
+    const off = fixture(false);
+    expect((await off.hot()).status).toBe(404);
+    expect(off.forwarded).not.toHaveBeenCalled();
+    off.db.close();
+    const broken = fixture();
+    broken.forwarded.mockRejectedValue(new Error("down"));
+    expect((await (await broken.hot()).json()).pieces.every((p: { plays?: number }) => p.plays === undefined)).toBe(true);
+    broken.db.close();
   });
 
   it("counts a flood of made-up sites as unknown, so the table and the answer stay small", async () => {

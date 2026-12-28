@@ -32,6 +32,7 @@ site until its piece is listed here with `"shown": true`.
 | `address` | The site's own `https:` address, optional. With it the feed's addresses are absolute. |
 | `maker` | Who made the site, for the feed. Default: `name`. |
 | `look` | `newsprint` (the default) or `night`, each a file in `scripts/site/looks/`; or a look made from words, `{ "label", "base": "newsprint" \| "night", "scheme": "light" \| "dark", "colors": { "paper": "#rrggbb", … } }`, which takes its shape and any colour it leaves out from `base`. A look sets type, colour and shape only; it never changes a piece, its size, its place or its words. The Operator app checks a made look's words reach 4.5:1 on their ground before it saves one. |
+| `hot` | `false` keeps play numbers from visitors. Otherwise a piece with at least 20 plays in the last 7 days shows about how many, its new players and its growth, and the front page opens with the three hottest ("Hot now"). |
 | `pages` | The site's pages, below. Missing means one front page with every shown piece. |
 | `pieces` | One entry per piece. |
 
