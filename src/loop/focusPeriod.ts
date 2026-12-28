@@ -48,12 +48,14 @@ export function holdFocusNotices(store: LoopStore, notices: FocusRecap["held"]):
 
 export function finishFocus(store: LoopStore, since: string, env: NodeJS.ProcessEnv, now: Date) {
   // The projection reads the cards journal, so compute it outside its write lock.
-  const current = store.readCards().focus;
+  const { focus: current, lastFocusRecap } = store.readCards();
+  if (lastFocusRecap?.since === since) return lastFocusRecap.recap;
   if (!current || current.since !== since) throw new Error("This focus already ended or changed on another device.");
   const snapshot = readWorkSnapshot(store, env, now);
   const order = focusOrder(store, env, now, snapshot);
   const returns = focusReturns(snapshot, since);
   return store.updateCards((file) => {
+    if (file.lastFocusRecap?.since === since) return file.lastFocusRecap.recap;
     const focus = file.focus;
     if (!focus || focus.since !== since) throw new Error("This focus already ended or changed on another device.");
     const unanswered = focusAlerts(focus, order, file.cards);
@@ -64,6 +66,7 @@ export function finishFocus(store: LoopStore, since: string, env: NodeJS.Process
     recap.unanswered = unanswered;
     recap.held.push(...returns.held);
     recap.recordsUnknown = returns.recordsUnknown;
+    file.lastFocusRecap = { since, recap };
     delete file.focus;
     return recap;
   });

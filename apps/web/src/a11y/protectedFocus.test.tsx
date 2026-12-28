@@ -115,7 +115,7 @@ describe("protecting a focus", () => {
       held: [{ id: "routine", title: "Routine update", project: "arcadia" }, { id: "blocker", title: "Blocker that can wait", project: "ppn" }],
       unanswered: [alert],
       gaps: [{ from: CHANGED, to: DUE }]
-    }));
+    })).mockRejectedValueOnce(new TypeError("Connection interrupted"));
     await draw({ protectedFocus: async () => ({ period, alert }), endFocus });
     expect(document.querySelector(".protected-focus")).not.toBeNull();
     expect(document.querySelector(".chrome")).toBeNull();
@@ -126,6 +126,7 @@ describe("protecting a focus", () => {
     await press("Review decision");
     expect(document.body.textContent).toContain("Short");
     await press("End focus");
+    expect(endFocus).toHaveBeenCalledTimes(2);
     expect(endFocus).toHaveBeenCalledWith(CHANGED);
     expect(document.querySelector("h1")?.textContent).toBe("Back from focus");
     expect(document.body.textContent).toContain("2 held updates");

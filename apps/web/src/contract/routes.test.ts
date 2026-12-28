@@ -44,8 +44,10 @@ describe("operator routes", () => {
       const { period } = await ROUTES.beginFocus.call(source, {}, query, target);
       expect(await ROUTES.protectedFocus.call(source)).toMatchObject({ period });
       await expect(ROUTES.endFocus.call(source, {}, query, { since: "2026-12-01T00:00:00Z" })).rejects.toThrow(/changed/);
-      await expect(ROUTES.endFocus.call(source, {}, query, { since: period.since })).resolves.toMatchObject({ held: [] });
+      const recap = await ROUTES.endFocus.call(source, {}, query, { since: period.since });
+      expect(recap.held).toEqual([]);
       await expect(ROUTES.protectedFocus.call(source)).resolves.toBeNull();
+      await expect(ROUTES.endFocus.call(source, {}, query, { since: period.since })).resolves.toEqual(recap);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

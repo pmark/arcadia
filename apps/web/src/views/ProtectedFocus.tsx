@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useRead, useWrite } from "../client/data.tsx";
+import { useBump, useRead, useWrite } from "../client/data.tsx";
 import { endProtectedFocus, type ProtectedFocus as Focus } from "../client/protectedFocus.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
@@ -34,6 +34,7 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
   const [asked, setAsked] = useState(false);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const { run, busy, error } = useWrite();
+  const bump = useBump();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
@@ -89,11 +90,17 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
           <button type="button" className="btn" disabled={busy} onClick={() => {
             if (!onEnd) return endProtectedFocus();
             void run(async (source) => {
-              if (!source.endFocus) throw new Error("The host couldn't end focus.");
-              const recap = await source.endFocus(focus.since);
+              const end = source.endFocus?.bind(source);
+              if (!end) throw new Error("The host couldn't end focus.");
+              const recap = await end(focus.since).catch((error: unknown) => {
+                // A lost HTTP response can follow a successful End focus.
+                if (error instanceof TypeError) return end(focus.since);
+                throw error;
+              });
               endProtectedFocus();
               onEnd(recap);
-            });
+              return true;
+            }).then((finished) => { if (!finished) bump(); });
           }}>End focus</button>
         </div>
         {error && <p role="alert">{error.message}</p>}

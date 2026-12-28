@@ -133,6 +133,7 @@ describe("the live focus firewall", () => {
     expect(recap.held.map(({ id }) => id)).toEqual([routine.id, laterCard.id]);
     expect(recap.unanswered).toMatchObject([{ cardId: expiring.id }]);
     expect(recap.gaps).toContainEqual({ from: at(15).toISOString(), to: at(55).toISOString() });
+    expect(restart().endFocus(focus.period.since)).toEqual(recap);
     expect(api.protectedFocus()).toBeNull();
     expect(pings).toHaveLength(1);
     await api.pollWorkers(deps);

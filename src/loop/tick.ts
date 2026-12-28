@@ -1539,7 +1539,15 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const at = now();
   const quiet = deps.quietNow?.(at) === true;
   const focus = deps.store.readCards().focus;
-  const order = focus ? focusOrder(deps.store, deps.env ?? process.env, at) : [];
+  let order: ReturnType<typeof focusOrder> = [];
+  if (focus) {
+    try {
+      order = focusOrder(deps.store, deps.env ?? process.env, at);
+    } catch (error) {
+      // Unreadable priority can never make a card urgent or stop otherwise independent work.
+      process.stderr.write(`Focus priority couldn't be read: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  }
   return deps.store.updateCards((file) => {
     if (file.focus) {
       const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];

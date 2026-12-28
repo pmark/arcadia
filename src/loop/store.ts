@@ -20,7 +20,7 @@ import path from "node:path";
 import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings, type PersonaId } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
-import type { FocusRecord } from "./focusFirewall.js";
+import type { FocusRecap, FocusRecord } from "./focusFirewall.js";
 import { cardWaitScopes, trackCardWaitScopes, trackTaskWaitContinuity } from "./waitContinuity.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
@@ -53,6 +53,7 @@ export interface CardsFile {
   cards: DecisionCard[];
   batches: CardBatch[];
   focus?: FocusRecord;
+  lastFocusRecap?: { since: string; recap: FocusRecap };
 }
 
 export interface LoopDiscordConfig {
@@ -304,7 +305,7 @@ export class LoopStore {
       if (at <= from) return;
       const previous = focus.lastWatch ? Date.parse(focus.lastWatch) : last;
       const restarted = previous < processStartedAt && processStartedAt <= now.getTime();
-      if (!Number.isFinite(previous) || restarted || now.getTime() - previous > watchGapMinutes * 60_000) focus.gaps.push({ from, to: at });
+      if (!Number.isFinite(previous) || restarted || now.getTime() - Date.parse(from) > watchGapMinutes * 60_000) focus.gaps.push({ from, to: at });
       focus.lastWatch = at;
     });
     return watchingSince;
