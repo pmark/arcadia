@@ -138,3 +138,60 @@ test("a maker that hangs without answering is the same as no: after 8 seconds th
   await expect(page.locator("[data-borrow]")).toHaveCount(0, { timeout: 12_000 });
   await expect(page.locator("iframe")).toHaveCount(0);
 });
+
+// Two galleries: this site's own piece then two borrowed ones, and only the two borrowed ones.
+async function galleries(): Promise<string> {
+  const gallery = (id: string, pieces: string[]) => ({ id, layout: "gallery", places: pieces.map((piece) => ({ piece, size: "large" })) });
+  return listen(
+    makeLab("galleries", { name: "Rowan's Lab", pages: [{ id: "home", layout: "front" }, gallery("mixed", ["own", "comet", "tide"]), gallery("lent", ["comet", "tide"])], pieces: [{ id: "own", shown: true }, borrowed("comet", "Pocket Comet"), borrowed("tide", "Tide Clock")] }, [["own", "Own Thing"]]),
+    "localhost"
+  );
+}
+
+test("a gallery's Next passes over a piece that left, and a gallery of borrowed pieces opens one still offered", async ({ page, context }) => {
+  const at = await galleries();
+  await makerIs(context, gone);
+  await page.goto(`${at}/mixed/`);
+  await expect(page.locator('[data-from="comet"]')).toHaveCount(0);
+  await page.locator(".gallery a.quiet", { hasText: "Next" }).click();
+  await expect(piece(page, "tide").locator("iframe.borrowed")).toBeVisible();
+  expect(pathOf(page.url())).toBe("/mixed/tide/");
+  await page.goto(`${at}/lent/`);
+  await expect(piece(page, "tide").locator("iframe.borrowed")).toBeVisible();
+  expect(pathOf(page.url())).toBe("/lent/tide/");
+});
+
+test("two offered pieces whose frames never answer don't send a gallery back and forth", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  const at = await galleries();
+  await makerIs(context, up);
+  await context.route(`${MAKER}/embed/**`, (route) => route.fulfill({ contentType: "text/html", body: "<p>Not a piece</p>" }));
+  await page.goto(`${at}/lent/`);
+  await page.waitForURL("**/lent/tide/", { timeout: 20_000 });
+  await expect(page.locator("iframe")).toHaveCount(0, { timeout: 20_000 });
+  expect(pathOf(page.url())).toBe("/lent/tide/");
+});
+
+test("without its script, a gallery of borrowed pieces still links to the maker", async ({ browser }) => {
+  const at = await galleries();
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto(`${at}/lent/`);
+  await expect(page.locator(".gallery").getByRole("link", { name: "Pocket Comet, on juniper.example" })).toBeVisible();
+  await context.close();
+});
+
+test("a borrowed piece stays in a sandboxed Preview, whose frames all speak as null", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await makerIs(context, up);
+  await context.route(`${borrower}/**`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": "sandbox allow-scripts allow-forms allow-popups" } });
+  });
+  await page.goto(`${borrower}/`);
+  expect(await page.evaluate(() => self.origin)).toBe("null");
+  const frame = piece(page, "comet").locator("iframe.borrowed");
+  await expect(frame).toBeVisible();
+  await page.waitForTimeout(13_000);
+  await expect(frame).toBeVisible();
+});

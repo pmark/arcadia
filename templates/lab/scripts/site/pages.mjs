@@ -178,8 +178,10 @@ function layoutBody(page, places, up, extra = {}) {
   const big = places[i];
   if (!big) return `${heading}\n      <p>Nothing here yet.</p>`;
   const steps = [i > 0 ? `<a class="quiet" href="${stop(places[i - 1])}">Previous</a>` : "", i < places.length - 1 ? `<a class="quiet" href="${stop(places[i + 1])}">Next</a>` : ""].join("");
+  // Without its script the page keeps a borrowed piece hidden, so an open stop that is one still links to its maker.
+  const plain = borrow(big.piece) ? `\n      <noscript><p><a href="${escape(big.piece.address)}">${escape(big.piece.title)}, on ${escape(host(big.piece.address))}</a></p></noscript>` : "";
   const strip = places.map((p, n) => `<a href="${stop(p)}"${n === i ? ' aria-current="true"' : ""}${borrow(p.piece)}>${art(p.piece, up)}<span>${escape(p.piece.title)}</span></a>`).join("\n        ");
-  return `      <h1 class="page-title hidden">${escape(page.title)}</h1>\n      <div class="gallery">\n${card(big, up, { long: true, more: steps })}\n      </div>\n      <nav class="strip" aria-label="Browse ${escape(page.title)}">\n        ${strip}\n      </nav>`;
+  return `      <h1 class="page-title hidden">${escape(page.title)}</h1>\n      <div class="gallery">\n${card(big, up, { long: true, more: steps })}${plain}\n      </div>\n      <nav class="strip" aria-label="Browse ${escape(page.title)}">\n        ${strip}\n      </nav>`;
 }
 
 /** Every page of the site, as { path: html }: each layout page (and its wall filters or gallery stops), and each own piece's page. */

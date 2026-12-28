@@ -118,7 +118,8 @@ fonts load from the frame's opaque origin), and its shell a CSP that frames
 only the site's files. Every page of the site answers `frame-ancestors
 'self'`, so with `"embed": false` no other site can frame the piece, its page,
 its shell or its files, however many such pieces there are. Only a piece others
-may embed gets the two rules that let any site frame its shell and files.
+may embed gets the two rules that let any page frame its shell and files, a
+sandboxed one (such as another operator's Preview) included.
 Cloudflare reads up to 100 rules, so up to 46 experiments may be embeddable at
 once; a build with more stops and says so.
 

@@ -70,7 +70,7 @@ describe("a piece's shell and its raw files", () => {
         const res = await fetch(`${s.url}${file}`, { headers: { origin: "null" } });
         expect(res.status, file).toBe(200);
         const csp = res.headers.get("content-security-policy") ?? "";
-        expect(csp, file).toBe(`sandbox ${PIECE_SANDBOX}; frame-ancestors *`);
+        expect(csp, file).toBe(`sandbox ${PIECE_SANDBOX}`);
         expect(csp, file).not.toContain("allow-same-origin");
         expect(res.headers.get("access-control-allow-origin"), file).toBe("*");
         expect(res.headers.get("x-content-type-options"), file).toBe("nosniff");
@@ -92,7 +92,7 @@ describe("a piece's shell and its raw files", () => {
     buildSite(dir);
     const s = await serve(dir);
     try {
-      for (const file of ["/play/game/", "/pieces/game/", "/pieces/game/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).toMatch(/frame-ancestors \*$/);
+      for (const file of ["/play/game/", "/pieces/game/", "/pieces/game/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).not.toMatch(/frame-ancestors/);
       for (const file of ["/play/quiet/", "/pieces/quiet/", "/pieces/quiet/part.mjs"]) expect((await fetch(`${s.url}${file}`)).headers.get("content-security-policy"), file).toMatch(/frame-ancestors 'self'$/);
       // Nothing else on the way says no to a frame.
       for (const file of ["/play/game/", "/pieces/game/"]) expect((await fetch(`${s.url}${file}`)).headers.get("x-frame-options")).toBeNull();

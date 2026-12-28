@@ -41,23 +41,24 @@ export const MAX_HEADER_RULES = 100;
  * a rule below detaches that: a piece with embedding off needs no rule of its own, so any number of them hold.
  * A piece's raw files (/pieces/<id>/*, and the shared /pieces/_lab/*) are sandboxed by CSP and readable from the
  * frame's opaque origin, so module scripts and fonts load. Its shell (/play/<id>/*) may frame only this site's files.
- * Only a piece whose embedding is on gets the two rules that let any site's page frame its shell and raw files
- * (frame-ancestors checks every page above). /embed/* holds only such pieces, so any site may frame it.
+ * Only a piece whose embedding is on gets the two rules that let any page frame its shell and raw files
+ * (frame-ancestors checks every page above). /embed/* holds only such pieces, so any page may frame it. Those rules
+ * leave frame-ancestors out: its `*` still refuses a sandboxed page, such as another operator's Preview.
  * Cloudflare applies rules in the byte order of their paths, so they are written in that order, and each rule
  * that sets a policy first detaches the one an earlier rule set (`! Name`): two policies never join.
  */
 export function siteHeaders(experiments) {
-  const ancestors = (embed) => (embed ? "*" : "'self'");
+  const ancestors = (embed) => (embed ? "" : "; frame-ancestors 'self'");
   const csp = (policy) => ["! Content-Security-Policy", `Content-Security-Policy: ${policy}`];
   // A piece's own rules change only the policy; the rest comes once from /pieces/* or /play/*.
-  const raw = (embed) => csp(`sandbox ${PIECE_SANDBOX}; frame-ancestors ${ancestors(embed)}`);
-  const shell = (embed) => csp(`default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${ancestors(embed)}`);
+  const raw = (embed) => csp(`sandbox ${PIECE_SANDBOX}${ancestors(embed)}`);
+  const shell = (embed) => csp(`default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'${ancestors(embed)}`);
   const referrer = "Referrer-Policy: no-referrer";
   const anywhere = ["Access-Control-Allow-Origin: *", "Cross-Origin-Resource-Policy: cross-origin"];
   const rules = [
     ["/*", ["X-Content-Type-Options: nosniff", "Content-Security-Policy: frame-ancestors 'self'"]],
     ["/embed.js", anywhere],
-    ["/embed/*", [...csp("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; base-uri 'self'; form-action 'none'; frame-ancestors *"), referrer]],
+    ["/embed/*", [...csp("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; base-uri 'self'; form-action 'none'"), referrer]],
     ["/lab-site.json", anywhere],
     ["/pieces/*", [...raw(false), ...anywhere, referrer]],
     ["/pieces/_lab/*", raw(true)],

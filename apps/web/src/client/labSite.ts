@@ -87,8 +87,10 @@ export function fixtureLabSite(): LabSiteClient {
       else if (c.op === "borrow") {
         const p = OTHER.site.pieces.find((x) => x.id === c.piece);
         if (!p) throw new Error(`${c.piece} isn't offered.`);
-        pieces((l) => [...l, piece({ id: p.id, kind: "borrowed", title: p.title, line: p.line, address: p.page, maker: OTHER.site.maker })]);
-        return { ...said(`Added ${p.title} by ${OTHER.site.maker}.`), undo: { op: "remove-piece", piece: p.id } };
+        let id = p.id;
+        for (let n = 2; view.pieces.some((x) => x.id === id); n++) id = `${p.id}-${n}`;
+        pieces((l) => [...l, piece({ id, kind: "borrowed", title: p.title, line: p.line, address: p.page, maker: OTHER.site.maker })]);
+        return { ...said(`Added ${p.title} by ${OTHER.site.maker}.`), undo: { op: "remove-piece", piece: id } };
       } else if (c.op === "edit-post" || c.op === "edit-piece") pieces((l) => l.map((p) => (p.id !== c.piece ? p : c.op === "edit-post" ? { ...p, words: c.words } : { ...p, title: c.title, line: c.line || null })));
       else if (c.op === "remove-piece") pieces((l) => l.filter((p) => p.id !== c.piece));
       else if (c.op === "ask") throw new Error("Iris needs the host; on fixtures your words are kept, and tapping still works.");
