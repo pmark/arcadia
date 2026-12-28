@@ -7,27 +7,40 @@
  * Left alone, it goes round by itself: one short status report after another
  * (tour.ts), with the view on what each is about.
  *
- * A tap on a rover says what is happening there and opens the one calm screen
- * on it. The details say the same things in words, and stand in for the scene
- * wherever it can't be drawn. A view only: it answers nothing itself.
+ * One thing is asked at a time (Decide.tsx), and nothing looks like trouble
+ * without saying who has it. The list (WorldList.tsx) holds every fact the
+ * scene is drawn from and takes its place: when the operator chooses it, and
+ * wherever the scene can't be drawn.
  */
 import { useEffect, useRef, useState } from "react";
-import { useOverHttp, useRead } from "../client/data.tsx";
-import { href } from "../client/router.ts";
+import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
-import { Mark } from "../components/Mark.tsx";
+import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
-import { Scope } from "../components/Scope.tsx";
+import type { FlowPr } from "../contract/prFlow.ts";
+import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
+import { Decide, SomethingElse, useSay } from "./Decide.tsx";
+import { usePendingAnswer } from "../client/answerSoon.ts";
+import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches } from "../client/launches.ts";
+import { groundedWords, sequenceWords, withLaunches } from "./launching.ts";
+import { careFor, decisionOf, waitKey, type Does } from "./decision.ts";
+import { frontUrgent, inPlainWords, pickFront } from "./one.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
-import { HOLD_MS, tourOf, useTour, type Stop } from "./tour.ts";
-import { drawnRovers, worldGroups, worldOf, worldWords, type Rover, type World as Facts } from "./world.ts";
+import { HOLD_MS, launchedStops, tourOf, useTour, type Stop } from "./tour.ts";
+import { useMedia, WorldList } from "./WorldList.tsx";
+import { drawnRovers, MERGE, worldOf, worldWords, type World as Facts } from "./world.ts";
 
 /** Away this long, the operator comes back to the world, and sees what happened meanwhile. */
 export const AWAY_MS = 10 * 60_000;
 const SEEN_KEY = "arcadia.world.seen";
 const STILL_KEY = "arcadia.world.still";
+const LIST_KEY = "arcadia.world.list";
+/** "1" while the scene stands alone; "0" once it has, so the hint is given only the first time. */
+const BARE_KEY = "arcadia.world.bare";
+/** Long enough to fly there and see it go; also the least time between two moves of the view. */
+const LAUNCH_MS = 8_000;
 /** Home base's key: what needs the operator and belongs to no one project. */
 const HOME = "";
 
@@ -51,7 +64,11 @@ const wasAway = () => Date.now() - (lastSeen() ?? 0) > AWAY_MS;
 /** Inside the one calm screen, and on what; null in the world. Kept with the browser's own Back. */
 type Inside = { front: string | null } | null;
 /** Back in the world without the operator's own Back: this place in the browser's history forgets what was open. */
-const forget = () => insideNow() && window.history.replaceState(null, "");
+const forget = () => {
+  if (!insideNow()) return;
+  const { world: _, ...rest } = window.history.state as Record<string, unknown>;
+  window.history.replaceState(rest, "");
+};
 const insideNow = (): Inside => (window.history.state as { world?: Inside } | null)?.world ?? null;
 
 export function World({ recap }: { recap?: React.ReactNode } = {}) {
@@ -110,18 +127,45 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
 function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.ReactNode; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
   const facts = useOneFacts();
   const [later, keepLater] = useLater(facts);
-  const { portfolio, priority, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
+  const { portfolio, priority, flow, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
+  /** The project tapped, or home base. */
   const [close, setClose] = useState<string | null>(null);
-  const [details, setDetails] = useState(false);
-  const [flat, setFlat] = useState(false);
+  /** The scene can't be drawn here. */
+  const [undrawn, setUndrawn] = useState(false);
+  const [chose, setChose] = useState(() => read(LIST_KEY) === "1");
+  /** The list stands in the scene's place. */
+  const flat = undrawn || chose;
+  /** The operator tapped the open ground: nothing lies over the scene until they tap it again. */
+  const [clear, setClear] = useState(() => read(BARE_KEY) === "1");
+  const [hint, setHint] = useState(false);
+  const alone = clear && !flat;
+  const toggle = () => {
+    setHint(!clear && read(BARE_KEY) === null);
+    write(BARE_KEY, clear ? "0" : "1");
+    setClear(!clear);
+    // The tour goes straight on: this was no turn of the view.
+    setHeld(0);
+  };
   const [paused, setPaused] = useState(() => read(STILL_KEY) === "1");
   const [held, setHeld] = useState(0);
+  const [sheet, setSheet] = useState(false);
+  const [cheer, setCheer] = useState<Stop[]>([]);
+  /** "Not now" was said: nothing else is asked until they are ready, come back later, or something is urgent. */
+  const [rest, setRest] = useState(false);
+  const [showing, setShowing] = useState<string | null>(null);
+  const [elsewhere, setElsewhere] = useState(false);
+  const [sure, setSure] = useState<{ id: string; does: Does } | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const launches = useLaunches();
+  /** They zoomed out: the view stays over the whole plain, launches included, until they go back down. */
+  const [above, setAbove] = useState(false);
   const quiet = useReducedMotion() || paused;
   const overHttp = useOverHttp();
   // What finished since the last visit, or over the last day on a first one.
   const [from] = useState(() => new Date(since ?? Date.now() - 24 * 60 * 60_000));
   const handled = useHandled(from);
-  const releases = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null)).data ?? null;
+  const releaseRead = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null));
+  const releases = releaseRead.data ?? null;
   const words = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // Back from inside: the page says where the operator is now.
@@ -130,10 +174,12 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   }, [cameOut]);
 
   const known = ready && live && flowAnswer !== "reading";
-  const world = ready && portfolio.data ? worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" }) : null;
+  const projects = portfolio.data?.projects ?? [];
+  // Finished changes have a button of their own, so they are never one of the questions.
+  const asks = fronts.filter((item) => item.kind !== "merge");
+  const world = ready && portfolio.data ? withLaunches(worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases }), launches, projects) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
-  const left = world ? world.rovers.length - drawn.length : 0;
   // The scene waits for the first full read, so its replay starts from facts. After that it stays while Arcadia is out of reach, and says so.
   const started = useRef(false);
   if (known) started.current = true;
@@ -141,168 +187,293 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const sentence = lost || (world ? worldWords(world) : "One moment.");
   const rover = world?.rovers.find(({ slug }) => slug === close) ?? null;
   const base = close === HOME ? world?.home ?? null : null;
+  const visiting = rover || base ? close : null;
 
-  // The tour waits while the operator reads, turns the view or writes, and while nothing current can be shown.
-  const reading = opened(rover, base, close) !== null || details || flat || !!lost;
-  const stops = world ? tourOf({ world, projects: portfolio.data?.projects ?? [], drawn, handled, releases, now: new Date() }) : [];
-  const tour = useTour(stops, !quiet && !reading && !held && !!world?.rovers.length);
-  const stop = !reading && world?.rovers.length ? tour.stop : null;
+  // One thing at a time: what they tapped, else what is already in front, else the first that isn't put off.
+  const tapped = rover ? rover.front : (base?.front ?? null);
+  const pressing = rest || above ? asks.filter((item) => !later.has(item.key) && frontUrgent(item, priority.data ?? null, Date.now())) : asks;
+  const front = lost || flat ? null : visiting !== null ? (asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
+  const decision = front ? decisionOf(front, projects) : null;
+  const frontKey = visiting === null ? (front?.key ?? null) : null;
+  useEffect(() => {
+    // Whatever is in front stays there while it still needs the operator, whatever arrives.
+    if (frontKey) setShowing(frontKey);
+  }, [frontKey]);
+  const id = decision ? waitKey(decision) : null;
+  const say = useSay(projects, setRefused);
+
+  // Each finished change is its own OK to give; everything else is one request.
+  const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
+  // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
+  const busy = !!lost || sheet || elsewhere || refused !== null;
+  // A launch waits while an answer can still be undone, so its Undo stays in reach.
+  const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
+  const { act } = facts;
+  const bump = useBump();
+  const stops = world ? tourOf({ world, projects, drawn, handled, releases, now: new Date() }) : [];
+  // After "Not now" the first report doesn't ask again.
+  if (stops.length && asks.length > 0 && !world!.unchecked) stops[0] = { ...stops[0], title: asks.length === 1 ? "One thing is here when you're ready." : `${asks.length} things are here when you're ready.` };
+  const touring = !busy && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
+  const tour = useTour(stops, !quiet && touring && !held && !cheer.length);
+  // What merges while the operator is here is seen first: each project's own launch, then on as before.
+  const launched = !busy && !undoing && cheer.length ? cheer[0] : null;
+  const stop = launched ?? (touring ? tour.stop : null);
+  // Followed one by one, each keeps the view for a while; from above they all go as soon as each is confirmed.
+  useEffect(() => {
+    if (!launched) return;
+    const timer = window.setTimeout(() => setCheer((left) => (above ? [] : left.slice(1))), above ? LAUNCH_MS + 3_000 : LAUNCH_MS);
+    return () => window.clearTimeout(timer);
+  }, [launched, above, above ? cheer.length : 0]);
+  useEffect(() => hearLanded(flow), [flow]);
+  const next = launches.find(({ state }) => state === "sending") ?? launches.find(underWay) ?? null;
+  const counting = useSteady(next && (drawn.some(({ slug }) => slug === next.pr.project) ? next.pr.project! : HOME));
+  const launching = !busy && !undoing && (!!next || cheer.length > 0);
+  const grounded = launching || undoing ? null : groundedWords(launches, projects, flow);
+  const over = !undoing && launches.length > 0 && !next && !cheer.length && !grounded;
+  useEffect(() => {
+    if (!over) return;
+    // The host's list is read before this, so what it just confirmed has had its launch.
+    const timer = window.setTimeout(forgetLaunches, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [over]);
+  // The scene waits while a sheet covers it, so a launch is seen from its start.
+  // A merge can also be confirmed after the sheet is closed.
+  const seen = useRef<Set<string> | null>(null);
+  const landedKeys = world && known ? [world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ key }) => key)).join("\n") : null;
+  useEffect(() => {
+    if (landedKeys === null || !world) return;
+    const first = !seen.current;
+    seen.current ??= new Set(landedKeys.split("\n"));
+    if (sheet || first) return;
+    const news = launchedStops(world, seen.current);
+    landedKeys.split("\n").forEach((key) => seen.current!.add(key));
+    if (!news.length) return;
+    setClose(null);
+    setCheer((left) => [...left, ...news]);
+    // `world` is made anew on every render; what landed is what counts.
+  }, [sheet, landedKeys]);
   useEffect(() => {
     if (!held) return;
     const timer = window.setTimeout(() => setHeld(0), HOLD_MS);
     return () => window.clearTimeout(timer);
   }, [held]);
+  // A visit with nothing to decide has no button to end it: it ends by itself, and the tour goes on.
+  const looking = visiting !== null && (!decision || alone);
+  useEffect(() => {
+    if (!looking) return;
+    const timer = window.setTimeout(() => setClose(null), HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [looking, close, held]);
 
-  // Focus goes to what was opened, and back to the scene's own words when it is closed or over.
   const facing = flat && !lost ? world : null;
   useEffect(() => {
     // Without the scene the list is what was seen, so time away counts the same.
     if (facing) shown.current = facing;
   });
-  const chosen = opened(rover, base, close);
-  const was = useRef(chosen);
+  // The operator's own press took the button it was on away: focus goes to what stands there now.
+  const place = launching ? "launches" : grounded ? "grounded" : refused !== null ? "refused" : id ? `${id}:${sure?.id === id}` : "tour";
+  const was = useRef(place);
   useEffect(() => {
-    if (was.current === chosen) return;
-    was.current = chosen;
-    if (chosen !== null) document.getElementById("world-close")?.focus();
-    else if (document.activeElement === document.body) words.current?.focus();
-  }, [chosen]);
+    if (was.current === place) return;
+    was.current = place;
+    if (document.activeElement === document.body && !alone) (document.getElementById("world-ask") ?? words.current)?.focus();
+  }, [place, alone]);
+  /** Back over the whole plain, for as long as after a touch; the tour goes on from its start. */
+  const settle = () => {
+    setClose(null);
+    setCheer([]);
+    tour.first();
+    setHeld((n) => n + 1);
+  };
+  /** Up over everything, and it stays there: what launches goes on, and nothing takes the view back down. */
+  const zoomOut = () => {
+    setClose(null);
+    setSure(null);
+    setAbove(true);
+  };
+  const goTo = (slug: string) => {
+    setSure(null);
+    setAbove(false);
+    setClose(slug);
+  };
+  const escape = useRef(() => {});
+  useEffect(() => {
+    escape.current = () => {
+      if (alone) toggle();
+      else if (sure) setSure(null);
+      else if (visiting !== null) zoomOut();
+    };
+  });
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [role=dialog]")) return;
-      setClose(null);
-      setDetails(false);
+      escape.current();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const open = (front: string | null) => {
+  const open = (key: string | null) => {
+    setElsewhere(false);
+    // Merging is done right here, on the sheet, and its launch is seen from here.
+    if (key === MERGE) {
+      if (later.has(MERGE)) keepLater(new Set([...later].filter((other) => other !== MERGE)));
+      window.location.hash = MERGE_HASH;
+      return;
+    }
     // Opening what was put off brings it forward again.
-    if (front && later.has(front)) keepLater(new Set([...later].filter((key) => key !== front)));
-    onOpen(front);
+    if (key && later.has(key)) keepLater(new Set([...later].filter((other) => other !== key)));
+    onOpen(key);
   };
-  const putOff = (front: string) => {
-    keepLater(new Set([...later, front]));
+  const putOff = (key: string) => {
+    keepLater(new Set([...later, key]));
+    setElsewhere(false);
+    setSure(null);
+    setShowing(null);
+    setRest(true);
+    settle();
+  };
+  const answer = (does: Does) => {
+    setElsewhere(false);
+    setSure(null);
+    if (does.kind === "open") return open(decision!.key);
+    // An answer from "Something else" is as deliberate as the first one.
+    if (elsewhere && careFor(decision!, does).twice) return setSure({ id: id!, does });
+    say(does);
+  };
+  /** Sends an agent to each, then says only what didn't start. */
+  const sendFixes = async (prs: readonly FlowPr[]) => {
+    forgetLaunches();
+    for (const { repo, number, headSha } of prs) {
+      const { ok, line } = await act({ move: "fix", repo, number, headSha }).catch(() => ({ ok: false, line: "" }));
+      if (!ok) setRefused(inPlainWords(line, projects, "The fix didn't start. The change is still in the merge list.").title);
+    }
+    bump();
+  };
+  const isReady = () => {
+    setRest(false);
+    setAbove(false);
+    // Everything was put off: it all comes back, one at a time.
+    if (asks.every(({ key }) => later.has(key))) keepLater(new Set());
     setClose(null);
   };
-  const listed = details || flat;
+  const shipped = releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null;
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
+  const other = (
+    <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
+      Something else
+    </button>
+  );
+  const at = grounded ? (grounded.at ?? HOME) : decision ? (decision.at ?? HOME) : null;
+  const look = above ? null : launching ? visiting ?? (launched ? launched.look : counting) : visiting ?? (at === null ? stop?.look ?? null : at === HOME || drawn.some(({ slug }) => slug === at) ? at : null);
 
   return (
-    <div className="world" data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost} still={paused} close={chosen} look={chosen ?? stop?.look ?? null} shown={shown} onPick={setClose} onTouch={() => setHeld((n) => n + 1)} onFail={() => setFlat(true)} />}
-      <h1 ref={words} className={lost || flat || (world?.unchecked && stop?.key !== "all") || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
+    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
+      {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
+      {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
+      <h1 ref={words} className={lost || flat || world?.unchecked || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
-      {listed && world && (
-        <section id="world-details" className="panel world-details" aria-label="Every project">
-          {world.home && (
-            <button type="button" className="one-row" onClick={() => setClose(HOME)}>
-              <span className="one-row-words t-heading">{world.home.title}</span>
+      {flat && world && <WorldList world={world} asked={asked} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
+      <div className="world-foot">
+      {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
+      {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
+      <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      {launching ? (
+        <div className="world-rest">
+          <Caption stop={{ key: launched?.key ?? next!.key, look: null, title: above && launches.length > 1 ? "Launching" : launched ? launched.title : "Counting down", said: [!(above && launches.length > 1) && launched?.said, launches.length > 1 && sequenceWords(launches)].filter(Boolean).join(" ") || "It lifts off when GitHub confirms the merge." }} label="Launches" />
+        </div>
+      ) : grounded ? (
+        <section className="panel world-ask" aria-labelledby="world-ask">
+          <h2 id="world-ask" className="t-title" tabIndex={-1}><span role="status">{grounded.title}</span></h2>
+          {grounded.lines.map((line) => <p key={line}>{line}</p>)}
+          <div className="world-three">
+            {grounded.again.length > 0 ? (
+              <button type="button" className="btn btn-primary btn-large" onClick={() => void startLaunches(grounded.again, act, bump)}>Try again</button>
+            ) : grounded.fix.length > 0 && (
+              <button type="button" className="btn btn-primary btn-large" onClick={() => void sendFixes(grounded.fix)}>{grounded.fix.length === 1 ? "Fix it" : "Fix them"}</button>
+            )}
+            <button type="button" className={grounded.again.length || grounded.fix.length ? "btn btn-large" : "btn btn-primary btn-large"} onClick={forgetLaunches}>{grounded.again.length || grounded.fix.length ? "Not now" : "OK"}</button>
+          </div>
+        </section>
+      ) : refused !== null ? (
+        <section className="panel world-ask" aria-labelledby="world-ask">
+          <h2 id="world-ask" className="t-title" tabIndex={-1}><span role="status">{refused}</span></h2>
+          <div className="world-three"><button type="button" className="btn btn-primary btn-large" onClick={() => setRefused(null)}>OK</button></div>
+        </section>
+      ) : decision ? (
+        <Decide key={id} decision={decision} project={projects.find(({ slug }) => slug === decision.project) ?? null} sure={sure?.id === id ? sure.does : null} onSure={(does) => setSure(does && { id: id!, does })} onSay={answer} onOpen={() => open(decision.key)} onLater={() => putOff(decision.key)} onElse={() => setElsewhere(true)} onDone={() => setClose(null)} />
+      ) : (
+        <div className="world-rest">
+          {rover && !flat && !lost ? <Caption stop={{ key: rover.slug, look: rover.slug, title: rover.name, said: rover.said }} label="What is happening here" /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
+          <div className="world-three">
+            {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
+            {!lost && other}
+          </div>
+        </div>
+      )}
+      </div>
+      {elsewhere && (
+        <SomethingElse decision={decision} projects={projects} at={visiting} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
+          {!undrawn && (
+            <button type="button" className="btn" onClick={() => {
+                write(LIST_KEY, chose ? "0" : "1");
+                setChose(!chose);
+                setClose(null);
+                setElsewhere(false);
+              }}>
+              {chose ? "Back to the rovers" : "Everything in a list"}
             </button>
           )}
-          {worldGroups(world.rovers).map(({ name, rovers }) => (
-            <div key={name}>
-              <h2 className="t-small world-group">{name}</h2>
-              <ul>
-                {rovers.map((item) => (
-                  <Scope key={item.slug} kind="project" brand={item.brand} as="li">
-                    <button type="button" className="one-row" aria-current={item.slug === close ? "true" : undefined} onClick={() => setClose(item.slug)}>
-                      <Mark brand={item.brand} size="md" fallback={item.name} decorative />
-                      <span className="one-row-words">
-                        <span className="t-heading">{item.name}</span>
-                        <span className="t-small">{item.said}</span>
-                      </span>
-                      {item.total > 0 && <span className="t-small one-glance">{`${item.done} of ${item.total}`}</span>}
-                    </button>
-                  </Scope>
-                ))}
-              </ul>
-            </div>
-          ))}
-          {!flat && left > 0 && <p className="t-small world-group">{left === 1 ? "One project here isn't in the scene." : `${left} projects here aren't in the scene.`}</p>}
-        </section>
+          {!flat && (
+            <button type="button" className="btn" aria-pressed={paused} onClick={() => {
+                write(STILL_KEY, paused ? "0" : "1");
+                setPaused(!paused);
+              }}>
+              Keep the rovers still
+            </button>
+          )}
+          {recap}
+        </SomethingElse>
       )}
-      {rover && <Close rover={rover} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />}
-      {base && (
-        <section className="panel world-close stack" aria-labelledby="world-close">
-          <h2 id="world-close" className="t-heading" tabIndex={-1}>{base.title}</h2>
-          <Moves front={base.front} later={base.later} onOpen={open} onLater={putOff} onClose={() => setClose(null)} />
-        </section>
-      )}
-      {stop && <Report stop={stop} at={tour.at} of={stops.length} onMove={tour.move} onOpen={stop.look && world?.rovers.some(({ slug }) => slug === stop.look) ? () => setClose(stop.look) : null} />}
-      <div className="world-bar">
-        {!flat && (
-          <button type="button" className="btn" aria-expanded={details} aria-controls={details ? "world-details" : undefined} onClick={() => {
-              // On a phone one rover's close-up covers the list, so asking for the list closes it.
-              setClose(null);
-              setDetails(!details || chosen !== null);
-            }}>
-            Details
-          </button>
-        )}
-        <button type="button" className="btn" onClick={() => open(null)}>
-          Say anything
-        </button>
-        {!flat && (
-          <button
-            type="button"
-            className="btn"
-            aria-pressed={paused}
-            onClick={() => {
-              write(STILL_KEY, paused ? "0" : "1");
-              setPaused(!paused);
-            }}
-          >
-            Pause
-          </button>
-        )}
-        {recap}
-      </div>
-      {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
-      <MergeDock button={false} />
     </div>
   );
 }
 
-/** What the operator opened, while it is still there to show. */
-const opened = (rover: Rover | null, base: Facts["home"], close: string | null) => (rover || base ? close : null);
+/** A place the view keeps for a while, however fast what it follows changes. */
+function useSteady(wanted: string | null): string | null {
+  const [kept, setKept] = useState(wanted);
+  const since = useRef(0);
+  useEffect(() => {
+    if (wanted === kept) return;
+    const timer = window.setTimeout(() => {
+      since.current = Date.now();
+      setKept(wanted);
+    }, kept === null ? 0 : Math.max(0, since.current + LAUNCH_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [wanted, kept]);
+  return kept ?? wanted;
+}
 
-/** One report of the tour. It isn't announced as it changes: the details hold the same, all at once. */
-function Report({ stop, at, of, onMove, onOpen }: { stop: Stop; at: number; of: number; onMove: (by: number) => void; onOpen: (() => void) | null }) {
-  const words = (
-    <>
-      <span className="t-heading">{stop.title}</span>
-      {stop.said && <span>{stop.said}</span>}
-      {stop.note && <span className="t-small world-note">{stop.note}</span>}
-    </>
-  );
+/** What the scene is showing, in a few quiet words. It isn't announced as it changes: the list holds the same, all at once. */
+function Caption({ stop, label }: { stop: Stop; label: string }) {
   return (
-    <section className="panel world-tour" aria-label={`Status report ${at + 1} of ${of}`}>
-      <button type="button" className="btn btn-quiet" aria-label="Previous report" onClick={() => onMove(-1)}>
-        <span aria-hidden="true">‹</span>
-      </button>
-      {onOpen ? (
-        <button key={stop.key} type="button" className="world-report" onClick={onOpen}>{words}</button>
-      ) : (
-        <div key={stop.key} className="world-report">{words}</div>
-      )}
-      <button type="button" className="btn btn-quiet" aria-label="Next report" onClick={() => onMove(1)}>
-        <span aria-hidden="true">›</span>
-      </button>
+    <section key={stop.key} className="world-caption" aria-label={label}>
+      <p className="t-heading">{stop.title}</p>
+      {stop.said && <p>{stop.said}</p>}
     </section>
   );
 }
 
 /** The drawing. Its library is asked for only here, so nothing of it loads while the world is off. */
-function Scene({ world, live, still, close, look, shown, onPick, onTouch, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onFail: () => void }) {
+function Scene({ world, live, still, close, look, quick, launch, shown, onPick, onTouch, onPlain, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; /** Launches: the view goes there without delay. */ quick: boolean; /** The merge being reported, as its report and its project; "hold" while a report waits, null when none does. */ launch: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onPlain: () => void; onFail: () => void }) {
   const place = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<RoverScene | null>(null);
   const quiet = useReducedMotion() || still;
-  const calls = useRef({ onPick, onTouch, onFail });
+  const calls = useRef({ onPick, onTouch, onPlain, onFail });
   useEffect(() => {
-    calls.current = { onPick, onTouch, onFail };
+    calls.current = { onPick, onTouch, onPlain, onFail };
   });
   const quietAtStart = useRef(quiet);
   useEffect(() => {
@@ -314,7 +485,7 @@ function Scene({ world, live, still, close, look, shown, onPick, onTouch, onFail
       ({ RoverScene }) => {
         if (over) return;
         try {
-          made = new RoverScene(canvas, { still: quietAtStart.current, onPick: (slug) => calls.current.onPick(slug), onTouch: () => calls.current.onTouch(), onFail: () => calls.current.onFail() });
+          made = new RoverScene(canvas, { still: quietAtStart.current, onPick: (slug) => calls.current.onPick(slug), onTouch: () => calls.current.onTouch(), onPlain: () => calls.current.onPlain(), onFail: () => calls.current.onFail() });
           setScene(made);
         } catch {
           calls.current.onFail();
@@ -344,69 +515,13 @@ function Scene({ world, live, still, close, look, shown, onPick, onTouch, onFail
     shown.current = now;
   }, [scene, live, facts, shown]);
   useEffect(() => {
-    scene?.look(look, look !== null && look === close);
-  }, [scene, look, close]);
+    scene?.look(look, look !== null && look === close, quick);
+  }, [scene, look, close, quick]);
+  // Each rocket goes when its own report is up, so none leaves unseen.
+  useEffect(() => {
+    if (launch !== "hold") scene?.liftoff(launch === null || launch.endsWith("\n*") ? null : launch.split("\n")[1]);
+  }, [scene, launch]);
   return <div ref={place} className="world-scene" aria-hidden="true" />;
 }
 
-function useReducedMotion(): boolean {
-  const query = "(prefers-reduced-motion: reduce)";
-  const [reduced, setReduced] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const media = matchMedia(query);
-    const change = () => setReduced(media.matches);
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, []);
-  return reduced;
-}
-
-function Close({ rover, onOpen, onLater, onClose }: { rover: Rover; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
-  return (
-    <Scope kind="project" brand={rover.brand}>
-      <section className="panel world-close stack" aria-labelledby="world-close">
-        <h2 id="world-close" className="t-heading row" tabIndex={-1}>
-          <Mark brand={rover.brand} size="md" fallback={rover.name} decorative />
-          <span>{rover.name}</span>
-        </h2>
-        <p>{rover.said}</p>
-        {rover.more > 0 && <p className="t-small">{rover.more === 1 ? "One more thing here needs you too." : `${rover.more} more things here need you too.`}</p>}
-        {rover.goal && (
-          <p className="t-small">
-            {rover.goal}
-            {rover.total > 0 && <span className="world-steps">{`${rover.done} of ${rover.total} steps`}</span>}
-          </p>
-        )}
-        {rover.exact && (
-          <details className="record">
-            <summary className="t-small">Exact words</summary>
-            <code className="plain-command t-small" tabIndex={0}>{rover.exact}</code>
-          </details>
-        )}
-        <Moves front={rover.front} later={rover.later} project={rover.slug} onOpen={onOpen} onLater={onLater} onClose={onClose} />
-      </section>
-    </Scope>
-  );
-}
-
-function Moves({ front, later, project, onOpen, onLater, onClose }: { front: string | null; later: boolean; project?: string; onOpen: (front: string) => void; onLater: (front: string) => void; onClose: () => void }) {
-  return (
-    <div className="row world-moves">
-      {front ? (
-        <button type="button" className="btn btn-primary" onClick={() => onOpen(front)}>
-          Open it
-        </button>
-      ) : (
-        project && <a className="btn" href={href({ name: "project", slug: project, tab: "map", sheet: null })}>Open project</a>
-      )}
-      {front && !later && (
-        <button type="button" className="btn btn-quiet" onClick={() => onLater(front)}>
-          Not now
-        </button>
-      )}
-      <button type="button" className="btn btn-quiet" onClick={onClose}>
-        Close
-      </button>
-    </div>
-  );
-}
+const useReducedMotion = () => useMedia("(prefers-reduced-motion: reduce)");

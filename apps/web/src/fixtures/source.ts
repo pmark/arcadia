@@ -1118,6 +1118,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
       return wait(task);
     },
+    retryTask: async (slug, taskId) => {
+      const task = get(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      if (task.status !== "failed") throw new OperatorError("conflict", `"${task.title}" changed meanwhile, so nothing was started.`);
+      task.status = "running";
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
+      return wait(task);
+    },
     taskSession: async (slug, taskId) => {
       const task = get(slug).tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", `No task ${taskId}`);

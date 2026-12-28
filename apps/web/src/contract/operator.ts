@@ -1128,6 +1128,18 @@ export interface ActivityHistory {
   truncated: boolean;
 }
 
+/** Stopped work that isn't on a card of the operator's (copies src/loop/trouble.ts). */
+export interface Trouble {
+  taskId: string;
+  title: string;
+  /** `nobody`: nothing happens to it until the operator says so. */
+  who: "arcadia" | "nobody";
+  /** Arcadia's next try starts no sooner than this; absent when it may start at any pass. */
+  nextAt?: string;
+  /** A fresh worker could help, so "Try again" is worth offering. */
+  canRetry: boolean;
+}
+
 /** A task whose latest attempt ended recently, for Activity's "Recent" list. Same projection rules as ActiveTask. */
 export interface RecentTask {
   id: string;
@@ -1147,11 +1159,20 @@ export interface RecentTask {
   launchedBy?: "loop" | "operator" | "help";
 }
 
+/** How much code a Project holds: the number of files in each of its separate parts, biggest first (server/projectSize.ts). */
+export interface ProjectSize {
+  parts: number[];
+}
+
 /** Derived, cheap to list. The app never computes status from raw records. */
 export interface ProjectSummary {
+  /** Null while it hasn't been measured, or can't be. Absent from older hosts. */
+  size?: ProjectSize | null;
   activeTasks?: ActiveTask[];
   /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
   recentTasks?: RecentTask[];
+  /** Work that stopped and isn't on a card, with who has it (src/loop/trouble.ts). Absent from older hosts. */
+  troubles?: Trouble[];
   /** How often each stopped task has failed (design/activeTasks.ts triesOf). Absent from older hosts. */
   tries?: Record<string, number>;
   slug: string;
@@ -1174,7 +1195,7 @@ export interface ProjectSummary {
    * Focus's plan lines: drafts waiting for Start, how many run, and the next
    * few in the queue (started plans with nothing running, in Autopilot's order).
    */
-  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
+  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[]; /** Plans finished, newest first: each a goal reached. At most five are named. */ finished?: { count: number; latest: { id: string; title: string; at: string }[] } };
   /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
   lastDone?: { title: string; at: string } | null;
   milestoneEvidence?: import("../../../../src/loop/visionTrace.ts").MilestoneEvidence;
@@ -1612,6 +1633,8 @@ export interface OperatorSource {
   stopTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
   restartTask(slug: string, taskId: string): Promise<LoopTask>;
+  /** Puts a fresh worker on work that stopped with nobody on it (ProjectSummary.troubles). Same rails as startTask. Absent on hosts whose loop can't. */
+  retryTask?(slug: string, taskId: string): Promise<LoopTask>;
   /**
    * Detect services in Where it runs: starts the project's Detect services
    * worker now, under the same rails as startTask. Its findings merge into the

@@ -10,12 +10,16 @@ import axe from "axe-core";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adoptOneScreenLink, openOnRovers, saveWorld, worldOn } from "../client/oneScreen.ts";
-import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
+import { PR_FLOW_OFF, type FlowPr, type PrFlowView } from "../contract/prFlow.ts";
 import type { PrFlowRead } from "../client/prFlow.ts";
 import type { OperatorSource, WorkPriority } from "../contract/operator.ts";
 import type { World } from "../views/world.ts";
+import { withAmbientFixture } from "../fixtures/ambient.ts";
+import { fixturePrs } from "../fixtures/prFlow.ts";
 
 const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: "ready" };
+/** The host's answer to a merge pressed here; each test says what it is. */
+const merging = vi.fn();
 const flowHeard = new Set<() => void>();
 /** A new answer from the host, heard by every screen reading it, as the real poll would be. */
 const answer = (view: PrFlowView, read: PrFlowRead) => act(async () => { Object.assign(flow, { view, read }); flowHeard.forEach((fn) => fn()); await settle(); });
@@ -29,22 +33,24 @@ vi.mock("../client/prFlow.ts", async (real) => {
         flowHeard.add(heard);
         return () => void flowHeard.delete(heard);
       }, []);
-      return { view: flow.view, read: flow.read, act: vi.fn() };
+      return { view: flow.view, read: flow.read, act: merging };
     }
   };
 });
 
 /** Stands in for the drawing where a test needs one; without it, jsdom's missing WebGL fails it as a browser would. */
-const drawn: { on: boolean; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
+const drawn: { on: boolean; tap?: { onPlain: () => void; onTouch: () => void; onPick: (slug: string | null) => void }; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
 vi.mock("../world/scene.ts", () => ({
   RoverScene: class {
-    constructor(_: unknown, options: { still: boolean }) {
+    constructor(_: unknown, options: { still: boolean; onPlain: () => void; onTouch: () => void; onPick: (slug: string | null) => void }) {
+      drawn.tap = options;
       if (!drawn.on) throw new Error("No WebGL");
       drawn.calls.push(["made", options.still]);
     }
     update = (world: World, replay: boolean) => drawn.calls.push(["update", world, replay]);
     restore = (world: World) => drawn.calls.push(["restore", world]);
     look = (slug: string | null) => drawn.calls.push(["look", slug]);
+    liftoff = (slug: string | null) => drawn.calls.push(["liftoff", slug]);
     setStill = (still: boolean) => drawn.calls.push(["still", still]);
     dispose = () => drawn.calls.push(["dispose", null]);
   }
@@ -53,13 +59,23 @@ vi.mock("../world/scene.ts", () => ({
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
+const { RELEASES_OFF } = await import("../contract/routes.ts");
+const { sendNow } = await import("../client/answerSoon.ts");
 const { AWAY_MS } = await import("../views/World.tsx");
-const { STOP_MS } = await import("../views/tour.ts");
+const { HOLD_MS, STOP_MS } = await import("../views/tour.ts");
 
 let root: Root | null = null;
 const text = () => document.querySelector("main")!.textContent ?? "";
 const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.includes(words));
 const press = (words: string) => act(async () => { button(words)!.click(); await settle(); });
+/** One project's own block in the list. */
+const block = (name: string) => document.querySelector(`.world-block[aria-label="${name}"]`)!;
+const pressIn = (name: string, words: string) => act(async () => { [...block(name).querySelectorAll("button")].find((el) => el.textContent === words)!.click(); await settle(); });
+/** What stands over the scene, by its buttons. */
+const choices = () => [...document.querySelectorAll(".world-foot .world-three button")].map((el) => el.textContent);
+const question = () => document.querySelector(".world-ask h2")?.textContent;
+/** Six quiet projects, with the two everyday questions where `asksAt` puts them. */
+const sample = (asksAt: number[] = []) => withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 6, seed: 2612, urgentAt: 0, asksAt });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const updates = () => drawn.calls.filter(([name]) => name === "update");
 
@@ -79,6 +95,7 @@ beforeEach(() => {
   drawn.calls = [];
   flow.view = PR_FLOW_OFF;
   flow.read = "ready";
+  merging.mockReset();
   window.history.replaceState(null, "", "#/");
 });
 afterEach(async () => {
@@ -118,9 +135,7 @@ describe("the rover world", () => {
 
   it("opens the one calm screen on what was tapped, and Back returns to the world", async () => {
     await draw();
-    await press("MIDI Opener");
-    expect(document.activeElement?.id).toBe("world-close");
-    await press("Open it");
+    await pressIn("MIDI Opener", "Open it");
     expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
@@ -134,8 +149,7 @@ describe("the rover world", () => {
       cards: async () => [],
       workPriority: async () => ({ revision: "r", rotationAvailable: false, ranked: [step] })
     });
-    await press("Private Practice Now");
-    await press("Open it");
+    await pressIn("Private Practice Now", "Open it");
     expect(document.querySelector(".one-front h1")?.textContent).toBe(step.title);
     await press("Open it");
     expect(document.querySelector<HTMLTextAreaElement>(".one-front textarea")?.value).toBeTruthy();
@@ -145,10 +159,9 @@ describe("the rover world", () => {
 
   it("puts one thing off without hiding it", async () => {
     await draw();
-    await press("MIDI Opener");
-    await press("Not now");
-    expect(text()).toContain("You put it off");
-    expect(button("MIDI Opener")).toBeDefined();
+    await pressIn("MIDI Opener", "Not now");
+    expect(block("MIDI Opener").textContent).toContain("You put it off");
+    expect(block("MIDI Opener").querySelector("button")?.textContent).toBe("Open it");
   });
 
   it("never looks calm when something couldn't be read", async () => {
@@ -160,80 +173,135 @@ describe("the rover world", () => {
   it("replays once after time away, and shows only what changed when the operator comes back out", async () => {
     drawn.on = true;
     localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
-    await draw();
+    await draw(sample([3, 6]));
     expect(updates()[0][2]).toBe(true);
+    await press("Something else");
     drawn.calls = [];
-    await press("Say anything");
+    await press("See all about it");
     expect(drawn.calls).toEqual([["dispose", null]]);
     await press("Back to the rovers");
     expect(drawn.calls.map(([name]) => name)).toContain("restore");
     expect(updates()[0][2]).toBe(false);
   });
 
-  it("goes round the status reports by itself, waits while something is open, and stops when paused", async () => {
+  it("goes round the status reports by itself while nothing is asked, waits during a visit, and stops when kept still", async () => {
     drawn.on = true;
-    await draw();
-    const report = () => document.querySelector(".world-tour")?.getAttribute("aria-label");
+    await draw(sample());
+    const report = () => document.querySelector(".world-caption")?.getAttribute("aria-label");
     const looked = () => drawn.calls.filter(([name]) => name === "look").at(-1)?.[1];
     const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-    expect(report()).toMatch(/^Status report 1 of \d+$/);
-    expect(looked()).toBeNull();
     const of = Number(report()!.split(" ").at(-1));
+    expect(report()).toBe(`Status report 1 of ${of}`);
+    expect(choices()).toEqual(["Something else"]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      // The first timer began before the clock was held, so step once by hand.
-      const button = (words: string) => document.querySelector<HTMLButtonElement>(`.world-tour [aria-label="${words}"]`)!;
-      await act(async () => button("Next report").click());
-      expect(report()).toBe(`Status report 2 of ${of}`);
-      expect(looked()).toEqual(expect.any(String));
-      for (let i = 2; i < of; i++) await pass(STOP_MS);
-      expect(report()).toBe(`Status report ${of} of ${of}`);
+      // A touch holds the tour, and the wait after it runs on the held clock.
+      await act(async () => drawn.tap!.onTouch());
+      await pass(HOLD_MS);
+      for (let i = 2; i <= of; i++) {
+        await pass(STOP_MS);
+        expect(report()).toBe(`Status report ${i} of ${of}`);
+      }
       await pass(STOP_MS);
       expect(report()).toBe(`Status report 1 of ${of}`);
-      await pass(STOP_MS);
-      await act(async () => document.querySelector<HTMLButtonElement>(".world-report")!.click());
-      expect(document.querySelector(".world-tour")).toBeNull();
+      await act(async () => drawn.tap!.onPick("room-2"));
+      expect([report(), looked()]).toEqual(["What is happening here", "room-2"]);
+      // A visit with nothing to decide ends by itself.
+      await pass(HOLD_MS);
+      expect(report()).toMatch(/^Status report/);
+      await act(async () => button("Something else")!.click());
+      await act(async () => button("Keep the rovers still")!.click());
+      await act(async () => button("Back")!.click());
+      const at = report();
       await pass(STOP_MS * 3);
-      await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent === "Close")!.click());
-      expect(report()).toBe(`Status report 2 of ${of}`);
-      await act(async () => [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === "Pause")!.click());
-      await pass(STOP_MS * 3);
-      expect(report()).toBe(`Status report 2 of ${of}`);
-      await act(async () => button("Previous report").click());
-      expect(report()).toBe(`Status report 1 of ${of}`);
+      expect(report()).toBe(at);
     } finally {
       vi.useRealTimers();
     }
-    expect((await axe.run(document.body, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
   });
 
-  it("opens the list from one rover's close-up, and leaves the merge sheet's own Escape alone", async () => {
-    await draw();
-    await act(async () => { document.querySelector<HTMLButtonElement>("#world-details .one-row")!.click(); await settle(); });
-    expect(document.getElementById("world-close")).not.toBeNull();
-    const sheet = document.body.appendChild(document.createElement("div"));
-    sheet.setAttribute("role", "dialog");
-    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.getElementById("world-close")).not.toBeNull();
-    sheet.remove();
-    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.getElementById("world-close")).toBeNull();
-    // With the scene drawn, one rover's close-up covers the list on a phone, so Details closes it.
-    await away();
+  it("asks one thing at a time with three things to press, and asks twice before a yes that spends", async () => {
     drawn.on = true;
-    await draw();
-    await press("Details");
-    await act(async () => { document.querySelectorAll<HTMLButtonElement>("#world-details li .one-row")[0].click(); await settle(); });
-    expect(document.getElementById("world-close")).not.toBeNull();
-    await press("Details");
-    expect(document.getElementById("world-close")).toBeNull();
-    expect(document.getElementById("world-details")).not.toBeNull();
+    await draw(sample([3, 6]));
+    expect(question()).toBe("Renew the web address for another year?");
+    expect(choices()).toEqual(["Renew it", "Not now", "Something else"]);
+    expect(document.querySelector(".world-care")?.textContent).toBe("It costs $12 a year. Can it be undone? No refund.");
+    expect((await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    await press("Renew it");
+    expect([question(), choices()]).toEqual(["Renew it: are you sure?", ["Yes, renew it", "No, go back"]]);
+    await press("No, go back");
+    await press("Renew it");
+    await press("Yes, renew it");
+    expect(choices()).toEqual(["Undo"]);
+    await press("Undo");
+    expect(question()).toBe("Renew the web address for another year?");
+  });
+
+  it("asks nothing more after Not now, until the operator is ready or taps where it is", async () => {
+    drawn.on = true;
+    await draw(sample([3, 6]));
+    await press("Not now");
+    expect(question()).toBeUndefined();
+    expect(document.querySelector(".world-caption")?.textContent).toContain("2 things are here when you're ready.");
+    expect(choices()).toEqual(["I'm ready", "Something else"]);
+    await act(async () => { drawn.tap!.onPick("room-6"); await settle(); });
+    expect(question()).toBe("Renew the web address for another year?");
+    await press("Not now");
+    await press("I'm ready");
+    expect(question()).toBe("Send the spring newsletter to 84 readers?");
+    await press("Not now");
+    // All of it was put off: nothing is lost.
+    await press("I'm ready");
+    expect(question()).toBeTruthy();
+  });
+
+  it("keeps the other answers and other views behind Something else", async () => {
+    drawn.on = true;
+    await draw(sample([3, 6]));
+    await press("Something else");
+    const sheet = document.querySelector(".world-else")!;
+    expect(sheet.textContent).toContain("Don't renew");
+    expect(sheet.querySelector("textarea")).not.toBeNull();
+    expect((await axe.run(sheet, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
+    expect(document.querySelector(".world-else")).toBeNull();
+    await press("Something else");
+    await press("Don't renew");
+    expect(question()).toBe("Don't renew: are you sure?");
+  });
+
+  it("sums up what counts now over every project's own steps, in the list", async () => {
+    await draw(withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2] }));
+    const panel = document.querySelector(".world-counts")!;
+    expect([...panel.querySelectorAll("dt")].map((el) => el.textContent)).toEqual(["needs you", expect.stringMatching(/^agents? working$/), "reached customers this week"]);
+    expect(Number(panel.querySelector("dd")?.textContent)).toBeGreaterThan(0);
+    const row = [...document.querySelectorAll(".world-block")].find((el) => el.querySelector(".world-bar-steps"))!;
+    const [, done, total] = row.textContent.match(/(\d+) of (\d+)/)!.map(Number);
+    expect([row.querySelectorAll("[data-done]").length, row.querySelectorAll(".world-bar-steps > *").length]).toEqual([done, total]);
+  });
+
+  it("never shows releases that couldn't be read as none", async () => {
+    const source = createFixtureSource({ latencyMs: 0 });
+    const view = (await source.releases!());
+    const missing = { ...view, weeks: view.weeks.map((week) => ({ ...week, count: 0, products: [] })), unread: [{ slug: "a", title: "A", channels: ["web"] }] };
+    await draw({ ...source, releases: async () => missing });
+    const panel = () => document.querySelector(".world")!.textContent;
+    expect(panel()).toContain("Some releases couldn't be read, so there may be more.");
+    expect(panel()).not.toContain("reached customers this week");
+    await away();
+    await draw({ ...source, releases: async () => { throw new Error("down"); } });
+    expect(panel()).toContain("Arcadia couldn't check everything");
+    // An older host has no such record: that is nothing unread.
+    await away();
+    await draw({ ...source, releases: async () => { throw new Error(RELEASES_OFF); } });
+    expect(panel()).not.toContain("Arcadia couldn't check everything");
   });
 
   it("remembers paused motion, and lets go of the scene when the operator leaves", async () => {
     drawn.on = true;
     await draw();
-    await press("Pause");
+    await press("Something else");
+    await press("Keep the rovers still");
     expect(drawn.calls).toContainEqual(["still", true]);
     await away();
     expect(drawn.calls.at(-1)![0]).toBe("dispose");
@@ -244,41 +312,208 @@ describe("the rover world", () => {
 
   it("starts at the world again after time away, and one press goes back out next time", async () => {
     drawn.on = true;
-    await draw();
-    await press("Say anything");
+    const open = async () => { await press("Something else"); await press("See all about it"); };
+    await draw(sample([3, 6]));
+    await open();
     localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
     expect(document.querySelector(".world")).not.toBeNull();
-    await press("Say anything");
+    await open();
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
   });
 
-  it("opens finished changes even when they are read last", async () => {
-    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+  const finished = (number: number, project: string | null) => ({ ...fixturePrs()[0], number, title: `Finished change ${number}`, project });
+  const ready = (...prs: FlowPr[]): PrFlowView => ({ ...PR_FLOW_OFF, on: true, waiting: prs.length, prs, landed: [] });
+
+  it("merges from here: a change is named at its own project, and the sheet opens over the world", async () => {
+    flow.view = ready(finished(1, "midi"), finished(2, null));
     await draw();
-    await press("2 finished changes");
-    flow.view = PR_FLOW_OFF;
-    flow.read = "reading";
-    await press("Open it");
-    expect(document.querySelector(".one-front h1")?.textContent).toBe("One moment.");
-    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
-    flow.read = "ready";
-    await act(async () => { window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online")); await settle(); });
-    await act(settle);
-    expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
+    expect(block("MIDI Opener").textContent).toContain("Finished change 1");
+    await press("Review and merge");
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
+    expect(document.querySelector(".world")).not.toBeNull();
   });
 
-  it("keeps finished changes asked for through a failed read, and opens them once it recovers", async () => {
-    flow.view = { ...PR_FLOW_OFF, on: true, waiting: 2 };
+  it("opens the finished changes asked for once a failed read recovers", async () => {
+    flow.view = ready(finished(1, null));
     await draw();
-    await press("2 finished changes");
     flow.view = PR_FLOW_OFF;
     flow.read = "failed";
-    await press("Open it");
-    expect(document.querySelector(".one-front h1")?.textContent).toBe("Arcadia couldn't check everything.");
-    await answer({ ...PR_FLOW_OFF, on: true, waiting: 2 }, "ready");
-    expect(document.querySelector(".one-front h1")?.textContent).toContain("2 finished changes");
+    await press("Review and merge");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await answer(ready(finished(1, null)), "ready");
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
+  });
+
+  it("shows a launch only for a merge the host confirms, once the sheet is out of the way", async () => {
+    drawn.on = true;
+    flow.view = ready(finished(1, null), finished(2, null));
+    await draw();
+    await act(async () => { window.location.hash = "#/merge"; await settle(); });
+    const before = updates().length;
+    // One was merged; the other only left the list.
+    await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
+    expect(updates().length).toBe(before);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
+    expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”.");
+    expect((updates().at(-1)![1] as World).pad.landed.map(({ title }) => title)).toEqual(["Finished change 1"]);
+    expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
+  });
+
+  it("still asks for a second tap on the screens that show no launches", async () => {
+    flow.view = ready(finished(1, null), finished(2, null));
+    merging.mockResolvedValue({ ok: true, line: "", view: flow.view });
+    const { MergeDock } = await import("../components/MergeDock.tsx");
+    const main = document.body.appendChild(document.createElement("main"));
+    root = createRoot(main);
+    await act(async () => { root!.render(<SourceProvider source={sample()}><MergeDock /></SourceProvider>); await settle(); });
+    await press("2 to merge");
+    await press("Merge both");
+    expect(merging).not.toHaveBeenCalled();
+    await press("Tap again to merge both");
+    expect(merging).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges all that is ready in one press, launches only what is confirmed, and says what stayed down", async () => {
+    drawn.on = true;
+    const [one, two] = [finished(1, null), finished(2, null)];
+    flow.view = ready(one, two);
+    merging.mockImplementation(async ({ number }: { number: number }) => {
+      if (number === 2) return { ok: false, line: "It clashes with a newer change.", view: flow.view };
+      const view = { ...ready(two), landed: [{ repo: one.repo, number: 1, title: one.title, project: null, at: new Date().toISOString() }] };
+      await answer(view, "ready");
+      return { ok: true, line: "", view };
+    });
+    await draw(sample());
+    await press("2 to merge");
+    await press("Merge both");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(merging.mock.calls.map(([{ move, number }]) => [move, number])).toEqual([["merge", 1], ["merge", 2]]);
+    expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”. 1 of 2 merged. 1 held on the ground.");
+    const pad = (updates().at(-1)![1] as World).pad;
+    expect(pad.ready.map(({ title, phase }) => [title, phase])).toEqual([["Finished change 2", "held"]]);
+    expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
+    // From above, everything confirmed goes at once.
+    await press("Zoom out");
+    expect([drawn.calls.filter(([name]) => name === "look").at(-1), drawn.calls.filter(([name]) => name === "liftoff").at(-1)]).toEqual([["look", null], ["liftoff", null]]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => button("Go back down")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(question()).toBe("“Finished change 2” didn't launch.");
+    // Nothing stays down without a next move: it is ready again, so it can be sent again.
+    expect(document.querySelector(".world-ask")?.textContent).toContain("You can try it again.");
+    expect(choices()).toEqual(["Try again", "Not now"]);
+    await press("Not now");
+    expect(question()).toBeUndefined();
+  });
+
+  it("zooms out over everything at any time, and stays there until the operator goes back down", async () => {
+    drawn.on = true;
+    await draw(sample([2]));
+    const looked = () => drawn.calls.filter(([name]) => name === "look").at(-1)?.[1];
+    const asked = question();
+    expect([!!asked, looked()]).toEqual([true, "room-2"]);
+    await press("Zoom out");
+    expect([question(), looked()]).toEqual([undefined, null]);
+    // A finished merge launches, and doesn't take the view with it.
+    flow.view = ready(finished(1, null));
+    await answer(ready(finished(1, null)), "ready");
+    await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
+    expect(looked()).toBeNull();
+    expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", null]);
+    await press("Go back down");
+    expect(looked()).toBe("");
+    // Pinching out is the same, and a tap on a project goes down to it.
+    await act(async () => { drawn.tap!.onPick(null); await settle(); });
+    expect(looked()).toBeNull();
+    await act(async () => { drawn.tap!.onPick("room-3"); await settle(); });
+    expect([looked(), button("Zoom out") !== undefined]).toEqual(["room-3", true]);
+  });
+
+  it("says who has whatever looks broken, and asks when nobody does", async () => {
+    drawn.on = true;
+    const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 6, seed: 2612, urgentAt: 0, stoppedAt: [2] });
+    const retry = vi.spyOn(source, "retryTask");
+    await draw(source);
+    expect(question()).toBe("“Put the opening hours on the front page” stopped. Try again?");
+    expect(choices()).toEqual(["Try again", "Not now", "Something else"]);
+    const { rovers } = updates().at(-1)![1] as World;
+    expect(rovers[1]).toMatchObject({ state: "broken", you: true });
+    // Every other one in trouble names who has it and when.
+    const theirs = rovers.filter(({ state, you }) => state === "broken" && !you);
+    expect(theirs.length).toBeGreaterThan(0);
+    for (const { said } of theirs) expect(said).toMatch(/^Arcadia has this\. It tries “Add the new photos” again after .+, and asks you only if that doesn't work\.$/);
+    await press("Try again");
+    expect(choices()).toEqual(["Undo"]);
+    expect(retry).not.toHaveBeenCalled();
+    await act(async () => { await sendNow("task:stopped-2"); await settle(); });
+    expect(retry).toHaveBeenCalledWith("room-2", "stopped-2");
+    expect((updates().at(-1)![1] as World).rovers[1]).toMatchObject({ state: "drive", you: false });
+  });
+
+  it("reports a merge confirmed after the sheet was closed, and also where the scene can't be drawn", async () => {
+    flow.view = ready(finished(1, null));
+    await draw();
+    await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
+    expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”.");
+  });
+
+  it("puts the list in the scene's place, keeps that choice, and shows the same facts in a table where there is room", async () => {
+    drawn.on = true;
+    const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2], launchAt: [3] });
+    await draw(source);
+    await press("Something else");
+    await press("Everything in a list");
+    expect(drawn.calls.at(-1)![0]).toBe("dispose");
+    expect(document.querySelector(".world-caption")).toBeNull();
+    expect(document.querySelectorAll(".world-block")).toHaveLength(4);
+    expect(text()).toContain("Rover in a crevasse, a gold beam, a gold road");
+    await away();
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = ((query: string) => ({ ...real(query), matches: query.includes("75rem"), addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      await draw(source);
+      expect(document.querySelectorAll('.world-table th[scope="row"]')).toHaveLength(4);
+      const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
+      expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
+      await press("Something else");
+      await press("Back to the rovers");
+      expect(document.querySelector(".world-scene")).not.toBeNull();
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
+  it("clears everything off the scene at a tap on open ground, keeps it so, and brings it back at the next", async () => {
+    drawn.on = true;
+    await draw();
+    const alone = () => document.querySelector(".world")!.hasAttribute("data-alone");
+    const tap = () => act(async () => { drawn.tap!.onPlain(); await settle(); });
+    await tap();
+    expect(alone()).toBe(true);
+    expect(document.querySelector(".world-hint")).not.toBeNull();
+    // Going to a project keeps the scene clear.
+    await act(async () => { drawn.tap!.onPick("midi"); await settle(); });
+    expect([alone(), drawn.calls.filter(([name]) => name === "look").at(-1)]).toEqual([true, ["look", "midi"]]);
+    await away();
+    await draw();
+    expect(alone()).toBe(true);
+    await tap();
+    expect(alone()).toBe(false);
+    // The hint is for the first time only, and a keyboard has its own way back.
+    await tap();
+    expect(document.querySelector(".world-hint")).toBeNull();
+    await press("Show the controls");
+    expect(alone()).toBe(false);
+    expect(document.activeElement).toBe(document.querySelector(".world h1"));
+    await tap();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
+    expect(alone()).toBe(false);
   });
 
   it("opens the merge sheet from its link", async () => {
@@ -291,13 +526,15 @@ describe("the rover world", () => {
 
   it("puts focus where the operator went, both ways", async () => {
     await draw();
-    await press("MIDI Opener");
-    await press("Open it");
+    await pressIn("MIDI Opener", "Open it");
     expect(document.activeElement).toBe(document.querySelector(".one-front h1"));
     await press("Back to the rovers");
     expect(document.activeElement).toBe(document.querySelector(".world h1"));
-    await press("Say anything");
-    expect(document.activeElement).toBe(document.querySelector(".one-dock textarea"));
+    button("Something else")!.focus();
+    await press("Something else");
+    expect(document.querySelector(".world-else")!.contains(document.activeElement)).toBe(true);
+    await press("Back");
+    expect(document.activeElement?.textContent).toBe("Something else");
   });
 });
 
