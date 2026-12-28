@@ -550,7 +550,7 @@ export interface LoopProject {
 }
 
 /** fix-it: a broken setup; no options. Arcadia closes it when its check passes; the operator may answer "fixed" (checked again at once) or "check-wrong" (mirror src/loop/types.ts). */
-export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it" | "product-outage";
 
 export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
 
@@ -1699,9 +1699,9 @@ export function artifactPath(cardId: string, file: string): string {
   return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
 }
 
-/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something, or a broken setup not yet fixed. */
+/** The loop's rule (src/loop/api.ts isOpen): unanswered requests and unresolved alerts. */
 export function isOpenCard(card: Pick<DecisionCard, "answer" | "options"> & { kind?: CardKind }): boolean {
-  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it");
+  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it" || card.kind === "product-outage");
 }
 
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */

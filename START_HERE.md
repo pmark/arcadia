@@ -85,6 +85,10 @@ up when you need it.
   Triage. It is on by default and sorts open work by importance first. Save it
   off to sort by how many steps each item unblocks first. The next read uses
   your choice.
+- **When a live product stops answering.** Focus puts a confirmed outage
+  first with triage on. Open the request to see what customers encountered
+  and when Arcadia first saw it. It closes when the product answers again.
+  Your existing push settings control whether you also get a ping.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
   command or on the Production page. It halts new work and does not kill a

@@ -46,6 +46,7 @@ export interface RaiseCardInput {
   standingCandidate?: DecisionCard["standingCandidate"];
   /** Only on a fix-it card (fixIt.ts raises them). */
   fixIt?: FixIt;
+  outageSince?: string;
 }
 
 export type RaiseResult =
@@ -79,7 +80,8 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     ...(input.permissionRequestedAt ? { permissionRequestedAt: input.permissionRequestedAt } : {}),
     ...(input.standingCandidate ? { standingCandidate: input.standingCandidate } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
-    observeWait: true,
+    ...(input.outageSince ? { outageSince: input.outageSince } : {}),
+    ...(input.kind === "product-outage" ? {} : { observeWait: true as const }),
     createdAt: now.toISOString(),
     batchId: null,
     answer: null
@@ -106,6 +108,7 @@ export function cardSelectionRevision(card: DecisionCard): string {
 export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }, now: Date = new Date()): DecisionCard {
   const card = file.cards.find((item) => item.id === cardId);
   if (!card) throw new Error(`No card ${cardId}.`);
+  if (card.kind === "product-outage") throw new Error("This request closes when the product recovers.");
   if (input.expectedRevision !== undefined && input.expectedRevision !== cardSelectionRevision(card)) {
     throw new Error("This request changed. You can't submit until you review it again.");
   }
@@ -134,7 +137,7 @@ export function batchPending(file: CardsFile, now: Date = new Date(), only: (car
   // A question already closed before it was delivered (a worker's that ended, say) needs no ping.
   // So does a fix-it card whose check passed again before anyone heard of it.
   // And a failure Arcadia took over (recovery.ts) or settled itself: it pings only if it comes back.
-  const closed = waiting.filter((card) => card.answer !== null && (card.kind === "needs-you" || card.kind === "fix-it" || (card.kind === "failed" && card.answer.by === "arcadia")));
+  const closed = waiting.filter((card) => card.answer !== null && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage" || (card.kind === "failed" && card.answer.by === "arcadia")));
   const pending = waiting.filter((card) => !closed.includes(card));
   if (pending.length === 0) {
     for (const card of closed) card.batchId = "closed-before-delivery";
@@ -154,6 +157,8 @@ function headline(cards: DecisionCard[]): string {
   const done = count("done");
   const failed = count("failed");
   const fix = cards.filter((card) => card.kind === "fix-it" && card.answer === null).length;
+  const outages = count("product-outage");
+  if (outages > 0) parts.push(`${outages} live product outage${outages === 1 ? "" : "s"}`);
   if (fix > 0) parts.push(`${fix} setup${fix === 1 ? "" : "s"} to fix`);
   if (needs > 0) parts.push(`${needs} need${needs === 1 ? "s" : ""} you`);
   if (failed > 0) parts.push(`${failed} failed`);

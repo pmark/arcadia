@@ -100,6 +100,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   const firstFour = card.options.slice(0, 4);
   const shown = more ? card.options : recommended && !firstFour.includes(recommended) ? [...card.options.slice(0, 3), recommended] : firstFour;
   const info = card.options.length === 0;
+  const outage = card.kind === "product-outage";
   const qid = `card-q-${card.id}`;
   const artifacts = card.artifacts ?? [];
   // DESIGN.md §5: one plain sentence on screen; a worker's longer record waits behind a fold.
@@ -137,7 +138,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
       {!sealed && <DecisionScope card={card} />}
       {!sealed && !compact && <HelpOverTime help={card.help} />}
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {card.body && !recordOnly && !plain && (permit ? sealed : !compact) && <Markdown text={card.body} compact className="t-small" />}
+      {card.body && !recordOnly && !plain && (permit ? sealed : !compact || outage) && <Markdown text={card.body} compact className="t-small" />}
 
       {sealed ? (
         <>
@@ -234,7 +235,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
               {card.links.filter((url) => !shownLinks.has(url)).map((url) => (
                 <ExtLink key={url} url={url} className="btn btn-quiet" />
               ))}
-              {!noting && !soon && (
+              {!noting && !soon && !outage && (
                 <button type="button" className="btn btn-quiet" onClick={() => setNoting(true)}>
                   Add note
                 </button>
@@ -251,7 +252,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
                 </button>
               )}
             </div>
-            {!oneTap && (
+            {!oneTap && !outage && (
             <button
               type="button"
               className="btn btn-answer"

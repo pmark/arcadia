@@ -3,10 +3,10 @@
   "items": [
     {
       "id": "NB-live-product-response",
-      "asked": "A live product that stops answering is noticed within 30 minutes and ranked above everything else.",
-      "askedSource": "Notice when a live product breaks, Plan done-when",
-      "built": "The running Operator service samples release watches every five minutes and records confirmed outages and recovery.",
-      "missing": "Ranking confirmed customer harm above other work and routing it into investigation.",
+      "asked": "If a website or app your customers use stops working, Arcadia notices, treats it as the most important thing, and starts finding out why.",
+      "askedSource": "Notice when a live product breaks, Plan outcome",
+      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom and first failed sample. They use the existing alerts and close on recovery.",
+      "missing": "Automatically starting an investigation after a confirmed outage.",
       "status": "open"
     },
     {

@@ -88,7 +88,7 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
     const request: RequestFacts = { effort: item.effort ?? null, waitsOn: item.waitsOn ?? null, changes: item.changes ?? null };
     const work: RankedWork = {
       ...facts, ...request, id: item.id, project: item.project, title: item.title, target,
-      explanation: requestExplanation({ ...request, consequenceAt: facts.consequenceAt, actionableAt: facts.actionableAt }),
+      explanation: item.outage ?? requestExplanation({ ...request, consequenceAt: facts.consequenceAt, actionableAt: facts.actionableAt }),
       ...(levels ? { level: levels.get(item.id) ?? null } : {})
     };
     return [{ work, readiness: item.move === "check-launch" ? 1 : 0 }];

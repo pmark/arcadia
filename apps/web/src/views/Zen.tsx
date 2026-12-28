@@ -143,8 +143,9 @@ export function Zen() {
   }
   const awaiting = held.length > 0 && state.sentence === "All calm.";
   const first = state.asks[0];
-  const showHref = recommendation && (recommendation.target.kind !== "card" || !first || first.kind === "fix-it") ? priorityHref(recommendation) :
-    first?.kind === "fix-it" ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
+  const opensCard = first?.kind === "fix-it" || first?.kind === "product-outage";
+  const showHref = recommendation && (recommendation.target.kind !== "card" || !first || opensCard) ? priorityHref(recommendation) :
+    opensCard ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
   return (
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."

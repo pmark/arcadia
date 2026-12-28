@@ -6,9 +6,14 @@
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLoopSource } from "../apps/web/server/loopSource.js";
 import { LoopApi } from "../src/loop/api.js";
+import { raiseCard } from "../src/loop/cards.js";
+import { loopDigestNotifier } from "../src/loop/notify.js";
+import { quietNow } from "../src/loop/quietNights.js";
 import { findVersion, pageFingerprint, siteWatch, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
+import { notifyProductOutages } from "../src/loop/tick.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -88,11 +93,12 @@ describe("live product health using release watches", () => {
   });
 
   it("ignores a blip and starts a fresh streak after the site answers", async () => {
-    const { store, sample } = healthFixture();
+    const { api, store, sample } = healthFixture();
     store.site = { status: 503, body: "" };
     await sample(0);
     store.site = page("a1");
     await sample(5);
+    expect(api.listCards({ open: true })).toEqual([]);
     store.site = { status: 503, body: "" };
     await sample(10);
     expect((await sample(15)).problems).toEqual([]);
@@ -100,7 +106,7 @@ describe("live product health using release watches", () => {
   });
 
   it("does not confirm when the connection goes away or the control cannot be read", async () => {
-    const { store, sample, offline } = healthFixture();
+    const { api, store, sample, offline } = healthFixture();
     store.site = new Error("Network unavailable.");
     await sample(0);
     await sample(5);
@@ -110,6 +116,7 @@ describe("live product health using release watches", () => {
       const record = await sample(minute);
       expect(record.problems).toEqual([]);
       expect(Object.values(record.checks).every((check) => check.failure === null)).toBe(true);
+      expect(api.listCards({ open: true })).toEqual([]);
     }
   });
 
@@ -135,6 +142,81 @@ describe("live product health using release watches", () => {
     await sample(0);
     expect((await sample(10)).problems).toEqual([]);
     expect((await sample(15)).problems[0].reason).toBe("The expected page marker is missing.");
+  });
+
+  it("puts a confirmed outage first in Operator's triage and request order, then clears it on recovery", async () => {
+    const { api, state, store, sample } = healthFixture();
+    const source = createLoopSource(api, { conversationsDir: path.join(state, "conversations") });
+    const ordinary = api.store.updateCards((file) => raiseCard(file, {
+      kind: "needs-you", project: "midi", taskId: null, questionKey: "choose-name", title: "Choose a name", body: "Pick one.",
+      options: [{ id: "a", label: "A", consequence: "Use A" }, { id: "b", label: "B", consequence: "Use B" }]
+    }).card);
+    const projectBefore = api.store.readProject("ppn");
+    await sample(0);
+    // The site stops answering just after the healthy check. A five-minute poll sees it next.
+    store.site = { status: 503, body: "" };
+    await sample(5);
+    await sample(10);
+    expect(await source.cards({ open: true })).toEqual([expect.objectContaining({ id: ordinary.id })]);
+    await sample(15);
+    const cards = await source.cards({ open: true });
+    const outage = cards.find((card) => card.kind === "product-outage")!;
+    expect(outage).toMatchObject({ project: "ppn", title: "PPN website is having a problem", options: [], taskId: null });
+    expect(outage.body).toContain("Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC.");
+    expect((await source.triage!())?.items[0]).toMatchObject({
+      level: 1, verdict: "tell-now", urgency: { kind: "now", since: "2026-12-21T18:05:00.000Z" },
+      why: expect.stringContaining(`${outage.title}. ${outage.body}`), source: { cardIds: [outage.id] }
+    });
+    expect((await source.workPriority!())?.ranked.map((entry) => entry.target.id)).toEqual([outage.id, ordinary.id]);
+    await expect(source.answerCard(outage.id, { optionId: null })).rejects.toThrow("closes when the product recovers");
+    store.site = page("a1");
+    await sample(20);
+    expect((await source.triage!())?.items.every((item) => item.level !== 1)).toBe(true);
+    expect((await source.workPriority!())?.ranked.map((entry) => entry.target.id)).toEqual([ordinary.id]);
+    expect(api.listCards().find((card) => card.id === outage.id)?.answer).toMatchObject({ by: "arcadia", answeredAt: "2026-12-21T18:20:00.000Z" });
+    expect(api.store.readProject("ppn")).toEqual(projectBefore);
+    expect(readReleaseRecord(state)).toEqual([]);
+  });
+
+  it("uses the configured digest routes and sends one attention ping per outage across polls", async () => {
+    const { api, state, store, sample } = healthFixture();
+    api.updateSettings("trek", { push: "quiet" });
+    api.updateSettings("ppn", { push: ["ntfy"] });
+    const config = api.store.readConfig();
+    config.appUrl = "https://operator.example.test";
+    config.push.ntfy = { ...config.push.ntfy, enabled: true, server: "https://ntfy.example.test", topic: "test-alerts" };
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response());
+    const notify = loopDigestNotifier(config, { stateDir: state, workspace: null, fetchImpl, roomPush: (slug) => api.store.requireProject(slug).settings.push })!;
+    const digest = { store: api.store, notify, quietNow: (date: Date) => quietNow(config, date) };
+    store.site = { status: 503, body: "" };
+    store.app = null;
+    for (const minute of [0, 5, 10]) await sample(minute);
+    expect(api.listCards({ open: true })).toHaveLength(2);
+    await notifyProductOutages({ ...digest, notifyOn: () => false }, new Date(2026, 11, 21, 18));
+    await notifyProductOutages(digest, new Date(2026, 11, 21, 23));
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(api.listBatches()).toEqual([]);
+    const morning = new Date(2026, 11, 22, 8);
+    await Promise.all([notifyProductOutages(digest, morning), notifyProductOutages(digest, morning)]);
+    await sample(15);
+    await notifyProductOutages(digest, morning);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, request] = fetchImpl.mock.calls[0];
+    const id = api.listCards({ project: "ppn", open: true })[0].id;
+    expect(url).toBe("https://ntfy.example.test");
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      topic: "test-alerts", priority: 4, message: expect.stringContaining("PPN website"), click: `https://operator.example.test/#/focus/card/${id}`
+    });
+    expect(api.listBatches()).toHaveLength(1);
+
+    store.site = page("a1");
+    await sample(20);
+    store.site = { status: 503, body: "" };
+    for (const minute of [25, 30, 35]) await sample(minute);
+    const newOutage = api.listCards({ project: "ppn", open: true })[0];
+    expect(newOutage.id).not.toBe(id);
+    await notifyProductOutages(digest, morning);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
 

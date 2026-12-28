@@ -28,16 +28,19 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   const projects = [...new Set(cards.map((card) => card.project))];
   const tasks = [...new Set(cards.map((card) => card.taskId).filter((id): id is string => id !== null))];
   const needsYou = cards.some((card) => card.kind !== "done" && card.answer === null);
+  const outage = cards.find((card) => card.kind === "product-outage" && card.answer === null);
   const where = projects.length === 1 ? ` in ${projects[0]}` : projects.length > 1 ? ` across ${projects.length} projects` : "";
   let link: string | null;
   const base = appUrl?.trim().replace(/\/+$/, "");
   if (base) {
-    if (projects.length === 1 && tasks.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}/task/${encodeURIComponent(tasks[0])}`;
+    if (outage) link = `${base}/#/focus/card/${encodeURIComponent(outage.id)}`;
+    else if (projects.length === 1 && tasks.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}/task/${encodeURIComponent(tasks[0])}`;
     else if (projects.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}`;
     else link = `${base}/#/`;
   } else {
-    link = cards.flatMap((card) => card.links).find((url) => /^https?:\/\//.test(url)) ?? null;
+    link = (outage?.links ?? cards.flatMap((card) => card.links)).find((url) => /^https?:\/\//.test(url)) ?? null;
   }
+  if (outage) return { message: clip(`${outage.title}. ${outage.body}`), link, kind: "attention" };
   // One ask with everyday words (Zen Mode): the ping says that sentence, the same words as the card.
   const asking = cards.filter((card) => card.kind !== "done" && card.answer === null);
   const plain = asking.length === 1 && cards.length === 1 && asking[0].kind === "needs-you" && asking[0].plain?.request ? asking[0].plain.sentence.replace(/[.?!]*$/, ".") : null;

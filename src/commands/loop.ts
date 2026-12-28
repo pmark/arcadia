@@ -34,7 +34,7 @@ import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick, watchCode } from "../loop/timer.js";
-import type { TickDeps } from "../loop/tick.js";
+import { notifyProductOutages, type TickDeps } from "../loop/tick.js";
 import { AgentRouter } from "../loop/agents.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
@@ -840,7 +840,16 @@ export function registerLoopCommands(program: Command): void {
               quietNow: (now) => quietNow(loopApi.store.readConfig(), now) }
           : undefined,
         refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, releases: () => loopApi.checkReleases(), everyMinutes: boardRefreshMinutes() } : undefined,
-        productHealth: { check: () => loopApi.checkProductHealth(), everyMs: PRODUCT_HEALTH_INTERVAL_MS },
+        productHealth: {
+          everyMs: PRODUCT_HEALTH_INTERVAL_MS,
+          check: async () => {
+            await loopApi.checkProductHealth();
+            if (process.env[APP_NOTIFY_ENV] === "1") await notifyProductOutages({
+              store: loopApi.store, notify: digestNotifier(loopApi), notifyOn: () => digestDeliverable(loopApi),
+              quietNow: (now) => quietNow(loopApi.store.readConfig(), now)
+            }, new Date());
+          }
+        },
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
               list: githubOpenPrs,

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { raiseCard } from "./cards.js";
 import { channelOf, findVersion, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
-import { withFileLock, writeJsonAtomic } from "./store.js";
+import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 
 export const PRODUCT_HEALTH_INTERVAL_MS = 5 * 60_000;
 const MIN_FAILURE_MS = 10 * 60_000;
@@ -50,8 +51,8 @@ async function problemWith(watch: ReleaseWatch, readers: ReleaseReaders): Promis
       return findVersion(watch.version, body) ? null : "The expected page marker is missing.";
     }
     return headings.some(Boolean) ? null : "The page has no title or main heading.";
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return watch.kind === "site" ? "The site did not answer." : "The App Store listing could not be reached.";
   }
 }
 
@@ -65,7 +66,8 @@ async function connected(url: string, read: ReleaseReaders["site"]): Promise<boo
 }
 
 /** One sample per watch. The host record is updated atomically after the public reads. */
-export async function checkProductHealth(stateDir: string, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<HealthRecord> {
+export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<HealthRecord> {
+  const { stateDir } = store;
   const watches = projects.flatMap((project) => (project.releases ?? []).map((watch) => ({ project: project.slug, watch })));
   if (!watches.length) return readProductHealth(stateDir);
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
@@ -95,6 +97,37 @@ export async function checkProductHealth(stateDir: string, projects: ReleaseProj
       }
     }
     writeJsonAtomic(file, record, 0o600);
+    syncOutageCards(store, projects, record);
     return record;
+  });
+}
+
+/** Project the saved episodes into the existing request journal under the health lock. */
+function syncOutageCards(store: LoopStore, projects: ReleaseProject[], record: HealthRecord): void {
+  if (record.problems.length === 0) return;
+  const titles = new Map(projects.map(({ slug, title }) => [slug, title]));
+  store.updateCards((file) => {
+    const existing = new Map(file.cards.filter((card) => card.kind === "product-outage").map((card) => [card.questionKey, card]));
+    for (const problem of record.problems) {
+      const questionKey = `product-outage:${problem.project}:${problem.channel}:${problem.confirmedAt}`;
+      const card = existing.get(questionKey);
+      if (problem.endedAt) {
+        if (card && !card.answer) card.answer = { optionId: null, note: "The product passed its health check again.", by: "arcadia", answeredAt: problem.endedAt };
+        continue;
+      }
+      const product = titles.get(problem.project);
+      if (card || !product) continue;
+      const website = problem.channel.startsWith("site:");
+      const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
+      const since = `${problem.firstSeenAt.slice(0, 10)} ${problem.firstSeenAt.slice(11, 16)} UTC`;
+      const raised = raiseCard(file, {
+        kind: "product-outage", project: problem.project, taskId: null, questionKey,
+        title: `${product} ${website ? "website" : "App Store listing"} is having a problem`,
+        body: `Customers are affected. ${problem.reason} First seen ${since}.`,
+        links: website ? [endpoint] : [],
+        outageSince: problem.firstSeenAt
+      }, new Date(problem.confirmedAt));
+      existing.set(questionKey, raised.card);
+    }
   });
 }
