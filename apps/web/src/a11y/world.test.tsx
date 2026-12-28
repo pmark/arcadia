@@ -60,7 +60,7 @@ const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 const { RELEASES_OFF } = await import("../contract/routes.ts");
-const { sendNow } = await import("../client/answerSoon.ts");
+const { flushAnswers, sendNow } = await import("../client/answerSoon.ts");
 const { AWAY_MS } = await import("../views/World.tsx");
 const { HOLD_MS, STOP_MS } = await import("../views/tour.ts");
 
@@ -142,6 +142,39 @@ describe("the rover world", () => {
     expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
+  });
+
+  it("keeps an answer's Undo when the operator goes back to the rovers before it is sent", async () => {
+    const source = sample([3, 6]);
+    const sent: string[] = [];
+    await draw({ ...source, answerCard: async (id, input) => { sent.push(id); return source.answerCard(id, input); } });
+    await pressIn("Beacon Workshop 6", "Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toBe("Renew the web address for another year?");
+    await press("Don't renew");
+    expect(button("Undo")).toBeDefined();
+    await press("Back to the rovers");
+    expect(document.querySelector(".world")).not.toBeNull();
+    // Out in the world the answer still waits, with its Undo, where the operator can reach it.
+    expect(choices()).toEqual(["Undo"]);
+    await press("Undo");
+    expect(button("Undo")).toBeUndefined();
+    expect(sent).toEqual([]);
+    // Undone, it is asked again, there in its project's block.
+    expect([...block("Beacon Workshop 6").querySelectorAll("button")].map((el) => el.textContent)).toEqual(["Open it", "Not now"]);
+  });
+
+  it("sends an answer given inside once its wait is over, after the operator went back to the rovers", async () => {
+    const source = sample([3, 6]);
+    const sent: string[] = [];
+    await draw({ ...source, answerCard: async (id, input) => { sent.push(id); return source.answerCard(id, input); } });
+    await pressIn("Beacon Workshop 6", "Open it");
+    await press("Don't renew");
+    await press("Back to the rovers");
+    expect(choices()).toEqual(["Undo"]);
+    // The wait runs out (as it does when the page goes away).
+    await act(async () => { flushAnswers(); await settle(); });
+    expect(sent).toHaveLength(1);
+    expect(button("Undo")).toBeUndefined();
   });
 
   it("opens a prepared step from its rover and keeps the way back available", async () => {

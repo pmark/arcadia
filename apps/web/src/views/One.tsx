@@ -11,12 +11,12 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
-import type { About, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
+import type { About, Board, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { PassingIdea } from "../components/PassingIdea.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
-import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
+import { notifyWrote, useBump, useOverHttp, useRead, useSource, type Read } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
@@ -59,6 +59,8 @@ import { ZEN_UNCHECKED, type ZenChoice } from "./zen.ts";
 /** How many rows show before "Everything else". */
 const ROWS = 6;
 const ABOUT_KEY = "arcadia.one.about";
+/** Words whose subject went away, and where the operator has chosen to send them instead. */
+const ASTRAY_KEY = "arcadia.one.astray";
 
 interface Subject {
   slug: string;
@@ -101,6 +103,52 @@ function saveSubject(about: Subject | null): void {
       // Storage off: it lasts while this page is open.
     }
   }
+}
+
+/** Words whose subject is gone: what it was called, and the Project the operator chose for them, none yet. */
+export interface Astray {
+  label: string;
+  to: string | null;
+}
+
+function loadAstray(): Astray | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(ASTRAY_KEY) ?? "null") as Astray | null;
+    return kept && typeof kept.label === "string" && (kept.to === null || typeof kept.to === "string") ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAstray(astray: Astray | null): void {
+  try {
+    if (astray) localStorage.setItem(ASTRAY_KEY, JSON.stringify(astray));
+    else localStorage.removeItem(ASTRAY_KEY);
+  } catch {
+    // Storage off: it lasts while this page is open.
+  }
+}
+
+/**
+ * Whether what the box is about is no longer there: its Project, or the
+ * request, task or step in it. A read not in yet, or one that failed, never
+ * says "gone": only a read that came back without it does.
+ */
+export function useSubjectGone(about: Subject | null, projects: readonly ProjectSummary[] | null, board: Read<Board>): boolean {
+  const slug = about?.slug ?? null;
+  const kind = about?.about.kind ?? null;
+  const cards = useRead(`one:about-cards:${kind === "card" && slug ? slug : "-"}`, (s) => (kind === "card" && slug ? s.cards({ project: slug }) : Promise.resolve(null)));
+  const project = useRead(`project:${kind === "task" && slug ? slug : "-"}`, (s) => (kind === "task" && slug ? s.project(slug) : Promise.resolve(null)));
+  if (!about || !projects) return false;
+  const home = projects.find((one) => one.slug === about.slug);
+  if (!home) return true;
+  const what = about.about;
+  if (what.kind === "task" && [...(home.activeTasks ?? []), ...(home.recentTasks ?? [])].some((task) => task.id === what.id)) return false;
+  if (what.kind === "card") return cards.state === "ready" && !!cards.data && !cards.data.some((card) => card.id === what.id);
+  if (what.kind === "task") return project.state === "ready" && !!project.data && !project.data.tasks.some((task) => task.id === what.id);
+  if (what.kind === "step") return board.state === "ready" && !board.data.steps.some((step) => step.code === what.code);
+  // A thread of the operator's own is kept by the host for as long as its Project.
+  return false;
 }
 
 /** Where the box's words are kept: one place per subject. */
@@ -163,11 +211,25 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
     const was = aboutNow.current;
     const to = typeof next === "function" ? next(was) : next;
     if (to === was) return;
-    carryWords(was, to, box.current?.value ?? "");
+    // The box may not be drawn yet: its words are still where they were kept.
+    carryWords(was, to, box.current?.value ?? keptDraft(draftKeyOf(was)));
     aboutNow.current = to;
     saveSubject(to);
     setAboutNow(to);
   };
+  /** The box's subject went away: its words stay in the box, and nothing goes until the operator says where. */
+  const [astray, setAstrayNow] = useState<Astray | null>(loadAstray);
+  const setAstray = (next: Astray | null) => {
+    saveAstray(next);
+    setAstrayNow(next);
+  };
+  const gone = useSubjectGone(about, ready ? portfolio.data?.projects ?? null : null, board);
+  useEffect(() => {
+    if (!gone || !about) return;
+    setAstray({ label: about.label, to: null });
+    setAbout(null);
+    // Only a subject found gone moves the words, once.
+  }, [gone]);
   /** What was there when the operator began writing; null while they aren't. Anything newer waits beside the box. */
   const [known, setKnown] = useState<ReadonlySet<string> | null>(null);
   // "Say anything" in the rover world leads straight to the box.
@@ -309,6 +371,7 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
           onFront={bringForward}
           onTalk={(row) => {
             if (!row.project || !row.about) return;
+            setAstray(null);
             setAbout({ slug: row.project, about: row.about, label: row.title });
             box.current?.focus();
           }}
@@ -316,9 +379,14 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
       )}
       <Dock
         recap={recap}
-        onSent={setSentTo}
+        onSent={(to) => {
+          setSentTo(to);
+          setAstray(null);
+        }}
         projects={projects}
         about={about}
+        astray={astray}
+        onAstrayTo={(to) => setAstray(astray && { ...astray, to })}
         onClearAbout={(sent) => setAbout((now) => (now === sent ? null : now))}
         field={box}
         onWriting={setDocked}
@@ -658,6 +726,8 @@ function Dock({
   recap,
   projects,
   about,
+  astray,
+  onAstrayTo,
   onClearAbout,
   onSent,
   field,
@@ -670,6 +740,8 @@ function Dock({
   projects: ProjectSummary[];
   onSent: (slug: string) => void;
   about: Subject | null;
+  astray: Astray | null;
+  onAstrayTo: (slug: string | null) => void;
   onClearAbout: (subject: Subject | null) => void;
   field: React.RefObject<HTMLTextAreaElement | null>;
   onWriting: (writing: boolean) => void;
@@ -683,9 +755,11 @@ function Dock({
   const [chosen, setChosen] = useState<string | null>(null);
   const titleOf = (slug: string) => projects.find((project) => project.slug === slug)?.title ?? slug;
   // The host works out which project a message is for. Only where it can't does the operator pick.
-  const picks = !coordinator.route && !about && projects.length > 1;
+  // Words whose subject is gone are asked about, wherever the host could otherwise work it out.
+  const to = astray && projects.some((project) => project.slug === astray.to) ? astray.to : null;
+  const picks = !!astray || (!coordinator.route && !about && projects.length > 1);
   const fallback = projects.some((project) => project.slug === chosen) ? chosen : catchUpProject(null, projects);
-  const slug = about ? about.slug : coordinator.route ? null : fallback;
+  const slug = astray ? to : about ? about.slug : coordinator.route ? null : fallback;
   if (projects.length === 0) return null;
   return (
     <div className="one-dock">
@@ -700,6 +774,11 @@ function Dock({
             {waitingWords(waiting)}
           </button>
         </div>
+      )}
+      {astray && (
+        <p className="t-small one-astray" role="status">
+          {`“${astray.label}” isn't there any more, so nothing was sent. Your words are kept. Choose where they go.`}
+        </p>
       )}
       <div className="one-box">
         {recap}
@@ -721,11 +800,13 @@ function Dock({
           placeholder="Say anything"
           draftKey={draftKeyOf(about)}
           onWriting={onWriting}
+          mustPick={!!astray && !to}
         />
         {picks && (
           <label className="t-small one-to">
-            <span className="sr-only">Project to talk about</span>
-            <select className="btn btn-quiet" value={slug ?? ""} onChange={(event) => setChosen(event.target.value)}>
+            <span className="sr-only">{astray ? "Where these words go" : "Project to talk about"}</span>
+            <select className="btn btn-quiet" value={slug ?? ""} onChange={(event) => (astray ? onAstrayTo(event.target.value || null) : setChosen(event.target.value))}>
+              {astray && !to && <option value="">Choose a project</option>}
               {projects.map((project) => (
                 <option key={project.slug} value={project.slug}>
                   {project.title}
