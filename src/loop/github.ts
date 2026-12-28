@@ -5,6 +5,39 @@ import { prHints } from "./notBuilt.js";
 import type { MergeCheck, MergeState } from "./tick.js";
 import type { OpenPr, PrFile } from "./prFlow.js";
 import type { IssueTracker, TrackedIssue } from "./bug.js";
+import type { FixPrReader } from "./prCustody.js";
+
+/** Reads the current head and the checks for that same head, including closed PRs. */
+export const githubFixPr: FixPrReader = async ({ repo, number }, options) => {
+  if (!parsePrUrl(`https://github.com/${repo}/pull/${number}`)) return null;
+  try {
+    const pr = await ghJson(`repos/${repo}/pulls/${number}`) as {
+      state?: string; merged?: boolean; draft?: boolean;
+      head?: { sha?: string; ref?: string }; mergeable_state?: string;
+    };
+    if (!pr.head?.sha || !pr.head.ref || (pr.state !== "open" && pr.state !== "closed")) return null;
+    const state = pr.merged ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
+    let pushedAt: string | null | undefined;
+    if (state === "open" && options?.activity) {
+      const ref = encodeURIComponent(`refs/heads/${pr.head.ref}`);
+      const activity = await ghJson(`repos/${repo}/activity?ref=${ref}&direction=desc&time_period=day&per_page=1`) as { after?: string; timestamp?: string }[];
+      const latest = activity[0];
+      // If the activity log and PR disagree about the head, wait before touching the branch.
+      if (latest && (latest.after !== pr.head.sha || !latest.timestamp)) return null;
+      pushedAt = latest?.timestamp ?? null;
+    }
+    return {
+      state,
+      head: pr.head.sha,
+      headRef: pr.head.ref,
+      pushedAt,
+      mergeableState: pr.mergeable_state ?? "unknown",
+      checks: state === "open" ? await headChecks(repo, pr.head.sha) : "none"
+    };
+  } catch {
+    return null;
+  }
+};
 
 export const githubMergeCheck: MergeCheck = (url, options) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);

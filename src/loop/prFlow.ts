@@ -425,6 +425,7 @@ export function fixTask(pr: FlowPr): { title: string; acceptance: string[]; allo
   return {
     title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 200),
     acceptance: [
+      `Check ${pr.url} before editing and again before pushing. If it merged, closed or no longer needs this fix, finish with one line giving the reason and any unpushed files or commits.`,
       `Work on the pull request's own head: git fetch origin pull/${pr.number}/head && git checkout --detach FETCH_HEAD. Push only with git push origin HEAD:refs/heads/${pr.headRef}, never force; open no new pull request.`,
       `Fix why it can't merge: ${pr.why}`,
       ...(pr.checks === "failing"
@@ -480,8 +481,10 @@ export function hasFixTask(project: LoopProject | null, pr: { repo: string; numb
   return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn);
 }
 
-/** True when a fix worker is running on (or waiting on the operator for) this head. */
+/** True when a fix worker has custody of this pull request, even after its head changes. */
 export function isFixing(project: LoopProject | null, pr: { repo: string; number: number; headSha: string }): boolean {
-  const sourceId = fixSourceId(pr);
-  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you" || task.attempts.at(-1)?.recovering === true));
+  const prefix = `pr-flow:${prKey(pr)}@`;
+  return !!project?.tasks.some((task) => task.sourceId?.startsWith(prefix) &&
+    (task.status === "running" || (task.sourceId === fixSourceId(pr) && !task.withdrawn &&
+      (task.status === "needs-you" || task.attempts.at(-1)?.recovering === true))));
 }

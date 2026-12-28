@@ -54,6 +54,7 @@ import type { NoteView } from "./notes.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
 import { draftAuthor, hasFixTask, isFixing, prepareFixTask, prGapHolds, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
+import { fixLaunchWait } from "./prCustody.js";
 import {
   BOARD_SCHEMA,
   applyRefresh,
@@ -1871,8 +1872,10 @@ export class LoopApi {
     }
     if (patch.done === true) {
       if (!planTask && !step.taskId && !step.doneAt) step.operatorCompletedAt = at;
-      step.doneAt = at;
-      step.doneBy = "operator";
+      if (!step.doneAt) {
+        step.doneAt = at;
+        step.doneBy = "operator";
+      }
       delete step.keepOpen;
       // Done by hand after being let go: it's done now, not let go.
       delete step.letGo;
@@ -2062,7 +2065,7 @@ export class LoopApi {
     return draftAuthor(this.store.readProject(slug), pr.headRef, this.clock());
   }
 
-  /** True when a fix worker is on this head in this project. */
+  /** True when a fix worker is on this pull request in this project. */
   prFixing(slug: string, pr: { repo: string; number: number; headSha: string }): boolean {
     return isFixing(this.store.readProject(slug), pr);
   }
@@ -2079,8 +2082,11 @@ export class LoopApi {
       const project = this.store.requireProject(slug);
       const refusal = launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
+      const wait = await fixLaunchWait(full, { ...pr, head: pr.headSha }, this.clock(), pr.why);
+      if (wait) throw wait;
       const taskId = this.mutate(slug, (fresh) => prepareFixTask(fresh, pr, this.clock()));
-      return launchTaskLocked(full, slug, taskId, by);
+      // This launch already read GitHub and checked custody under the same lock.
+      return launchTaskLocked({ ...full, readFixPr: undefined }, slug, taskId, by);
     });
   }
 

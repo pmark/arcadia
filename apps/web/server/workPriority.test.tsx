@@ -399,7 +399,8 @@ it("rotates two restarted clients once per confirmed completion through duplicat
   const firstBoardTime = readBoard(host.dir)?.steps.find(({ planTask }) => planTask === a.id)?.doneAt;
   host.advance();
   api.markBoardStep(operatorStepCode(a.id), { done: true });
-  expect(readBoard(host.dir)?.steps.find(({ planTask }) => planTask === a.id)?.doneAt).not.toBe(firstBoardTime);
+  expect(firstBoardTime).toBeTruthy();
+  expect(readBoard(host.dir)?.steps.find(({ planTask }) => planTask === a.id)?.doneAt).toBe(firstBoardTime);
   expect(turns()).toEqual(first);
   expect(turns()).toHaveLength(1);
   await zen.refresh();

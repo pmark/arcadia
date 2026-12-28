@@ -42,6 +42,7 @@ import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import type { FixPrReader } from "../../../src/loop/prCustody.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
 import type { ReturnPing } from "../../../src/loop/returns.ts";
 import type { WayStatus } from "../../../src/projects/wayDrift.ts";
@@ -109,6 +110,7 @@ export interface LaunchDeps {
   launcher: unknown;
   provider: string;
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
+  readFixPr?: FixPrReader;
   /** Digest notifier for the worker watch (phone push, Discord); absent sends nothing. */
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
@@ -478,7 +480,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, readFixPr: deps.readFixPr, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {

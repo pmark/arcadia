@@ -25,7 +25,7 @@ import { appStoreLookup, channelOf, publicSiteReader, siteWatch, type ReleaseWat
 import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
-import { ghJson, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
+import { ghJson, githubFixPr, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
 import { quietNow } from "../loop/quietNights.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -833,7 +833,7 @@ export function registerLoopCommands(program: Command): void {
         allowedHosts: options.allowHost,
         assetsDir: workspaceAssetsDir(),
         launch: launching
-          ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
+          ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, readFixPr: githubFixPr, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
               returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
               notifyOn: () => digestDeliverable(loopApi),
               quietNow: (now) => quietNow(loopApi.store.readConfig(), now) }
@@ -1020,6 +1020,7 @@ function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store"
     launcher,
     provider: options.provider ?? launcher.spendProvider,
     mergeCheck: githubMergeCheck,
+    readFixPr: githubFixPr,
     notify: digestNotifier(loopApi),
     // A return from the back burner is marked pinged only when a ping can go somewhere.
     notifyOn: () => digestDeliverable(loopApi),
@@ -1090,7 +1091,7 @@ interface OperatorAppModule {
     stateDir: string;
     port: number;
     allowedHosts?: string[];
-    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
+    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; readFixPr?: TickDeps["readFixPr"]; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };

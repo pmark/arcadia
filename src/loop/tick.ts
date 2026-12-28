@@ -32,7 +32,8 @@ import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
 import { endHold, holdChoice } from "./hold.js";
-import { recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
+import { fixTarget, recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
+import { FixAlreadyOver, fixLaunchWait, fixOver, fixReason, retainedFixWork, type FixPrReader } from "./prCustody.js";
 import { handBack, returnUnstartedDeploy, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
 import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
@@ -68,6 +69,8 @@ export interface TickDeps {
    * pending: dependents never start on an unmerged change.
    */
   mergeCheck?: MergeCheck;
+  /** Live GitHub read for custody and settlement of PR repair workers. */
+  readFixPr?: FixPrReader;
   /**
    * The host's setup checks (fixIt.ts hostFixItChecks). Each tick a failing
    * check raises or updates one fix-it card and a passing one closes it.
@@ -205,6 +208,28 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       if (sessionId) {
         recordHandle(deps.store, slug, task.id, attempt.id, { id: attempt.workerId, sessionId }, now());
         attempt = { ...attempt, sessionId };
+      }
+    }
+    const target = fixTarget(task);
+    if (target && deps.readFixPr && attempt) {
+      const live = await deps.readFixPr(target);
+      const over = live && fixOver(live, fixReason(task));
+      if (live && over) {
+        const workerId = attempt.workerId;
+        const stopped = !workerId || await (deps.launcher.stop
+          ? deps.launcher.stop({ id: workerId })
+          // Without a stop capability, settle only once the worker exits on its own.
+          : deps.launcher.poll({ id: workerId }).then((outcome) => outcome !== null)
+        ).catch(() => false);
+        if (!stopped) {
+          report.polled.push({ taskId: task.id, outcome: "running" });
+          report.skipped = `PR #${target.number} is ${over}, but its fixer could not be stopped yet.`;
+          continue;
+        }
+        if (workerId) serviceAsks(deps, slug, task, workerId, true, now());
+        finishStoppedFix(deps, slug, task.id, workerId, target, live.head, over, now());
+        report.polled.push({ taskId: task.id, outcome: "done" });
+        continue;
       }
     }
     if (!attempt || attempt.workerId === null) {
@@ -652,6 +677,15 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
   if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
   if (project.settings.paused) return { ok: false, reason: "the project is paused." };
+  const target = fixTarget(task);
+  if (target && deps.readFixPr) {
+    const wait = await fixLaunchWait(deps, target, at, fixReason(task), { exceptTask: task.id, continuing: true });
+    if (wait instanceof FixAlreadyOver) {
+      finishStoppedFix(deps, slug, task.id, stalled.workerId, target, wait.head, wait.reason, at);
+      return { ok: true };
+    }
+    if (wait) return { ok: false, reason: wait.message };
+  }
   const day = localDay(at, project.settings.timeZone);
   if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) return { ok: false, reason: `the daily cap of ${project.settings.maxStartsPerDay} starts is reached.` };
   const ranOn = stalled.workerId ? deps.launcher.agentOf?.({ id: stalled.workerId }) ?? undefined : undefined;
@@ -737,6 +771,12 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
 function withVisionHandoff(deps: TickDeps, project: string, task: string, brief: string): string {
   const lines = deps.visionCheckpoints?.observe("handoff", { kind: "worker", project, task })?.lines;
   return lines?.length ? `${brief}\n\n${lines.join("\n")}` : brief;
+}
+
+function finishStoppedFix(deps: TickDeps, slug: string, taskId: string, workerId: string | null, target: { number: number; head: string }, remoteHead: string, reason: string, at: Date): void {
+  const retained = retainedFixWork(workerId ? worktreeFor(deps, workerId) : null, remoteHead, target.head);
+  const summary = `PR #${target.number} is already ${reason}. The fixer stopped.${retained}`;
+  finishAttempt(deps, slug, taskId, { kind: "done", summary }, at);
 }
 
 function finishAttempt(deps: TickDeps, slug: string, taskId: string, outcome: WorkerOutcome, at: Date): void {
@@ -1209,6 +1249,14 @@ export async function startTask(
     }
   }
 
+  const target = fixTarget(task);
+  if (target && deps.readFixPr) {
+    const wait = await fixLaunchWait(deps, target, (deps.now ?? (() => new Date()))(), fixReason(task), { exceptTask: task.id });
+    if (wait) {
+      report.skipped = wait.message;
+      return null;
+    }
+  }
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   // `stamp` is the time the project write records; help moves it to its post-lock time before the write.
   const stamp = new Date(at.getTime());
@@ -1602,6 +1650,11 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (openCard && !openCard.options.some((option) => option.id === "retry")) throw new Error(`"${task.title}" is waiting on a card; answer it first.`);
     const unready = deps.launcher.canResume?.({ sessionId: from.sessionId!, workerId: from.workerId }) ?? null;
     if (unready) throw new Error(unready);
+    const target = fixTarget(task);
+    if (target && deps.readFixPr) {
+      const wait = await fixLaunchWait(deps, target, at, fixReason(task), { exceptTask: task.id, continuing: true });
+      if (wait) throw wait;
+    }
     const plan = requirePlan(project, task.planId);
     const attemptId = newId("att");
     deps.store.updateProject(slug, (fresh) => {
