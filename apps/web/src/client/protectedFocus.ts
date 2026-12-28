@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { forgetRecord } from "./workingRecord.ts";
 
 /**
  * The one thing the operator protected (F01). While it is set the app shows
@@ -77,6 +78,7 @@ export function protectFocus(focus: Omit<ProtectedFocus, "since">, now: Date = n
 
 /** The operator's own "End focus": the only way it ends. */
 export function endProtectedFocus(): void {
+  forgetRecord();
   write(null);
 }
 

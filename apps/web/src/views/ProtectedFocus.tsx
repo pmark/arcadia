@@ -8,6 +8,7 @@ import { Scope } from "../components/Scope.tsx";
 import { PassingIdea } from "../components/PassingIdea.tsx";
 import { isStepDone } from "../design/status.ts";
 import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from "./protectedFocus.ts";
+import { PickUp, WorkingRecordView, useWorkingRecord } from "./WorkingRecord.tsx";
 import "../styles/focus-period.css";
 
 /**
@@ -26,7 +27,9 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
   const priority = useWorkPriority();
   const [asked, setAsked] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  const working = useWorkingRecord(focus, { board, project, cards, people });
+  // Coming back after a while opens on the exact next action (views/WorkingRecord.tsx); otherwise on the step.
+  useEffect(() => { if (!working.returning) heading.current?.focus(); }, []);
 
   const step = focus.kind === "step" ? board.data?.steps.find((entry) => entry.code === focus.id) ?? null : null;
   const task = focus.kind === "task" ? project.data?.tasks.find((entry) => entry.id === focus.id) ?? null : null;
@@ -45,11 +48,13 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
   return (
     <Scope kind="project" brand={summary?.brand ?? null} className="protected-focus">
       <main className="protected-focus-body stack" aria-labelledby="protected-focus-title">
+        <PickUp working={working} />
         <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
         {gone && <p>This {focus.kind === "step" ? "step" : "task"} is no longer in the records. Its focus holds until you end it.</p>}
         {done && <p>It is marked done. Its focus holds until you end it.</p>}
         {step?.detail && <Markdown text={step.detail} compact />}
+        <WorkingRecordView working={working} />
         <section className="stack" aria-label="Why this one">
           <h2 className="t-label">The outcome it serves</h2>
           {project.state === "reading" && !project.data ? <p>Reading the plan…</p>
@@ -60,7 +65,7 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
         <div className="row">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide the rest" : "Show the rest"}</button>
-          <PassingIdea project={{ slug: focus.project, title: projectTitle }} />
+          <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
           <button type="button" className="btn" onClick={endProtectedFocus}>End focus</button>
         </div>
         {asked && <section className="stack" aria-label="Everything else">

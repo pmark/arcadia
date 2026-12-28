@@ -481,13 +481,14 @@ function checkOps(value: unknown, project: LoopProject, by: DraftAuthor): DraftO
     switch (op.op) {
       case "add": {
         if (op.kind === "idea") {
-          extras(["op", "kind", "text"]);
+          // ref: the step it was kept beside (its task or pull request), so that step's working record finds it. The words stay verbatim.
+          extras(["op", "kind", "text", "ref"]);
           if (by.surface !== "operator") throw new DraftRefusal("invalid", "Only the operator can keep a passing idea.");
           if (typeof op.text !== "string" || !op.text.trim() || op.text.length > MAX_TEXT) {
             throw new DraftRefusal("invalid", `Enter an idea of up to ${MAX_TEXT} characters.`);
           }
           if (redactSecrets(op.text) !== op.text) throw new DraftRefusal("invalid", "This looks like it contains a secret. Remove it before saving.");
-          return { op: "add", kind: "idea", text: op.text };
+          return { op: "add", kind: "idea", text: op.text, ...optional("ref") };
         }
         extras(["op", "kind", "text", "ref", "refRevision", "source"]);
         if (!DRAFT_ITEM_KINDS.includes(op.kind as DraftItemKind)) throw new DraftRefusal("invalid", `${at}.kind must be one of ${DRAFT_ITEM_KINDS.join(", ")}.`);
