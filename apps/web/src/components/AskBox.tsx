@@ -83,12 +83,14 @@ export interface AskBoxProps {
    * screen holds new arrivals back meanwhile (views/One.tsx).
    */
   onWriting?: (writing: boolean) => void;
+  /** Nothing goes until the operator chooses a Project, even where the host could work one out (the subject the words were for is gone). */
+  mustPick?: boolean;
 }
 
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [zen, setZen] = useState(false);
@@ -269,10 +271,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setWent(null);
     setSaved(null);
     if (slug) return deliver(slug, about ?? undefined, said);
-    if (!status.route) {
+    if (mustPick || !status.route) {
       // Spoken words aren't in the field yet; put them there so nothing said is lost.
       restore();
-      setProblem("Pick a Project first: this host can't work it out.");
+      setProblem(mustPick ? "Choose where these words go first." : "Pick a Project first: this host can't work it out.");
       return;
     }
     setRouting(true);

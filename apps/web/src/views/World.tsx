@@ -27,7 +27,7 @@ import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
 import { Decide, SomethingElse, useSay } from "./Decide.tsx";
-import { usePendingAnswer } from "../client/answerSoon.ts";
+import { usePendingAnswer, usePendingKeys } from "../client/answerSoon.ts";
 import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches } from "../client/launches.ts";
 import { groundedWords, sequenceWords, withLaunches } from "./launching.ts";
 import { careFor, decisionOf, waitKey, type Does } from "./decision.ts";
@@ -215,7 +215,11 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // One thing at a time: what they tapped, else what is already in front, else the first that isn't put off.
   const tapped = rover ? rover.front : (base?.front ?? null);
   const pressing = rest || above ? asks.filter((item) => !later.has(item.key) && frontUrgent(item, priority.data ?? null, Date.now())) : asks;
-  const front = lost || flat ? null : visiting !== null ? (rover && here !== ROVER ? null : asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
+  // An answer given inside, still waiting with its Undo (or on its way, or failed), stays in front coming back out.
+  const pendingKeys = usePendingKeys();
+  const pending = pendingKeys ? new Set(pendingKeys.split("\n")) : null;
+  const answering = pending && visiting === null ? asks.find((item) => pending.has(waitKey(decisionOf(item, projects)))) ?? null : null;
+  const front = lost ? null : answering ? answering : flat ? null : visiting !== null ? (rover && here !== ROVER ? null : asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
   const decision = front ? decisionOf(front, projects) : null;
   const frontKey = visiting === null ? (front?.key ?? null) : null;
   useEffect(() => {
