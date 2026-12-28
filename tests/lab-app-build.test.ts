@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildApp, loadsFromInternet, pieceInApp } from "../templates/lab/scripts/build-app.mjs";
+import { APP_POLICY, asksInternet, buildApp, loadsFromInternet, pieceInApp } from "../templates/lab/scripts/build-app.mjs";
 
 const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
 const dirs: string[] = [];
@@ -48,7 +48,7 @@ describe("the phone app", () => {
     expect(left.join("\n")).toMatch(/app-icon\.png .* is missing/);
     expect(read(dir, "www/index.html")).toContain("Rush &lt;b&gt;");
     expect(read(dir, "www/index.html")).not.toMatch(/secret|shop|tide/);
-    expect(read(dir, "www/pieces/rush/index.html")).toMatch(/^<!doctype html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"/);
+    expect(read(dir, "www/pieces/rush/index.html")).toMatch(/^<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"/);
     expect(JSON.parse(read(dir, "capacitor.config.json"))).toMatchObject({ appId: "com.example.arcade", appName: "Pocket Arcade", webDir: "www" });
   });
 
@@ -121,7 +121,7 @@ describe("the phone app", () => {
   it("puts the policy first in a page with no head of its own", () => {
     expect(pieceInApp("<!doctype html><p>Hi", "a")).toMatch(/^<!doctype html><meta charset="utf-8"><meta http-equiv/);
     expect(pieceInApp("<p>Hi", "a")).toMatch(/^<meta charset="utf-8"><meta http-equiv/);
-    expect(pieceInApp("<!doctype html><!-- <head> --><html><head><p>Hi", "a")).toMatch(/--><html><head><meta charset="utf-8"><meta http-equiv/);
+    expect(pieceInApp("<!doctype html><!-- <head> --><html><head><p>Hi", "a")).toMatch(/^<!doctype html><meta charset="utf-8"><meta http-equiv/);
   });
 
   it("leaves out a piece that opens a page shared by several, whose saves it couldn't keep apart", () => {
@@ -137,7 +137,32 @@ describe("the phone app", () => {
     expect(loadsFromInternet('// import "https://cdn.example/old.js";\n  /* @import "https://cdn.example/old.css"; */')).toBeUndefined();
     expect(loadsFromInternet('const a = "image/*";\nimport "https://cdn.example/new.js"; /* x */')).toBe("https://cdn.example/new.js");
     const script = '<script>const t="<head>";</script>';
-    expect(pieceInApp(`<!doctype html>${script}`, "a")).toMatch(/^<!doctype html><meta charset="utf-8">/);
-    expect(pieceInApp(`<!doctype html>${script}`, "a").endsWith(script)).toBe(true);
+    for (const body of [script, '<style>i::before{content:"<head>"}</style>', "<script src=a.js></script><head></head>"]) {
+      expect(pieceInApp(`<!-- a --><!doctype html>${body}`, "a")).toMatch(/^<!-- a --><!doctype html><meta charset="utf-8">/);
+      expect(pieceInApp(`<!doctype html>${body}`, "a").endsWith(body)).toBe(true);
+    }
+  });
+
+  it("refuses an id Android can't use", () => {
+    expect(() => buildApp(lab({ name: "A", id: "com.new.arcade" }).dir)).toThrow(/can't have "new"/);
+  });
+
+  it("holds the wall to the pieces' policy, and carries no shared page", () => {
+    const { dir, put } = lab();
+    put("experiments/_lab/widget.html", "shared");
+    put("experiments/rush/index.html", '<!doctype html><iframe src="../_lab/%77idget.html"></iframe><!-- ../_lab/widget.html -->');
+    put("experiments/hello/index.html", '<!doctype html><script src="../_lab/lab.js"></script>');
+    expect(buildApp(dir).files).not.toContain("pieces/_lab/widget.html");
+    expect(read(dir, "www/index.html")).toContain(`content="${APP_POLICY}"`);
+  });
+
+  it("names a piece that asks the internet for a picture, a sound or data, and keeps it", () => {
+    const { dir, put } = lab();
+    put("experiments/rush/index.html", '<!doctype html><img src="https://pics.example/a.png">');
+    const { pieces, left } = buildApp(dir);
+    expect(pieces).toContain("rush");
+    expect(left.join("\n")).toMatch(/rush asks the internet for https:\/\/pics\.example\/a\.png \(in index\.html\)/);
+    for (const source of ['a{background:url("https://x.example/a.png")}', "fetch('https://x.example/s')", 'new WebSocket("wss://x.example/")', 'x.open("GET", "https://x.example/")', "img.src = '//x.example/a.png'"]) expect(asksInternet(source)).toMatch(/x\.example/);
+    for (const source of ['<a href="https://x.example/">x</a>', 'fetch("./a.json")', `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E")`]) expect(asksInternet(source)).toBeUndefined();
   });
 });

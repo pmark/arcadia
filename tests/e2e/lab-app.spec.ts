@@ -17,7 +17,7 @@ const PIECE = `<!doctype html><html><head><title>Kites</title></head><body>
 <script>
   const show = async () => (document.getElementById("was").textContent = [await lab.get("level"), localStorage.getItem("best")].join());
   document.getElementById("save").onclick = async () => { await lab.set("level", 3); localStorage.setItem("best", "90"); await show(); };
-  fetch("https://example.com/").then(() => "reached", () => "refused").then((t) => (document.getElementById("net").textContent = t));
+  Promise.any([fetch("https://example.com/"), parent.fetch("https://example.com/", { mode: "no-cors" })]).then(() => "reached", () => "refused").then((t) => (document.getElementById("net").textContent = t));
   show();
 </script></body></html>`;
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
@@ -78,6 +78,8 @@ async function start(prefs: Map<string, string>): Promise<Page> {
     return op === "keys" ? { keys: [...prefs.keys()] } : { value: prefs.get(key) ?? null };
   });
   await page.addInitScript(CAPACITOR);
+  // The internet answers here, so that only the app's own policy can refuse it.
+  await page.route("https://example.com/**", (route) => route.fulfill({ body: "hello", headers: { "access-control-allow-origin": "*" } }));
   await page.goto(origin);
   await expect(page.locator("html[data-ready]")).toBeAttached();
   return page;
