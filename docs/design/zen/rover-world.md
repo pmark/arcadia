@@ -116,6 +116,14 @@ very basic for a new project, more for one with "lots of modules or systems".
   long pile of files.
 - Until it is measured, or where git can't say, the base goes by finished steps
   and the list says so. A project that can't be read keeps its base.
+- The host measures after it starts, so for a while it knows no size. The
+  2026-12-28 check of the real projects found the finished-step guess a stage
+  or two low for all seven, so every base jumped once the measure came in. Each
+  device therefore keeps the last measure it saw, file counts only, and a base
+  keeps that look until the host measures again (`client/knownSizes.ts`). Only
+  a device that has never seen a measure guesses from the steps.
+- A project with more than 24 parts draws its 24 biggest; the list gives the
+  whole count. The same check found two real projects over it.
 - Goals reached and releases have their own places, so they aren't counted here.
 
 ## Nobody's trouble
@@ -284,16 +292,35 @@ operator never darkens the sky. `airOf` in `world.ts` decides it.
 | A dust storm | Arcadia can't see: a record behind the scene couldn't be read, or at least half of the projects |
 
 So dust over one project and dust over them all say the same thing. The haze is
-the color of the sky's own horizon, and it never hides a gold beam.
+the color of the sky's own horizon, and it never hides a gold beam. The words
+name each project the dust is about, and who has each: "Garden and Shed broke
+down or are stuck. Arcadia has Garden in hand, and asks you about Shed."
 
 ## The tour
 
 Left alone, the view goes round a list of short status reports, for as long as
-the page is open (`apps/web/src/views/tour.ts`): the whole plain and its
-weather; each drawn project in the portfolio's own order, with what is
+the page is open (`apps/web/src/views/tour.ts`).
+
+It opens over the whole plain with what finished since the last visit, then
+what needs the operator, each by its project's name (the operator's plan,
+2026-12-28: "After time away, the first thing told is what finished and what
+needs the operator, by project name"):
+
+- What Arcadia finished without the operator, from the triage record, counted
+  at each project: "Since 7:02 AM, Arcadia finished 5 things without you: 1 at
+  Garden, 2 at Shed and 2 more." Each thing counts once, at the first project it
+  names; what names none here, or the record didn't list, is "more". A record
+  that couldn't be read says so, never zero.
+- Goals reached since then, and changes merged, each at its project.
+- Then each project that needs the operator, by name, and finished changes
+  with the projects they stand at. After **Not now**, or from above, the same
+  names come as "has something for you when you're ready", so nothing is asked.
+- Its quieter line is the weather in words, also by project name.
+
+The page's heading says the same names. Then: each drawn project in the portfolio's own order, with what is
 happening, how far along it is, who is working and when it last finished
-something; what Arcadia finished without the operator since the last visit
-(the triage record); and the releases that reached customers this week (the
+something; a few of the things Arcadia finished without the operator, by
+name (the triage record); and the releases that reached customers this week (the
 releases record). A report with nothing behind it is left out, and a record that
 couldn't be read says so.
 

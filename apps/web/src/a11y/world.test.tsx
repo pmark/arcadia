@@ -130,7 +130,7 @@ describe("the rover world", () => {
   it("says everything in words where the scene can't be drawn, and passes axe", async () => {
     await draw();
     expect(document.querySelector(".world-scene")).toBeNull();
-    expect(document.querySelector("main h1")?.textContent).toMatch(/projects? needs? you\./);
+    expect(document.querySelector("main h1")?.textContent).toMatch(/^Private Practice Now, Arcadia and .+ need you\./);
     for (const name of ["Arcadia", "MIDI Opener", "NumberTrek", "Private Practice Now", "Rebuster"]) expect(text()).toContain(name);
     const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
     expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
@@ -171,6 +171,27 @@ describe("the rover world", () => {
     flow.read = "failed";
     await draw();
     expect(document.querySelector("main h1")?.textContent).toContain("Arcadia couldn't check everything.");
+  });
+
+  it("draws the last measured base when the host has no size on the next visit", async () => {
+    drawn.on = true;
+    const source = sample();
+    const portfolio = await source.portfolio();
+    const visit = (size: { parts: number[] } | null) => draw({
+      ...source,
+      portfolio: async () => ({ ...portfolio, projects: portfolio.projects.map((project) =>
+        project.slug === "room-2" ? { ...project, size } : project) })
+    });
+    const base = () => (updates().at(-1)![1] as World).rovers.find(({ slug }) => slug === "room-2")?.base;
+
+    await visit({ parts: [60, 30, 10] });
+    const measured = base();
+    expect(measured?.measured).toBe(true);
+
+    await away();
+    drawn.calls = [];
+    await visit(null);
+    expect(base()).toEqual(measured);
   });
 
   it("replays once after time away, and shows only what changed when the operator comes back out", async () => {
@@ -288,7 +309,7 @@ describe("the rover world", () => {
     await draw(sample([3, 6]));
     await press("Not now");
     expect(question()).toBeUndefined();
-    expect(document.querySelector(".world-caption")?.textContent).toContain("2 things are here when you're ready.");
+    expect(document.querySelector(".world-caption")?.textContent).toContain("Ember Clinic 3 has something for you when you're ready.");
     expect(choices()).toEqual(["I'm ready", "Something else"]);
     await act(async () => { drawn.tap!.onPick("room-6"); await settle(); });
     // The base is seen first; its question waits at the rover, one step on.

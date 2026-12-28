@@ -111,10 +111,15 @@ describe("the weather over the plain", () => {
   it("counts each project in trouble, draws no dust, and says so when Arcadia can't see half of them", () => {
     const one = air(broken, {}, {}, {});
     const two = air(broken, broken, {}, {});
-    expect(one).toMatchObject({ kind: "dust", said: "One project broke down or is stuck. Arcadia has it in hand." });
-    expect(two.said).toBe("2 projects broke down or are stuck. Arcadia has it in hand.");
-    expect(air(broken, hidden, {}, {}).said).toBe("One project broke down or is stuck, and Arcadia can't read one project and keeps trying. Arcadia has it in hand.");
-    expect(air(hidden, hidden, {}, {}).kind).toBe("storm");
+    expect(one).toMatchObject({ kind: "dust", said: "Project p0 broke down or is stuck. Arcadia has it in hand." });
+    expect(two.said).toBe("Project p0 and Project p1 broke down or are stuck. Arcadia has it in hand.");
+    expect(air(broken, hidden, {}, {}).said).toBe("Project p0 broke down or is stuck, and Arcadia can't read Project p1 and keeps trying. Arcadia has it in hand.");
+    expect(air(hidden, hidden, {}, {})).toMatchObject({ kind: "storm", said: "Arcadia can't read everything right now. It can't read Project p0 and Project p1. It keeps trying." });
+  });
+
+  it("says which project the dust is about, and who has each", () => {
+    const of = world([project("a", { troubles: [trouble()] }), project("b"), project("c"), project("d", { troubles: [trouble({ who: "nobody" })] })], [status("a", "failed"), status("d", "failed")], fronts(card("1", "d", { kind: "failed", taskId: "t" })));
+    expect(of.weather.said).toBe("Project a and Project d broke down or are stuck. Arcadia has Project a in hand, and asks you about Project d.");
   });
 
   it("calls work a hill only for its own tries, not another task's", () => {
@@ -141,11 +146,11 @@ describe("launches and what lasts", () => {
     const own = pads([pr(1, "a"), pr(2, "a")]);
     expect(own.rovers.map(({ pad, you }) => [pad.ready.length, you])).toEqual([[2, false], [0, false]]);
     expect(own.home).toBeNull();
-    expect(worldWords(own)).toBe("2 finished changes are ready for your OK.");
+    expect(worldWords(own)).toBe("2 finished changes are ready for your OK, at Project a.");
     const loose = pads([pr(1, "a"), pr(2, null), pr(3, "gone")]);
     expect(loose.pad.ready).toHaveLength(2);
     expect(loose.home?.front).toBe("merge");
-    expect(worldWords(loose)).toBe("3 finished changes are ready for your OK.");
+    expect(worldWords(loose)).toBe("3 finished changes are ready for your OK, at Project a and home base.");
     expect(worldGroups(own.rovers)[0]).toMatchObject({ name: "Ready to launch" });
   });
 
@@ -180,7 +185,13 @@ describe("the words for the whole scene", () => {
     expect(worldWords(world([project("a")], [], [], { unchecked: true }))).toBe("Arcadia couldn't check everything.");
     expect(worldWords(world([project("a", { unavailable: "No." })]))).toBe("Arcadia couldn't check everything.");
     expect(worldWords(world([project("a")], [status("a", "stale")]))).toBe("Arcadia couldn't check everything.");
-    expect(worldWords(world([project("a")], [], fronts(card("1", "a")), { unchecked: true }))).toBe("1 project needs you. Arcadia couldn't check everything.");
+    expect(worldWords(world([project("a")], [], fronts(card("1", "a")), { unchecked: true }))).toBe("Project a needs you. Arcadia couldn't check everything.");
+  });
+  it("names each project that needs the operator, and waits after Not now", () => {
+    const two = world([project("a"), project("b"), project("c")], [], fronts(card("1", "a"), card("2", "c")));
+    expect(worldWords(two)).toBe("Project a and Project c need you.");
+    expect(worldWords(two, { waiting: true })).toBe("Project a and Project c have something for you when you're ready.");
+    expect(worldWords(world([project("a"), project("b")], [], fronts(card("1", "b")), { later: ["card:1"] }))).toBe("Nothing needs you now. Something you put off can wait.");
   });
   it("puts every rover in exactly one group", () => {
     const { rovers } = world([project("a"), project("b", { unavailable: "x" }), project("c", { activeTasks: [working] }), project("d")], [], fronts(card("1", "a"), card("2", "b")), { later: ["card:1"] });
