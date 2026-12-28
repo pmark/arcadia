@@ -46,6 +46,7 @@
 /* Whatever lies over the scene lets it through, and still reads over its brightest sand and its darkest sky. */
 .world-ask,
 .world-caption,
+.world-nav,
 .world-hint,
 .world-zoom,
 .world-sound,
@@ -57,6 +58,7 @@
 @media (prefers-reduced-transparency: reduce) {
   .world-ask,
   .world-caption,
+  .world-nav,
   .world-hint,
   .world-zoom,
   .world-sound,
@@ -303,6 +305,81 @@
   max-width: 100%;
   padding: var(--space-gap-related) var(--space-inset-control);
   border-radius: var(--radius-card);
+}
+/* Getting around: back, the stops of this project, on, and every robot. */
+.world-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight);
+  border-radius: var(--radius-card);
+}
+.world-nav > .btn {
+  flex: none;
+}
+.world-strip {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: var(--space-gap-tight);
+  min-width: 0;
+  min-height: var(--size-target-min);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.world-stop {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-target-min);
+  height: var(--size-target-min);
+  padding: 0;
+  border: var(--space-gap-tight) solid transparent;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--color-ink-secondary);
+  cursor: pointer;
+}
+.world-stop[aria-current] {
+  border-color: var(--color-status-working);
+  color: var(--color-ink-primary);
+}
+.world-spot {
+  width: 100%;
+  max-height: 50dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.world-spot > .btn {
+  justify-self: start;
+}
+.world-bot-list {
+  display: grid;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.world-bot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-related);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.world-bot > span:last-child {
+  display: grid;
+  min-width: 0;
 }
 /* In the list the way out stays at hand. */
 .world[data-flat] > .world-foot {

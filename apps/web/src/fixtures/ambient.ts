@@ -3,7 +3,7 @@
  * glance test (docs/design/zen/room-display.md): `?source=fixtures&projects=100&seed=2612&urgent=97`.
  * The same count, seed and urgent place always give the same portfolio.
  */
-import type { DecisionCard, LoopTask, OperatorSource, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView, Status, TaskStatus, WorkPriority } from "../contract/operator.ts";
+import type { ActiveTask, DecisionCard, LoopTask, OperatorSource, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView, Status, TaskStatus, WorkPriority } from "../contract/operator.ts";
 import { createFixturePrFlow, fixturePrs } from "./prFlow.ts";
 
 export interface AmbientFixtureOptions {
@@ -44,6 +44,18 @@ function rng(seed: number) {
 /** From a project just begun to one with many systems. */
 const SIZES: readonly number[][] = [[64, 30, 22, 14, 9, 6, 5, 4], [310, 160, 120, 90, 84, 70, 52, 40, 36, 30, 28, 22, 20, 17, 14, 12, 11, 9, 8, 7, 6, 5, 4, 4, 3, 3], [5], [22, 9, 4], [130, 80, 66, 40, 31, 24, 16, 12, 9, 7, 5, 4, 3], [40, 18, 11, 6, 4]];
 
+const WORK: Pick<ActiveTask, "title" | "persona" | "agent" | "progress" | "lastOutput">[] = [
+  { title: "Draw the opening hours", persona: "iris", agent: "Claude Code", progress: { done: 3, total: 5, now: "Choosing the colors" }, lastOutput: "The hours read well on a phone. I'm trying a warmer green." },
+  { title: "Make the booking form work", persona: "ellis", agent: "Codex", progress: { done: 1, total: 4, now: "Saving a booking" }, lastOutput: "The form opens. Next it has to remember what people type." },
+  { title: "Test the checkout from start to end", persona: "quinn", agent: "Claude Code", progress: { done: 6, total: 7, now: "Paying with an old card" }, lastOutput: "Six of seven walks went through." },
+  { title: "Find out why visitors leave", persona: "mira", agent: "Claude Code", lastOutput: "Most leave on the second page. I'm reading what they saw there." },
+  { title: "Write the welcome letter", persona: "clara", agent: "OpenCode", progress: { done: 2, total: 3, now: "The last paragraph" } },
+  { title: "Read the finished change", persona: "sage", agent: "Codex", lastOutput: "Two files left to read." }
+];
+/** Who works there, so the sample's robots have names, work and last words. */
+const crewFor = (i: number, count: number, now: number): ActiveTask[] =>
+  Array.from({ length: count }, (_, n) => ({ ...WORK[(i * 2 + n) % WORK.length], id: `work-${i}-${n}`, state: "working", pending: [], startedAt: new Date(now - (4 + 7 * i + 11 * n) * 60_000).toISOString(), activeAt: new Date(now - 20_000).toISOString(), session: true }));
+
 export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now = Date.now() }: AmbientFixtureOptions): { portfolio: Portfolio; priority: WorkPriority } {
   const random = rng(seed);
   const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)];
@@ -53,7 +65,9 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now
     const title = `${pick(FIRST)} ${pick(SECOND)} ${i}`;
     const slug = `room-${i}`;
     const health: Status = i === urgentAt ? "attention" : pick(CALM);
-    const running = health === "working" ? 1 + Math.floor(random() * 2) : 0;
+    const some = health === "working" ? 1 + Math.floor(random() * 2) : 0;
+    // The preview shows a few robots at work side by side.
+    const running = some && launchAt ? some + (i % 3) : some;
     const counts: Record<TaskStatus, number> = { ready: Math.floor(random() * 3), running, "needs-you": health === "attention" ? 1 : 0, done: Math.floor(random() * 6), failed: health === "failed" ? 1 : 0, skipped: 0 };
     const total = 3 + Math.floor(random() * 6);
     const done = Math.min(total, counts.done);
@@ -64,6 +78,7 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now
       brand: launchAt ? { name: title, accent: ["#e2583a", "#1f9e83", "#7a5be0", "#2f7fd8", "#8a9a1f", "#d4568c"][i % 6], mark: { kind: "emoji", value: ["🌿", "📚", "🎧", "🧭", "🍲", "🎨"][i % 6] } } : null,
       summary: `${title} is ${health}.`,
       health,
+      ...(launchAt && running ? { activeTasks: crewFor(i, running, now) } : {}),
       openCards: health === "attention" ? 1 : 0,
       counts,
       // As a host does: what failed is being tried again, unless nobody is on it.

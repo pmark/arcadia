@@ -39,17 +39,17 @@ vi.mock("../client/prFlow.ts", async (real) => {
 });
 
 /** Stands in for the drawing where a test needs one; without it, jsdom's missing WebGL fails it as a browser would. */
-const drawn: { on: boolean; tap?: { onPlain: () => void; onTouch: () => void; onPick: (slug: string | null) => void }; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
+const drawn: { on: boolean; tap?: { onPlain: () => void; onTouch: () => void; onPick: (slug: string | null, bot?: string) => void }; part?: string | null; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
 vi.mock("../world/scene.ts", () => ({
   RoverScene: class {
-    constructor(_: unknown, options: { still: boolean; onPlain: () => void; onTouch: () => void; onPick: (slug: string | null) => void }) {
+    constructor(_: unknown, options: { still: boolean; onPlain: () => void; onTouch: () => void; onPick: (slug: string | null, bot?: string) => void }) {
       drawn.tap = options;
       if (!drawn.on) throw new Error("No WebGL");
       drawn.calls.push(["made", options.still]);
     }
     update = (world: World, replay: boolean) => drawn.calls.push(["update", world, replay]);
     restore = (world: World) => drawn.calls.push(["restore", world]);
-    look = (slug: string | null) => drawn.calls.push(["look", slug]);
+    look = (slug: string | null, _tapped?: boolean, _quick?: boolean, part?: string | null) => { drawn.part = part ?? null; drawn.calls.push(["look", slug]); };
     liftoff = (slug: string | null) => drawn.calls.push(["liftoff", slug]);
     setStill = (still: boolean) => drawn.calls.push(["still", still]);
     dispose = () => drawn.calls.push(["dispose", null]);
@@ -76,6 +76,9 @@ const choices = () => [...document.querySelectorAll(".world-foot .world-three bu
 const question = () => document.querySelector(".world-ask h2")?.textContent;
 /** Six quiet projects, with the two everyday questions where `asksAt` puts them. */
 const sample = (asksAt: number[] = []) => withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 6, seed: 2612, urgentAt: 0, asksAt });
+/** A button of the way round, by its name. */
+const nav = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".world-nav button")].find((el) => el.getAttribute("aria-label")?.includes(name))!;
+const step = (name: string) => act(async () => { nav(name).click(); await settle(); });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const updates = () => drawn.calls.filter(([name]) => name === "update");
 
@@ -205,8 +208,10 @@ describe("the rover world", () => {
       await pass(STOP_MS);
       expect(report()).toBe(`Status report 1 of ${of}`);
       await act(async () => drawn.tap!.onPick("room-2"));
-      expect([report(), looked()]).toEqual(["What is happening here", "room-2"]);
-      // A visit with nothing to decide ends by itself.
+      expect([report(), looked(), drawn.part]).toEqual(["What is happening here", "room-2", "base"]);
+      // Its base first, then its rover; with nothing to decide the visit ends by itself.
+      await pass(STOP_MS);
+      expect([looked(), drawn.part]).toEqual(["room-2", "rover"]);
       await pass(HOLD_MS);
       expect(report()).toMatch(/^Status report/);
       await act(async () => button("Something else")!.click());
@@ -218,6 +223,42 @@ describe("the rover world", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("moves from the base to the rover and each robot, tells more only when asked, and flies to any robot in the list", async () => {
+    drawn.on = true;
+    await draw(withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 6, seed: 2612, urgentAt: 0, launchAt: [1] }));
+    const at = () => [drawn.calls.filter(([name]) => name === "look").at(-1)?.[1], drawn.part];
+    const crew = (updates().at(-1)![1] as World).rovers.find(({ crew }) => crew.length > 1)!;
+    const card = () => document.querySelector(".world-spot")?.textContent ?? "";
+    await act(async () => { drawn.tap!.onPick(crew.slug); await settle(); });
+    expect(at()).toEqual([crew.slug, "base"]);
+    await step("Next stop");
+    expect(at()).toEqual([crew.slug, "rover"]);
+    await step("Next stop");
+    expect(at()).toEqual([crew.slug, crew.crew[0].id]);
+    expect(card()).toContain(`${crew.name}. Robot 1 of ${crew.crew.length}`);
+    expect(card()).not.toContain("Runs on");
+    await press("More");
+    expect(card()).toContain("Runs on");
+    expect(document.querySelector(".world-spot a")?.getAttribute("href")).toContain(crew.crew[0].id);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); await settle(); });
+    expect(at()).toEqual([crew.slug, crew.crew[1].id]);
+    expect(card()).not.toContain("Runs on");
+    await step("see the list");
+    const listed = [...document.querySelectorAll<HTMLButtonElement>(".world-bots button.world-bot")];
+    expect(listed).toHaveLength((updates().at(-1)![1] as World).rovers.reduce((n, one) => n + one.crew.length, 0));
+    expect((await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    await act(async () => { listed.at(-1)!.click(); await settle(); });
+    expect(document.querySelector(".world-bots")).toBeNull();
+    const last = drawn.part;
+    // From the list, on and on goes from robot to robot, never by a base or a rover.
+    await step("Next stop");
+    expect([last, drawn.part].every((part) => part?.startsWith("work-"))).toBe(true);
+    expect(drawn.part).not.toBe(last);
+    // A tapped robot is visited at once.
+    await act(async () => { drawn.tap!.onPick(crew.slug, crew.crew[0].id); await settle(); });
+    expect(at()).toEqual([crew.slug, crew.crew[0].id]);
   });
 
   it("asks one thing at a time with three things to press, and asks twice before a yes that spends", async () => {
@@ -245,6 +286,9 @@ describe("the rover world", () => {
     expect(document.querySelector(".world-caption")?.textContent).toContain("2 things are here when you're ready.");
     expect(choices()).toEqual(["I'm ready", "Something else"]);
     await act(async () => { drawn.tap!.onPick("room-6"); await settle(); });
+    // The base is seen first; its question waits at the rover, one step on.
+    expect(question()).toBeUndefined();
+    await step("Next stop");
     expect(question()).toBe("Renew the web address for another year?");
     await press("Not now");
     await press("I'm ready");

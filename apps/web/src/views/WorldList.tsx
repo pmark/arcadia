@@ -54,6 +54,12 @@ export function WorldList({ world, asked, released, maybeMore, handled, onOpen, 
         </dl>
         {world.launch && <button type="button" className="btn" onClick={() => onOpen(MERGE)}>Review and merge</button>}
       </div>
+      {world.guests.length > 0 && (
+        <section className="panel world-list-top" aria-labelledby="world-guests">
+          <h2 id="world-guests" className="t-heading">Working in no project here</h2>
+          <ul className="world-asks">{world.guests.map(({ id, who, title }) => <li key={id}>{`${who}: ${title}`}</li>)}</ul>
+        </section>
+      )}
       {wide ? <Table groups={groups} names={names} {...moves} /> : <Blocks groups={groups} names={names} {...moves} />}
       <p className="t-small world-scenery">Everything else in the scene, such as craters, rocks and the far mountain, is only scenery.</p>
     </section>

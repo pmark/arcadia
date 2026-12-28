@@ -42,6 +42,30 @@ from above, only something urgent is asked, and nothing takes the view back down
 site's place comes only from its place in the portfolio, so a new project moves
 none of the others.
 
+## Getting around
+
+A project is seen as **its base, its rover, then each of its robots**, one robot
+for each session under way (`views/spots.ts`). A visit goes through them by
+itself, and so does the tour. It waits at the rover while something is asked
+there, so the question comes after the base has been seen.
+
+One row (`components/WorldNav.tsx`) holds the way: back, the stops of this
+project, on, and the number of robots. The arrow keys do the same. A step of the
+operator's own ends the visit's own pace. The number opens every session under
+way, by project; a tap flies to that robot, and from there back and on go from
+robot to robot across all projects. Tapping a robot in the scene goes to it too.
+
+Each stop says its name and one line. **More** opens the facts, and only then the
+link to the session, the task or the project. While it is open nothing moves on.
+
+- What only waits for a merge has no robot. A session that has gone quiet says so
+  and is never called working.
+- A session opened by hand is there when Arcadia is allowed to see it. One in no
+  project here is listed, not drawn. When Arcadia can't see every coding agent,
+  the list says there may be more.
+- An older host only counts its agents: the robots are drawn without names.
+- The scene has room for twelve robots at one site; the list has them all.
+
 ## Three things
 
 The operator, 2026-12-27: "reduce the actions that I need to perform down to 2,
@@ -186,7 +210,7 @@ One pure function decides all of it, for the scene and the words alike:
 | A **gold road** between two sites | One and the same request holds up both. Arcadia's records tie projects together in no other way, so nothing else is drawn as related | a shared cause (`linksOf`) |
 | The landmark at the end of its trail | The current goal, under the project's own mark | `statuses[].milestone` |
 | A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
-| Small robots, six at most beside one rover, and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
+| Small robots, twelve at most beside one rover (six where the host only counts them), and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
 | A **gold beam** | Only the operator can help. Every one shines alike; none is said to come first | the one calm screen's own requests (`frontsOf`, `views/one.ts`) |
 | A gold beam at home base | It needs the operator and belongs to no one project. A finished change stands there only when no project here owns its repository | the same |
 | A **rocket** on a project's pad, under crossed gold searchlights, four at most | A finished change, reviewed and passing its checks, that only the operator can merge | `GET /prs`: ready, owner `operator`, by its repository's project |
