@@ -1,0 +1,86 @@
+import { focusAlerts, focusRecap, holdFocusCards, type FocusRecap, type FocusRequest, type FocusView } from "./focusFirewall.js";
+import { WATCH_GAP_MINUTES, WATCH_PROCESS_STARTED_AT, type LoopStore } from "./store.js";
+import { triage, triageFacts, triageLevels, triageOn } from "./triage.js";
+import { rankReadyWork } from "./workPriority.js";
+import { readWorkSnapshot, workSnapshotReads } from "./workSnapshot.js";
+
+type Snapshot = ReturnType<typeof readWorkSnapshot>;
+
+export function focusOrder(store: LoopStore, env: NodeJS.ProcessEnv, now: Date, snapshot = readWorkSnapshot(store, env, now)) {
+  const { projects, historyReadable } = snapshot;
+  const pass = triageOn(store) ? triage(snapshot, triageFacts(snapshot)) : null;
+  return rankReadyWork(projects.flatMap((project) => project.items), projects.flatMap((project) => project.served),
+    historyReadable, pass ? triageLevels(pass) : undefined).ranked;
+}
+
+export function readFocus(store: LoopStore, env: NodeJS.ProcessEnv, now: Date): FocusView | null {
+  const { focus, cards } = store.readCards();
+  if (!focus) return null;
+  const { kind, id, project, title, since, returnAt } = focus;
+  return {
+    period: { kind, id, project, title, since, returnAt },
+    alert: focusAlerts(focus, focusOrder(store, env, now), cards)[0] ?? null
+  };
+}
+
+export function startFocus(store: LoopStore, { minutes, ...target }: FocusRequest, now: Date): FocusView {
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw new Error("Choose a return within 8 hours.");
+  return store.updateCards((file) => {
+    if (file.focus) throw new Error("End the current focus before protecting another step.");
+    const period = { ...target, since: now.toISOString(), returnAt: new Date(now.getTime() + minutes * 60_000).toISOString() };
+    file.focus = { ...period, lastWatch: null, gaps: [], interrupted: [], held: [] };
+    return { period, alert: null };
+  });
+}
+
+/** Park a notice that has its own source record (for example a PR sweep). */
+export function holdFocusNotices(store: LoopStore, notices: FocusRecap["held"]): boolean {
+  if (!store.readCards().focus) return false;
+  if (!notices.length) return true;
+  return store.updateCards(({ focus }) => {
+    if (!focus) return false;
+    const held = new Map((focus.notices ?? []).map((notice) => [notice.id, notice]));
+    for (const notice of notices) held.set(notice.id, notice);
+    focus.notices = [...held.values()];
+    return true;
+  });
+}
+
+export function finishFocus(store: LoopStore, since: string, env: NodeJS.ProcessEnv, now: Date) {
+  // The projection reads the cards journal, so compute it outside its write lock.
+  const current = store.readCards().focus;
+  if (!current || current.since !== since) throw new Error("This focus already ended or changed on another device.");
+  const snapshot = readWorkSnapshot(store, env, now);
+  const order = focusOrder(store, env, now, snapshot);
+  const returns = focusReturns(snapshot, since);
+  return store.updateCards((file) => {
+    const focus = file.focus;
+    if (!focus || focus.since !== since) throw new Error("This focus already ended or changed on another device.");
+    const urgent = new Set(focusAlerts(focus, order, file.cards).map(({ cardId }) => cardId));
+    focus.interrupted.push(...urgent);
+    holdFocusCards(file);
+    focus.held = focus.held.filter((id) => !urgent.has(id));
+    const recap = focusRecap(file, focus, now.toISOString(), WATCH_GAP_MINUTES * 60_000, WATCH_PROCESS_STARTED_AT);
+    recap.held.push(...returns.held);
+    recap.recordsUnknown = returns.recordsUnknown;
+    delete file.focus;
+    return recap;
+  });
+}
+
+function focusReturns(snapshot: Snapshot, since: string) {
+  const reads = snapshot[workSnapshotReads];
+  const cameBack = (entry: { cameBack?: { at: string } | null }) => entry.cameBack && entry.cameBack.at >= since;
+  const held: FocusRecap["held"] = [];
+  let recordsUnknown = reads.portfolio.state !== "fresh";
+  for (const { slug, project, board } of reads.projects) {
+    if (board.state !== "fresh" || (project.state !== "fresh" && project.state !== "missing")) recordsUnknown = true;
+    for (const step of board.state === "fresh" ? board.value ?? [] : []) {
+      if (cameBack(step)) held.push({ id: `return:step:${step.code}`, title: `Back from the back burner: ${step.title}`, project: slug });
+    }
+    for (const plan of project.state === "fresh" ? project.value?.plans ?? [] : []) {
+      if (cameBack(plan)) held.push({ id: `return:plan:${slug}:${plan.id}`, title: `Back from the back burner: ${plan.title}`, project: slug });
+    }
+  }
+  return { held, recordsUnknown };
+}

@@ -774,6 +774,7 @@ export interface CardBatch {
   cardIds: string[];
   /** One short line suitable for a phone notification. */
   headline: string;
+  focusAlert?: import("./focusFirewall.js").FocusAlert;
 }
 
 /** What a worker reports back. */

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { LearnedPortfolio, SparkGlyph } from "./views/Learned.tsx";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
-import { useRead } from "./client/data.tsx";
+import { useOverHttp, useRead } from "./client/data.tsx";
 import { href, usePlace } from "./client/router.ts";
 import { placeLabel, setHeld, useFollowStage, useHandoff, useHeld } from "./client/handoff.ts";
 import { SessionProvider, useSession } from "./client/session.tsx";
@@ -58,7 +58,8 @@ import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { needsYouCount } from "./design/attention.ts";
 import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
-import { ProtectedFocus } from "./views/ProtectedFocus.tsx";
+import { FocusReturn, ProtectedFocus } from "./views/ProtectedFocus.tsx";
+import type { FocusRecap } from "./contract/operator.ts";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -72,7 +73,24 @@ export function App({ labs = false }: { labs?: boolean }) {
   const pairing = pairs.length > 0 || place.name === "pair";
   const device = pairing ? pairDeviceId() : undefined;
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
-  const focus = useProtectedFocus();
+  const localFocus = useProtectedFocus();
+  const overHttp = useOverHttp();
+  const sharedFocus = useRead("protected-focus", (source) => source.protectedFocus?.() ?? Promise.resolve(null));
+  const [ended, setEnded] = useState<{ since: string; recap: FocusRecap | null } | null>(null);
+  const shared = sharedFocus.data?.period.since !== ended?.since ? sharedFocus.data : null;
+  const focus = shared?.period ?? localFocus;
+  if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} close={() => setEnded({ ...ended, recap: null })} />;
+  // On a live reload the host may already be protecting a step on this device or another.
+  if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
+  if (focus) {
+    return (
+      <ProjectIcons>
+        <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
+          alert={sharedFocus.state === "ready" ? shared?.alert : null}
+          onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
+      </ProjectIcons>
+    );
+  }
   // The room display is passive: the sky and the portfolio, with no header, companion, announcements or voice.
   // A paired big screen stays in the session here too, so the host can let it go first with a milestone moment (REQ-11).
   if (place.name === "display") {
@@ -82,15 +100,6 @@ export function App({ labs = false }: { labs?: boolean }) {
           <Sky />
           <Ambient />
         </SessionProvider>
-      </ProjectIcons>
-    );
-  }
-  // A protected focus (F01) is the whole app until the operator ends it: no sky, header, badge, merge button,
-  // companion, catch-up, voice or announcement, on any place it is reloaded at.
-  if (focus) {
-    return (
-      <ProjectIcons>
-        <ProtectedFocus focus={focus} />
       </ProjectIcons>
     );
   }

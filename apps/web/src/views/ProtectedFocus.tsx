@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { useRead } from "../client/data.tsx";
+import { useRead, useWrite } from "../client/data.tsx";
 import { endProtectedFocus, type ProtectedFocus as Focus } from "../client/protectedFocus.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { PassingIdea } from "../components/PassingIdea.tsx";
+import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import type { FocusRecap, FocusView } from "../contract/operator.ts";
 import { isStepDone } from "../design/status.ts";
 import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from "./protectedFocus.ts";
 import "../styles/focus-period.css";
@@ -17,7 +19,12 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus }: { focus: Focus }) {
+export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
+  focus: Focus;
+  returnAt?: string;
+  alert?: FocusView["alert"];
+  onEnd?: (recap: FocusRecap) => void;
+}) {
   const board = useRead("board", (s) => s.board());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
@@ -25,6 +32,8 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
   const project = useRead(`project:${focus.project}`, (s) => s.project(focus.project));
   const priority = useWorkPriority();
   const [asked, setAsked] = useState(false);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const { run, busy, error } = useWrite();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
@@ -38,6 +47,7 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
   const done = step ? isStepDone(step) : task ? task.status === "done" : false;
   const serves = servesOutcome(focus, step, project.data ?? null);
   const cardsRead = cards.state !== "error" && read(cards) ? cards.data! : null;
+  const urgent = cardsRead?.find((card) => card.id === alert?.cardId);
   const ranked = priority.data ? priority.data.ranked : null;
   const commitments = asked ? otherCommitments(focus, board.data ?? null, portfolio.data ?? null, priority.data?.statuses ?? [], people.data ?? [], priority.state === "error") : [];
   // Only the first read is waited for; a refresh keeps the last line.
@@ -47,7 +57,21 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
     <Scope kind="project" brand={summary?.brand ?? null} className="protected-focus">
       <main className="protected-focus-body stack" aria-labelledby="protected-focus-title">
         <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
+        {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
+        {alert && <>
+          <section role="alert" className="stack" aria-label="Urgent decision">
+            <h2>Decision before you return</h2>
+            <p><strong>{alert.title}</strong></p>
+            <p>{alert.why} {alert.dueAt ? <>By <time dateTime={alert.dueAt}>{whenWords(alert.dueAt)}</time>.</> : "Action is needed now."}</p>
+            <p>Cost of waiting · {alert.waitingCost}</p>
+          </section>
+          {urgent && <button type="button" className="btn" aria-expanded={reviewing === urgent.id}
+            onClick={() => setReviewing(reviewing === urgent.id ? null : urgent.id)}>
+            {reviewing === urgent.id ? "Hide decision" : "Review decision"}
+          </button>}
+          {urgent && reviewing === urgent.id && <DecisionCardView card={urgent} people={people.data} ask={false} />}
+        </>}
         {gone && <p>This {focus.kind === "step" ? "step" : "task"} is no longer in the records. Its focus holds until you end it.</p>}
         {done && <p>It is marked done. Its focus holds until you end it.</p>}
         {step?.detail && <Markdown text={step.detail} compact />}
@@ -55,16 +79,26 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
           <h2 className="t-label">The outcome it serves</h2>
           {project.state === "reading" && !project.data ? <p>Reading the plan…</p>
             : serves.kind === "plan" ? <p><strong>{serves.plan}</strong>: {serves.outcome}</p> : <p>{serves.why}</p>}
-          <h2 className="t-label">Why the rest can wait</h2>
-          <p>{rest ?? "Reading the rest of the work…"}</p>
+          {!onEnd && <><h2 className="t-label">Why the rest can wait</h2>
+            <p>{rest ?? "Reading the rest of the work…"}</p></>}
         </section>
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
         <div className="row">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle }} />
-          <button type="button" className="btn" onClick={endProtectedFocus}>End focus</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => {
+            if (!onEnd) return endProtectedFocus();
+            void run(async (source) => {
+              if (!source.endFocus) throw new Error("The host couldn't end focus.");
+              const recap = await source.endFocus(focus.since);
+              endProtectedFocus();
+              onEnd(recap);
+            });
+          }}>End focus</button>
         </div>
+        {error && <p role="alert">{error.message}</p>}
         {asked && <section className="stack" aria-label="Everything else">
+          {onEnd && <p>{rest ?? "Reading the rest of the work…"}</p>}
           {priority.state === "reading" && <p>Reading project status…</p>}
           {commitments.length > 0 ? <ul aria-label="Other project commitments">
             {commitments.map((entry) => (
@@ -84,9 +118,28 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
               const due = ranked?.find((work) => work.target.kind === "card" && work.target.id === card.id)?.consequenceAt;
               return <li key={card.id}>{card.plain?.sentence ?? card.title} · {due ? `cost of waiting from ${whenWords(due)}` : ranked ? "no deadline recorded" : "deadline unknown"}</li>;
             })}</ul>}
-          <p className="t-small">End focus to answer or change any of these.</p>
+          <p className="t-small">End focus to work on held items.</p>
         </section>}
       </main>
     </Scope>
   );
+}
+
+export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  return <Scope kind="portfolio" brand={null} className="protected-focus">
+    <main className="protected-focus-body stack" aria-labelledby="focus-return-title">
+      <h1 id="focus-return-title" ref={heading} tabIndex={-1}>Back from focus</h1>
+      <h2>{recap.held.length} held {recap.held.length === 1 ? "update" : "updates"}</h2>
+      {recap.recordsUnknown && <p>Some project records couldn't be verified. More updates may have waited.</p>}
+      {recap.held.length > 0 && <ul>{recap.held.map(({ id, title, project }) => <li key={id}>{title} · {project}</li>)}</ul>}
+      {recap.gaps.length > 0 && <section className="stack" aria-label="Unknown coverage">
+        <h2>Unknown coverage</h2>
+        <p>Arcadia has no worker watch recorded for these intervals. The list of updates may be incomplete.</p>
+        <ul>{recap.gaps.map(({ from, to }) => <li key={from}><time dateTime={from}>{whenWords(from)}</time> to <time dateTime={to}>{whenWords(to)}</time></li>)}</ul>
+      </section>}
+      <button type="button" className="btn" onClick={close}>Done</button>
+    </main>
+  </Scope>;
 }

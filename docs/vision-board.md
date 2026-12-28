@@ -135,11 +135,10 @@ run locally and add no worker launches, notifications or queue changes.
 Board (select a step) or from the calm screen's item in front when that item
 is a step or task. The whole app then becomes one solid view on the opaque
 canvas: no sky, header, board text, badge, merge button, companion, catch-up
-or announcement is drawn in or around it, in light or dark and in every
-Project's room. It shows the step, the outcome of the plan that holds it and
-one line on why the rest can wait. All three come from the records: the
-board step, its loop task's plan, the board's other open steps and their
-back-burner wake, the open decisions and the host's work order
+or routine announcement is drawn in or around it, in light or dark and in
+every Project's room. It shows the step and the outcome of its plan. Ask
+for status to see the other open steps and their back-burner wake, the
+open decisions and the host's work order
 (`consequenceAt`). Where a record is missing, the view says so: "No plan
 outcome is recorded for this step", "when it comes back isn't recorded",
 "whether any of it is due before you're back is unknown". The Focus Board's
@@ -154,20 +153,27 @@ Project is blocked, its evidence is stale, it has no steps, or a fact is
 unknown. Open decisions remain below the Project rows, each with its recorded
 cost of waiting or "no deadline recorded". **Hide status** closes this list
 while the focus stays protected.
-The focus is kept in this device's storage, so closing or reloading the app,
-or opening another address, keeps it. Only **End focus** ends it. It changes
-no record, sends nothing and stops no background delivery: phone and Discord
-settings still govern that. The view no longer waits for the M0.6 proof,
-because protecting a focus records no M1 evidence.
+**Planned return** sets the focus horizon. The live host keeps one focus in
+the existing cards journal, shared across browsers and restarts. A verified
+open decision interrupts only for recorded customer harm now or a consequence
+strictly before the planned return. The alert and the corresponding phone or
+Discord digest name the decision, why now, when and what waiting costs.
+The shared order reads the linked board step's `consequenceAt`, optional
+`waitingCost` or `customerHarm` evidence, or the existing permission expiry.
+An unrecorded cost says so. Routine digests, back-burner returns and PR
+escalations wait. Existing channel and Project delivery settings apply.
+Passing the planned return leaves both the focus and its unanswered decisions
+open.
 
-Not built yet: interruption by a decision whose harm lands before the
-operator returns (it needs a return time and the firewall rule). The same
-focus also doesn't carry over to the operator's other devices. Code:
-`apps/web/src/client/protectedFocus.ts`, `views/ProtectedFocus.tsx` and
-`views/protectedFocus.ts`. Tests: `views/protectedFocus.test.ts` and
-`a11y/protectedFocus.test.tsx`. Browser check: `pnpm run test:browser
-protected-focus` covers four Project rooms in light and dark at phone and
-laptop sizes.
+**End focus** shows the held updates and dates gaps in Arcadia's worker
+watch as **Unknown coverage**. A restarted watcher can show a short gap.
+A gap with no restart evidence is flagged after 20 minutes. Automated evidence includes a host
+replay against the real loop and notifier code in
+`tests/loop-work-snapshot.test.ts`, the live-path app read in
+`a11y/protectedFocus.test.tsx`, and a sample-data browser check
+(`pnpm run test:browser protected-focus`) across four rooms, light and dark,
+at phone and laptop sizes. The installed-host walkthrough on real Projects
+still needs both devices after the update.
 
 In the app’s sample projects, select `AR-1` and open **Rehearse a focus period**.
 This sample-only replay stays a dialog. Use **Check status** to see the other three rehearsed commitments. Advance the

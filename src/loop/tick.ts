@@ -15,6 +15,8 @@ import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
+import { focusAlerts, holdFocusCards } from "./focusFirewall.js";
+import { focusOrder } from "./focusPeriod.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
 import { addDeployStep, appOnlyShip, betaCardLine, betaOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
@@ -1534,8 +1536,24 @@ function applySetupChecks(deps: TickDeps, results: FixItResult[], at: Date, chec
  */
 function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
-  const quiet = deps.quietNow?.(now()) === true;
+  const at = now();
+  const quiet = deps.quietNow?.(at) === true;
+  const focus = deps.store.readCards().focus;
+  const order = focus ? focusOrder(deps.store, deps.env ?? process.env, at) : [];
   return deps.store.updateCards((file) => {
+    if (file.focus) {
+      const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];
+      const alert = alerts.find(({ cardId }) => file.cards.some((card) => card.id === cardId && card.batchId === null));
+      holdFocusCards(file, alert?.cardId);
+      if (!alert || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
+      const batch = batchPending(file, at, (card) => card.id === alert.cardId);
+      if (batch) {
+        file.focus.interrupted.push(alert.cardId);
+        file.focus.held = file.focus.held.filter((id) => id !== alert.cardId);
+        batch.focusAlert = alert;
+      }
+      return batch;
+    }
     // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
     if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
     const last = file.batches.at(-1);
@@ -1555,7 +1573,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
 function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
   try {
     wakeBoardSteps(deps.store, now());
-    if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.quietNow?.(now())) return [];
+    if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.store.readCards().focus || deps.quietNow?.(now())) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
@@ -1569,7 +1587,7 @@ async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Da
   if (!pings.length || !deps.returnPing) return;
   let unsent: ReturnPing[];
   try {
-    unsent = (await deps.returnPing(pings)) ?? [];
+    unsent = deps.store.readCards().focus ? pings : (await deps.returnPing(pings)) ?? [];
   } catch (error) {
     process.stderr.write(`Return ping failed, to be tried again: ${(error as Error).message}\n`);
     unsent = pings;
@@ -1584,8 +1602,20 @@ async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Da
 
 async function deliverDigest(deps: TickDeps, batch: CardBatch | null): Promise<void> {
   if (!batch || !deps.notify) return;
-  const cards = deps.store.readCards().cards.filter((card) => batch.cardIds.includes(card.id));
   try {
+    // A focus can start after the tick claims an ordinary batch but before the sender runs.
+    const file = deps.store.readCards();
+    if (file.focus && !batch.focusAlert) {
+      const held = deps.store.updateCards((fresh) => {
+        if (!fresh.focus) return false;
+        for (const card of fresh.cards) if (card.batchId === batch.id) card.batchId = null;
+        fresh.batches = fresh.batches.filter(({ id }) => id !== batch.id);
+        holdFocusCards(fresh);
+        return true;
+      });
+      if (held) return;
+    }
+    const cards = file.cards.filter((card) => batch.cardIds.includes(card.id));
     await deps.notify(batch, cards);
   } catch (error) {
     // The batch is already committed; a failed ping must not fail the tick.
