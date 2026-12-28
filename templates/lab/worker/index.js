@@ -45,7 +45,8 @@ export default {
       return store().fetch(new Request("https://counts/"));
     }
     if (request.method !== "POST") return reply(405);
-    if (request.headers.get("sec-fetch-site") !== "same-origin" || url.search.length > 512) return reply(400);
+    // Cross-origin pages cannot add this header without a successful CORS preflight.
+    if (request.headers.get("x-lab-play") !== "1" || url.search.length > 512) return reply(400);
     const piece = url.searchParams.get("piece") ?? "";
     const host = url.searchParams.get("host") ?? "";
     const plays = url.searchParams.get("plays");

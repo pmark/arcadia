@@ -21,8 +21,8 @@ function fixture() {
     PLAY_READ_KEY: "test-only"
   };
   const url = "https://maker.test/_lab/plays";
-  const post = (fields: string, source = "same-origin") => worker.fetch(new Request(`${url}?${fields}`, {
-    method: "POST", headers: { "sec-fetch-site": source, cookie: "visitor=1", "user-agent": "browser details", "cf-connecting-ip": "192.0.2.1", referer: "https://borrower.test/private" }
+  const post = (fields: string, signal = "1") => worker.fetch(new Request(`${url}?${fields}`, {
+    method: "POST", headers: { "x-lab-play": signal, cookie: "visitor=1", "user-agent": "browser details", "cf-connecting-ip": "192.0.2.1", referer: "https://borrower.test/private" }
   }), env);
   const read = (key: string) => worker.fetch(new Request(url, { headers: { authorization: `Bearer ${key}` } }), env);
   return { db, post, read, forwarded };
@@ -69,7 +69,7 @@ describe("Lab Worker play totals", () => {
       expect((await post("piece=hidden&host=borrower.test&plays=1&seconds=0")).status).toBe(404);
       expect((await post("piece=game&host=https://borrower.test/a&plays=1&seconds=0")).status).toBe(400);
       expect((await post("piece=game&host=192.0.2.1&plays=1&seconds=0")).status).toBe(400);
-      expect((await post("piece=game&host=borrower.test&plays=1&seconds=0", "cross-site")).status).toBe(400);
+      expect((await post("piece=game&host=borrower.test&plays=1&seconds=0", "")).status).toBe(400);
       expect(forwarded).not.toHaveBeenCalled();
     } finally {
       db.close();

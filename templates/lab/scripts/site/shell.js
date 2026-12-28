@@ -243,7 +243,10 @@
       } catch { /* attribution is optional */ }
       function count(plays, seconds) {
         var fields = new URLSearchParams({ piece: piece, host: host, plays: plays, seconds: seconds });
-        void root.fetch("/_lab/plays?" + fields, { method: "POST", credentials: "omit", referrerPolicy: "no-referrer", keepalive: true }).catch(function () {});
+        void root.fetch("/_lab/plays?" + fields, {
+          method: "POST", headers: { "x-lab-play": "1" }, mode: "same-origin",
+          credentials: "omit", referrerPolicy: "no-referrer", keepalive: true
+        }).catch(function () {});
       }
       // One play per shell document, even if its game reloads. Measure
       // foreground time only, and never retry a failed signal.
