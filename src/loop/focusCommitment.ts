@@ -38,7 +38,7 @@ export function focusProjectStatus(input: {
       lastChange = { description, at };
     }
   }
-  for (const task of tasks) changed(`“${task.title}” updated`, task.updatedAt);
+  for (const task of tasks) changed(`Step record for “${task.title}” updated`, task.updatedAt);
   for (const step of steps) {
     changed(`“${step.title}” revised`, step.revisions?.at(-1)?.at);
     changed(`“${step.title}” checklist changed`, step.checkedAt);
@@ -74,17 +74,21 @@ function describe({ project, task, step, nextTask, startsOff, capacity, killed }
   const owner = task?.openCardId || (task && isOperatorTask(task)) || step?.kind === "you" ? "operator"
     : task?.status === "running" ? task.attempts.at(-1)?.persona ?? task.persona : task?.persona ?? step?.persona ?? null;
   const result = (checkpoint: string | null, blocked = false) => ({ title: step?.title ?? task!.title, owner, checkpoint, blocked });
+  if (task?.status === "needs-you" || task?.openCardId) return result("Waiting for your decision", true);
+  if (task?.status === "running") return result("When the worker reports back");
   if (step?.parked) {
     const wake = step.parked.wake;
     if (wake.kind === "after") return result(`Comes back after ${wake.step} is done`);
     if (wake.kind === "room") return result("Comes back when its project is quiet");
-    if (wake.kind === "date") return result(`Comes back on ${new Date(wake.on).toLocaleDateString("en-US", { dateStyle: "long", timeZone: project?.settings.timeZone })}`);
+    if (wake.kind === "date") return result(datedCheckpoint(wake.on, () => `Comes back on ${new Date(wake.on).toLocaleDateString("en-US", { dateStyle: "long", timeZone: project?.settings.timeZone })}`));
     return result("Parked until you bring it back");
   }
-  if (project && plan?.parked) return result(`Parked ${planWakeWords(project, plan.parked)}`);
-  if (task?.status === "needs-you" || task?.openCardId) return result("Waiting for your decision", true);
+  const parked = plan?.parked;
+  if (project && parked) {
+    const words = () => `Parked ${planWakeWords(project, parked)}`;
+    return result(parked.wake.kind === "date" ? datedCheckpoint(parked.wake.on, words) : words());
+  }
   if (task?.status === "failed") return result("Waiting for review of the failed step", true);
-  if (task?.status === "running") return result("When the worker reports back");
   if (task?.pendingMerges?.length) return result("Waiting for its pull requests to merge", true);
   const dependencies = task?.dependsOn.flatMap((id) => {
     const dependency = project?.tasks.find((entry) => entry.id === id);
@@ -101,4 +105,15 @@ function describe({ project, task, step, nextTask, startsOff, capacity, killed }
     return result("Next in this project's start queue");
   }
   return result(step ? "Waiting for a hand launch" : null);
+}
+
+function datedCheckpoint(at: string, words: () => string): string | null {
+  if (!Number.isFinite(Date.parse(at))) return null;
+  try {
+    return words();
+  } catch (error) {
+    // An old record can contain a time zone Intl no longer recognizes.
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }

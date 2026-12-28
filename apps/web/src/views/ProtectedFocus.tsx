@@ -76,7 +76,7 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
             ))}
           </ul> : priority.state !== "reading" && <p>{priority.data?.statuses && !priority.data.unread && priority.state === "ready"
             ? "No other projects recorded." : "The list of other projects couldn't be verified."}</p>}
-          {(priority.data?.unread || (priority.state === "error" && !board.data && !portfolio.data)) && <p>Some project records couldn't be verified.</p>}
+          {commitments.length > 0 && priority.data?.unread && <p>Some project records couldn't be verified.</p>}
           <h3>Open decisions</h3>
           {!cardsRead ? <p>Open decisions couldn't be read, so whether one is waiting is unknown.</p>
             : cardsRead.length === 0 ? <p>No open decisions.</p>

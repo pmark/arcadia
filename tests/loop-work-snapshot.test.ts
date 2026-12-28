@@ -83,7 +83,7 @@ describe("project commitments during protected focus", () => {
     expect(focusStatuses(api)).toMatchObject([
       { project: "midi", focus: { state: "verified", hasSteps: true,
         commitment: { title: task.title, owner: task.persona, checkpoint: "Next in this project's start queue", blocked: false },
-        lastChange: { description: `“${task.title}” updated`, at: time.toISOString() }
+        lastChange: { description: `Step record for “${task.title}” updated`, at: time.toISOString() }
       } },
       { project: "second", focus: { state: "verified", hasSteps: false, commitment: null, lastChange: null } }
     ]);
@@ -109,6 +109,20 @@ describe("project commitments during protected focus", () => {
       state: "verified", commitment: { title: "Send release notes", owner: "operator", checkpoint: "Parked until you bring it back" },
       lastChange: { description: "“Send release notes” parked", at: time.toISOString() }
     });
+  });
+
+  it("uses a verified running attempt before an old park marker", () => {
+    const { api, add, dir } = setup();
+    const task = add("midi");
+    api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [
+      { code: "MO-1", project: "midi", group: "Launch", kind: "agent", title: task.title }
+    ] });
+    api.markBoardStep("MO-1", { park: { wake: { kind: "someday" } } });
+    const board = readBoard(dir)!;
+    board.steps[0].taskId = task.id;
+    writeBoard(dir, board);
+    patchTask(api, task.id, { status: "running", attempts: [attempt] });
+    expect(focusStatuses(api)[0].focus?.commitment?.checkpoint).toBe("When the worker reports back");
   });
 
   it("withholds stale work and its checkpoint when the host cannot verify a running attempt", () => {
