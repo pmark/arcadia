@@ -419,6 +419,20 @@ describe("the rover world", () => {
       await press("Something else");
       await press("Back");
       expect(said).toHaveLength(1);
+      // Put away in the middle, it stops, and is said again on the way back.
+      const page = async (state: string) => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
+      };
+      await tap();
+      said.length = 0;
+      await tap();
+      expect(said).toHaveLength(1);
+      await page("hidden");
+      expect(said).toHaveLength(1);
+      await page("visible");
+      expect(said).toHaveLength(2);
+      said.length = 1;
       // Turned off and on again, it is said again; the next tap stops it in the middle.
       await tap();
       await tap();
@@ -435,6 +449,7 @@ describe("the rover world", () => {
       expect(said).toHaveLength(2);
     } finally {
       window.matchMedia = media;
+      Reflect.deleteProperty(document, "visibilityState");
       vi.unstubAllGlobals();
     }
   });

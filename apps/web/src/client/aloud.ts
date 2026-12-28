@@ -4,7 +4,7 @@
  * until then, kept for this device alone, and played only by the browser it
  * was turned on in. Offered on phones and tablets only: a desk's speakers stay quiet.
  */
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { speak, speechAvailable, stopSpeaking } from "../voice/speech.ts";
 import { hostVoice, unlockedPlayer } from "./catchUp.ts";
 
@@ -93,7 +93,10 @@ function say(words: string, overHttp: boolean): () => void {
     ended();
   })();
   return () => {
-    if (stop === mine) hush();
+    if (stop !== mine) return;
+    hush();
+    // Cut off because the page went away, it wasn't heard: it is said again on the way back.
+    if (document.visibilityState === "hidden") last = "";
   };
 }
 
@@ -120,5 +123,8 @@ export function useAloud(words: string | null, overHttp: boolean): void {
   const { on: sound } = useSound();
   // Nothing talks in a pocket; what stands there on the way back is said then.
   const visible = useSyncExternalStore(hearVisible, () => document.visibilityState !== "hidden", () => true);
-  useEffect(() => (sound && visible && words ? say(words, overHttp) : undefined), [sound, visible, words, overHttp]);
+  // Which voice is asked for when the words come; a change of it never stops them halfway.
+  const http = useRef(overHttp);
+  http.current = overHttp;
+  useEffect(() => (sound && visible && words ? say(words, http.current) : undefined), [sound, visible, words]);
 }

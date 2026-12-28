@@ -20,12 +20,14 @@ const Arrow = ({ back }: { back?: boolean }) => (
   </svg>
 );
 
-export function WorldNav({ rover, part, count, onStep, onPart, onList }: {
+export function WorldNav({ rover, part, count, steps, onStep, onPart, onList }: {
   /** The project the view is at, or null over the whole plain. */
   rover: Rover | null;
   part: string | null;
   /** Sessions under way. */
   count: number;
+  /** There is somewhere to step to. */
+  steps: boolean;
   onStep: (by: 1 | -1) => void;
   onPart: (part: string) => void;
   onList: () => void;
@@ -43,7 +45,7 @@ export function WorldNav({ rover, part, count, onStep, onPart, onList }: {
   );
   return (
     <nav className="world-nav" aria-label="Getting around">
-      <button type="button" className="btn" aria-label="Back one stop" onClick={() => onStep(-1)}><Arrow back /></button>
+      <button type="button" className="btn" aria-label="Back one stop" disabled={!steps} onClick={() => onStep(-1)}><Arrow back /></button>
       <div ref={strip} className="world-strip">
         {rover && (
           <>
@@ -53,7 +55,7 @@ export function WorldNav({ rover, part, count, onStep, onPart, onList }: {
           </>
         )}
       </div>
-      <button type="button" className="btn" aria-label="Next stop" onClick={() => onStep(1)}><Arrow /></button>
+      <button type="button" className="btn" aria-label="Next stop" disabled={!steps} onClick={() => onStep(1)}><Arrow /></button>
       <button type="button" className="btn" aria-haspopup="dialog" aria-label={`${count} ${count === 1 ? "robot" : "robots"}: see the list`} onClick={onList}><Picture part="bot" /> {count}</button>
     </nav>
   );

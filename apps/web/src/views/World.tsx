@@ -464,7 +464,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
       <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} projects={projects} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
       {cover && !bare && <MergeGlass cover={cover} aloud={aloud} onOpen={setGlass} onFix={(pr) => void sendFixes([pr])} />}
-      {navigable && !elsewhere && <WorldNav rover={navRover} part={spot?.part ?? null} count={bots} onStep={step} onPart={(to) => spot && goTo(spot.slug, to, { play: false })} onList={() => setRoster(true)} />}
+      {navigable && !elsewhere && <WorldNav steps={!!world?.rovers.length} rover={navRover} part={spot?.part ?? null} count={bots} onStep={step} onPart={(to) => spot && goTo(spot.slug, to, { play: false })} onList={() => setRoster(true)} />}
       {launching ? (
         <div className="world-rest">
           <Caption stop={{ key: launched?.key ?? next!.key, look: null, title: above && launches.length > 1 ? "Launching" : launched ? launched.title : "Counting down", said: [!(above && launches.length > 1) && launched?.said, launches.length > 1 && sequenceWords(launches)].filter(Boolean).join(" ") || "It lifts off when GitHub confirms the merge." }} label="Launches" />
