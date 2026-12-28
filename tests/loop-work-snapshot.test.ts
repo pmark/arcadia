@@ -79,6 +79,10 @@ describe("the live focus firewall", () => {
     });
     patchTask(api, task.id, { dependsOn: ["missing"] });
     expect(api.protectedFocus()?.alert).toBeNull();
+    patchTask(api, task.id, { dependsOn: [] });
+    const since = api.protectedFocus()!.period.since;
+    expect(api.endFocus(since).unanswered).toMatchObject([{ cardId: request.id }]);
+    expect(api.listCards()[0].answer).toBeNull();
   });
 
   it("replays a routine update, a blocker that can wait and an expiring decision through the host and notifier", async () => {
@@ -127,6 +131,7 @@ describe("the live focus firewall", () => {
     expect(api.listCards().find(({ id }) => id === expiring.id)?.answer).toBeNull();
     const recap = api.endFocus(focus.period.since);
     expect(recap.held.map(({ id }) => id)).toEqual([routine.id, laterCard.id]);
+    expect(recap.unanswered).toMatchObject([{ cardId: expiring.id }]);
     expect(recap.gaps).toContainEqual({ from: at(15).toISOString(), to: at(55).toISOString() });
     expect(api.protectedFocus()).toBeNull();
     expect(pings).toHaveLength(1);

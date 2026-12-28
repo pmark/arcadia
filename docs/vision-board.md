@@ -165,7 +165,7 @@ escalations wait. Existing channel and Project delivery settings apply.
 Passing the planned return leaves both the focus and its unanswered decisions
 open.
 
-**End focus** shows the held updates and dates gaps in Arcadia's worker
+**End focus** shows the held updates, any urgent decisions still open, and gaps in Arcadia's worker
 watch as **Unknown coverage**. A restarted watcher can show a short gap.
 A gap with no restart evidence is flagged after 20 minutes. Automated evidence includes a host
 replay against the real loop and notifier code in

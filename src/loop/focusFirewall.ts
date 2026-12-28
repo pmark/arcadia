@@ -47,6 +47,7 @@ export interface FocusView {
 export interface FocusRecap {
   held: { id: string; title: string; project: string }[];
   gaps: CoverageGap[];
+  unanswered?: FocusAlert[];
   recordsUnknown?: boolean;
 }
 

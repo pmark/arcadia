@@ -125,6 +125,16 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
   );
 }
 
+/** Keep a shared room screen quiet without revealing the focus or the decision. */
+export function PassiveFocus({ urgent }: { urgent: boolean }) {
+  return <Scope kind="portfolio" brand={null} className="protected-focus">
+    <main className="protected-focus-body stack">
+      <h1>Protected focus</h1>
+      {urgent && <p>Check Operator for an urgent decision.</p>}
+    </main>
+  </Scope>;
+}
+
 export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -134,6 +144,12 @@ export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => 
       <h2>{recap.held.length} held {recap.held.length === 1 ? "update" : "updates"}</h2>
       {recap.recordsUnknown && <p>Some project records couldn't be verified. More updates may have waited.</p>}
       {recap.held.length > 0 && <ul>{recap.held.map(({ id, title, project }) => <li key={id}>{title} · {project}</li>)}</ul>}
+      {!!recap.unanswered?.length && <section className="stack" aria-label="Urgent decisions still open">
+        <h2>Urgent decisions still open</h2>
+        <ul>{recap.unanswered.map(({ cardId, title, dueAt, waitingCost }) => <li key={cardId}>
+          {title} · {dueAt ? <time dateTime={dueAt}>{whenWords(dueAt)}</time> : "Now"} · {waitingCost}
+        </li>)}</ul>
+      </section>}
       {recap.gaps.length > 0 && <section className="stack" aria-label="Unknown coverage">
         <h2>Unknown coverage</h2>
         <p>Arcadia has no worker watch recorded for these intervals. The list of updates may be incomplete.</p>

@@ -98,12 +98,22 @@ afterEach(async () => {
 });
 
 describe("protecting a focus", () => {
+  it("keeps the room display passive when the host is protecting focus", async () => {
+    history.replaceState(null, "", "#/display");
+    const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
+    await draw({ protectedFocus: async () => ({ period, alert: null }) });
+    expect(document.querySelector(".protected-focus")).not.toBeNull();
+    expect(document.querySelector(".protected-focus button, .protected-focus a, canvas")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/NumberTrek|Protected step|Terms and Refund/);
+  });
+
   it("keeps routine work out of the live view, shows a host-authorized interruption and opens the return summary", async () => {
     const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
     const alert = { cardId: card.id, title: card.title, why: "Its consequence is due before your planned return.",
       dueAt: "2026-12-29T17:30:00.000Z", waitingCost: "Confirmation emails miss the launch." };
     const endFocus = vi.fn(async () => ({
       held: [{ id: "routine", title: "Routine update", project: "arcadia" }, { id: "blocker", title: "Blocker that can wait", project: "ppn" }],
+      unanswered: [alert],
       gaps: [{ from: CHANGED, to: DUE }]
     }));
     await draw({ protectedFocus: async () => ({ period, alert }), endFocus });
@@ -121,6 +131,7 @@ describe("protecting a focus", () => {
     expect(document.body.textContent).toContain("2 held updates");
     expect(document.body.textContent).toContain("Routine update");
     expect(document.body.textContent).toContain("Blocker that can wait");
+    expect(document.querySelector("[aria-label='Urgent decisions still open']")?.textContent).toContain(card.title);
     expect(document.querySelector("[aria-label='Unknown coverage'] time")?.getAttribute("datetime")).toBe(CHANGED);
   });
 

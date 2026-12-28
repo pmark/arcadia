@@ -56,11 +56,12 @@ export function finishFocus(store: LoopStore, since: string, env: NodeJS.Process
   return store.updateCards((file) => {
     const focus = file.focus;
     if (!focus || focus.since !== since) throw new Error("This focus already ended or changed on another device.");
-    const urgent = new Set(focusAlerts(focus, order, file.cards).map(({ cardId }) => cardId));
-    focus.interrupted.push(...urgent);
+    const unanswered = focusAlerts(focus, order, file.cards);
+    const urgent = new Set(unanswered.map(({ cardId }) => cardId));
     holdFocusCards(file);
     focus.held = focus.held.filter((id) => !urgent.has(id));
     const recap = focusRecap(file, focus, now.toISOString(), WATCH_GAP_MINUTES * 60_000, WATCH_PROCESS_STARTED_AT);
+    recap.unanswered = unanswered;
     recap.held.push(...returns.held);
     recap.recordsUnknown = returns.recordsUnknown;
     delete file.focus;

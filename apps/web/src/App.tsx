@@ -58,7 +58,7 @@ import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { needsYouCount } from "./design/attention.ts";
 import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
-import { FocusReturn, ProtectedFocus } from "./views/ProtectedFocus.tsx";
+import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocus.tsx";
 import type { FocusRecap } from "./contract/operator.ts";
 
 /**
@@ -83,6 +83,7 @@ export function App({ labs = false }: { labs?: boolean }) {
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
   if (focus) {
+    if (place.name === "display") return <PassiveFocus urgent={sharedFocus.state === "ready" && !!shared?.alert} />;
     return (
       <ProjectIcons>
         <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
