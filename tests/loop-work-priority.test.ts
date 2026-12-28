@@ -34,7 +34,8 @@ describe("portfolio work order", () => {
     const canonical = rankReadyWork(items, []);
     expect(canonical.ranked.map(({ id }) => id)).toEqual(["old release blocker", "new release blocker", "cosmetic choice"]);
     expect(canonical.ranked[1]).toMatchObject({ effortMinutes: null, explanation: "“release” waits on it, ready since 2026-12-19 UTC." });
-    expect(canonical.ranked[2].explanation).toBe("Nothing else waits on it, ready since 2026-12-16 UTC.");
+    // Nothing named waits on it, so nothing is said about what waits, never "nothing waits".
+    expect(canonical.ranked[2].explanation).toBe("Ready since 2026-12-16 UTC.");
     for (const ordered of permutations(items)) expect(rankReadyWork(ordered, [])).toEqual(canonical);
   });
 
@@ -68,7 +69,7 @@ describe("portfolio work order", () => {
   });
 
   it("says what waits by name, what a pull request changes, and minutes only with their source", () => {
-    expect(waitsOnWords([])).toBe("Nothing else waits on it");
+    expect(waitsOnWords([])).toBeNull();
     expect(waitsOnWords(["Ship it"])).toBe("“Ship it” waits on it");
     expect(waitsOnWords(["A", "B"])).toBe("“A” and “B” wait on it");
     expect(waitsOnWords(["A", "B", "C"])).toBe("“A”, “B” and “C” wait on it");
@@ -86,6 +87,8 @@ describe("portfolio work order", () => {
     // Plans whose records disagree say so, never "unknown"; with nothing on effort, effort isn't mentioned.
     const disputed = requestExplanation({ waitsOn: null, changes: null, effort: null, consequenceAt: null, actionableAt: null });
     expect(disputed).toBe("Its plan's records disagree, so what waits on it isn't counted.");
+    // With nothing on record at all, the line is left out.
+    expect(requestExplanation({ waitsOn: [], changes: null, effort: null, consequenceAt: null, actionableAt: null })).toBe("");
     for (const line of [disputed, review.explanation]) expect(line).not.toMatch(/unknown/i);
   });
 });

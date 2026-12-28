@@ -241,7 +241,7 @@ function ZenHome({
         {line && <p className="zen-line">{line}</p>}
         {heldLine && <p className="t-small">{heldLine}</p>}
         {priorityNotice && <p className="t-small">{priorityNotice}</p>}
-        {recommendation && <p className="t-small">{recommendation.explanation}</p>}
+        {recommendation?.explanation && <p className="t-small">{recommendation.explanation}</p>}
         {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <HandledByItself handled={handled} now={now} className="t-small zen-handled" />

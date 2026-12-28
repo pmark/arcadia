@@ -49,7 +49,7 @@ const RULE = "Arcadia puts first the work that unblocks the most, then the earli
 
 /** "Why first?": the rule, this item's facts, and the first rule that put it before the next one. */
 export function whyFirst(first: RankedWork, second: RankedWork | undefined): string[] {
-  const lines = [RULE, first.explanation];
+  const lines = [RULE, ...(first.explanation ? [first.explanation] : [])];
   if (!second) return [...lines, "Nothing else is ready to compare it with."];
   const t = (at: string | null) => at === null ? Infinity : Date.parse(at);
   const name = `“${second.title}”`;
