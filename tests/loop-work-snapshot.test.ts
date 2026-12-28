@@ -8,7 +8,7 @@ import { batchPending, raiseCard } from "../src/loop/cards.js";
 import { nextReadyTask } from "../src/loop/model.js";
 import { operatorStepCode } from "../src/loop/operatorSteps.js";
 import type { DecisionCard, LoopTask, TaskAttempt } from "../src/loop/types.js";
-import { projectWorkSnapshot, type WorkSnapshotReads } from "../src/loop/workSnapshot.js";
+import { projectWorkSnapshot, workSnapshotReads, type WorkSnapshotReads } from "../src/loop/workSnapshot.js";
 import { rankReadyWork } from "../src/loop/workPriority.js";
 import { withWorkStatus } from "../src/loop/workStatus.js";
 import * as storeWrites from "../src/loop/store.js";
@@ -69,6 +69,67 @@ function question(api: LoopApi, task: LoopTask, key = "device"): DecisionCard {
     project: "midi", taskId: task.id, kind: "needs-you", questionKey: key, title: "Use this device?", body: "Found a device", options
   }, time).card);
 }
+
+function focusStatuses(api: LoopApi) {
+  const snapshot = api.workSnapshot();
+  return withWorkStatus(rankReadyWork(snapshot.projects.flatMap((project) => project.items), []), snapshot).statuses;
+}
+
+describe("project commitments during protected focus", () => {
+  it("names the loop's next task, its owner and recorded change, and includes a project with no steps", () => {
+    const { api, add, advance } = setup();
+    const task = add("midi");
+    advance(later);
+    expect(focusStatuses(api)).toMatchObject([
+      { project: "midi", focus: { state: "verified", hasSteps: true,
+        commitment: { title: task.title, owner: task.persona, checkpoint: "Next in this project's start queue", blocked: false },
+        lastChange: { description: `“${task.title}” updated`, at: time.toISOString() }
+      } },
+      { project: "second", focus: { state: "verified", hasSteps: false, commitment: null, lastChange: null } }
+    ]);
+  });
+
+  it("names a blocked commitment and the decision that brings it back to work", () => {
+    const { api, add } = setup();
+    const task = add("midi");
+    const card = question(api, task);
+    patchTask(api, task.id, { status: "needs-you", openCardId: card.id });
+    expect(focusStatuses(api)[0].focus?.commitment).toEqual({
+      title: task.title, owner: "operator", checkpoint: "Waiting for your decision", blocked: true
+    });
+  });
+
+  it("uses a recorded return condition for a parked board step, even before project registration", () => {
+    const { api } = setup();
+    api.importBoard({ title: "Focus", projects: [{ slug: "board-only", title: "Board only" }], steps: [
+      { code: "BO-1", project: "board-only", group: "Launch", kind: "you", title: "Send release notes" }
+    ] });
+    api.markBoardStep("BO-1", { park: { wake: { kind: "someday" } } });
+    expect(focusStatuses(api).find((status) => status.project === "board-only")?.focus).toMatchObject({
+      state: "verified", commitment: { title: "Send release notes", owner: "operator", checkpoint: "Parked until you bring it back" },
+      lastChange: { description: "“Send release notes” parked", at: time.toISOString() }
+    });
+  });
+
+  it("withholds stale work and its checkpoint when the host cannot verify a running attempt", () => {
+    const { api, add } = setup();
+    const task = add("midi");
+    patchTask(api, task.id, { status: "running", attempts: [] });
+    expect(focusStatuses(api)[0]).toMatchObject({ cause: "stale", focus: { state: "stale", commitment: null, lastChange: null } });
+    expect(focusStatuses(api)[1].focus?.state).toBe("verified");
+  });
+
+  it("does not present cached project data as a current commitment", () => {
+    const { api, add } = setup();
+    add("midi");
+    const reads = structuredClone(api.workSnapshot()[workSnapshotReads]);
+    reads.projects[0].project.state = "stale";
+    const snapshot = projectWorkSnapshot(reads, env);
+    expect(withWorkStatus(rankReadyWork([], []), snapshot).statuses[0].focus).toMatchObject({
+      state: "stale", commitment: null, lastChange: null
+    });
+  });
+});
 
 const attempt: TaskAttempt = {
   id: "attempt-1", persona: "ellis", workerId: "worker-1", startedAt: time.toISOString(), endedAt: null, outcome: null, summary: null, links: []
