@@ -215,7 +215,8 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
       other: [],
       lookCloser: true,
       confirm: false,
-      exact: exact ?? [card.title, card.body, ...card.options.map(({ label, consequence }) => `${label}: ${consequence}`)].filter(Boolean).join("\n")
+      // A permission ask's exact words are its request alone; any other ask Zen can't explain shows its own text.
+      exact: exact ?? (permit ? null : [card.title, card.body, ...card.options.map(({ label, consequence }) => `${label}: ${consequence}`)].filter(Boolean).join("\n"))
     };
   }
   const line = plain ? "" : (zenWords(firstLine(card.body), projects) ?? "");
