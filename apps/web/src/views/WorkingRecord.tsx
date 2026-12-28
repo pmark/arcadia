@@ -89,9 +89,13 @@ export function useWorkingRecord(focus: ProtectedFocus, reads: {
   const seen = useMemo(() => (input ? seenKeys(input) : []), [input]);
 
   // Keep it as it goes: whenever it changes, and once a minute while it is on screen. Never at exit.
+  // Not while Pick up here is shown: keeping would restamp the time and the seen
+  // keys, so a reload or close before Back on it would hide the gap and lose the
+  // return. The record is kept the moment the operator is back on it.
   const latest = useRef<{ record: Record_; seen: string[] } | null>(null);
   latest.current = record ? { record, seen } : null;
   useEffect(() => {
+    if (returning) return;
     const keep = () => {
       if (!latest.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -100,7 +104,7 @@ export function useWorkingRecord(focus: ProtectedFocus, reads: {
     keep();
     const timer = setInterval(keep, KEEP_EVERY_MS);
     return () => clearInterval(timer);
-  }, [record, seen, focus.kind, focus.id, focus.project]);
+  }, [returning, record, seen, focus.kind, focus.id, focus.project]);
 
   const since = useMemo(() => {
     if (!returning || !left || !input) return { changes: [] as Change[], unknown: [] as string[] };

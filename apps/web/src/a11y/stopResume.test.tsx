@@ -183,6 +183,30 @@ describe("stopping abruptly and coming back the next day", () => {
     expect(pickUp.textContent).toContain("The project's conversation couldn't be read, so what was said since is unknown.");
   });
 
+  it("a reload or close before Back on it keeps the return; Back on it keeps the record again", async () => {
+    await dayOne();
+    world.drafts = [...world.drafts, idea("itm_3", "Idea: say the refund days on the unlock page.", undefined, 3)];
+    vi.setSystemTime(new Date("2026-12-28T09:00:00-08:00"));
+    await open();
+    expect(document.querySelector("[aria-labelledby='pick-up-title']")).not.toBeNull();
+    // On the Pick up here screen for a few minutes, then closed without Back on it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * 60_000); });
+    expect(JSON.parse(localStorage.getItem("arcadia.focus.record")!).at).toBe(new Date("2026-12-27T16:52:00-08:00").toISOString());
+    await closeAbruptly();
+
+    await open();
+    const pickUp = document.querySelector("[aria-labelledby='pick-up-title']")!;
+    expect(pickUp.textContent).toContain(`You were last here ${at("2026-12-27T16:52:00-08:00")}`);
+    expect(pickUp.textContent).toContain("Kept an idea: Idea: say the refund days on the unlock page.");
+
+    await act(async () => { [...document.querySelectorAll("button")].find((b) => b.textContent === "Back on it")!.click(); });
+    expect(document.querySelector("[aria-labelledby='pick-up-title']")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("arcadia.focus.record")!).at).toBe(new Date(Date.now()).toISOString());
+    await closeAbruptly();
+    await open();
+    expect(document.querySelector("[aria-labelledby='pick-up-title']")).toBeNull();
+  });
+
   it("reopening soon after is not a return, and ending the focus lets the record go", async () => {
     await dayOne();
     vi.setSystemTime(new Date("2026-12-27T16:55:00-08:00"));
