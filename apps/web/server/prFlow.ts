@@ -46,6 +46,7 @@ import {
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
+import { FixAlreadyOver } from "../../../src/loop/prCustody.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { reviewBlocks, type PullRequests } from "./coordinatorActions.ts";
 import type { ReviewGate, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
@@ -435,7 +436,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         } catch (error) {
           // Refused before a task was made (a cap, a pause, another start under way): the next sweep tries again.
           if (!opts.api.prFixTried(slug, next)) autoFixed.delete(`${prKey(next)}@${next.headSha}`);
-          opts.onLog?.(`PR flow: couldn't start Ellis on ${next.repo}#${next.number}: ${error instanceof Error ? error.message : String(error)}`);
+          if (error instanceof FixAlreadyOver) opts.onLog?.(error.message);
+          else opts.onLog?.(`PR flow: couldn't start Ellis on ${next.repo}#${next.number}: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     }
@@ -563,6 +565,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         }
       }
     } catch (error) {
+      if (input.move === "fix" && error instanceof FixAlreadyOver) return { ok: true, line: error.message, view: current };
       const why = error instanceof Error ? error.message : String(error);
       record({ move: input.move, repo, number, headSha, outcome: "failed", reason: why });
       return { ok: false, line: `Not done: ${why}`, view: current };
