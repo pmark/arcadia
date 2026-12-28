@@ -13,7 +13,7 @@
 import { holdChoice } from "./hold.js";
 import { planInTheWay, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { notYours } from "./notYours.js";
-import { projectCap } from "./rails.js";
+import { loopGate, projectCap } from "./rails.js";
 import { fixTarget, recoveryFor, recoveryOn, RECOVERING_NOTE, situationOf } from "./recovery.js";
 import type { LoopStore } from "./store.js";
 import { applyOutcome, chooseAgent, failureKey, startTask, type MergeState, type ProjectTickReport, type TickDeps } from "./tick.js";
@@ -89,6 +89,9 @@ async function reread(deps: TickDeps, slug: string, task: LoopTask, card: Decisi
   return true;
 }
 
+/** When a stuck fix last couldn't start, so its pull request isn't read again on every watch. */
+const refused = new Map<string, number>();
+
 export async function startRecovery(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date): Promise<ProjectTickReport["started"]> {
   if (!recoveryOn(deps.env)) return null;
   const project = deps.store.requireProject(slug);
@@ -100,28 +103,36 @@ export async function startRecovery(deps: TickDeps, slug: string, report: Projec
     .map((task) => ({ task, plan: project.plans.find((plan) => plan.id === task.planId)!, recovery: recoveryFor(project, task, cardOf(task), deps.env) }))
     .filter(({ task, plan, recovery }) => recovery && recovery.notBefore <= at && !samePlanBarrier(project, task) && !waitsForVisionProof(project, task) && !(plan.status === "approved" && planInTheWay(project, plan)))
     .sort((a, b) => (a.task.attempts.at(-1)?.endedAt ?? "").localeCompare(b.task.attempts.at(-1)?.endedAt ?? ""));
+  // Reading a pull request takes a while, and the loop may be turned off or the project paused meanwhile.
+  const allowed = (fresh: LoopProject) => loopGate(deps.store, deps.env).state === "on" && projectCap(fresh, now()).ok;
   const turn: ProjectTickReport & { claimedAttemptId?: string } = report;
+  const said = report.skipped;
   for (const next of waiting) {
     const recovery = next.recovery!;
+    const key = `${deps.store.stateDir}:${next.task.id}`;
+    if (at.getTime() - (refused.get(key) ?? -Infinity) < ASK_AGAIN_MS) continue;
+    if (!allowed(deps.store.requireProject(slug))) return null;
     const last = next.task.attempts.at(-1);
     const ranOn = last?.workerId ? deps.launcher.agentOf?.({ id: last.workerId }) ?? undefined : undefined;
     const pick = chooseAgent(deps, at, undefined, recovery.otherAgent ? ranOn : undefined);
     if (!pick.ok) {
       report.skipped = pick.reason;
-      continue;
+      return null;
     }
     const started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, turn, pick.agent, undefined, (fresh) => {
       // The previous worker was polled since the choice: start only what is still Arcadia's to start.
       const task = fresh.tasks.find((item) => item.id === next.task.id);
       if (!task || !recoveryFor(fresh, task, failedCards(deps.store, slug)(task), deps.env)) throw new Error(`"${next.task.title}" changed meanwhile.`);
+      if (!allowed(fresh)) throw new Error("The loop or the project stopped starting work meanwhile.");
     }, undefined, recovery);
     if (started) {
-      report.skipped = null;
+      report.skipped = said;
       return started;
     }
     // A claimed start that failed has used this turn. One that can't start yet
     // (its pull request moved on, say) leaves the turn to the next in line.
     if (turn.claimedAttemptId) return null;
+    if (fixTarget(next.task)) refused.set(key, at.getTime());
   }
   return null;
 }
