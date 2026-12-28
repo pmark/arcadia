@@ -57,7 +57,7 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
           <p className="t-small">{controlWords(top)}</p>
           <dl className="shared-facts">
             <div><dt className="t-label">Wait</dt><dd>{waitWords(top, now)}</dd></div>
-            <div><dt className="t-label">Effort</dt><dd>{effortWords(top)}</dd></div>
+            {effortWords(top) && <div><dt className="t-label">Effort</dt><dd>{effortWords(top)}</dd></div>}
             <div><dt className="t-label">Consequence</dt><dd>{consequenceWords(top, now)}</dd></div>
           </dl>
           <details className="shared-why">

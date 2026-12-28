@@ -618,3 +618,80 @@ describe("device refresh and source contracts", () => {
     expect(restart().workSnapshot().projects[0].visionProof.map((item) => item.taskId)).not.toContain(other.id);
   });
 });
+
+describe("request facts: what waits, minutes and a pull request's change", () => {
+  const card = (api: LoopApi, key: string, at: Date, taskId: string | null = null) => api.store.updateCards((file) => raiseCard(file, {
+    project: "midi", taskId, kind: "needs-you", questionKey: key, title: `Pick ${key}`, body: "Pick one", options
+  }, at).card);
+  const itemOf = (api: LoopApi, id: string) => api.workSnapshot().projects.find((p) => p.slug === "midi")!.items.find((entry) => entry.id === id || entry.cardId === id);
+
+  it("names what waits on a step, says nothing else waits on a request no task holds, and the shared order reads the same", () => {
+    const { api, add } = setup();
+    const op = add("midi", true);
+    api.addTask("midi", { planId: op.planId, title: "Verify", dependsOn: [op.id], acceptance: ["Works"] });
+    api.addTask("midi", { planId: op.planId, title: "Document", acceptance: ["Written"] });
+    const lone = card(api, "colour", time);
+    const step = itemOf(api, `task:midi:${op.id}`)!;
+    expect(step.waitsOn).toEqual(["Document", "Verify"]);
+    expect(itemOf(api, lone.id)).toMatchObject({ heldTaskIds: [], waitsOn: [] });
+    const ranked = rankReadyWork(api.workSnapshot().projects.flatMap((p) => p.items), []).ranked;
+    expect(ranked.find((work) => work.id === step.id)).toMatchObject({ waitsOn: ["Document", "Verify"] });
+    expect(ranked.find((work) => work.id === step.id)!.explanation).toMatch(/^“Document” and “Verify” wait on it/);
+    expect(ranked.find((work) => work.target.id === lone.id)!.explanation).toMatch(/^Nothing else waits on it/);
+    for (const work of ranked) expect(work.explanation).not.toMatch(/unknown/i);
+  });
+
+  it("leaves what waits uncounted only inside a plan whose records disagree", () => {
+    const { api, add } = setup();
+    const op = add("midi", true);
+    const odd = api.addPlan("midi", { title: "Odd", outcome: "Odd" });
+    const stray = api.addTask("midi", { planId: odd.id, title: "Stray", acceptance: ["Done"] });
+    patchTask(api, stray.id, { dependsOn: ["no-such-task"] });
+    expect(itemOf(api, `task:midi:${op.id}`)).toMatchObject({ heldTaskIds: [], waitsOn: [] });
+    expect(itemOf(api, `task:midi:${stray.id}`)).toMatchObject({ heldTaskIds: null, waitsOn: null });
+  });
+
+  it("takes minutes from the step's instructions, else from past answers to the same kind of request, else gives none", () => {
+    const { api, advance } = setup();
+    const plan = api.addPlan("midi", { title: "Timed", outcome: "Timed" });
+    const timed = api.addTask("midi", { planId: plan.id, title: "Plug in", acceptance: ["In"], owner: "operator", instructions: [{ text: "Plug it in", minutes: 3 }, { text: "Turn it on", minutes: 2 }] });
+    const untimed = api.addTask("midi", { planId: plan.id, title: "Look", acceptance: ["Seen"], owner: "operator", instructions: [{ text: "Look at it" }] });
+    api.setPlanStatus("midi", plan.id, "approved");
+    api.syncOperatorSteps();
+    expect(itemOf(api, `task:midi:${timed.id}`)).toMatchObject({ effort: { minutes: 5, from: "instructions" }, effortMinutes: 5 });
+    expect(itemOf(api, `task:midi:${untimed.id}`)).toMatchObject({ effort: null, effortMinutes: null });
+
+    // Answered on sight after 2, 4 and 6 minutes; one left for two hours says nothing about the time it takes.
+    let at = time.getTime();
+    for (const [n, minutes] of [[1, 2], [2, 4], [3, 6], [4, 120]] as const) {
+      const asked = card(api, `device:${n}`, new Date(at));
+      advance(new Date(at + minutes * 60_000));
+      api.answerCard(asked.id, { optionId: "yes" });
+      at += minutes * 60_000 + 60_000;
+    }
+    const open = card(api, "device:5", new Date(at));
+    const other = card(api, "colour:1", new Date(at));
+    expect(itemOf(api, open.id)).toMatchObject({ effort: { minutes: 4, from: "past-answers" }, effortMinutes: 4 });
+    expect(itemOf(api, other.id)).toMatchObject({ effort: null, effortMinutes: null });
+    const ranked = rankReadyWork(api.workSnapshot().projects.flatMap((p) => p.items), []).ranked;
+    expect(ranked.find((work) => work.target.id === open.id)!.explanation).toContain("about 4 min, going by past answers like it");
+    expect(ranked.find((work) => work.target.id === other.id)!.explanation).not.toMatch(/min|effort/);
+  });
+
+  it("says what a pull request to review changes, from the worker that opened it", () => {
+    const { api } = setup();
+    const plan = api.addPlan("midi", { title: "Build", outcome: "Built" });
+    const built = api.addTask("midi", { planId: plan.id, title: "Add Save", acceptance: ["Saves"] });
+    api.setPlanStatus("midi", plan.id, "approved");
+    const url = "https://github.com/acme/midi/pull/7";
+    patchTask(api, built.id, {
+      status: "done", pendingMerges: [url],
+      attempts: [{ ...attempt, endedAt: later.toISOString(), outcome: "done", summary: "Adds a Save button so a draft is never lost. Tests cover it.\nMore detail." }]
+    });
+    api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [
+      { code: "M-1", project: "midi", group: "Now", kind: "you", title: "Review the Save button", detail: "Read and merge.", prs: [url] }
+    ] });
+    expect(itemOf(api, "step:midi:M-1")).toMatchObject({ move: "do-step", changes: "Adds a Save button so a draft is never lost." });
+    expect(itemOf(api, `task:midi:${built.id}`)!.changes).toBe("Adds a Save button so a draft is never lost.");
+  });
+});

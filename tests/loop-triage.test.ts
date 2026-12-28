@@ -29,6 +29,9 @@ function item(id: string, patch: Partial<WorkItem> = {}): WorkItem {
     id, project: "a", owner: "operator", title: id, cardId: null, evidence: [], freshness: "fresh",
     move: "answer", tasks: [], steps: [], answer: null, firstActionableAt: null, wait: null,
     request: null, consequences: [], heldTaskIds: [], recommendable: true, withheld: false, consequenceAt: null, effortMinutes: null,
+    effort: null, changes: null,
+    // The snapshot names what it holds; here a task's id is its title.
+    waitsOn: patch.heldTaskIds === undefined ? [] : patch.heldTaskIds && [...patch.heldTaskIds].sort(),
     ...patch
   };
 }
@@ -76,8 +79,11 @@ describe("triage pass", () => {
     ], { tasks: [deploy], board: [{ project: "a", code: "DEPLOY-2" } as BoardStep] });
     const levels = Object.fromEntries(result.items.map((entry) => [entry.key, entry.level]));
     expect(levels).toEqual({ "holds a release": 2, "is a release step": 2, "holds two steps": 3, "holds nothing": 4, "not established": null });
-    expect(result.items.find((entry) => entry.key === "holds two steps")!.why).toContain("It holds up 2 other steps");
-    expect(result.items.find((entry) => entry.key === "not established")!.why).toContain("isn't on record");
+    expect(result.items.find((entry) => entry.key === "holds two steps")!.why).toContain("“x” and “y” wait on it");
+    expect(result.items.find((entry) => entry.key === "holds a release")!.why).toContain("It stops a release reaching customers (“deploy” waits on it)");
+    expect(result.items.find((entry) => entry.key === "holds nothing")!.why).toContain("Nothing else waits on it");
+    expect(result.items.find((entry) => entry.key === "not established")!.why).toContain("records disagree, so what it holds up isn't counted");
+    expect(result.items.map((entry) => entry.why).join(" ")).not.toMatch(/unknown/i);
     // Unknown sorts after "stops other work" and before "would be good"; no item claims level 1 without a source for it.
     expect(result.items.map((entry) => entry.key)).toEqual(["holds a release", "is a release step", "holds two steps", "not established", "holds nothing"]);
     expect(result.items.some((entry) => entry.level === 1)).toBe(false);
@@ -371,7 +377,7 @@ describe("triage on a host", () => {
     expect(on.api.portfolioSettings().triage).toBe(true);
     const view = on.api.triage()!;
     expect(view.items.map((entry) => [entry.title, entry.actor, entry.verdict, entry.level, entry.recommended])).toEqual([
-      ["Use this device?", "operator", "tell-brief", 3, "yes"], ["Check it", "arcadia", "handle", null, null]
+      ["Use this device?", "operator", "tell-brief", 3, "yes"], ["Check it", "arcadia", "handle", 4, null]
     ]);
     expect(view.items[0].source).toMatchObject({ cardIds: [on.card.id], taskIds: [on.first.id] });
     expect(view.handled).toEqual({ since: yesterday, count: 0, entries: [] });

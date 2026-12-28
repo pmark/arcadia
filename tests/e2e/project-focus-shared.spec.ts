@@ -25,9 +25,10 @@ async function showsPhoneCheck(page: Page) {
   await expect(p.getByText(`${MILESTONE} · 0 of 2 steps`)).toBeVisible();
   await expect(p.getByText(`Import cleanup: ${IMPORT_RUNNING}`).first()).toBeVisible();
   await expect(fact(page, "Wait")).toHaveText("Ready for 2 hours");
-  await expect(fact(page, "Effort")).toHaveText("About 10 minutes");
+  await expect(fact(page, "Effort")).toHaveText("About 10 minutes, by its instructions");
   await expect(fact(page, "Consequence")).toHaveText("Consequence in 7 hours");
   await p.getByText("Why first?").click();
+  await expect(p.locator(".shared-why")).toContainText(`“${RELEASE_TEST}” waits on it`);
   await expect(p.locator(".shared-why")).toContainText(`It comes before “${WORDING}” because its consequence is due sooner than “${WORDING}”'s.`);
   await expect(p.getByRole("list", { name: "Next steps" }).getByRole("link", { name: WORDING })).toBeVisible();
   expect(await p.getByRole("list", { name: "Next steps" }).getByRole("listitem").count()).toBeLessThanOrEqual(3);

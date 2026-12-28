@@ -10,7 +10,7 @@ import { raiseCard } from "../../../src/loop/cards.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import type { OperatorSource } from "../src/contract/operator.ts";
-import { consequenceWords, waitWords, whyFirst } from "../src/design/sharedNext.ts";
+import { consequenceWords, effortWords, waitWords, whyFirst } from "../src/design/sharedNext.ts";
 import { PRIORITY_STALE } from "../src/components/WorkPriority.tsx";
 import { Focus } from "../src/views/Focus.tsx";
 import { Project } from "../src/views/Project.tsx";
@@ -219,7 +219,7 @@ it("shows the top action with wait, effort and consequence apart, why it is firs
     expect(panel.dataset.cause).toBe("action");
     expect(primary(panel).map((b) => b.textContent)).toEqual(["Check playback on the phone"]);
     const facts = Object.fromEntries([...panel.querySelectorAll(".shared-top dl > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]));
-    expect(facts).toEqual({ Wait: "Unknown", Effort: "About 15 minutes", Consequence: "Consequence in 7 hours" });
+    expect(facts).toEqual({ Wait: "Unknown", Effort: "About 15 minutes, by its instructions", Consequence: "Consequence in 7 hours" });
     expect(panel.querySelector(".shared-why summary")?.textContent).toBe("Why first?");
     expect(panel.querySelector(".shared-why")?.textContent).toContain("It comes before “Choose the store wording” because its consequence is due sooner than “Choose the store wording”'s.");
     expect([...panel.querySelectorAll("[aria-label='Next steps'] li")].map((li) => li.textContent)).toHaveLength(3);
@@ -228,8 +228,11 @@ it("shows the top action with wait, effort and consequence apart, why it is firs
 });
 
 it("why first falls back plainly when nothing else is ready", () => {
-  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "No dependent work is waiting, effort is unknown.", impact: 0, consequenceAt: null, actionableAt: null, effortMinutes: null };
+  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "Nothing else waits on it.", impact: 0, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: [], changes: null };
   expect(whyFirst(work, undefined).at(-1)).toBe("Nothing else is ready to compare it with.");
+  // With nothing to go on, the Effort line is left out rather than saying unknown.
+  expect(effortWords(work)).toBeNull();
+  expect(effortWords({ ...work, effortMinutes: 3, effort: { minutes: 3, from: "past-answers" } })).toBe("About 3 minutes, going by past answers like it");
   expect(whyFirst(work, { ...work, id: "y", title: "Y", impact: 0 }).at(-1)).toMatch(/ties with “Y”/);
   expect(whyFirst({ ...work, impact: 2 }, { ...work, id: "y", title: "Y" }).at(-1)).toBe("It comes before “Y” because it unblocks more work than “Y”.");
 });
@@ -315,7 +318,7 @@ it("a retained stale order shows one notice, clears its suggestions and recovers
 });
 
 it("wait and consequence words stay truthful for unreadable or future times", () => {
-  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "", impact: 0, consequenceAt: "not a time", actionableAt: "2026-12-19T19:00:00.000Z", effortMinutes: null };
+  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "", impact: 0, consequenceAt: "not a time", actionableAt: "2026-12-19T19:00:00.000Z", effortMinutes: null, effort: null, waitsOn: [], changes: null };
   expect(waitWords(work, +AT)).toBe("Unknown");
   expect(waitWords({ ...work, actionableAt: "garbage" }, +AT)).toBe("Unknown");
   expect(waitWords({ ...work, actionableAt: "2026-12-19T17:00:00.000Z" }, +AT)).toBe("Ready for 1 hour");
