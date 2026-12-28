@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
 import type { FlowPr, PrActInput, PrActResult, PrFlowView } from "../contract/prFlow.ts";
 
 export interface Launch {
-  /** repo#number, as in the rover world. */
+  /** repo#number, as in the rover world. GitHub ignores the case of a name, so this does too. */
   key: string;
   pr: FlowPr;
   /** `waiting`: sent, and the host hasn't said it is merged. `held`: the host said no. */
@@ -17,7 +17,7 @@ export interface Launch {
   line: string;
 }
 
-export const launchKey = ({ repo, number }: Pick<FlowPr, "repo" | "number">) => `${repo}#${number}`;
+export const launchKey = ({ repo, number }: Pick<FlowPr, "repo" | "number">) => `${repo.toLowerCase()}#${number}`;
 /** Approved, and neither merged nor refused yet. */
 export const underWay = ({ state }: Launch) => state === "queued" || state === "sending";
 

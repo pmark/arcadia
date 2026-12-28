@@ -66,6 +66,8 @@ export interface PrFlowApiLike {
   launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
 
+/** How many sweeps in a row ask what became of a pull request that left the list. */
+const UNSAID_TRIES = 10;
 /** How often GitHub is asked to run checks it refused to start. */
 const RERUN_REFUSED_MS = 60 * 60_000;
 
@@ -149,6 +151,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const toldWay = new Set<string>();
   /** Heads the sweep has asked GitHub to update from their base. */
   const updated = new Set<string>();
+  /** Failed reads of a pull request that left the list, by key. */
+  const unsaid = new Map<string, number>();
   /** When the sweep last asked GitHub to run a head's refused checks again. */
   const reran = new Map<string, number>();
   /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
@@ -280,11 +284,16 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       const number = Number(key.slice(cut + 1));
       try {
         const after = await opts.pulls.read(repo, number);
+        unsaid.delete(key);
         if (after.merged) landed(repo, number, after.title, await opts.projectOf(repo).catch(() => null));
         // Reopened since the list was read: the next sweep lists it, or asks again.
         else if (after.state === "open") askAgain.add(key);
       } catch (error) {
-        askAgain.add(key);
+        const tries = (unsaid.get(key) ?? 0) + 1;
+        unsaid.set(key, tries);
+        // One that never can be read, such as a deleted one, isn't asked about for good.
+        if (tries < UNSAID_TRIES) askAgain.add(key);
+        else unsaid.delete(key);
         problems.push(`${repo}#${number} left the list, and GitHub couldn't say whether it merged: ${error instanceof Error ? error.message : String(error)}`);
       }
     }

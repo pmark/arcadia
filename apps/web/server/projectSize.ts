@@ -63,12 +63,14 @@ const gitFiles: ListFiles = (repoPath) =>
  */
 export function projectSizes(list: ListFiles = gitFiles, now: () => number = Date.now): (repoPath: string) => ProjectSize | null {
   const known = new Map<string, { size: ProjectSize | null; at: number; reading: boolean }>();
+  // One checkout at a time, so many projects at once are no spike.
+  let line: Promise<unknown> = Promise.resolve();
   return (repoPath) => {
     const had = known.get(repoPath) ?? { size: null, at: -Infinity, reading: false };
     known.set(repoPath, had);
     if (!had.reading && now() - had.at > FRESH_MS) {
       had.reading = true;
-      void list(repoPath).catch(() => null).then((paths) => {
+      line = line.then(() => list(repoPath)).catch(() => null).then((paths) => {
         // A failed read keeps what was known.
         if (paths) had.size = { parts: partsOf(paths) };
         had.at = now();

@@ -5,6 +5,7 @@
  * nothing: which requests are the operator's comes in as `fronts`, and every
  * rover that needs them says so alike.
  */
+import { launchKey } from "../client/launches.ts";
 import type { Brand, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { frontProject, frontTitle, inPlainWords, mergeWords, plainTitle, troublesIn, type Front } from "./one.ts";
@@ -247,7 +248,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
   const merge = asked.find((front) => front.kind === "merge");
   const fronts = asked.filter((front) => front !== merge);
   const slugs = new Set(portfolio.projects.map((project) => project.slug));
-  const rocket = ({ repo, number, title }: { repo: string; number: number; title: string }): Rocket => ({ key: `${repo}#${number}`, title: inPlainWords(title, portfolio.projects, `Change ${number}`).title });
+  const rocket = ({ repo, number, title }: { repo: string; number: number; title: string }): Rocket => ({ key: launchKey({ repo, number }), title: inPlainWords(title, portfolio.projects, `Change ${number}`).title });
   const waiting = merge ? (flow?.prs ?? []).filter((pr) => pr.owner === "operator" && pr.stage === "ready") : [];
   const landed = landedSince ? (flow?.landed ?? []).filter(({ at }) => Date.parse(at) > Date.parse(landedSince)) : [];
   /** `slug` null: home base, for what no project here owns. */

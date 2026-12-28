@@ -361,6 +361,20 @@ describe("the rover world", () => {
     expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
   });
 
+  it("still asks for a second tap on the screens that show no launches", async () => {
+    flow.view = ready(finished(1, null), finished(2, null));
+    merging.mockResolvedValue({ ok: true, line: "", view: flow.view });
+    const { MergeDock } = await import("../components/MergeDock.tsx");
+    const main = document.body.appendChild(document.createElement("main"));
+    root = createRoot(main);
+    await act(async () => { root!.render(<SourceProvider source={sample()}><MergeDock /></SourceProvider>); await settle(); });
+    await press("2 to merge");
+    await press("Merge both");
+    expect(merging).not.toHaveBeenCalled();
+    await press("Tap again to merge both");
+    expect(merging).toHaveBeenCalledTimes(2);
+  });
+
   it("merges all that is ready in one press, launches only what is confirmed, and says what stayed down", async () => {
     drawn.on = true;
     const [one, two] = [finished(1, null), finished(2, null)];

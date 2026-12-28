@@ -25,7 +25,7 @@ export interface Trouble {
 export function canRetry(project: LoopProject, task: LoopTask, env: NodeJS.ProcessEnv = process.env): boolean {
   const attempt = task.attempts.at(-1);
   const plan = project.plans.find((item) => item.id === task.planId);
-  if (!attempt || !plan || plan.parked || task.withdrawn || task.status !== "failed" || task.acceptance.length === 0) return false;
+  if (!attempt || !plan || plan.parked || task.withdrawn || task.onHold || task.status !== "failed" || task.acceptance.length === 0) return false;
   if (isOperatorTask(task) || isHostDeployTask(project, task, env) || task.boardCode?.startsWith("DEPLOY-")) return false;
   return situationOf(task, attempt) !== null;
 }
@@ -33,7 +33,8 @@ export function canRetry(project: LoopProject, task: LoopTask, env: NodeJS.Proce
 /** `cards`: this project's, answered ones too. `on`: the loop is on, so Arcadia's own tries do start. */
 export function troublesOf(project: LoopProject, cards: readonly DecisionCard[], on: boolean, env: NodeJS.ProcessEnv = process.env): Trouble[] {
   return project.tasks.flatMap((task): Trouble[] => {
-    if (task.withdrawn || task.status !== "failed") return [];
+    // The operator chose to keep it for later, so nothing is wrong and nobody is asked again.
+    if (task.withdrawn || task.onHold || task.status !== "failed") return [];
     const attempt = task.attempts.at(-1);
     const settled = notYours(attempt);
     // Set aside on purpose, or accepted as it is: nothing is wrong.

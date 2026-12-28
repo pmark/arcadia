@@ -119,7 +119,7 @@ function Facts({ rover, now }: { rover: Rover; now: Date }) {
     <>
       {first.length > 0 && list(first)}
       {rest.length > 0 && (
-        <details className="world-rest">
+        <details className="world-more">
           <summary>{rest.length === 1 ? "One more fact" : `${rest.length} more facts`}<span className="sr-only">{` about ${rover.name}`}</span></summary>
           {list(rest)}
         </details>

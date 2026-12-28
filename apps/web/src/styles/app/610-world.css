@@ -360,10 +360,10 @@
 .world-line {
   display: block;
 }
-.world-rest {
+.world-more {
   width: 100%;
 }
-.world-rest > summary {
+.world-more > summary {
   display: flex;
   align-items: center;
   min-height: var(--size-target-min);

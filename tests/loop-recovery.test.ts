@@ -684,6 +684,11 @@ describe("stopped work and who has it", () => {
     h.api.store.updateCards((file) => file.cards.forEach((card) => { card.answer ??= { optionId: null, note: "", answeredAt: "2026-12-24T12:00:00Z", by: "arcadia" }; }));
     h.api.store.updateProject("shop", (project) => { Object.assign(project.tasks[0], { status: "failed", openCardId: null }); }, new Date());
     expect(troubles(h)).toEqual([{ taskId: id, title: "Fix the header", who: "nobody", canRetry: true }]);
+    // Kept for later on purpose: not trouble, and nothing here starts it.
+    h.api.store.updateProject("shop", (project) => { project.tasks[0].onHold = { at: "2026-12-24T12:00:00Z", choice: "Keep it open for now" }; }, new Date());
+    expect(troubles(h)).toEqual([]);
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/changed meanwhile/);
+    h.api.store.updateProject("shop", (project) => { delete project.tasks[0].onHold; }, new Date());
     // A rail that refuses leaves it exactly where it was, still asked about.
     await expect(h.api.retryStopped("shop", id, { ...h.deps, spendCheck: () => ({ ok: false as const, reason: "Spend guard: risk." }) })).rejects.toThrow(/risk/);
     expect([h.task(id).status, troubles(h)[0].who]).toEqual(["failed", "nobody"]);

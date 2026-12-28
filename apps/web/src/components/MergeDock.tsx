@@ -182,6 +182,14 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
   const bump = useBump();
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
+  // Merge all is several merges that can't be undone here: the first tap arms it, the second merges.
+  // Where each merge is shown as it goes (`onMerge`), the operator asked for one press.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
   useSheetFocus(ref, "merge");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
@@ -272,9 +280,13 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
                 type="button"
                 className="btn btn-primary btn-large"
                 disabled={busy !== null}
-                onClick={() => void mergeAll(ready)}
+                onClick={() => {
+                  if (!onMerge && !armed) return setArmed(true);
+                  setArmed(false);
+                  void mergeAll(ready);
+                }}
               >
-                {busy === "all" ? "Merging…" : mergeAllWords(ready.length)}
+                {busy === "all" ? "Merging…" : mergeAllWords(ready.length, armed)}
               </button>
             )}
             <ul className="merge-list">

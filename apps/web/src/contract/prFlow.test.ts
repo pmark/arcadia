@@ -7,6 +7,7 @@ describe("mergeAllWords", () => {
   });
   it("counts three or more", () => {
     expect(mergeAllWords(3)).toBe("Merge all 3");
+    expect(mergeAllWords(5, true)).toBe("Tap again to merge all 5");
   });
 });
 

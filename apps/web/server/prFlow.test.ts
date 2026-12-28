@@ -448,6 +448,16 @@ describe("what landed", () => {
     expect((await h.restart().sweep()).landed?.map(({ number }) => number)).toEqual([12]);
   });
 
+  it("stops asking about one that can never be read", async () => {
+    const prs = [open()];
+    const h = harness({ prs });
+    await h.flow.sweep();
+    prs.length = 0;
+    h.failReads(99);
+    for (let sweeps = 1; sweeps <= 10; sweeps += 1) expect((await h.flow.sweep()).problems).toHaveLength(1);
+    expect((await h.flow.sweep()).problems).toEqual([]);
+  });
+
   it("asks again about one reopened since the list was read, and lets week-old merges go", async () => {
     const prs = [open()];
     const h = harness({ prs });
