@@ -241,6 +241,8 @@ describe("the other verbs", () => {
     const card = (await s.source.cards({ project: "ppn" })).find((c) => c.id === "card-ppn-email")!;
     expect(card.answer).toMatchObject({ optionId: "short" });
     expect(await s.verb("answer_card").run({ cardId: "card-ppn-email", optionId: "short", quote: "short and warm" })).toMatch(/already answered/);
+    // An Agent Ask's card is the operator's own press only: chat never settles one.
+    expect(await s.verb("answer_card").run({ cardId: "agentask:agentask_123", optionId: "accept", quote: "short and warm" })).toMatch(/only by your own Accept or Reject/);
   });
 
   it("launches a board step and switches the loop", async () => {

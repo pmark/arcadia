@@ -12,7 +12,7 @@
  * not get used.
  */
 
-export const ACTIVITY_SURFACES = ["cli", "dashboard", "discord", "claude", "automation"] as const;
+export const ACTIVITY_SURFACES = ["cli", "dashboard", "discord", "claude", "automation", "operator"] as const;
 export type ActivitySurface = (typeof ACTIVITY_SURFACES)[number];
 
 /**
@@ -28,7 +28,8 @@ export type ActivitySurface = (typeof ACTIVITY_SURFACES)[number];
  * the operator spent working — which is exactly the kind of true-but-wrong
  * number that teaches someone to stop trusting their own reports.
  */
-export const OPERATOR_SURFACES = ["cli", "dashboard", "discord"] as const;
+/** `operator` is the Operator app (apps/web), where a press is the operator's own. */
+export const OPERATOR_SURFACES = ["cli", "dashboard", "discord", "operator"] as const;
 
 export function isOperatorSurface(surface: ActivitySurface): boolean {
   return (OPERATOR_SURFACES as readonly ActivitySurface[]).includes(surface);

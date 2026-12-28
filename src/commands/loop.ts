@@ -833,6 +833,8 @@ export function registerLoopCommands(program: Command): void {
         port,
         allowedHosts: options.allowHost,
         assetsDir: workspaceAssetsDir(),
+        // Recent pending Agent Asks show in Operator as cards (apps/web/server/agentAsks.ts); off with ARCADIA_OPERATOR_ASKS=0.
+        agentAsks: process.env.ARCADIA_OPERATOR_ASKS !== "0",
         launch: launching
           ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, readFixPr: githubFixPr, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
               returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
@@ -1094,6 +1096,7 @@ interface OperatorAppModule {
     stateDir: string;
     port: number;
     allowedHosts?: string[];
+    agentAsks?: boolean;
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; readFixPr?: TickDeps["readFixPr"]; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
     productHealth?: { check: () => Promise<unknown>; everyMs: number };
