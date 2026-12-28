@@ -352,6 +352,8 @@ describe("the rover world", () => {
     const held = { matches: true };
     const media = window.matchMedia?.bind(window);
     vi.stubGlobal("speechSynthesis", { cancel, speak: ({ text }: { text: string }) => void (text && said.push(text)), speaking: false });
+    // jsdom has a player that can't play.
+    vi.stubGlobal("Audio", class { preload = ""; src = ""; play = () => Promise.resolve(); pause = () => {}; });
     vi.stubGlobal("SpeechSynthesisUtterance", class { constructor(public text: string) {} });
     window.matchMedia = ((query: string) => (query.includes("pointer: coarse") ? { ...held, media: query, addEventListener() {}, removeEventListener() {} } : media?.(query) ?? { matches: false, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
     drawn.on = true;
