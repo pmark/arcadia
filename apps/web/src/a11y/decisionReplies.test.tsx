@@ -26,6 +26,23 @@ function button(surface: Element, label: string) {
 }
 
 describe("one Decision reply in Focus and the room", () => {
+  it("shows a live outage in the room without a Seen button", () => {
+    const source = createFixtureSource();
+    const outage = {
+      ...card, kind: "product-outage" as const, title: "Example website is having a problem",
+      body: "Customers are affected. HTTP 503.", questionKey: "product-outage:example", options: [], plain: undefined
+    };
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(
+      <SourceProvider source={source} pollMs={0}>
+        <ThreadCard card={outage} asker="ellis" people={[]} />
+      </SourceProvider>
+    ));
+    const thread = document.querySelector(".thread-card")!;
+    expect(thread.textContent).toContain(outage.body);
+    expect(thread.querySelector('[aria-label="Seen"]')).toBeNull();
+  });
+
   it("requires a fresh choice when another permission card replaces the current card", () => {
     const source = createFixtureSource();
     const deliberate = { ...card, plain: { ...card.plain!, tier: "always-ask" as const } };
