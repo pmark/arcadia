@@ -131,15 +131,52 @@ run locally and add no worker launches, notifications or queue changes.
 
 ## Rehearse M1 · I can concentrate without worrying
 
-On the Focus Board, select a step and open **Protect this focus**. The live view
-requires the M0.6 proof above. **Check status** shows other Projects’ open Board
-steps, the responsible person when recorded, back-burner wake conditions and
-links to open decisions. The board’s badges and arrival announcements stay
-behind the focus surface. The existing phone and Discord settings still govern
-background delivery. Current decision cards have no response deadline field.
+**Protect this focus** is real on live projects. Start it from the Focus
+Board (select a step) or from the calm screen's item in front when that item
+is a step or task. The whole app then becomes one solid view on the opaque
+canvas: no sky, header, board text, badge, merge button, companion, catch-up
+or routine announcement is drawn in or around it, in light or dark and in
+every Project's room. It shows the step and the outcome of its plan. Ask
+for status to see the other open steps and their back-burner wake, the
+open decisions and the host's work order
+(`consequenceAt`). Where a record is missing, the view says so: "No plan
+outcome is recorded for this step", "when it comes back isn't recorded",
+"whether any of it is due before you're back is unknown". The Focus Board's
+own holding plan doesn't count as a plan outcome.
+
+**Check status** shows one row for each other Project, including Projects off
+the Focus Board. Each row shows the current commitment, who has it, the last
+verified change and when it happened, and the next checkpoint. It reads the
+loop's existing work and board records. A recorded return comes first, and a
+known queue position or dependency can explain the wait. The row says when a
+Project is blocked, its evidence is stale, it has no steps, or a fact is
+unknown. Open decisions remain below the Project rows, each with its recorded
+cost of waiting or "no deadline recorded". **Hide status** closes this list
+while the focus stays protected.
+**Planned return** sets the focus horizon. The live host keeps one focus in
+the existing cards journal, shared across browsers and restarts. A verified
+open decision interrupts only for recorded customer harm now or a consequence
+strictly before the planned return. The alert and the corresponding phone or
+Discord digest name the decision, why now, when and what waiting costs.
+The shared order reads the linked board step's `consequenceAt`, optional
+`waitingCost` or `customerHarm` evidence, or the existing permission expiry.
+An unrecorded cost says so. Routine digests, back-burner returns and PR
+escalations wait. Existing channel and Project delivery settings apply.
+Passing the planned return leaves both the focus and its unanswered decisions
+open.
+
+**End focus** shows the held updates, any urgent decisions still open, and gaps in Arcadia's worker
+watch as **Unknown coverage**. A restarted watcher can show a short gap.
+A gap with no restart evidence is flagged after 20 minutes. Automated evidence includes a host
+replay against the real loop and notifier code in
+`tests/loop-work-snapshot.test.ts`, the live-path app read in
+`a11y/protectedFocus.test.tsx`, and a sample-data browser check
+(`pnpm run test:browser protected-focus`) across four rooms, light and dark,
+at phone and laptop sizes. The installed-host walkthrough on real Projects
+still needs both devices after the update.
 
 In the app’s sample projects, select `AR-1` and open **Rehearse a focus period**.
-Use **Check status** to see the other three rehearsed commitments. Advance the
+This sample-only replay stays a dialog. Use **Check status** to see the other three rehearsed commitments. Advance the
 90-minute clock. A quiet result arrives at minute 15, a blocker can wait at
 minute 30, and only the decision at minute 45 raises an alert. It expires at
 minute 55. Coverage is missing from minute 60 to 75. At return, the tracks show
@@ -187,9 +224,26 @@ has been recorded. **Walk away again** adds an attempt. Code:
 check: `node apps/web/scripts/check-walk-away.mjs` after
 `pnpm --filter arcadia-web build`.
 
-The rehearsal is sample-only. Live capture with consent, a stored working
-record and live off-duty routing aren't built. M2 isn't achieved until an
-observed return on real work is recorded and the operator recognizes it.
+### Live now in Operator (F08)
+
+**Keep an idea** opens a single box from the rover world, Zen or Focus. Type a
+sentence and save it, or choose **Say it** and speak once if the browser
+supports recognition. During a protected focus it uses that step or task's project.
+The calm view uses the project in view, then the last project visited, then
+the app's usual project fallback. You stay on the same screen and nothing
+starts.
+
+Ideas use the project's existing draft journal and capture consent. The
+verified operator first chooses whether to allow capture for that project.
+The question records no words, and a refusal leaves them in the box. With
+consent, the text is kept verbatim on that project's **Back burner**. Open
+the shelf to bring it back, including after an app restart. A save links
+earlier ideas on the same shelf with shared wording. Ideas stay parked until
+you look at them.
+
+The walk-away rehearsal still uses sample data for its specific PR trigger,
+working record and off-duty routing. M2 isn't achieved until an observed
+return on real work is recorded and the operator recognizes it.
 
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 

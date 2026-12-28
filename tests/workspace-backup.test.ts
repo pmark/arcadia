@@ -7,6 +7,9 @@ import { backupDue, backupHealth, backupHome, backUpWorkspace, copiesToKeep, lis
 import { saveDriveFolder } from "../src/backup/projectBackup.js";
 import { renderWorkspaceBackup, renderWorkspacePreview, runDueWorkspaceBackup } from "../src/commands/backup.js";
 import { workspaceBackupFor } from "../src/commands/loop.js";
+import { LoopApi } from "../src/loop/api.js";
+import { LOOP_SCHEMA } from "../src/loop/types.js";
+import { startFocus } from "../src/loop/focusPeriod.js";
 
 const roots: string[] = [];
 const open: Database.Database[] = [];
@@ -25,6 +28,14 @@ const put = (root: string, file: string, content: string | Buffer) => {
 };
 const picture = (fill: number) => Buffer.alloc(300 * 1024, fill);
 const day = (n: number) => new Date(2026, 11, n, 9);
+
+function backupLoop(workspace: string) {
+  const dir = path.join(workspace, "loop");
+  put(dir, "cards.json", JSON.stringify({ schema: LOOP_SCHEMA, cards: [], batches: [] }));
+  const api = new LoopApi(dir, {});
+  api.store.updateConfig((config) => ({ ...config, appUrl: "https://app", quietNights: false }));
+  return api;
+}
 
 /** A workspace with a live database, a Mac home with a Google Drive folder, and settings that name it. */
 function fixture() {
@@ -268,10 +279,10 @@ describe("daily workspace backup", () => {
     const killed = path.join(temp(), "killed.js");
     writeFileSync(killed, "process.kill(process.pid, 'SIGKILL');");
     const ping = vi.fn(async () => undefined);
-    const store = { stateDir: path.join(f.workspace, "loop"), readConfig: () => ({ appUrl: null, quietNights: false }) };
+    const api = backupLoop(f.workspace);
     const argv = process.argv[1];
     process.argv[1] = killed;
-    try { await expect(workspaceBackupFor({ store } as never, { ARCADIA_WORKSPACE: f.workspace }, ping)!.run()).rejects.toThrow(/SIGKILL/); } finally { process.argv[1] = argv; }
+    try { await expect(workspaceBackupFor(api, { ARCADIA_WORKSPACE: f.workspace }, ping)!.run()).rejects.toThrow(/SIGKILL/); } finally { process.argv[1] = argv; }
     expect(readBackupState(f.workspace).error).toContain("SIGKILL");
     expect(ping).toHaveBeenCalledTimes(1);
   });
@@ -287,18 +298,22 @@ describe("daily workspace backup", () => {
 
     // The child process can't run in a test, so the run fails; what matters is that the operator hears of it.
     writeBackupState(f.workspace, { succeeded: { "Google Drive": day(1).toISOString() } });
-    const store = { stateDir: path.join(f.workspace, "loop"), readConfig: () => ({ appUrl: "https://app", quietNights: false }) };
+    const api = backupLoop(f.workspace);
     const ping = vi.fn(async () => undefined);
-    const chore = workspaceBackupFor({ store } as never, { ARCADIA_WORKSPACE: f.workspace }, ping)!;
+    const chore = workspaceBackupFor(api, { ARCADIA_WORKSPACE: f.workspace }, ping)!;
     vi.useFakeTimers({ now: day(4), toFake: ["Date"] });
     const argv = process.argv[1];
     process.argv[1] = path.join(f.workspace, "missing.js");
     try {
+      const { period } = startFocus(api.store, { kind: "step", id: "AR-1", project: "arcadia", title: "Focus", minutes: 25 }, day(4));
+      await expect(chore.run()).rejects.toThrow();
+      expect(ping).not.toHaveBeenCalled();
+      expect(api.endFocus(period.since).held).toMatchObject([{ id: "workspace-backup" }]);
       await expect(chore.run()).rejects.toThrow();
       await expect(chore.run()).rejects.toThrow();
     } finally { process.argv[1] = argv; vi.useRealTimers(); }
     expect(ping).toHaveBeenCalledTimes(1);
-    expect(workspaceBackupFor({ store: { ...store, stateDir: temp() } } as never, { ARCADIA_WORKSPACE: f.workspace }, ping)).toBeUndefined();
+    expect(workspaceBackupFor(new LoopApi(temp(), {}), { ARCADIA_WORKSPACE: f.workspace }, ping)).toBeUndefined();
     expect(existsSync(f.backups)).toBe(true);
   });
 });

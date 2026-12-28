@@ -12,8 +12,11 @@
  * scene is drawn from and takes its place: when the operator chooses it, and
  * wherever the scene can't be drawn.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useBump, useOverHttp, useRead } from "../client/data.tsx";
+import { catchUpProject } from "../client/catchUp.ts";
+import { withKnownSizes } from "../client/knownSizes.ts";
+import { PassingIdea } from "../components/PassingIdea.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
@@ -24,7 +27,7 @@ import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
 import { Decide, SomethingElse, useSay } from "./Decide.tsx";
-import { usePendingAnswer } from "../client/answerSoon.ts";
+import { usePendingAnswer, usePendingKeys } from "../client/answerSoon.ts";
 import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches } from "../client/launches.ts";
 import { groundedWords, sequenceWords, withLaunches } from "./launching.ts";
 import { careFor, decisionOf, waitKey, type Does } from "./decision.ts";
@@ -193,7 +196,9 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const projects = portfolio.data?.projects ?? [];
   // Finished changes have a button of their own, so they are never one of the questions.
   const asks = fronts.filter((item) => item.kind !== "merge");
-  const world = ready && portfolio.data ? withLaunches(worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases, sessions: sessionRead.data?.sessions }), launches, projects) : null;
+  // A base keeps the size last measured on this device until the host measures it again (client/knownSizes.ts).
+  const sized = useMemo(() => portfolio.data && { ...portfolio.data, projects: withKnownSizes(portfolio.data.projects) }, [portfolio.data]);
+  const world = ready && sized ? withLaunches(worldOf({ portfolio: sized, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases, sessions: sessionRead.data?.sessions }), launches, projects) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set([...(shown.current?.rovers.map(({ slug }) => slug) ?? []), ...(close ? [close] : [])])) : [];
   // The scene waits for the first full read, so its replay starts from facts. After that it stays while Arcadia is out of reach, and says so.
@@ -210,7 +215,11 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // One thing at a time: what they tapped, else what is already in front, else the first that isn't put off.
   const tapped = rover ? rover.front : (base?.front ?? null);
   const pressing = rest || above ? asks.filter((item) => !later.has(item.key) && frontUrgent(item, priority.data ?? null, Date.now())) : asks;
-  const front = lost || flat ? null : visiting !== null ? (rover && here !== ROVER ? null : asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
+  // An answer given inside, still waiting with its Undo (or on its way, or failed), stays in front coming back out.
+  const pendingKeys = usePendingKeys();
+  const pending = pendingKeys ? new Set(pendingKeys.split("\n")) : null;
+  const answering = pending && visiting === null ? asks.find((item) => pending.has(waitKey(decisionOf(item, projects)))) ?? null : null;
+  const front = lost ? null : answering ? answering : flat ? null : visiting !== null ? (rover && here !== ROVER ? null : asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
   const decision = front ? decisionOf(front, projects) : null;
   const frontKey = visiting === null ? (front?.key ?? null) : null;
   useEffect(() => {
@@ -228,9 +237,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
   const bump = useBump();
-  const stops = world ? tourOf({ world, projects, drawn, handled, releases, now: new Date() }) : [];
-  // After "Not now" the first report doesn't ask again.
-  if (stops.length && asks.length > 0 && !world!.unchecked) stops[0] = { ...stops[0], title: asks.length === 1 ? "One thing is here when you're ready." : `${asks.length} things are here when you're ready.` };
+  // After "Not now", or from above, the first report doesn't ask again: it names what is there when they're ready.
+  const stops = world ? tourOf({ world, projects, drawn, handled, releases, now: new Date(), waiting: rest || above }) : [];
   const touring = !busy && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
   const tour = useTour(stops, !quiet && touring && !held && !cheer.length && more === null);
   // What merges while the operator is here is seen first: each project's own launch, then on as before.
@@ -498,6 +506,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           </div>
         </div>
       )}
+      <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
+        : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
       </div>
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (

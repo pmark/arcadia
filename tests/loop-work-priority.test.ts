@@ -77,7 +77,7 @@ describe("portfolio work order", () => {
     expect(waitsOnWords(null)).toBeNull();
     expect(effortLine(null)).toBeNull();
     expect(effortLine({ minutes: 5, from: "instructions" })).toBe("about 5 min, by its instructions");
-    expect(effortLine({ minutes: 2, from: "past-answers" })).toBe("about 2 min, going by past answers like it");
+    expect(effortLine({ minutes: 0, from: "yes-no" })).toBe("under a minute");
     const review = rankReadyWork([item("review", {
       heldTaskIds: ["deploy"], waitsOn: ["Deploy the site"], changes: "Adds a Save button to the intake form.",
       effort: { minutes: 10, from: "instructions" }, effortMinutes: 10

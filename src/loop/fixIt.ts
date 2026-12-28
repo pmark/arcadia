@@ -193,6 +193,8 @@ export function syncFixIts(file: CardsFile, home: string, results: readonly FixI
     }
     const words = fixItWords(result);
     const last = open ? null : lastFixIt(file, result.check);
+    // Closed after this check started: the failure is older news than the fix (a tick may wait minutes for its turn), so it raises nothing.
+    if (last?.answer && Date.parse(last.answer.answeredAt) > observedAt.getTime()) continue;
     const saidFixed = last?.answer?.by === "operator" && last.answer.optionId === FIX_IT_FIXED && now.getTime() - Date.parse(last.answer.answeredAt) < SAID_FIXED_WINDOW_MS ? last.answer.answeredAt : undefined;
     const fixIt: FixIt = {
       check: result.check,

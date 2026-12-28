@@ -30,8 +30,8 @@ export function waitsOnWords(waitsOn: readonly string[] | null | undefined): str
 /** The estimate and where it comes from, or null: with nothing to go on, say nothing. */
 export function effortLine(effort: WorkItem["effort"]): string | null {
   if (!effort) return null;
-  const amount = `about ${effort.minutes} min`;
-  return effort.from === "instructions" ? `${amount}, by its instructions` : `${amount}, going by past answers like it`;
+  if (effort.from === "yes-no") return "under a minute";
+  return `about ${effort.minutes} min, by its instructions`;
 }
 
 /** One plain sentence of facts from the shared item. Nothing is said that the records don't give. */
@@ -55,6 +55,8 @@ export type RankedWork = PriorityFacts & RequestFacts & {
   title: string;
   target: { kind: "card" | "step" | "task"; id: string };
   explanation: string;
+  customerHarm?: string;
+  waitingCost?: string;
   /** Importance from the triage pass (triage.ts): 1 most, 4 least, null not established. Absent when triage is off. */
   level?: 1 | 2 | 3 | 4 | null;
 };
@@ -95,6 +97,8 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
     const work: RankedWork = {
       ...facts, ...request, id: item.id, project: item.project, title: item.title, target,
       explanation: item.outage ?? requestExplanation({ ...request, consequenceAt: facts.consequenceAt, actionableAt: facts.actionableAt }),
+      ...(item.customerHarm ? { customerHarm: item.customerHarm } : {}),
+      ...(item.waitingCost ? { waitingCost: item.waitingCost } : {}),
       ...(levels ? { level: levels.get(item.id) ?? null } : {})
     };
     return [{ work, readiness: item.move === "check-launch" ? 1 : 0 }];

@@ -32,6 +32,12 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   const where = projects.length === 1 ? ` in ${projects[0]}` : projects.length > 1 ? ` across ${projects.length} projects` : "";
   let link: string | null;
   const base = appUrl?.trim().replace(/\/+$/, "");
+  if (batch.focusAlert) {
+    const alert = batch.focusAlert;
+    const by = alert.dueAt ? `By ${alert.dueAt.replace("T", " ").slice(0, 16)} UTC` : "Now";
+    return { message: `${clip(alert.title)} · ${by}. ${alert.why} Cost of waiting: ${clip(alert.waitingCost)}`,
+      link: base ? `${base}/#/focus` : null, kind: "attention" };
+  }
   if (base) {
     if (outage) link = `${base}/#/focus/card/${encodeURIComponent(outage.id)}`;
     else if (projects.length === 1 && tasks.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}/task/${encodeURIComponent(tasks[0])}`;

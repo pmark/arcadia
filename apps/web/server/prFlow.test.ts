@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; list?: () => "ok" | "down"; during?: () => Promise<void> } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: () => "ok" | "down"; during?: () => Promise<void> } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -59,6 +59,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
   let ledger: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
   const fixes: string[] = [];
   const api: PrFlowApiLike = {
+    holdFocusNotices: opts.holdFocusNotices,
     prFlowLedger: () => structuredClone(ledger),
     savePrFlowLedger: (l) => {
       ledger = structuredClone(l);
@@ -154,6 +155,24 @@ describe("PR flow sweep", () => {
     quiet = false;
     h.setClock(new Date(NOW.getTime() + 310 * 60_000));
     await h.flow.sweep();
+    await h.flow.sweep();
+    expect(h.pings).toHaveLength(1);
+  });
+
+  it("counts an escalation for focus and keeps the escalation pending until focus ends", async () => {
+    let focusing = true;
+    const held: string[] = [];
+    const h = harness({ holdFocusNotices: (notices) => {
+      if (focusing) held.push(...notices.map(({ title }) => title));
+      return focusing;
+    } });
+    await h.flow.sweep();
+    h.setClock(new Date(NOW.getTime() + 20 * 60_000));
+    await h.flow.sweep();
+    expect(held).toEqual(["Add PDF export"]);
+    expect(h.pings).toEqual([]);
+    expect(h.getLedger().escalation.rung).toBe(0);
+    focusing = false;
     await h.flow.sweep();
     expect(h.pings).toHaveLength(1);
   });

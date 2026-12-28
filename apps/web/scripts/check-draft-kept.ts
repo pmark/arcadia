@@ -172,7 +172,7 @@ check("update", async (w) => {
 check("arrivals", async (w) => {
   const page = await w.tab();
   let urgentId: string | null = null;
-  await page.route("**/work-priority", async (route) => {
+  await page.route((url) => url.pathname === "/api/v1/work-priority", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { ranked?: { target: { kind: string; id: string }; level?: number | null }[] } | null;
     for (const item of body?.ranked ?? []) if (item.target.kind === "card" && item.target.id === urgentId) item.level = 1;

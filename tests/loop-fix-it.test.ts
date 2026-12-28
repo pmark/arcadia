@@ -169,6 +169,21 @@ describe("fix-it cards", () => {
     expect(fixIts()[0].fixIt!.passedAt).toBeDefined();
   });
 
+  it("a failure seen before the problem was fixed doesn't raise it again", async () => {
+    const { api, fixIts } = setup();
+    const signedOut = fail("tailnet", "signed-out", { port: 443, bin: "tailscale" });
+    const at = (minute: number) => new Date(Date.parse("2026-12-14T18:00:00Z") + minute * 60_000);
+    api.store.updateCards((file) => syncFixIts(file, "arc", [signedOut], at(0)));
+    // A recheck passes while a tick, whose own check failed at minute 1, still waits for its turn.
+    api.store.updateCards((file) => syncFixIts(file, "arc", [pass("tailnet")], at(2)));
+    api.store.updateCards((file) => syncFixIts(file, "arc", [signedOut], at(3), at(1)));
+    expect(fixIts()).toHaveLength(1);
+    expect(api.listCards({ open: true })).toHaveLength(0);
+    // Failing again after the fix is news.
+    api.store.updateCards((file) => syncFixIts(file, "arc", [signedOut], at(5), at(4)));
+    expect(api.listCards({ open: true })).toHaveLength(1);
+  });
+
   it("checks again at once when asked (recheckSetup)", async () => {
     const { api, tick } = setup();
     await tick([fail("tailnet", "signed-out", { port: 443, bin: "tailscale" })]);

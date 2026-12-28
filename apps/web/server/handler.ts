@@ -342,9 +342,12 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
             return send(res, 200, drafts.submit(input.project, input.input));
           }
           if (req.method === "POST" && path === DRAFTS_CONSENT_PATH) {
+            if (!req.headers.origin || opts.authenticateActivation?.(req) !== true) {
+              return send(res, 403, { error: "forbidden", message: "Only the verified operator can change capture consent. Use the signed-in Tailnet app or your terminal." });
+            }
             const input = checkDraftConsent(await readJson(req));
             if (typeof input === "string") throw new OperatorError("invalid", input);
-            return send(res, 200, drafts.setConsent(input.project, input.scope, input.state, "operator-app"));
+            return send(res, 200, drafts.setConsent(input.project, input.scope, input.state, "operator-app", input.first));
           }
         } catch (error) {
           if (error instanceof DraftRefusal) {

@@ -177,6 +177,8 @@ In that rehearsal, change the assumption, make a choice and plan the next cycle.
 
 Focus shows the first pending request even without board steps. **Today's brief → Show me** opens the same request. Choose another from **Needs you**, press **n** to move on or **Esc** to return to the board's pick. **Board updated** dates the board. If it fails to load, use **Retry** or open **Projects**. Requests can still arrive separately.
 
+To give one step your full attention, choose **Planned return** and press **Protect this focus**. **Check status** shows the other projects and when they come back, where recorded. Routine updates wait. A decision can interrupt for recorded customer harm now or a consequence before your return. Read why, when and what waiting costs, then use **Review decision** if you want to answer. **End focus** shows what waited and where the worker watch has unknown coverage.
+
 The Focus Board shows every project's next steps and their live status, with **Do this next** in front. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.
 
 Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**.
@@ -199,6 +201,8 @@ While the service runs, it checks the sites and apps in your release watches eve
 **Finding the next step.** Zen and Focus show the same suggestion from the host. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
 
 Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
+
+The Effort line says **Under a minute** for a simple yes/no request. A timed step shows the estimate from its instructions. The line is omitted when the estimate is unknown.
 
 When nothing needs you, the panel says why, and its one button is a move you may make or a check:
 

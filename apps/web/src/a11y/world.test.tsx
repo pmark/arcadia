@@ -60,7 +60,7 @@ const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 const { RELEASES_OFF } = await import("../contract/routes.ts");
-const { sendNow } = await import("../client/answerSoon.ts");
+const { flushAnswers, sendNow } = await import("../client/answerSoon.ts");
 const { AWAY_MS } = await import("../views/World.tsx");
 const { HOLD_MS, STOP_MS } = await import("../views/tour.ts");
 
@@ -130,7 +130,7 @@ describe("the rover world", () => {
   it("says everything in words where the scene can't be drawn, and passes axe", async () => {
     await draw();
     expect(document.querySelector(".world-scene")).toBeNull();
-    expect(document.querySelector("main h1")?.textContent).toMatch(/projects? needs? you\./);
+    expect(document.querySelector("main h1")?.textContent).toMatch(/^Private Practice Now, Arcadia and .+ need you\./);
     for (const name of ["Arcadia", "MIDI Opener", "NumberTrek", "Private Practice Now", "Rebuster"]) expect(text()).toContain(name);
     const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
     expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
@@ -142,6 +142,39 @@ describe("the rover world", () => {
     expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
+  });
+
+  it("keeps an answer's Undo when the operator goes back to the rovers before it is sent", async () => {
+    const source = sample([3, 6]);
+    const sent: string[] = [];
+    await draw({ ...source, answerCard: async (id, input) => { sent.push(id); return source.answerCard(id, input); } });
+    await pressIn("Beacon Workshop 6", "Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toBe("Renew the web address for another year?");
+    await press("Don't renew");
+    expect(button("Undo")).toBeDefined();
+    await press("Back to the rovers");
+    expect(document.querySelector(".world")).not.toBeNull();
+    // Out in the world the answer still waits, with its Undo, where the operator can reach it.
+    expect(choices()).toEqual(["Undo"]);
+    await press("Undo");
+    expect(button("Undo")).toBeUndefined();
+    expect(sent).toEqual([]);
+    // Undone, it is asked again, there in its project's block.
+    expect([...block("Beacon Workshop 6").querySelectorAll("button")].map((el) => el.textContent)).toEqual(["Open it", "Not now"]);
+  });
+
+  it("sends an answer given inside once its wait is over, after the operator went back to the rovers", async () => {
+    const source = sample([3, 6]);
+    const sent: string[] = [];
+    await draw({ ...source, answerCard: async (id, input) => { sent.push(id); return source.answerCard(id, input); } });
+    await pressIn("Beacon Workshop 6", "Open it");
+    await press("Don't renew");
+    await press("Back to the rovers");
+    expect(choices()).toEqual(["Undo"]);
+    // The wait runs out (as it does when the page goes away).
+    await act(async () => { flushAnswers(); await settle(); });
+    expect(sent).toHaveLength(1);
+    expect(button("Undo")).toBeUndefined();
   });
 
   it("opens a prepared step from its rover and keeps the way back available", async () => {
@@ -171,6 +204,27 @@ describe("the rover world", () => {
     flow.read = "failed";
     await draw();
     expect(document.querySelector("main h1")?.textContent).toContain("Arcadia couldn't check everything.");
+  });
+
+  it("draws the last measured base when the host has no size on the next visit", async () => {
+    drawn.on = true;
+    const source = sample();
+    const portfolio = await source.portfolio();
+    const visit = (size: { parts: number[] } | null) => draw({
+      ...source,
+      portfolio: async () => ({ ...portfolio, projects: portfolio.projects.map((project) =>
+        project.slug === "room-2" ? { ...project, size } : project) })
+    });
+    const base = () => (updates().at(-1)![1] as World).rovers.find(({ slug }) => slug === "room-2")?.base;
+
+    await visit({ parts: [60, 30, 10] });
+    const measured = base();
+    expect(measured?.measured).toBe(true);
+
+    await away();
+    drawn.calls = [];
+    await visit(null);
+    expect(base()).toEqual(measured);
   });
 
   it("replays once after time away, and shows only what changed when the operator comes back out", async () => {
@@ -288,7 +342,7 @@ describe("the rover world", () => {
     await draw(sample([3, 6]));
     await press("Not now");
     expect(question()).toBeUndefined();
-    expect(document.querySelector(".world-caption")?.textContent).toContain("2 things are here when you're ready.");
+    expect(document.querySelector(".world-caption")?.textContent).toContain("Ember Clinic 3 has something for you when you're ready.");
     expect(choices()).toEqual(["I'm ready", "Something else"]);
     await act(async () => { drawn.tap!.onPick("room-6"); await settle(); });
     // The base is seen first; its question waits at the rover, one step on.

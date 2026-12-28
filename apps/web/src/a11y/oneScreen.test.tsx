@@ -44,6 +44,8 @@ const flow: { view: PrFlowView; read: PrFlowRead } = { view: PR_FLOW_OFF, read: 
 let stale = false;
 let root: Root | null = null;
 let open: DecisionCard[];
+/** Requests already answered, still on record. */
+let closed: DecisionCard[] = [];
 let answers: [string, CardAnswerInput][];
 let refuse: Set<string>;
 let priority: HostWorkPriority | null = null;
@@ -70,7 +72,8 @@ async function draw(preparedSteps = false) {
   const fixtures = createFixtureSource({ latencyMs: 0, preparedSteps });
   const source: OperatorSource = {
     ...fixtures,
-    cards: async () => open,
+    // A project's own read has its answered requests too.
+    cards: async (o) => (o?.project && o.open === undefined ? [...open, ...closed].filter((item) => item.project === o.project) : open),
     portfolio: async () => (reshape ? reshape(await fixtures.portfolio()) : fixtures.portfolio()),
     workPriority: async () => priority,
     answerCard: async (id, input) => {
@@ -91,6 +94,7 @@ beforeEach(() => {
   history.replaceState(null, "", "#/");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   answers = [];
+  closed = [];
   priority = null;
   reshape = null;
   recapSend = null;
@@ -365,26 +369,97 @@ describe("the one calm screen", () => {
     expect(document.activeElement).toBe(box);
   });
 
+  /** What this device keeps put off. */
+  const putOffKeys = () => (JSON.parse(localStorage.getItem("arcadia.one.later") ?? "{}") as { later?: string[] }).later;
+  const reread = () => act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+  /** The host looked at the order again: a new answer, even with the same things in it. */
+  let looked = 0;
+  const looks = () => ({ observedAt: new Date(Date.UTC(2026, 11, 28, 0, 0, ++looked)).toISOString() });
+  async function reopen() {
+    await act(async () => root?.unmount());
+    root = null;
+    document.body.replaceChildren();
+    // A closed app keeps nothing of the tab's own.
+    sessionStorage.clear();
+    await draw();
+  }
+
   it("keeps a deferred request in the list after the host holds it back and ranks it again", async () => {
     open = [open[2]];
     await draw();
     expect(front()).toContain("Which blue");
     await press("Not now");
     priority = { revision: "held", rotationAvailable: false, ranked: [] };
-    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
-    expect(sessionStorage.getItem("arcadia.one.later")).toBe(JSON.stringify(["card:q"]));
+    await reread();
+    expect(putOffKeys()).toEqual(["card:q"]);
     priority = null;
-    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
+    await reread();
     expect(front()).toBe("Nothing else needs you.");
     expect(document.querySelector(".one-held")?.textContent).toContain("Which blue");
     open = [];
-    await act(async () => { bump(); await vi.advanceTimersByTimeAsync(50); });
-    expect(sessionStorage.getItem("arcadia.one.later")).toBe("[]");
+    await reread();
+    // One read without it says nothing yet, nor does the same answer again; the next one in a row lets it go.
+    expect(putOffKeys()).toEqual(["card:q"]);
+    await reread();
+    expect(putOffKeys()).toEqual(["card:q"]);
+    priority = { revision: "after", rotationAvailable: false, ranked: [], ...looks() };
+    await reread();
+    expect(putOffKeys()).toEqual([]);
+  });
+
+  it("keeps what was put off after the app is closed, and through one refresh that leaves it out", async () => {
+    rankStep();
+    await draw();
+    expect(front()).toBe("Prepared sample step");
+    await press("Not now");
+    const rest = front();
+    expect(rest).not.toBe("Prepared sample step");
+    await reopen();
+    expect(front()).toBe(rest);
+    const ranked = priority;
+    // One refresh comes back short, and the next has it again: it stays put off.
+    priority = { ...ranked!, ranked: [], ...looks() };
+    await reread();
+    priority = { ...ranked!, ...looks() };
+    await reread();
+    expect(front()).toBe(rest);
+    // Closed between the short refresh and the next: still put off.
+    priority = { ...ranked!, ranked: [], ...looks() };
+    await reread();
+    priority = { ...ranked!, ...looks() };
+    await reopen();
+    expect(front()).toBe(rest);
+    // A refresh that says a record couldn't be read says nothing about what is over.
+    priority = { ...ranked!, ranked: [], unread: true, ...looks() };
+    await reread();
+    priority = { ...ranked!, ranked: [], unread: true, ...looks() };
+    await reread();
+    expect(putOffKeys()).toEqual(["step:PPN-5"]);
+    // Missing from two full reads in a row, it is over, and asks afresh if it comes back.
+    priority = { ...ranked!, ranked: [], ...looks() };
+    await reread();
+    expect(putOffKeys()).toEqual(["step:PPN-5"]);
+    priority = { ...ranked!, ranked: [], ...looks() };
+    await reread();
+    expect(putOffKeys()).toEqual([]);
+    priority = ranked;
+    await reread();
+    expect(front()).toBe("Prepared sample step");
+  });
+
+  it("reads what an older build kept for the tab only", async () => {
+    rankStep();
+    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["step:PPN-5"]));
+    await draw();
+    expect(front()).not.toBe("Prepared sample step");
+    expect(putOffKeys()).toEqual(["step:PPN-5"]);
+    await reopen();
+    expect(front()).not.toBe("Prepared sample step");
   });
 
   it("keeps finished changes put off across a refresh, before they are read again", async () => {
     open = [];
-    sessionStorage.setItem("arcadia.one.later", JSON.stringify(["merge"]));
+    localStorage.setItem("arcadia.one.later", JSON.stringify({ later: ["merge"], missed: [] }));
     flow.read = "reading";
     await draw();
     expect(front()).toBe("One moment.");
@@ -394,7 +469,7 @@ describe("the one calm screen", () => {
     act(() => { window.dispatchEvent(new Event("offline")); });
     act(() => { window.dispatchEvent(new Event("online")); });
     expect(front()).toBe("Nothing else needs you.");
-    expect(sessionStorage.getItem("arcadia.one.later")).toContain("merge");
+    expect(putOffKeys()).toContain("merge");
   });
 
   it("shows what was sent, brings it into view, and keeps it until Done", async () => {
@@ -626,7 +701,19 @@ describe("the one calm screen", () => {
       });
     });
 
+    /** The tasks a test's subjects are about, still running in their projects. */
+    const running = (tasks: Record<string, string[]>) => {
+      reshape = (portfolio) => ({
+        ...portfolio,
+        projects: portfolio.projects.map((project) => ({
+          ...project,
+          activeTasks: [...(project.activeTasks ?? []), ...(tasks[project.slug] ?? []).map((id) => ({ id, title: "Tidy the footer", persona: "ellis" as const, state: "working" as const, startedAt: new Date().toISOString(), pending: [] }))]
+        }))
+      });
+    };
+
     it("keeps each tab's words with that tab's subject, whatever another tab chose since", async () => {
+      running({ ppn: ["t-mine"], midi: ["t-theirs"] });
       const mine = { slug: "ppn", about: { kind: "task" as const, id: "t-mine" }, label: "Tidy the footer" };
       const theirs = { slug: "midi", about: { kind: "task" as const, id: "t-theirs" }, label: "Fix the export" };
       sessionStorage.setItem("arcadia.one.about", JSON.stringify(mine));
@@ -649,6 +736,7 @@ describe("the one calm screen", () => {
     });
 
     it("after an update from the build that kept every subject's words in one place, shows them with their subject", async () => {
+      running({ ppn: ["t-old"] });
       const older = { slug: "ppn", about: { kind: "task" as const, id: "t-old" }, label: "Tidy the footer" };
       localStorage.setItem("arcadia.one.about", JSON.stringify(older));
       localStorage.setItem("arcadia:kept:one", "Words written before the update");
@@ -666,6 +754,65 @@ describe("the one calm screen", () => {
       await draw();
       expect(dock().value).toBe("Loose words");
       expect(localStorage.getItem(`arcadia:kept:one:ppn:${threadKey(older.about)}`)).toBe("Words written before the update");
+    });
+
+    it("keeps the words of a subject that is gone, and asks where they go before sending", async () => {
+      // The box was about a task that has since been removed from its project.
+      const gone = { slug: "ppn", about: { kind: "task" as const, id: "t-gone" }, label: "Tidy the footer" };
+      localStorage.setItem("arcadia.one.about", JSON.stringify(gone));
+      localStorage.setItem(`arcadia:kept:one:ppn:${threadKey(gone.about)}`, "Words about the footer");
+      open = [];
+      await draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(dock().value).toBe("Words about the footer");
+      expect(document.querySelector(".one-dock .ask-about-text")).toBeNull();
+      expect(document.querySelector(".one-astray")?.textContent).toBe("“Tidy the footer” isn't there any more, so nothing was sent. Your words are kept. Choose where they go.");
+      const where = document.querySelector<HTMLSelectElement>(".one-to select")!;
+      expect(where.value).toBe("");
+      expect(where.options[0].textContent).toBe("Choose a project");
+      // Nothing goes until the operator says where.
+      await act(async () => { dock().form!.requestSubmit(); await vi.advanceTimersByTimeAsync(100); });
+      expect(document.querySelector(".one-exchange")).toBeNull();
+      expect(document.querySelector(".one-dock")?.textContent).toContain("Choose where these words go first.");
+      expect(dock().value).toBe("Words about the footer");
+      // Still so after a reload.
+      await act(async () => root!.unmount());
+      root = null;
+      document.body.replaceChildren();
+      await draw();
+      expect(dock().value).toBe("Words about the footer");
+      expect(document.querySelector(".one-astray")).not.toBeNull();
+      await act(async () => {
+        const pick = document.querySelector<HTMLSelectElement>(".one-to select")!;
+        pick.value = "midi";
+        pick.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => { dock().form!.requestSubmit(); await vi.advanceTimersByTimeAsync(100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(document.querySelector(".one-exchange")?.getAttribute("aria-label")).toBe("Your conversation about MIDI Opener");
+      expect(document.querySelector(".one-exchange")?.textContent).toContain("Words about the footer");
+      expect(document.querySelector(".one-astray")).toBeNull();
+      expect(localStorage.getItem("arcadia.one.astray")).toBeNull();
+    });
+
+    it("notices a subject whose project is gone", async () => {
+      const gone = { slug: "retired", about: { kind: "card" as const, id: "c-1" }, label: "Pick the logo" };
+      sessionStorage.setItem("arcadia.one.about", JSON.stringify(gone));
+      localStorage.setItem(`arcadia:kept:one:retired:${threadKey(gone.about)}`, "Words about the logo");
+      open = [];
+      await draw();
+      expect(dock().value).toBe("Words about the logo");
+      expect(document.querySelector(".one-astray")?.textContent).toContain("“Pick the logo” isn't there any more");
+    });
+
+    it("keeps a subject that is still there, though it is no longer among the open requests", async () => {
+      const kept = { slug: "ppn", about: { kind: "card" as const, id: "q" }, label: "Which blue" };
+      localStorage.setItem("arcadia.one.about", JSON.stringify(kept));
+      closed = [card("q", { project: "ppn", answer: { optionId: "x", note: null, answeredAt: "2026-12-27T00:00:00Z", by: "operator" } })];
+      open = [];
+      await draw();
+      expect(document.querySelector(".one-dock .ask-about-text")?.textContent).toBe("Which blue");
+      expect(document.querySelector(".one-astray")).toBeNull();
     });
 
     it("takes the words along when the operator moves the box to another subject", async () => {

@@ -407,31 +407,44 @@ export const inTrouble = ({ state }: Rover) => state === "broken" || state === "
  */
 export const DUST_ON: boolean = false;
 
+/** Names in a sentence: "A", "A and B", "A, B and C". */
+export const and = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+const named = (rovers: readonly Rover[]) => and(rovers.map(({ name }) => name));
+
 /**
  * Clear only when Arcadia could read everything and nothing has broken down.
  * Each project in trouble thickens the dust. A storm is Arcadia unable to see:
- * the record behind it all, or at least half of the projects.
+ * the record behind it all, or at least half of the projects. The words name
+ * each project the dust is about, and who has it.
  */
 export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
-  const hidden = rovers.filter(({ state }) => state === "storm").length;
-  if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: DUST_ON ? 1 : 0, said: "Arcadia can't read everything right now. It keeps trying." };
-  const stuck = rovers.filter(inTrouble).length - hidden;
-  if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Every project was read, and nothing has broken down." };
-  const theirs = rovers.filter((rover) => inTrouble(rover) && rover.state !== "storm" && !rover.you).length;
-  const who = !stuck ? "" : theirs === stuck ? " Arcadia has it in hand." : theirs ? " Arcadia has some of it in hand, and asks you about the rest." : " Arcadia asks you about it.";
-  const count = (n: number) => (n === 1 ? "one project" : `${n} projects`);
-  const why = [stuck && `${count(stuck)} broke down or ${stuck === 1 ? "is" : "are"} stuck`, hidden && `Arcadia can't read ${count(hidden)} and keeps trying`].filter(Boolean).join(", and ");
-  return { kind: "dust", dust: DUST_ON ? 0.3 + 0.4 * ((stuck + hidden) / rovers.length) : 0, said: `${why.charAt(0).toUpperCase()}${why.slice(1)}.${who}` };
+  const hidden = rovers.filter(({ state }) => state === "storm");
+  if (unchecked || (hidden.length > 0 && hidden.length * 2 >= rovers.length)) return { kind: "storm", dust: DUST_ON ? 1 : 0, said: `Arcadia can't read everything right now.${hidden.length ? ` It can't read ${named(hidden)}.` : ""} It keeps trying.` };
+  const stuck = rovers.filter((rover) => inTrouble(rover) && rover.state !== "storm");
+  if (!stuck.length && !hidden.length) return { kind: "clear", dust: 0, said: "Every project was read, and nothing has broken down." };
+  const theirs = stuck.filter((rover) => !rover.you);
+  const asked = stuck.filter((rover) => rover.you);
+  const who = !stuck.length ? "" : !asked.length ? " Arcadia has it in hand." : theirs.length ? ` Arcadia has ${named(theirs)} in hand, and asks you about ${named(asked)}.` : " Arcadia asks you about it.";
+  const why = [stuck.length && `${named(stuck)} broke down or ${stuck.length === 1 ? "is" : "are"} stuck`, hidden.length && `Arcadia can't read ${named(hidden)} and keeps trying`].filter(Boolean).join(", and ");
+  return { kind: "dust", dust: DUST_ON ? 0.3 + 0.4 * ((stuck.length + hidden.length) / rovers.length) : 0, said: `${why}.${who}` };
 }
 
-/** The whole scene in one sentence: its accessible name, and the first line of the details. */
-export function worldWords({ rovers, home, launch, unchecked }: World): string {
-  // Finished changes are said once, wherever they stand.
-  const others = [...new Set([home, launch].flatMap((one) => (one && !one.later ? [one.title] : [])))].join(" ");
-  const now = rovers.filter((rover) => rover.you && !rover.later).length;
-  const waiting = rovers.some((rover) => rover.later) || !!home?.later || !!launch?.later;
-  if (now === 0 && !others) return unchecked ? "Arcadia couldn't check everything." : waiting ? "Nothing needs you now. Something you put off can wait." : "Nothing needs you.";
-  const said = now === 0 ? others : `${now} ${now === 1 ? "project needs" : "projects need"} you.${others && ` ${others}`}`;
+/**
+ * The whole scene in one sentence, naming each project that needs the
+ * operator: its accessible name, the first line of the details and part of
+ * the tour's opening. `waiting`: they said Not now, so nothing is asked yet.
+ */
+export function worldWords({ rovers, home, launch, pad, unchecked }: World, { waiting = false }: { waiting?: boolean } = {}): string {
+  const now = rovers.filter((rover) => rover.you && !rover.later);
+  // Finished changes are said once, wherever they stand, with the projects they belong to.
+  const pads = launch && !launch.later ? [...rovers.filter((rover) => rover.pad.ready.length > 0).map(({ name }) => name), ...(pad.ready.length ? ["home base"] : [])] : [];
+  const merging = launch && !launch.later ? `${launch.title.replace(/[.\s]+$/, "")}${pads.length ? `, at ${and(pads)}` : ""}.` : "";
+  const loose = home && !home.later && home.title !== launch?.title ? home.title : "";
+  const others = [loose, merging].filter(Boolean).join(" ");
+  const put = rovers.some((rover) => rover.later) || !!home?.later || !!launch?.later;
+  if (now.length === 0 && !others) return unchecked ? "Arcadia couldn't check everything." : put ? "Nothing needs you now. Something you put off can wait." : "Nothing needs you.";
+  const one = now.length === 1;
+  const said = now.length === 0 ? others : `${named(now)} ${waiting ? `${one ? "has" : "have"} something for you when you're ready.` : `${one ? "needs" : "need"} you.`}${others && ` ${others}`}`;
   return unchecked ? `${said} Arcadia couldn't check everything.` : said;
 }
 

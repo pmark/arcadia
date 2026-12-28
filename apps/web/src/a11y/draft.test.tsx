@@ -106,10 +106,15 @@ beforeAll(async () => {
   api = new LoopApi(stateDir);
   agentDrafts = new ProjectDrafts(new LoopStore(stateDir));
   const source = { conversation: async (slug: string) => messages.filter((m) => m.project === slug) } as unknown as OperatorSource;
-  server = createServer(operatorAppHandler({ source, distDir: "/nonexistent-dist", drafts: new ProjectDrafts(new LoopStore(stateDir)), draftStreamIntervalMs: 25 }));
+  server = createServer(operatorAppHandler({ source, distDir: "/nonexistent-dist", drafts: new ProjectDrafts(new LoopStore(stateDir)), draftStreamIntervalMs: 25, authenticateActivation: () => true }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   net.port = (server.address() as AddressInfo).port;
-  globalThis.fetch = ((input: string, init?: RequestInit) => net.fetch(input.startsWith("/") ? `${base()}${input}` : input, init)) as typeof fetch;
+  globalThis.fetch = ((input: string, init?: RequestInit) => {
+    if (!input.startsWith("/")) return net.fetch(input, init);
+    const headers = new Headers(init?.headers);
+    if (init?.method === "POST") headers.set("origin", base());
+    return net.fetch(`${base()}${input}`, { ...init, headers });
+  }) as typeof fetch;
   (globalThis as Record<string, unknown>).EventSource = TestEventSource;
   (window as unknown as Record<string, unknown>).EventSource = TestEventSource;
   axe.configure({ checks: [{ id: "label-content-name-mismatch", options: { occurrenceThreshold: 0 } }] });

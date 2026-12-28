@@ -28,6 +28,7 @@ anything. `test-results/` is kept out of Git.
 | `tour` | Each Operator place (`world`, `#/`, `#/focus`, `#/projects`, `#/p/arcadia`, `#/display`, `#/vision`, `#/releases`, `#/activity`, `#/settings`) renders at both sizes with no console error, page error or refused address. |
 | `walk-away` | `apps/web/scripts/check-walk-away.mjs`: the M2–M5 rehearsals on an iPhone-sized screen. |
 | `focus-period` | `apps/web/scripts/check-focus-period.mjs`: the focus period on an iPhone-sized screen. |
+| `protected-focus` | `apps/web/scripts/check-protected-focus.mjs`: **Protect this focus** is one solid view with nothing of the app in or around it. It is checked for four Project rooms, light and dark, at phone and laptop sizes, and it holds through a reload until **End focus**. |
 | `card-patterns` | `apps/web/scripts/check-card-patterns.mjs`: card loading, reduced motion and tile masks, light and dark, phone to desktop. |
 | `phone-controls` | `apps/web/scripts/check-phone-controls.mjs`, asked for by name (about 90 s): nothing hidden under the floating controls, tap targets, contrast on the sky. |
 | `lab-site` | `apps/web/scripts/check-lab-site.mjs`, asked for by name: two made-up Lab sites, private preview, play counts, embeds and takedown at 320, 390 and 1440 pixels in both looks. |

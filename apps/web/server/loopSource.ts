@@ -101,6 +101,9 @@ const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/w
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
+  protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
+  beginFocus?(input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["beginFocus"]>>>;
+  endFocus?(since: string): Awaited<ReturnType<NonNullable<OperatorSource["endFocus"]>>>;
   visions?: import("../../../src/loop/api.ts").LoopApi["visions"];
   visionCheckpoints?: import("../../../src/loop/api.ts").LoopApi["visionCheckpoints"];
   visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
@@ -590,6 +593,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
+    ...(api.protectedFocus && api.beginFocus && api.endFocus ? {
+      protectedFocus: () => Promise.resolve().then(() => guard(() => api.protectedFocus!())),
+      beginFocus: (input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]) => Promise.resolve().then(() => guard(() => api.beginFocus!(input))),
+      endFocus: (since: string) => Promise.resolve().then(() => guard(() => api.endFocus!(since)))
+    } : {}),
     workPriority: () => Promise.resolve().then(() => {
       // The first look on the day a step comes back must already offer it: "nothing needs you" can't wait for the next board read.
       try {

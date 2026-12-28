@@ -72,7 +72,8 @@ function boardStep(step: unknown): boolean {
     optional(step.deploys, (deploys) => rows(deploys, (deploy) => record(deploy) && string(deploy.taskId) &&
       string(deploy.title) && string(deploy.ship) && rows(deploy.prs, string))) &&
     optional(step.prs, (links) => rows(links, string)) && optional(step.acceptance, (criteria) => rows(criteria, string)) &&
-    optional(step.waitRevision, string) && optional(step.waitScopeRevision, string);
+    optional(step.waitRevision, string) && optional(step.waitScopeRevision, string) &&
+    optional(step.customerHarm, string) && optional(step.waitingCost, string);
 }
 
 function workBoard(stateDir: string, writing = false) {

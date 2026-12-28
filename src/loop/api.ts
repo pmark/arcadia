@@ -5,6 +5,8 @@
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
+import { finishFocus, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
+import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
@@ -313,6 +315,26 @@ export class LoopApi {
   }
 
   // ---- reading ----
+
+  protectedFocus() {
+    return readFocus(this.store, this.env, this.clock());
+  }
+
+  beginFocus(input: FocusRequest) {
+    const entry = input.kind === "step"
+      ? this.board().steps.find((step) => step.code === input.id && step.project === input.project)
+      : this.getProject(input.project).tasks.find((task) => task.id === input.id && !task.withdrawn);
+    if (!entry) throw new Error("The selected step could not be found.");
+    return startFocus(this.store, { ...input, title: entry.title }, this.clock());
+  }
+
+  endFocus(since: string) {
+    return finishFocus(this.store, since, this.env, this.clock());
+  }
+
+  holdFocusNotices(notices: FocusRecap["held"]) {
+    return holdFocusNotices(this.store, notices);
+  }
 
   workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {
     const now = this.clock();
