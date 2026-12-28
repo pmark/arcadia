@@ -126,6 +126,11 @@ const kept = (name) =>
   /^tsconfig(\..*)?\.json$/i.test(name) ||
   /\.(test|spec)\.[a-z]+$/i.test(name) ||
   /^check([.-].*)?\.[a-z]+$/i.test(name);
+/** Whether a file, by its path in its folder, is of a kind and place that the site publishes. */
+export const isPublished = (file) => {
+  const parts = file.split("/");
+  return !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) && WEB_TYPES.has(extname(file).toLowerCase()) && !kept(parts.at(-1));
+};
 
 // ---- reading, tolerantly ----
 
@@ -390,9 +395,7 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
     try {
       // A real path equal to the plain one: no link anywhere on the way, and no hard link.
       ok =
-        !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) &&
-        WEB_TYPES.has(extname(file).toLowerCase()) &&
-        !kept(parts.at(-1)) &&
+        isPublished(file) &&
         realpathSync(src) === join(realpathSync(experiments), "_lab", ...parts) &&
         inside(realpathSync(lab), realpathSync(experiments)) &&
         lstatSync(src).isFile() &&

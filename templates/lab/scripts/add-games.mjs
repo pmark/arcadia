@@ -10,12 +10,12 @@
 // or a game whose files were changed since. --show also switches the games on in
 // site/site.json; without it that file is only read.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as builder from "./build-site.mjs";
 
-const { RESERVED, WEB_TYPES, listFiles, plainFile } = builder;
+const { RESERVED, isPublished, listFiles, plainFile } = builder;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PICTURES = ["png", "jpg", "jpeg", "webp", "avif", "gif"];
@@ -86,25 +86,29 @@ function readJson(file) {
 /** Where a game's last copy waits during a swap. */
 const replaced = (to) => join(dirname(to), `.replaced-${basename(to)}`);
 
-/** Puts back a copy that a run stopped midway had moved aside, with the operator's words in it. */
-function recover(to) {
-  if (!existsSync(replaced(to))) return;
-  if (existsSync(to)) rmSync(replaced(to), { recursive: true });
-  else renameSync(replaced(to), to);
+/** Puts back the copies that a run stopped midway had moved aside, with the operator's words in them. */
+function recover(experiments) {
+  for (const name of readdirSync(experiments).filter((entry) => entry.startsWith(".replaced-"))) {
+    const to = join(experiments, name.slice(".replaced-".length));
+    if (!existsSync(to)) renameSync(replaced(to), to);
+    else if (readJson(join(to, "experiment.json"))?.added) rmSync(replaced(to), { recursive: true });
+  }
 }
 
 /** Whether a game's own page, code or styles use its picture.jpg; the tags for link previews don't count. */
 const drawsPicture = (folder) =>
   listFiles(folder).some((file) => /\.(html?|m?js|css|json)$/i.test(file) && readFileSync(join(folder, file), "utf8").replace(/<meta\b[^>]*>/gi, "").includes("picture.jpg"));
 
-/** Copies one game over its experiment: a complete new folder, then a swap. */
-function copyGame(from, to, meta, imported) {
+/** Copies one game over its experiment: a complete new folder, then its cover, then a swap. */
+function copyGame(from, to, meta, imported, putCover) {
   const next = mkdtempSync(join(dirname(to), ".adding-"));
   try {
     cpSync(from, next, { recursive: true, filter: (file) => isPart(relative(from, file).split(sep).join("/")) });
     // The picture is the site's cover, not a file of the game, unless the game draws it too.
     if (!drawsPicture(next)) rmSync(join(next, "picture.jpg"), { force: true });
     writeFileSync(join(next, "experiment.json"), `${JSON.stringify({ ...meta, added: { ...imported, files: fingerprint(next) } }, null, 2)}\n`);
+    chmodSync(next, 0o755); // a temporary folder starts out closed to everyone else
+    putCover();
     if (existsSync(to)) renameSync(to, replaced(to));
     renameSync(next, to);
     rmSync(replaced(to), { recursive: true, force: true });
@@ -126,8 +130,11 @@ function newCover(lab, folder, name, last) {
   const covers = join(lab, "site", "covers");
   const cover = join(covers, `${name}.jpg`);
   const has = PICTURES.map((type) => join(covers, `${name}.${type}`)).filter((file) => existsSync(file));
-  const ours = has.length ? has.length === 1 && has[0] === cover && sha(readFileSync(cover)) === last : !last;
-  return ours && existsSync(join(folder, "picture.jpg")) ? readFileSync(join(folder, "picture.jpg")) : undefined;
+  const picture = existsSync(join(folder, "picture.jpg")) ? readFileSync(join(folder, "picture.jpg")) : undefined;
+  if (!picture) return undefined;
+  // Already this picture: a run stopped after placing it.
+  const ours = has.length ? has.length === 1 && has[0] === cover && [last, sha(picture)].includes(sha(readFileSync(cover))) : !last;
+  return ours ? picture : undefined;
 }
 
 /**
@@ -137,7 +144,7 @@ function newCover(lab, folder, name, last) {
  */
 export function addGames(lab, from, names = [], { show = false } = {}) {
   // A Lab whose builder was changed by hand keeps its own, which can be older than this command.
-  if (!RESERVED || !plainFile) throw new Error("This Lab's scripts/build-site.mjs was changed by hand and is older than this command needs. Bring in Arcadia's current one first");
+  if (!RESERVED || !isPublished || !plainFile) throw new Error("This Lab's scripts/build-site.mjs was changed by hand and is older than this command needs. Bring in Arcadia's current one first");
   if (!existsSync(from) || !lstatSync(realpathSync(from)).isDirectory()) throw new Error(`${from} isn't a folder`);
   const site = join(lab, "site", "site.json");
   const doc = readJson(site);
@@ -148,44 +155,49 @@ export function addGames(lab, from, names = [], { show = false } = {}) {
   const wanted = names.length ? [...new Set(names)] : folders.filter((name) => !lists.includes(name));
   if (!wanted.length) throw new Error(`${from} has no games in it: one folder per game, each with an index.html`);
 
+  const experiments = join(lab, "experiments");
+  mkdirSync(experiments, { recursive: true });
+  recover(experiments);
+
   const added = [];
   const kept = [];
   const unpublished = [];
-  for (const name of wanted) {
+  /** Adds one game, or says why it was left alone. */
+  const add = (name) => {
     const problem = problemWith(from, name) ?? takenOnSite(doc, name);
-    if (problem) {
-      kept.push(`${name} ${problem}`);
-      continue;
-    }
+    if (problem) return problem;
     const folder = join(from, name);
-    const to = join(lab, "experiments", name);
-    recover(to);
+    const to = join(experiments, name);
     const page = describe(readFileSync(join(folder, "index.html"), "utf8"));
     let meta = page;
     let last;
     if (existsSync(to)) {
       const before = lstatSync(to).isDirectory() ? readJson(join(to, "experiment.json")) : undefined;
       last = before?.added;
-      if (!last?.files) {
-        kept.push(`${name} is already an experiment here that this command didn't add`);
-        continue;
-      }
-      if (last.files !== fingerprint(to)) {
-        kept.push(`${name} was changed here since it was added`);
-        continue;
-      }
+      if (!last?.files) return "is already an experiment here that this command didn't add";
+      if (last.files !== fingerprint(to)) return "was changed here since it was added";
       meta = { ...before };
       for (const field of ["title", "about"]) if (before[field] === last[field]) meta[field] = page[field];
     }
     const cover = newCover(lab, folder, name, last?.cover);
-    copyGame(folder, to, meta, { ...page, cover: cover ? sha(cover) : last?.cover });
-    if (cover) {
+    copyGame(folder, to, meta, { ...page, cover: cover ? sha(cover) : last?.cover }, () => {
+      if (!cover) return;
       mkdirSync(join(lab, "site", "covers"), { recursive: true });
       writeFileSync(join(lab, "site", "covers", `${name}.jpg`), cover);
-    }
-    const stays = listFiles(to).filter((file) => file !== ".DS_Store" && !WEB_TYPES.has(extname(file).toLowerCase()) && !/\.(md|map|txt)$/i.test(file));
+    });
+    const stays = listFiles(to).filter((file) => !isPublished(file) && !/\.(md|map|txt)$/i.test(file));
     if (stays.length) unpublished.push(`${name}: ${stays.join(", ")}`);
     added.push(name);
+    return undefined;
+  };
+  for (const name of wanted) {
+    let why;
+    try {
+      why = add(name);
+    } catch (error) {
+      why = `couldn't be copied (${error instanceof Error ? error.message : error})`;
+    }
+    if (why) kept.push(`${name} ${why}`);
   }
 
   if (show && added.length) {

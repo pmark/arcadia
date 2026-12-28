@@ -143,15 +143,32 @@ describe("adding built games to a Lab", () => {
     expect(readdirSync(path.join(root, "lab/experiments")).filter((name) => name.includes("tide") || name.startsWith("."))).toEqual(["tide", "tide.adding"]);
   });
 
+  it("finishes a cover that a stopped run had placed, and tries the other games when one can't be copied", () => {
+    const { root, lab, games, put, read } = setUp();
+    addGames(lab, games);
+    put("games/tide/picture.jpg", "NEW");
+    put("lab/site/covers/tide.jpg", "NEW");
+    addGames(lab, games);
+    put("games/tide/picture.jpg", "NEWER");
+    // A folder where the picture should be can't be read as one, whoever runs the test.
+    rmSync(path.join(root, "games/pond/picture.jpg"), { force: true });
+    mkdirSync(path.join(games, "pond/picture.jpg"));
+    const { added, kept } = addGames(lab, games);
+    expect(added).toEqual(["tide"]);
+    expect(kept).toEqual([expect.stringMatching(/^pond couldn't be copied \(EISDIR/)]);
+    expect(read("lab/site/covers/tide.jpg")).toBe("NEWER");
+  });
+
   it("goes on past a game it can't read, and names files the site won't take", () => {
     const { lab, games, put, json } = setUp();
     addGames(lab, games);
     symlinkSync("nowhere", path.join(lab, "experiments/pond/link"));
     mkdirSync(path.join(games, "odd/index.html"), { recursive: true });
     put("games/tide/level.bin", "1");
+    put("games/tide/notes/c4.mp3", "1");
     put("games/tide/play.js", "draw('picture.jpg')");
     const { added, kept, unpublished } = addGames(lab, games, [], { show: true });
-    expect([added, kept, unpublished]).toEqual([["tide"], ["pond was changed here since it was added"], ["tide: level.bin"]]);
+    expect([added, kept, unpublished]).toEqual([["tide"], ["pond was changed here since it was added"], ["tide: level.bin, notes/c4.mp3"]]);
     expect(existsSync(path.join(lab, "experiments/tide/picture.jpg"))).toBe(true);
     expect(json("lab/site/site.json").pieces).toMatchObject([{ id: "tide", shown: true }]);
   });
