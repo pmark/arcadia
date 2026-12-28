@@ -300,20 +300,27 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
 export const inTrouble = ({ state }: Rover) => state === "broken" || state === "hill" || state === "storm";
 
 /**
+ * Whether any dust is drawn: haze, dust devils, storms, smoke and what wheels
+ * throw up. Off since 2026-12-27, when the operator said the dark dust "just
+ * looks weird" and to disable it all for now. The words say the same facts.
+ */
+export const DUST_ON: boolean = false;
+
+/**
  * Clear only when Arcadia could read everything and nothing has broken down.
  * Each project in trouble thickens the dust. A storm is Arcadia unable to see:
  * the record behind it all, or at least half of the projects.
  */
 export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
   const hidden = rovers.filter(({ state }) => state === "storm").length;
-  if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: 1, said: "Arcadia can't read everything right now. It keeps trying, and the storm clears as soon as it can." };
+  if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: DUST_ON ? 1 : 0, said: "Arcadia can't read everything right now. It keeps trying." };
   const stuck = rovers.filter(inTrouble).length - hidden;
-  if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Clear skies: every project was read, and nothing has broken down." };
+  if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Every project was read, and nothing has broken down." };
   const theirs = rovers.filter((rover) => inTrouble(rover) && rover.state !== "storm" && !rover.you).length;
   const who = !stuck ? "" : theirs === stuck ? " Arcadia has it in hand." : theirs ? " Arcadia has some of it in hand, and asks you about the rest." : " Arcadia asks you about it.";
   const count = (n: number) => (n === 1 ? "one project" : `${n} projects`);
   const why = [stuck && `${count(stuck)} broke down or ${stuck === 1 ? "is" : "are"} stuck`, hidden && `Arcadia can't read ${count(hidden)} and keeps trying`].filter(Boolean).join(", and ");
-  return { kind: "dust", dust: 0.3 + 0.4 * ((stuck + hidden) / rovers.length), said: `Dust in the air: ${why}.${who}` };
+  return { kind: "dust", dust: DUST_ON ? 0.3 + 0.4 * ((stuck + hidden) / rovers.length) : 0, said: `${why.charAt(0).toUpperCase()}${why.slice(1)}.${who}` };
 }
 
 /** The whole scene in one sentence: its accessible name, and the first line of the details. */

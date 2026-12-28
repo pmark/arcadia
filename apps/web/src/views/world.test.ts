@@ -87,16 +87,16 @@ describe("the weather over the plain", () => {
   it("is clear only when everything was read and nothing broke, and what needs the operator never darkens it", () => {
     expect(air({}, {})).toMatchObject({ kind: "clear", dust: 0 });
     expect(world([project("a")], [], fronts(card("1", "a"))).weather.kind).toBe("clear");
-    expect(world([project("a")], [], [], { unchecked: true }).weather).toMatchObject({ kind: "storm", dust: 1 });
+    expect(world([project("a")], [], [], { unchecked: true }).weather).toMatchObject({ kind: "storm", dust: 0 });
     expect(world([]).weather.kind).toBe("clear");
   });
 
-  it("thickens with each project in trouble, and storms when Arcadia can't see half of them", () => {
+  it("counts each project in trouble, draws no dust, and says so when Arcadia can't see half of them", () => {
     const one = air(broken, {}, {}, {});
     const two = air(broken, broken, {}, {});
-    expect(one).toMatchObject({ kind: "dust", said: "Dust in the air: one project broke down or is stuck. Arcadia has it in hand." });
-    expect(two.dust).toBeGreaterThan(one.dust);
-    expect(air(broken, hidden, {}, {}).said).toBe("Dust in the air: one project broke down or is stuck, and Arcadia can't read one project and keeps trying. Arcadia has it in hand.");
+    expect(one).toMatchObject({ kind: "dust", said: "One project broke down or is stuck. Arcadia has it in hand." });
+    expect(two.said).toBe("2 projects broke down or are stuck. Arcadia has it in hand.");
+    expect(air(broken, hidden, {}, {}).said).toBe("One project broke down or is stuck, and Arcadia can't read one project and keeps trying. Arcadia has it in hand.");
     expect(air(hidden, hidden, {}, {}).kind).toBe("storm");
   });
 

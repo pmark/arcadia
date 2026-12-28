@@ -21,7 +21,7 @@ describe("the list's facts", () => {
 
   it("describes what the scene shows for it", () => {
     expect(looksLike({ ...empty, state: "crevasse", you: true, tied: ["b"] })).toBe("Rover in a crevasse, a gold beam, a gold road");
-    expect(looksLike({ ...empty, state: "broken", you: true, later: true })).toBe("Rover smoking, a wheel off, a small gold lantern");
+    expect(looksLike({ ...empty, state: "broken", you: true, later: true })).toBe("Rover tilted, a wheel off, a small gold lantern");
   });
 });
 

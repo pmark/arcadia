@@ -132,12 +132,12 @@ One pure function decides all of it, for the scene and the words alike:
 | A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
 | In a crevasse | It waits for an answer or a step from the operator | a request there |
 | At a steep hill, slipping back | The same work has failed three times or more, not counting questions it asked | `tries` |
-| Smoke, a wheel off | Something stopped or broke; the words say who has it | `troubles`, a failure's request, or an agent gone quiet |
+| Tilted, a wheel off | Something stopped or broke; the words say who has it | `troubles`, a failure's request, or an agent gone quiet |
 | A bubble with a robot in it | Ready, but every agent here is busy or the day's starts are used up | cause `capacity` |
 | Panels folded, head down | The operator paused it, or Arcadia's own work is switched off; the words say which | `paused`, or cause `off` |
 | At its landmark | Every step of the goal is finished | cause `complete`, or all steps done |
 | A trail with no lamps | The project has no current goal | no milestone |
-| A dust storm over it | Arcadia can't read this project | `unavailable`, or cause `stale` |
+| Its sign faded, from above | Arcadia can't read this project | `unavailable`, or cause `stale` |
 | The whole scene grey, with a line saying why | Arcadia can't be reached, or is checking | the host's reads |
 
 The sky is Arcadia's own (`sky/`); the scene is drawn over it and takes only
@@ -164,6 +164,12 @@ beam asks a question; a rocket is finished work, waiting for a go.
   rocket is gone.
 
 ## The weather
+
+**Off since 2026-12-27.** The operator: "The dark dust just looks weird. Let's
+disable the dust feature entirely for now." `DUST_ON` in `world.ts` is false, so
+no haze, storm, dust devil, smoke or wheel dust is drawn. The first tour report
+and the list still say the same facts in words, and what needs the operator is
+still gold. The rest of this section is how it works when it is on.
 
 The operator, 2026-12-27: the whole atmosphere should be involved, "using clear
 skies and dust storms to indicate something useful". One rule: **the weather is

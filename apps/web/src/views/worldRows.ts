@@ -48,18 +48,16 @@ export function factOf(rover: Rover, key: FactKey, now: Date, timeZone?: string)
 const LOOKS: Record<RoverState, string> = {
   crevasse: "Rover in a crevasse",
   hill: "Rover slipping on a steep hill",
-  broken: "Rover smoking, a wheel off",
+  broken: "Rover tilted, a wheel off",
   drive: "Rover on its trail",
   short: "Rover waiting, a robot in a bubble",
   still: "Rover standing still",
   parked: "Rover with its panels folded",
   arrived: "Rover at its goal",
-  storm: "A dust storm over it"
+  storm: "Its sign faded"
 };
 
 /** How the project looks out there right now. */
 export function looksLike(rover: Rover): string {
   return [LOOKS[rover.state], rover.you && (rover.later ? "a small gold lantern" : "a gold beam"), rover.tied.length > 0 && "a gold road"].filter(Boolean).join(", ");
 }
-
-export const SKY = { clear: "Clear", dust: "Dusty", storm: "Dust storm" } as const;

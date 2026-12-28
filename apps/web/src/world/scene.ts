@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import type { Brand } from "../contract/operator.ts";
 import { altitude, nightAt, phaseSince } from "../sky/sol-phase.ts";
-import { inTrouble, linksOf, MERGE, type Pad, type Rocket, type Rover, type World } from "../views/world.ts";
+import { DUST_ON, inTrouble, linksOf, MERGE, type Pad, type Rocket, type Rover, type World } from "../views/world.ts";
 import { BASE_U, chance, FEATURE_REACH, featureAt, fitDistance, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, honorSpot, padSpot, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
 import { makeBase, makeBeacon, makeBot, makeHome, makeLandmark, makeMonument, makePin, makePlan, makeRocket, makeRover, makeSatellite, makeStorm, makeWish, Puffs, type Beacon, type RocketModel, type RoverModel } from "./models.ts";
 import { Weather } from "./weather.ts";
@@ -579,7 +579,7 @@ export class RoverScene {
     const night = nightAt(phase);
     const scheme = this.canvas.closest<HTMLElement>("[data-scheme]")?.dataset.scheme;
     const dark = scheme ? scheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    const troubles = this.units.filter(({ rover }) => inTrouble(rover)).slice(0, 5).map(({ site }) => ({ x: site.position.x - 30 - 40 * this.high, z: site.position.z - 34 - 50 * this.high }));
+    const troubles = this.units.filter(({ rover }) => DUST_ON && inTrouble(rover)).slice(0, 5).map(({ site }) => ({ x: site.position.x - 30 - 40 * this.high, z: site.position.z - 34 - 50 * this.high }));
     this.weather.step({ dust: this.world?.weather.dust ?? 0, troubles, phase, dark, clock: this.clock, dt, still: this.options.still, around: this.target, high: this.high });
     const dust = this.weather.now;
     const low = 1 - smooth(Math.abs(altitude(phase)), 0.05, 0.5);
@@ -642,9 +642,9 @@ export class RoverScene {
     };
     if (!still && !jump) {
       const busy = state === "drive" || Math.abs(go) > 1e-4;
-      if (busy && Math.random() < dt * (Math.abs(go) > 1e-4 ? 16 : 5)) puff(here.x - spot.dx * 1.4, here.z - spot.dz * 1.4, here.y + 0.3, { color: DUST, life: 1.5, rise: 0.5, from: 0.5, to: 1.9, alpha: 0.4 });
-      if (broken && Math.random() < dt * 7) puff(here.x + spot.dx * 0.5, here.z + spot.dz * 0.5, here.y + 1.7, { color: "#35304a", life: 3.4, rise: 1.25, from: 0.9, to: 3.4, alpha: 0.75 }, 1 + 7 * this.high);
-      if (spin && Math.random() < dt * 14) puff(here.x - spot.dx, here.z - spot.dz, here.y + 0.1, { color: DUST, life: 1, rise: 0.9, from: 0.3, to: 1.4, alpha: 0.5 });
+      if (DUST_ON && busy && Math.random() < dt * (Math.abs(go) > 1e-4 ? 16 : 5)) puff(here.x - spot.dx * 1.4, here.z - spot.dz * 1.4, here.y + 0.3, { color: DUST, life: 1.5, rise: 0.5, from: 0.5, to: 1.9, alpha: 0.4 });
+      if (DUST_ON && broken && Math.random() < dt * 7) puff(here.x + spot.dx * 0.5, here.z + spot.dz * 0.5, here.y + 1.7, { color: "#35304a", life: 3.4, rise: 1.25, from: 0.9, to: 3.4, alpha: 0.75 }, 1 + 7 * this.high);
+      if (DUST_ON && spin && Math.random() < dt * 14) puff(here.x - spot.dx, here.z - spot.dz, here.y + 0.1, { color: DUST, life: 1, rise: 0.9, from: 0.3, to: 1.4, alpha: 0.5 });
       if (broken && rover.bots > 0 && Math.random() < dt * 22) puff(here.x + (Math.random() - 0.5) * 1.6, here.z + (Math.random() - 0.5) * 1.6, here.y + 0.8, { color: "#b9f6ff", life: 0.5, rise: 2.4, from: 0.34, to: 0.05, alpha: 1, spread: 3, fall: 7 });
     }
     unit.yard.children.forEach((plan, i) => {
@@ -660,6 +660,8 @@ export class RoverScene {
     });
     unit.pin.scale.setScalar((PIN * smooth(this.high, 0.15, 0.6)) / (1 + (MAP_SCALE - 1) * this.high) + 1e-4);
     unit.pin.visible = this.high > 0.15;
+    // What Arcadia can't read is faded, not hidden.
+    unit.pin.material.opacity = state === "storm" ? 0.35 : 1;
     unit.crew.children.forEach((child, i) => {
       if (child instanceof THREE.Sprite) {
         child.position.set(here.x, here.y + 4.1 * scale * 0.8 + (still ? 0 : Math.sin(this.clock * 1.7 + order) * 0.18), here.z);
@@ -680,7 +682,7 @@ export class RoverScene {
     }
     unit.beacon.group.position.set(here.x, here.y + 0.1, here.z);
     unit.beacon.step(mine ? (rover.later ? "lantern" : "beacon") : "off", this.clock, dt, night, this.high < 0.4, still);
-    unit.storm.visible = state === "storm";
+    unit.storm.visible = DUST_ON && state === "storm";
     if (unit.storm.visible) {
       unit.storm.position.copy(here);
       unit.storm.scale.setScalar(1 + 5 * this.high);

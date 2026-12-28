@@ -10,7 +10,7 @@ import { href } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { MERGE, worldGroups, type Ask, type Rover, type World } from "./world.ts";
-import { FACTS, factOf, looksLike, SKY, type FactKey } from "./worldRows.ts";
+import { FACTS, factOf, looksLike, type FactKey } from "./worldRows.ts";
 
 interface Moves {
   onOpen: (front: string) => void;
@@ -43,7 +43,7 @@ export function WorldList({ world, asked, released, maybeMore, handled, onOpen, 
         </dl>
         {maybeMore && <p className="t-small world-note">Some releases couldn't be read, so there may be more.</p>}
         <dl className="world-facts">
-          <Fact name="Sky" scene="The weather over the plain">{`${SKY[world.weather.kind]}. ${world.weather.said}`}</Fact>
+          <Fact name="Arcadia's own work" scene="Not drawn">{world.weather.said}</Fact>
           {handled && <Fact name="Handled for you" scene="Not drawn">{handled}</Fact>}
           {(world.asks.length > 0 || world.pad.ready.length > 0) && (
             <Fact name="Belongs to no one project" scene="Home base, in the middle">
