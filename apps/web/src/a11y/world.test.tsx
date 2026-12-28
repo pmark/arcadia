@@ -370,6 +370,10 @@ describe("the rover world", () => {
       await press("Something else");
       await press("Back");
       expect(said).toHaveLength(1);
+      // Turned off and on again, it is said again; the next tap stops it in the middle.
+      await tap();
+      await tap();
+      expect(said).toHaveLength(2);
       cancel.mockClear();
       await tap();
       expect(cancel).toHaveBeenCalled();
@@ -379,7 +383,7 @@ describe("the rover world", () => {
       localStorage.setItem("arcadia.world.sound", "1");
       await draw(sample([3]));
       expect(speaker()).toBeNull();
-      expect(said).toHaveLength(1);
+      expect(said).toHaveLength(2);
     } finally {
       window.matchMedia = media;
       vi.unstubAllGlobals();
