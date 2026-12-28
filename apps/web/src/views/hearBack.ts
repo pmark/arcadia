@@ -110,7 +110,8 @@ export function hearBackAfterAnswer(
   now: number,
   timeZone?: string
 ): HearBack | null {
-  if (optionId === null) return null;
+  // Choosing the app's opening screen is a preference, even when its card is linked to a task.
+  if (optionId === null || card.questionKey === "arcadia.web.landing") return null;
   if (optionId === "later") return { who: "Nobody has it until you start it.", when: "No news is expected until then." };
   if (optionId === "skip") return { who: "Nobody has it now: it is set aside.", when: "No news is expected on it." };
   if (project?.paused) return { who: "Nobody has it while the project is paused.", when: "No time is known: nothing starts until you resume it." };

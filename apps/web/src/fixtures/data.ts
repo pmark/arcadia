@@ -352,8 +352,8 @@ export function fixtureCards(): DecisionCard[] {
       body: "The portfolio shows every project at a glance; the last conversation gets you straight back to work.",
       links: [],
       options: [
-        { id: "portfolio", label: "Portfolio", consequence: "Opens on every project, needs-you first." },
-        { id: "last", label: "Last conversation", consequence: "Opens where you left off; portfolio is one tap away." }
+        { id: "portfolio", label: "All projects", consequence: "Opens on all your projects, with the ones that need you first." },
+        { id: "last", label: "Last conversation", consequence: "Opens where you left off. All your projects are one tap away." }
       ],
       recommended: "portfolio",
       createdAt: t(1),

@@ -48,6 +48,7 @@ export function MergeGlass({ cover, aloud, onOpen, onFix }: { cover: Cover; /** 
           <span className="merge-glass-under" aria-hidden="true"><StatusGlyph status="waiting" size="lg" label="" /> Launch</span>
         )}
       </button>
+      {open && cover.exact && <details className="record"><summary>Details</summary><p>{cover.exact}</p></details>}
       {open && cover.fix && <button type="button" className="btn btn-primary btn-large" onClick={() => onFix(cover.fix!)}>{cover.fix.stage === "needs-fix" ? "Fix it" : "Try again"}</button>}
     </div>
   );

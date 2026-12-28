@@ -4,7 +4,8 @@
  * Every word comes from the PR flow's own record; no guess at when it's done.
  */
 import { onHold, type FlowPr, type FlowStage, type PrFlowView } from "../contract/prFlow.ts";
-import { plainTitle } from "./one.ts";
+import type { Portfolio } from "../contract/operator.ts";
+import { inPlainWords, plainTitle } from "./one.ts";
 
 export type Light = "done" | "now" | "bad" | "wait";
 
@@ -12,6 +13,7 @@ export interface Cover {
   key: string;
   /** The change it is about. */
   title: string;
+  exact?: string;
   /** What is happening, in two or three small words. */
   now: string;
   /** Who has it. */
@@ -26,13 +28,17 @@ export interface Cover {
 /** Nearest to ready first. */
 const NEAR: FlowStage[] = ["checking", "reviewing", "needs-review", "needs-fix", "draft"];
 
-export function coverOf(view: PrFlowView): Cover | null {
+export function coverOf(view: PrFlowView, projects: Portfolio["projects"] = []): Cover | null {
   if (!view.on || view.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")) return null;
   const coming = view.prs.filter((pr) => pr.forOperator && NEAR.includes(pr.stage)).sort((a, b) => NEAR.indexOf(a.stage) - NEAR.indexOf(b.stage));
   const pr = coming[0];
   if (!pr) return null;
   const fix = (pr.stage === "needs-fix" && pr.move === "fix" && !pr.fixing && view.canFix) || unread(pr) ? pr : null;
-  return { key: `${pr.repo}#${pr.number}`, title: plainTitle(pr.title), ...words(pr, fix !== null), lights: lightsOf(pr), more: coming.length - 1, fix };
+  const title = inPlainWords(plainTitle(pr.title), projects, "A change in progress");
+  const status = words(pr, fix !== null);
+  const reason = inPlainWords(status.said, projects, "Something needs attention before this can go ahead.");
+  const exact = [title.exact, reason.exact].filter(Boolean).join("\n");
+  return { key: `${pr.repo}#${pr.number}`, title: title.title, exact: exact || undefined, now: status.now, said: reason.title, lights: lightsOf(pr), more: coming.length - 1, fix };
 }
 
 /** Its reading failed, and Arcadia starts only one by itself for each version. */
@@ -45,10 +51,10 @@ function words(pr: FlowPr, sendable: boolean): Pick<Cover, "now" | "said"> {
     if (pr.checks === "failing") return { now: "Stuck", said: pr.why };
     return { now: "Testing it", said: pr.checks === "unknown" ? "Arcadia couldn't see the tests. It looks again soon." : "The tests are running." };
   }
-  if (pr.stage === "reviewing") return { now: "Second look", said: "Sage is reading it, to catch mistakes." };
-  if (unread(pr)) return { now: "Second look failed", said: "Nobody finished reading it. Try again to send Sage." };
-  if (pr.stage === "needs-review") return { now: "Waiting in line", said: "Sage reads it next, to catch mistakes." };
-  if (pr.fixing) return { now: "Fixing it", said: "Something was wrong. Ellis is fixing it." };
+  if (pr.stage === "reviewing") return { now: "Second look", said: "Someone is looking it over to catch mistakes." };
+  if (unread(pr)) return { now: "Second look failed", said: "Nobody finished looking it over. Try again for another look." };
+  if (pr.stage === "needs-review") return { now: "Waiting in line", said: "It still needs a second look to catch mistakes." };
+  if (pr.fixing) return { now: "Fixing it", said: "Someone is fixing a problem with it." };
   if (pr.owner === "arcadia" || (pr.move === "wait" && pr.owner !== "author")) return { now: "Checking again", said: "Arcadia is reading the newest version." };
   if (sendable) return { now: "Needs a fix", said: "Something is wrong, and nobody is on it yet." };
   return { now: "Stuck", said: pr.why };

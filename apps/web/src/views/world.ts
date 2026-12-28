@@ -297,7 +297,7 @@ function guestOf(session: DirectSessionView, projects: Portfolio["projects"]): B
   };
 }
 
-const staleWords = (count: number) => (count === 1 ? "One old change waits for you to merge it or put it away." : `${count} old changes wait for you to merge them or put them away.`);
+const staleWords = (count: number) => (count === 1 ? "One old change needs your attention. Open it to see what you can do." : `${count} old changes need your attention. Open them to see what you can do.`);
 
 /** The key of the one request that holds every finished change. */
 export const MERGE = "merge";

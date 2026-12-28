@@ -81,6 +81,14 @@ const nav = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("
 const step = (name: string) => act(async () => { nav(name).click(); await settle(); });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const updates = () => drawn.calls.filter(([name]) => name === "update");
+const typeMessage = (field: HTMLTextAreaElement, words: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const sendMessage = () => act(async () => {
+  document.querySelector<HTMLButtonElement>('.world-else button[type="submit"]')!.click();
+  await settle();
+});
 
 async function draw(source: OperatorSource = createFixtureSource({ latencyMs: 0 })) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -249,7 +257,7 @@ describe("the rover world", () => {
     const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     const of = Number(report()!.split(" ").at(-1));
     expect(report()).toBe(`Status report 1 of ${of}`);
-    expect(choices()).toEqual(["Something else"]);
+    expect(choices()).toEqual(["Say anything", "Something else"]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       // A touch holds the tour, and the wait after it runs on the held clock.
@@ -343,7 +351,7 @@ describe("the rover world", () => {
     await press("Not now");
     expect(question()).toBeUndefined();
     expect(document.querySelector(".world-caption")?.textContent).toContain("Ember Clinic 3 has something for you when you're ready.");
-    expect(choices()).toEqual(["I'm ready", "Something else"]);
+    expect(choices()).toEqual(["I'm ready", "Say anything", "Something else"]);
     await act(async () => { drawn.tap!.onPick("room-6"); await settle(); });
     // The base is seen first; its question waits at the rover, one step on.
     expect(question()).toBeUndefined();
@@ -364,13 +372,65 @@ describe("the rover world", () => {
     await press("Something else");
     const sheet = document.querySelector(".world-else")!;
     expect(sheet.textContent).toContain("Don't renew");
-    expect(sheet.querySelector("textarea")).not.toBeNull();
+    expect(sheet.textContent).toContain("Say anything");
     expect((await axe.run(sheet, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
     expect(document.querySelector(".world-else")).toBeNull();
     await press("Something else");
     await press("Don't renew");
     expect(question()).toBe("Don't renew: are you sure?");
+  });
+
+  it("opens the message box and sends a named project the words even when another project is in view", async () => {
+    drawn.on = true;
+    const source = createFixtureSource({ latencyMs: 0 });
+    const say = vi.fn(source.say.bind(source));
+    await draw({ ...source, say });
+    await act(async () => { drawn.tap!.onPick("arcadia"); await settle(); });
+    if (!button("Say anything")) await press("Something else");
+    await press("Say anything");
+    const field = document.querySelector<HTMLTextAreaElement>(".world-else textarea")!;
+    expect(document.activeElement).toBe(field);
+    await typeMessage(field, "For MIDI Opener, make copying easier.");
+    await sendMessage();
+    expect(say).toHaveBeenCalledExactlyOnceWith("midi", "For MIDI Opener, make copying easier.");
+  });
+
+  it.each(["Make copying easier.", "Arcadia and MIDI Opener both need a look."])("asks where to send %s and waits for the operator", async (words) => {
+    const source = createFixtureSource({ latencyMs: 0 });
+    const say = vi.fn(source.say.bind(source));
+    await draw({ ...source, say });
+    await press("Say anything");
+    const field = document.querySelector<HTMLTextAreaElement>(".world-else textarea")!;
+    await typeMessage(field, words);
+    await sendMessage();
+    expect(say).not.toHaveBeenCalled();
+    expect(field.value).toBe(words);
+    expect(document.querySelector(".ask-question")?.textContent).toContain("Which project should get this message?");
+    expect(button("Send to MIDI Opener")).toBeDefined();
+    await press("Send to MIDI Opener");
+    expect(say).toHaveBeenCalledExactlyOnceWith("midi", words);
+  });
+
+  it("routes new words from the message box beside an open request", async () => {
+    const source = createFixtureSource({ latencyMs: 0 });
+    const say = vi.fn(source.say.bind(source));
+    await draw({ ...source, say });
+    await pressIn("MIDI Opener", "Open it");
+    const field = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    await typeMessage(field, "Add a dark mode to the NumberTrek score screen.");
+    await act(async () => { document.querySelector<HTMLButtonElement>('.one-dock button[type="submit"]')!.click(); await settle(); });
+    expect(say).toHaveBeenCalledExactlyOnceWith("numbertrek", "Add a dark mode to the NumberTrek score screen.");
+  });
+
+  it("says what the opening-screen setting changes without giving a time to hear back", async () => {
+    await draw();
+    await pressIn("Arcadia", "Open it");
+    expect(document.querySelector(".one-front h1")?.textContent).toBe("Where should the app open?");
+    await press("All projects");
+    expect(document.querySelector('.one-front h1 [role="status"]')?.textContent).toBe("Done. Opens on all your projects, with the ones that need you first.");
+    expect(document.getElementById("zen-hear-back")).toBeNull();
+    await press("Undo");
   });
 
   it("sums up what counts now over every project's own steps, in the list", async () => {
@@ -428,6 +488,19 @@ describe("the rover world", () => {
 
   const finished = (number: number, project: string | null) => ({ ...fixturePrs()[0], number, title: `Finished change ${number}`, project });
   const ready = (...prs: FlowPr[]): PrFlowView => ({ ...PR_FLOW_OFF, on: true, waiting: prs.length, prs, landed: [] });
+
+  it.each([false, true])("opens a real way to put away an old change (another is ready: %s)", async (anotherIsReady) => {
+    const old = { ...finished(1, "midi"), stage: "stale" as const, owner: "operator" as const, move: "archive" as const };
+    flow.view = anotherIsReady ? ready(old, finished(2, "midi")) : ready(old);
+    merging.mockResolvedValue({ ok: true, line: "Closed and saved.", view: ready() });
+    await draw();
+    expect(!!document.querySelector(".merge-fab")).toBe(anotherIsReady);
+    await press("See old changes");
+    expect(text()).toContain("Finished change 1");
+    expect(merging).not.toHaveBeenCalled();
+    await press("Archive");
+    expect(merging).toHaveBeenCalledExactlyOnceWith({ move: "archive", repo: old.repo, number: old.number, headSha: old.headSha });
+  });
 
   it("merges from here: a change is named at its own project, and the sheet opens over the world", async () => {
     flow.view = ready(finished(1, "midi"), finished(2, null));
@@ -509,7 +582,8 @@ describe("the rover world", () => {
   });
 
   it("keeps the merge button under glass until it is time, and the glass says what is going on", async () => {
-    const coming = { ...finished(1, null), stage: "reviewing" as const, owner: "sage" as const, move: "wait" as const, forOperator: true };
+    const title = "Run CI for pull request #42";
+    const coming = { ...finished(1, null), title, stage: "reviewing" as const, owner: "sage" as const, move: "wait" as const, forOperator: true };
     flow.view = { ...PR_FLOW_OFF, on: true, prs: [coming] };
     await draw(sample());
     const glass = () => document.querySelector<HTMLButtonElement>(".merge-glass-pane");
@@ -519,7 +593,13 @@ describe("the rover world", () => {
     expect(merging).not.toHaveBeenCalled();
     expect(document.querySelector(".sheet")).toBeNull();
     expect(glass()?.textContent).toContain("Second look");
-    expect(glass()?.textContent).toContain("Finished change 1");
+    expect(glass()?.textContent).toContain("A change in progress");
+    expect(glass()?.textContent).not.toMatch(/\b(CI|pull request|Sage)\b/);
+    const details = document.querySelector<HTMLDetailsElement>(".merge-glass details")!;
+    expect(details.open).toBe(false);
+    await act(async () => details.querySelector("summary")!.click());
+    expect(details.open).toBe(true);
+    expect(details.textContent).toContain(title);
     const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
     expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
     await act(async () => { glass()!.click(); await settle(); });

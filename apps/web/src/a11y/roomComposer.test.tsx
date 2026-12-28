@@ -166,7 +166,7 @@ describe("4. the phone keyboard, scroll and floating buttons leave the field cle
     });
     await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
     await until(
-      () => !!document.querySelector(".room-routed") && /Fixture reply/.test(document.querySelector(".room-routed")!.textContent ?? ""),
+      () => !!document.querySelector(".room-routed") && /saved your message/.test(document.querySelector(".room-routed")!.textContent ?? ""),
       () => `No routed pair with the fixture reply: ${document.querySelector(".room-routed")?.textContent ?? "none"}`
     );
     expect(field.value).toBe("");
