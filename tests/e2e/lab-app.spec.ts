@@ -114,6 +114,9 @@ test("two pieces that save under the same names keep their own, and one that cle
     await expect(piece.locator("#was")).toHaveText(",");
     await piece.locator("#save").click();
     await expect(piece.locator("#was")).toHaveText(mine);
+    // Games call it this way, so the piece's own storage has to have it.
+    // eslint-disable-next-line no-prototype-builtins
+    expect(await piece.locator("html").evaluate(() => [Object.hasOwn(localStorage, "best"), localStorage.hasOwnProperty("none"), localStorage.length, String(localStorage).length > 0])).toEqual([true, false, 1, true]);
     if (name === "Rocks") await piece.locator("#wipe").click();
     await page.getByRole("button", { name: "Back" }).click();
   }

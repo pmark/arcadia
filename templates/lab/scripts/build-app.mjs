@@ -95,6 +95,8 @@ const ASKS = [
   new RegExp(String.raw`\burl\(\s*["']?(${REMOTE})`, "i"),
   new RegExp(String.raw`\b(?:fetch|Request|Audio|EventSource|WebSocket|sendBeacon)\(\s*["'\x60]((?:https?:|wss?:)?//[^"'\x60\s)]+)`),
   new RegExp(String.raw`\.open\(\s*["']\w+["']\s*,\s*["'\x60](${REMOTE})`),
+  // Phaser's loader, which the Lab's game starter uses.
+  new RegExp(String.raw`\bload\.\w+\([^()]*?["'\x60](${REMOTE})`),
   new RegExp(String.raw`\.src\s*=\s*["'\x60](${REMOTE})`)
 ];
 const first = (patterns, source) => {
@@ -126,7 +128,7 @@ function ownStorage(piece) {
     key: (i) => names()[i] ?? null
   };
   const view = new Proxy({}, {
-    get: (_, k) => (k === "length" ? names().length : typeof k !== "string" ? undefined : Object.hasOwn(api, k) ? api[k] : (api.getItem(k) ?? undefined)),
+    get: (_, k) => (k === "length" ? names().length : typeof k !== "string" ? undefined : Object.hasOwn(api, k) ? api[k] : (api.getItem(k) ?? Object.prototype[k])),
     set: (_, k, v) => (api.setItem(k, v), true),
     has: (_, k) => Object.hasOwn(api, k) || names().includes(k),
     deleteProperty: (_, k) => (api.removeItem(k), true),
@@ -143,7 +145,7 @@ function ownStorage(piece) {
 export function pieceInApp(html, id) {
   // The charset goes first: it counts only near the top of a page, and a phone sends none with the file.
   const ours = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${APP_POLICY}"><script>(${ownStorage})(${JSON.stringify(id)})</script>`;
-  const end = /^(?:\s|<!--[^]*?-->)*(?:<!doctype[^>]*>)?/i.exec(html)[0].length;
+  const end = /^(?:\s|<!--[^]*?-->|<\?[^>]*>)*(?:<!doctype[^>]*>)?/i.exec(html)[0].length;
   return `${html.slice(0, end)}${ours}${html.slice(end)}`;
 }
 

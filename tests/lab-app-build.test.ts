@@ -137,6 +137,7 @@ describe("the phone app", () => {
     expect(loadsFromInternet('// import "https://cdn.example/old.js";\n  /* @import "https://cdn.example/old.css"; */')).toBeUndefined();
     expect(loadsFromInternet('const a = "image/*";\nimport "https://cdn.example/new.js"; /* x */')).toBe("https://cdn.example/new.js");
     const script = '<script>const t="<head>";</script>';
+    expect(pieceInApp('<?xml version="1.0"?>\n<!DOCTYPE html><p>', "a")).toMatch(/^<\?xml version="1\.0"\?>\n<!DOCTYPE html><meta/);
     for (const body of [script, '<style>i::before{content:"<head>"}</style>', "<script src=a.js></script><head></head>"]) {
       expect(pieceInApp(`<!-- a --><!doctype html>${body}`, "a")).toMatch(/^<!-- a --><!doctype html><meta charset="utf-8">/);
       expect(pieceInApp(`<!doctype html>${body}`, "a").endsWith(body)).toBe(true);
@@ -162,7 +163,7 @@ describe("the phone app", () => {
     const { pieces, left } = buildApp(dir);
     expect(pieces).toContain("rush");
     expect(left.join("\n")).toMatch(/rush asks the internet for https:\/\/pics\.example\/a\.png \(in index\.html\)/);
-    for (const source of ['a{background:url("https://x.example/a.png")}', "fetch('https://x.example/s')", 'new WebSocket("wss://x.example/")', 'x.open("GET", "https://x.example/")', "img.src = '//x.example/a.png'"]) expect(asksInternet(source)).toMatch(/x\.example/);
+    for (const source of ['a{background:url("https://x.example/a.png")}', "fetch('https://x.example/s')", 'new WebSocket("wss://x.example/")', 'x.open("GET", "https://x.example/")', "img.src = '//x.example/a.png'", 'this.load.image("sky", "https://x.example/sky.png")', 'this.load.setBaseURL("https://x.example")']) expect(asksInternet(source)).toMatch(/x\.example/);
     for (const source of ['<a href="https://x.example/">x</a>', 'fetch("./a.json")', `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E")`]) expect(asksInternet(source)).toBeUndefined();
   });
 });
