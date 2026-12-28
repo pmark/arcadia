@@ -44,14 +44,14 @@ export async function fixLaunchWait(
   target: { repo: string; number: number; head: string; url: string },
   now: Date,
   reason?: string,
-  exceptTask?: string
+  { exceptTask, continuing = false }: { exceptTask?: string; continuing?: boolean } = {}
 ): Promise<Error | null> {
   const label = `PR #${target.number}`;
-  const live = await (deps.readFixPr ?? githubFixPr)(target, { activity: true });
+  const live = await (deps.readFixPr ?? githubFixPr)(target, { activity: !continuing });
   if (!live) return new Error(`Waiting to read ${label} from GitHub.`);
   const over = fixOver(live, reason);
   if (over) return new FixAlreadyOver(target.number, live.head, over);
-  if (live.state !== "open" || live.head !== target.head) return new Error(`${label} changed. Waiting for the next sweep.`);
+  if (live.state !== "open" || (!continuing && live.head !== target.head)) return new Error(`${label} changed. Waiting for the next sweep.`);
   const owns = deps.store.listProjectSlugs().some((slug) => deps.store.readProject(slug)?.tasks.some((task) => {
     if (task.id === exceptTask || task.status !== "running") return false;
     const fix = fixTarget(task);
@@ -60,6 +60,9 @@ export async function fixLaunchWait(
       task.attempts.some((attempt) => attempt.links.some((link) => link.replace(/\/$/, "").toLowerCase() === target.url.toLowerCase()));
   }));
   if (owns) return new Error(`Waiting for the worker already on ${label}.`);
+  // A continuing fixer may have advanced the branch itself. The quiet period
+  // protects new claims, while the live ownership check still protects both paths.
+  if (continuing) return null;
   const activity = Date.parse(live.pushedAt ?? "");
   if (live.pushedAt !== null && (!Number.isFinite(activity) || now.getTime() - activity < QUIET_MS)) {
     return new Error(`Waiting for 30 quiet minutes on ${label}.`);

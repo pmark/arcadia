@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { FixAlreadyOver, type FixPrState } from "../src/loop/prCustody.js";
 import { fixSourceId, type FlowPr } from "../src/loop/prFlow.js";
+import type { WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -29,9 +30,10 @@ function fixture(number: number, headRef: string) {
   const state: FixPrState = { state: "open", head: flow.headSha, headRef, pushedAt: before(45), checks: "failing", mergeableState: "clean" };
   const launcher = {
     name: "fake",
-    start: vi.fn(async () => ({ id: "fix-worker" })),
-    poll: vi.fn(async () => null),
+    start: vi.fn(async (_request: WorkerStartRequest) => ({ id: "fix-worker", sessionId: "fix-session" })),
+    poll: vi.fn<() => Promise<WorkerOutcome | null>>(async () => null),
     stop: vi.fn(async () => true),
+    lastActivity: vi.fn<() => Date | null>(() => null),
     worktreeOf: vi.fn<() => string | null>(() => null)
   };
   const deps = { launcher, provider: "fake", spendCheck: () => ({ ok: true as const }), readFixPr: vi.fn(async () => ({ ...state })) };
@@ -58,6 +60,50 @@ it("#3851 waits for a fixer on the previous head, then waits out the new head's 
   h.advance(1);
   await expect(h.launch()).resolves.toHaveProperty("taskId");
   expect(h.launcher.start).toHaveBeenCalledTimes(2);
+});
+
+it("resumes the same fixer immediately after its push, while still excluding other workers", async () => {
+  const h = fixture(3869, "loop/pr-fix");
+  const { taskId, attemptId } = await h.launch();
+  h.launcher.poll.mockResolvedValueOnce({ kind: "done", summary: "Pushed the first fix", links: [h.flow.url] });
+  h.state.head = "def5678";
+  h.state.pushedAt = h.before(0);
+  await h.api.pollWorkers(h.deps);
+
+  const author = h.api.addQuickTask("arcadia", "Author is still working -- Finish the change").task;
+  h.state.headRef = `loop/${author.id}-attempt`;
+  h.api.store.updateProject("arcadia", (project) => { project.tasks.find((task) => task.id === author.id)!.status = "running"; });
+  const resume = () => h.api.resumeTask("arcadia", taskId, "Fix the remaining failure", h.deps);
+  await expect(resume()).rejects.toThrow("worker already on PR #3869");
+  expect(h.launcher.start).toHaveBeenCalledTimes(1);
+
+  h.state.headRef = h.flow.headRef;
+  h.state.checks = "passing";
+  await expect(resume()).rejects.toBeInstanceOf(FixAlreadyOver);
+  h.state.checks = "failing";
+  await expect(resume()).resolves.toHaveProperty("taskId", taskId);
+  expect(h.launcher.start.mock.calls[1][0].resume).toEqual({ sessionId: "fix-session", workerId: "fix-worker" });
+  expect(h.tasks().find((task) => task.id === taskId)?.attempts[1].resumedFrom).toBe(attemptId);
+});
+
+it("restarts a stalled fixer immediately after its push, after stopping the old worker", async () => {
+  const h = fixture(3869, "loop/pr-fix");
+  await h.api.pollWorkers(h.deps);
+  const { taskId } = await h.launch();
+  h.launcher.lastActivity.mockReturnValue(new Date(h.before(0)));
+  h.advance(10);
+  await h.api.pollWorkers(h.deps);
+  h.advance(10);
+  h.state.head = "def5678";
+  h.state.pushedAt = h.before(0);
+  await h.api.pollWorkers(h.deps);
+
+  expect(h.launcher.stop).toHaveBeenCalledExactlyOnceWith({ id: "fix-worker" });
+  expect(h.launcher.start).toHaveBeenCalledTimes(2);
+  expect(h.launcher.stop.mock.invocationCallOrder[0]).toBeLessThan(h.launcher.start.mock.invocationCallOrder[1]);
+  expect(h.launcher.start.mock.calls[1][0]).toMatchObject({ task: { id: taskId }, prior: { workerId: "fix-worker" } });
+  expect(h.tasks()[0].attempts[0]).toMatchObject({ outcome: "failed", stalled: true });
+  expect(h.tasks()[0].status).toBe("running");
 });
 
 it("#3856 waits for the original worker, then lets only one of a sweep and a manual press start", async () => {

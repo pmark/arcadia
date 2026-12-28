@@ -675,7 +675,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   if (project.settings.paused) return { ok: false, reason: "the project is paused." };
   const target = fixTarget(task);
   if (target && deps.readFixPr) {
-    const wait = await fixLaunchWait(deps, target, at, fixReason(task), task.id);
+    const wait = await fixLaunchWait(deps, target, at, fixReason(task), { exceptTask: task.id, continuing: true });
     if (wait instanceof FixAlreadyOver) {
       finishStoppedFix(deps, slug, task.id, stalled.workerId, target, wait.head, wait.reason, at);
       return { ok: true };
@@ -1247,7 +1247,7 @@ export async function startTask(
 
   const target = fixTarget(task);
   if (target && deps.readFixPr) {
-    const wait = await fixLaunchWait(deps, target, (deps.now ?? (() => new Date()))(), fixReason(task), task.id);
+    const wait = await fixLaunchWait(deps, target, (deps.now ?? (() => new Date()))(), fixReason(task), { exceptTask: task.id });
     if (wait) {
       report.skipped = wait.message;
       return null;
@@ -1648,7 +1648,7 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (unready) throw new Error(unready);
     const target = fixTarget(task);
     if (target && deps.readFixPr) {
-      const wait = await fixLaunchWait(deps, target, now(), fixReason(task), task.id);
+      const wait = await fixLaunchWait(deps, target, at, fixReason(task), { exceptTask: task.id, continuing: true });
       if (wait) throw wait;
     }
     const plan = requirePlan(project, task.planId);
