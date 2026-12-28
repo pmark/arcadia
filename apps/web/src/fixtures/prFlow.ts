@@ -43,12 +43,21 @@ function summarize(prs: FlowPr[]): PrFlowView {
 }
 
 /** `projectOf` gives each repository a project of the preview's own; without it the changes belong to none. */
-export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) => string | null = () => null, { mergeMs = 300, refuses = 0 }: { /** How long GitHub takes to confirm a merge. */ mergeMs?: number; /** The change GitHub turns down, by number. */ refuses?: number } = {}) {
+export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) => string | null = () => null, { mergeMs = 300, refuses = 0, readyInMs = 0, now = Date.now }: { /** How long GitHub takes to confirm a merge. */ mergeMs?: number; /** The change GitHub turns down, by number. */ refuses?: number; /** How long what waits for the operator is still being read and tested first. */ readyInMs?: number; now?: () => number } = {}) {
   let landed: FlowLanded[] = [];
+  const began = now();
   const summarized = (list: FlowPr[]): PrFlowView => ({ ...summarize(list), landed });
   let view = summarized(prs.map((pr) => ({ ...pr, project: projectOf(pr) })));
   return {
-    view: async (): Promise<PrFlowView> => view,
+    view: async (): Promise<PrFlowView> => {
+      const left = readyInMs - (now() - began);
+      if (left <= 0) return view;
+      const early = left > readyInMs / 2;
+      return summarized(view.prs.map((pr): FlowPr => (pr.stage !== "ready" || pr.owner !== "operator" ? pr : {
+        ...pr, stage: early ? "reviewing" : "checking", owner: early ? "sage" : "github", move: "wait", forOperator: true, checks: "pending", waitingMinutes: 0,
+        why: early ? "Its independent review is running." : "Checks are still running.", review: early ? { state: "running", startedAt: pr.since } : pr.review
+      })));
+    },
     act: async (input: PrActInput): Promise<PrActResult> => {
       await new Promise((r) => setTimeout(r, input.move === "merge" ? mergeMs : 300));
       if (input.move === "sweep") return { ok: true, line: `Read ${view.prs.length} open pull requests.`, view };

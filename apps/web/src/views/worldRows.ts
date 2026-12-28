@@ -37,7 +37,7 @@ export function factOf(rover: Rover, key: FactKey, now: Date, timeZone?: string)
       return measured ? [STAGE[stage], parts.length ? `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${files} ${files === 1 ? "file" : "files"} of code` : "No code yet"] : [`${STAGE[stage]}, by its finished steps: its code isn't measured yet`];
     }
     case "agents":
-      return lines(bots > 0 && `${bots} working`);
+      return lines(bots > 0 && `${bots} working`, ...rover.crew.map(({ who, title, state }) => `${who}: ${title}${state === "quiet" ? " (gone quiet)" : ""}`));
     case "plans":
       return lines(plans.running > 0 && `${plans.running} running`, plans.next > 0 && `${plans.next} up next`, plans.drafts > 0 && `${plans.drafts} not started`, upNext && `Next: ${upNext}`);
     case "merge": {

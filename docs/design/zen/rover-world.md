@@ -42,6 +42,30 @@ from above, only something urgent is asked, and nothing takes the view back down
 site's place comes only from its place in the portfolio, so a new project moves
 none of the others.
 
+## Getting around
+
+A project is seen as **its base, its rover, then each of its robots**, one robot
+for each session under way (`views/spots.ts`). A visit goes through them by
+itself, and so does the tour. It waits at the rover while something is asked
+there, so the question comes after the base has been seen.
+
+One row (`components/WorldNav.tsx`) holds the way: back, the stops of this
+project, on, and the number of robots. The arrow keys do the same. A step of the
+operator's own ends the visit's own pace. The number opens every session under
+way, by project; a tap flies to that robot, and from there back and on go from
+robot to robot across all projects. Tapping a robot in the scene goes to it too.
+
+Each stop says its name and one line. **More** opens the facts, and only then the
+link to the session, the task or the project. While it is open nothing moves on.
+
+- What only waits for a merge has no robot. A session that has gone quiet says so
+  and is never called working.
+- A session opened by hand is there when Arcadia is allowed to see it. One in no
+  project here is listed, not drawn. When Arcadia can't see every coding agent,
+  the list says there may be more.
+- An older host only counts its agents: the robots are drawn without names.
+- The scene has room for twelve robots at one site; the list has them all.
+
 ## Three things
 
 The operator, 2026-12-27: "reduce the actions that I need to perform down to 2,
@@ -118,8 +142,9 @@ trouble without saying who has it (`views/one.ts` `withStopped`,
 The operator, 2026-12-27: merging should be "extremely clear, fun and fast"; "I
 almost always want to merge all that are ready"; "they actually launch only when
 the merge is confirmed"; and why not "just reuse the exact UI" of Operator's own
-merge button. So that button and its list (`components/MergeDock.tsx`) stand
-here too, whenever a finished change waits for the operator, and **Merge all** is
+merge button. Here it is called **Launch**, because that is what it looks
+like; the list says that a launch is a merge. So that button and its list (`components/MergeDock.tsx`) stand
+here too, whenever a finished change waits for the operator, and **Launch all** is
 one press.
 
 - The press closes the list and starts the sequence (`client/launches.ts`).
@@ -133,6 +158,42 @@ one press.
 - The view flies to the next rocket and stays eight seconds with each launch, so
   it never jumps however fast the answers come. **Zoom out** shows every
   launch from above at once.
+
+## Sound
+
+The operator prefers to hear Arcadia, and a child can't read the question. On a
+phone or tablet one speaker button stands beside **Zoom out**. Sound is off until
+it is pressed; then each question, each launch and whatever went wrong is spoken
+by itself, once, and one tap silences it at once.
+
+- It is spoken in the host's own voice, or the device's after eight seconds.
+- Only the device it was turned on for speaks. A desk shows no speaker button,
+  so a computer's speakers stay quiet.
+- The tour isn't read out: it never ends.
+- It stops with the page hidden, the controls cleared, a sheet open or a recap
+  playing. Speaking unasked is otherwise for interrupts only (UX-VISION); here
+  the operator asked, by turning it on.
+
+`client/aloud.ts` does it.
+
+## The glass over the merge button
+
+The operator, 2026-12-27: until it is time to merge, the button is disabled under
+glass "with a sheen", and a tap turns the glass into "a little LCD screen that
+tells you what's going on".
+
+- It shows when nothing is ready yet and a change is coming whose merge will be
+  the operator's (`forOperator`, from the same rules that decide the merge).
+  What Arcadia merges itself never shows here.
+- The screen says what is happening, who has it, and three lights: Tests, Second
+  look, Your turn. It gives no time, because nothing on record knows one.
+- Where nobody is on a fix, it offers **Fix it**.
+- The glass lifts by itself when the change is ready.
+- A hold counts only when it is on record: make the pull request a draft and put
+  "on hold" in its title. Then the glass says so, and Arcadia neither marks it
+  ready nor merges it. A hold said only in a chat reaches nobody.
+
+`views/cover.ts` decides all of it.
 
 ## What each thing means
 
@@ -149,7 +210,7 @@ One pure function decides all of it, for the scene and the words alike:
 | A **gold road** between two sites | One and the same request holds up both. Arcadia's records tie projects together in no other way, so nothing else is drawn as related | a shared cause (`linksOf`) |
 | The landmark at the end of its trail | The current goal, under the project's own mark | `statuses[].milestone` |
 | A lamp on the trail, lit | A step of that goal, finished | `milestone.done` of `milestone.total` |
-| Small robots, six at most beside one rover, and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
+| Small robots, twelve at most beside one rover (six where the host only counts them), and a dark pad at home base for each, eight at most | Agents working now on the projects drawn | `activeTasks` |
 | A **gold beam** | Only the operator can help. Every one shines alike; none is said to come first | the one calm screen's own requests (`frontsOf`, `views/one.ts`) |
 | A gold beam at home base | It needs the operator and belongs to no one project. A finished change stands there only when no project here owns its repository | the same |
 | A **rocket** on a project's pad, under crossed gold searchlights, four at most | A finished change, reviewed and passing its checks, that only the operator can merge | `GET /prs`: ready, owner `operator`, by its repository's project |

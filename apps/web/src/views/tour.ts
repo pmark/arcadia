@@ -9,12 +9,15 @@ import type { Portfolio, ReleasesView } from "../contract/operator.ts";
 import { sinceClock } from "../design/digest.ts";
 import { handledLine, type Handled } from "../design/handled.ts";
 import { inPlainWords } from "./one.ts";
+import { BASE, botWords, isBot, ROVER, spotWords } from "./spots.ts";
 import { worldWords, type Rover, type World } from "./world.ts";
 
 export interface Stop {
   key: string;
   /** Where the view goes: a project, home base (""), or null for the whole plain. */
   look: string | null;
+  /** What it looks at there: the base, the rover or one robot (views/spots.ts). */
+  part?: string;
   title: string;
   said: string;
   /** One quieter line: how far along, who is working, when something last finished. */
@@ -23,6 +26,9 @@ export interface Stop {
 
 /** How long one report stays, long enough to read twice. */
 export const STOP_MS = 9_000;
+/** One robot of several: the view has only a step to go, and there is less to read. */
+export const BOT_MS = 5_000;
+export const stopMs = (part: string | undefined | null) => (part && isBot(part) ? BOT_MS : STOP_MS);
 /** After the operator takes hold of the view, the tour waits this long before it goes on. */
 export const HOLD_MS = 30_000;
 
@@ -76,7 +82,14 @@ export function tourOf({ world, projects, drawn, handled, releases, now, timeZon
       rover.lastDoneAt && `last finished something ${sinceClock(rover.lastDoneAt, now, timeZone)}`
     ].filter(Boolean).join(" · ");
     const goal = rover.goal && !rover.you && (rover.state === "drive" || rover.state === "still") ? ` ${rover.state === "drive" ? "On the way to" : "Next goal"}: ${rover.goal}` : "";
-    stops.push({ key: `project:${rover.slug}`, look: rover.slug, title: rover.name, said: `${rover.said}${goal}`, ...(note ? { note: note[0].toUpperCase() + note.slice(1) } : {}) }, ...honorOf(rover, now, timeZone));
+    // Its base first, all of it; then the rover; then each robot.
+    const base = spotWords(rover, BASE, now, timeZone);
+    stops.push({ key: `base:${rover.slug}`, look: rover.slug, part: BASE, title: base.title, said: base.said });
+    stops.push({ key: `project:${rover.slug}`, look: rover.slug, part: ROVER, title: rover.name, said: `${rover.said}${goal}`, ...(note ? { note: note[0].toUpperCase() + note.slice(1) } : {}) }, ...honorOf(rover, now, timeZone));
+    for (const bot of rover.crew) {
+      const { title, said } = botWords(bot, rover.slug, now.getTime());
+      stops.push({ key: `bot:${rover.slug}:${bot.id}`, look: rover.slug, part: bot.id, title, said });
+    }
   }
   const line = handled.state === "read" && handled.count === 0 ? null : handledLine(handled, now, timeZone);
   if (line) {
@@ -107,6 +120,7 @@ export function useTour(stops: readonly Stop[], running: boolean): { at: number;
   };
   // The keys, not the reports: new words for a report never restart its time.
   const keys = stops.map((stop) => stop.key).join("\n");
+  const brief = stopMs(stops[at]?.part) === BOT_MS;
   useEffect(() => {
     if (!running || !keys) return;
     const all = keys.split("\n");
@@ -117,7 +131,7 @@ export function useTour(stops: readonly Stop[], running: boolean): { at: number;
     };
     const arm = () => {
       window.clearTimeout(timer);
-      if (!document.hidden) timer = window.setTimeout(turn, STOP_MS);
+      if (!document.hidden) timer = window.setTimeout(turn, brief ? BOT_MS : STOP_MS);
     };
     arm();
     document.addEventListener("visibilitychange", arm);
@@ -125,6 +139,6 @@ export function useTour(stops: readonly Stop[], running: boolean): { at: number;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", arm);
     };
-  }, [running, keys, at]);
+  }, [running, keys, at, brief]);
   return { at, stop: stops[at] ?? null, move: (by) => go(at + by), first: () => go(0) };
 }

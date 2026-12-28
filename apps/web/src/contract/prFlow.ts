@@ -53,6 +53,8 @@ export interface FlowPr {
   since: string;
   waitingMinutes: number;
   fixing?: boolean;
+  /** Not ready yet, and its merge will be the operator's once it is. Absent when Arcadia merges it, or can't tell. */
+  forOperator?: boolean;
   /** The Project whose repository this is, or null when none here owns it. Absent from older hosts. */
   project?: string | null;
 }
@@ -111,6 +113,9 @@ export function checkPrAct(body: unknown): PrActInput | string {
   return { move, repo: b.repo.toLowerCase(), number: b.number, headSha: b.headSha };
 }
 
+/** A draft whose title says to wait: Arcadia leaves it a draft (src/loop/prFlow.ts HOLD_WORDS), so this is how a hold is put on record. */
+export const onHold = (pr: Pick<FlowPr, "draft" | "title">): boolean => pr.draft && /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i.test(pr.title);
+
 export const STAGE_WORD: Record<FlowStage, string> = {
   ready: "ready to merge",
   stale: "stale",
@@ -143,9 +148,9 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
 }
 
 /** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
-export function mergeAllWords(count: number, armed = false): string {
+export function mergeAllWords(count: number, armed = false, verb: "Merge" | "Launch" = "Merge"): string {
   const which = count === 2 ? "both" : `all ${count}`;
-  return armed ? `Tap again to merge ${which}` : `Merge ${which}`;
+  return armed ? `Tap again to ${verb.toLowerCase()} ${which}` : `${verb} ${which}`;
 }
 
 export function formatWait(minutes: number): string {

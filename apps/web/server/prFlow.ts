@@ -31,6 +31,7 @@ import {
   dropOldLanded,
   noteLanded,
   fixable,
+  HOLD_WORDS,
   operatorMergeReason,
   placePrs,
   prKey,
@@ -164,7 +165,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const announced = new Set<string>();
   /** Heads whose pass the sweep has republished as a GitHub status (passes recorded before statuses were published). */
   const republished = new Set<string>();
-  /** The files each head changes, by repo#number@sha (a head's files are fixed; its labels are read fresh every sweep). */
+  /** The files an unfinished head changes, by repo#number@sha: only to say whose merge it will be, never to merge. */
+  const filesAhead = new Map<string, PrFile[]>();
   /** Failed automatic merges per head; after three the operator gets it, with the reason. */
   const autoMergeFailures = new Map<string, number>();
   let current: PrFlowView = { ...PR_FLOW_OFF, on: true, canFix: !!opts.launch, autoMerge: !!opts.autoMerge };
@@ -378,6 +380,31 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       );
     }
 
+    const holdsOf = (slug: string | null | undefined, pr: FlowPr) => [
+      ...((slug && opts.api.prGapHolds?.(slug, pr)) || []),
+      ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
+    ];
+
+    // Whose merge an unfinished one will be, so the app can say that it's coming. Only a word ahead of time:
+    // the merge itself is decided below, from files read afresh.
+    for (const pr of prs) {
+      if (pr.stage === "ready" || pr.stage === "stale" || (pr.draft && !HOLD_WORDS.test(pr.title))) continue;
+      const slug = slugOf.get(prKey(pr));
+      if (!opts.autoMerge || !slug) {
+        pr.forOperator = true;
+        continue;
+      }
+      const head = `${prKey(pr)}@${pr.headSha}`;
+      if (opts.files && !filesAhead.has(head)) {
+        const files = await opts.files(pr.repo, pr.number).catch(() => null);
+        if (files) filesAhead.set(head, files);
+      }
+      // Files that couldn't be read say nothing yet, unlike at the merge.
+      if (operatorMergeReason(filesAhead.get(head) ?? [], pr.labels, pr.headRef, holdsOf(slug, pr))) pr.forOperator = true;
+    }
+    const heads = new Set(prs.map((pr) => `${prKey(pr)}@${pr.headSha}`));
+    for (const head of filesAhead.keys()) if (!heads.has(head)) filesAhead.delete(head);
+
     // Who merges: Arcadia merges a ready pull request itself unless the merge is consequential.
     if (opts.autoMerge) {
       for (const pr of prs) {
@@ -394,10 +421,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           }
         }
         const owned = slugOf.get(prKey(pr));
-        const holds = [
-          ...((owned && opts.api.prGapHolds?.(owned, pr)) || []),
-          ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
-        ];
+        const holds = holdsOf(owned, pr);
         const reason = operatorMergeReason(files, pr.labels, pr.headRef, holds);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.
