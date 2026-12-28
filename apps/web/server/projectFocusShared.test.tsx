@@ -228,8 +228,10 @@ it("shows the top action with wait, effort and consequence apart, why it is firs
 });
 
 it("why first falls back plainly when nothing else is ready", () => {
-  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "Nothing else waits on it.", impact: 0, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: [], changes: null };
+  const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "", impact: 0, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: [], changes: null };
   expect(whyFirst(work, undefined).at(-1)).toBe("Nothing else is ready to compare it with.");
+  // An empty explanation (nothing on record about what waits) is left out, never shown as a blank line.
+  expect(whyFirst(work, undefined)).toHaveLength(2);
   // With nothing to go on, the Effort line is left out rather than saying unknown.
   expect(effortWords(work)).toBeNull();
   expect(effortWords({ ...work, effortMinutes: 3, effort: { minutes: 3, from: "past-answers" } })).toBe("About 3 minutes, going by past answers like it");

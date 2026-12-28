@@ -27,7 +27,7 @@ async function open(browser: Browser, width: number, height: number, scheme: "li
     }
   });
   if (publish) {
-    const site = await fixtureLabSite().open();
+    const site = { ...await fixtureLabSite().open(), siteName: "lab" };
     const preview = { ...await fixtureLabSite().preview(), href: "/private-preview/" };
     const address = "https://lab.example.workers.dev/";
     await context.route(`${ORIGIN}${OPERATOR_API_PREFIX}/**`, async (route) => {
@@ -92,6 +92,10 @@ test.describe("Your site", () => {
   test("on a narrow screen, review and Cancel send nothing until Confirm Publish is pressed", async ({ browser }) => {
     const presses: string[] = [];
     const page = await open(browser, 320, 720, "light", { presses });
+    await page.getByText("First time? Connect Cloudflare").click();
+    await expect(page.getByText("wrangler login")).toBeVisible();
+    await expect(page.getByText(/https:\/\/[a-z0-9-]+\.<your subdomain>\.workers\.dev/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByLabel("Public site address").fill("https://lab.example.workers.dev/");
     const publish = page.getByRole("button", { name: "Publish", exact: true });
     await publish.evaluate((button: HTMLButtonElement) => button.click());

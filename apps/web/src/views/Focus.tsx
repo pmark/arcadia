@@ -158,7 +158,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {!chosen && !shared && priority.state !== "reading" && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
           <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
-          <p className="t-small">{recommended.explanation}</p>
+          {recommended.explanation && <p className="t-small">{recommended.explanation}</p>}
           {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
           <p className="t-small">This host doesn't report project status, so Focus shows its order without a milestone or idle cause.</p>
         </section>

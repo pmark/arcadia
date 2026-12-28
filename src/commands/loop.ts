@@ -34,7 +34,7 @@ import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick, watchCode } from "../loop/timer.js";
-import { notifyProductOutages, type TickDeps } from "../loop/tick.js";
+import { notifyProductOutages, TIMER_LOCK_WAIT_MS, type TickDeps } from "../loop/tick.js";
 import { AgentRouter } from "../loop/agents.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
@@ -597,7 +597,7 @@ export function registerLoopCommands(program: Command): void {
     .option("--worker <shell>", WORKER_HELP))
     .action((options: Opts & WorkerOpts) => run(async () => {
       const loopApi = api(options);
-      const report = await loopApi.tick(tickDeps(loopApi, options));
+      const report = await loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS });
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
@@ -674,7 +674,7 @@ export function registerLoopCommands(program: Command): void {
       // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
       await runLoopTimer({
         intervalMinutes: every,
-        tick: () => loopApi.tick(tickDeps(loopApi, options)),
+        tick: () => loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS, tickSignal: controller.signal }),
         log: (line) => process.stdout.write(`${line}\n`),
         signal: controller.signal,
         newCode: await watchCode(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")),

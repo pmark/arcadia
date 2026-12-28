@@ -180,7 +180,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           {heldLine && <p className="t-small">{heldLine}</p>}
           {ranked.here && <>
             <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
-            <p className="t-small">{ranked.here.explanation}</p>
+            {ranked.here.explanation && <p className="t-small">{ranked.here.explanation}</p>}
           </>}
           {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{ranked.elsewhere.title}</a></p>}
           {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}

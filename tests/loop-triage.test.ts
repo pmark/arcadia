@@ -81,7 +81,9 @@ describe("triage pass", () => {
     expect(levels).toEqual({ "holds a release": 2, "is a release step": 2, "holds two steps": 3, "holds nothing": 4, "not established": null });
     expect(result.items.find((entry) => entry.key === "holds two steps")!.why).toContain("“x” and “y” wait on it");
     expect(result.items.find((entry) => entry.key === "holds a release")!.why).toContain("It stops a release reaching customers (“deploy” waits on it)");
-    expect(result.items.find((entry) => entry.key === "holds nothing")!.why).toContain("Nothing else waits on it");
+    // No record names anything waiting, which is no proof that nothing does: the line is left out.
+    expect(result.items.find((entry) => entry.key === "holds nothing")!.why).toBe("No date is on record, so it waits for your next visit.");
+    expect(result.items.map((entry) => entry.why).join(" ")).not.toMatch(/nothing (else )?waits/i);
     expect(result.items.find((entry) => entry.key === "not established")!.why).toContain("records disagree, so what it holds up isn't counted");
     expect(result.items.map((entry) => entry.why).join(" ")).not.toMatch(/unknown/i);
     // Unknown sorts after "stops other work" and before "would be good"; no item claims level 1 without a source for it.
@@ -419,7 +421,7 @@ describe("triage on a host", () => {
     expect(readProject).not.toHaveBeenCalled();
   });
 
-  it.each([3, 4])("gives a permission request the running task's level %i and its own deadline", (level) => {
+  it.each([3, 4])("rates a permission request as stopping its running task (task level %i) with its own deadline", (level) => {
     const { api, dir, card, first } = host();
     const board = readBoard(dir) ?? { schema: BOARD_SCHEMA, title: "Sample board", asOf: null, updatedAt: at, projects: [], steps: [] };
     board.steps.push({
@@ -440,10 +442,98 @@ describe("triage on a host", () => {
     }));
     const pass = live.triage()!;
     const request = pass.items.find((entry) => entry.source.cardIds.includes(card.id))!;
-    expect(request).toMatchObject({ actor: "operator", level, verdict: "tell-now", urgency: { kind: "now", since: at } });
-    if (level === 4) expect(request.why).toContain("The running task is waiting for permission");
+    // The running worker is stopped and is turned down when the wait runs out: never "would be good" (Issue 3880).
+    expect(request).toMatchObject({ actor: "operator", level: 3, verdict: "tell-now", urgency: { kind: "now", since: at } });
+    expect(request.why).toContain(level === 4 ? "“Build it” waits on it" : "“Build it” and “Check it” wait on it");
+    expect(request.why).not.toMatch(/nothing/i);
     expect(pass.forOperator).toContain(request.key);
     expect(api.store.readCards().cards[0].answer).toBeNull();
+  });
+
+  describe("says what a request really holds up (Issues 3876 to 3880)", () => {
+    const requestOf = (api: LoopApi, cardId: string) => api.triage()!.items.find((entry) => entry.source.cardIds.includes(cardId))!;
+    const itemOf = (api: LoopApi, cardId: string) => api.workSnapshot().projects[0].items.find((entry) => entry.cardId === cardId)!;
+    const retitle = (api: LoopApi, title: string) => api.store.updateCards((file) => { file.cards[0].title = title; });
+    // Nothing else waits behind the asking task, so only its own stopped task can say what waits.
+    const alone = (api: LoopApi) => api.store.updateProject("midi", (project) => { project.tasks[1].dependsOn = []; });
+
+    it("rates a worker's release question, with no plain words and no deploy step, as stopping a release (3876)", () => {
+      const { api, card } = host();
+      alone(api);
+      retitle(api, "Sample: Release PR #12 can't merge because the previous one was squash-merged. Should I open a repair PR or cut a fresh release?");
+      expect(card.plain).toBeUndefined();
+      const request = requestOf(api, card.id);
+      expect(request).toMatchObject({ level: 2, verdict: "tell-brief" });
+      expect(request.why).toContain("It stops a release reaching customers (“Build it” waits on it)");
+      retitle(api, "Sample: Should the production deploy wait for the morning?");
+      expect(requestOf(api, card.id).level).toBe(2);
+      // Release notes are no release: the question stops its own task, level 3.
+      retitle(api, "Sample: Should the release notes mention the new icon?");
+      expect(requestOf(api, card.id)).toMatchObject({ level: 3, why: expect.stringContaining("“Build it” waits on it") });
+      // Arcadia's own card naming a plan isn't a question about a release.
+      const stranded = api.store.updateCards((file) => raiseCard(file, {
+        project: "midi", taskId: null, kind: "needs-you", questionKey: "stranded:plan", title: "\"Release checklist\" is marked done with agent tasks left",
+        body: "- Build it", options
+      }, new Date(at)).card);
+      expect(requestOf(api, stranded.id).level).toBe(4);
+    });
+
+    it("names the work a broken-setup question from a worker stops (3877)", () => {
+      const { api, card, first } = host();
+      alone(api);
+      retitle(api, "Sample: GitHub Actions won't start any jobs on this account because of billing. Will you fix billing so CI can run?");
+      expect(itemOf(api, card.id)).toMatchObject({ heldTaskIds: [], stoppedTaskIds: [first.id], waitsOn: ["Build it"] });
+      const request = requestOf(api, card.id);
+      expect(request).toMatchObject({ level: 3, waitsOn: ["Build it"] });
+      expect(request.why).toBe("“Build it” waits on it. No date is on record, so it waits for your next visit.");
+    });
+
+    it("says a start-plan request holds up the whole plan, and rates it as stopping work (3878)", () => {
+      const { api } = host();
+      const draft = api.addPlan("midi", { title: "Sample plan: offline capture", outcome: "Nothing typed is lost" });
+      const keep = api.addTask("midi", { planId: draft.id, title: "Keep unsent text", acceptance: ["Kept"] });
+      api.addTask("midi", { planId: draft.id, title: "Outbox", acceptance: ["Sent later"], dependsOn: [keep.id] });
+      const other = api.addPlan("midi", { title: "Sample plan: icons", outcome: "Icons" });
+      api.addTask("midi", { planId: other.id, title: "Draw", acceptance: ["Drawn"] });
+      const raise = (questionKey: string, title: string) => api.store.updateCards((file) => raiseCard(file, {
+        project: "midi", taskId: null, kind: "needs-you", questionKey, title, body: "Ready to start.",
+        options: [{ id: "start-all", label: "Start it", consequence: "It starts" }, { id: "later", label: "Not now", consequence: "Nothing starts" }]
+      }, new Date(at)).card);
+      const one = raise(`momentum:asked:${draft.id}`, `Start "${draft.title}"?`);
+      const request = requestOf(api, one.id);
+      expect(itemOf(api, one.id)).toMatchObject({ heldTaskIds: [], stoppedTaskIds: expect.arrayContaining([keep.id]) });
+      expect(request).toMatchObject({ level: 3, waitsOn: ["Sample plan: offline capture, all 2 steps"] });
+      expect(request.why).toContain("“Sample plan: offline capture, all 2 steps” waits on it");
+      const both = raise(`momentum:drafts:${[draft.id, other.id].sort().join(",")}`, "Start 2 planned pieces of work in MIDI Opener?");
+      expect(requestOf(api, both.id)).toMatchObject({ level: 3, waitsOn: ["Sample plan: icons, its one step", "Sample plan: offline capture, all 2 steps"] });
+    });
+
+    it("rates a failed task's card that nothing else waits behind as stopping its own task (3880)", () => {
+      const { api, first } = host();
+      alone(api);
+      const failed = api.store.updateCards((file) => raiseCard(file, {
+        project: "midi", taskId: first.id, kind: "failed", questionKey: `task:${first.id}:failed`, title: "Failed: Build it", body: "It failed.",
+        options: [{ id: "retry", label: "Try again", consequence: "A fresh worker tries" }, { id: "skip", label: "Skip it", consequence: "Set aside" }]
+      }, new Date(at)).card);
+      api.store.updateCards((file) => { file.cards[0].answer = { by: "operator", optionId: "yes", note: null, answeredAt: at }; });
+      api.store.updateProject("midi", (project) => Object.assign(project.tasks[0], { status: "failed", openCardId: failed.id }));
+      const request = requestOf(api, failed.id);
+      expect(request).toMatchObject({ level: 3, verdict: "tell-brief" });
+      expect(request.why).toBe("“Build it” waits on it. No date is on record, so it waits for your next visit.");
+    });
+
+    it("leaves the line out when no record says what waits, and never says nothing waits", () => {
+      const { api } = host();
+      const loose = api.store.updateCards((file) => raiseCard(file, {
+        project: "midi", taskId: null, kind: "needs-you", questionKey: "colour", title: "Sample: Which colour for the icon?", body: "Pick one", options
+      }, new Date(at)).card);
+      expect(itemOf(api, loose.id)).toMatchObject({ heldTaskIds: [], stoppedTaskIds: [], waitsOn: [] });
+      const request = requestOf(api, loose.id);
+      expect(request).toMatchObject({ level: 4, why: "No date is on record, so it waits for your next visit." });
+      const ranked = rankReadyWork(api.workSnapshot().projects[0].items, []).ranked.find((work) => work.target.id === loose.id)!;
+      expect(ranked.explanation).toBe("");
+      for (const entry of api.triage()!.items) expect(entry.why).not.toMatch(/nothing (else )?waits/i);
+    });
   });
 
   it("rates a classified deploy permission as a release blocker even without task or board impact", () => {

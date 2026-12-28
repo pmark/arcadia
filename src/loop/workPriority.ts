@@ -14,10 +14,12 @@ export type RequestFacts = Pick<WorkItem, "effort" | "waitsOn" | "changes">;
 
 const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`);
 
-/** What waits on it, by name, or that nothing else does. Null when the plans behind it disagree, so nobody can say. */
+/**
+ * What waits on it, by name. Null when nothing is named: either the plans behind it disagree, or no record
+ * names anything, which is not proof that nothing waits (Issues 3876 to 3880). Nothing is then said.
+ */
 export function waitsOnWords(waitsOn: readonly string[] | null | undefined): string | null {
-  if (!waitsOn) return null;
-  if (waitsOn.length === 0) return "Nothing else waits on it";
+  if (!waitsOn || waitsOn.length === 0) return null;
   const shown = quoted(waitsOn.slice(0, 3));
   const rest = waitsOn.length - shown.length;
   const list = rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.length === 1 ? shown[0] :
@@ -34,13 +36,17 @@ export function effortLine(effort: WorkItem["effort"]): string | null {
 
 /** One plain sentence of facts from the shared item. Nothing is said that the records don't give. */
 export function requestExplanation(facts: RequestFacts & Pick<PriorityFacts, "consequenceAt" | "actionableAt">): string {
-  const parts = [waitsOnWords(facts.waitsOn) ?? "Its plan's records disagree, so what waits on it isn't counted"];
+  const parts = facts.waitsOn === null ? ["Its plan's records disagree, so what waits on it isn't counted"] :
+    facts.waitsOn.length ? [waitsOnWords(facts.waitsOn)!] : [];
   if (facts.changes) parts.push(`the pull request: ${facts.changes.replace(/[.!?]$/, "")}`);
   if (facts.consequenceAt) parts.push(`consequence due ${facts.consequenceAt.slice(0, 10)} UTC`);
   if (facts.actionableAt) parts.push(`ready since ${facts.actionableAt.slice(0, 10)} UTC`);
   const effort = effortLine(facts.effort);
   if (effort) parts.push(effort);
-  return `${parts.join(", ")}.`;
+  // Nothing on record to say: the line is left out, never "nothing waits".
+  if (!parts.length) return "";
+  const sentence = parts.join(", ");
+  return `${sentence[0].toUpperCase()}${sentence.slice(1)}.`;
 }
 
 export type RankedWork = PriorityFacts & RequestFacts & {

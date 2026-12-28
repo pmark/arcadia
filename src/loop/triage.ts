@@ -74,7 +74,7 @@ export interface TriageItem {
   effortMinutes: number | null;
   /** The snapshot's estimate and where it comes from; null when nothing gives one (then nothing is said about effort). */
   effort: WorkItem["effort"];
-  /** What waits on it, by name (the snapshot's waitsOn; a shared cause's members together). Empty: nothing else. */
+  /** What waits on it, by name (the snapshot's waitsOn; a shared cause's members together). Empty: no record names anything, so nothing is said. */
   waitsOn: string[] | null;
   /** A pull request to review: what it changes. */
   changes: string | null;
@@ -111,6 +111,19 @@ const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-
 const VERDICT_ORDER: Record<TriageVerdict, number> = { "unread": 0, "tell-now": 1, "tell-brief": 2, "let-go": 3, "watch": 4, "handle": 5 };
 const stable = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const releaseTask = (task: LoopTask | undefined) => task?.boardCode?.toUpperCase().startsWith("DEPLOY-") === true;
+/** Words in a worker's question that put it on the way to customers: a release, a deploy, going live, publishing, production. */
+const RELEASE_WORDS = /\b(releases?|released|releasing|deploy(s|ed|ing|ment|ments)?|go(es|ing)? live|publish(es|ed|ing)?|app store|(to|in|into|on) production|production (deploy|release|push))\b/i;
+
+/**
+ * A worker's question about a release or a production deploy (Issue 3876). Such a question has no
+ * plain words and its task is an ordinary one, so its own words are the evidence. Release notes are no release.
+ */
+export function isReleaseQuestion(card: Pick<DecisionCard, "kind" | "questionKey" | "title" | "taskId"> | undefined): boolean {
+  // Only a question someone asked: a worker's (it has a task) or the coordinator's. Arcadia's own cards name plans in their titles.
+  const asked = card?.kind === "needs-you" && (card.taskId !== null || card.questionKey.startsWith("coordinator:"));
+  if (!card || !asked || card.questionKey.startsWith("permit:") || card.questionKey.startsWith("momentum:")) return false;
+  return RELEASE_WORDS.test(card.title.replace(/\brelease notes?\b/gi, ""));
+}
 
 function urgencyOf(item: WorkItem, now: number): TriageUrgency {
   if (!item.consequenceAt) return { kind: "none" };
@@ -124,22 +137,30 @@ function urgencyRank(urgency: TriageUrgency): number {
   return urgency.kind === "now" ? -Infinity : urgency.kind === "date" ? Date.parse(urgency.at) : Infinity;
 }
 
-function levelWords(level: TriageLevel | null, waitsOn: readonly string[]): string {
+/**
+ * What it holds up, in words, or null. At level 4 no record names anything waiting, and that is not proof
+ * that nothing does (Issues 3876 to 3880), so the line is left out rather than say nothing waits.
+ */
+function levelWords(level: TriageLevel | null, waitsOn: readonly string[]): string | null {
   const named = waitsOn.length ? waitsOnWords(waitsOn) : null;
   return level === 2 ? `It stops a release reaching customers${named ? ` (${named})` : ""}` :
     level === 3 ? named ?? "It stops other work" :
-    level === null ? "Its plan's records disagree, so what it holds up isn't counted" : "Nothing else waits on it";
+    level === null ? "Its plan's records disagree, so what it holds up isn't counted" : null;
 }
 
 /** The operator's verdict and its reason, from the level and when harm lands. */
-function tell(level: TriageLevel | null, waitsOn: readonly string[], urgency: TriageUrgency, horizon: number, waitsForPermission = false): Pick<TriageItem, "verdict" | "why"> {
-  const words = level === 4 && waitsForPermission ? "The running task is waiting for permission" : levelWords(level, waitsOn);
+function tell(level: TriageLevel | null, waitsOn: readonly string[], urgency: TriageUrgency, horizon: number): Pick<TriageItem, "verdict" | "why"> {
+  const words = levelWords(level, waitsOn);
   const lands = urgency.kind === "now" || (urgency.kind === "date" && Date.parse(urgency.at) <= horizon);
   return {
     verdict: lands ? "tell-now" : "tell-brief",
-    why: urgency.kind === "now" ? `${words}, and its date has passed.` :
-      lands ? `${words}, and its date comes before you are next expected.` :
-      urgency.kind === "date" ? `${words}. It can wait until ${urgency.at.slice(0, 10)}.` : `${words}. No date is on record, so it waits for your next visit.`
+    why: words === null
+      ? urgency.kind === "now" ? "Its date has passed." :
+        lands ? "Its date comes before you are next expected." :
+        urgency.kind === "date" ? `It can wait until ${urgency.at.slice(0, 10)}.` : "No date is on record, so it waits for your next visit."
+      : urgency.kind === "now" ? `${words}, and its date has passed.` :
+        lands ? `${words}, and its date comes before you are next expected.` :
+        urgency.kind === "date" ? `${words}. It can wait until ${urgency.at.slice(0, 10)}.` : `${words}. No date is on record, so it waits for your next visit.`
   };
 }
 
@@ -170,8 +191,9 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       const urgency = urgencyOf(item, now);
 
       // How important, on evidence only.
-      const release = isReleaseAsk(card?.plain) || board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
-      const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
+      const release = isReleaseAsk(card?.plain) || isReleaseQuestion(card) || board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
+      // Its own stopped task is work it stops, though nothing else waits behind it (Issue 3880).
+      const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (item.stoppedTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
       // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
       // A confirmed outage is happening now, whatever its recorded start time says (missing, unreadable or ahead of the clock).
       const outage = item.move === "review-outage";
@@ -206,9 +228,8 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
         why = "It is an agent's step that can't be started right now. Arcadia keeps it until it can.";
       } else if (OPERATOR_MOVES.has(item.move)) {
         actor = "operator";
-        const waitsForPermission = card?.questionKey?.startsWith("permit:") &&
-          linked.some((task) => task.id === card.taskId && task.status === "running");
-        ({ verdict, why } = tell(level, item.waitsOn ?? [], urgency, horizon, waitsForPermission));
+        // A permission ask names the running task it stops (the snapshot's stoppedTaskIds), so it ranks as stopping work.
+        ({ verdict, why } = tell(level, item.waitsOn ?? [], urgency, horizon));
       } else if (item.owner === "operator") {
         actor = "operator";
         verdict = "watch";

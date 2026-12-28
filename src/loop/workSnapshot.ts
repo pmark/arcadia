@@ -3,7 +3,7 @@ import { permitWaitMinutes } from "./permit.js";
 import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
-import { isMomentumCard } from "./momentum.js";
+import { isMomentumCard, momentumPlanIds } from "./momentum.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopPlan, LoopProject, LoopTask } from "./types.js";
@@ -51,7 +51,18 @@ export interface WorkItem {
    * Null when nothing on record gives them: then say nothing about effort.
    */
   effort: { minutes: number; from: "instructions" | "past-answers" } | null;
-  /** The names of what waits on it, sorted: the held tasks' titles and a broken setup's blocks. Empty: nothing else waits. Null with heldTaskIds. */
+  /**
+   * The item's own work that stands still until the operator acts, by task id: the task a question,
+   * failure or permission ask is stopping, a failed task waiting for review, or every open step of
+   * the plans a "Start it?" card would start. Not counted in heldTaskIds, which is only other work.
+   * Null with heldTaskIds; absent on older snapshots.
+   */
+  stoppedTaskIds?: string[] | null;
+  /**
+   * The names of what waits on it, sorted: its own stopped work, the held tasks' titles and a broken
+   * setup's blocks. Empty: no record names anything, which is not proof that nothing waits, so nothing
+   * is said. Null with heldTaskIds.
+   */
   waitsOn: string[] | null;
   /** A pull request to review: what it changes, in the words of the worker that made it. Null when it isn't one or nobody said. */
   changes: string | null;
@@ -245,6 +256,19 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const plans = new Set(linked.map((task) => task.planId));
     const disputed = [...unresolved].some((taskId) => plans.has(tasksById.get(taskId)?.planId ?? ""));
     const held = freshness === "fresh" && !disputed ? effects : null;
+    // Its own work stands still too, though no other task waits behind it (Issues 3878, 3880).
+    const startsPlans = card && isMomentumCard(card) ? new Set(momentumPlanIds(card)) : null;
+    const stopped = held === null ? null : startsPlans
+      ? tasks.filter((task) => startsPlans.has(task.planId) && !task.withdrawn && !isSettled(task) && task.status !== "skipped").map((task) => task.id)
+      : card ? roots.filter((task) => permit ? task.status === "running" : task.status === "needs-you" || task.status === "failed").map((task) => task.id)
+      : move === "review-task" ? linked.filter((task) => task.status === "failed").map((task) => task.id) : [];
+    const stoppedNames = startsPlans && stopped
+      ? [...startsPlans].flatMap((planId) => {
+        const steps = stopped.filter((taskId) => tasksById.get(taskId)?.planId === planId).length;
+        const plan = plansById.get(planId);
+        return plan && steps ? [`${plan.title}, ${steps === 1 ? "its one step" : `all ${steps} steps`}`] : [];
+      })
+      : (stopped ?? []).map((taskId) => tasksById.get(taskId)?.title ?? taskId);
     const boardDate = primary?.consequenceAt ? Date.parse(primary.consequenceAt) : NaN;
     const permitDate = permit ? Date.parse(permit.permissionRequestedAt ?? permit.createdAt) + permitWaitMinutes(env) * 60_000 : NaN;
     const consequence = outage ? Date.parse(outage.outageSince ?? "") : permit ? permitDate : boardDate;
@@ -273,7 +297,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
       heldTaskIds: held,
-      waitsOn: held && [...new Set([...held.map((taskId) => tasksById.get(taskId)?.title ?? taskId), ...(card?.fixIt?.blocks ?? [])])].sort(),
+      stoppedTaskIds: stopped,
+      waitsOn: held && [...new Set([...stoppedNames, ...held.map((taskId) => tasksById.get(taskId)?.title ?? taskId), ...(card?.fixIt?.blocks ?? [])])].sort(),
       recommendable: freshness === "fresh" && readyForReview && actionableMove,
       // "missing" is a project nobody set up here yet, which is no failure.
       withheld: freshness !== "fresh" && freshness !== "missing" &&
@@ -299,7 +324,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
-      request: null, consequences: [], heldTaskIds: null, waitsOn: null, recommendable: false, withheld: true
+      request: null, consequences: [], heldTaskIds: null, stoppedTaskIds: null, waitsOn: null, recommendable: false, withheld: true
     });
   }
   for (const task of tasks) {

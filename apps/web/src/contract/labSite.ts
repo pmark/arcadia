@@ -128,6 +128,8 @@ export interface LabSiteView {
   hot: boolean;
   publicAddress?: string;
   publishAddress?: string;
+  /** The site's name in Cloudflare, which its workers.dev address starts with. */
+  siteName?: string;
   /** Pages in order; a site without any shows its one implied front page. */
   pages: SitePage[];
   pieces: SitePiece[];
