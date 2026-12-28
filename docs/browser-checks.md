@@ -1,0 +1,99 @@
+# Browser checks of Operator
+
+One command runs the repository's browser checks of Operator from any worker
+on the Mac. It needs no card, no port and no wider permission:
+
+```sh
+pnpm run test:browser
+```
+
+It builds Operator, opens it in a real Chromium on sample data and writes:
+
+- `test-results/browser-check/report.json`: one entry per place and size and
+  one per check, each with `ok`, its console errors, page errors and refused
+  addresses;
+- `test-results/browser-check/screens/`: a screenshot of each place at
+  `phone` (390×844, touch) and `laptop` (1440×900), and each check's own
+  screenshots in a folder named after it;
+- `test-results/browser-check/logs/`: each check's full output.
+
+It prints one `ok` or `FAIL` line per item. Exit 0 means everything passed,
+1 means something failed, and 2 means it refused its arguments before opening
+anything. `test-results/` is kept out of Git.
+
+## What it runs
+
+| Name | What it proves |
+| --- | --- |
+| `tour` | Each Operator place (`world`, `#/`, `#/focus`, `#/projects`, `#/p/arcadia`, `#/display`, `#/vision`, `#/releases`, `#/activity`, `#/settings`) renders at both sizes with no console error, page error or refused address. |
+| `walk-away` | `apps/web/scripts/check-walk-away.mjs`: the M2–M5 rehearsals on an iPhone-sized screen. |
+| `focus-period` | `apps/web/scripts/check-focus-period.mjs`: the focus period on an iPhone-sized screen. |
+| `card-patterns` | `apps/web/scripts/check-card-patterns.mjs`: card loading, reduced motion and tile masks, light and dark, phone to desktop. |
+| `phone-controls` | `apps/web/scripts/check-phone-controls.mjs`, asked for by name (about 90 s): nothing hidden under the floating controls, tap targets, contrast on the sky. |
+
+With no names it runs the tour and every check except `phone-controls`.
+Name what you want instead, and add places by themselves to tour only those:
+
+```sh
+pnpm run test:browser walk-away focus-period
+pnpm run test:browser world '#/p/arcadia'
+```
+
+`--dist <folder>` checks a build you already have, and `--out <folder>`
+writes somewhere else. Flags are fine to use, but a worker's permission table
+asks the operator about a test command with flags. The forms above, with
+names and places only, need no card.
+
+## What it may open
+
+Only Operator's sample data, served on this Mac:
+
+- The runner serves the built app from disk to the browser itself, through
+  Playwright's request routing, on made-up `.test` addresses
+  (`http://operator.test`, and the older checks' `http://app.test` and
+  `http://card-patterns.test`). It opens no port. Every place asks for
+  `?source=fixtures`, and the runner answers no `/api/` request, so nothing
+  real is read or written.
+- Every other address is refused: the web, the operator's live Operator on
+  `127.0.0.1`, any other port, files and browser pages. A place given on the
+  command line is refused before anything is built (exit 2). A request a page
+  makes is refused in the browser and listed in the report. Anything that slips
+  past the router goes to a proxy that isn't there. See
+  `apps/web/scripts/check-browser.mjs` and `tests/browser-check.test.ts`.
+- The browser is Playwright's own headless Chromium, never the operator's
+  Chrome. Each context gets a fresh Chromium with the throwaway profile
+  Playwright makes and deletes, so no sign-in, cookie, history or file of the
+  operator's is ever in it. Service workers are blocked.
+
+## Why it runs inside a worker's sandbox
+
+On December 27 two whole-day walkthroughs went unproven because the browser
+couldn't start or was refused. Inside the Claude Code and Codex sandboxes a
+normal Chromium launch dies at once (`MachPortRendezvousServer … Permission
+denied`), because its helper processes check in through a Mach port the
+sandbox refuses. Binding a local port is refused too.
+
+The check browser runs Chromium as one process (`--single-process`), which
+needs no Mach port, and serves the app without a port. A single-process
+Chromium can't open a second context's page, so the launcher starts one
+Chromium per context (about 0.2 s each). WebGL works, so the 3D rover world
+renders too.
+
+Any new browser check should use `launchCheckBrowser()` from
+`apps/web/scripts/check-browser.mjs` and add itself to `CHECKS` in
+`apps/web/scripts/browser-check.mjs`. If a check can only run with wider
+permissions (a real port, another browser, the network, a sandbox
+exception), don't widen them. Stop and ask the operator one plain question.
+
+## Still outside it
+
+- `check-decision-previews.mjs` opens a dev server on port 3030, and
+  `check-draft-kept.ts` and `check-prepared-steps.ts` start the Arcadia
+  server on a port. A worker's sandbox refuses both ports.
+- `check-composer-steady.mjs` also runs WebKit, which can't start in the
+  sandbox. `check-css-moves.mjs` compares two revisions and is a tool for
+  CSS moves, not a check.
+- `phone-controls` fails at "Focus, after an answer (Undo)" (checked
+  2026-12-27): its `#/` Focus page renders but shows no question to answer,
+  so the check waits for one. Its earlier steps pass in the check browser.
+  The fault is in the check or its sample data, not the browser.

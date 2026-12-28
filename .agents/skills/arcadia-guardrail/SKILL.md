@@ -105,6 +105,12 @@ follow the PR procedure's review verification and round limits.
   (a focused test file, not the whole suite), then the checks the task and
   governing procedures require; run the full suite only when the PR
   procedure requires it.
+- Check Operator in a real browser with `pnpm run test:browser` (names and
+  places only, e.g. `pnpm run test:browser world '#/p/arcadia'`). It runs
+  inside a worker's sandbox on sample data, with screenshots and console
+  errors in `test-results/browser-check/` (`docs/browser-checks.md`). A new
+  browser check uses `launchCheckBrowser()`. If one would need a port,
+  another browser or a sandbox exception, ask the operator; don't widen.
 - Validate a schema only when the task supplies an authoritative contract.
   Identify the output instance, schema source, and existing validator.
   Structural validation does not replace behavioral acceptance.
