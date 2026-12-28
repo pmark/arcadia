@@ -1159,8 +1159,15 @@ export interface RecentTask {
   launchedBy?: "loop" | "operator" | "help";
 }
 
+/** How much code a Project holds: the number of files in each of its separate parts, biggest first (server/projectSize.ts). */
+export interface ProjectSize {
+  parts: number[];
+}
+
 /** Derived, cheap to list. The app never computes status from raw records. */
 export interface ProjectSummary {
+  /** Null while it hasn't been measured, or can't be. Absent from older hosts. */
+  size?: ProjectSize | null;
   activeTasks?: ActiveTask[];
   /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
   recentTasks?: RecentTask[];

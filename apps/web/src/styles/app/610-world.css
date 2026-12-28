@@ -36,6 +36,7 @@
 .world-ask,
 .world-caption,
 .world-hint,
+.world-zoom,
 .world-rest .btn {
   background: color-mix(in srgb, var(--color-surface-canvas) 66%, transparent);
   backdrop-filter: blur(calc(var(--blur-chrome) / 2));
@@ -45,6 +46,7 @@
   .world-ask,
   .world-caption,
   .world-hint,
+  .world-zoom,
   .world-rest .btn {
     background: var(--color-surface-canvas);
     backdrop-filter: none;
@@ -114,9 +116,21 @@
 .world-foot > * {
   pointer-events: auto;
 }
+.world-foot {
+  grid-template-columns: auto 1fr;
+}
+.world-foot > * {
+  grid-column: 1 / -1;
+}
+/* The way up to the whole portfolio, always in the same place. */
+.world-foot > .world-zoom {
+  grid-area: 1 / 1;
+  align-self: center;
+}
 /* Operator's own merge button, over whatever else is asked. */
 .world-foot > .merge-fab {
   position: static;
+  grid-area: 1 / 2;
   justify-self: end;
 }
 .world:not([data-flat]) > .world-foot {

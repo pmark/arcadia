@@ -4,7 +4,7 @@ import type { FlowLanded, FlowPr } from "../contract/prFlow.ts";
 import { fixturePrs } from "../fixtures/prFlow.ts";
 import { triesOf } from "../design/activeTasks.ts";
 import { frontsOf, withStopped, type Front } from "./one.ts";
-import { DRAWN, drawnRovers, linksOf, worldGroups, worldOf, worldWords } from "./world.ts";
+import { DRAWN, baseOf, drawnRovers, linksOf, worldGroups, worldOf, worldWords } from "./world.ts";
 
 const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
 const project = (slug: string, extra: Partial<ProjectSummary> = {}): ProjectSummary => ({ slug, title: `Project ${slug}`, brand: null, summary: "", health: "idle", openCards: 0, counts, paused: false, lastActivityAt: null, ...extra });
@@ -76,6 +76,23 @@ describe("who has what looks like trouble", () => {
       expect([rover.state, rover.you, rover.front]).toEqual(["broken", true, "task:t"]);
       expect(rover.said).toMatch(/^“.+” stopped, and nobody is on it\.$/);
     }
+  });
+});
+
+describe("how developed a project's base looks", () => {
+  const stage = (...parts: number[]) => baseOf({ size: { parts }, counts }).stage;
+
+  it("starts as a camp and grows with the parts its code falls into", () => {
+    expect([stage(), stage(5), stage(20, 9, 4), stage(30, 18, 11, 6, 4, 4), stage(130, 80, 66, 40, 31, 24, 16, 12, 9, 7), stage(...Array.from({ length: 40 }, () => 12))]).toEqual(["camp", "camp", "outpost", "station", "settlement", "city"]);
+  });
+
+  it("weighs many systems above one long pile of files", () => {
+    expect(stage(400)).toBe("outpost");
+    expect(stage(...Array.from({ length: 10 }, () => 40))).toBe("settlement");
+  });
+
+  it("goes by finished steps, and says so, until it is measured", () => {
+    expect(baseOf({ size: null, counts: { ...counts, done: 30 } })).toEqual({ stage: "outpost", parts: [4, 4, 4, 4], measured: false });
   });
 });
 

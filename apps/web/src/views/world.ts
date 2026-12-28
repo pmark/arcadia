@@ -56,6 +56,16 @@ export interface Ask {
   later: boolean;
 }
 
+export type Stage = "camp" | "outpost" | "station" | "settlement" | "city";
+
+export interface Base {
+  stage: Stage;
+  /** Files in each separate part of its code, biggest first: a building each. */
+  parts: number[];
+  /** False while the host hasn't measured it. */
+  measured: boolean;
+}
+
 export interface Rover {
   slug: string;
   name: string;
@@ -73,8 +83,10 @@ export interface Rover {
   asks: Ask[];
   /** Agents working now. */
   bots: number;
-  /** Steps ever finished here: how much its base has grown. */
+  /** Steps ever finished here. */
   built: number;
+  /** How developed it is: what its base looks like. */
+  base: Base;
   /** Its plans: running, started and waiting their turn, and drafts the operator hasn't started. The host names three of the last two at most. */
   plans: { running: number; next: number; drafts: number };
   /** The plan that comes after what runs now. */
@@ -171,6 +183,21 @@ function yours(front: Front, tries: Record<string, number>): RoverState {
   return (front.card.taskId ? tries[front.card.taskId] ?? 0 : 0) >= HILL_TRIES ? "hill" : "broken";
 }
 
+/** Where each kind of base begins, by the development it takes. */
+const STAGES: readonly { stage: Stage; from: number }[] = [{ stage: "city", from: 110 }, { stage: "settlement", from: 45 }, { stage: "station", from: 18 }, { stage: "outpost", from: 6 }, { stage: "camp", from: 0 }];
+
+/**
+ * How developed a project is: every separate part of its code counts, a bigger
+ * one more, but each doubling only as much as the last. So ten small systems
+ * weigh more than one long pile of files. A project not measured yet goes by
+ * the steps on record, and says so.
+ */
+export function baseOf({ size, counts }: Pick<ProjectSummary, "size" | "counts">): Base {
+  const parts = size ? [...size.parts] : Array.from({ length: Math.floor(Math.log2((counts?.done ?? 0) + 1)) }, () => 4);
+  const weight = parts.reduce((sum, files) => sum + Math.log2(files + 1), 0);
+  return { stage: STAGES.find(({ from }) => weight >= from)!.stage, parts, measured: !!size };
+}
+
 /** One request in plain words. Work that stopped says so, instead of reading like work under way. */
 function askWords(front: Front, projects: Portfolio["projects"], fallback: string): { title: string; exact?: string } {
   const words = inPlainWords(frontTitle(front), projects, fallback);
@@ -259,6 +286,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
       asks: asksOf(here, state === "storm" ? SAID.crevasse : SAID[state]),
       bots,
       built: project.counts?.done ?? 0,
+      base: baseOf(project),
       plans: { running: project.plans?.running ?? 0, next: project.plans?.next?.length ?? 0, drafts: project.plans?.toStart.length ?? 0 },
       upNext: project.plans?.next?.[0] ? zenWords(project.plans.next[0].title, portfolio.projects) : null,
       tied: [...new Set(here.flatMap(slugsOf))].filter((slug) => slug !== project.slug && known.has(slug)),

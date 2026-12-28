@@ -306,8 +306,8 @@ export class RoverScene {
   /** What the project has built, from the numbers it is given; made anew only when one changes. */
   private build(unit: Unit, place: number) {
     const { rover, base, yard, model } = unit;
-    const { built, plans } = rover;
-    const key = JSON.stringify([built, plans]);
+    const { base: held, plans } = rover;
+    const key = JSON.stringify([held, plans]);
     if (base.userData.key === key) return;
     base.userData.key = key;
     for (const group of [base, yard]) {
@@ -316,7 +316,7 @@ export class RoverScene {
     }
     const accent = `#${model.color.getHexString()}`;
     const middle = onSite(place, BASE_U, 0);
-    const home = makeBase(accent, built);
+    const home = makeBase(accent, held);
     home.position.set(middle.x, flatAt(middle.x, middle.z), middle.z);
     home.rotation.y = -headingOf(place);
     base.add(home);

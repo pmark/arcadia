@@ -39,6 +39,9 @@ function rng(seed: number) {
   };
 }
 
+/** From a project just begun to one with many systems. */
+const SIZES: readonly number[][] = [[64, 30, 22, 14, 9, 6, 5, 4], [310, 160, 120, 90, 84, 70, 52, 40, 36, 30, 28, 22, 20, 17, 14, 12, 11, 9, 8, 7, 6, 5, 4, 4, 3, 3], [5], [22, 9, 4], [130, 80, 66, 40, 31, 24, 16, 12, 9, 7, 5, 4, 3], [40, 18, 11, 6, 4]];
+
 export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now = Date.now() }: AmbientFixtureOptions): { portfolio: Portfolio; priority: WorkPriority } {
   const random = rng(seed);
   const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)];
@@ -64,6 +67,7 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now
       // As a host does: what failed is being tried again, unless nobody is on it.
       ...(stoppedAt?.includes(i) ? { troubles: [{ taskId: `stopped-${i}`, title: "Put the opening hours on the front page", who: "nobody" as const, canRetry: true }] } :
         { troubles: health === "failed" ? [{ taskId: `failed-${i}`, title: "Add the new photos", who: "arcadia" as const, nextAt: new Date(now + 25 * 60_000).toISOString(), canRetry: false }] : [] }),
+      ...(launchAt ? { size: { parts: SIZES[i % SIZES.length] } } : {}),
       paused: health === "idle" && random() < 0.3,
       lastActivityAt: new Date(now - Math.floor(random() * 30 * 60_000)).toISOString(),
       plans: {

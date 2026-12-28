@@ -1,5 +1,7 @@
 /** The rover world's things, built from simple solids: no model or picture files. Each says one fact (docs/design/zen/rover-world.md). */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { Base } from "../views/world.ts";
 import { groundAt } from "./ground.ts";
 
 const solid = (color: THREE.ColorRepresentation, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
@@ -244,42 +246,76 @@ export function dot(): THREE.CanvasTexture {
   }));
 }
 
-/**
- * A project's own base. It grows with the steps ever finished there: one more
- * part each time their number doubles, nine at most.
- */
-export function makeBase(accent: string, built: number): THREE.Group {
+/** At most this many buildings stand at one base; the list says how many parts there are. */
+const BUILDINGS = 24;
+
+/** Where buildings stand round the middle of a base, nearest first: beside and behind it, clear of the trail that leaves it. */
+const LOTS = (() => {
+  const lots: { x: number; z: number }[] = [];
+  for (let row = -3; row <= 3; row++)
+    for (let n = -4; n <= 1; n++) {
+      const x = n * 4.5 + (row % 2 ? 2.25 : 0);
+      const z = row * 4.1;
+      const r = Math.hypot(x, z);
+      if (r > 5 && x < 5.5 && Math.hypot(x - 18, z) < 33 && !(x > 0 && Math.abs(z) < 5)) lots.push({ x, z });
+    }
+  return lots.sort((p, q) => Math.hypot(p.x, p.z) - Math.hypot(q.x, q.z)).slice(0, BUILDINGS);
+})();
+
+/** One mesh for all that shares a material, so a city costs no more to draw than a camp. */
+function joined(meshes: readonly THREE.Mesh[]): THREE.Group {
   const group = new THREE.Group();
+  for (const material of new Set(meshes.map((mesh) => mesh.material as THREE.Material))) {
+    const shapes = meshes.filter((mesh) => mesh.material === material).map((mesh) => {
+      mesh.updateMatrix();
+      return mesh.geometry.applyMatrix4(mesh.matrix);
+    });
+    group.add(part(mergeGeometries(shapes), material));
+    shapes.forEach((shape) => shape.dispose());
+  }
+  return group;
+}
+
+/**
+ * A project's base, by how developed it is (views/world.ts baseOf): a tent
+ * for one just begun, a dome that grows with it, and a building for each
+ * separate part, taller for a bigger one.
+ */
+export function makeBase(accent: string, { stage, parts }: Base): THREE.Group {
   const paint = solid(accent, { roughness: 0.5 });
   const white = solid(WHITE);
   const grey = solid(GREY);
   const glass = solid("#31508f", { roughness: 0.25, metalness: 0.4 });
-  const dome = (r: number, material: THREE.Material) => part(new THREE.SphereGeometry(r, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), material);
-  group.add(part(tube(3.3, 3.6, 0.5, 24), white, 0, 0.2, 0), dome(2.7, paint), part(box(1.2, 1.1, 1), white, 2.8, 0.7, 0), part(ball(0.16), glow(CYAN), 0, 2.9, 0, false));
-  const parts = [
-    () => [part(tube(1.7, 1.9, 0.4, 18), white, 0, 0.2, 0), dome(1.6, white)],
-    () => [-1.2, 0, 1.2].map((x) => {
-      const panel = part(box(1, 0.08, 3), glass, x, 1, 0);
-      panel.rotation.z = 0.5;
-      return panel;
-    }).concat(part(box(3.6, 0.12, 0.16), grey, 0, 0.5, 0)),
-    () => [-0.9, 0.9].flatMap((x) => [part(tube(0.8, 0.8, 2.6, 12), white, x, 1.3, 0), part(tube(0.82, 0.82, 0.3, 12), paint, x, 1.9, 0)]),
-    () => [part(box(3.2, 1.6, 2), white, 0, 0.8, 0), part(box(3.3, 0.3, 2.1), paint, 0, 1.4, 0)],
-    () => [part(tube(0.1, 0.16, 4.6, 6), grey, 0, 2.3, 0), part(tube(1.1, 0.2, 0.6, 14), white, 0, 4.7, 0), part(ball(0.13), glow(CYAN), 0, 5.2, 0, false)]
-  ];
-  const count = Math.min(9, 1 + Math.floor(Math.log2(built + 1)));
-  for (let i = 0; i < count; i++) {
-    const angle = Math.PI / 2 + i * 0.7 - 0.2;
-    const r = i < 5 ? 6.2 : 10.2;
-    const one = new THREE.Group();
-    one.add(...parts[i % parts.length]());
-    one.position.set(Math.cos(angle) * r, 0, Math.sin(angle) * r);
-    one.rotation.y = -angle;
-    const pipe = part(box(r - 3, 0.3, 0.4), grey, Math.cos(angle) * (r / 2 + 0.8), 0.25, Math.sin(angle) * (r / 2 + 0.8));
-    pipe.rotation.y = -angle;
-    group.add(one, pipe);
+  const light = glow(CYAN);
+  const dome = (r: number, material: THREE.Material, x = 0, y = 0, z = 0) => part(new THREE.SphereGeometry(r, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), material, x, y, z);
+  const meshes: THREE.Mesh[] = [];
+  if (stage === "camp") {
+    const tent = part(new THREE.ConeGeometry(2, 2.1, 4), paint, 0, 1.05, 0);
+    tent.rotation.y = Math.PI / 4;
+    meshes.push(tent, part(tube(0.05, 0.05, 3, 5), grey, 0, 1.5, 0), part(ball(0.13), light, 0, 3, 0), part(box(0.9, 0.7, 0.9), white, 2.1, 0.35, 1.3));
+  } else {
+    const r = { outpost: 1.9, station: 2.6, settlement: 3.1, city: 3.5 }[stage];
+    meshes.push(part(tube(r + 0.6, r + 0.9, 0.5, 24), white, 0, 0.2, 0), dome(r, paint), part(box(1.2, 1.1, 1), white, r + 0.1, 0.7, 0), part(ball(0.16), light, 0, r + 0.2, 0));
+    if (stage === "settlement" || stage === "city") meshes.push(part(tube(r + 0.12, r + 0.12, 0.35, 24), glass, 0, 0.75, 0));
+    if (stage === "city") meshes.push(part(tube(0.1, 0.28, 5, 8), white, 0, r + 2.3, 0), part(ball(0.24), light, 0, r + 4.9, 0));
   }
-  return group;
+  parts.slice(0, LOTS.length).forEach((files, i) => {
+    const { x, z } = LOTS[i];
+    const size = Math.log2(files + 1);
+    const tall = 0.35 + 0.78 * size;
+    const wide = 1.3 + 0.13 * size;
+    if (i % 4 === 0) meshes.push(part(box(wide * 1.5, tall, wide * 1.3), white, x, tall / 2, z), part(box(wide * 1.56, 0.28, wide * 1.36), paint, x, tall * 0.8, z), part(box(wide * 1.53, 0.3, wide * 1.33), glass, x, tall * 0.45, z));
+    else if (i % 4 === 1) meshes.push(part(tube(wide * 0.72, wide * 0.78, tall, 14), white, x, tall / 2, z), dome(wide * 0.72, paint, x, tall, z));
+    else if (i % 4 === 2) meshes.push(part(tube(wide * 0.5, wide * 0.5, tall, 12), white, x, tall / 2, z - wide * 0.5), part(tube(wide * 0.5, wide * 0.5, tall * 0.75, 12), white, x, tall * 0.375, z + wide * 0.6), part(tube(wide * 0.52, wide * 0.52, 0.28, 12), paint, x, tall * 0.8, z - wide * 0.5));
+    else meshes.push(part(box(wide * 1.7, tall * 0.55, wide * 1.4), white, x, tall * 0.275, z), part(box(wide, tall * 0.45, wide), white, x, tall * 0.775, z), part(box(wide * 1.05, 0.26, wide * 1.05), glass, x, tall * 0.75, z), part(box(wide * 1.04, 0.2, wide * 1.04), paint, x, tall, z));
+    if (stage !== "camp") {
+      const r = Math.hypot(x, z);
+      const pipe = part(box(r - 3, 0.22, 0.34), grey, x / 2 + x / r, 0.18, z / 2 + z / r);
+      pipe.rotation.y = -Math.atan2(z, x);
+      meshes.push(pipe);
+    }
+  });
+  return joined(meshes);
 }
 
 /** A plan as something being built: a tower with a crane while it runs, a laid foundation when it is up next, stakes and a flag while it is only a draft. */

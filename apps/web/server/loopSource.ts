@@ -17,6 +17,7 @@ import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { projectSizes } from "./projectSize.ts";
 import { findProjectIcon, ICON_MAX_BYTES, iconCandidates, iconPathProblem, projectIconUrl, readProjectIcon } from "./projectIcon.ts";
 import {
   ICON_AUTO,
@@ -230,6 +231,8 @@ export interface LoopSourceOptions {
   portfolio?: { id: string; title: string; brand: Brand | null };
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
+  /** Override how a Project's code is measured; default the files git tracks in its folder (projectSize.ts). */
+  sizeOf?: (repoPath: string) => import("../src/contract/operator.ts").ProjectSize | null;
   /** Override where a Project's own icon is looked for; default its folder (projectIcon.ts). */
   iconRoot?: (project: LoopProject) => string;
   now?: () => Date;
@@ -306,6 +309,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } catch {
       return null;
     }
+  };
+
+  const sizeAt = opts.sizeOf ?? projectSizes();
+  // Kept by Project too: one whose record can't be read right now has not shrunk.
+  const checkouts = new Map<string, string>();
+  const sizeOf = (slug: string, repoPath?: string) => {
+    if (repoPath) checkouts.set(slug, repoPath);
+    const at = checkouts.get(slug);
+    return at ? sizeAt(at) : null;
   };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
@@ -471,6 +483,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           if (s.unavailable) return {
             slug: s.slug, title: s.title, brand: null, icon: null, summary: s.unavailable, unavailable: s.unavailable,
             health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null,
+            size: sizeOf(s.slug),
             milestoneEvidence: { status: "unknown" }
           };
           const p = project(s.slug);
@@ -484,6 +497,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             title: s.title,
             brand: brandFor(p),
             icon: iconFor(p),
+            size: sizeOf(s.slug, p.repoPath),
             summary: p.settings.paused ? "Paused." : (wait ?? active?.outcome ?? s.blockedBy ?? "Nothing planned."),
             summaryIsWait: !!wait,
             health: needsYou ? "attention" : projectHealth(p),

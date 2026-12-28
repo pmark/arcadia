@@ -40,8 +40,6 @@ const LIST_KEY = "arcadia.world.list";
 const BARE_KEY = "arcadia.world.bare";
 /** Long enough to fly there and see it go; also the least time between two moves of the view. */
 const LAUNCH_MS = 8_000;
-/** "1": launches are watched from high up, all in one view. */
-const WIDE_KEY = "arcadia.world.launches-from-above";
 /** Home base's key: what needs the operator and belongs to no one project. */
 const HOME = "";
 
@@ -158,7 +156,8 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const [sure, setSure] = useState<{ id: string; does: Does } | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const launches = useLaunches();
-  const [above, setAbove] = useState(() => read(WIDE_KEY) === "1");
+  /** They zoomed out: the view stays over the whole plain, launches included, until they go back down. */
+  const [above, setAbove] = useState(false);
   const quiet = useReducedMotion() || paused;
   const overHttp = useOverHttp();
   // What finished since the last visit, or over the last day on a first one.
@@ -191,8 +190,8 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
 
   // One thing at a time: what they tapped, else what is already in front, else the first that isn't put off.
   const tapped = rover ? rover.front : (base?.front ?? null);
-  const pressing = rest ? asks.filter((item) => !later.has(item.key) && frontUrgent(item, priority.data ?? null, Date.now())) : asks;
-  const front = lost || flat ? null : visiting !== null ? (asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest ? null : showing, later);
+  const pressing = rest || above ? asks.filter((item) => !later.has(item.key) && frontUrgent(item, priority.data ?? null, Date.now())) : asks;
+  const front = lost || flat ? null : visiting !== null ? (asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
   const decision = front ? decisionOf(front, projects) : null;
   const frontKey = visiting === null ? (front?.key ?? null) : null;
   useEffect(() => {
@@ -277,11 +276,22 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     if (document.activeElement === document.body && !alone) (document.getElementById("world-ask") ?? words.current)?.focus();
   }, [place, alone]);
   /** Back over the whole plain, for as long as after a touch; the tour goes on from its start. */
-  const zoomOut = () => {
+  const settle = () => {
     setClose(null);
     setCheer([]);
     tour.first();
     setHeld((n) => n + 1);
+  };
+  /** Up over everything, and it stays there: what launches goes on, and nothing takes the view back down. */
+  const zoomOut = () => {
+    setClose(null);
+    setSure(null);
+    setAbove(true);
+  };
+  const goTo = (slug: string) => {
+    setSure(null);
+    setAbove(false);
+    setClose(slug);
   };
   const escape = useRef(() => {});
   useEffect(() => {
@@ -318,7 +328,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     setSure(null);
     setShowing(null);
     setRest(true);
-    zoomOut();
+    settle();
   };
   const answer = (does: Does) => {
     setElsewhere(false);
@@ -339,6 +349,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   };
   const isReady = () => {
     setRest(false);
+    setAbove(false);
     // Everything was put off: it all comes back, one at a time.
     if (asks.every(({ key }) => later.has(key))) keepLater(new Set());
     setClose(null);
@@ -351,11 +362,11 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     </button>
   );
   const at = grounded ? (grounded.at ?? HOME) : decision ? (decision.at ?? HOME) : null;
-  const look = launching ? (above ? null : (launched ? launched.look : counting)) : visiting ?? (at === null ? stop?.look ?? null : at === HOME || drawn.some(({ slug }) => slug === at) ? at : null);
+  const look = above ? null : launching ? visiting ?? (launched ? launched.look : counting) : visiting ?? (at === null ? stop?.look ?? null : at === HOME || drawn.some(({ slug }) => slug === at) ? at : null);
 
   return (
     <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug) => { setSure(null); if (slug === null) zoomOut(); else setClose(slug); }} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
       {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
       {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
       <h1 ref={words} className={lost || flat || world?.unchecked || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
@@ -363,21 +374,12 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
       </h1>
       {flat && world && <WorldList world={world} asked={asked} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
       <div className="world-foot">
+      {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
       <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
       {launching ? (
         <div className="world-rest">
           <Caption stop={{ key: launched?.key ?? next!.key, look: null, title: above && launches.length > 1 ? "Launching" : launched ? launched.title : "Counting down", said: [!(above && launches.length > 1) && launched?.said, launches.length > 1 && sequenceWords(launches)].filter(Boolean).join(" ") || "It lifts off when GitHub confirms the merge." }} label="Launches" />
-          {!flat && (
-            <div className="world-three">
-              <button type="button" className="btn btn-large" onClick={() => {
-                  write(WIDE_KEY, above ? "0" : "1");
-                  setAbove(!above);
-                }}>
-                {above ? "Follow each rocket" : "See them all"}
-              </button>
-            </div>
-          )}
         </div>
       ) : grounded ? (
         <section className="panel world-ask" aria-labelledby="world-ask">

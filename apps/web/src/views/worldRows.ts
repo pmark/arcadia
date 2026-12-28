@@ -5,21 +5,24 @@
  * drawing, so the list can't leave out something the scene shows.
  */
 import { sinceClock } from "../design/digest.ts";
-import type { Rover, RoverState } from "./world.ts";
+import type { Rover, RoverState, Stage } from "./world.ts";
 
-export type FactKey = "goal" | "agents" | "plans" | "merge" | "steps" | "reached" | "released" | "last";
+export type FactKey = "goal" | "size" | "agents" | "plans" | "merge" | "steps" | "reached" | "released" | "last";
 
 /** Every fact the scene draws about a project beside what it is doing now, in the order the list gives them. */
 export const FACTS: readonly { key: FactKey; name: string; /** What it looks like in the scene. */ scene: string }[] = [
   { key: "goal", name: "Goal", scene: "The trail: one lamp for each step" },
+  { key: "size", name: "How developed", scene: "The base: a building for each part, taller for a bigger one" },
   { key: "agents", name: "Agents", scene: "Small robots" },
   { key: "plans", name: "Plans", scene: "Cranes, foundations and white flags" },
   { key: "merge", name: "Finished changes", scene: "Rockets" },
-  { key: "steps", name: "Steps ever finished", scene: "The size of the base" },
+  { key: "steps", name: "Steps ever finished", scene: "Not drawn" },
   { key: "reached", name: "Goals reached", scene: "Stone monuments" },
   { key: "released", name: "Releases in five weeks", scene: "Satellites" },
   { key: "last", name: "Last finished", scene: "Not drawn" }
 ];
+
+const STAGE: Record<Stage, string> = { camp: "A first camp", outpost: "An outpost", station: "A station", settlement: "A settlement", city: "A city" };
 
 /** What the record says, one line each; none when there is nothing, and then nothing is drawn. */
 export function factOf(rover: Rover, key: FactKey, now: Date, timeZone?: string): string[] {
@@ -28,6 +31,11 @@ export function factOf(rover: Rover, key: FactKey, now: Date, timeZone?: string)
   switch (key) {
     case "goal":
       return lines(goal, total > 0 && `${done} of ${total} steps`);
+    case "size": {
+      const { stage, parts, measured } = rover.base;
+      const files = parts.reduce((sum, n) => sum + n, 0);
+      return measured ? [STAGE[stage], parts.length ? `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${files} ${files === 1 ? "file" : "files"} of code` : "No code yet"] : [`${STAGE[stage]}, by its finished steps: its code isn't measured yet`];
+    }
     case "agents":
       return lines(bots > 0 && `${bots} working`);
     case "plans":

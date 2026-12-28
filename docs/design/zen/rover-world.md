@@ -32,8 +32,13 @@ shown only for "things that are directly related".
 - **Down at one site**: that project alone, with its base, what its plans are
   building, its trail and its goal, and the other sites' light on the horizon.
 
-A tap on a site, or pinching in, goes down to it. Pinching out or Escape goes
-back up, and so does the tour after half a minute. A
+A tap on a site, or pinching in, goes down to it. **Zoom out**, always
+in the same corner, pinching out and Escape go back up, whatever is on: a
+question, a tour stop or a launch (the operator, 2026-12-27: "I need a way to
+zoom out to the portfolio overview at any time, including during rocket
+launches"). The view then stays up there: launches go on, every rocket is seen
+from above, only something urgent is asked, and nothing takes the view back down.
+**Go back down** returns to what was in front; a tap on a site goes there. A
 site's place comes only from its place in the portfolio, so a new project moves
 none of the others.
 
@@ -65,6 +70,27 @@ press (`views/decision.ts`, `views/Decide.tsx`):
 - Every answer waits a moment with **Undo**, as on the one calm screen.
 - Which question comes first is the request list's order, so better triage
   changes it with no change here.
+
+## The base
+
+The operator, 2026-12-27: each base should "reflect the level of development":
+very basic for a new project, more for one with "lots of modules or systems".
+"Basically just a complexity measure for the project."
+
+- Arcadia's own records can't say it: they miss what a project had before
+  Arcadia worked on it. So the host counts the separate parts of the code git
+  tracks in the project's folder, and the files in each
+  (`apps/web/server/projectSize.ts`). It reads file names, never contents, in
+  the background, and again after a quarter of an hour. Tests, documents,
+  generated files and other people's code are left out.
+- One building is one part, taller for a bigger one, 24 at most. The middle is
+  a tent, then a dome that grows: camp, outpost, station, settlement, city.
+  The step is decided by all parts together, each doubling in files counting as
+  much as the last (`baseOf` in `world.ts`), so many systems weigh more than one
+  long pile of files.
+- Until it is measured, or where git can't say, the base goes by finished steps
+  and the list says so. A project that can't be read keeps its base.
+- Goals reached and releases have their own places, so they aren't counted here.
 
 ## Nobody's trouble
 
@@ -104,8 +130,8 @@ one press.
   yet has a blue lamp. After the last launch the view says which didn't go, and
   why, in words.
 - The view flies to the next rocket and stays eight seconds with each launch, so
-  it never jumps however fast the answers come. **See them all** shows every
-  launch from above at once, and the device keeps that choice.
+  it never jumps however fast the answers come. **Zoom out** shows every
+  launch from above at once.
 
 ## What each thing means
 
@@ -115,7 +141,7 @@ One pure function decides all of it, for the scene and the words alike:
 | In the scene | It means | Read from |
 |---|---|---|
 | A site, its color and mark | One project, in the portfolio's own order, always in the same place | `portfolio.projects` |
-| The base, one part larger each time the number doubles, nine at most | Steps ever finished there | `counts.done` |
+| The base, from a tent to a city, with a building for each part of the code | How developed the project is ("The base") | `size` |
 | A building in scaffolding, with a crane | A plan that is running | `plans.running` |
 | A laid foundation | A plan that is up next (four with the running ones, at most) | `plans.next` |
 | Stakes and a white flag | A draft the operator hasn't started, three at most | `plans.toStart` |

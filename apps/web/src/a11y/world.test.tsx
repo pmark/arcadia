@@ -39,10 +39,10 @@ vi.mock("../client/prFlow.ts", async (real) => {
 });
 
 /** Stands in for the drawing where a test needs one; without it, jsdom's missing WebGL fails it as a browser would. */
-const drawn: { on: boolean; tap?: { onPlain: () => void; onPick: (slug: string | null) => void }; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
+const drawn: { on: boolean; tap?: { onPlain: () => void; onTouch: () => void; onPick: (slug: string | null) => void }; calls: [string, unknown, unknown?][] } = { on: false, calls: [] };
 vi.mock("../world/scene.ts", () => ({
   RoverScene: class {
-    constructor(_: unknown, options: { still: boolean; onPlain: () => void; onPick: (slug: string | null) => void }) {
+    constructor(_: unknown, options: { still: boolean; onPlain: () => void; onTouch: () => void; onPick: (slug: string | null) => void }) {
       drawn.tap = options;
       if (!drawn.on) throw new Error("No WebGL");
       drawn.calls.push(["made", options.still]);
@@ -196,7 +196,7 @@ describe("the rover world", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       // A touch holds the tour, and the wait after it runs on the held clock.
-      await act(async () => drawn.tap!.onPick(null));
+      await act(async () => drawn.tap!.onTouch());
       await pass(HOLD_MS);
       for (let i = 2; i <= of; i++) {
         await pass(STOP_MS);
@@ -381,11 +381,11 @@ describe("the rover world", () => {
     expect(pad.ready.map(({ title, phase }) => [title, phase])).toEqual([["Finished change 2", "held"]]);
     expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
     // From above, everything confirmed goes at once.
-    await press("See them all");
+    await press("Zoom out");
     expect([drawn.calls.filter(([name]) => name === "look").at(-1), drawn.calls.filter(([name]) => name === "liftoff").at(-1)]).toEqual([["look", null], ["liftoff", null]]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      await act(async () => button("Follow each rocket")!.click());
+      await act(async () => button("Go back down")!.click());
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     } finally {
       vi.useRealTimers();
@@ -396,6 +396,29 @@ describe("the rover world", () => {
     expect(choices()).toEqual(["Try again", "Not now"]);
     await press("Not now");
     expect(question()).toBeUndefined();
+  });
+
+  it("zooms out over everything at any time, and stays there until the operator goes back down", async () => {
+    drawn.on = true;
+    await draw(sample([2]));
+    const looked = () => drawn.calls.filter(([name]) => name === "look").at(-1)?.[1];
+    const asked = question();
+    expect([!!asked, looked()]).toEqual([true, "room-2"]);
+    await press("Zoom out");
+    expect([question(), looked()]).toEqual([undefined, null]);
+    // A finished merge launches, and doesn't take the view with it.
+    flow.view = ready(finished(1, null));
+    await answer(ready(finished(1, null)), "ready");
+    await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
+    expect(looked()).toBeNull();
+    expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", null]);
+    await press("Go back down");
+    expect(looked()).toBe("");
+    // Pinching out is the same, and a tap on a project goes down to it.
+    await act(async () => { drawn.tap!.onPick(null); await settle(); });
+    expect(looked()).toBeNull();
+    await act(async () => { drawn.tap!.onPick("room-3"); await settle(); });
+    expect([looked(), button("Zoom out") !== undefined]).toEqual(["room-3", true]);
   });
 
   it("says who has whatever looks broken, and asks when nobody does", async () => {
