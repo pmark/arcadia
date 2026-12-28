@@ -52,9 +52,16 @@ try {
         if (shots) await page.screenshot({ path: join(shots, `${size}-${scheme}-${project}.png`) });
         // The rest shows only when asked, and asking still covers everything.
         assert.equal(await page.getByRole("region", { name: "Everything else" }).count(), 0, `${where}: the rest stays hidden until asked`);
-        await page.getByRole("button", { name: "Show the rest" }).click();
-        assert.match(await page.getByRole("region", { name: "Everything else" }).innerText(), /isn't recorded|comes back/, `${where}: each other step says when it comes back or that it isn't known`);
+        await page.getByRole("button", { name: "Check status" }).click();
+        const rows = page.getByRole("list", { name: "Other project commitments" }).getByRole("listitem");
+        assert.equal(await rows.count(), 4, `${where}: one row for each other project, including the project outside the Focus Board`);
+        for (const row of await rows.all()) {
+          assert.match(await row.innerText(), /Current commitment unknown · Owner unknown · Last verified change unknown · Next checkpoint unknown/, `${where}: fixtures have no verified host read`);
+        }
+        assert.equal(await page.locator(".protected-focus").evaluate((view) => view.scrollWidth <= view.clientWidth), true, `${where}: status fits without horizontal scrolling`);
         await solid(page, `${where} with the rest shown`);
+        await page.getByRole("button", { name: "Hide status" }).click();
+        assert.equal(await rows.count(), 0, `${where}: hiding status removes the rows`);
         // Reloading, even at another place, keeps it.
         await page.goto("http://app.test/?source=fixtures&world=0#/projects");
         await page.locator(".protected-focus h1").waitFor();

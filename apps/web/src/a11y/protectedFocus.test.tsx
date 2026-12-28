@@ -22,6 +22,7 @@ const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 
 const DUE = "2026-12-29T18:00:00.000Z";
+const CHANGED = "2026-12-27T17:00:00.000Z";
 const card: DecisionCard = {
   id: "card-due", project: "ppn", taskId: null, kind: "needs-you", questionKey: "q:due", title: "Which confirmation email should new clients get?", body: "",
   links: [], options: [{ id: "a", label: "Short", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: "1"
@@ -31,6 +32,17 @@ const priority = {
   ranked: [
     { target: { kind: "step", id: "NT-2" }, title: "Add Terms and Refund pages", project: "numbertrek", consequenceAt: null },
     { target: { kind: "card", id: "card-due" }, title: "Which confirmation email should new clients get?", project: "ppn", consequenceAt: DUE }
+  ],
+  statuses: [
+    { project: "ppn", title: "Private Practice Now", focus: {
+      state: "verified", hasSteps: true, commitment: { title: "Check the confirmation email", owner: "operator", checkpoint: "Waiting for your decision", blocked: true },
+      lastChange: { description: "Confirmation email updated", at: CHANGED }
+    } },
+    { project: "midi", title: "MIDI Opener", focus: { state: "stale", hasSteps: false, commitment: null, lastChange: null } },
+    { project: "arcadia", title: "Arcadia", focus: { state: "verified", hasSteps: false, commitment: null, lastChange: null } },
+    { project: "loop-only", title: "Loop only", focus: {
+      state: "verified", hasSteps: true, commitment: { title: "Test the build", owner: "ellis", checkpoint: "Next in this project's start queue", blocked: false }, lastChange: null
+    } }
   ]
 } as unknown as HostWorkPriority;
 
@@ -97,12 +109,24 @@ describe("protecting a focus", () => {
     expect(text).toMatch(/other open steps wait, \d+ with a recorded return; 1 decision is open; the earliest recorded cost of waiting is Which confirmation email should new clients get\?/);
     // The rest only when asked: every other project, who has it and when it comes back, or that it isn't known.
     expect(text).not.toContain("Private Practice Now");
-    await press("Show the rest");
-    const rest = document.querySelector("[aria-label='Everything else']")!.textContent;
-    for (const words of ["Private Practice Now", "MIDI Opener", "Arcadia", "when it comes back isn't recorded", "comes back", "You", "cost of waiting from"]) expect(rest).toContain(words);
-    expect(rest).not.toContain("Add Terms and Refund pages");
+    await press("Check status");
+    const rest = document.querySelector("[aria-label='Everything else']")!;
+    const status = rest.querySelector("[aria-label='Other project commitments']")!;
+    const rows = [...status.querySelectorAll("li")];
+    expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["Private Practice Now", "MIDI Opener", "Arcadia", "Loop only", "Rebuster"]);
+    expect(rows[0].textContent).toMatch(/Blocked · Check the confirmation email · You · Last verified change: Confirmation email updated, .* · Waiting for your decision/);
+    expect(rows[0].querySelector("time")?.dateTime).toBe(CHANGED);
+    expect(rows[1].textContent).toContain("Stale evidence · Current commitment unknown · Owner unknown · Last verified change unknown · Next checkpoint unknown");
+    expect(rows[2].textContent).toContain("No steps recorded");
+    expect(rows[3].textContent).toContain("Next in this project's start queue");
+    expect(rows[4].textContent).toContain("Current commitment unknown");
+    expect(status.querySelector("a")).toBeNull();
+    expect(rest.textContent).toContain("cost of waiting from");
+    expect(rest.textContent).not.toContain("Add Terms and Refund pages");
     const results = await (vi.useRealTimers(), axe.run(document.querySelector(".protected-focus")!, { rules: { "color-contrast": { enabled: false } } }));
     expect(results.violations.map((v) => v.id)).toEqual([]);
+    await act(async () => button("Hide status")!.click());
+    expect(document.querySelector("[aria-label='Everything else']")).toBeNull();
   });
 
   it("starts from the Focus Board, says what the records don't hold, survives a reload and ends only when the operator ends it", async () => {

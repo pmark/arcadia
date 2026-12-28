@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { FocusProjectStatus } from "./focusCommitment.js";
 import type { RankedWork, WorkPriority } from "./workPriority.js";
 import type { projectWorkSnapshot } from "./workSnapshot.js";
 
@@ -35,6 +36,8 @@ export interface ProjectWorkStatus {
   paused: boolean;
   milestone: { planId: string; title: string; done: number; total: number } | null;
   moving: { taskId: string; title: string }[];
+  /** The protected focus status read. Absent on older hosts. */
+  focus?: FocusProjectStatus;
   /** With `complete`: when the last step of its plans ended (bookkeeping plans aside), or null when unknown. Absent from older hosts. */
   finishedAt?: string | null;
 }
@@ -71,7 +74,7 @@ export function projectWorkStatus(p: SnapshotProject, ranked: readonly RankedWor
   const topTasks = new Set(p.items.find((item) => item.id === top?.id)?.tasks.map((task) => task.id) ?? []);
   const lead = s.milestones.find((m) => m.taskIds.some((id) => topTasks.has(id))) ?? s.milestones[0];
   const milestone = lead ? { planId: lead.planId, title: lead.title, done: lead.done, total: lead.total } : null;
-  const base = { project: p.slug, title: s.title, paused: s.paused, milestone, moving: s.moving };
+  const base = { project: p.slug, title: s.title, paused: s.paused, milestone, moving: s.moving, focus: p.focus };
   const of = (cause: WorkCause, text: string, next: WorkNext): ProjectWorkStatus => ({ ...base, cause, text, next });
   const stale = () => of("stale", "Arcadia couldn't verify this project's records just now, so it offers nothing to start or restart.", CHECK);
   if (staleEvidence(p)) return stale();

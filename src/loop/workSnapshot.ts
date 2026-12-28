@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { permitWaitMinutes } from "./permit.js";
 import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
+import { focusProjectStatus } from "./focusCommitment.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
 import { isMomentumCard, momentumPlanIds } from "./momentum.js";
 import { neverAutoApproved } from "./plain.js";
@@ -422,6 +423,12 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     startRefusal: startRefusal ?? launchRefusal,
     launchPermission: { state: launchRefusal ? "refused" as const : "unverified" as const, reason: launchRefusal },
     waits, parked,
+    focus: focusProjectStatus({
+      project, steps, nextTask: eligible, startsOff: startRefusal ?? null, capacity: status.capacity, killed: status.killed,
+      stale: (p.state !== "fresh" && p.state !== "missing") || [b, c, gate, killed].some((read) => read.state !== "fresh") ||
+        unresolved.size > 0 || items.some((entry) => entry.freshness === "contradictory") || activity.some((entry) => entry.execution === "unverified"),
+      taskFor: (step) => tasks.find((task) => stepLinks(task, step))
+    }),
     blockedTaskCount: uncertain || items.some((entry) => entry.move === "check-setup" || (entry.move === "answer" && entry.heldTaskIds === null)) ? null :
       new Set([...holds].flatMap(([root, hold]) => [...hold.taskIds].filter((id) => id !== root))).size,
     visionProof: p.state === "fresh" ? tasks.flatMap((t) => {

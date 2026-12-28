@@ -45,12 +45,11 @@ describe("why the rest can wait", () => {
     expect(restLine(restFacts(focus, null, [], null), false)).toBe("The other steps couldn't be read; no decision is open; whether any of it is due before you're back is unknown.");
   });
 
-  it("lists every other project's work with who has it and when it comes back, or that it isn't known", () => {
-    const rows = otherCommitments(focus, board(steps), []);
-    expect(rows).toEqual([
-      { slug: "a", title: "Alpha", steps: [{ code: "A-2", title: "A-2", who: "No one recorded", back: "when it comes back isn't recorded" }] },
-      { slug: "b", title: "Beta", steps: [{ code: "B-1", title: "B-1", who: "No one recorded", back: "comes back when its project is quiet" }] }
-    ]);
+  it("names projects on older hosts without claiming their work is verified", () => {
+    const rows = otherCommitments(focus, board(steps), null, [], [], false);
+    expect(rows).toEqual([{
+      slug: "b", title: "Beta", change: undefined, commitment: "Current commitment unknown", who: "Owner unknown", checkpoint: "Next checkpoint unknown"
+    }]);
   });
 });
 
