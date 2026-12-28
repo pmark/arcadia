@@ -1,0 +1,131 @@
+/**
+ * The protected focus (F01) over the whole app in jsdom: started from the
+ * calm screen's item in front and from the Focus Board, it is the only thing
+ * drawn; it shows the step, its plan's outcome and why the rest can wait from
+ * the records; reloading keeps it and only "End focus" ends it.
+ */
+import "./dom.ts";
+import { act } from "react";
+import axe from "axe-core";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DecisionCard, LoopProject, OperatorSource } from "../contract/operator.ts";
+import type { HostWorkPriority } from "../../../../src/loop/workStatus.ts";
+import { PR_FLOW_OFF } from "../contract/prFlow.ts";
+import { adoptOneScreenLink } from "../client/oneScreen.ts";
+
+vi.mock("../client/prFlow.ts", async (real) => ({ ...(await real<object>()), usePrFlow: () => ({ view: PR_FLOW_OFF, read: "ready", act: vi.fn() }) }));
+vi.mock("../client/catchUp.ts", async (real) => ({ ...(await real<object>()), hostVoice: vi.fn(), unlockedPlayer: vi.fn() }));
+
+const { App } = await import("../App.tsx");
+const { SourceProvider } = await import("../client/data.tsx");
+const { createFixtureSource } = await import("../fixtures/source.ts");
+
+const DUE = "2026-12-29T18:00:00.000Z";
+const card: DecisionCard = {
+  id: "card-due", project: "ppn", taskId: null, kind: "needs-you", questionKey: "q:due", title: "Which confirmation email should new clients get?", body: "",
+  links: [], options: [{ id: "a", label: "Short", consequence: "" }], recommended: null, createdAt: "2026-12-20T00:00:00Z", batchId: null, answer: null, selectionRevision: "1"
+};
+const priority = {
+  revision: "r", rotationAvailable: false,
+  ranked: [
+    { target: { kind: "step", id: "NT-2" }, title: "Add Terms and Refund pages", project: "numbertrek", consequenceAt: null },
+    { target: { kind: "card", id: "card-due" }, title: "Which confirmation email should new clients get?", project: "ppn", consequenceAt: DUE }
+  ]
+} as unknown as HostWorkPriority;
+
+let root: Root | null = null;
+async function draw() {
+  const fixtures = createFixtureSource({ latencyMs: 0 });
+  const source: OperatorSource = {
+    ...fixtures,
+    cards: async () => [card],
+    workPriority: async () => priority,
+    // NT-2's task sits in a plan of its own, so the protected view can name that plan's outcome.
+    project: async (slug) => {
+      const project = await fixtures.project(slug);
+      if (slug !== "numbertrek") return project;
+      const plan = { id: "launch", moduleId: null, title: "Open Number Trek to paying families", outcome: "Families can pay and play on launch day.", status: "approved", proposalId: null, priority: 1, approvedAt: null } as LoopProject["plans"][number];
+      const task = { id: "launch-t1", planId: "launch", title: "Add Terms and Refund pages", acceptance: [], persona: "ellis", status: "ready", dependsOn: [], order: 0, attempts: [], openCardId: null, boardCode: "NT-2" } as LoopProject["tasks"][number];
+      return { ...project, plans: [...project.plans, plan], tasks: [...project.tasks, task] };
+    }
+  };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(<SourceProvider source={source}><App labs={false} /></SourceProvider>));
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+}
+async function reload() {
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await draw();
+}
+const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent?.trim() === words);
+const press = (words: string) => act(async () => { button(words)!.click(); await vi.advanceTimersByTimeAsync(50); });
+
+/** Nothing of the app around the protected view: no header, badge, merge button, companion, catch-up, sky or notice. */
+function onlyTheFocus() {
+  expect(document.querySelector(".protected-focus")).not.toBeNull();
+  for (const selector of [".chrome", ".places", ".nav-badge", ".corner", ".merge-dock", ".one", ".focus", "canvas", "[aria-live]", "[role='status']", "[role='alert']"]) {
+    expect(document.querySelector(selector), selector).toBeNull();
+  }
+  expect(document.body.textContent).not.toMatch(/Merge|Catch me up/);
+}
+
+beforeEach(() => {
+  history.replaceState(null, "", "#/");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  vi.useRealTimers();
+  document.body.replaceChildren();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe("protecting a focus", () => {
+  it("starts from the calm screen's item in front and shows only the step, its outcome and why the rest can wait", async () => {
+    adoptOneScreenLink("?one=1");
+    await draw();
+    expect(document.querySelector(".one-front h1")?.textContent).toContain("Terms and Refund");
+    await press("Protect this focus");
+    onlyTheFocus();
+    expect(document.querySelector("h1")?.textContent).toBe("Add Terms and Refund pages");
+    const text = document.body.textContent;
+    expect(text).toContain("Open Number Trek to paying families: Families can pay and play on launch day.");
+    expect(text).toMatch(/other open steps wait, \d+ with a recorded return; 1 decision is open; the earliest recorded cost of waiting is Which confirmation email should new clients get\?/);
+    // The rest only when asked: every other project, who has it and when it comes back, or that it isn't known.
+    expect(text).not.toContain("Private Practice Now");
+    await press("Show the rest");
+    const rest = document.querySelector("[aria-label='Everything else']")!.textContent;
+    for (const words of ["Private Practice Now", "MIDI Opener", "Arcadia", "when it comes back isn't recorded", "comes back", "You", "cost of waiting from"]) expect(rest).toContain(words);
+    expect(rest).not.toContain("Add Terms and Refund pages");
+    const results = await (vi.useRealTimers(), axe.run(document.querySelector(".protected-focus")!, { rules: { "color-contrast": { enabled: false } } }));
+    expect(results.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it("starts from the Focus Board, says what the records don't hold, survives a reload and ends only when the operator ends it", async () => {
+    history.replaceState(null, "", "#/focus/AR-1");
+    await draw();
+    await press("Protect this focus");
+    onlyTheFocus();
+    expect(document.querySelector("h1")?.textContent).toBe("Get the open PRs ready to merge");
+    expect(document.body.textContent).toContain("No plan outcome is recorded for this step.");
+    await reload();
+    onlyTheFocus();
+    expect(document.querySelector("h1")?.textContent).toBe("Get the open PRs ready to merge");
+    // Going to another place doesn't end it either.
+    await act(async () => {
+      history.replaceState(null, "", "#/projects");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    onlyTheFocus();
+    await press("End focus");
+    expect(document.querySelector(".protected-focus")).toBeNull();
+    expect(document.querySelector(".chrome")).not.toBeNull();
+    await reload();
+    expect(document.querySelector(".protected-focus")).toBeNull();
+  });
+});

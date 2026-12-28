@@ -1,24 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import { wakeSentence } from "../components/BackBurner.tsx";
-import type { Board, BoardStep, DecisionCard, Persona } from "../contract/operator.ts";
-import { isStepDone } from "../design/status.ts";
+import type { Board, BoardStep } from "../contract/operator.ts";
 import { advanceReplay, COVERAGE_GAP, missedUrgent, replayCommitments, replayEvents, RETURN_MINUTE } from "./focusReplay.ts";
 import "../styles/focus-period.css";
 
-export function FocusPeriod({ step, board, people, cards, cardsKnown, rehearsal, onClose }: {
-  step: BoardStep;
-  board: Board;
-  people: Persona[];
-  cards: DecisionCard[];
-  cardsKnown: boolean;
-  rehearsal: boolean;
-  onClose: () => void;
-}) {
+/** The sample projects' simulated focus period (M1 rehearsal). A live focus is the protected view (views/ProtectedFocus.tsx). */
+export function FocusPeriod({ step, board, onClose }: { step: BoardStep; board: Board; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const proof = useRead("vision:focus-proof", (source) => rehearsal ? Promise.resolve(null) : source.vision?.() ?? Promise.resolve(null));
-  const proved = proof.state === "ready" && !!proof.data?.evidence?.trace.m0?.provedAt;
   const [checking, setChecking] = useState(false);
   const others = board.projects.filter((project) => project.slug !== step.project);
   useEffect(() => {
@@ -33,34 +21,20 @@ export function FocusPeriod({ step, board, people, cards, cardsKnown, rehearsal,
   }}>
     <div className="stack">
       <header>
-        <p className="t-label">{rehearsal ? "Simulated focus period" : proved ? "Protected board focus" : "M0 proof required"}</p>
+        <p className="t-label">Simulated focus period</p>
         <h2 id="focus-promise">{step.title}</h2>
       </header>
-      {rehearsal ? <Replay projects={others.map((project) => project.title)} /> : proved
-        ? <p>Board badges are quiet. Background notifications follow your existing settings. Decision deadlines and delivery coverage are unknown here.</p>
-        : <p>Live M1 waits for verified M0.6 proof.</p>}
-      {(rehearsal || proved) && <>
-        <button type="button" className="btn" aria-expanded={checking} onClick={() => setChecking(!checking)}>{checking ? "Hide status" : "Check status"}</button>
-        {checking && <section aria-label="Other project commitments">
-          {others.map((project, index) => <div key={project.slug}>
-            <h3>{project.title}</h3>
-            {rehearsal ? <p>{replayCommitments[index]?.title} · {replayCommitments[index]?.agent} · {replayCommitments[index]?.wake}</p> :
-              <ul>{board.steps.filter((other) => other.project === project.slug && !isStepDone(other)).map((other) => {
-              const id = other.task?.persona ?? other.persona;
-              const agent = other.kind === "you" ? "You" : people.find((person) => person.id === id)?.name ?? id ?? "Unassigned";
-              return <li key={other.code}>{other.title} · {agent} · {wakeSentence(other) || "No wake condition recorded"}</li>;
-            })}</ul>}
-          </div>)}
-          {!rehearsal && <section aria-label="Open decisions">
-            {!cardsKnown && <p>Current decisions could not be verified.</p>}
-            {cardsKnown && cards.length === 0 && <p>No open decisions.</p>}
-            {cards.map((card) => <p key={card.id}><a onClick={onClose} href={href({ name: "board", step: null, focus: { kind: "card", id: card.id } })}>{card.title}</a></p>)}
-          </section>}
-        </section>}
-      </>}
+      <Replay projects={others.map((project) => project.title)} />
+      <button type="button" className="btn" aria-expanded={checking} onClick={() => setChecking(!checking)}>{checking ? "Hide status" : "Check status"}</button>
+      {checking && <section aria-label="Other project commitments">
+        {others.map((project, index) => <div key={project.slug}>
+          <h3>{project.title}</h3>
+          <p>{replayCommitments[index]?.title} · {replayCommitments[index]?.agent} · {replayCommitments[index]?.wake}</p>
+        </div>)}
+      </section>}
       <button type="button" className="btn" onClick={onClose}>Return to Focus Board</button>
-      <a onClick={onClose} href={href({ name: "vision", landmark: rehearsal || proved ? "M1" : "M0" })}>{rehearsal || proved ? "M1 milestone proof" : "M0 milestone proof"}</a>
-      {(rehearsal || proved) && <a onClick={onClose} href={href({ name: "vision", landmark: "M2" })}>Next demonstration · M2</a>}
+      <a onClick={onClose} href={href({ name: "vision", landmark: "M1" })}>M1 milestone proof</a>
+      <a onClick={onClose} href={href({ name: "vision", landmark: "M2" })}>Next demonstration · M2</a>
     </div>
   </dialog>;
 }

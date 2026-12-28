@@ -2,7 +2,7 @@
 /**
  * One command for every browser check of Operator (docs/browser-checks.md):
  *
- *   pnpm run test:browser [tour] [walk-away] [focus-period] [card-patterns] [phone-controls]
+ *   pnpm run test:browser [tour] [walk-away] [focus-period] [protected-focus] [card-patterns] [phone-controls]
  *       [<place>…] [--page <place>]… [--dist <built app>] [--out <folder>]
  *
  * A place is "world", a hash route ("#/p/arcadia") or a sample address
@@ -39,6 +39,7 @@ export const CHECKS = Object.freeze({
   "lab-site": { file: "check-lab-site.mjs", default: false },
   "walk-away": { file: "check-walk-away.mjs", default: true },
   "focus-period": { file: "check-focus-period.mjs", default: true },
+  "protected-focus": { file: "check-protected-focus.mjs", default: true },
   "card-patterns": { file: "check-card-patterns.mjs", default: true },
   // Long (about a minute and a half), so asked for by name.
   "phone-controls": { file: "check-phone-controls.mjs", default: false }
