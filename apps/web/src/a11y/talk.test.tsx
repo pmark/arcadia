@@ -202,8 +202,15 @@ describe("push-to-talk to the coordinator", () => {
     await until(() => !!talkButton(), () => "No Talk button in the room.");
     const button = talkButton();
     const key = (type: "keydown" | "keyup") => act(async () => void button.dispatchEvent(new KeyboardEvent(type, { key: " ", bubbles: true, cancelable: true })));
-    await key("keydown");
-    await key("keyup");
+    // A key press is instant: hold the clock still across it, so a loaded runner's render time
+    // between keydown and keyup isn't counted as holding the key past TAP_MS.
+    const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    try {
+      await key("keydown");
+      await key("keyup");
+    } finally {
+      clock.mockRestore();
+    }
     expect(button.getAttribute("aria-pressed"), "still listening after a quick press").toBe("true");
     await act(async () => FakeRecognition.last!.hear("Add a task for the invoices"));
     await key("keydown");
