@@ -173,6 +173,27 @@ describe("the rover world", () => {
     expect(document.querySelector("main h1")?.textContent).toContain("Arcadia couldn't check everything.");
   });
 
+  it("draws the last measured base when the host has no size on the next visit", async () => {
+    drawn.on = true;
+    const source = sample();
+    const portfolio = await source.portfolio();
+    const visit = (size: { parts: number[] } | null) => draw({
+      ...source,
+      portfolio: async () => ({ ...portfolio, projects: portfolio.projects.map((project) =>
+        project.slug === "room-2" ? { ...project, size } : project) })
+    });
+    const base = () => (updates().at(-1)![1] as World).rovers.find(({ slug }) => slug === "room-2")?.base;
+
+    await visit({ parts: [60, 30, 10] });
+    const measured = base();
+    expect(measured?.measured).toBe(true);
+
+    await away();
+    drawn.calls = [];
+    await visit(null);
+    expect(base()).toEqual(measured);
+  });
+
   it("replays once after time away, and shows only what changed when the operator comes back out", async () => {
     drawn.on = true;
     localStorage.setItem("arcadia.world.seen", String(Date.now() - 2 * AWAY_MS));

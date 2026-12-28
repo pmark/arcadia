@@ -2,7 +2,7 @@ import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
-import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { notifyWrote, useOverHttp, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
@@ -27,12 +27,15 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
+import { PassingIdea, PassingIdeasOnShelf } from "../components/PassingIdea.tsx";
+import { catchUpProject } from "../client/catchUp.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 import { SharedNext } from "../components/SharedNext.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
+import { protectFocus } from "../client/protectedFocus.ts";
 import { WalkAway } from "./WalkAway.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
@@ -46,6 +49,7 @@ export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnp
  * puts it on the stage; nothing in the index ever expands in place.
  */
 export function Focus({ step, focus = null }: { step: string | null; focus?: BoardFocus | null }) {
+  const overHttp = useOverHttp();
   const board = useRead("board", (s) => s.board());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
@@ -111,6 +115,10 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
   const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
     stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");
+  const ideaProject = full.projects.find(({ slug }) => slug === catchUpProject(
+    stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : null,
+    full.projects,
+  ));
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -140,6 +148,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <h1 className="sr-only">Focus</h1>
         <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
+        {!samples && <PassingIdea project={ideaProject} />}
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
           <span className="brief-long">Today's brief ›</span>
@@ -175,10 +184,13 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       )}
 
       {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
-        <button className="btn" onClick={() => setPeriodStep(stage.step)}>{samples ? "Rehearse a focus period" : "Protect this focus"}</button>
+        <div className="row">
+          {/* The whole app becomes the protected view until the operator ends it (App.tsx, views/ProtectedFocus.tsx). */}
+          <button className="btn" onClick={() => protectFocus({ kind: "step", id: stage.step.code, project: stage.step.project, title: stage.step.title })}>Protect this focus</button>
+          {samples && <button className="btn" onClick={() => setPeriodStep(stage.step)}>Rehearse a focus period</button>}
+        </div>
       )}
-      {periodStep && <FocusPeriod step={periodStep} board={full} people={people.data ?? []} cards={allOpen}
-        cardsKnown={cardsKnown} rehearsal={samples} onClose={() => setPeriodStep(null)} />}
+      {periodStep && <FocusPeriod step={periodStep} board={full} onClose={() => setPeriodStep(null)} />}
       {samples && chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
         <button className="btn" onClick={() => setWalkStep(stage.step)}>Rehearse walking away</button>
       )}
@@ -194,7 +206,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
       ))}
 
-      <Shelf board={full} brandOf={brandOf} />
+      <Shelf board={full} brandOf={brandOf} ideas={overHttp && ideaProject && <PassingIdeasOnShelf key={ideaProject.slug} project={ideaProject} />} />
 
       {(!empty || b.projects.length > 0) && <div className="row">
         <a className="btn" href={href({ name: "new" })}>

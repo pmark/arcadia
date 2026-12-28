@@ -37,6 +37,8 @@ import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { CatchUpFab, useCatchUp, type CatchUp } from "./components/CatchUpFab.tsx";
+import { PassingIdea } from "./components/PassingIdea.tsx";
+import { catchUpProject } from "./client/catchUp.ts";
 import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -55,6 +57,8 @@ import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButt
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { needsYouCount } from "./design/attention.ts";
 import { STATUS_WORD } from "./design/status.ts";
+import { useProtectedFocus } from "./client/protectedFocus.ts";
+import { ProtectedFocus } from "./views/ProtectedFocus.tsx";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -68,6 +72,7 @@ export function App({ labs = false }: { labs?: boolean }) {
   const pairing = pairs.length > 0 || place.name === "pair";
   const device = pairing ? pairDeviceId() : undefined;
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
+  const focus = useProtectedFocus();
   // The room display is passive: the sky and the portfolio, with no header, companion, announcements or voice.
   // A paired big screen stays in the session here too, so the host can let it go first with a milestone moment (REQ-11).
   if (place.name === "display") {
@@ -77,6 +82,15 @@ export function App({ labs = false }: { labs?: boolean }) {
           <Sky />
           <Ambient />
         </SessionProvider>
+      </ProjectIcons>
+    );
+  }
+  // A protected focus (F01) is the whole app until the operator ends it: no sky, header, badge, merge button,
+  // companion, catch-up, voice or announcement, on any place it is reloaded at.
+  if (focus) {
+    return (
+      <ProjectIcons>
+        <ProtectedFocus focus={focus} />
       </ProjectIcons>
     );
   }
@@ -151,7 +165,10 @@ function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap:
             ) : one ? (
               world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing"} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
-              <Zen />
+              <>
+                <PassingIdea project={portfolio.data?.projects.find(({ slug }) => slug === catchUpProject(null, portfolio.data?.projects ?? []))} />
+                <Zen />
+              </>
             ) : place.name === "board" ? (
               <Focus step={place.step} focus={place.focus ?? null} />
             ) : place.name === "portfolio" ? (

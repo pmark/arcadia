@@ -91,12 +91,13 @@ function DraftBody({ project, place, view, link, pushed, accept, live }: { proje
 
   // New arrivals: marked for a moment and said once; the first view is not "new".
   useEffect(() => {
-    const ids = new Set(view.design.items.map((i) => i.id));
+    const designItems = view.design.items.filter((item) => item.kind !== "idea");
+    const ids = new Set(designItems.map((i) => i.id));
     if (seen.current === null) {
       seen.current = ids;
       return;
     }
-    const arrived = view.design.items.filter((i) => !seen.current!.has(i.id));
+    const arrived = designItems.filter((i) => !seen.current!.has(i.id));
     seen.current = ids;
     if (arrived.length === 0) return;
     setFresh((f) => new Set([...f, ...arrived.map((i) => i.id)]));
@@ -148,17 +149,18 @@ function DraftBody({ project, place, view, link, pushed, accept, live }: { proje
   const answer = async (yes: boolean) => {
     setNote(null);
     try {
-      accept(await draftClient.consent(project, "operator", yes ? "on" : "off"));
+      const answer = await draftClient.consent(project, "operator", yes ? "on" : "off", consent === null);
+      accept(answer);
       setPending(null);
-      if (yes && pending) await write(pending.ops, pending.base);
-      if (!yes) setNote("Nothing from here is kept for this Project. You can change that under Sharing.");
+      if (yes && pending && answer.consent.operator === "on") await write(pending.ops, pending.base);
+      if (answer.consent.operator === "off") setNote("Nothing from here is kept for this Project. You can change that under Sharing.");
     } catch (error) {
       setNote(refusalWords(error));
     }
   };
 
   const ready = draftReadiness(view);
-  const items = view.design.items;
+  const items = view.design.items.filter((item) => item.kind !== "idea");
   const steps = items.filter((i) => i.kind === "step");
   const empty = items.length === 0 && !view.design.title;
   const headingId = `draft-${place}-${project}`;

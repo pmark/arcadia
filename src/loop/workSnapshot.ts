@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { permitWaitMinutes } from "./permit.js";
 import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
+import { focusProjectStatus } from "./focusCommitment.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
 import { isMomentumCard, momentumPlanIds } from "./momentum.js";
+import { neverAutoApproved } from "./plain.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
 import type { CardAnswer, DecisionCard, LoopPlan, LoopProject, LoopTask } from "./types.js";
@@ -43,14 +45,10 @@ export interface WorkItem {
   /** It may need the operator, but its records disagree or couldn't be read, so it is not offered. Nothing may say all clear over it. */
   withheld: boolean;
   consequenceAt: string | null;
-  /** The minutes in `effort`, or null when nothing gives them. */
+  /** The minutes in `effort`, with zero for under a minute and null when unknown. */
   effortMinutes: number | null;
-  /**
-   * Rough minutes of the operator's time, and where they come from: the step's own
-   * instructions, or past answers to the same kind of request. Always an estimate.
-   * Null when nothing on record gives them: then say nothing about effort.
-   */
-  effort: { minutes: number; from: "instructions" | "past-answers" } | null;
+  /** The step's stated effort or a simple yes/no choice. Null when there is no estimate. */
+  effort: { minutes: number; from: "instructions" } | { minutes: 0; from: "yes-no" } | null;
   /**
    * The item's own work that stands still until the operator acts, by task id: the task a question,
    * failure or permission ask is stopping, a failed task waiting for review, or every open step of
@@ -68,31 +66,16 @@ export interface WorkItem {
   changes: string | null;
 }
 
-/** Past operator answers taken as a measure of a kind of request: at least this many, the latest this many at most. */
-export const PAST_ANSWERS_MIN = 3;
-const PAST_ANSWERS_KEEP = 20;
-/** An answer given this soon after the request was raised was answered on sight, so its span is the time it took. */
-const ON_SIGHT_MS = 15 * 60_000;
-
-/** The kind of request a card is: its question key up to the first colon ("permit", "host-deploy", a worker's own key). */
-export function requestKind(card: Pick<DecisionCard, "questionKey">): string {
-  return card.questionKey.split(":")[0];
-}
-
-/**
- * About how many minutes the operator took over past answers to the same kind of
- * request: the median of the answers given on sight, rounded up. Null with too few.
- */
-export function pastAnswerMinutes(cards: readonly DecisionCard[], card: DecisionCard): number | null {
-  const kind = requestKind(card);
-  const spans = cards.flatMap((other) => {
-    if (other.id === card.id || other.kind !== card.kind || requestKind(other) !== kind || other.answer?.by !== "operator") return [];
-    const span = Date.parse(other.answer.answeredAt) - Date.parse(other.createdAt);
-    return Number.isFinite(span) && span >= 0 && span <= ON_SIGHT_MS ? [{ at: other.answer.answeredAt, span }] : [];
-  }).sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, PAST_ANSWERS_KEEP).map(({ span }) => span).sort((a, b) => a - b);
-  if (spans.length < PAST_ANSWERS_MIN) return null;
-  const middle = spans.length % 2 ? spans[(spans.length - 1) / 2] : (spans[spans.length / 2 - 1] + spans[spans.length / 2]) / 2;
-  return Math.max(1, Math.ceil(middle / 60_000));
+/** A direct yes/no, or its equivalent on a routine permission request. */
+function isSimpleChoice(card: DecisionCard): boolean {
+  if (card.kind !== "needs-you" || card.options.length !== 2) return false;
+  if (card.plain && neverAutoApproved(card.plain.tier)) return false;
+  if (card.questionKey.startsWith("permit:")) {
+    return card.plain?.tier === "routine" &&
+      card.options.some(({ id }) => id === "allow") && card.options.some(({ id }) => id === "deny");
+  }
+  const labels = card.options.map(({ label }) => label.trim().toLowerCase());
+  return labels.includes("yes") && labels.includes("no");
 }
 
 /** The first sentence of a worker's summary, kept short enough for one line. */
@@ -245,9 +228,10 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const instructions = primary?.instructions ?? linked[0]?.instructions ?? [];
     const minutes = primary?.minutes ?? (instructions.length && instructions.every((line) => line.minutes && line.minutes > 0)
       ? instructions.reduce((sum, line) => sum + line.minutes!, 0) : null);
-    const stated = minutes && Number.isFinite(minutes) && minutes > 0 ? { minutes: Math.ceil(minutes), from: "instructions" as const } : null;
-    const past = card ? pastAnswerMinutes(cards, card) : null;
-    const effort: WorkItem["effort"] = stated ?? (past === null ? null : { minutes: past, from: "past-answers" });
+    // A linked step's instructions time the step itself, not the decision on its card.
+    const stated = !card && minutes && Number.isFinite(minutes) && minutes > 0
+      ? { minutes: Math.ceil(minutes), from: "instructions" as const } : null;
+    const effort: WorkItem["effort"] = card && isSimpleChoice(card) ? { minutes: 0, from: "yes-no" } : stated;
     // What waits on it, from the plans' own holds. Only a disagreement inside the plans this item belongs to leaves it open;
     // an odd record in some other plan can't change what waits here.
     const plans = new Set(linked.map((task) => task.planId));
@@ -439,6 +423,12 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     startRefusal: startRefusal ?? launchRefusal,
     launchPermission: { state: launchRefusal ? "refused" as const : "unverified" as const, reason: launchRefusal },
     waits, parked,
+    focus: focusProjectStatus({
+      project, steps, nextTask: eligible, startsOff: startRefusal ?? null, capacity: status.capacity, killed: status.killed,
+      stale: (p.state !== "fresh" && p.state !== "missing") || [b, c, gate, killed].some((read) => read.state !== "fresh") ||
+        unresolved.size > 0 || items.some((entry) => entry.freshness === "contradictory") || activity.some((entry) => entry.execution === "unverified"),
+      taskFor: (step) => tasks.find((task) => stepLinks(task, step))
+    }),
     blockedTaskCount: uncertain || items.some((entry) => entry.move === "check-setup" || (entry.move === "answer" && entry.heldTaskIds === null)) ? null :
       new Set([...holds].flatMap(([root, hold]) => [...hold.taskIds].filter((id) => id !== root))).size,
     visionProof: p.state === "fresh" ? tasks.flatMap((t) => {

@@ -10,9 +10,11 @@
  * decided in views/one.ts.
  */
 import { useEffect, useRef, useState } from "react";
+import { protectFocus } from "../client/protectedFocus.ts";
 import type { About, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
+import { PassingIdea } from "../components/PassingIdea.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
@@ -328,6 +330,7 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
         }}
       />
       {/* The merge sheet, opened by the front's own link; its floating button stays off this screen. */}
+      <PassingIdea project={projects.find(({ slug }) => slug === catchUpProject(front ? frontProject(front) : null, projects))} />
       <MergeDock button={false} />
     </div>
   );
@@ -350,6 +353,9 @@ function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }:
   if (front.kind === "cause") return <OneCause key={front.key} cause={front.cause} projects={projects} projectOf={projectOf} onLater={onLater} />;
   const project = projectOf(frontProject(front));
   const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's work ready to review." : "Something needs setting up.");
+  // A step or task in front can be protected; a request or a merge is answered, not focused on.
+  const target = front.kind === "work" ? front.work.target : null;
+  const protectable = front.kind === "work" && target && target.kind !== "card" ? { kind: target.kind, id: target.id, project: front.work.project } : null;
   return (
     <Scope kind="project" brand={project?.brand ?? null}>
       <section className="panel zen-panel stack" aria-labelledby="one-front">
@@ -362,11 +368,19 @@ function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }:
             {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
           </a>}
         </div>
-        {!onOpenStep && (
+        {(!onOpenStep || protectable) && (
           <div className="row one-quiet">
-            <button type="button" className="btn btn-quiet" onClick={onLater}>
-              Not now
-            </button>
+            {protectable && (
+              // The whole app becomes the protected view until the operator ends it (App.tsx, views/ProtectedFocus.tsx).
+              <button type="button" className="btn btn-quiet" onClick={() => protectFocus({ kind: protectable.kind, id: protectable.id, project: protectable.project, title })}>
+                Protect this focus
+              </button>
+            )}
+            {!onOpenStep && (
+              <button type="button" className="btn btn-quiet" onClick={onLater}>
+                Not now
+              </button>
+            )}
           </div>
         )}
         {exact && <Exact words={exact} />}

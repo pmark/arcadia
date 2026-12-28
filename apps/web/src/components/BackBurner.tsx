@@ -138,10 +138,10 @@ function soonWords(board: Board, now: Date): string | null {
  * The shelf at the board's foot: one row when folded (glyph, name, soonest
  * news, count), four short sections when open. Never drawn when empty.
  */
-export function Shelf({ board, brandOf, now = new Date() }: { board: Board; brandOf: (slug: string) => Brand | null; now?: Date }) {
+export function Shelf({ board, brandOf, now = new Date(), ideas }: { board: Board; brandOf: (slug: string) => Brand | null; now?: Date; ideas?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const count = board.steps.filter((s) => s.parked).length;
-  if (count === 0) return null;
+  if (count === 0 && !ideas) return null;
   const soon = soonWords(board, now);
   const titleOf = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   return (
@@ -156,17 +156,18 @@ export function Shelf({ board, brandOf, now = new Date() }: { board: Board; bran
               {soon}
             </span>
           )}
-          <span className="count" data-tone="quiet" aria-hidden="true">
+          {count > 0 && <><span className="count" data-tone="quiet" aria-hidden="true">
             {count}
           </span>
           <span className="sr-only">
             , {count} parked{soon ? `, ${soon}` : ""}
-          </span>
+          </span></>}
           <span className="chevron" aria-hidden="true" />
         </button>
       </h2>
       {open && (
         <div id="shelf-body" className="shelf-body">
+          {ideas}
           {shelfSections(board).map((section) => (
             <div key={section.kind} className="shelf-section">
               <h3 className="t-label shelf-kind">

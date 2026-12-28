@@ -510,7 +510,8 @@ describe("triage on a host", () => {
     it("leaves the line out when no record says what waits, and never says nothing waits", () => {
       const { api } = host();
       const loose = api.store.updateCards((file) => raiseCard(file, {
-        project: "midi", taskId: null, kind: "needs-you", questionKey: "colour", title: "Sample: Which colour for the icon?", body: "Pick one", options
+        project: "midi", taskId: null, kind: "needs-you", questionKey: "colour", title: "Sample: Which colour for the icon?", body: "Pick one",
+        options: [{ id: "blue", label: "Blue", consequence: "Make the icon blue" }, { id: "green", label: "Green", consequence: "Make the icon green" }]
       }, new Date(at)).card);
       expect(itemOf(api, loose.id)).toMatchObject({ heldTaskIds: [], stoppedTaskIds: [], waitsOn: [] });
       const request = requestOf(api, loose.id);

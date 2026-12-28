@@ -131,15 +131,46 @@ run locally and add no worker launches, notifications or queue changes.
 
 ## Rehearse M1 · I can concentrate without worrying
 
-On the Focus Board, select a step and open **Protect this focus**. The live view
-requires the M0.6 proof above. **Check status** shows other Projects’ open Board
-steps, the responsible person when recorded, back-burner wake conditions and
-links to open decisions. The board’s badges and arrival announcements stay
-behind the focus surface. The existing phone and Discord settings still govern
-background delivery. Current decision cards have no response deadline field.
+**Protect this focus** is real on live projects. Start it from the Focus
+Board (select a step) or from the calm screen's item in front when that item
+is a step or task. The whole app then becomes one solid view on the opaque
+canvas: no sky, header, board text, badge, merge button, companion, catch-up
+or announcement is drawn in or around it, in light or dark and in every
+Project's room. It shows the step, the outcome of the plan that holds it and
+one line on why the rest can wait. All three come from the records: the
+board step, its loop task's plan, the board's other open steps and their
+back-burner wake, the open decisions and the host's work order
+(`consequenceAt`). Where a record is missing, the view says so: "No plan
+outcome is recorded for this step", "when it comes back isn't recorded",
+"whether any of it is due before you're back is unknown". The Focus Board's
+own holding plan doesn't count as a plan outcome.
+
+**Check status** shows one row for each other Project, including Projects off
+the Focus Board. Each row shows the current commitment, who has it, the last
+verified change and when it happened, and the next checkpoint. It reads the
+loop's existing work and board records. A recorded return comes first, and a
+known queue position or dependency can explain the wait. The row says when a
+Project is blocked, its evidence is stale, it has no steps, or a fact is
+unknown. Open decisions remain below the Project rows, each with its recorded
+cost of waiting or "no deadline recorded". **Hide status** closes this list
+while the focus stays protected.
+The focus is kept in this device's storage, so closing or reloading the app,
+or opening another address, keeps it. Only **End focus** ends it. It changes
+no record, sends nothing and stops no background delivery: phone and Discord
+settings still govern that. The view no longer waits for the M0.6 proof,
+because protecting a focus records no M1 evidence.
+
+Not built yet: interruption by a decision whose harm lands before the
+operator returns (it needs a return time and the firewall rule). The same
+focus also doesn't carry over to the operator's other devices. Code:
+`apps/web/src/client/protectedFocus.ts`, `views/ProtectedFocus.tsx` and
+`views/protectedFocus.ts`. Tests: `views/protectedFocus.test.ts` and
+`a11y/protectedFocus.test.tsx`. Browser check: `pnpm run test:browser
+protected-focus` covers four Project rooms in light and dark at phone and
+laptop sizes.
 
 In the app’s sample projects, select `AR-1` and open **Rehearse a focus period**.
-Use **Check status** to see the other three rehearsed commitments. Advance the
+This sample-only replay stays a dialog. Use **Check status** to see the other three rehearsed commitments. Advance the
 90-minute clock. A quiet result arrives at minute 15, a blocker can wait at
 minute 30, and only the decision at minute 45 raises an alert. It expires at
 minute 55. Coverage is missing from minute 60 to 75. At return, the tracks show
@@ -187,9 +218,26 @@ has been recorded. **Walk away again** adds an attempt. Code:
 check: `node apps/web/scripts/check-walk-away.mjs` after
 `pnpm --filter arcadia-web build`.
 
-The rehearsal is sample-only. Live capture with consent, a stored working
-record and live off-duty routing aren't built. M2 isn't achieved until an
-observed return on real work is recorded and the operator recognizes it.
+### Live now in Operator (F08)
+
+**Keep an idea** opens a single box from the rover world, Zen or Focus. Type a
+sentence and save it, or choose **Say it** and speak once if the browser
+supports recognition. During a protected focus it uses that step or task's project.
+The calm view uses the project in view, then the last project visited, then
+the app's usual project fallback. You stay on the same screen and nothing
+starts.
+
+Ideas use the project's existing draft journal and capture consent. The
+verified operator first chooses whether to allow capture for that project.
+The question records no words, and a refusal leaves them in the box. With
+consent, the text is kept verbatim on that project's **Back burner**. Open
+the shelf to bring it back, including after an app restart. A save links
+earlier ideas on the same shelf with shared wording. Ideas stay parked until
+you look at them.
+
+The walk-away rehearsal still uses sample data for its specific PR trigger,
+working record and off-duty routing. M2 isn't achieved until an observed
+return on real work is recorded and the operator recognizes it.
 
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 
