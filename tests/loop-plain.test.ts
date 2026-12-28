@@ -1105,7 +1105,9 @@ describe("plain-language asks", () => {
         "gh repo view --json nameWithOwner -q .nameWithOwner", "gh repo view pmark/arcadia --json nameWithOwner --jq .nameWithOwner",
         "gh search prs triage --repo pmark/arcadia --limit 20 --json number,title", "gh search issues 'calm screen' --repo pmark/arcadia --state open",
         "printenv ARCADIA_PERMIT_WAIT_MINUTES", "arcadia loop releases", "arcadia loop releases weeks --json", "arcadia loop releases show --since 2026-11-29T00:00:00-08:00 --json",
-        "env npm_config_cache=/private/tmp/npm-cache npm test", "env XDG_CACHE_HOME=/tmp/gh-cache gh run view 12 --repo pmark/arcadia --log-failed"
+        "env npm_config_cache=/private/tmp/npm-cache npm test", "env npm_config_cache=/tmp/npm-cache npm test -- --runInBand src/a.test.ts -t 'the npm package has everything'", "npm test -- --testNamePattern 'saves a game' src/a.test.ts",
+        "env npm_config_cache=/tmp/npm-cache npm pack --dry-run --json --ignore-scripts", "uname -s", "arch", "gh api /repos/pmark/arcadia/actions/jobs/161409262283/logs",
+        "env XDG_CACHE_HOME=/tmp/gh-cache gh run view 12 --repo pmark/arcadia --log-failed"
       ];
       for (const command of looks) expect(bash(command, wt).tier, command).toBe("routine");
       // An address with a sign-in in it, in the copy's settings or the person's own, or settings that take in other files: the list may show a key.
@@ -1128,6 +1130,9 @@ describe("plain-language asks", () => {
         "gh repo view --json nameWithOwner -q env.GH_TOKEN", "gh repo view --json", "gh search prs triage", "gh search prs triage --repo someone/else", "gh search prs 'triage repo:someone/else' --repo pmark/arcadia", "gh search issues 'x OR y' --repo pmark/arcadia", "gh search code x --repo pmark/arcadia",
         "arcadia loop releases check", "arcadia loop releases watch arcadia --clear", "arcadia loop releases import arcadia", "arcadia loop releases --state-dir /x",
         "env npm_config_cache=/Users/op/x npm test", "npm_config_cache=/tmp/../etc npm test", "npm_config_registry=http://x npm test", "env npm test", "date -Iseconds 01010101",
+        "npm test -- -t '$(cat .env)'", "npm test -- -t --config=x", "npm test -- -t", "npm test -t 'saves a game'", "npm test -- ../a.test.ts -t x", "npm test -- --runInBand --config x", "npm test -- -u -t x",
+        "npm pack", "npm pack --dry-run", "npm pack --dry-run --ignore-scripts ../other", "npm pack --dry-run=false --ignore-scripts", "uname -a", "uname -n", "arch -x86_64 sh x",
+        "gh api /repos/someone/else/pulls", "gh api //evil.example/repos/pmark/arcadia/pulls",
         // A fetch that moves its own branches or tags, or comes from elsewhere; another repository; a pattern that could match a key.
         "git fetch origin main:main", "git fetch origin main:refs/heads/main", "git fetch origin main:refs/remotes/origin/other", "git fetch --force origin main:main",
         "git fetch origin --tags", "git fetch origin tag v1", "git fetch --no-tags origin tag v1", "git fetch upstream main", "git fetch --upload-pack=evil origin", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch origin ../x",

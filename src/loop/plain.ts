@@ -1485,8 +1485,10 @@ function classify(raw: string[], where: Where): Piece {
     const script = words.length === 1 && raw.length === 1 ? where.scripts?.[Number(words[0].slice(SCRIPT_MARK.length))] : undefined;
     return script ? scriptPiece(script, where) : { kind: "unknown" };
   }
-  const [named, ...args] = words;
+  const [named, ...given] = words;
   const program = systemProgram(named);
+  // "gh api /repos/owner/name/…" is the same address without its first slash, not a folder on this computer.
+  const args = program === "gh" && given[0] === "api" ? given.map((arg, index) => index > 0 && !given[index - 1].startsWith("-") ? arg.replace(/^\/(?=repos\/)/, "") : arg) : given;
   if (PWD_PROGRAMS.has(program)) return lookPiece("pwd", args, where);
   // An absolute or relative path to a program runs whatever that file is.
   if (program.includes("/")) return { kind: "unknown" };
@@ -1509,6 +1511,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // "set -o pipefail", "set -euo pipefail": shell options for the rest of the command, nothing else.
   if (name === "set" && args.length > 0 && args.every((arg) => /^[-+][euxo]{1,4}$/.test(arg) || arg === "pipefail")) return { kind: "look", routine: true };
   if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^-I(date|hours|minutes|seconds|ns)$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
+  // What kind of computer this is, never its name.
+  if ((name === "uname" && args.every((arg) => /^-[smrpv]{1,5}$/.test(arg))) || (name === "arch" && args.length === 0)) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   // "command -v gh" says where a program is, and runs nothing.
@@ -2485,6 +2489,8 @@ const INSTALL_FLAGS = /^(-D|--save-dev|-E|--save-exact|-O|--save-optional|-P|--s
 
 function packagePiece(manager: string, args: string[]): Piece {
   if (args.some((arg) => arg === "-g" || arg === "--global" || /^--location=global/.test(arg))) return { kind: "unknown" };
+  // What a package would hold, listed only: nothing is written, sent or run.
+  if (manager === "npm" && args[0] === "pack" && args.includes("--dry-run") && args.includes("--ignore-scripts") && args.slice(1).every((arg) => /^--(dry-run|ignore-scripts|json|silent)$/.test(arg))) return { kind: "look", routine: true };
   const words: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -2778,13 +2784,39 @@ export function routineTemplate(raw: string[]): boolean {
   return false;
 }
 
+/** Which test to run, by its name: plain words the test runner compares names with. */
+const TEST_NAME = /^[\w .,:()-]{1,160}$/;
+
+/**
+ * The files a "test" names, once "one at a time" and "only the test called …"
+ * are taken out: "npm test -- --runInBand src/a.test.ts -t 'saves a game'".
+ * Both follow the "--", so they reach the test runner and never the package manager.
+ */
+function testChoice(manager: string, args: string[], rest: string[]): string[] | null {
+  const end = args.indexOf("--");
+  if (manager !== "npm" || end === -1) return rest;
+  const files = rest.slice(0, rest.length - (args.length - end - 1));
+  const after = args.slice(end + 1);
+  for (let index = 0; index < after.length; index += 1) {
+    if (after[index] === "--runInBand") continue;
+    if (after[index] === "-t" || after[index] === "--testNamePattern") {
+      const name = after[++index];
+      if (name === undefined || name.startsWith("-") || !TEST_NAME.test(name)) return null;
+      continue;
+    }
+    files.push(after[index]);
+  }
+  return files;
+}
+
 function packageTemplate(manager: string, args: string[]): boolean {
   // "pnpm exec <tool>": nothing in front of exec.
   if (manager === "pnpm" && args[0] === "exec") return toolTemplate(args.slice(1));
   const plain = matchTemplate(args, manager === "pnpm" ? PM_TEMPLATE : { flags: /^(--silent|-s|--if-present)$/ });
   if (plain === null || plain.length === 0) return false;
   const [verb, ...rest] = plain;
-  if (verb === "test" || verb === "lint" || verb === "typecheck" || verb === "build") return wordsInside(rest);
+  if (verb === "test") return wordsInside(testChoice(manager, args, rest));
+  if (verb === "lint" || verb === "typecheck" || verb === "build") return wordsInside(rest);
   if (verb === "run") {
     const [script, ...more] = rest;
     return script !== undefined && ROUTINE_SCRIPT.test(script) && (script === "format:check" || !WRITING_SCRIPT.test(script)) && !LIVE_WORDS.test(script) && wordsInside(more);
