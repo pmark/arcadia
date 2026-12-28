@@ -27,7 +27,7 @@ export function sequenceWords(launches: readonly Launch[]): string {
   const away = launches.filter(({ state }) => state === "launched").length;
   const held = launches.filter(({ state }) => state === "held").length;
   const wait = launches.filter(({ state }) => state === "waiting").length;
-  return [`${away} of ${launches.length} merged.`, wait > 0 && `${wait} waiting for GitHub.`, held > 0 && `${held} held on the ground.`].filter(Boolean).join(" ");
+  return [`${away} of ${launches.length} merged.`, wait > 0 && `${wait} waiting for GitHub.`, held > 0 && `${held} refused.`].filter(Boolean).join(" ");
 }
 
 export interface Grounded {
@@ -47,6 +47,7 @@ function whoHas(one: Launch, now: FlowPr | undefined, canFix: boolean): string {
   if (one.state === "waiting" && !theirs) return "GitHub hasn't confirmed it. If it does, it launches by itself.";
   if (!now) return "It's no longer on Arcadia's list of open changes.";
   if (now.owner === "operator" && now.stage === "ready") return "You can try it again.";
+  if (now.stage === "stale") return "It's been sitting for a while. Open See old changes to decide what to do with it.";
   if (now.fixing) return "An agent is fixing it. It comes back here when it's ready.";
   if (now.owner === "ellis" && now.move === "fix") return canFix ? "Nobody is on it yet. An agent can fix it." : "It needs a fix, and agents can't be started from this app right now.";
   if (now.owner === "author") return "It needs a change from whoever made it. It comes back here when it's ready.";
@@ -64,7 +65,7 @@ export function groundedWords(launches: readonly Launch[], projects: Portfolio["
     at: left[0].pr.project ?? null,
     title: left.length === 1 ? `“${titleOf(left[0], projects)}” didn't launch.` : `${left.length} changes didn't launch.`,
     lines: left.map((one) => {
-      const why = one.state === "held" ? `${/changed since you looked/i.test(one.line) ? "It changed after you looked, so nothing was merged." : inPlainWords(one.line, projects, "GitHub wouldn't merge it yet.").title} ` : "";
+      const why = one.state === "held" ? `Merge refused. ${/changed since you looked/i.test(one.line) ? "It changed after you looked, so nothing was merged." : inPlainWords(one.line, projects, "Open the change for details.").title} ` : "";
       const said = why + whoHas(one, nowOf(one), flow.canFix);
       return left.length === 1 ? said : `“${titleOf(one, projects)}”: ${said}`;
     }),

@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -102,6 +102,24 @@ describe("loop source", () => {
     const w = await source.weather();
     // The one rule for amber: every open card with options counts, the given-up failure card (Retry / Set aside) included.
     expect(w).toMatchObject({ health: "attention", line: "5 cards wait for you." });
+  });
+
+  it("reads cards once for all projects and respects open and answered failure cards", async () => {
+    const loop = fakeLoop(repo);
+    const projects = loop.projects.slice(0, 2);
+    for (const [index, project] of projects.entries()) {
+      const id = `portfolio-failure-${index}`;
+      project.tasks.push({ ...project.tasks[0], id, title: id, status: "failed", attempts: [] });
+      loop.cards.push({
+        ...loop.cards[0], id, project: project.slug, taskId: id, kind: "failed", questionKey: `task:${id}:failed:none`,
+        answer: index === 0 ? null : { optionId: null, note: "Closed", by: "arcadia", answeredAt: "2026-12-27T00:00:00Z" }
+      });
+    }
+    const listCards = vi.spyOn(loop, "listCards");
+    const portfolio = await createLoopSource(loop, { conversationsDir: convDir }).portfolio();
+    expect(listCards).toHaveBeenCalledTimes(1);
+    expect(portfolio.projects[0].troubles?.some((item) => item.taskId === "portfolio-failure-0")).toBe(false);
+    expect(portfolio.projects[1].troubles).toContainEqual({ taskId: "portfolio-failure-1", title: "portfolio-failure-1", who: "nobody", canRetry: false });
   });
 
   it("replays missed attempts, decisions and worker steps on a fresh Activity read", async () => {

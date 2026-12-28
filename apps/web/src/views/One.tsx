@@ -379,6 +379,7 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
       )}
       <Dock
         recap={recap}
+        fromRovers={!!onWorld}
         onSent={(to) => {
           setSentTo(to);
           setAstray(null);
@@ -724,6 +725,7 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
  */
 function Dock({
   recap,
+  fromRovers,
   projects,
   about,
   astray,
@@ -737,6 +739,7 @@ function Dock({
   onShowWaiting
 }: {
   recap?: React.ReactNode;
+  fromRovers: boolean;
   projects: ProjectSummary[];
   onSent: (slug: string) => void;
   about: Subject | null;
@@ -751,15 +754,16 @@ function Dock({
 }) {
   const coordinator = useCoordinatorStatus(useOverHttp());
   const people = useRead("personas", (s) => s.personas());
-  const name = people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
+  const name = fromRovers ? "Arcadia" : people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
   const [chosen, setChosen] = useState<string | null>(null);
   const titleOf = (slug: string) => projects.find((project) => project.slug === slug)?.title ?? slug;
   // The host works out which project a message is for. Only where it can't does the operator pick.
   // Words whose subject is gone are asked about, wherever the host could otherwise work it out.
   const to = astray && projects.some((project) => project.slug === astray.to) ? astray.to : null;
-  const picks = !!astray || (!coordinator.route && !about && projects.length > 1);
+  const projectChoices = fromRovers && !about && !astray ? projects : undefined;
+  const picks = !!astray || (!projectChoices && !coordinator.route && !about && projects.length > 1);
   const fallback = projects.some((project) => project.slug === chosen) ? chosen : catchUpProject(null, projects);
-  const slug = astray ? to : about ? about.slug : coordinator.route ? null : fallback;
+  const slug = astray ? to : about ? about.slug : projectChoices || coordinator.route ? null : fallback;
   if (projects.length === 0) return null;
   return (
     <div className="one-dock">
@@ -801,6 +805,8 @@ function Dock({
           draftKey={draftKeyOf(about)}
           onWriting={onWriting}
           mustPick={!!astray && !to}
+          projectChoices={projectChoices}
+          label={projectChoices ? "Message Arcadia" : undefined}
         />
         {picks && (
           <label className="t-small one-to">

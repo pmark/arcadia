@@ -17,7 +17,7 @@ import type { About, ConversationMessage } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
 import { href } from "../client/router.ts";
 import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts";
-import { MAX_PICTURES, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
+import { MAX_PICTURES, namedProjects, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
 import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
@@ -85,12 +85,14 @@ export interface AskBoxProps {
   onWriting?: (writing: boolean) => void;
   /** Nothing goes until the operator chooses a Project, even where the host could work one out (the subject the words were for is gone). */
   mustPick?: boolean;
+  /** For a new message from the rovers, use a named project or ask the operator. */
+  projectChoices?: readonly { slug: string; title: string }[];
 }
 
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false, projectChoices }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [zen, setZen] = useState(false);
@@ -107,6 +109,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   trayNow.current = tray;
   const [announce, setAnnounce] = useState("");
   const [asking, setAsking] = useState<Extract<AskRoute, { kind: "ask" }> | null>(null);
+  const editText: typeof setText = (next) => {
+    if (projectChoices) setAsking(null);
+    setText(next);
+  };
   const askingNow = useRef(asking);
   askingNow.current = asking;
   const [routing, setRouting] = useState(false);
@@ -138,6 +144,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     ? reach === "stored"
       ? `${name} isn't running here, so this is saved for later, not answered now.`
       : null
+    : projectChoices ? "Name a project in your message, or choose where it goes."
     : recipientWords({ kind: "coordinator", name, project: slug ? (projectTitle ?? slug) : null, reach });
   const questionId = `${uid}-q`;
 
@@ -271,6 +278,13 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setWent(null);
     setSaved(null);
     if (slug) return deliver(slug, about ?? undefined, said);
+    if (projectChoices) {
+      const named = namedProjects(said, projectChoices);
+      if (named.length === 1) return deliver(named[0].slug, undefined, said);
+      setText(said);
+      setAsking({ kind: "ask", question: "Which project should get this message?", choices: projectChoices.map(({ slug, title }) => ({ slug, label: title })) });
+      return;
+    }
     if (mustPick || !status.route) {
       // Spoken words aren't in the field yet; put them there so nothing said is lost.
       restore();
@@ -298,7 +312,12 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   };
 
   const pick = (c: AskChoice) => {
-    if (inFlight.current) return;
+    if (inFlight.current || uploading || !hasSomething) return;
+    if (projectChoices && !projectChoices.some(({ slug }) => slug === c.slug)) {
+      setAsking(null);
+      setProblem("That project is no longer here. Try sending again to choose another.");
+      return;
+    }
     inFlight.current = true;
     setSaved(null);
     void deliver(c.slug, c.about).finally(() => {
@@ -322,7 +341,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       }
       const message = [text.trim(), heard].filter(Boolean).join(" ");
       earcon("heard", voice?.sounds ?? false);
-      tell(`Sending to ${name}: ${message}`);
+      tell(projectChoices ? `I heard: ${message}` : `Sending to ${name}: ${message}`);
       void submit(message);
     },
     (why) => {
@@ -409,12 +428,12 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           </p>
           <div className="ask-choices">
             {asking.choices.map((c, i) => (
-              <button key={`${c.slug}-${i}`} ref={i === 0 ? firstChoice : undefined} type="button" className="btn" onClick={() => pick(c)} disabled={busy}>
-                {c.label}
+              <button key={`${c.slug}-${i}`} ref={i === 0 ? firstChoice : undefined} type="button" className="btn" onClick={() => pick(c)} disabled={busy || uploading || !hasSomething}>
+                {projectChoices ? `Send to ${c.label}` : c.label}
               </button>
             ))}
-            <button type="button" className="btn btn-quiet" onClick={() => setAsking(null)}>
-              Not these
+            <button type="button" className="btn btn-quiet" onClick={() => { setAsking(null); if (projectChoices) area.current?.focus(); }}>
+              {projectChoices ? "Back to message" : "Not these"}
             </button>
           </div>
         </div>
@@ -499,7 +518,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           value={text}
           placeholder={placeholder}
           aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => editText(e.target.value)}
           onFocus={() => setInUse(true)}
           onBlur={() => setInUse(false)}
           onPaste={(e) => {
@@ -616,9 +635,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           area.current?.focus();
         }}
         text={text}
-        setText={setText}
+        setText={editText}
         onSend={(words) => submit(words)}
-        to={slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
+        to={projectChoices ? "Name a project, or choose where it goes" : slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}
         busy={busy || routing}
       />

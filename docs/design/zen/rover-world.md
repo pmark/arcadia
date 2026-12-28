@@ -85,8 +85,14 @@ press (`views/decision.ts`, `views/Decide.tsx`):
    comes up until the operator presses **I'm ready**, taps a site that has one,
    or comes back after time away. Something urgent still comes. A worker's
    permission has its own no here instead, and Not now moves behind the third.
-3. **Something else**: the other answers, a message to Arcadia, the list,
+3. **Something else**: the other answers, **Say anything**, the list,
    keeping the rovers still, Catch me up and the rest of Arcadia.
+
+**Say anything** opens and focuses the message box. It sends a message that
+names one project to that project. If the words name several projects or none,
+the box keeps the words and asks where they go. Each **Send to** button names
+its project before sending. The same rule applies to new words in the box
+beside an open request.
 
 - Before a yes that costs money, reaches other people or can't be undone, one
   line says so from the card's own facts. A card without such facts whose words
@@ -120,8 +126,11 @@ very basic for a new project, more for one with "lots of modules or systems".
   Arcadia worked on it. So the host counts the separate parts of the code git
   tracks in the project's folder, and the files in each
   (`apps/web/server/projectSize.ts`). It reads file names, never contents, in
-  the background, and again after a quarter of an hour. Tests, documents,
-  generated files and other people's code are left out.
+  the background, and again after a quarter of an hour. A failed read keeps
+  the last size and can retry after 30 seconds. Sizes expire after an hour
+  unused, with a cleanup pass at most every 30 seconds while the app is polling.
+  Tests, documents, generated files and other
+  people's code are left out.
 - One building is one part, taller for a bigger one, 24 at most. The middle is
   a tent, then a dome that grows: camp, outpost, station, settlement, city.
   The step is decided by all parts together, each doubling in files counting as
@@ -211,6 +220,7 @@ tells you what's going on".
   What Arcadia merges itself never shows here.
 - The screen says what is happening, who has it, and three lights: Tests, Second
   look, Your turn. It gives no time, because nothing on record knows one.
+  Where the title or reason needs technical words, **Details** opens the original text.
 - Where nobody is on a fix, it offers **Fix it**. After a second look that failed
   it offers **Try again**.
 - The glass lifts by itself when the change is ready.
@@ -227,6 +237,8 @@ ready: one press for all of it, or one each. A row says whose it is, what it is
 and, in a few plain words, why it's the operator's to launch
 (`views/launchWords.ts`). Pull request numbers, commits, checks and everything
 not ready yet are behind **Details**, which is Operator's own full list.
+**See old changes** opens that full list directly so the operator can review an
+old change or close it and keep the work behind it.
 
 ## What each thing means
 

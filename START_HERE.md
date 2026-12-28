@@ -117,6 +117,10 @@ For testing Arcadia as different kinds of people, read [behavioral testing with 
 
 Open Operator from your Home Screen or an ordinary bookmark to see the rover world: your whole portfolio at once. Every project is a rover driving to its goal, from a base that shows how developed it is: a tent for a new one, a city for one with many systems. A gold beam means only you can help there: one question at a time comes up in plain words, with a yes that says what it does, **Not now** and **Something else**. Not now stops the asking until you press **I'm ready**. **Something else** holds the other answers, a message box, everything in a list, Catch me up and the rest of Arcadia. Tap open ground to clear everything off the scene, and again to bring it back. When finished changes wait for you, the **Launch** button opens the same list of merges as everywhere in Operator; **Launch all** is one press, and each rocket lifts off when GitHub confirms its merge. While a change you will merge is still being tested or read, the button is under glass: tap the glass and it says what is going on. On a phone or tablet, the speaker button turns sound on: each question is then read to you by itself, and one more tap silences it. **Zoom out** takes you up over the whole portfolio at any time, launches included, and you stay there until you press **Go back down** or tap a project. Left alone, the view tours short status reports, round and round: the whole plain, each project, what Arcadia finished without you, and this week's releases. Touch the scene and the tour waits half a minute; **Keep the rovers still**, behind **Something else**, stops it. The first report says how Arcadia's own work is going: whether it could read every project, and what broke down and who has it. When you come back after ten minutes or more, the rovers first drive the steps they finished while you were away.
 
+If a launch is refused, the rocket stays down and the launch report gives the reason. A launch still waiting for confirmation is shown separately.
+
+Press **Say anything** to open the message box. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.
+
 To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
 
 Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Rovers**, **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=0` link still selects Full view, and `?zen=1` leaves it. Project, card, step and pairing links open their own destinations.
@@ -824,6 +828,12 @@ available through `arcadia advance queue`, `reorder`, `arrange`, `make-next`,
 and `undo`.
 
 > **Deprecated 2026-10-09:** the `/runs` page is deprecated, replaced by `/production`, `/actions`, `/review` and an upcoming `/todo` page; the operator-script library behind it is unchanged until a replacement is governed.
+
+Agent Asks waiting for your Accept or Reject also appear in the Operator app,
+as cards that need you, beside its own cards: each Project's 20 newest from
+the last 30 days that ask you to choose (not logs or completions). Accept or Reject there
+settles the Ask exactly as the To-do page below does. Older Asks stay on the
+To-do page. The host turns this off with `ARCADIA_OPERATOR_ASKS=0`.
 
 Open **Runs** at <http://arcadia-1.alpine-rattlesnake.ts.net:3020/runs> (on
 this Mac: <http://127.0.0.1:3020/runs>). It leads with the buttons you come for:

@@ -17,6 +17,7 @@
  * verb starts one and refuses until it has passed, operator's word or not.
  */
 import { plainRefusal } from "./refusals.ts";
+import { isAskCardId } from "./agentAsks.ts";
 import { addPreference, PREFERENCE_MAX } from "./preferences.ts";
 import { LEARNING_MAX, redact, selfProject, type LearnedStore } from "./learned.ts";
 import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
@@ -354,6 +355,8 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         },
         run: gated("answer_card", async ({ cardId, optionId, note: extra }) => {
           if (typeof cardId !== "string" || typeof optionId !== "string") throw new Error("cardId and optionId are required.");
+          // An Agent Ask settles only on the operator's own press of its card, never from a reading of the chat.
+          if (isAskCardId(cardId)) throw new Error("An Agent Ask is settled only by your own Accept or Reject on its card in Operator; I can't answer it for you.");
           const card = (await opts.source.cards({ project: turn.slug })).find((c) => c.id === cardId);
           if (!card) throw new Error(`No card ${cardId} in this Project.`);
           if (!isOpenCard(card)) throw new Error(`“${card.title}” is already answered or asks nothing.`);

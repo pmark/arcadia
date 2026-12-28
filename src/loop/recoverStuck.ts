@@ -4,7 +4,7 @@
  *   settleStuck    sets aside stuck work that no longer matters (its pull request merged or closed, a newer fix took over,
  *                  the operator already accepted it), puts a deploy that never started back to waiting, and lets a task the operator chose to leave for now wait quietly
  *   takeOver       closes the card of each failure Arcadia can clear itself, before anyone is pinged
- *   startRecovery  starts one fresh worker on the oldest of them, inside every rail a loop start holds
+ *   startRecovery  starts one fresh worker on the oldest of them that can start, inside every rail a loop start holds
  *   handBack       reopens the card when Arcadia can't go on (the loop was turned off, the project paused, the plan parked)
  *
  * A failure is never dropped: it is running again, waiting for its start with
@@ -13,7 +13,7 @@
 import { holdChoice } from "./hold.js";
 import { planInTheWay, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { notYours } from "./notYours.js";
-import { projectCap } from "./rails.js";
+import { loopGate, projectCap } from "./rails.js";
 import { fixTarget, recoveryFor, recoveryOn, RECOVERING_NOTE, situationOf } from "./recovery.js";
 import type { LoopStore } from "./store.js";
 import { applyOutcome, chooseAgent, failureKey, startTask, type MergeState, type ProjectTickReport, type TickDeps } from "./tick.js";
@@ -89,6 +89,9 @@ async function reread(deps: TickDeps, slug: string, task: LoopTask, card: Decisi
   return true;
 }
 
+/** When a stuck fix last couldn't start, so its pull request isn't read again on every watch. */
+const refused = new Map<string, number>();
+
 export async function startRecovery(deps: TickDeps, slug: string, report: ProjectTickReport, now: () => Date): Promise<ProjectTickReport["started"]> {
   if (!recoveryOn(deps.env)) return null;
   const project = deps.store.requireProject(slug);
@@ -100,20 +103,38 @@ export async function startRecovery(deps: TickDeps, slug: string, report: Projec
     .map((task) => ({ task, plan: project.plans.find((plan) => plan.id === task.planId)!, recovery: recoveryFor(project, task, cardOf(task), deps.env) }))
     .filter(({ task, plan, recovery }) => recovery && recovery.notBefore <= at && !samePlanBarrier(project, task) && !waitsForVisionProof(project, task) && !(plan.status === "approved" && planInTheWay(project, plan)))
     .sort((a, b) => (a.task.attempts.at(-1)?.endedAt ?? "").localeCompare(b.task.attempts.at(-1)?.endedAt ?? ""));
-  const next = waiting[0];
-  if (!next?.recovery) return null;
-  const last = next.task.attempts.at(-1);
-  const ranOn = last?.workerId ? deps.launcher.agentOf?.({ id: last.workerId }) ?? undefined : undefined;
-  const pick = chooseAgent(deps, at, undefined, next.recovery.otherAgent ? ranOn : undefined);
-  if (!pick.ok) {
-    report.skipped = pick.reason;
-    return null;
+  // Reading a pull request takes a while, and the loop may be turned off or the project paused meanwhile.
+  const allowed = (fresh: LoopProject) => loopGate(deps.store, deps.env).state === "on" && projectCap(fresh, now()).ok;
+  const turn: ProjectTickReport & { claimedAttemptId?: string } = report;
+  const said = report.skipped;
+  for (const next of waiting) {
+    const recovery = next.recovery!;
+    const key = `${deps.store.stateDir}:${next.task.id}`;
+    if (at.getTime() - (refused.get(key) ?? -Infinity) < ASK_AGAIN_MS) continue;
+    if (!allowed(deps.store.requireProject(slug))) return null;
+    const last = next.task.attempts.at(-1);
+    const ranOn = last?.workerId ? deps.launcher.agentOf?.({ id: last.workerId }) ?? undefined : undefined;
+    const pick = chooseAgent(deps, at, undefined, recovery.otherAgent ? ranOn : undefined);
+    if (!pick.ok) {
+      report.skipped = pick.reason;
+      return null;
+    }
+    const started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, turn, pick.agent, undefined, (fresh) => {
+      // The previous worker was polled since the choice: start only what is still Arcadia's to start.
+      const task = fresh.tasks.find((item) => item.id === next.task.id);
+      if (!task || !recoveryFor(fresh, task, failedCards(deps.store, slug)(task), deps.env)) throw new Error(`"${next.task.title}" changed meanwhile.`);
+      if (!allowed(fresh)) throw new Error("The loop or the project stopped starting work meanwhile.");
+    }, undefined, recovery);
+    if (started) {
+      report.skipped = said;
+      return started;
+    }
+    // A claimed start that failed has used this turn. One that can't start yet
+    // (its pull request moved on, say) leaves the turn to the next in line.
+    if (turn.claimedAttemptId) return null;
+    if (fixTarget(next.task)) refused.set(key, at.getTime());
   }
-  return startTask(deps, slug, next.plan.id, next.task.id, "loop", at, report, pick.agent, undefined, (fresh) => {
-    // The previous worker was polled since the choice: start only what is still Arcadia's to start.
-    const task = fresh.tasks.find((item) => item.id === next.task.id);
-    if (!task || !recoveryFor(fresh, task, failedCards(deps.store, slug)(task), deps.env)) throw new Error(`"${next.task.title}" changed meanwhile.`);
-  }, undefined, next.recovery);
+  return null;
 }
 
 /** Gives back what Arcadia took over and can't go on with: the same card opens again. `all`: nothing may start now. */

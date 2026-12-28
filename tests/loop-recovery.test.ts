@@ -317,6 +317,84 @@ describe("the rails", () => {
     expect(h.launcher.started).toHaveLength(2);
   });
 
+  const twoStuckFixes = () => {
+    const h = setup();
+    h.api.updateSettings("shop", { maxConcurrent: 2 });
+    const ids = [7, 8].map((number) => {
+      const made = h.add(`Fix PR #${number}: Header`);
+      h.api.store.updateProject("shop", (project) => {
+        project.plans.find((plan) => plan.id === made.planId)!.source = { kind: "pr-flow" };
+        const task = project.tasks.find((item) => item.id === made.id)!;
+        task.sourceId = fixSourceId({ repo: "acme/shop", number, headSha: "a1b2c3d" });
+        task.status = "failed";
+        task.attempts.push({ id: `att_${number}`, persona: "ellis", workerId: `gone-${number}`, startedAt: "2026-12-24T09:00:00Z", endedAt: `2026-12-24T1${number - 7}:00:00Z`, outcome: "failed", cause: "blocked", summary: SANDBOX, links: [], recovering: true });
+      });
+      h.launcher.results.set(`gone-${number}`, blocked(SANDBOX));
+      return made.id;
+    });
+    const read: number[] = [];
+    const heads = new Map([[7, "d4e5f6a"], [8, "a1b2c3d"]]);
+    const during = new Map<number, () => void>();
+    const readFixPr = async ({ number }: { number: number }) => {
+      read.push(number);
+      during.get(number)?.();
+      return { state: "open" as const, head: heads.get(number)!, headRef: `fix/${number}`, pushedAt: null, checks: "failing" as const, mergeableState: "blocked" };
+    };
+    return { ...h, ids, read, heads, during, tick: () => h.api.tick({ ...h.deps, readFixPr }) };
+  };
+
+  it("passes the turn on when the first stuck fix can't start because its pull request moved on", async () => {
+    const h = twoStuckFixes();
+    const report = await h.tick();
+    expect(h.launcher.started).toHaveLength(1);
+    expect(h.task(h.ids[0])).toMatchObject({ status: "failed", attempts: [{ recovering: true }] });
+    expect(h.task(h.ids[1]).status).toBe("running");
+    expect(report.projects[0].skipped).toBeNull();
+  });
+
+  it("reads a waiting fix's pull request again only after ten minutes", async () => {
+    const h = twoStuckFixes();
+    h.heads.set(8, "d4e5f6a");
+    await h.tick();
+    await h.tick();
+    expect(h.read).toEqual([7, 8]);
+    h.heads.set(8, "a1b2c3d");
+    h.wait(10);
+    await h.tick();
+    expect(h.launcher.started).toHaveLength(1);
+  });
+
+  it.each([
+    ["the loop is turned off", 7, (h: ReturnType<typeof setup>) => h.api.setEnabled(false)],
+    ["the loop is turned off", 8, (h: ReturnType<typeof setup>) => h.api.setEnabled(false)],
+    ["the project is paused", 7, (h: ReturnType<typeof setup>) => h.api.updateSettings("shop", { paused: true })],
+    ["the project is paused", 8, (h: ReturnType<typeof setup>) => h.api.updateSettings("shop", { paused: true })]
+  ] as const)("starts nothing when %s while pull request #%i is being read", async (_what, number, stop) => {
+    const h = twoStuckFixes();
+    h.during.set(number, () => stop(h));
+    await h.tick();
+    expect(h.launcher.started).toEqual([]);
+  });
+
+  it("uses one turn for one claimed start, even when that start fails", async () => {
+    const h = setup();
+    const ids = ["Fix the header", "Fix the footer"].map((title, index) => {
+      const made = h.add(title);
+      h.api.store.updateProject("shop", (project) => {
+        const task = project.tasks.find((item) => item.id === made.id)!;
+        task.status = "failed";
+        task.attempts.push({ id: `att_${index}`, persona: "ellis", workerId: `gone-${index}`, startedAt: "2026-12-24T09:00:00Z", endedAt: `2026-12-24T1${index}:00:00Z`, outcome: "failed", cause: "blocked", summary: SANDBOX, links: [], recovering: true });
+      });
+      h.launcher.results.set(`gone-${index}`, blocked(SANDBOX));
+      return made.id;
+    });
+    h.launcher.failStarts = 1;
+    await h.tick();
+    expect(h.launcher.started).toEqual([]);
+    expect(h.task(ids[0]).attempts).toHaveLength(2);
+    expect(h.task(ids[1]).attempts).toHaveLength(1);
+  });
+
   it("works from the app's watch only while the loop is on", async () => {
     const h = setup();
     h.add("Fix the header");
@@ -692,6 +770,20 @@ describe("stopped work and who has it", () => {
     // A rail that refuses leaves it exactly where it was, still asked about.
     await expect(h.api.retryStopped("shop", id, { ...h.deps, spendCheck: () => ({ ok: false as const, reason: "Spend guard: risk." }) })).rejects.toThrow(/risk/);
     expect([h.task(id).status, troubles(h)[0].who]).toEqual(["failed", "nobody"]);
+    const before = h.task(id);
+    const starts = h.api.getProject("shop").startsByDay;
+    const cards = h.api.listCards();
+    h.wait(2);
+    h.launcher.results.set("w2", null);
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/earlier worker.*still running/);
+    expect(h.task(id)).toEqual(before);
+    h.launcher.finish(2, blocked(SANDBOX));
+    h.launcher.failStarts = 1;
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/worker did not start/);
+    expect(h.task(id)).toEqual(before);
+    expect(h.api.getProject("shop").startsByDay).toEqual(starts);
+    expect(h.api.listCards()).toEqual(cards);
+    expect(troubles(h)[0]).toMatchObject({ who: "nobody", canRetry: true });
     await h.api.retryStopped("shop", id, h.deps);
     expect([h.task(id).status, h.launcher.started.length, troubles(h)]).toEqual(["running", 3, []]);
     await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/changed meanwhile/);

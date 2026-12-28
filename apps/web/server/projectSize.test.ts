@@ -27,7 +27,7 @@ describe("the parts of a project's code", () => {
 describe("reading it", () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  it("never makes a screen wait, reads again only when it is old, and keeps what it knew when git fails", async () => {
+  it("keeps the last size through a failure and retries after 30 seconds", async () => {
     let at = 0;
     let answer: string[] | null = files("src", 4);
     let reads = 0;
@@ -42,6 +42,28 @@ describe("reading it", () => {
     sizeOf("/a");
     await settle();
     expect([sizeOf("/a"), reads]).toEqual([{ parts: [4] }, 2]);
+    answer = files("src", 5);
+    at += 29_999;
+    sizeOf("/a");
+    await settle();
+    expect(reads).toBe(2);
+    at += 1;
+    expect(sizeOf("/a")).toEqual({ parts: [4] });
+    await settle();
+    expect([sizeOf("/a"), reads]).toEqual([{ parts: [5] }, 3]);
+  });
+
+  it("drops an unused checkout after an hour", async () => {
+    let at = 0;
+    const sizeOf = projectSizes(async () => files("src", 4), () => at);
+    sizeOf("/old");
+    await settle();
+    expect(sizeOf("/old")).toEqual({ parts: [4] });
+    at = 60 * 60_000;
+    sizeOf("/current");
+    expect(sizeOf("/old")).toBeNull();
+    await settle();
+    expect(sizeOf("/old")).toEqual({ parts: [4] });
   });
 
   it("says nothing of a folder that isn't a checkout", async () => {

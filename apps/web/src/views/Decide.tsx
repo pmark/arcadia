@@ -8,9 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { useAloud } from "../client/aloud.ts";
-import { catchUpProject } from "../client/catchUp.ts";
-import { useCoordinatorStatus } from "../client/coordinator.ts";
-import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
+import { notifyWrote, useBump, useOverHttp, useSource } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { AskBox } from "../components/AskBox.tsx";
@@ -19,7 +17,7 @@ import { Scope } from "../components/Scope.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { careFor, waitKey, type Decision, type Does } from "./decision.ts";
 import { draftKeyOf, Reply } from "./One.tsx";
-import { zenResult } from "./zen.ts";
+import { zenResult, zenWords } from "./zen.ts";
 
 /** A page that slept through the wait never sends late: the question comes back instead. */
 const SLEPT = "You were away, so nothing was sent.";
@@ -98,7 +96,9 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
   const label = sure?.kind === "answer" ? sure.choice.label : yes.label;
   const press = (does: Does) => (does.kind === "open" ? onOpen() : decision.confirm && does === yes.does ? onSure(does) : onSay(does));
   const noLabel = no ? no.label : "Not now";
-  const said = failed && soon.kind === "failed" ? `${result} ${soon.error.message}` : result ?? (sure
+  const error = soon?.kind === "failed" ? soon.error.message : null;
+  const plainError = zenWords(error);
+  const said = failed ? [result, plainError].filter(Boolean).join(" ") : result ?? (sure
     ? `${label}: are you sure? ${care}`
     : [project && `${project.title}.`, decision.sentence, decision.line, care, `The big button says: ${yes.label}. The other one says: ${noLabel}.`].filter(Boolean).join(" "));
   useAloud(aloud ? said : null, useOverHttp());
@@ -131,9 +131,15 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
         <h2 id="world-ask" className="t-title" tabIndex={-1}>
           <span role="status">{result ?? (sure ? `${label}: are you sure?` : decision.sentence)}</span>
         </h2>
-        {failed && soon.kind === "failed" && <p className="t-small">{soon.error.message}</p>}
+        {plainError && <p className="t-small">{plainError}</p>}
         {result === null && !sure && decision.line && <p>{decision.line}</p>}
         {result === null && care && <p className="world-care">{care}</p>}
+        {(error && !plainError) || decision.exact ? (
+          <details className="record">
+            <summary className="t-small">Details</summary>
+            <div className="plain-command t-small">{error && !plainError ? error : decision.exact}</div>
+          </details>
+        ) : null}
         <div className="world-three">{buttons}</div>
       </section>
     </Scope>
@@ -141,12 +147,12 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
 }
 
 /** Everything the operator rarely needs, in one place and out of sight until asked for. */
-export function SomethingElse({ decision, projects, at, onSay, onLater, onOpen, onClose, children }: {
+export function SomethingElse({ decision, projects, writing, onWrite, onSay, onLater, onOpen, onClose, children }: {
   /** What is being asked right now, if anything. */
   decision: Decision | null;
   projects: ProjectSummary[];
-  /** The project being looked at, for a message about no request. */
-  at: string | null;
+  writing: boolean;
+  onWrite: () => void;
   onSay: (does: Does) => void;
   onLater: () => void;
   onOpen: () => void;
@@ -158,6 +164,10 @@ export function SomethingElse({ decision, projects, at, onSay, onLater, onOpen, 
   const close = useRef(onClose);
   close.current = onClose;
   useSheetFocus(sheet, "else");
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (writing) field.current?.focus();
+  }, [writing]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) close.current();
@@ -165,25 +175,18 @@ export function SomethingElse({ decision, projects, at, onSay, onLater, onOpen, 
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const coordinator = useCoordinatorStatus(useOverHttp());
-  const people = useRead("personas", (s) => s.personas());
-  const name = people.data?.find((person) => person.id === (coordinator.persona ?? "rowan"))?.name ?? "Arcadia";
   const [sentTo, setSentTo] = useState<string | null>(null);
   const card = decision?.card ?? null;
-  const about = card ? { slug: card.project, about: { kind: "card", id: card.id } as const, label: decision!.sentence } : null;
-  const known = (slug: string | null | undefined) => projects.find((project) => project.slug === slug)?.slug ?? null;
-  // The host works out which project a message is for. Only where it can't is one chosen for it, and named.
-  const slug = about?.slug ?? known(decision?.at) ?? known(at) ?? (coordinator.route ? null : catchUpProject(null, projects));
   const titleOf = (to: string) => projects.find((project) => project.slug === to)?.title ?? to;
   return (
     <>
       <div className="scrim" aria-hidden="true" onClick={onClose} />
       <div ref={sheet} className="sheet stack-group world-else" role="dialog" aria-modal="true" aria-labelledby="world-else" tabIndex={-1}>
         <div className="spread">
-          <h2 id="world-else" className="t-title">Something else</h2>
+          <h2 id="world-else" className="t-title">{writing ? "Say anything" : "Something else"}</h2>
           <button type="button" className="btn btn-quiet" onClick={onClose}>Back</button>
         </div>
-        {decision && (
+        {!writing && decision && (
           <section className="stack" aria-label="Other answers">
             <p>{decision.sentence}</p>
             {decision.others.map((choice) => (
@@ -191,24 +194,18 @@ export function SomethingElse({ decision, projects, at, onSay, onLater, onOpen, 
             ))}
             {decision.no && <button type="button" className="btn btn-large" onClick={onLater}>Not now</button>}
             {decision.yes.does.kind !== "open" && <button type="button" className="btn" onClick={onOpen}>See all about it</button>}
-            {decision.exact && (
-              <details className="record">
-                <summary className="t-small">Exact words</summary>
-                <code className="plain-command t-small" tabIndex={0}>{decision.exact}</code>
-              </details>
-            )}
           </section>
         )}
-        {projects.length > 0 && (
-          <section className="stack" aria-label={`Message ${name}`}>
+        {writing ? (
+          <section className="stack" aria-label="Message Arcadia">
             <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
-            <AskBox slug={slug} about={about?.about} aboutLabel={about?.label} name={name} projectTitle={slug ? titleOf(slug) : undefined} titleOf={titleOf} rows={2} placeholder="Say anything" draftKey={draftKeyOf(about)} onSent={setSentTo} />
+            <AskBox slug={null} name="Arcadia" label="Message Arcadia" field={field} titleOf={titleOf} rows={2} placeholder="Say anything" draftKey={draftKeyOf(null)} onSent={setSentTo} projectChoices={projects} />
           </section>
-        )}
-        <section className="world-ways" aria-label="Other views">
+        ) : projects.length > 0 && <button type="button" className="btn" onClick={onWrite}>Say anything</button>}
+        {!writing && <section className="world-ways" aria-label="Other views">
           {children}
           <a className="btn" href={href({ name: "board", step: null, home: "full" })}>The rest of Arcadia</a>
-        </section>
+        </section>}
       </div>
     </>
   );

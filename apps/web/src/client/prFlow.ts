@@ -10,6 +10,9 @@ export interface PrFlowClient {
   act(input: PrActInput): Promise<PrActResult>;
 }
 
+/** The server answered with a refusal before it could send the move to GitHub. */
+export class PrActRefused extends Error {}
+
 export function httpPrFlow(base = ""): PrFlowClient {
   return {
     async view() {
@@ -25,7 +28,14 @@ export function httpPrFlow(base = ""): PrFlowClient {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input)
       });
-      const json = (await res.json().catch(() => ({}))) as Partial<PrActResult> & { message?: string };
+      const json = (await res.json().catch(() => ({}))) as Partial<PrActResult> & { error?: string; message?: string };
+      if (json.ok === false && json.view) return json as PrActResult;
+      const refused = (res.status === 400 && json.error === "invalid") ||
+        (res.status === 403 && json.error === "forbidden") ||
+        (res.status === 503 && json.error === "unavailable");
+      if (refused && json.message) {
+        throw new PrActRefused(json.message);
+      }
       if (!res.ok || !json.view) throw new Error(json.message ?? json.line ?? res.statusText);
       return json as PrActResult;
     }

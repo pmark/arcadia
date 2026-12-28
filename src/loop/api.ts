@@ -2194,16 +2194,7 @@ export class LoopApi {
       if (!trouble.canRetry) throw new Error(`Another try wouldn't help "${task.title}": something has to change first.`);
       const refusal = launchRefusal(full, project, this.clock()) ?? samePlanBarrier(project, task);
       if (refusal) throw new Error(refusal);
-      await this.resetTask(slug, taskId, "ready");
-      try {
-        return await launchTaskLocked(full, slug, taskId, "operator");
-      } catch (error) {
-        this.mutate(slug, (fresh) => {
-          const item = requireTask(fresh, taskId);
-          if (item.status === "ready") item.status = "failed";
-        });
-        throw error;
-      }
+      return launchTaskLocked(full, slug, taskId, "operator", undefined, undefined, undefined, task);
     });
   }
 
