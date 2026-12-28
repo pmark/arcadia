@@ -912,6 +912,14 @@ export function createLab(opts: LabOptions): Lab {
     if (!push.ok) did.push(`Committed it, but couldn't push: ${push.err}`);
   }
 
+  /** Only for the Connect Cloudflare guide: a config that can't be read never fails a change already made. */
+  const nameOf = (path: string) => {
+    try {
+      return workerName(path);
+    } catch {
+      return undefined;
+    }
+  };
   const siteViewOf = (lab: Found, did: string[]): LabSiteView => {
     const doc = readDoc(lab.path);
     if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
@@ -919,7 +927,7 @@ export function createLab(opts: LabOptions): Lab {
     const publicAddress = publishedAddress(live);
     return { ...siteView({ lab: lab.path, doc, published: live, experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` }),
       publicAddress, plays: publicAddress && live?.playCounts !== true ? "publish" : undefined,
-      publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined), siteName: workerName(lab.path) };
+      publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined), siteName: publicAddress ? undefined : nameOf(lab.path) };
   };
 
   const withPlays = async (view: LabSiteView): Promise<LabSiteView> =>

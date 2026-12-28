@@ -195,9 +195,9 @@ function ConnectCloudflare({ name }: { name: string }) {
       <p className="t-small lab-note">Your site is hosted by Cloudflare, in your own account. Its free plan is enough to start. You do this once.</p>
       <ol className="stack">
         <li>Make a free account at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer">cloudflare.com</a>.</li>
-        <li>On the computer that runs Arcadia, open Terminal and install Cloudflare's tool: <code>npm install -g wrangler</code></li>
-        <li>Then sign in with <code>wrangler login</code> and press Allow in the browser page it opens.</li>
-        <li>In Cloudflare, open Workers &amp; Pages and find Your subdomain. If yours is <code>you.workers.dev</code>, your site's address is <code>{`https://${name}.you.workers.dev`}</code>. Type it below, then press Publish.</li>
+        <li>On the computer that runs Arcadia, open a new Terminal window and install Cloudflare's tool: <code>mise exec node@22 -- npm install -g --prefix ~/.local wrangler</code></li>
+        <li>Then sign in with <code>mise exec node@22 -- wrangler login</code> and press Allow in the browser page it opens.</li>
+        <li>In Cloudflare, open Workers &amp; Pages and find Your subdomain. Your site's address is <code>{`https://${name}.<your subdomain>.workers.dev`}</code>, with your own subdomain in it. Type it below, then press Publish.</li>
       </ol>
     </details>
   );
