@@ -317,6 +317,49 @@ describe("the rails", () => {
     expect(h.launcher.started).toHaveLength(2);
   });
 
+  it("passes the turn on when the first stuck fix can't start because its pull request moved on", async () => {
+    const h = setup();
+    h.api.updateSettings("shop", { maxConcurrent: 2 });
+    const ids = [7, 8].map((number) => {
+      const made = h.add(`Fix PR #${number}: Header`);
+      h.api.store.updateProject("shop", (project) => {
+        project.plans.find((plan) => plan.id === made.planId)!.source = { kind: "pr-flow" };
+        const task = project.tasks.find((item) => item.id === made.id)!;
+        task.sourceId = fixSourceId({ repo: "acme/shop", number, headSha: "a1b2c3d" });
+        task.status = "failed";
+        task.attempts.push({ id: `att_${number}`, persona: "ellis", workerId: `gone-${number}`, startedAt: "2026-12-24T09:00:00Z", endedAt: `2026-12-24T1${number - 7}:00:00Z`, outcome: "failed", cause: "blocked", summary: SANDBOX, links: [], recovering: true });
+      });
+      return made.id;
+    });
+    h.launcher.results.set("gone-7", blocked(SANDBOX));
+    h.launcher.results.set("gone-8", blocked(SANDBOX));
+    const readFixPr = async ({ number }: { number: number }) => ({ state: "open" as const, head: number === 7 ? "d4e5f6a" : "a1b2c3d", headRef: `fix/${number}`, pushedAt: null, checks: "failing" as const, mergeableState: "blocked" });
+    const report = await h.api.tick({ ...h.deps, readFixPr });
+    expect(h.launcher.started).toHaveLength(1);
+    expect(h.task(ids[0])).toMatchObject({ status: "failed", attempts: [{ recovering: true }] });
+    expect(h.task(ids[1]).status).toBe("running");
+    expect(report.projects[0].skipped).toBeNull();
+  });
+
+  it("uses one turn for one claimed start, even when that start fails", async () => {
+    const h = setup();
+    const ids = ["Fix the header", "Fix the footer"].map((title, index) => {
+      const made = h.add(title);
+      h.api.store.updateProject("shop", (project) => {
+        const task = project.tasks.find((item) => item.id === made.id)!;
+        task.status = "failed";
+        task.attempts.push({ id: `att_${index}`, persona: "ellis", workerId: `gone-${index}`, startedAt: "2026-12-24T09:00:00Z", endedAt: `2026-12-24T1${index}:00:00Z`, outcome: "failed", cause: "blocked", summary: SANDBOX, links: [], recovering: true });
+      });
+      h.launcher.results.set(`gone-${index}`, blocked(SANDBOX));
+      return made.id;
+    });
+    h.launcher.failStarts = 1;
+    await h.tick();
+    expect(h.launcher.started).toEqual([]);
+    expect(h.task(ids[0]).attempts).toHaveLength(2);
+    expect(h.task(ids[1]).attempts).toHaveLength(1);
+  });
+
   it("works from the app's watch only while the loop is on", async () => {
     const h = setup();
     h.add("Fix the header");
