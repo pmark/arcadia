@@ -147,7 +147,8 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
   const asksFor = (project?: string) => {
     const perProject = new Map<string, number>();
     return items().filter((item) => {
-      if (settling.has(item.proposalId) || (project && item.project !== project)) return false;
+      // A card being settled stays until its settle answers, so a poll can't take it away before its result (or its recovery) arrives.
+      if (project && item.project !== project) return false;
       const n = perProject.get(item.project) ?? 0;
       perProject.set(item.project, n + 1);
       return n < MAX_ASK_CARDS;
