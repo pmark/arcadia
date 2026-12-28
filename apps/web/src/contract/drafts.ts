@@ -89,11 +89,11 @@ export function checkDraftSubmit(body: unknown): DraftSubmitBody | string {
 }
 
 /** The body of POST /drafts/consent, or why not. */
-export function checkDraftConsent(body: unknown): { project: string; scope: DraftScope; state: "on" | "off" } | string {
+export function checkDraftConsent(body: unknown): { project: string; scope: DraftScope; state: "on" | "off"; first: boolean } | string {
   const b = body as Record<string, unknown> | null;
   if (!b || typeof b !== "object") return "Send a JSON object";
   if (typeof b.project !== "string" || !SLUG.test(b.project)) return "project must be a Project slug";
   if (b.scope !== "operator" && b.scope !== "agents") return "scope must be operator or agents";
   if (b.state !== "on" && b.state !== "off") return "state must be on or off";
-  return { project: b.project, scope: b.scope, state: b.state };
+  return { project: b.project, scope: b.scope, state: b.state, first: b.first === true };
 }

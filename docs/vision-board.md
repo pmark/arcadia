@@ -212,9 +212,26 @@ has been recorded. **Walk away again** adds an attempt. Code:
 check: `node apps/web/scripts/check-walk-away.mjs` after
 `pnpm --filter arcadia-web build`.
 
-The rehearsal is sample-only. Live capture with consent, a stored working
-record and live off-duty routing aren't built. M2 isn't achieved until an
-observed return on real work is recorded and the operator recognizes it.
+### Live now in Operator (F08)
+
+**Keep an idea** opens a single box from the rover world, Zen or Focus. Type a
+sentence and save it, or choose **Say it** and speak once if the browser
+supports recognition. During a protected focus it uses that step or task's project.
+The calm view uses the project in view, then the last project visited, then
+the app's usual project fallback. You stay on the same screen and nothing
+starts.
+
+Ideas use the project's existing draft journal and capture consent. The
+verified operator first chooses whether to allow capture for that project.
+The question records no words, and a refusal leaves them in the box. With
+consent, the text is kept verbatim on that project's **Back burner**. Open
+the shelf to bring it back, including after an app restart. A save links
+earlier ideas on the same shelf with shared wording. Ideas stay parked until
+you look at them.
+
+The walk-away rehearsal still uses sample data for its specific PR trigger,
+working record and off-duty routing. M2 isn't achieved until an observed
+return on real work is recorded and the operator recognizes it.
 
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 

@@ -60,7 +60,7 @@ export const draftClient = {
   },
   submit: (project: string, baseRevision: number, ops: DraftOp[], requestId = draftRequestId()) =>
     post<DraftReceipt>(DRAFTS_SUBMIT_PATH, { project, requestId, baseRevision, ops }),
-  consent: (project: string, scope: DraftScope, state: "on" | "off") => post<DraftView>(DRAFTS_CONSENT_PATH, { project, scope, state }),
+  consent: (project: string, scope: DraftScope, state: "on" | "off", first = false) => post<DraftView>(DRAFTS_CONSENT_PATH, { project, scope, state, first }),
   async why(project: string, item: string): Promise<DraftWhy> {
     const res = await fetch(`${OPERATOR_API_PREFIX}${DRAFTS_WHY_PATH}?project=${encodeURIComponent(project)}&item=${encodeURIComponent(item)}`);
     const json = (await res.json().catch(() => ({}))) as DraftWhy & { message?: string };

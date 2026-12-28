@@ -14,6 +14,7 @@ import { protectFocus } from "../client/protectedFocus.ts";
 import type { About, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
+import { PassingIdea } from "../components/PassingIdea.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
@@ -329,6 +330,7 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
         }}
       />
       {/* The merge sheet, opened by the front's own link; its floating button stays off this screen. */}
+      <PassingIdea project={projects.find(({ slug }) => slug === catchUpProject(front ? frontProject(front) : null, projects))} />
       <MergeDock button={false} />
     </div>
   );
