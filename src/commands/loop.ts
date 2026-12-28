@@ -975,6 +975,7 @@ export function workspaceBackupFor(loopApi: LoopApi, env: NodeJS.ProcessEnv = pr
     const problem = backupStopped(home, readWorkspaceBackupConfig(configFile), now);
     const { alertedAt } = readBackupState(home);
     if (!problem || !ping || quietNow(config, now) || (alertedAt && now.getTime() - Date.parse(alertedAt) < 24 * 60 * 60_000)) return;
+    if (loopApi.holdFocusNotices([{ id: "workspace-backup", title: problem, project: "Arcadia" }])) return;
     await ping({ message: problem, link: config.appUrl ?? null, kind: "attention", rung: 1 });
     writeBackupState(home, { ...readBackupState(home), alertedAt: now.toISOString() });
   };

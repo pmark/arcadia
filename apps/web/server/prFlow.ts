@@ -46,7 +46,7 @@ import {
   type PrFile
 } from "../../../src/loop/prFlow.ts";
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
-import type { ConversationMessage } from "../src/contract/operator.ts";
+import type { ConversationMessage, FocusRecap } from "../src/contract/operator.ts";
 import { onHold, PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
 import { FixAlreadyOver } from "../../../src/loop/prCustody.ts";
 import type { ConversationLog } from "./coordinator.ts";
@@ -55,6 +55,7 @@ import type { ReviewGate, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
 
 /** The slice of LoopApi the PR flow needs. */
 export interface PrFlowApiLike {
+  holdFocusNotices?(notices: FocusRecap["held"]): boolean;
   prFlowLedger(): FlowLedger;
   savePrFlowLedger(ledger: FlowLedger): void;
   prFixing(slug: string, pr: { repo: string; number: number; headSha: string }): boolean;
@@ -512,13 +513,18 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       return all.filter((pr) => !merged.has(prKey(pr)));
     };
     prs = unmerged(prs);
-    const quiet = opts.quietNow?.(at) === true;
+    const nextEscalation = { ...ledger, escalation: { ...ledger.escalation } };
+    const ping = escalate(nextEscalation, prs, at, opts.appUrl);
+    const held = ping && opts.ping && opts.api.holdFocusNotices?.(prs.filter(waitsOnOperator).map((pr) => ({
+      id: `pr:${prKey(pr)}`, title: pr.title, project: slugOf.get(prKey(pr)) ?? pr.repo
+    })));
+    const quiet = held || opts.quietNow?.(at) === true;
     if (quiet) holdEscalation(ledger, prs);
-    const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
+    else ledger.escalation = nextEscalation.escalation;
     // Kept to ask about again; placing the open ones lets go of the rest.
     for (const [key, was] of asked) ledger.prs[key] = was;
     opts.api.savePrFlowLedger(ledger);
-    if (ping && opts.ping) {
+    if (ping && !quiet && opts.ping) {
       try {
         await opts.ping(ping);
         opts.onLog?.(`PR flow: pinged (rung ${ping.rung}): ${ping.message}`);

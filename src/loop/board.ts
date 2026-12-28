@@ -85,6 +85,10 @@ export interface BoardStep {
   completedProject?: string;
   /** Explicit time of a known consequence for delaying this step. */
   consequenceAt?: string;
+  /** Recorded harm already reaching customers while the linked decision waits. */
+  customerHarm?: string;
+  /** What happens if the operator waits past consequenceAt. */
+  waitingCost?: string;
   /** You steps: indexes of instructions ticked off. */
   checked?: number[];
   /** When the host last changed `checked`, strictly increasing per step: a device keeps a read only when it isn't older than its own save. */
@@ -414,6 +418,10 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
     if (typeof item.consequenceAt === "string" && Number.isFinite(Date.parse(item.consequenceAt))) {
       step.consequenceAt = new Date(item.consequenceAt).toISOString();
     }
+    const customerHarm = optText(item.customerHarm, `Step ${code} customer harm`, 200);
+    const waitingCost = optText(item.waitingCost, `Step ${code} cost of waiting`, 200);
+    if (customerHarm) step.customerHarm = customerHarm;
+    if (waitingCost) step.waitingCost = waitingCost;
     const prs = stepPrs(item.prs, step.title, repoOf.get(project), code);
     if (prs.length > 0) step.prs = prs;
     if (kind === "you") {

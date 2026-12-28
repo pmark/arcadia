@@ -47,7 +47,7 @@ const priority = {
 } as unknown as HostWorkPriority;
 
 let root: Root | null = null;
-async function draw() {
+async function draw(overrides: Partial<OperatorSource> = {}) {
   const fixtures = createFixtureSource({ latencyMs: 0 });
   const source: OperatorSource = {
     ...fixtures,
@@ -60,7 +60,8 @@ async function draw() {
       const plan = { id: "launch", moduleId: null, title: "Open Number Trek to paying families", outcome: "Families can pay and play on launch day.", status: "approved", proposalId: null, priority: 1, approvedAt: null } as LoopProject["plans"][number];
       const task = { id: "launch-t1", planId: "launch", title: "Add Terms and Refund pages", acceptance: [], persona: "ellis", status: "ready", dependsOn: [], order: 0, attempts: [], openCardId: null, boardCode: "NT-2" } as LoopProject["tasks"][number];
       return { ...project, plans: [...project.plans, plan], tasks: [...project.tasks, task] };
-    }
+    },
+    ...overrides
   };
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root!.render(<SourceProvider source={source}><App labs={false} /></SourceProvider>));
@@ -97,6 +98,44 @@ afterEach(async () => {
 });
 
 describe("protecting a focus", () => {
+  it("keeps the room display passive when the host is protecting focus", async () => {
+    history.replaceState(null, "", "#/display");
+    const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
+    await draw({ protectedFocus: async () => ({ period, alert: null }) });
+    expect(document.querySelector(".protected-focus")).not.toBeNull();
+    expect(document.querySelector(".protected-focus button, .protected-focus a, canvas")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/NumberTrek|Protected step|Terms and Refund/);
+  });
+
+  it("keeps routine work out of the live view, shows a host-authorized interruption and opens the return summary", async () => {
+    const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
+    const alert = { cardId: card.id, title: card.title, why: "Its consequence is due before your planned return.",
+      dueAt: "2026-12-29T17:30:00.000Z", waitingCost: "Confirmation emails miss the launch." };
+    const endFocus = vi.fn(async () => ({
+      held: [{ id: "routine", title: "Routine update", project: "arcadia" }, { id: "blocker", title: "Blocker that can wait", project: "ppn" }],
+      unanswered: [alert],
+      gaps: [{ from: CHANGED, to: DUE }]
+    })).mockRejectedValueOnce(new TypeError("Connection interrupted"));
+    await draw({ protectedFocus: async () => ({ period, alert }), endFocus });
+    expect(document.querySelector(".protected-focus")).not.toBeNull();
+    expect(document.querySelector(".chrome")).toBeNull();
+    expect(document.querySelector("[role='alert']")?.textContent).toContain("Confirmation emails miss the launch.");
+    expect(document.querySelector("[role='alert'] time")?.getAttribute("datetime")).toBe(alert.dueAt);
+    expect(document.body.textContent).not.toMatch(/Routine update|Blocker that can wait|Private Practice Now/);
+    expect(endFocus).not.toHaveBeenCalled();
+    await press("Review decision");
+    expect(document.body.textContent).toContain("Short");
+    await press("End focus");
+    expect(endFocus).toHaveBeenCalledTimes(2);
+    expect(endFocus).toHaveBeenCalledWith(CHANGED);
+    expect(document.querySelector("h1")?.textContent).toBe("Back from focus");
+    expect(document.body.textContent).toContain("2 held updates");
+    expect(document.body.textContent).toContain("Routine update");
+    expect(document.body.textContent).toContain("Blocker that can wait");
+    expect(document.querySelector("[aria-label='Urgent decisions still open']")?.textContent).toContain(card.title);
+    expect(document.querySelector("[aria-label='Unknown coverage'] time")?.getAttribute("datetime")).toBe(CHANGED);
+  });
+
   it("starts from the calm screen's item in front and shows only the step, its outcome and why the rest can wait", async () => {
     adoptOneScreenLink("?one=1");
     await draw();

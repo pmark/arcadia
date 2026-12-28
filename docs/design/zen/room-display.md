@@ -44,6 +44,10 @@ merge button, catch-up control, voice or announcer. It never changes view by
 itself and never takes over scrolling. Its words refresh with each portfolio
 read and each minute.
 
+During a shared protected focus, the room display shows a quiet placeholder.
+An urgent decision adds a cue to check Operator. Project names, the protected
+step and decision details stay off the room display, and it has no focus controls.
+
 With Private off, the tiles and index show the latest verified achievement or
 **Proof unknown**. Arcadia uses the Vision Board's M0.6 proof
 and the later landmarks' confirmed use and operator recognition. Find the

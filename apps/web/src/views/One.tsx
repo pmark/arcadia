@@ -10,7 +10,7 @@
  * decided in views/one.ts.
  */
 import { useEffect, useRef, useState } from "react";
-import { protectFocus } from "../client/protectedFocus.ts";
+import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import type { About, Board, BoardStep, DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { catchUpProject } from "../client/catchUp.ts";
@@ -440,9 +440,7 @@ function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }:
           <div className="row one-quiet">
             {protectable && (
               // The whole app becomes the protected view until the operator ends it (App.tsx, views/ProtectedFocus.tsx).
-              <button type="button" className="btn btn-quiet" onClick={() => protectFocus({ kind: protectable.kind, id: protectable.id, project: protectable.project, title })}>
-                Protect this focus
-              </button>
+              <ProtectFocusButton quiet target={{ kind: protectable.kind, id: protectable.id, project: protectable.project, title }} />
             )}
             {!onOpenStep && (
               <button type="button" className="btn btn-quiet" onClick={onLater}>
