@@ -43,6 +43,7 @@
     "logs": "bash scripts/logs.sh",
     "dashboard:build": "pnpm --filter arcadia-dashboard build",
     "test:e2e": "playwright test",
+    "test:browser": "node apps/web/scripts/browser-check.mjs",
     "smoke": "tsx scripts/smoke.ts",
     "verify:package-boundary": "node scripts/verify-intelligence-package-exports.mjs",
     "bridge:worktree": "node scripts/bridge-worktree-deps.mjs",

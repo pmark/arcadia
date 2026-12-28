@@ -25,7 +25,7 @@
  * wide); REDUCED_MOTION=1 runs with reduced motion; DIST=<dir> checks
  * another build.
  */
-import { chromium } from "@playwright/test";
+import { launchCheckBrowser } from "./check-browser.mjs";
 import { readFile, mkdir } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -303,7 +303,7 @@ async function contrast(browser) {
 }
 
 const which = process.argv[2] ?? "all";
-const browser = await chromium.launch();
+const browser = await launchCheckBrowser();
 try {
   if (which === "floating" || which === "all") await floating(browser);
   if (which === "targets" || which === "all") await targets(browser);

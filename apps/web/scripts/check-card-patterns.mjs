@@ -1,12 +1,16 @@
 /** Build the operator app first. The browser reads the bundle through route interception. */
 import { readFile } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { pathToFileURL } from "node:url";
+import { expect } from "@playwright/test";
+import { launchCheckBrowser } from "./check-browser.mjs";
 
 const origin = "http://card-patterns.test";
-const dist = new URL("../dist/", import.meta.url);
+// Another build of the app (ARCADIA_WEB_DIST), or the one in dist; SHOTS=<dir> moves the screenshots.
+const dist = process.env.ARCADIA_WEB_DIST ? pathToFileURL(`${process.env.ARCADIA_WEB_DIST}/`) : new URL("../dist/", import.meta.url);
+const shots = process.env.SHOTS ?? "test-results/card-patterns";
 const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", svg: "image/svg+xml" };
 const sizes = { phone: { width: 390, height: 844 }, tablet: { width: 768, height: 1024 }, desktop: { width: 1440, height: 900 } };
-const browser = await chromium.launch();
+const browser = await launchCheckBrowser();
 
 try {
   for (const colorScheme of ["light", "dark"]) {
@@ -25,7 +29,7 @@ try {
           await route.fulfill({ status: 404 });
         }
       });
-      const capture = (state) => page.screenshot({ path: `test-results/card-patterns/${device}-${colorScheme}-${state}.png` });
+      const capture = (state) => page.screenshot({ path: `${shots}/${device}-${colorScheme}-${state}.png` });
       await page.goto(`${origin}/#/projects`);
       const shimmer = page.locator(".reading-card .card-shimmer").first();
       await expect(shimmer).toBeVisible();
