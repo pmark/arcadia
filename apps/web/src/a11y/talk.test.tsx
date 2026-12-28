@@ -165,7 +165,7 @@ describe("push-to-talk to the coordinator", () => {
       expect(await operatorSaid(source, "Is the site live yet")).toBe(true);
       expect(spoken).toContain("Sending to Rowan: Is the site live yet");
       expect(spoken.filter((t) => t.startsWith("Rowan replied")), spoken.join(" | ")).toEqual([
-        "Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+        "Rowan replied in Private Practice Now: I saved your message in this sample project."
       ]);
       expect(talkButton().getAttribute("aria-pressed")).toBe("false");
     }, 60_000);
@@ -201,13 +201,15 @@ describe("push-to-talk to the coordinator", () => {
     await mountRoom(source);
     await until(() => !!talkButton(), () => "No Talk button in the room.");
     const button = talkButton();
-    const key = (type: "keydown" | "keyup") => act(async () => void button.dispatchEvent(new KeyboardEvent(type, { key: " ", bubbles: true, cancelable: true })));
-    await key("keydown");
-    await key("keyup");
+    const tap = () => act(async () => {
+      // A tap is shorter than the hold threshold, regardless of how long React takes to flush.
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      button.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true, cancelable: true }));
+    });
+    await tap();
     expect(button.getAttribute("aria-pressed"), "still listening after a quick press").toBe("true");
     await act(async () => FakeRecognition.last!.hear("Add a task for the invoices"));
-    await key("keydown");
-    await key("keyup");
+    await tap();
     await until(() => spoken.some((t) => t.startsWith("Rowan replied")), () => `Spoken: ${spoken.join(" | ")}`);
     expect(await operatorSaid(source, "Add a task for the invoices")).toBe(true);
   }, 60_000);

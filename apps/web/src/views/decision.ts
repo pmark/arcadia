@@ -6,7 +6,7 @@
  */
 import type { DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { askedPlainly, frontProject, frontTitle, inPlainWords, type Front } from "./one.ts";
-import { zenAskView, type ZenChoice } from "./zen.ts";
+import { zenAskView, zenWords, type ZenChoice } from "./zen.ts";
 
 export type Does =
   | { kind: "answer"; card: DecisionCard; choice: ZenChoice }
@@ -48,11 +48,11 @@ export function careOf(card: DecisionCard, choice: Pick<ZenChoice, "label" | "co
   if (!plain?.request) return WEIGHTY.test(`${card.title} ${choice.label} ${choice.consequence}`) ? "Arcadia can't say for certain what this costs, who sees it, or whether it can be undone." : "";
   const said = [];
   if (/^unknown/i.test(plain.cost)) said.push("Arcadia can't tell what it costs.");
-  else if (!/^(?:free|nothing|usually nothing|no cost)/i.test(plain.cost)) said.push(`It costs ${small(plain.cost)}.`);
+  else if (!/^(?:free|nothing|usually nothing|no cost)/i.test(plain.cost)) said.push(zenWords(plain.cost) ? `It costs ${small(plain.cost)}.` : "Check what it costs before saying yes.");
   if (/^unknown/i.test(plain.seenBy)) said.push("Arcadia can't tell who will see it.");
-  else if (/everyone|customer|subscriber|visit|follow|reviewer|people/i.test(plain.seenBy)) said.push(`Seen by ${small(plain.seenBy)}.`);
+  else if (/everyone|customer|subscriber|visit|follow|reviewer|people/i.test(plain.seenBy)) said.push(zenWords(plain.seenBy) ? `Seen by ${small(plain.seenBy)}.` : "Check who will see it before saying yes.");
   if (/^unknown/i.test(plain.undo)) said.push("Arcadia can't tell whether it can be undone.");
-  else if (!/^(?:yes|nothing changes)/i.test(plain.undo)) said.push(`Can it be undone? ${sentenceOf(plain.undo)}`);
+  else if (!/^(?:yes|nothing changes)/i.test(plain.undo)) said.push(zenWords(plain.undo) ? `Can it be undone? ${sentenceOf(plain.undo)}` : "Check whether it can be undone before saying yes.");
   return said.join(" ");
 }
 
@@ -73,9 +73,11 @@ function askOf(card: DecisionCard, key: string, projects: ProjectSummary[]): Dec
   const go = recommended ?? (safe || left.length === 1 ? left[0] : undefined);
   if (!go) return { ...base, confirm: view.confirm, yes: SHOW, others: all };
   const care = go.optionId === null ? "" : careOf(card, go);
+  const consequence = inPlainWords(go.consequence, projects, "");
   return {
     ...base,
-    line: inPlainWords(go.consequence, projects, "").title || view.line,
+    line: consequence.title || view.line,
+    exact: base.exact ?? (go.consequence.trim() ? consequence.exact ?? null : null),
     care,
     confirm: view.confirm || (care !== "" && !card.plain?.request),
     yes: { label: go.label, does: does(go) },
@@ -98,7 +100,12 @@ export const waitKey = ({ key, card }: Decision): string => card?.id ?? key;
 export function decisionOf(front: Exclude<Front, { kind: "merge" }>, projects: ProjectSummary[]): Decision {
   const base = { key: front.key, project: frontProject(front), at: frontProject(front), line: "", care: "", confirm: false, no: null, others: [], card: null, exact: null };
   if (front.kind === "ask") return askOf(front.card, front.key, projects);
-  if (front.kind === "cause") return { ...base, at: front.cause.members[0]?.card.project ?? null, sentence: front.cause.title, line: front.cause.body, yes: SHOW };
+  if (front.kind === "cause") {
+    const { title, body } = front.cause;
+    const headline = inPlainWords(title, projects, "Several things need the same help.");
+    const line = inPlainWords(body, projects, "");
+    return { ...base, at: front.cause.members[0]?.card.project ?? null, sentence: headline.title, line: line.title, yes: SHOW, exact: [headline.exact, line.exact].filter(Boolean).join("\n") || null };
+  }
   if (front.kind === "work" && front.stopped) {
     const { taskId, canRetry } = front.stopped;
     const { title, exact } = inPlainWords(frontTitle(front), projects, "One step");

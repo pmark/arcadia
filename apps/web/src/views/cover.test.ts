@@ -23,8 +23,8 @@ describe("the glass over the merge button", () => {
 
   it("says who has it at every stage, and never leaves a problem to nobody", () => {
     const at = (extra: Partial<FlowPr>) => coverOf(flow(pr(extra)))!;
-    expect(at({ stage: "reviewing", owner: "sage" }).said).toMatch(/^Sage/);
-    expect(at({ stage: "needs-review", owner: "sage", move: "review" }).said).toMatch(/^Sage/);
+    expect(at({ stage: "reviewing", owner: "sage" }).said).toBe("Someone is looking it over to catch mistakes.");
+    expect(at({ stage: "needs-review", owner: "sage", move: "review" }).said).toBe("It still needs a second look to catch mistakes.");
     expect(at({ stage: "needs-review", owner: "sage", move: "review", review: { state: "failed", at: "", why: "" } as never })).toMatchObject({ now: "Second look failed", fix: { number: 212 } });
     expect(at({ stage: "needs-fix", owner: "ellis", fixing: true })).toMatchObject({ now: "Fixing it", fix: null });
     expect(at({ stage: "needs-fix", owner: "ellis", move: "fix" })).toMatchObject({ now: "Needs a fix", fix: { number: 212 } });
@@ -32,6 +32,16 @@ describe("the glass over the merge button", () => {
     expect(at({ checks: "failing", why: "GitHub isn't starting the checks." })).toMatchObject({ now: "Stuck", said: "GitHub isn't starting the checks." });
     expect(at({ draft: true, stage: "draft", owner: "author", title: "On hold: Bigger photos" }).now).toBe("On hold");
     expect(at({ draft: true, stage: "draft", owner: "author", title: "WIP: Bigger photos" }).now).not.toBe("On hold");
+  });
+
+  it("keeps the technical title and reason in details", () => {
+    const title = "Update CI on branch loop/task_test";
+    const why = "GitHub didn't start the check suite for commit 02bc746.";
+    expect(coverOf(flow(pr({ title, why, checks: "failing" })))).toMatchObject({
+      title: "A change in progress",
+      said: "Something needs attention before this can go ahead.",
+      exact: `${title}\n${why}`
+    });
   });
 
   it("lights only what is on record", () => {

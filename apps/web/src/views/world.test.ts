@@ -158,7 +158,7 @@ describe("launches and what lasts", () => {
     const old = pads([pr(1, "a", { stage: "stale", move: "archive" }), pr(2, "a", { owner: "arcadia" })], [], [], 1);
     expect(old.rovers[0].pad.ready).toEqual([]);
     expect(old.launch).toBeNull();
-    expect(old.home?.title).toBe("One old change waits for you to merge it or put it away.");
+    expect(old.home?.title).toBe("One old change needs your attention. Open it to see what you can do.");
   });
 
   it("launches only what the host says was merged since the last look", () => {
