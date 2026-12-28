@@ -101,8 +101,8 @@ everything a piece saves stays on the phone.
 2. `node scripts/build-app.mjs` writes `app/`. It names every experiment it
    left out and why. The usual reason is a library from a CDN: an app holds
    all its own code, so keep a copy of the library in the experiment's folder.
-3. The first time, in `app/`: `npm install`, `npx cap add ios`, and
-   `npm run icons`. For Android too, `npx cap add android`.
+3. The first time, in `app/`: `npm install`, `npx cap add ios`, for Android
+   too `npx cap add android`, and then `npm run icons`.
 4. `npm run ios` opens it in Xcode, `npm run android` in Android Studio. Press
    run there to play it on a phone.
 

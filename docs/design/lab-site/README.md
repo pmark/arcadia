@@ -86,9 +86,9 @@ The operator's words (2026-12-28): "I want to be able to adapt a Lab site to be 
 
 `scripts/build-app.mjs` turns the shown experiments into the web files of one Capacitor app, in the Lab's `app/`. It reuses this builder for what may leave, so rules 1, 2 and 6 hold unchanged. Building sends nothing to a store; that stays the operator's own press.
 
-- **All of it is inside.** A piece that loads code or styles from the internet is left out, named. Every piece's page carries a policy that allows only the app's own files, so it works with no connection and sends nothing anywhere. Plays are not counted.
+- **All of it is inside.** A piece that loads code or styles from the internet is left out, named. Every piece's page carries a policy that allows only the app's own files, so it works with no connection. (A worker a piece starts from a file of its own is the one thing that policy doesn't hold.) The app itself sends nothing anywhere, and plays are not counted.
 - **Rule 3 is different here.** A piece runs in a frame of the app's own origin, not an opaque one. Capacitor's web view sends no CORS headers for the app's files, so in an opaque frame module scripts and fonts fail and `localStorage` is lost. A piece could therefore reach the app's page and another piece's saves. Everything in the app is the operator's own, chosen and shipped by them; a borrowed piece is never in it.
-- **Saves outlive the web view.** `lab.*` and `localStorage` are both kept in the app's settings store, which the system doesn't clear when space runs low.
+- **Saves outlive the web view.** `lab.*` and `localStorage` are both kept, apart for each piece, in the app's settings store, which the system doesn't clear when space runs low.
 
 ## 10. Done when it holds together
 

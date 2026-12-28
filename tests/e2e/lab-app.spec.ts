@@ -44,7 +44,10 @@ test.beforeAll(async () => {
   put("experiments/kites/index.html", PIECE);
   put("experiments/kites/part.js", "document.body.dataset.module = 'ran';");
   put("experiments/kites/experiment.json", JSON.stringify({ title: "Kites", about: "Fly one." }));
-  put("site/site.json", JSON.stringify({ version: 1, look: "night", pieces: [{ id: "kites", shown: true, type: "game" }, { id: "hello", shown: true }] }));
+  put("experiments/rocks/index.html", PIECE.replace('"90"', '"5"').replaceAll("Kites", "Rocks").replace("<script type", "<button id=\"wipe\" onclick=\"localStorage.clear()\">Wipe</button><script type"));
+  put("experiments/rocks/part.js", "");
+  put("experiments/rocks/experiment.json", JSON.stringify({ title: "Rocks" }));
+  put("site/site.json", JSON.stringify({ version: 1, look: "night", pieces: [{ id: "kites", shown: true, type: "game" }, { id: "rocks", shown: true }, { id: "hello", shown: true }] }));
   put("site/app.json", JSON.stringify({ version: 1, name: "Pocket Arcade", id: "com.example.arcade" }));
   const { folder } = buildApp(lab);
   server = createServer((req, res) => {
@@ -90,13 +93,29 @@ test("plays a piece with its modules and no internet, and finds both kinds of sa
   await expect(piece.locator("#net")).toHaveText("refused");
   await piece.locator("#save").click();
   await expect(piece.locator("#was")).toHaveText("3,90");
-  await expect.poll(() => Object.fromEntries(prefs)).toEqual({ "lab:kites:level": "3", "local:best": "90" });
+  await expect.poll(() => Object.fromEntries(prefs)).toEqual({ "lab:kites:level": "3", "local:kites:best": "90" });
   await page.context().close();
 
   page = await start(prefs);
   await page.getByRole("button", { name: "Kites" }).click();
   piece = page.frameLocator("#stage iframe");
   await expect(piece.locator("#was")).toHaveText("3,90");
+  await page.context().close();
+});
+
+test("two pieces that save under the same names keep their own, and one that clears its saves clears only those", async () => {
+  const prefs = new Map<string, string>();
+  const page = await start(prefs);
+  const piece = page.frameLocator("#stage iframe");
+  for (const [name, mine] of [["Kites", "3,90"], ["Rocks", "3,5"]]) {
+    await page.getByRole("button", { name }).click();
+    await expect(piece.locator("#was")).toHaveText(",");
+    await piece.locator("#save").click();
+    await expect(piece.locator("#was")).toHaveText(mine);
+    if (name === "Rocks") await piece.locator("#wipe").click();
+    await page.getByRole("button", { name: "Back" }).click();
+  }
+  await expect.poll(() => Object.fromEntries(prefs)).toEqual({ "lab:kites:level": "3", "local:kites:best": "90", "lab:rocks:level": "3" });
   await page.context().close();
 });
 

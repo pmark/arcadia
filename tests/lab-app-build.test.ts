@@ -1,10 +1,10 @@
 // The phone app built from a Lab's site (templates/lab/scripts/build-app.mjs): what is in it,
 // what is left out and why. Nothing here runs Capacitor or sends anything to a store.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildApp, loadsFromInternet, withPolicy } from "../templates/lab/scripts/build-app.mjs";
+import { buildApp, loadsFromInternet, pieceInApp } from "../templates/lab/scripts/build-app.mjs";
 
 const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
 const dirs: string[] = [];
@@ -69,6 +69,24 @@ describe("the phone app", () => {
     expect(existsSync(path.join(dir, "app/www/stale.js"))).toBe(false);
   });
 
+  it("keeps Capacitor settings added by hand, and follows no link in or out of the Lab", () => {
+    const { dir, put } = lab();
+    buildApp(dir);
+    const config = JSON.parse(read(dir, "capacitor.config.json"));
+    put("app/capacitor.config.json", JSON.stringify({ ...config, appName: "Old", ios: { ...config.ios, scheme: "Mine" }, plugins: { SplashScreen: { launchAutoHide: false } } }));
+    buildApp(dir);
+    expect(JSON.parse(read(dir, "capacitor.config.json"))).toMatchObject({ appName: "Pocket Arcade", ios: { scheme: "Mine", contentInset: "never" }, plugins: { SplashScreen: { launchAutoHide: false }, SystemBars: { style: "DARK" } } });
+    const outside = path.join(dir, "../outside");
+    writeFileSync(outside, "OUTSIDE");
+    symlinkSync(outside, path.join(dir, "site/app-icon.png"));
+    expect(buildApp(dir).left.join("\n")).toMatch(/app-icon\.png is a link/);
+    expect(existsSync(path.join(dir, "app/assets/icon.png"))).toBe(false);
+    rmSync(path.join(dir, "app/capacitor.config.json"));
+    symlinkSync(outside, path.join(dir, "app/capacitor.config.json"));
+    expect(() => buildApp(dir)).toThrow(/capacitor\.config\.json is a link/);
+    expect(readFileSync(outside, "utf8")).toBe("OUTSIDE");
+  });
+
   it("refuses, with a reason, a missing or unusable app.json, an empty app and an id its project wasn't made for", () => {
     expect(() => buildApp(lab(null).dir)).toThrow(/There is no site\/app\.json yet/);
     for (const id of [undefined, "arcade", "com.my-app.x", "com.9lives.x"]) expect(() => buildApp(lab({ name: "A", id }).dir)).toThrow(/needs an "id"/);
@@ -89,14 +107,17 @@ describe("the phone app", () => {
       `<script type="importmap">{"imports":{"three":"https://cdn.example/three.js"}}</script>`,
       `import * as THREE from "https://cdn.example/three.js";`,
       `const p = await import("https://cdn.example/p.js")`,
-      `@import url("https://fonts.example/css");`
+      `@import url("https://fonts.example/css");`,
+      "await import(`https://cdn.example/p.js`)",
+      `new Worker("https://cdn.example/w.js")`
     ])
       expect(loadsFromInternet(loads), loads).toMatch(/example/);
-    for (const fine of [`<a href="https://example.com">x</a>`, `<link rel="canonical" href="https://example.com/">`, `<svg xmlns="http://www.w3.org/2000/svg">`, `<script src="./a.js"></script>`, `import "./a.js"; // see https://example.com`]) expect(loadsFromInternet(fine), fine).toBeUndefined();
+    for (const fine of [`<a href="https://example.com">x</a>`, `<link rel="canonical" href="https://example.com/">`, `<svg xmlns="http://www.w3.org/2000/svg">`, `<script src="./a.js"></script>`, `<!-- <script src="https://cdn.example/a.js"></script> -->`, `import "./a.js"; // see https://example.com`]) expect(loadsFromInternet(fine), fine).toBeUndefined();
   });
 
   it("puts the policy first in a page with no head of its own", () => {
-    expect(withPolicy("<!doctype html><p>Hi")).toMatch(/^<!doctype html><meta http-equiv/);
-    expect(withPolicy("<p>Hi")).toMatch(/^<meta http-equiv/);
+    expect(pieceInApp("<!doctype html><p>Hi", "a")).toMatch(/^<!doctype html><meta http-equiv/);
+    expect(pieceInApp("<p>Hi", "a")).toMatch(/^<meta http-equiv/);
+    expect(pieceInApp("<!doctype html><!-- <head> --><html><head><p>Hi", "a")).toMatch(/--><html><head><meta http-equiv/);
   });
 });

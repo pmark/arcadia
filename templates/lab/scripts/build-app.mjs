@@ -18,7 +18,7 @@ import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildSite, listFiles } from "./build-site.mjs";
+import { buildSite, listFiles, plainFile } from "./build-site.mjs";
 import { escape, readLook, siteCss } from "./site/pages.mjs";
 
 const HERE = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
@@ -36,7 +36,7 @@ const PACKAGE = {
   scripts: {
     ios: "cap sync ios && cap open ios",
     android: "cap sync android && cap open android",
-    icons: "capacitor-assets generate"
+    icons: "capacitor-assets generate --ios --android"
   },
   engines: { node: ">=24" },
   dependencies: {
@@ -53,6 +53,7 @@ const PACKAGE = {
 export function readApp(lab) {
   const file = join(lab, "site", "app.json");
   if (!existsSync(file)) throw new Error('There is no site/app.json yet. Start with { "version": 1, "name": "My Arcade", "id": "com.example.arcade" }; the id can never change once the app is in a store');
+  if (!plainFile(lab, "site", "app.json")) throw new Error("site/app.json is a link; put the file itself there");
   let app;
   try {
     app = JSON.parse(readFileSync(file, "utf8"));
@@ -67,30 +68,60 @@ export function readApp(lab) {
   return { ...app, name: text(app.name), line: text(app.line) };
 }
 
-const REMOTE = String.raw`(?:https?:)?//[^"'\s)]+`;
+const REMOTE = String.raw`(?:https?:)?//[^"'\x60\s)]+`;
 /** Ways a page asks the internet for code or styles. A plain link to a web page isn't one. */
 const LOADS = [
   new RegExp(String.raw`<script\b[^>]*\ssrc\s*=\s*["']?(${REMOTE})`, "i"),
   new RegExp(String.raw`<link\b(?=[^>]*\brel\s*=\s*["']?(?:stylesheet|modulepreload|preload))[^>]*\shref\s*=\s*["']?(${REMOTE})`, "i"),
   new RegExp(String.raw`<script\b[^>]*importmap[^>]*>[^<]*["'](${REMOTE})`, "i"),
-  new RegExp(String.raw`\b(?:from|import)\s*\(?\s*["'](${REMOTE})`),
+  new RegExp(String.raw`\b(?:from|import|importScripts|Worker)\s*\(?\s*["'\x60](${REMOTE})`),
   new RegExp(String.raw`@import\s+(?:url\(\s*)?["']?(${REMOTE})`, "i")
 ];
+/** Comments blanked, every character in its place. */
+const uncommented = (html) => html.replace(/<!--[^]*?-->/g, (c) => " ".repeat(c.length));
 /** The first address `source` loads code or styles from, if any. */
 export function loadsFromInternet(source) {
+  const live = uncommented(source);
   for (const pattern of LOADS) {
-    const found = pattern.exec(source);
+    const found = pattern.exec(live);
     if (found) return found[1];
   }
   return undefined;
 }
 
-/** A piece's page with the policy ahead of everything in it that could load. */
-export function withPolicy(html) {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${PIECE_POLICY}">`;
-  const at = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
+/**
+ * Runs in a piece's page before its own code: `localStorage` becomes the piece's own part of the app's, so two games
+ * that both keep "best" don't share it, and one that clears it clears only its own.
+ */
+function ownStorage(piece) {
+  const all = window.localStorage;
+  const mine = `${piece}:`;
+  const names = () => Object.keys(all).filter((k) => k.startsWith(mine)).map((k) => k.slice(mine.length));
+  const api = {
+    getItem: (k) => all.getItem(mine + k),
+    setItem: (k, v) => all.setItem(mine + k, v),
+    removeItem: (k) => all.removeItem(mine + k),
+    clear: () => names().forEach((k) => all.removeItem(mine + k)),
+    key: (i) => names()[i] ?? null
+  };
+  const view = new Proxy({}, {
+    get: (_, k) => (k === "length" ? names().length : typeof k !== "string" ? undefined : (api[k] ?? api.getItem(k) ?? undefined)),
+    set: (_, k, v) => (api.setItem(k, v), true),
+    has: (_, k) => k in api || names().includes(k),
+    deleteProperty: (_, k) => (api.removeItem(k), true),
+    ownKeys: () => names(),
+    getOwnPropertyDescriptor: (_, k) => (names().includes(k) ? { value: api.getItem(k), writable: true, enumerable: true, configurable: true } : undefined)
+  });
+  Object.defineProperty(window, "localStorage", { value: view, configurable: true });
+}
+
+/** A piece's page with the policy and its own storage ahead of everything in it that could load. */
+export function pieceInApp(html, id) {
+  const first = `<meta http-equiv="Content-Security-Policy" content="${PIECE_POLICY}"><script>(${ownStorage})(${JSON.stringify(id)})</script>`;
+  const live = uncommented(html);
+  const at = /<head\b[^>]*>/i.exec(live) ?? /<html\b[^>]*>/i.exec(live) ?? /^\s*<!doctype[^>]*>/i.exec(live);
   const end = at ? at.index + at[0].length : 0;
-  return `${html.slice(0, end)}${meta}${html.slice(end)}`;
+  return `${html.slice(0, end)}${first}${html.slice(end)}`;
 }
 
 function arcadePage(app, pieces, look) {
@@ -145,7 +176,9 @@ export function buildApp(lab) {
   const app = readApp(lab);
   const folder = join(lab, "app");
   const www = join(folder, "www");
-  for (const path of [folder, www]) if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`${path} is a link; take it away and build again`);
+  const config = join(folder, "capacitor.config.json");
+  for (const path of [folder, www, config, ...["package.json", ".gitignore", "assets", "assets/icon.png"].map((f) => join(folder, f))])
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link; take it away and build again`);
   checkProjects(folder, app.id);
   const scratch = mkdtempSync(join(tmpdir(), "lab-app-"));
   const work = join(folder, `.www-${process.pid}`);
@@ -175,7 +208,7 @@ export function buildApp(lab) {
         continue;
       }
       cpSync(from, join(work, "pieces", id), { recursive: true });
-      for (const [f, source] of pages) if (/\.html?$/i.test(f)) writeFileSync(join(work, "pieces", id, f), withPolicy(source));
+      for (const [f, source] of pages) if (/\.html?$/i.test(f)) writeFileSync(join(work, "pieces", id, f), pieceInApp(source, id));
       if (piece.cover) {
         mkdirSync(join(work, "covers"), { recursive: true });
         copyFileSync(join(site, piece.cover), join(work, piece.cover));
@@ -191,11 +224,23 @@ export function buildApp(lab) {
     writeFileSync(join(work, "shell.js"), HERE("./site/shell.js"));
     rmSync(www, { recursive: true, force: true });
     renameSync(work, www);
-    writeFileSync(join(folder, "capacitor.config.json"), `${JSON.stringify({ appId: app.id, appName: app.name, webDir: "www", backgroundColor: look.colors.paper, ios: { contentInset: "never", scrollEnabled: false }, plugins: { SystemBars: { insetsHandling: "css", style: look.scheme === "dark" ? "DARK" : "LIGHT" } } }, null, 2)}\n`);
+    // Settings added by hand stay; the ones that come from app.json and the look are always the builder's.
+    const old = existsSync(config) ? JSON.parse(readFileSync(config, "utf8")) : {};
+    const settings = {
+      ...old,
+      appId: app.id,
+      appName: app.name,
+      webDir: "www",
+      backgroundColor: look.colors.paper,
+      ios: { contentInset: "never", scrollEnabled: false, ...old.ios },
+      plugins: { ...old.plugins, SystemBars: { insetsHandling: "css", ...old.plugins?.SystemBars, style: look.scheme === "dark" ? "DARK" : "LIGHT" } }
+    };
+    writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
     if (!existsSync(join(folder, "package.json"))) writeFileSync(join(folder, "package.json"), `${JSON.stringify({ name: app.id.split(".").at(-1).toLowerCase(), ...PACKAGE }, null, 2)}\n`);
     if (!existsSync(join(folder, ".gitignore"))) writeFileSync(join(folder, ".gitignore"), "node_modules/\n/www/\n/.www-*/\n");
     const icon = join(lab, "site", "app-icon.png");
-    if (existsSync(icon)) {
+    if (existsSync(icon) && !plainFile(lab, "site", "app-icon.png")) left.push("site/app-icon.png is a link, so it isn't used; put the picture itself there");
+    else if (existsSync(icon)) {
       mkdirSync(join(folder, "assets"), { recursive: true });
       copyFileSync(icon, join(folder, "assets", "icon.png"));
     } else left.push("site/app-icon.png (1024 by 1024) is missing, so the app has Capacitor's own icon, which a store won't take");

@@ -227,7 +227,7 @@ export function readPost(source) {
 const inside = (root, full) => full === root || full.startsWith(root + sep);
 
 /** Public inputs must be regular files with no links at any level below the Lab. */
-function plainFile(lab, ...parts) {
+export function plainFile(lab, ...parts) {
   const root = realpathSync(lab);
   const path = join(root, ...parts);
   const st = lstatSync(path);
