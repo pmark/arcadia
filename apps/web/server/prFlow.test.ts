@@ -265,6 +265,14 @@ describe("PR flow sweep", () => {
 });
 
 describe("PR flow presses", () => {
+  it("refuses a merge when the change closed without merging", async () => {
+    const h = harness({ pull: { state: "closed", merged: false } });
+    await h.flow.sweep();
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result).toMatchObject({ ok: false, line: "#12 is already closed.", view: { prs: [] } });
+    expect(h.calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+
   it("merges at the head the operator saw, after a passing review", async () => {
     const h = harness();
     await h.flow.sweep();

@@ -692,6 +692,20 @@ describe("stopped work and who has it", () => {
     // A rail that refuses leaves it exactly where it was, still asked about.
     await expect(h.api.retryStopped("shop", id, { ...h.deps, spendCheck: () => ({ ok: false as const, reason: "Spend guard: risk." }) })).rejects.toThrow(/risk/);
     expect([h.task(id).status, troubles(h)[0].who]).toEqual(["failed", "nobody"]);
+    const before = h.task(id);
+    const starts = h.api.getProject("shop").startsByDay;
+    const cards = h.api.listCards();
+    h.wait(2);
+    h.launcher.results.set("w2", null);
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/earlier worker.*still running/);
+    expect(h.task(id)).toEqual(before);
+    h.launcher.finish(2, blocked(SANDBOX));
+    h.launcher.failStarts = 1;
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/worker did not start/);
+    expect(h.task(id)).toEqual(before);
+    expect(h.api.getProject("shop").startsByDay).toEqual(starts);
+    expect(h.api.listCards()).toEqual(cards);
+    expect(troubles(h)[0]).toMatchObject({ who: "nobody", canRetry: true });
     await h.api.retryStopped("shop", id, h.deps);
     expect([h.task(id).status, h.launcher.started.length, troubles(h)]).toEqual(["running", 3, []]);
     await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/changed meanwhile/);

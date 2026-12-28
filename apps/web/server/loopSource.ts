@@ -476,12 +476,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     portfolio: () =>
       Promise.resolve().then((): Portfolio => {
-        const cards = api.listCards({ open: true });
+        const needsYou = new Set<string>();
+        const failedCards = new Map<string, DecisionCard[]>();
+        for (const card of api.listCards()) {
+          if (needsYouNow(card)) needsYou.add(card.project);
+          if (card.kind !== "failed") continue;
+          const group = failedCards.get(card.project);
+          if (group) group.push(card);
+          else failedCards.set(card.project, [card]);
+        }
         // The shared switch, not this process's own flag: the timer's process may be the one that tries again.
         const switches = api.switches?.();
         const loopOn = !!switches?.enabled && !switches.killed;
-        // Answered cards count too: they say whether Arcadia took the failure over.
-        const troubles = (p: LoopProject) => p.tasks.some((t) => t.status === "failed") ? troublesOf(p as Parameters<typeof troublesOf>[0], api.listCards({ project: p.slug }), loopOn) : [];
         const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
           if (s.unavailable) return {
             slug: s.slug, title: s.title, brand: null, icon: null, summary: s.unavailable, unavailable: s.unavailable,
@@ -490,7 +496,6 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             milestoneEvidence: { status: "unknown" }
           };
           const p = project(s.slug);
-          const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
           const wait = !p.settings.paused && active && s.counts.ready > 0 ? s.blockedBy : null;
           const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
@@ -503,7 +508,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             size: sizeOf(s.slug, p.repoPath),
             summary: p.settings.paused ? "Paused." : (wait ?? active?.outcome ?? s.blockedBy ?? "Nothing planned."),
             summaryIsWait: !!wait,
-            health: needsYou ? "attention" : projectHealth(p),
+            health: needsYou.has(s.slug) ? "attention" : projectHealth(p),
             openCards: s.openCards,
             counts: s.counts,
             paused: p.settings.paused,
@@ -511,7 +516,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             tries: triesOf(p.tasks),
-            troubles: troubles(p),
+            troubles: troublesOf(p as Parameters<typeof troublesOf>[0], failedCards.get(p.slug) ?? [], loopOn),
             plans: planCounts(p),
             lastDone: lastFinished(p.tasks),
             milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }

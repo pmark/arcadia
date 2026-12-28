@@ -48,6 +48,8 @@ export function partsOf(paths: readonly string[]): number[] {
 }
 
 const FRESH_MS = 15 * 60_000;
+const RETRY_MS = 30_000;
+const IDLE_MS = 60 * 60_000;
 
 /** Tracked file names of a checkout; null when git can't say. */
 export type ListFiles = (repoPath: string) => Promise<string[] | null>;
@@ -57,23 +59,27 @@ const gitFiles: ListFiles = (repoPath) =>
   });
 
 /**
- * Sizes read in the background and kept a quarter of an hour, so no screen
- * waits for git. Null until the first read ends, or when it failed: the base
- * then goes by the steps on record.
+ * Sizes read in the background, so no screen waits for git. A failure keeps
+ * the last size and gets a shorter retry. Unused entries age out.
  */
 export function projectSizes(list: ListFiles = gitFiles, now: () => number = Date.now): (repoPath: string) => ProjectSize | null {
-  const known = new Map<string, { size: ProjectSize | null; at: number; reading: boolean }>();
+  const known = new Map<string, { size: ProjectSize | null; nextRead: number; seen: number; reading: boolean }>();
   // One checkout at a time, so many projects at once are no spike.
   let line: Promise<unknown> = Promise.resolve();
   return (repoPath) => {
-    const had = known.get(repoPath) ?? { size: null, at: -Infinity, reading: false };
+    const at = now();
+    for (const [path, entry] of known) {
+      if (!entry.reading && at - entry.seen >= IDLE_MS) known.delete(path);
+    }
+    const had = known.get(repoPath) ?? { size: null, nextRead: -Infinity, seen: at, reading: false };
+    had.seen = at;
     known.set(repoPath, had);
-    if (!had.reading && now() - had.at > FRESH_MS) {
+    if (!had.reading && at >= had.nextRead) {
       had.reading = true;
       line = line.then(() => list(repoPath)).catch(() => null).then((paths) => {
         // A failed read keeps what was known.
         if (paths) had.size = { parts: partsOf(paths) };
-        had.at = now();
+        had.nextRead = now() + (paths ? FRESH_MS : RETRY_MS);
         had.reading = false;
       });
     }

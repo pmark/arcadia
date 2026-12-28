@@ -3,6 +3,7 @@ import { PR_FLOW_OFF, type FlowPr, type PrActInput, type PrActResult } from "../
 import { groundedWords, sequenceWords, withLaunches } from "../views/launching.ts";
 import type { World } from "../views/world.ts";
 import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches, type Launch } from "./launches.ts";
+import { httpPrFlow } from "./prFlow.ts";
 
 // The store without React: the hook hands over the snapshot.
 vi.mock("react", async (real) => ({ ...(await real<typeof import("react")>()), useSyncExternalStore: (_: unknown, get: () => unknown) => get() }));
@@ -14,6 +15,7 @@ const landed = (...numbers: number[]) => ({ ...PR_FLOW_OFF, landed: numbers.map(
 const said = (ok: boolean, line: string, ...numbers: number[]): PrActResult => ({ ok, line, view: landed(...numbers) });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   hearLanded(landed(...now().map(({ pr: { number } }) => number)));
   forgetLaunches();
 });
@@ -41,6 +43,15 @@ describe("approved merges", () => {
     const act = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(said(true, "", 2));
     await startLaunches([pr(1), pr(2)], act, () => {});
     expect(states()).toEqual([[1, "waiting"], [2, "launched"]]);
+  });
+
+  it("reports a host refusal as held and keeps the reason", async () => {
+    const line = "The PR flow is off on this host";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "unavailable", message: line }, { status: 503 })));
+    const client = httpPrFlow();
+    await startLaunches([pr(1)], (input) => client.act(input), () => {});
+    expect(now()).toMatchObject([{ state: "held", line }]);
+    expect(groundedWords(now(), [], { prs: [], canFix: false })?.lines[0]).toContain(`Merge refused. ${line}`);
   });
 
   it("never sends one twice while it is under way, and adds later ones to the same line", async () => {
@@ -72,16 +83,16 @@ describe("launches in the scene", () => {
 
   it("says what stayed down, once the rest is done", () => {
     const all = [launch(1, "launched"), launch(2, "waiting"), launch(3, "held", "It clashes with a newer change.")];
-    expect(sequenceWords(all)).toBe("1 of 3 merged. 1 waiting for GitHub. 1 held on the ground.");
+    expect(sequenceWords(all)).toBe("1 of 3 merged. 1 waiting for GitHub. 1 refused.");
     expect(groundedWords([...all, launch(4, "queued")], [], { prs: [], canFix: true })).toBeNull();
     expect(groundedWords([launch(1, "launched")], [], { prs: [], canFix: true })).toBeNull();
-    expect(groundedWords(all, [], { prs: [], canFix: true })).toMatchObject({ title: "2 changes didn't launch.", lines: ["“Finished change 2”: GitHub hasn't confirmed it. If it does, it launches by itself.", "“Finished change 3”: It clashes with a newer change. It's no longer on Arcadia's list of open changes."] });
+    expect(groundedWords(all, [], { prs: [], canFix: true })).toMatchObject({ title: "2 changes didn't launch.", lines: ["“Finished change 2”: GitHub hasn't confirmed it. If it does, it launches by itself.", "“Finished change 3”: Merge refused. It clashes with a newer change. It's no longer on Arcadia's list of open changes."] });
   });
 
   it("names who has a change that didn't launch, and offers a next move only when nobody has it", () => {
     const now = (over: Partial<FlowPr>, canFix = true) => {
       const said = groundedWords([launch(3, "held", "It clashes with a newer change.")], [], { prs: [{ ...pr(3), stage: "needs-fix", owner: "ellis", move: "fix", ...over }], canFix })!;
-      return [said.lines[0].replace("It clashes with a newer change. ", ""), said.again.length, said.fix.length];
+      return [said.lines[0].replace("Merge refused. It clashes with a newer change. ", ""), said.again.length, said.fix.length];
     };
     expect(now({ stage: "ready", owner: "operator", move: "merge" })).toEqual(["You can try it again.", 1, 0]);
     expect(now({})).toEqual(["Nobody is on it yet. An agent can fix it.", 0, 1]);

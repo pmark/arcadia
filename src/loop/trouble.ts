@@ -32,6 +32,10 @@ export function canRetry(project: LoopProject, task: LoopTask, env: NodeJS.Proce
 
 /** `cards`: this project's, answered ones too. `on`: the loop is on, so Arcadia's own tries do start. */
 export function troublesOf(project: LoopProject, cards: readonly DecisionCard[], on: boolean, env: NodeJS.ProcessEnv = process.env): Trouble[] {
+  const failures = new Map<string, DecisionCard>();
+  for (const card of cards) {
+    if (card.kind === "failed" && !failures.has(card.questionKey)) failures.set(card.questionKey, card);
+  }
   return project.tasks.flatMap((task): Trouble[] => {
     // The operator chose to keep it for later, so nothing is wrong and nobody is asked again.
     if (task.withdrawn || task.onHold || task.status !== "failed") return [];
@@ -40,7 +44,7 @@ export function troublesOf(project: LoopProject, cards: readonly DecisionCard[],
     // Set aside on purpose, or accepted as it is: nothing is wrong.
     if (settled === "accepted" || settled === "stood-down") return [];
     const base = { taskId: task.id, title: task.title };
-    const card = cards.find((item) => item.kind === "failed" && item.questionKey === `task:${task.id}:failed:${attempt?.id ?? "none"}`) ?? null;
+    const card = failures.get(`task:${task.id}:failed:${attempt?.id ?? "none"}`) ?? null;
     // Its question is already in front of the operator.
     if (card && !card.answer) return [];
     const next = on && recoveryOn(env) && !project.settings.paused ? recoveryFor(project, task, card, env) : null;

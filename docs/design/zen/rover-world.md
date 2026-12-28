@@ -126,8 +126,10 @@ very basic for a new project, more for one with "lots of modules or systems".
   Arcadia worked on it. So the host counts the separate parts of the code git
   tracks in the project's folder, and the files in each
   (`apps/web/server/projectSize.ts`). It reads file names, never contents, in
-  the background, and again after a quarter of an hour. Tests, documents,
-  generated files and other people's code are left out.
+  the background, and again after a quarter of an hour. A failed read keeps
+  the last size and can retry after 30 seconds. The host drops sizes unused
+  for an hour on the next lookup. Tests, documents, generated files and other
+  people's code are left out.
 - One building is one part, taller for a bigger one, 24 at most. The middle is
   a tent, then a dome that grows: camp, outpost, station, settlement, city.
   The step is decided by all parts together, each doubling in files counting as

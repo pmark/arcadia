@@ -29,6 +29,6 @@ describe("the list's facts", () => {
 
 it("leaves board codes out of a title, and keeps other words with a dash", () => {
   expect(plainTitle("Failed: DEPLOY-0FCC9645C8: Deploy 16 merged changes")).toBe("Deploy 16 merged changes");
-  expect(plainTitle("NT-3: Add the settings")).toBe("Add the settings");
+  expect(plainTitle("Blocked: PROJ-123: Add the settings")).toBe("PROJ-123: Add the settings");
   expect(plainTitle("Re-do: the header")).toBe("Re-do: the header");
 });
