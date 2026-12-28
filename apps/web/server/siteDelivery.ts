@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { openSync, closeSync, constants, fstatSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { secretsFilePath } from "../../../src/loop/push.js";
 import { OperatorError } from "../src/contract/operator.ts";
@@ -9,7 +9,7 @@ import { writeWhole } from "./labSite.ts";
 import { addressProblem, fetchPublic, type FetchOptions } from "./publicFetch.ts";
 
 const ADDRESS_HELP = "Enter the site's full HTTPS address using your workers.dev subdomain or a domain already on your Cloudflare account.";
-const LOGIN_HELP = "Connect Cloudflare on the Operator host by signing in to Wrangler or adding a Cloudflare API token to Arcadia's owner-only keys file.";
+export const LOGIN_HELP = "Connect Cloudflare on the Operator host by signing in to Wrangler or adding a Cloudflare API token to Arcadia's owner-only keys file.";
 const fail = (message: string) => new OperatorError("conflict", message);
 const KEYS = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL"];
 
@@ -28,6 +28,9 @@ export function siteAddress(value: unknown): URL {
 /** Only the Wrangler child receives keys; its output is consumed here and never forwarded. */
 function wranglerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const child = Object.fromEntries(["HOME", "USER", "PATH", "TMPDIR", "XDG_CONFIG_HOME"].map((key) => [key, env[key]]));
+  // The Connect Cloudflare guide installs Wrangler in ~/.local, and Wrangler starts with `env node`: both are
+  // found even when Arcadia wasn't started from a shell that has them on its PATH.
+  child.PATH = [env.PATH, env.HOME && join(env.HOME, ".local/bin"), dirname(process.execPath)].filter(Boolean).join(delimiter);
   child.CI = "1";
   child.WRANGLER_SEND_METRICS = "false";
   child.WRANGLER_LOG_LEVEL = "none";

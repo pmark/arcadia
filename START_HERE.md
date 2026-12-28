@@ -50,6 +50,8 @@ up when you need it.
   push only runs checks. On the public site, each visitor's saves stay in
   their own browser on that device. Press
   **Publish** to review the address and changes, then **Confirm Publish**.
+  The first time, open **First time? Connect Cloudflare** above the address:
+  a free account, one install, one sign-in, and your address.
   The app shows the public link once it verifies the new version. If it can't,
   it tries to put the version that was live before back and says whether it did.
   Reopen **Your site** to see approximate plays and minutes since Monday (UTC)

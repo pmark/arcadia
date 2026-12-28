@@ -91,8 +91,8 @@ export class LabStore {
 async function hot(request, env, store) {
   const file = await env.ASSETS.fetch(request);
   if (file.status !== 200 || !env.STORE) return file;
-  const { pieces } = await file.clone().json();
   try {
+    const { pieces } = await file.clone().json();
     const titles = new Map(pieces.map((p) => [p.id, p.title]));
     const rows = await (await store().fetch(new Request("https://counts/hot"))).json();
     return Response.json({ pieces: rows.filter((r) => titles.has(r.id)).map((r) => ({ ...r, title: titles.get(r.id) })) }, { headers: { "cache-control": "public, max-age=300" } });
