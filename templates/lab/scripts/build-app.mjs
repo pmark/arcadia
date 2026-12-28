@@ -77,11 +77,14 @@ const LOADS = [
   new RegExp(String.raw`\b(?:from|import|importScripts|Worker)\s*\(?\s*["'\x60](${REMOTE})`),
   new RegExp(String.raw`@import\s+(?:url\(\s*)?["']?(${REMOTE})`, "i")
 ];
-/** Comments blanked, every character in its place. */
-const uncommented = (html) => html.replace(/<!--[^]*?-->/g, (c) => " ".repeat(c.length));
+const blank = (c) => " ".repeat(c.length);
+/** A page's comments blanked, every character in its place. */
+const uncommented = (html) => html.replace(/<!--[^]*?-->/g, blank);
+/** The same for code, but only comments that start a line: elsewhere the marks may be inside text, as in "image/*". */
+const uncommentedCode = (source) => source.replace(/^[ \t]*\/\*[^]*?\*\//gm, blank).replace(/^[ \t]*\/\/.*$/gm, blank);
 /** The first address `source` loads code or styles from, if any. */
 export function loadsFromInternet(source) {
-  const live = uncommented(source);
+  const live = uncommentedCode(uncommented(source));
   for (const pattern of LOADS) {
     const found = pattern.exec(live);
     if (found) return found[1];
@@ -119,7 +122,8 @@ function ownStorage(piece) {
 export function pieceInApp(html, id) {
   // The charset goes first: it counts only near the top of a page, and a phone sends none with the file.
   const first = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PIECE_POLICY}"><script>(${ownStorage})(${JSON.stringify(id)})</script>`;
-  const live = uncommented(html);
+  // A script may hold the text "<head>" too.
+  const live = uncommented(html).replace(/(<script\b[^>]*>)([^]*?)(?=<\/script)/gi, (_, tag, code) => tag + blank(code));
   const at = /<head\b[^>]*>/i.exec(live) ?? /<html\b[^>]*>/i.exec(live) ?? /^\s*<!doctype[^>]*>/i.exec(live);
   const end = at ? at.index + at[0].length : 0;
   return `${html.slice(0, end)}${first}${html.slice(end)}`;
@@ -208,6 +212,11 @@ export function buildApp(lab) {
       }
       const from = join(site, "pieces", id);
       const pages = listFiles(from).filter((f) => /\.(html?|m?js|css)$/i.test(f)).map((f) => [f, readFileSync(join(from, f), "utf8")]);
+      const sharedPage = shared.find((f) => /\.html?$/i.test(f) && pages.some(([, source]) => source.includes(`_lab/${f}`)));
+      if (sharedPage) {
+        left.push(`${id} opens the shared page _lab/${sharedPage}, which can't keep one piece's saves apart from another's; keep a copy of it in the experiment's folder. Left out of the app`);
+        continue;
+      }
       const uses = shared.filter((f) => /\.(m?js|css)$/i.test(f) && pages.some(([, source]) => source.includes(`_lab/${f}`))).map((f) => [`_lab/${f}`, readFileSync(join(work, "pieces", "_lab", f), "utf8")]);
       const remote = [...pages, ...uses].map(([f, source]) => [f, loadsFromInternet(source)]).find(([, address]) => address);
       if (remote) {

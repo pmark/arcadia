@@ -123,4 +123,21 @@ describe("the phone app", () => {
     expect(pieceInApp("<p>Hi", "a")).toMatch(/^<meta charset="utf-8"><meta http-equiv/);
     expect(pieceInApp("<!doctype html><!-- <head> --><html><head><p>Hi", "a")).toMatch(/--><html><head><meta charset="utf-8"><meta http-equiv/);
   });
+
+  it("leaves out a piece that opens a page shared by several, whose saves it couldn't keep apart", () => {
+    const { dir, put } = lab();
+    put("experiments/_lab/widget.html", "<script>localStorage.clear()</script>");
+    put("experiments/rush/index.html", '<!doctype html><iframe src="../_lab/widget.html"></iframe>');
+    const { pieces, left } = buildApp(dir);
+    expect(pieces).toEqual(["hello"]);
+    expect(left.join("\n")).toMatch(/rush opens the shared page _lab\/widget\.html/);
+  });
+
+  it("reads past comments in code, and text in a script that looks like a tag", () => {
+    expect(loadsFromInternet('// import "https://cdn.example/old.js";\n  /* @import "https://cdn.example/old.css"; */')).toBeUndefined();
+    expect(loadsFromInternet('const a = "image/*";\nimport "https://cdn.example/new.js"; /* x */')).toBe("https://cdn.example/new.js");
+    const script = '<script>const t="<head>";</script>';
+    expect(pieceInApp(`<!doctype html>${script}`, "a")).toMatch(/^<!doctype html><meta charset="utf-8">/);
+    expect(pieceInApp(`<!doctype html>${script}`, "a").endsWith(script)).toBe(true);
+  });
 });

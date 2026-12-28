@@ -22,7 +22,11 @@
 
   /** One piece's lab.get, lab.set, lab.remove and lab.keys, in the app's settings store. */
   function store(piece) {
-    if (!kept) return window.LabShell.idbStore(window.indexedDB, piece);
+    if (!kept) {
+      var idb = null;
+      try { idb = window.indexedDB; } catch { /* a browser that keeps nothing for this page */ }
+      return window.LabShell.idbStore(idb, piece);
+    }
     var mine = "lab:" + piece + ":";
     return {
       get: function (key) { return kept.get({ key: mine + key }).then(function (r) { return r.value; }); },
@@ -44,7 +48,7 @@
         return kept.get({ key: k }).then(function (saved) {
           var key = k.slice(LOCAL.length);
           if (saved.value !== null && localStorage.getItem(key) === null) localStorage.setItem(key, saved.value);
-        });
+        }).catch(function () { /* one that can't be put back doesn't hold up the others */ });
       }));
     }).catch(function () { /* the pieces still play, from what the web view kept */ });
   }
