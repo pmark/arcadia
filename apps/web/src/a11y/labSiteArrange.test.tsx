@@ -143,6 +143,50 @@ describe("Add to your site", () => {
     expect(document.querySelector('[aria-labelledby="site-borrow-head"]')).toBeNull();
   });
 
+  it("adds the address it read as a link, and drops the list when the box changes", async () => {
+    const ui = await draw("front");
+    await ui.show("add");
+    const box = () => document.querySelector<HTMLTextAreaElement>("textarea")!;
+    const list = () => document.querySelector('[aria-labelledby="site-borrow-head"]');
+    await type(box(), "https://juniper.example/");
+    await press(document.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    expect(list()).not.toBeNull();
+    await type(box(), "https://kites.example/shop");
+    expect(list()).toBeNull();
+    await type(box(), "https://juniper.example/");
+    await press(document.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    await press([...list()!.querySelectorAll("button")].find((b) => b.textContent === "Add it as a link instead")!);
+    expect(ui.sent.at(-1)).toEqual({ op: "add-link", address: "https://juniper.example/" });
+  });
+
+  it("still tries an address as a link when its list can't be read", async () => {
+    const sent: SiteChange[] = [];
+    const view = await fixtureLabSite().open();
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById("root")!);
+    await act(async () => root!.render(<AddScreen view={view} busy={false} change={async (c) => (sent.push(c), false)} />));
+    await type(document.querySelector<HTMLTextAreaElement>("textarea")!, "https://kites.example/shop");
+    await press(document.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    expect(sent.map((c) => c.op)).toEqual(["read-site", "add-link"]);
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("https://kites.example/shop");
+  });
+
+  it("gives the same piece borrowed twice its own name each time, so taking one off leaves the other", async () => {
+    const client = fixtureLabSite();
+    await client.change({ op: "borrow", address: "https://juniper.example/", piece: "comet" });
+    const second = await client.change({ op: "borrow", address: "https://juniper.example/", piece: "comet" });
+    const { view } = await client.change(second.undo!);
+    expect(view.pieces.filter((p) => p.kind === "borrowed" && p.title === "Pocket Comet")).toHaveLength(1);
+  });
+
+  it("still draws a borrowed piece whose saved address is broken, so it can be taken off", async () => {
+    const piece = { id: "comet", kind: "borrowed" as const, title: "Pocket Comet", shown: true, embed: true, status: "live" as const, cover: null, line: null, date: null, words: null, address: "not an address", maker: "Juniper" };
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById("root")!);
+    await act(async () => root!.render(<ul><BorrowedRow piece={piece} busy={false} change={async () => false} /></ul>));
+    expect(document.body.textContent).toContain("running from its maker's site");
+  });
+
   it("names a borrowed piece's maker and where it runs, and hides it in one tap", async () => {
     const sent: SiteChange[] = [];
     const piece = { id: "comet", kind: "borrowed" as const, title: "<b>Pocket Comet</b>", shown: true, embed: true, status: "live" as const, cover: null, line: null, date: null, words: null, address: "https://juniper.example/comet/", maker: "Juniper" };

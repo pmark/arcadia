@@ -57,6 +57,8 @@ function SiteScreen() {
     setError(null);
     try {
       const report = await client.change(c);
+      // Reading another site changes nothing here, so Undo, the preview and the publish review stay.
+      if (c.op === "read-site") return report;
       setView(report.view);
       setDid(report.did);
       setUndo(report.undo ?? null);
@@ -419,16 +421,22 @@ export function Arrange({ view, pageId, busy, change, undo, words, setWords }: {
 export function AddScreen({ view, busy, change }: { view: LabSiteView; busy: boolean; change: Change }) {
   const [box, setBox] = useState("");
   const [title, setTitle] = useState("");
-  const [found, setFound] = useState<BorrowableSite | null>(null);
+  const [found, setFound] = useState<{ at: string; site: BorrowableSite } | null>(null);
+  // The box can't change while its address is being read, so what comes back is always about what it shows.
+  const [reading, setReading] = useState(false);
   const address = /^https:\/\/\S+$/.test(box.trim());
   const done = (ok: unknown) => ok && (setBox(""), setTitle(""), setFound(null));
-  const addLink = () => void change({ op: "add-link", address: box.trim() }).then(done);
-  // An address is first read as another Arcadia site; one that isn't is added as a link.
+  const addLink = (at: string) => void change({ op: "add-link", address: at }).then(done);
+  // An address is first read as another Arcadia site. One that isn't, or whose list can't be read, is added as a
+  // link, which checks the address itself.
   const submit = () => {
     if (!address) return void change({ op: "add-post", words: box.trim(), ...(title.trim() ? { title: title.trim() } : {}) }).then(done);
-    void change({ op: "read-site", address: box.trim() }).then((report) => {
-      if (report && report.found) setFound(report.found);
-      else if (report) addLink();
+    const at = box.trim();
+    setReading(true);
+    void change({ op: "read-site", address: at }).then((report) => {
+      setReading(false);
+      if (report && report.found) setFound({ at, site: report.found });
+      else addLink(at);
     });
   };
   const links = view.pieces.filter((p) => p.kind === "link");
@@ -439,7 +447,7 @@ export function AddScreen({ view, busy, change }: { view: LabSiteView; busy: boo
       <form className="panel stack" onSubmit={(e) => (e.preventDefault(), box.trim() && submit())}>
         <label className="stack">
           <span className="t-label">An https: address, or a post</span>
-          <textarea className="field" rows={4} maxLength={4000} value={box} onChange={(e) => setBox(e.target.value)} placeholder="https://… or what you want to say" />
+          <textarea className="field" rows={4} maxLength={4000} value={box} readOnly={reading} onChange={(e) => (setBox(e.target.value), setFound(null))} placeholder="https://… or what you want to say" />
         </label>
         {!address && box.trim() && (
           <label className="stack">
@@ -451,7 +459,7 @@ export function AddScreen({ view, busy, change }: { view: LabSiteView; busy: boo
           <button type="submit" className="btn btn-primary" disabled={busy || !box.trim()}>{address ? "Add" : "Add the post"}</button>
         </div>
       </form>
-      {found && <BorrowList site={found} busy={busy} borrow={(piece) => void change({ op: "borrow", address: found.address, piece }).then(done)} asLink={addLink} />}
+      {found && <BorrowList site={found.site} busy={busy} borrow={(piece) => void change({ op: "borrow", address: found.site.address, piece }).then(done)} asLink={() => addLink(found.at)} />}
       {links.length > 0 && (
         <section className="panel stack lab-list" aria-labelledby="site-links-head">
           <h2 className="t-heading" id="site-links-head">Links</h2>
@@ -544,7 +552,7 @@ export function BorrowList({ site, busy, borrow, asLink }: { site: BorrowableSit
 
 /** A borrowed piece: who made it and where it runs, a switch to hide it in one tap, and Take off. */
 export function BorrowedRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
-  const host = p.address ? new URL(p.address).host : "its maker's site";
+  const host = (p.address && URL.canParse(p.address) && new URL(p.address).host) || "its maker's site";
   return (
     <li className="panel-sunken stack lab-row">
       <div className="row site-piece">

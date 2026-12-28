@@ -67,16 +67,44 @@
   for (var b = 0; b < borrowed.length; b++) (lists[borrowed[b].getAttribute("data-borrow")] = lists[borrowed[b].getAttribute("data-borrow")] || []).push(borrowed[b]);
   for (var list in lists) ask(list, lists[list]);
 
-  // Every element of one borrowed piece leaves together: its card and its gallery stop.
-  function leave(el) {
+  // In a gallery's strip, the stops after the open one.
+  var after = [];
+  for (var stop_ = document.querySelector('.strip a[aria-current="true"]'); stop_ && (stop_ = stop_.nextElementSibling); ) after.push(stop_);
+
+  // Every element of one borrowed piece leaves together: its card and its gallery stop. `silent`: its maker still
+  // offers it, but its frame never said it was there.
+  function leave(el, silent) {
     var all = document.querySelectorAll("[data-borrow]");
-    for (var n = 0; n < all.length; n++) if (all[n].getAttribute("data-borrow") === el.getAttribute("data-borrow") && all[n].getAttribute("data-from") === el.getAttribute("data-from")) all[n].remove();
-    // A gallery whose large piece left opens its next stop instead of an empty space.
-    var gallery = document.querySelector(".gallery");
-    if (gallery && !gallery.querySelector("article")) {
-      var next = document.querySelector(".strip a:not([data-borrow])");
-      if (next) location.replace(next.href);
+    for (var n = 0; n < all.length; n++)
+      if (all[n].getAttribute("data-borrow") === el.getAttribute("data-borrow") && all[n].getAttribute("data-from") === el.getAttribute("data-from")) {
+        if (all[n].tagName === "A") skip(all[n]);
+        all[n].remove();
+      }
+    reopen(silent);
+  }
+
+  // Previous and Next pass over a stop that is leaving, or go when there's none beyond it.
+  function skip(stop) {
+    var steps = document.querySelectorAll(".gallery a.quiet");
+    for (var s = 0; s < steps.length; s++) {
+      if (steps[s].href !== stop.href) continue;
+      var beyond = steps[s].textContent === "Next" ? stop.nextElementSibling : stop.previousElementSibling;
+      if (beyond) steps[s].href = beyond.href;
+      else steps[s].remove();
     }
+  }
+
+  // A gallery whose large piece left opens another stop instead of an empty space: one of this site's own, or a
+  // borrowed one its maker is known to offer. After a silent frame only a later one, so two silent ones can't take turns.
+  var onlyLater = false;
+  function reopen(silent) {
+    onlyLater = onlyLater || Boolean(silent);
+    var gallery = document.querySelector(".gallery");
+    if (!gallery || gallery.querySelector("article")) return;
+    var next = document.querySelector(".strip a:not([data-borrow])");
+    var offered = document.querySelectorAll(".strip a[data-borrow]:not([hidden])");
+    for (var o = 0; o < offered.length && !next; o++) if (!onlyLater || after.indexOf(offered[o]) >= 0) next = offered[o];
+    if (next) location.replace(next.href);
   }
 
   // One read of the maker's list per page, without cookies or referrer; no answer in time is the same as no.
@@ -96,6 +124,7 @@
         else if (els[e].tagName === "ARTICLE") run(els[e]);
         else els[e].hidden = false;
       }
+      reopen();
     };
     var timer = setTimeout(function () {
       if (stop) stop.abort();
@@ -127,15 +156,17 @@
     if (art) art.replaceWith(frame);
     else el.prepend(frame);
     var heard = false;
+    // The operator's Preview is sandboxed, and so is every frame in it: there the maker's page speaks as "null" too.
+    var sandboxed = self.origin === "null";
     window.addEventListener("message", function (event) {
       var data = event.data;
-      if (event.source !== frame.contentWindow || event.origin !== at.origin || !data || data.labEmbed !== show) return;
+      if (event.source !== frame.contentWindow || (event.origin !== at.origin && !(sandboxed && event.origin === "null")) || !data || data.labEmbed !== show) return;
       heard = true;
       if (show === "card" && isFinite(data.height) && data.height > 0) frame.style.height = Math.max(40, Math.min(1200, Math.ceil(data.height))) + "px";
     });
     el.hidden = false;
     setTimeout(function () {
-      if (!heard) leave(el);
+      if (!heard) leave(el, true);
     }, 12000);
   }
 

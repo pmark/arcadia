@@ -112,7 +112,7 @@ describe("the four sizes and /lab-site.json", () => {
       for (const address of ["/play/game/", "/pieces/game/", ...EMBED_SHOWS.map((show) => `/embed/game/${show}/`)]) {
         const answer = await fetch(`${s.url}${address}`);
         expect(answer.status, address).toBe(200);
-        expect(answer.headers.get("content-security-policy"), address).toMatch(/frame-ancestors \*$/);
+        expect(answer.headers.get("content-security-policy"), address).not.toMatch(/frame-ancestors/);
       }
       // The piece's own page and every other page stay home.
       expect((await fetch(`${s.url}/game/`)).headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
