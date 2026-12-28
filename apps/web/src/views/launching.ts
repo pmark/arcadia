@@ -47,6 +47,7 @@ function whoHas(one: Launch, now: FlowPr | undefined, canFix: boolean): string {
   if (one.state === "waiting" && !theirs) return "GitHub hasn't confirmed it. If it does, it launches by itself.";
   if (!now) return "It's no longer on Arcadia's list of open changes.";
   if (now.owner === "operator" && now.stage === "ready") return "You can try it again.";
+  if (now.stage === "stale") return "It's been sitting for a while. Open See old changes to decide what to do with it.";
   if (now.fixing) return "An agent is fixing it. It comes back here when it's ready.";
   if (now.owner === "ellis" && now.move === "fix") return canFix ? "Nobody is on it yet. An agent can fix it." : "It needs a fix, and agents can't be started from this app right now.";
   if (now.owner === "author") return "It needs a change from whoever made it. It comes back here when it's ready.";

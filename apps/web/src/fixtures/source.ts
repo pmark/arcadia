@@ -511,7 +511,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         project: slug,
         at: now(),
         from: { kind: "persona", persona: "rowan" },
-        parts: [{ kind: "text", text: "Noted. (Fixture reply: the coordinator isn't connected yet.)" }]
+        parts: [{ kind: "text", text: "I saved your message in this sample project." }]
       });
       return wait(message);
     },

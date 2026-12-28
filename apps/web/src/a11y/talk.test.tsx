@@ -165,7 +165,7 @@ describe("push-to-talk to the coordinator", () => {
       expect(await operatorSaid(source, "Is the site live yet")).toBe(true);
       expect(spoken).toContain("Sending to Rowan: Is the site live yet");
       expect(spoken.filter((t) => t.startsWith("Rowan replied")), spoken.join(" | ")).toEqual([
-        "Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+        "Rowan replied in Private Practice Now: I saved your message in this sample project."
       ]);
       expect(talkButton().getAttribute("aria-pressed")).toBe("false");
     }, 60_000);

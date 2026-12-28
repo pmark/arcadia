@@ -107,6 +107,7 @@ const LEAKS: readonly RegExp[] = [
   /\$\s|\b(?:pnpm|npm|npx|git|gh|node|bash|sudo|curl|rm|arcadia)\s+[a-z-]/,
   new RegExp(`\\b(?:${PERSONA_NAMES.join("|")})\\b`),
   /\b(?:tick|ticks|rail|rails|gate|gates|worker|workers|attempt|attempts|criteria|criterion|slug|slugs|worktree|repo)\b/i,
+  /\b(?:pull requests?|head SHA|merge conflict|check run|check suite|commits?|branches|checkout|worktrees|repos|CI|SHA|CodeRabbit)\b/i,
   /\b(?:Action|Actions|Decision|Decisions|Milestone|Milestones)\b/
 ];
 
@@ -214,7 +215,7 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
       other: [],
       lookCloser: true,
       confirm: false,
-      exact
+      exact: exact ?? [card.title, card.body, ...card.options.map(({ label, consequence }) => `${label}: ${consequence}`)].filter(Boolean).join("\n")
     };
   }
   const line = plain ? "" : (zenWords(firstLine(card.body), projects) ?? "");

@@ -62,6 +62,13 @@ export type AskRoute =
   /** One short question, two to four choices. */
   | { kind: "ask"; question: string; choices: AskChoice[] };
 
+/** Match whole project names and short names without mistaking part of a word for a name. */
+export function namedProjects<P extends { slug: string; title: string }>(text: string, projects: readonly P[]): P[] {
+  const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, " ").trim();
+  const message = ` ${words(text)} `;
+  return projects.filter(({ slug, title }) => [words(slug), words(title)].some((name) => name && message.includes(` ${name} `)));
+}
+
 /** Step codes as the board writes them: PPN-2, MO-14, NT-3. */
 export const STEP_CODE = /\b([A-Za-z]{1,6}-\d{1,4})\b/g;
 

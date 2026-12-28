@@ -9,7 +9,7 @@
  * Project or step counts; anything else becomes the question.
  */
 import type { About, BoardStep, OperatorSource } from "../src/contract/operator.ts";
-import { STEP_CODE, type AskChoice, type AskRoute } from "../src/contract/ask.ts";
+import { namedProjects, STEP_CODE, type AskChoice, type AskRoute } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 
 export interface AskRouter {
@@ -72,8 +72,7 @@ export function readPlainly(text: string, projects: RouteCandidates["projects"],
   if (named.length > 1) {
     return { kind: "ask", question: "Which step is this about?", choices: named.slice(0, 4).map((s) => ({ label: `${s.code}: ${s.title}`, slug: s.project, about: stepAbout(s) })) };
   }
-  const lower = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, " ")} `;
-  const hits = projects.filter((p) => lower.includes(` ${p.slug.toLowerCase()} `) || lower.includes(` ${p.title.toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, " ").trim()} `));
+  const hits = namedProjects(text, projects);
   if (hits.length === 1) return { kind: "sure", slug: hits[0].slug, why: `You named ${hits[0].title}.` };
   return null;
 }

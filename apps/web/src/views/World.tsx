@@ -167,11 +167,15 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const [paused, setPaused] = useState(() => read(STILL_KEY) === "1");
   const [held, setHeld] = useState(0);
   const [sheet, setSheet] = useState(false);
+  const [reviewOld, setReviewOld] = useState(false);
+  useEffect(() => {
+    if (!sheet) setReviewOld(false);
+  }, [sheet]);
   const [cheer, setCheer] = useState<Stop[]>([]);
   /** "Not now" was said: nothing else is asked until they are ready, come back later, or something is urgent. */
   const [rest, setRest] = useState(false);
   const [showing, setShowing] = useState<string | null>(null);
-  const [elsewhere, setElsewhere] = useState(false);
+  const [elsewhere, setElsewhere] = useState<false | true | "write">(false);
   const [sure, setSure] = useState<{ id: string; does: Does } | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const launches = useLaunches();
@@ -232,7 +236,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
   // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
-  const busy = !!lost || sheet || elsewhere || roster || refused !== null;
+  const busy = !!lost || sheet || !!elsewhere || roster || refused !== null;
   // A launch waits while an answer can still be undone, so its Undo stays in reach.
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
@@ -425,7 +429,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   };
   const shipped = releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null;
   // A launch, or a merge that stayed down, already says what it is about.
-  const cover = launching || grounded || lost || elsewhere || alone ? null : coverOf(flow);
+  const cover = launching || grounded || lost || elsewhere || alone ? null : coverOf(flow, projects);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
   /** The glass was tapped, and says what is going on. */
   const [glass, setGlass] = useState<string | null>(null);
@@ -443,6 +447,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
     </button>
   );
   const at = grounded ? (grounded.at ?? HOME) : decision ? (decision.at ?? HOME) : null;
+  const readyToLaunch = flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready");
+  const oldChanges = flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "stale");
   const look = above ? null : launching ? visiting ?? (launched ? launched.look : counting) : visiting ?? (at === null ? stop?.look ?? null : at === HOME || drawn.some(({ slug }) => slug === at) ? at : null);
 
   const lookPart = launching || above || look === null || look === HOME ? null : visiting !== null ? here : decision ? ROVER : grounded ? null : stop?.part ?? null;
@@ -470,7 +476,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
         </button>
       )}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
-      <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} projects={projects} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      <MergeDock button={!launching && !lost && !elsewhere && !alone && readyToLaunch} projects={projects} onSheet={setSheet} onMerge={reviewOld || (oldChanges && !readyToLaunch) ? undefined : (prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
       {cover && !bare && <MergeGlass cover={cover} aloud={aloud} onOpen={setGlass} onFix={(pr) => void sendFixes([pr])} />}
       {navigable && !elsewhere && <WorldNav steps={!!world?.rovers.length} rover={navRover} part={spot?.part ?? null} count={bots} onStep={step} onPart={(to) => spot && goTo(spot.slug, to, { play: false })} onList={() => setRoster(true)} />}
       {launching ? (
@@ -502,16 +508,18 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           {(card || told) && !flat && !lost ? <SpotCard key={spotKey} words={(card ?? told)!} note={note} label={card ? "What is happening here" : `Status report ${tour.at + 1} of ${stops.length}`} more={opened} onMore={(on) => setMore(on ? spotKey : null)} /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
+            {!lost && projects.length > 0 && <button type="button" className="btn btn-large" aria-haspopup="dialog" onClick={() => setElsewhere("write")}>Say anything</button>}
             {!lost && other}
           </div>
         </div>
       )}
+      {!lost && !launching && oldChanges && <button type="button" className="btn" aria-haspopup="dialog" onClick={() => { setReviewOld(true); open(MERGE); }}>See old changes</button>}
       <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
         : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
       </div>
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
-        <SomethingElse decision={decision} projects={projects} at={visiting} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
+        <SomethingElse decision={decision} projects={projects} writing={elsewhere === "write"} onWrite={() => setElsewhere("write")} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
           {!undrawn && (
             <button type="button" className="btn" onClick={() => {
                 write(LIST_KEY, chose ? "0" : "1");
