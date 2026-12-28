@@ -17,6 +17,8 @@ import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
+import { MergeGlass } from "../components/MergeGlass.tsx";
+import { coverOf } from "./cover.ts";
 import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
@@ -358,6 +360,8 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     setClose(null);
   };
   const shipped = releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null;
+  // A launch, or a merge that stayed down, already says what it is about.
+  const cover = launching || grounded || lost || elsewhere || alone ? null : coverOf(flow);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
   const other = (
     <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
@@ -380,6 +384,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
       {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
       <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      {cover && !bare && <MergeGlass cover={cover} onFix={(pr) => void sendFixes([pr])} />}
       {launching ? (
         <div className="world-rest">
           <Caption stop={{ key: launched?.key ?? next!.key, look: null, title: above && launches.length > 1 ? "Launching" : launched ? launched.title : "Counting down", said: [!(above && launches.length > 1) && launched?.said, launches.length > 1 && sequenceWords(launches)].filter(Boolean).join(" ") || "It lifts off when GitHub confirms the merge." }} label="Launches" />

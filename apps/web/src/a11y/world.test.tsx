@@ -346,6 +346,24 @@ describe("the rover world", () => {
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
   });
 
+  it("keeps the merge button under glass until it is time, and the glass says what is going on", async () => {
+    const coming = { ...finished(1, null), stage: "reviewing" as const, owner: "sage" as const, move: "wait" as const, forOperator: true };
+    flow.view = { ...PR_FLOW_OFF, on: true, prs: [coming] };
+    await draw(sample());
+    const glass = () => document.querySelector<HTMLButtonElement>(".merge-glass-pane");
+    expect(document.querySelector(".merge-fab")).toBeNull();
+    expect(glass()?.getAttribute("aria-label")).toBe("Merge: not yet. See what's going on.");
+    await act(async () => { glass()!.click(); await settle(); });
+    expect(merging).not.toHaveBeenCalled();
+    expect(document.querySelector(".sheet")).toBeNull();
+    expect(glass()?.textContent).toContain("Second look");
+    expect(glass()?.textContent).toContain("Finished change 1");
+    const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
+    expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
+    await act(async () => { glass()!.click(); await settle(); });
+    expect(glass()?.textContent).not.toContain("Second look");
+  });
+
   it("shows a launch only for a merge the host confirms, once the sheet is out of the way", async () => {
     drawn.on = true;
     flow.view = ready(finished(1, null), finished(2, null));

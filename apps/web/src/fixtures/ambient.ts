@@ -15,6 +15,8 @@ export interface AmbientFixtureOptions {
   sharedAt?: number[];
   /** 1-based places of the projects whose finished changes are ready to merge, one each; it also gives the projects achievements. */
   launchAt?: number[];
+  /** Seconds the finished changes are still read and tested before they are ready. */
+  readyIn?: number;
   /** 1-based places of two projects with a plain question each: one that spends money, one that reaches people. */
   asksAt?: number[];
   /** 1-based places of projects where work stopped and nobody is on it. */
@@ -96,7 +98,7 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now
  * The preview's finished changes, one at each of these places. Merging one here lands it, as the host would;
  * with three or more, GitHub turns the last one down, so that can be seen too.
  */
-export function ambientPrFlow(places: readonly number[]) {
+export function ambientPrFlow(places: readonly number[], readyInMs = 0) {
   const [first, second, ...rest] = fixturePrs().filter(({ stage, owner }) => stage === "ready" && owner === "operator");
   const others = ["Bigger photos on the front page", "Let people pay in one step", "A kinder welcome letter"].map((title, i) => ({ ...second, ...rest[i], number: 231 + i, url: `https://github.com/acme/storefront/pull/${231 + i}`, title, headSha: `c${i}d4e5f6a1b2`, waitingMinutes: 30 - i }));
   const yours = [first, second, ...others].slice(0, Math.max(2, places.length));
@@ -104,7 +106,7 @@ export function ambientPrFlow(places: readonly number[]) {
   return createFixturePrFlow([...yours, ...quiet], (pr) => {
     const at = yours.findIndex(({ number, repo }) => number === pr.number && repo === pr.repo);
     return at < 0 ? null : `room-${places[at % places.length]}`;
-  }, { mergeMs: 2_500, ...(places.length > 2 ? { refuses: yours.at(-1)!.number } : {}) });
+  }, { mergeMs: 2_500, readyInMs, ...(places.length > 2 ? { refuses: yours.at(-1)!.number } : {}) });
 }
 
 function ambientReleases(projects: readonly ProjectSummary[], now: number): ReleasesView {
@@ -158,7 +160,7 @@ export function withAmbientFixture(source: OperatorSource, options: AmbientFixtu
   return { ...source, retryTask, ...(held.length ? { cards, answerCard } : {}), ...(options.launchAt ? { releases: () => Promise.resolve(ambientReleases(portfolio.projects, options.now ?? Date.now())) } : {}), portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve({ ...priority, ranked: held.filter(({ id }) => id.startsWith("ask-") && !answered.has(id)).map(({ id, project, title }) => ({ target: { kind: "card", id }, project, title }) as WorkPriority["ranked"][number]) }) };
 }
 
-/** Reads `projects`, `seed`, `urgent`, `shared` ("2,5"), `asks` ("3,6"), `stopped` ("2") and `launch` ("1,4") from a fixture preview's query; null when `projects` is absent. */
+/** Reads `projects`, `seed`, `urgent`, `shared` ("2,5"), `asks` ("3,6"), `stopped` ("2") `launch` ("1,4") and `ready` (seconds until those are ready) from a fixture preview's query; null when `projects` is absent. */
 export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOptions | null {
   const count = Number(params.get("projects"));
   if (!params.has("projects") || !Number.isInteger(count) || count < 0 || count > 500) return null;
@@ -169,5 +171,6 @@ export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOp
   const launchAt = places("launch");
   const asksAt = places("asks");
   const stoppedAt = places("stopped");
-  return { ...(launchAt.length ? { launchAt } : {}), ...(sharedAt.length ? { sharedAt } : {}), ...(asksAt.length ? { asksAt } : {}), ...(stoppedAt.length ? { stoppedAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
+  const readyIn = Number(params.get("ready") ?? 0);
+  return { ...(launchAt.length ? { launchAt } : {}), ...(readyIn > 0 ? { readyIn } : {}), ...(sharedAt.length ? { sharedAt } : {}), ...(asksAt.length ? { asksAt } : {}), ...(stoppedAt.length ? { stoppedAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
 }

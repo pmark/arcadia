@@ -134,6 +134,25 @@ one press.
   it never jumps however fast the answers come. **Zoom out** shows every
   launch from above at once.
 
+## The glass over the merge button
+
+The operator, 2026-12-27: until it is time to merge, the button is disabled under
+glass "with a sheen", and a tap turns the glass into "a little LCD screen that
+tells you what's going on".
+
+- It shows when nothing is ready yet and a change is coming whose merge will be
+  the operator's (`forOperator`, from the same rules that decide the merge).
+  What Arcadia merges itself never shows here.
+- The screen says what is happening, who has it, and three lights: Tests, Second
+  look, Your turn. It gives no time, because nothing on record knows one.
+- Where nobody is on a fix, it offers **Fix it**.
+- The glass lifts by itself when the change is ready.
+- A hold counts only when it is on record: make the pull request a draft and put
+  "on hold" in its title. Then the glass says so, and Arcadia neither marks it
+  ready nor merges it. A hold said only in a chat reaches nobody.
+
+`views/cover.ts` decides all of it.
+
 ## What each thing means
 
 One pure function decides all of it, for the scene and the words alike:

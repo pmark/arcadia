@@ -133,6 +133,111 @@
   grid-area: 1 / 2;
   justify-self: end;
 }
+/* The same button under glass while it isn't time (components/MergeGlass.tsx). A tap turns the glass into a small lit screen. */
+.merge-glass {
+  grid-area: 1 / 2;
+  justify-self: end;
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.merge-glass[data-open] {
+  grid-area: auto / 1 / auto / -1;
+  justify-self: stretch;
+}
+.merge-glass-pane {
+  position: relative;
+  overflow: hidden;
+  min-height: calc(var(--size-target-min) + var(--space-gap-group));
+  padding: var(--space-gap-related) var(--space-inset-sheet);
+  border: var(--space-gap-tight) solid color-mix(in srgb, white 55%, transparent);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  cursor: pointer;
+}
+.merge-glass-under {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  font-family: var(--type-title-family);
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+  opacity: 0.45;
+}
+/* The sheen: a bright edge above, a band across, and one glint as it arrives. */
+.merge-glass-pane::before,
+.merge-glass-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.merge-glass-pane::before {
+  background:
+    linear-gradient(to bottom, color-mix(in srgb, white 70%, transparent), transparent 45%),
+    linear-gradient(115deg, transparent 52%, color-mix(in srgb, white 75%, transparent) 53% 61%, transparent 62% 66%, color-mix(in srgb, white 55%, transparent) 67% 70%, transparent 71%),
+    color-mix(in srgb, var(--color-status-working) 22%, transparent);
+}
+.merge-glass-pane::after {
+  background: linear-gradient(115deg, transparent 35%, white 50%, transparent 65%);
+  transform: translateX(-110%);
+  animation: merge-glint var(--motion-duration-ping) var(--motion-ease-standard) 2;
+}
+@keyframes merge-glint {
+  to {
+    transform: translateX(110%);
+  }
+}
+.merge-glass[data-open] > .merge-glass-pane {
+  padding: var(--space-inset-card);
+  text-align: start;
+  background: color-mix(in srgb, var(--color-status-done) 14%, black);
+  color: color-mix(in srgb, var(--color-status-done) 45%, white);
+}
+/* Lit from behind: faint lines instead of the sheen. */
+.merge-glass[data-open] > .merge-glass-pane::before {
+  background:
+    linear-gradient(115deg, transparent 70%, color-mix(in srgb, white 9%, transparent) 71%),
+    repeating-linear-gradient(to bottom, transparent 0 var(--space-gap-tight), color-mix(in srgb, black 22%, transparent) var(--space-gap-tight) var(--space-gap-related));
+}
+.merge-glass[data-open] > .merge-glass-pane::after {
+  content: none;
+}
+.merge-lcd {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-gap-related);
+  font-family: var(--font-mono);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+  overflow-wrap: anywhere;
+}
+.merge-lcd-now {
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line-height);
+  font-weight: var(--type-title-weight);
+}
+.merge-lcd-lights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related) var(--space-gap-group);
+}
+.merge-lcd-lights > [data-light="now"] {
+  color: white;
+}
+.merge-lcd-lights > [data-light="bad"] {
+  color: color-mix(in srgb, var(--color-status-failed) 45%, white);
+}
+.merge-lcd-title {
+  font-size: var(--type-small-size);
+}
+@media (prefers-reduced-motion: reduce) {
+  .merge-glass-pane::after {
+    animation: none;
+  }
+}
 .world:not([data-flat]) > .world-foot {
   position: fixed;
   width: 100%;

@@ -53,6 +53,8 @@ export interface FlowPr {
   since: string;
   waitingMinutes: number;
   fixing?: boolean;
+  /** Not ready yet, and its merge will be the operator's once it is. Absent when Arcadia merges it, or can't tell. */
+  forOperator?: boolean;
   /** The Project whose repository this is, or null when none here owns it. Absent from older hosts. */
   project?: string | null;
 }
@@ -110,6 +112,9 @@ export function checkPrAct(body: unknown): PrActInput | string {
   if (typeof b.headSha !== "string" || !/^[0-9a-f]{7,64}$/i.test(b.headSha)) return "headSha must be the head commit you saw";
   return { move, repo: b.repo.toLowerCase(), number: b.number, headSha: b.headSha };
 }
+
+/** A draft whose title says to wait: Arcadia leaves it a draft (src/loop/prFlow.ts HOLD_WORDS), so this is how a hold is put on record. */
+export const onHold = (pr: Pick<FlowPr, "draft" | "title">): boolean => pr.draft && /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i.test(pr.title);
 
 export const STAGE_WORD: Record<FlowStage, string> = {
   ready: "ready to merge",

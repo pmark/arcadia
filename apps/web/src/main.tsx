@@ -27,7 +27,7 @@ const inBrowser = params.get("source") === "fixtures";
 registerOffline({ overHttp: !inBrowser, prod: import.meta.env.PROD });
 // A fixture preview can stand in a seeded portfolio of any size: ?source=fixtures&projects=100&seed=2612&urgent=97 (fixtures/ambient.ts).
 const roomFixture = inBrowser ? ambientFixtureOptions(params) : null;
-if (roomFixture?.launchAt) previewPrFlow(ambientPrFlow(roomFixture.launchAt));
+if (roomFixture?.launchAt) previewPrFlow(ambientPrFlow(roomFixture.launchAt, (roomFixture.readyIn ?? 0) * 1000));
 const fixtures = inBrowser ? createFixtureSource({ latencyMs: 120, inBrowser: true, preparedSteps: params.get("prepared") === "1" }) : null;
 const source = fixtures ? (roomFixture ? withAmbientFixture(fixtures, roomFixture) : fixtures) : createHttpSource();
 const WalkAwayReadout = import.meta.env.MODE === "zen-walk-away"
