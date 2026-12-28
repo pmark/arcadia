@@ -7,10 +7,10 @@
 import { useEffect, useState } from "react";
 import type { Portfolio, ReleasesView } from "../contract/operator.ts";
 import { sinceClock } from "../design/digest.ts";
-import { handledLine, type Handled } from "../design/handled.ts";
+import { handledLine, handledUnlisted, type Handled } from "../design/handled.ts";
 import { inPlainWords } from "./one.ts";
 import { BASE, botWords, isBot, ROVER, spotWords } from "./spots.ts";
-import { worldWords, type Rover, type World } from "./world.ts";
+import { and, worldWords, type Rover, type World } from "./world.ts";
 
 export interface Stop {
   key: string;
@@ -42,9 +42,11 @@ export interface TourInput {
   releases: ReleasesView | null;
   now: Date;
   timeZone?: string;
+  /** They said Not now, or look from above: what needs them waits until they are ready. */
+  waiting?: boolean;
 }
 
-const list = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+const list = and;
 
 const changes = (titles: readonly string[]) => (titles.length === 1 ? `“${titles[0]}”.` : `${titles.length} changes: ${titles.slice(0, 3).map((title) => title.replace(/[.\s]+$/, "")).join(" · ")}.`);
 
@@ -69,9 +71,51 @@ function honorOf({ slug, name, reached, released }: Rover, now: Date, timeZone?:
   return [{ key: `honor:${slug}`, look: slug, title: goal ? `${name} reached a goal` : `${name} reached its customers`, said, ...(reached ? { note: reached.count === 1 ? "Its first goal reached." : `${reached.count} goals reached so far.` } : {}) }];
 }
 
-export function tourOf({ world, projects, drawn, handled, releases, now, timeZone }: TourInput): Stop[] {
+/** "3 at Garden", in the portfolio's order; what names no project here is counted last. */
+function where(counts: Map<string, number>, order: readonly string[], rest: number): string[] {
+  const named = order.filter((name) => counts.has(name)).map((name) => `${counts.get(name)} at ${name}`);
+  return rest > 0 ? [...named, named.length ? `${rest} more` : `${rest} elsewhere`] : named;
+}
+
+/**
+ * What finished since the last visit, by project: what Arcadia finished
+ * without the operator (the triage record), goals reached and changes merged.
+ * Only what a record says; nothing when there is nothing to say.
+ */
+export function finishedWords({ world, projects, handled, now, timeZone }: Pick<TourInput, "world" | "projects" | "handled" | "now" | "timeZone">): string[] {
+  const order = world.rovers.map(({ name }) => name);
+  const nameOf = (slug: string) => world.rovers.find((rover) => rover.slug === slug)?.name ?? projects.find((project) => project.slug === slug)?.title ?? null;
+  const said: string[] = [];
+  const line = handledLine(handled, now, timeZone);
+  if (handled.state === "read" && handled.count > 0 && line) {
+    const counts = new Map<string, number>();
+    let rest = handledUnlisted(handled);
+    for (const entry of handled.entries) {
+      // Each thing is counted once, at the first project it names.
+      const name = entry.projects.map(nameOf).find(Boolean);
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+      else rest += 1;
+    }
+    const at = where(counts, [...order, ...[...counts.keys()].filter((name) => !order.includes(name))], rest);
+    said.push(at.length && !(at.length === 1 && rest > 0) ? `${line.replace(/[.\s]+$/, "")}: ${list(at)}.` : line);
+  } else if (line) said.push(line);
+  const arrived = world.rovers.filter((rover) => rover.justArrived);
+  if (arrived.length) said.push(`${list(arrived.map(({ name }) => name))} reached ${arrived.length === 1 ? "its goal" : "their goals"}.`);
+  const merged = new Map([...world.rovers.map((rover) => [rover.name, rover.pad.landed.length] as const), ["home base", world.pad.landed.length] as const].filter(([, n]) => n > 0));
+  const total = [...merged.values()].reduce((sum, n) => sum + n, 0);
+  if (total > 0) {
+    const places = [...merged.keys()];
+    said.push(places.length === 1 ? `${total === 1 ? "One change" : `${total} changes`} merged at ${places[0]}.` : `${total} changes merged: ${list(where(merged, [...order, "home base"], 0))}.`);
+  }
+  return said;
+}
+
+export function tourOf({ world, projects, drawn, handled, releases, now, timeZone, waiting = false }: TourInput): Stop[] {
   const left = world.rovers.length - drawn.length;
-  const stops: Stop[] = [{ key: "all", look: null, title: worldWords(world), said: world.weather.said, ...(left > 0 ? { note: left === 1 ? "One more project is in the list." : `${left} more projects are in the list.` } : {}) }];
+  // It opens with what finished since the last visit, then what needs the operator, each by its project's name.
+  const [first, ...more] = [...finishedWords({ world, projects, handled, now, timeZone }), worldWords(world, { waiting })];
+  const note = [world.weather.said, left > 0 && (left === 1 ? "One more project is in the list." : `${left} more projects are in the list.`)].filter(Boolean).join(" ");
+  const stops: Stop[] = [{ key: "all", look: null, title: first, said: more.join(" "), note }];
   for (const rover of drawn) {
     const ready = rover.pad.ready.filter(({ phase }) => !phase).length;
     const note = [
@@ -91,11 +135,9 @@ export function tourOf({ world, projects, drawn, handled, releases, now, timeZon
       stops.push({ key: `bot:${rover.slug}:${bot.id}`, look: rover.slug, part: bot.id, title, said });
     }
   }
-  const line = handled.state === "read" && handled.count === 0 ? null : handledLine(handled, now, timeZone);
-  if (line) {
-    const done = handled.state === "read" ? handled.entries.slice(0, 3).map(({ title }) => inPlainWords(title, projects, "").title).filter(Boolean) : [];
-    stops.push({ key: "handled", look: "", title: line, said: done.map((title) => title.replace(/[.\s]+$/, "")).join(" · ") });
-  }
+  // The opening counted them; this report names a few.
+  const done = handled.state === "read" ? handled.entries.slice(0, 3).map(({ title }) => inPlainWords(title, projects, "").title).filter(Boolean) : [];
+  if (done.length) stops.push({ key: "handled", look: "", title: "What Arcadia finished without you", said: done.map((title) => title.replace(/[.\s]+$/, "")).join(" · ") });
   const week = releases?.weeks[0];
   if (week && week.count > 0) {
     const products = week.products.filter((product) => product.releases.length > 0).map((product) => (product.releases.length > 1 ? `${product.title} (${product.releases.length})` : product.title));

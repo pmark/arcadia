@@ -42,6 +42,7 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
   const serves = servesOutcome(focus, step, project.data ?? null);
   const cardsRead = cards.state !== "error" && read(cards) ? cards.data! : null;
   const ranked = priority.data ? priority.data.ranked : null;
+  const commitments = asked ? otherCommitments(focus, board.data ?? null, portfolio.data ?? null, priority.data?.statuses ?? [], people.data ?? [], priority.state === "error") : [];
   // Only the first read is waited for; a refresh keeps the last line.
   const rest = (board.state === "reading" && !boardRead) || (cards.state === "reading" && !read(cards)) ? null : restLine(restFacts(focus, board.data ?? null, cardsRead, ranked), boardRead);
 
@@ -64,17 +65,23 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
         </section>
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
         <div className="row">
-          <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide the rest" : "Show the rest"}</button>
+          <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
           <button type="button" className="btn" onClick={endProtectedFocus}>End focus</button>
         </div>
         {asked && <section className="stack" aria-label="Everything else">
-          {!board.data ? <p>The other steps couldn't be read, so what they are doing is unknown.</p> : otherCommitments(focus, board.data, people.data ?? []).map((entry) => (
-            <div key={entry.slug}>
-              <h3>{entry.title}</h3>
-              <ul>{entry.steps.map((other) => <li key={other.code}>{other.title} · {other.who} · {other.back}</li>)}</ul>
-            </div>
-          ))}
+          {priority.state === "reading" && <p>Reading project status…</p>}
+          {commitments.length > 0 ? <ul aria-label="Other project commitments">
+            {commitments.map((entry) => (
+              <li key={entry.slug}>
+                <strong>{entry.title}</strong> · {entry.commitment} · {entry.who} · {entry.change
+                  ? <>Last verified change: {entry.change.description}, <time dateTime={entry.change.at}>{new Date(entry.change.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</time></>
+                  : "Last verified change unknown"} · {entry.checkpoint}
+              </li>
+            ))}
+          </ul> : priority.state !== "reading" && <p>{priority.data?.statuses && !priority.data.unread && priority.state === "ready"
+            ? "No other projects recorded." : "The list of other projects couldn't be verified."}</p>}
+          {commitments.length > 0 && priority.data?.unread && <p>Some project records couldn't be verified.</p>}
           <h3>Open decisions</h3>
           {!cardsRead ? <p>Open decisions couldn't be read, so whether one is waiting is unknown.</p>
             : cardsRead.length === 0 ? <p>No open decisions.</p>

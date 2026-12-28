@@ -145,9 +145,15 @@ outcome is recorded for this step", "when it comes back isn't recorded",
 "whether any of it is due before you're back is unknown". The Focus Board's
 own holding plan doesn't count as a plan outcome.
 
-**Show the rest** lists every other open step by Project, with who has it and
-when it comes back or that this isn't recorded. It also lists the open
-decisions, each with its recorded cost of waiting or "no deadline recorded".
+**Check status** shows one row for each other Project, including Projects off
+the Focus Board. Each row shows the current commitment, who has it, the last
+verified change and when it happened, and the next checkpoint. It reads the
+loop's existing work and board records. A recorded return comes first, and a
+known queue position or dependency can explain the wait. The row says when a
+Project is blocked, its evidence is stale, it has no steps, or a fact is
+unknown. Open decisions remain below the Project rows, each with its recorded
+cost of waiting or "no deadline recorded". **Hide status** closes this list
+while the focus stays protected.
 The focus is kept in this device's storage, so closing or reloading the app,
 or opening another address, keeps it. Only **End focus** ends it. It changes
 no record, sends nothing and stops no background delivery: phone and Discord

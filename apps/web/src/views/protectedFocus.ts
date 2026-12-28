@@ -1,4 +1,4 @@
-import type { Board, BoardStep, DecisionCard, LoopProject, Persona, RankedWork } from "../contract/operator.ts";
+import type { Board, BoardStep, DecisionCard, LoopProject, Persona, Portfolio, ProjectWorkStatus, RankedWork } from "../contract/operator.ts";
 import type { ProtectedFocus } from "../client/protectedFocus.ts";
 import { isStepDone } from "../design/status.ts";
 import { wakeSentence } from "../components/BackBurner.tsx";
@@ -77,24 +77,24 @@ export function restLine(facts: RestFacts, boardRead = true): string {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-export interface Commitment {
-  code: string;
-  title: string;
-  who: string;
-  back: string;
-}
-
-/** What each other project is doing, who has it and when it comes back, or that it isn't known. */
-export function otherCommitments(focus: ProtectedFocus, board: Board, people: Persona[]): { slug: string; title: string; steps: Commitment[] }[] {
-  return board.projects.map((project) => ({
-    slug: project.slug,
-    title: project.title,
-    steps: board.steps
-      .filter((step) => step.project === project.slug && !isStepDone(step) && !(focus.kind === "step" && step.code === focus.id))
-      .map((step) => {
-        const id = step.task?.persona ?? step.persona;
-        const who = step.kind === "you" ? "You" : people.find((person) => person.id === id)?.name ?? id ?? "No one recorded";
-        return { code: step.code, title: step.title, who, back: wakeSentence(step) || "when it comes back isn't recorded" };
-      })
-  })).filter((project) => project.steps.length > 0);
+/** One row per other project, including known projects whose status couldn't be read. */
+export function otherCommitments(focus: ProtectedFocus, board: Board | null, portfolio: Portfolio | null, statuses: ProjectWorkStatus[], people: Persona[], failedRead: boolean) {
+  const titles = new Map(statuses.map((status) => [status.project, status.title]));
+  for (const entry of [...(board?.projects ?? []), ...(portfolio?.projects ?? [])]) titles.set(entry.slug, entry.title);
+  titles.delete(focus.project);
+  const byProject = new Map(statuses.map((status) => [status.project, status.focus]));
+  return [...titles].map(([slug, title]) => {
+    const status = byProject.get(slug);
+    const work = status?.commitment;
+    const owner = work?.owner;
+    const who = owner === "operator" ? "You" : people.find((person) => person.id === owner)?.name ?? owner;
+    const stale = failedRead || status?.state === "stale";
+    return {
+      slug, title, change: status?.lastChange,
+      commitment: stale ? "Stale evidence · Current commitment unknown" : work ? `${work.blocked ? "Blocked · " : ""}${work.title}`
+        : status ? (status.hasSteps ? "No current commitment recorded" : "No steps recorded") : "Current commitment unknown",
+      who: (!stale && who) || "Owner unknown",
+      checkpoint: (!stale && work?.checkpoint) || "Next checkpoint unknown"
+    };
+  });
 }
