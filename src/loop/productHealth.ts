@@ -14,6 +14,7 @@ interface ProductProblem {
   firstSeenAt: string;
   confirmedAt: string;
   endedAt: string | null;
+  endedReason?: "watch-removed";
   reason: string;
 }
 
@@ -23,6 +24,8 @@ export interface HealthRecord {
 }
 
 const recordFile = (stateDir: string) => path.join(stateDir, "product-health.json");
+const watchKey = (project: string, channel: string) => `${project} ${channel}`;
+const outageKey = (problem: ProductProblem) => `product-outage:${problem.project}:${problem.channel}:${problem.confirmedAt}`;
 
 export function readProductHealth(stateDir: string): HealthRecord {
   try {
@@ -69,7 +72,6 @@ async function connected(url: string, read: ReleaseReaders["site"]): Promise<boo
 export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<HealthRecord> {
   const { stateDir } = store;
   const watches = projects.flatMap((project) => (project.releases ?? []).map((watch) => ({ project: project.slug, watch })));
-  if (!watches.length) return readProductHealth(stateDir);
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
     const reason = await problemWith(watch, readers);
     const control = CONTROL_SITES.find((url) => watch.kind !== "site" || new URL(watch.url).hostname !== new URL(url).hostname)!;
@@ -79,10 +81,27 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
   const controls = new Map(await Promise.all([...needed].map(async (url) => [url, await connected(url, readers.site)] as const)));
   const at = now.toISOString();
   const file = recordFile(stateDir);
+  const sampled = new Set(samples.map(({ project, channel }) => watchKey(project, channel)));
+  const titles = new Map(projects.map(({ slug, title }) => [slug, title]));
   return withFileLock(file, () => {
     const record = readProductHealth(stateDir);
+    let changed = false;
+    for (const [key, check] of Object.entries(record.checks)) {
+      if (check.failure && check.at < at && titles.has(key.split(" ", 1)[0]) && !sampled.has(key)) {
+        record.checks[key] = { at, failure: null };
+        changed = true;
+      }
+    }
+    for (const problem of record.problems) {
+      const key = watchKey(problem.project, problem.channel);
+      if (!problem.endedAt && problem.confirmedAt < at && titles.has(problem.project) && !sampled.has(key) && (record.checks[key]?.at ?? at) <= at) {
+        problem.endedAt = at;
+        problem.endedReason = "watch-removed";
+        changed = true;
+      }
+    }
     for (const { project, channel, reason, control } of samples) {
-      const key = `${project} ${channel}`;
+      const key = watchKey(project, channel);
       const previous = record.checks[key];
       // Concurrent runs can finish out of order. Ignore replays and older samples.
       if (previous && previous.at >= at) continue;
@@ -91,28 +110,30 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         ? { since: previous?.failure?.since ?? at, count: (previous?.failure?.count ?? 0) + 1 }
         : null;
       record.checks[key] = { at, failure: streak };
+      changed = true;
       if (active && reason === null) active.endedAt = at;
       if (!active && reason !== null && streak && streak.count >= 3 && now.getTime() - Date.parse(streak.since) >= MIN_FAILURE_MS) {
         record.problems.push({ project, channel, firstSeenAt: streak.since, confirmedAt: at, endedAt: null, reason });
       }
     }
-    writeJsonAtomic(file, record, 0o600);
-    syncOutageCards(store, projects, record);
+    if (changed) writeJsonAtomic(file, record, 0o600);
+    syncOutageCards(store, titles, record, at);
     return record;
   });
 }
 
 /** Project the saved episodes into the existing request journal under the health lock. */
-function syncOutageCards(store: LoopStore, projects: ReleaseProject[], record: HealthRecord): void {
-  if (record.problems.length === 0) return;
-  const titles = new Map(projects.map(({ slug, title }) => [slug, title]));
+function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: HealthRecord, at: string): void {
+  if (!record.problems.length && !store.readCards().cards.some((card) => card.kind === "product-outage" && !card.answer)) return;
   store.updateCards((file) => {
     const existing = new Map(file.cards.filter((card) => card.kind === "product-outage").map((card) => [card.questionKey, card]));
     for (const problem of record.problems) {
-      const questionKey = `product-outage:${problem.project}:${problem.channel}:${problem.confirmedAt}`;
+      const questionKey = outageKey(problem);
       const card = existing.get(questionKey);
+      existing.delete(questionKey);
       if (problem.endedAt) {
-        if (card && !card.answer) card.answer = { optionId: null, note: "The product passed its health check again.", by: "arcadia", answeredAt: problem.endedAt };
+        const note = problem.endedReason === "watch-removed" ? "This product watch was removed." : "The product passed its health check again.";
+        if (card && !card.answer) card.answer = { optionId: null, note, by: "arcadia", answeredAt: problem.endedAt };
         continue;
       }
       const product = titles.get(problem.project);
@@ -120,14 +141,18 @@ function syncOutageCards(store: LoopStore, projects: ReleaseProject[], record: H
       const website = problem.channel.startsWith("site:");
       const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
       const since = `${problem.firstSeenAt.slice(0, 10)} ${problem.firstSeenAt.slice(11, 16)} UTC`;
-      const raised = raiseCard(file, {
+      raiseCard(file, {
         kind: "product-outage", project: problem.project, taskId: null, questionKey,
         title: `${product} ${website ? "website" : "App Store listing"} is having a problem`,
         body: `Customers are affected. ${problem.reason} First seen ${since}.`,
         links: website ? [endpoint] : [],
         outageSince: problem.firstSeenAt
       }, new Date(problem.confirmedAt));
-      existing.set(questionKey, raised.card);
+    }
+    for (const card of existing.values()) {
+      if (!card.answer && card.createdAt <= at) {
+        card.answer = { optionId: null, note: "The health record for this outage is missing.", by: "arcadia", answeredAt: at };
+      }
     }
   });
 }

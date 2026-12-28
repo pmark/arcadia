@@ -145,7 +145,7 @@ describe("spoken commands: read back, then a spoken yes", () => {
     expect(pendingShown()).toBe(false);
   }, 60_000);
 
-  it("reads a focused outage and leaves it open when the operator says 'seen'", async () => {
+  it.each([true, false])("'seen' leaves the outage open with outage focus set to %s", async (focused) => {
     const source = createFixtureSource();
     const [request] = await source.cards({ open: true });
     const outage = {
@@ -154,15 +154,20 @@ describe("spoken commands: read back, then a spoken yes", () => {
       options: [], recommended: null, answer: null
     };
     const notice = { ...outage, id: "notice", kind: "done" as const, title: "Export is ready" };
-    source.cards = async ({ open } = {}) => open ? [outage] : [notice, outage];
-    const answer = vi.spyOn(source, "answerCard");
+    source.cards = async ({ open } = {}) => open ? [outage] : [outage, notice];
+    const answer = vi.spyOn(source, "answerCard").mockResolvedValue(notice);
     await mount(source);
 
-    const said = await talk("read the card");
-    expect(said).toContain(`${outage.title}. ${outage.body}`);
-    expect(said).not.toContain("Say seen");
-    expect(await talk("seen")).toBe("This request closes when the product recovers.");
-    expect(answer).not.toHaveBeenCalled();
+    if (focused) {
+      const said = await talk("read the card");
+      expect(said).toContain(`${outage.title}. ${outage.body}`);
+      expect(said).not.toContain("Say seen");
+      expect(await talk("seen")).toBe("This request closes when the product recovers.");
+      expect(answer).not.toHaveBeenCalled();
+    } else {
+      expect(await talk("seen")).toBe(`Cleared: ${notice.title}.`);
+      expect(answer.mock.calls).toEqual([[notice.id, { optionId: null }]]);
+    }
   }, 60_000);
 
   it("'answer A' reads the option back and answers only on yes", async () => {

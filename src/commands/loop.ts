@@ -1395,7 +1395,7 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       const loopApi = api(options);
       const record = options.check ? await loopApi.checkProductHealth() : loopApi.productHealth();
       print(options, record, () => record.problems.length
-        ? record.problems.map((problem) => `${problem.project} ${problem.channel}: ${problem.reason} First seen ${problem.firstSeenAt}, confirmed ${problem.confirmedAt}, ${problem.endedAt ? `ended ${problem.endedAt}` : "ongoing"}.`)
+        ? record.problems.map((problem) => `${problem.project} ${problem.channel}: ${problem.reason} First seen ${problem.firstSeenAt}, confirmed ${problem.confirmedAt}, ${problem.endedAt ? `ended ${problem.endedAt}${problem.endedReason === "watch-removed" ? " (watch removed)" : ""}` : "ongoing"}.`)
         : ["No confirmed live-product problems recorded."]);
     })());
   common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))

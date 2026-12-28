@@ -46,7 +46,11 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   } else {
     link = (outage?.links ?? cards.flatMap((card) => card.links)).find((url) => /^https?:\/\//.test(url)) ?? null;
   }
-  if (outage) return { message: clip(`${outage.title}. ${outage.body}`), link, kind: "attention" };
+  if (outage) {
+    const other = cards.length - 1;
+    const extra = other ? ` Plus ${other} other ${other === 1 ? "card" : "cards"}.` : "";
+    return { message: clip(`${outage.title}. ${outage.body}`, 140 - extra.length) + extra, link, kind: "attention" };
+  }
   // One ask with everyday words (Zen Mode): the ping says that sentence, the same words as the card.
   const asking = cards.filter((card) => card.kind !== "done" && card.answer === null);
   const plain = asking.length === 1 && cards.length === 1 && asking[0].kind === "needs-you" && asking[0].plain?.request ? asking[0].plain.sentence.replace(/[.?!]*$/, ".") : null;
@@ -64,9 +68,9 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
 }
 
 /** One line, at most 140 characters. */
-function clip(text: string): string {
+function clip(text: string, limit = 140): string {
   const line = text.trim().replace(/\s+/g, " ");
-  return line.length > 140 ? `${line.slice(0, 139).trimEnd()}…` : line;
+  return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
 export function discordDigestNotifier(workspace: string, config: LoopDiscordConfig, appUrl?: string | null) {

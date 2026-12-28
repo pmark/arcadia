@@ -9,8 +9,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLoopSource } from "../apps/web/server/loopSource.js";
 import { LoopApi } from "../src/loop/api.js";
-import { raiseCard } from "../src/loop/cards.js";
-import { loopDigestNotifier } from "../src/loop/notify.js";
+import { batchPending, raiseCard } from "../src/loop/cards.js";
+import { digestPing, loopDigestNotifier } from "../src/loop/notify.js";
 import { quietNow } from "../src/loop/quietNights.js";
 import { findVersion, pageFingerprint, siteWatch, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
 import { notifyProductOutages } from "../src/loop/tick.js";
@@ -176,6 +176,60 @@ describe("live product health using release watches", () => {
     expect(api.listCards().find((card) => card.id === outage.id)?.answer).toMatchObject({ by: "arcadia", answeredAt: "2026-12-21T18:20:00.000Z" });
     expect(api.store.readProject("ppn")).toEqual(projectBefore);
     expect(readReleaseRecord(state)).toEqual([]);
+  });
+
+  it("ends the alert without claiming recovery when its watch is removed and starts fresh if restored", async () => {
+    const { api, store, sample, asked } = healthFixture();
+    const releases = api.store.requireProject("ppn").settings.releases!;
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+    const [outage] = api.listCards({ open: true });
+    api.updateSettings("ppn", { releases: [] });
+    api.updateSettings("trek", { releases: [] });
+    asked.length = 0;
+
+    const { problems } = await sample(15);
+    expect(asked).toEqual([]);
+    expect(problems[0]).toMatchObject({ endedAt: "2026-12-21T18:15:00.000Z", endedReason: "watch-removed" });
+    expect(api.listCards({ open: true })).toEqual([]);
+    expect(api.listCards().find((card) => card.id === outage.id)?.answer?.note).toBe("This product watch was removed.");
+
+    api.updateSettings("ppn", { releases });
+    for (const minute of [20, 25]) await sample(minute);
+    expect(api.listCards({ open: true })).toEqual([]);
+    await sample(30);
+    expect(api.listCards({ open: true })).toEqual([expect.objectContaining({ kind: "product-outage", outageSince: "2026-12-21T18:20:00.000Z" })]);
+  });
+
+  it("closes an orphaned outage card with a missing-record receipt", async () => {
+    const { api, store, sample, state } = healthFixture();
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+    const [outage] = api.listCards({ open: true });
+    rmSync(path.join(state, "product-health.json"));
+    await sample(15);
+    expect(api.listCards({ open: true })).toEqual([]);
+    expect(api.listCards().find((card) => card.id === outage.id)?.answer?.note).toBe("The health record for this outage is missing.");
+  });
+
+  it("keeps other cards visible in the same digest as an outage", async () => {
+    const { api, store, sample } = healthFixture();
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+    const [outage] = api.listCards({ open: true });
+    const { batch, cards } = api.store.updateCards((file) => {
+      raiseCard(file, {
+        kind: "needs-you", project: "midi", taskId: null, questionKey: "alias", title: "Choose an alias", body: "Which alias?",
+        options: [{ id: "a", label: "A", consequence: "Use A" }, { id: "b", label: "B", consequence: "Use B" }]
+      });
+      raiseCard(file, { kind: "failed", project: "trek", taskId: null, questionKey: "failed", title: "Export failed", body: "Export stopped." });
+      return { batch: batchPending(file)!, cards: file.cards };
+    });
+    const ping = digestPing(batch, cards, "https://operator.example.test");
+    expect(ping).toMatchObject({ kind: "attention", link: `https://operator.example.test/#/focus/card/${outage.id}` });
+    expect(ping.message).toContain(outage.title);
+    expect(ping.message).toContain("Plus 2 other cards.");
+    expect(ping.message.length).toBeLessThanOrEqual(140);
   });
 
   it("uses the configured digest routes and sends one attention ping per outage across polls", async () => {
