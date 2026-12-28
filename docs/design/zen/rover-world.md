@@ -127,8 +127,9 @@ very basic for a new project, more for one with "lots of modules or systems".
   tracks in the project's folder, and the files in each
   (`apps/web/server/projectSize.ts`). It reads file names, never contents, in
   the background, and again after a quarter of an hour. A failed read keeps
-  the last size and can retry after 30 seconds. The host drops sizes unused
-  for an hour on the next lookup. Tests, documents, generated files and other
+  the last size and can retry after 30 seconds. Sizes expire after an hour
+  unused, with a cleanup pass at most every 30 seconds while the app is polling.
+  Tests, documents, generated files and other
   people's code are left out.
 - One building is one part, taller for a bigger one, 24 at most. The middle is
   a tent, then a dome that grows: camp, outpost, station, settlement, city.

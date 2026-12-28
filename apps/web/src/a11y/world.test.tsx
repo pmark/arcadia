@@ -666,7 +666,7 @@ describe("the rover world", () => {
     await press("Launch both");
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(merging.mock.calls.map(([{ move, number }]) => [move, number])).toEqual([["merge", 1], ["merge", 2]]);
-    expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”. 1 of 2 merged. 1 held on the ground.");
+    expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”. 1 of 2 merged. 1 refused.");
     const pad = (updates().at(-1)![1] as World).pad;
     expect(pad.ready.map(({ title, phase }) => [title, phase])).toEqual([["Finished change 2", "held"]]);
     expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
@@ -681,6 +681,7 @@ describe("the rover world", () => {
       vi.useRealTimers();
     }
     expect(question()).toBe("“Finished change 2” didn't launch.");
+    expect(document.querySelector(".world-ask")?.textContent).toContain("Merge refused. It clashes with a newer change.");
     // Nothing stays down without a next move: it is ready again, so it can be sent again.
     expect(document.querySelector(".world-ask")?.textContent).toContain("You can try it again.");
     expect(choices()).toEqual(["Try again", "Not now"]);

@@ -54,6 +54,13 @@ describe("approved merges", () => {
     expect(groundedWords(now(), [], { prs: [], canFix: false })?.lines[0]).toContain(`Merge refused. ${line}`);
   });
 
+  it("still waits for confirmation after a temporary HTTP failure", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "rate_limit", message: "Too many requests" }, { status: 429 })));
+    const client = httpPrFlow();
+    await startLaunches([pr(1)], (input) => client.act(input), () => {});
+    expect(now()).toMatchObject([{ state: "waiting" }]);
+  });
+
   it("never sends one twice while it is under way, and adds later ones to the same line", async () => {
     let free = () => {};
     const act = vi.fn(async ({ number }: PrActInput) => {

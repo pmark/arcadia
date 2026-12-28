@@ -1350,10 +1350,12 @@ export async function startTask(
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     const starts = startsBeforeRetry;
-    if (retry && starts) {
+    if (retry && starts && !preparingRelease) {
       const restored = deps.store.updateProject(slug, (fresh) => {
         const current = fresh.tasks.find((item) => item.id === taskId);
-        if (current?.status !== "running" || current.attempts.at(-1)?.id !== attemptId) return false;
+        const attempt = current?.attempts.at(-1);
+        // Another writer may have replaced the claim or stopped it meanwhile.
+        if (current?.status !== "running" || attempt?.id !== attemptId || attempt.workerId !== null) return false;
         current.attempts.pop();
         const last = current.attempts.at(-1);
         const recovering = retry.attempts.at(-1)?.recovering;

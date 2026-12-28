@@ -66,12 +66,17 @@ export function projectSizes(list: ListFiles = gitFiles, now: () => number = Dat
   const known = new Map<string, { size: ProjectSize | null; nextRead: number; seen: number; reading: boolean }>();
   // One checkout at a time, so many projects at once are no spike.
   let line: Promise<unknown> = Promise.resolve();
+  let nextSweep = -Infinity;
   return (repoPath) => {
     const at = now();
-    for (const [path, entry] of known) {
-      if (!entry.reading && at - entry.seen >= IDLE_MS) known.delete(path);
+    if (at >= nextSweep) {
+      nextSweep = at + RETRY_MS;
+      for (const [path, entry] of known) {
+        if (!entry.reading && at - entry.seen >= IDLE_MS) known.delete(path);
+      }
     }
-    const had = known.get(repoPath) ?? { size: null, nextRead: -Infinity, seen: at, reading: false };
+    const entry = known.get(repoPath);
+    const had = entry && (entry.reading || at - entry.seen < IDLE_MS) ? entry : { size: null, nextRead: -Infinity, seen: at, reading: false };
     had.seen = at;
     known.set(repoPath, had);
     if (!had.reading && at >= had.nextRead) {
