@@ -2,6 +2,14 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-live-product-response",
+      "asked": "A live product that stops answering is noticed within 30 minutes and ranked above everything else.",
+      "askedSource": "Notice when a live product breaks, Plan done-when",
+      "built": "The running Operator service samples release watches every five minutes and records confirmed outages and recovery.",
+      "missing": "Ranking confirmed customer harm above other work and routing it into investigation.",
+      "status": "open"
+    },
+    {
       "id": "NB-PPN-M01-BASELINE",
       "asked": "Document the verified claims, preview, predicted effect, baseline, comparison, review window, harm threshold and rollback.",
       "askedSource": "Prepare a PPN marketing experiment and monitoring checks, acceptance criterion 1",
@@ -44,6 +52,14 @@
         "pr": "https://github.com/pmark/arcadia/pull/3872",
         "proof": "tests/lab-site-plays.test.ts, apps/web/src/a11y/labSiteArrange.test.tsx and pnpm run test:browser lab-site"
       }
+    },
+    {
+      "id": "NB-request-facts-in-rover-world",
+      "asked": "A request on any screen, and in the rover world's status reports, gives a true reason to act and the minutes it takes, in place of \"Blocking impact is unknown, effort is unknown.\"",
+      "askedSource": "Plan \"Every request says what it holds up and how long it takes\" (module: triage), outcome",
+      "built": "The shared work snapshot carries what waits on each request by name, its minutes with their source, and what a pull request to review changes; the shared order, triage and the Project, Focus, Zen and Compass screens read them.",
+      "missing": "The rover world's status reports don't read these facts yet: its files (apps/web/src/world, views/World.tsx, views/world.ts, views/One.tsx, client/oneScreen.ts) were being changed elsewhere and were out of bounds.",
+      "status": "open"
     }
   ]
 }

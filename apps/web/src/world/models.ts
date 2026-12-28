@@ -1,5 +1,7 @@
 /** The rover world's things, built from simple solids: no model or picture files. Each says one fact (docs/design/zen/rover-world.md). */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { Base } from "../views/world.ts";
 import { groundAt } from "./ground.ts";
 
 const solid = (color: THREE.ColorRepresentation, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
@@ -183,6 +185,16 @@ export function makeHome() {
   };
 }
 
+const disc = (sign: (context: CanvasRenderingContext2D, size: number) => void) =>
+  picture(128, (context) => {
+    context.fillStyle = "#fffaf5";
+    context.beginPath();
+    context.arc(64, 64, 62, 0, 7);
+    context.fill();
+    context.translate(28, 28);
+    sign(context, 72);
+  });
+
 /** What a project is driving to. The shapes only tell places apart; the sign carries the project's own mark. */
 export function makeLandmark(place: number, accent: string, sign: (context: CanvasRenderingContext2D, size: number) => void): THREE.Group {
   const group = new THREE.Group();
@@ -200,15 +212,7 @@ export function makeLandmark(place: number, accent: string, sign: (context: Canv
     () => group.add(part(tube(0.7, 1.2, 2.4, 6), paint, 0, 1.1, 0), part(tube(0.01, 0.9, 0.9, 6), white, 0, 2.7, 0))
   ];
   shapes[place % shapes.length]();
-  const map = picture(128, (context) => {
-    context.fillStyle = "#fffaf5";
-    context.beginPath();
-    context.arc(64, 64, 62, 0, 7);
-    context.fill();
-    context.translate(28, 28);
-    sign(context, 72);
-  });
-  const board = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true }));
+  const board = new THREE.Sprite(new THREE.SpriteMaterial({ map: disc(sign), transparent: true }));
   board.scale.setScalar(1.55);
   board.position.y = 4.4;
   group.add(part(tube(0.06, 0.06, 1.6, 6), solid(GREY), 0, 2.9, 0), board);
@@ -242,6 +246,211 @@ export function dot(): THREE.CanvasTexture {
   }));
 }
 
+/** At most this many buildings stand at one base; the list says how many parts there are. */
+const BUILDINGS = 24;
+
+/** Where buildings stand round the middle of a base, nearest first: beside and behind it, clear of the trail that leaves it. */
+const LOTS = (() => {
+  const lots: { x: number; z: number }[] = [];
+  for (let row = -3; row <= 3; row++)
+    for (let n = -4; n <= 1; n++) {
+      const x = n * 4.5 + (row % 2 ? 2.25 : 0);
+      const z = row * 4.1;
+      const r = Math.hypot(x, z);
+      if (r > 5 && x < 5.5 && Math.hypot(x - 18, z) < 33 && !(x > 0 && Math.abs(z) < 5)) lots.push({ x, z });
+    }
+  return lots.sort((p, q) => Math.hypot(p.x, p.z) - Math.hypot(q.x, q.z)).slice(0, BUILDINGS);
+})();
+
+/** One mesh for all that shares a material, so a city costs no more to draw than a camp. */
+function joined(meshes: readonly THREE.Mesh[]): THREE.Group {
+  const group = new THREE.Group();
+  for (const material of new Set(meshes.map((mesh) => mesh.material as THREE.Material))) {
+    const shapes = meshes.filter((mesh) => mesh.material === material).map((mesh) => {
+      mesh.updateMatrix();
+      return mesh.geometry.applyMatrix4(mesh.matrix);
+    });
+    group.add(part(mergeGeometries(shapes), material));
+    shapes.forEach((shape) => shape.dispose());
+  }
+  return group;
+}
+
+/**
+ * A project's base, by how developed it is (views/world.ts baseOf): a tent
+ * for one just begun, a dome that grows with it, and a building for each
+ * separate part, taller for a bigger one.
+ */
+export function makeBase(accent: string, { stage, parts }: Base): THREE.Group {
+  const paint = solid(accent, { roughness: 0.5 });
+  const white = solid(WHITE);
+  const grey = solid(GREY);
+  const glass = solid("#31508f", { roughness: 0.25, metalness: 0.4 });
+  const light = glow(CYAN);
+  const dome = (r: number, material: THREE.Material, x = 0, y = 0, z = 0) => part(new THREE.SphereGeometry(r, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), material, x, y, z);
+  const meshes: THREE.Mesh[] = [];
+  if (stage === "camp") {
+    const tent = part(new THREE.ConeGeometry(2, 2.1, 4), paint, 0, 1.05, 0);
+    tent.rotation.y = Math.PI / 4;
+    meshes.push(tent, part(tube(0.05, 0.05, 3, 5), grey, 0, 1.5, 0), part(ball(0.13), light, 0, 3, 0), part(box(0.9, 0.7, 0.9), white, 2.1, 0.35, 1.3));
+  } else {
+    const r = { outpost: 1.9, station: 2.6, settlement: 3.1, city: 3.5 }[stage];
+    meshes.push(part(tube(r + 0.6, r + 0.9, 0.5, 24), white, 0, 0.2, 0), dome(r, paint), part(box(1.2, 1.1, 1), white, r + 0.1, 0.7, 0), part(ball(0.16), light, 0, r + 0.2, 0));
+    if (stage === "settlement" || stage === "city") meshes.push(part(tube(r + 0.12, r + 0.12, 0.35, 24), glass, 0, 0.75, 0));
+    if (stage === "city") meshes.push(part(tube(0.1, 0.28, 5, 8), white, 0, r + 2.3, 0), part(ball(0.24), light, 0, r + 4.9, 0));
+  }
+  parts.slice(0, LOTS.length).forEach((files, i) => {
+    const { x, z } = LOTS[i];
+    const size = Math.log2(files + 1);
+    const tall = 0.35 + 0.78 * size;
+    const wide = 1.3 + 0.13 * size;
+    if (i % 4 === 0) meshes.push(part(box(wide * 1.5, tall, wide * 1.3), white, x, tall / 2, z), part(box(wide * 1.56, 0.28, wide * 1.36), paint, x, tall * 0.8, z), part(box(wide * 1.53, 0.3, wide * 1.33), glass, x, tall * 0.45, z));
+    else if (i % 4 === 1) meshes.push(part(tube(wide * 0.72, wide * 0.78, tall, 14), white, x, tall / 2, z), dome(wide * 0.72, paint, x, tall, z));
+    else if (i % 4 === 2) meshes.push(part(tube(wide * 0.5, wide * 0.5, tall, 12), white, x, tall / 2, z - wide * 0.5), part(tube(wide * 0.5, wide * 0.5, tall * 0.75, 12), white, x, tall * 0.375, z + wide * 0.6), part(tube(wide * 0.52, wide * 0.52, 0.28, 12), paint, x, tall * 0.8, z - wide * 0.5));
+    else meshes.push(part(box(wide * 1.7, tall * 0.55, wide * 1.4), white, x, tall * 0.275, z), part(box(wide, tall * 0.45, wide), white, x, tall * 0.775, z), part(box(wide * 1.05, 0.26, wide * 1.05), glass, x, tall * 0.75, z), part(box(wide * 1.04, 0.2, wide * 1.04), paint, x, tall, z));
+    if (stage !== "camp") {
+      const r = Math.hypot(x, z);
+      const pipe = part(box(r - 3, 0.22, 0.34), grey, x / 2 + x / r, 0.18, z / 2 + z / r);
+      pipe.rotation.y = -Math.atan2(z, x);
+      meshes.push(pipe);
+    }
+  });
+  return joined(meshes);
+}
+
+/** A plan as something being built: a tower with a crane while it runs, a laid foundation when it is up next, stakes and a flag while it is only a draft. */
+export function makePlan(kind: "running" | "next" | "draft", accent: string): THREE.Group {
+  const group = new THREE.Group();
+  const paint = solid(accent);
+  const white = solid(WHITE);
+  const grey = solid(GREY);
+  const corners = [[-1.7, -1.7], [1.7, -1.7], [1.7, 1.7], [-1.7, 1.7]] as const;
+  if (kind === "draft") {
+    for (const [x, z] of corners) group.add(part(tube(0.07, 0.07, 0.9, 5), white, x, 0.45, z));
+    for (const side of [-1.7, 1.7]) group.add(part(box(3.4, 0.05, 0.05), white, 0, 0.8, side, false), part(box(0.05, 0.05, 3.4), white, side, 0.8, 0, false));
+    group.add(part(tube(0.06, 0.06, 3, 5), grey, 0, 1.5, 0), part(box(1.2, 0.7, 0.05), white, 0.6, 2.6, 0));
+    return group;
+  }
+  group.add(part(box(4.4, 0.35, 4.4), solid("#b9b0c4"), 0, 0.15, 0));
+  if (kind === "next") {
+    group.add(part(box(3.4, 0.5, 0.25), paint, 0, 0.5, -1.7), part(box(0.25, 0.5, 3.4), paint, -1.7, 0.5, 0));
+    return group;
+  }
+  group.add(part(box(3, 2, 3), white, 0, 1.3, 0), part(box(3.05, 0.25, 3.05), paint, 0, 2.3, 0));
+  for (const [x, z] of corners) group.add(part(tube(0.07, 0.07, 5.2, 5), grey, x, 2.7, z));
+  for (const y of [2.9, 5.2]) for (const side of [-1.7, 1.7]) group.add(part(box(3.5, 0.09, 0.09), grey, 0, y, side), part(box(0.09, 0.09, 3.5), grey, side, y, 0));
+  const crane = new THREE.Group();
+  crane.position.set(-3, 0, -0.5);
+  crane.add(part(tube(0.16, 0.22, 7.4, 6), paint, 0, 3.7, 0), part(box(6.2, 0.22, 0.22), paint, 1.9, 7.4, 0), part(box(0.7, 0.6, 0.6), grey, -1.1, 7.2, 0), part(box(0.04, 2, 0.04), grey, 4.4, 6.4, 0, false), part(box(0.8, 0.5, 0.8), white, 4.4, 5.3, 0));
+  group.userData.crane = crane;
+  group.add(crane);
+  return group;
+}
+
+// ---- launches, and what lasts
+
+/** Light that fades as it rises. */
+const rising = () =>
+  picture(64, (context) => {
+    const up = context.createLinearGradient(0, 0, 0, 64);
+    up.addColorStop(0, "rgba(255,255,255,0)");
+    up.addColorStop(1, "rgba(255,255,255,1)");
+    context.fillStyle = up;
+    context.fillRect(0, 0, 64, 64);
+  });
+
+export interface RocketModel {
+  group: THREE.Group;
+  /** `lift` is how high it has gone, `burn` how hard its engines run, 0 to 1. `gold`: the operator's merge would launch it. `phase`: its merge is sent (white lamp, blinking), unconfirmed (blue, steady) or refused (red, steady, and the rocket leans on its tower). */
+  step(lift: number, burn: number, gold: "off" | "lantern" | "beacon", clock: number, still: boolean, phase?: "go" | "wait" | "held"): void;
+}
+
+/** A finished change on its launch pad. While it waits for the operator, gold searchlights cross behind it. */
+export function makeRocket(accent: string): RocketModel {
+  const group = new THREE.Group();
+  const ship = new THREE.Group();
+  const paint = solid(accent, { roughness: 0.5 });
+  const white = solid(WHITE);
+  const grey = solid(GREY);
+  ship.add(part(tube(1, 1.12, 4.6, 16), white, 0, 3.6, 0), part(tube(0.62, 1, 1.3, 16), white, 0, 6.55, 0), part(tube(0.02, 0.62, 1.5, 16), paint, 0, 7.95, 0), part(tube(1.13, 1.13, 0.4, 16), paint, 0, 2.3, 0), part(tube(0.55, 0.85, 0.7, 12), solid(DARK), 0, 0.95, 0));
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Group();
+    fin.rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
+    const blade = part(box(1.1, 1.9, 0.18), paint, 1.35, 1.75, 0);
+    blade.rotation.z = 0.35;
+    fin.add(blade, part(ball(0.34), solid("#31508f", { roughness: 0.25, metalness: 0.4 }), 0.86, 5, 0));
+    ship.add(fin);
+  }
+  const flame = part(new THREE.ConeGeometry(0.75, 4.4, 14, 1, true), new THREE.MeshBasicMaterial({ color: "#fff1dc", transparent: true, opacity: 0.9, toneMapped: false, depthWrite: false, side: THREE.DoubleSide }), 0, -1.6, 0, false);
+  flame.rotation.x = Math.PI;
+  ship.add(flame);
+  const tower = new THREE.Group();
+  for (const [x, z] of [[-2.5, -0.5], [-2.5, 0.5], [-3.5, -0.5], [-3.5, 0.5]] as const) tower.add(part(tube(0.08, 0.08, 7.4, 5), grey, x, 3.7, z));
+  for (const y of [1.4, 3.2, 5, 6.8]) tower.add(part(box(1.1, 0.1, 1.1), grey, -3, y, 0));
+  tower.add(part(box(1.5, 0.16, 0.3), paint, -1.8, 5, 0));
+  const light = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false, map: rising() });
+  const beams = [1, -1].map((side) => {
+    const beam = part(new THREE.CylinderGeometry(1.25, 0.3, 17, 14, 1, true), light, side * 0.2, 8.2, -1.6, false);
+    beam.rotation.z = side * 0.42;
+    return beam;
+  });
+  const ring = part(new THREE.RingGeometry(2.45, 2.8, 40), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false }), 0, 0.42, 0, false);
+  ring.rotation.x = -Math.PI / 2;
+  const lantern = part(new THREE.OctahedronGeometry(0.34), glow(GOLD, 2.2), -3, 8, 0, false);
+  const lamps = { go: "#ffffff", wait: "#6cb4ff", held: "#ff3b2f" } as const;
+  const signal = (["go", "wait", "held"] as const).map((phase) => ({ phase, lamp: part(ball(phase === "held" ? 0.75 : 0.5), new THREE.MeshBasicMaterial({ color: lamps[phase], toneMapped: false }), -3, 8.1, 0, false) }));
+  group.add(part(tube(2.9, 3.2, 0.4, 24), solid("#b9b0c4"), 0, 0.15, 0), ship, tower, ...beams, ring, lantern, ...signal.map(({ lamp }) => lamp));
+  return {
+    group,
+    step(lift, burn, gold, clock, still, phase) {
+      signal.forEach((one) => { one.lamp.visible = one.phase === phase && (phase !== "go" || still || Math.sin(clock * 9) > -0.2); });
+      ship.rotation.z = phase === "held" ? 0.14 : 0;
+      ship.position.y = lift + 0.3;
+      ship.visible = lift < 900;
+      flame.visible = burn > 0.01;
+      flame.scale.set(1, burn * (still ? 1 : 0.85 + Math.sin(clock * 41) * 0.15), 1);
+      const on = gold === "beacon";
+      light.opacity = still ? 0.34 : 0.3 + Math.sin(clock * 1.6) * 0.05;
+      beams.forEach((beam, i) => {
+        beam.visible = on;
+        beam.rotation.z = (i ? -1 : 1) * (0.42 + (still ? 0 : Math.sin(clock * 0.5) * 0.08));
+      });
+      ring.visible = on;
+      lantern.visible = gold === "lantern";
+    }
+  };
+}
+
+/** A goal that was reached, for good: an obelisk in the project's own color. The newest is the tallest. */
+export function makeMonument(accent: string, newest: boolean): THREE.Group {
+  const group = new THREE.Group();
+  const paint = solid(accent, { roughness: 0.45 });
+  const white = solid(WHITE);
+  const height = newest ? 6.4 : 4.2;
+  const shaft = part(tube(0.42, 0.72, height, 4), white, 0, 0.7 + height / 2, 0);
+  const tip = part(tube(0.01, 0.42, 0.8, 4), paint, 0, 1.1 + height, 0);
+  const halo = part(new THREE.TorusGeometry(newest ? 1.15 : 0.85, 0.13, 8, 28), paint, 0, 0.7 + height * 0.72, 0);
+  for (const one of [shaft, tip]) one.rotation.y = Math.PI / 4;
+  group.add(part(box(2.6, 0.4, 2.6), white, 0, 0.2, 0), part(box(1.9, 0.4, 1.9), paint, 0, 0.55, 0), shaft, tip, halo);
+  return group;
+}
+
+/** A release customers have: a satellite over its project. */
+export function makeSatellite(accent: string): THREE.Group {
+  const group = new THREE.Group();
+  const glass = solid("#31508f", { roughness: 0.25, metalness: 0.4 });
+  group.add(part(box(1, 1, 1.3), solid(WHITE), 0, 0, 0, false), part(box(1.04, 0.24, 1.34), solid(accent), 0, 0.1, 0, false), part(tube(0.5, 0.1, 0.35, 12), solid(WHITE), 0, -0.75, 0, false), part(ball(0.2), glow(CYAN, 2.4), 0, 0.68, 0, false));
+  for (const side of [1, -1]) group.add(part(box(2.3, 0.07, 1), glass, side * 1.9, 0, 0, false));
+  return group;
+}
+
+/** A project's own mark, standing over its site when it is seen from high up. The same size however far it is. */
+export function makePin(sign: (context: CanvasRenderingContext2D, size: number) => void): THREE.Sprite {
+  const pin = new THREE.Sprite(new THREE.SpriteMaterial({ map: disc(sign), transparent: true, sizeAttenuation: false, depthTest: false, fog: false, toneMapped: false }));
+  pin.renderOrder = 6;
+  return pin;
+}
+
 // ---- the beacon
 
 export interface Beacon {
@@ -252,13 +461,7 @@ export interface Beacon {
 /** Gold, and only for the operator: a beam while something needs them, a small lantern once they put it off. */
 export function makeBeacon(): Beacon {
   const group = new THREE.Group();
-  const fade = picture(64, (context) => {
-    const up = context.createLinearGradient(0, 0, 0, 64);
-    up.addColorStop(0, "rgba(255,255,255,0)");
-    up.addColorStop(1, "rgba(255,255,255,1)");
-    context.fillStyle = up;
-    context.fillRect(0, 0, 64, 64);
-  });
+  const fade = rising();
   const light = (extra: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false, ...extra });
   const beams = [0.22, 0.75].map((r) => part(new THREE.CylinderGeometry(r * 1.9, r, 26, 20, 1, true), light({ map: fade }), 0, 13, 0, false));
   const rings = [0, 0.5].map((offset) => {

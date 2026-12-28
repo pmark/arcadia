@@ -239,6 +239,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     stopTask: (slug, id) => call("stopTask", { slug, id }),
     raiseCard: (slug, input) => call("raiseCard", { slug }, {}, input),
     restartTask: (slug, id) => call("restartTask", { slug, id }),
+    retryTask: (slug, id) => call("retryTask", { slug, id }),
     detectServices: (slug) => call("detectServices", { slug }),
     openDevService: (slug, service) => call("openDevService", { slug, service }),
     devServiceStatus: (slug, service) => call("devServiceStatus", { slug, service }),

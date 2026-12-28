@@ -33,9 +33,14 @@ export function httpPrFlow(base = ""): PrFlowClient {
 }
 
 let fixture: PrFlowClient | null = null;
+/** An in-browser preview can bring a flow of its own (fixtures/ambient.ts). */
+export const previewPrFlow = (client: PrFlowClient) => void (fixture = client);
 
 /** Whether `view` is the host's own answer: not asked yet, answered, or the newest ask failed (the view is then the one before it). */
 export type PrFlowRead = "reading" | "ready" | "failed";
+
+/** Every screen reading the flow, so a merge pressed in one is known to all at once. */
+const readers = new Set<(view: PrFlowView) => void>();
 
 /** The PR flow, polled while the page is visible. Fixtures in the browser get an invented flow. */
 export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead; act: (input: PrActInput) => Promise<PrActResult> } {
@@ -45,28 +50,38 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead
   const [answered, setAnswered] = useState<PrFlowRead>("reading");
   useEffect(() => {
     let live = true;
+    let turn = 0;
     let off = false;
     const read = () => {
       // A host that says the flow is off stays off until the page reloads.
       if (off || document.visibilityState !== "visible") return;
+      const asked = turn;
       client.current
         .view()
         .then((v) => {
-          if (!live) return;
+          // An answer from before a merge was pressed is older than what the press brought back.
+          if (!live || asked !== turn) return;
           off = !v.on;
           setView(v);
           setAnswered("ready");
         })
         .catch(() => {
-          if (live) setAnswered("failed");
+          if (live && asked === turn) setAnswered("failed");
         });
     };
     read();
+    const hear = (v: PrFlowView) => {
+      turn += 1;
+      setView(v);
+      setAnswered("ready");
+    };
+    readers.add(hear);
     const timer = setInterval(read, pollMs);
     document.addEventListener("visibilitychange", read);
     return () => {
       live = false;
       clearInterval(timer);
+      readers.delete(hear);
       document.removeEventListener("visibilitychange", read);
     };
   }, [pollMs]);
@@ -74,6 +89,7 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead
     const result = await client.current.act(input);
     setView(result.view);
     setAnswered("ready");
+    readers.forEach((hear) => hear(result.view));
     return result;
   }, []);
   return { view, read: answered, act };

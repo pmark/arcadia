@@ -28,6 +28,8 @@ import {
   DRAFT_QUIET_MS,
   escalate,
   holdEscalation,
+  dropOldLanded,
+  noteLanded,
   fixable,
   operatorMergeReason,
   placePrs,
@@ -65,6 +67,8 @@ export interface PrFlowApiLike {
   launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
 
+/** How many sweeps in a row ask what became of a pull request that left the list. */
+const UNSAID_TRIES = 10;
 /** How often GitHub is asked to run checks it refused to start. */
 const RERUN_REFUSED_MS = 60 * 60_000;
 
@@ -148,6 +152,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const toldWay = new Set<string>();
   /** Heads the sweep has asked GitHub to update from their base. */
   const updated = new Set<string>();
+  /** Failed reads of a pull request that left the list, by key. */
+  const unsaid = new Map<string, number>();
   /** When the sweep last asked GitHub to run a head's refused checks again. */
   const reran = new Map<string, number>();
   /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
@@ -205,8 +211,14 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       canFix: !!opts.launch,
       autoMerge: !!opts.autoMerge,
       repos,
-      problems
+      problems,
+      landed: opts.api.prFlowLedger().landed ?? []
     };
+  };
+  const landed = (repo: string, number: number, title: string, project: string | null) => {
+    const ledger = opts.api.prFlowLedger();
+    noteLanded(ledger, { repo, number, title, project, at: now().toISOString() });
+    opts.api.savePrFlowLedger(ledger);
   };
 
   async function sweepOnce(): Promise<PrFlowView> {
@@ -261,7 +273,33 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         found.push({ pr, review, fixing, slug });
       }
     }
+    // What left the list was merged or closed somewhere else, such as on GitHub: only a merge read back counts as one.
+    // The kept record says what was listed, so a restart or a repository that couldn't be read loses none.
+    const listed = new Set(found.map(({ pr }) => prKey(pr)));
+    const readable = new Map(repos.filter((repo) => !unread.includes(repo)).map((repo) => [repo.toLowerCase(), repo]));
+    const askAgain = new Set<string>();
+    for (const key of Object.keys(opts.api.prFlowLedger().prs)) {
+      const cut = key.lastIndexOf("#");
+      const repo = readable.get(key.slice(0, cut));
+      if (!repo || listed.has(key)) continue;
+      const number = Number(key.slice(cut + 1));
+      try {
+        const after = await opts.pulls.read(repo, number);
+        unsaid.delete(key);
+        if (after.merged) landed(repo, number, after.title, await opts.projectOf(repo).catch(() => null));
+        // Reopened since the list was read: the next sweep lists it, or asks again.
+        else if (after.state === "open") askAgain.add(key);
+      } catch (error) {
+        const tries = (unsaid.get(key) ?? 0) + 1;
+        unsaid.set(key, tries);
+        // One that never can be read, such as a deleted one, isn't asked about for good.
+        if (tries < UNSAID_TRIES) askAgain.add(key);
+        else unsaid.delete(key);
+        problems.push(`${repo}#${number} left the list, and GitHub couldn't say whether it merged: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const ledger = opts.api.prFlowLedger();
+    const asked = Object.entries(ledger.prs).filter(([key]) => askAgain.has(key));
     let resweepSoon = false;
     let prs = placePrs(ledger, found, at, settings, unread);
     const slugOf = new Map(found.map((f) => [prKey(f.pr), f.slug]));
@@ -379,6 +417,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         const outcome = await mergeAt(slug, pr.repo, pr.number, pr.headSha).catch((error: unknown) => ({ ok: false, line: error instanceof Error ? error.message : String(error) }));
         if (outcome.ok) {
           prs = prs.filter((p) => p !== pr);
+          noteLanded(ledger, { repo: pr.repo, number: pr.number, title: pr.title, project: slug, at: now().toISOString() });
           resweepSoon = true;
           record({ move: "merge", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
           await note(slug, `${outcome.line} (Arcadia merged it: reviewed, green and nothing in it needed your call.)`);
@@ -442,9 +481,19 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
 
+    // A merge pressed while this sweep ran is kept, and no longer waits.
+    for (const one of opts.api.prFlowLedger().landed ?? []) noteLanded(ledger, one);
+    dropOldLanded(ledger, now());
+    const unmerged = (all: FlowPr[]) => {
+      const merged = new Set(opts.api.prFlowLedger().landed?.map(prKey));
+      return all.filter((pr) => !merged.has(prKey(pr)));
+    };
+    prs = unmerged(prs);
     const quiet = opts.quietNow?.(at) === true;
     if (quiet) holdEscalation(ledger, prs);
     const ping = quiet ? null : escalate(ledger, prs, at, opts.appUrl);
+    // Kept to ask about again; placing the open ones lets go of the rest.
+    for (const [key, was] of asked) ledger.prs[key] = was;
     opts.api.savePrFlowLedger(ledger);
     if (ping && opts.ping) {
       try {
@@ -454,7 +503,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         problems.push(`The ping wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    current = summarize(prs, problems, repos, ledger.escalation.rung);
+    // Once more: a merge can be pressed while the ping is on its way.
+    current = summarize(unmerged(prs).map((pr) => ({ ...pr, project: slugOf.get(prKey(pr)) ?? null })), problems, repos, ledger.escalation.rung);
     return current;
   }
 
@@ -518,7 +568,10 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     record({ move: input.move, repo, number, headSha, outcome: "attempt" });
     try {
       const pr = await opts.pulls.read(repo, number);
-      if (pr.merged) return { ok: true, line: `#${number} is already merged.`, view: patch(repo, number, null) };
+      if (pr.merged) {
+        landed(repo, number, pr.title, slug);
+        return { ok: true, line: `#${number} is already merged.`, view: patch(repo, number, null) };
+      }
       if (pr.state !== "open") return { ok: true, line: `#${number} is already closed.`, view: patch(repo, number, null) };
       const moved = pr.headSha !== headSha && !pr.headSha.startsWith(headSha);
       switch (input.move) {
@@ -528,6 +581,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           const outcome = await mergeAt(slug, repo, number, headSha);
           if (!outcome.ok) return refuse(outcome.line);
           record({ move: "merge", repo, number, headSha, outcome: "done" });
+          landed(repo, number, pr.title, slug);
           await note(slug, `${outcome.line} (You pressed Merge.)`);
           void sweep().catch(() => {});
           return { ok: true, line: outcome.line, view: patch(repo, number, null) };

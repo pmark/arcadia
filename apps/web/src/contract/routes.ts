@@ -141,7 +141,7 @@ const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arc
 const SESSIONS_OFF = "This host's loop can't list sessions opened in coding agents yet; update the Arcadia checkout.";
 /** The agents whose own sessions Activity can show (src/loop/directSessions.ts SESSION_AGENTS). */
 export const SESSION_AGENTS = ["claude", "codex", "opencode"] as const;
-const RELEASES_OFF = "This host's loop can't show releases yet; update the Arcadia checkout.";
+export const RELEASES_OFF = "This host's loop can't show releases yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -755,6 +755,14 @@ export const ROUTES = {
   },
   stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
   restartTask: { method: "POST", path: "/projects/:slug/tasks/:id/restart", call: (s, pr) => s.restartTask(p(pr, "slug"), p(pr, "id")) },
+  retryTask: {
+    method: "POST",
+    path: "/projects/:slug/tasks/:id/retry",
+    call: (s, pr) => {
+      if (!s.retryTask) throw new OperatorError("unavailable", "This host's loop can't try stopped work again from here yet; update the Arcadia checkout.");
+      return s.retryTask(p(pr, "slug"), p(pr, "id"));
+    }
+  },
   detectServices: {
     method: "POST",
     path: "/projects/:slug/places/detect",

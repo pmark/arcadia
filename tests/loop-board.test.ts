@@ -233,6 +233,22 @@ describe("launching a board step", () => {
     expect(api.markBoardStep("PPN-1", { done: false }).doneAt).toBeNull();
   });
 
+  it("Issue 3719: marking a finished step done again keeps its first finish time; reopening and finishing records a new one", () => {
+    const { api, advance } = setup();
+    const first = api.markBoardStep("PPN-2", { done: true });
+    expect(first).toMatchObject({ doneAt: "2026-12-10T12:00:00.000Z", doneBy: "operator", operatorCompletedAt: "2026-12-10T12:00:00.000Z" });
+    // A replayed or double-tapped Mark done, a minute later, changes nothing.
+    advance(1);
+    const before = JSON.stringify(api.board().steps.find((step) => step.code === "PPN-2"));
+    api.markBoardStep("PPN-2", { done: true });
+    expect(JSON.stringify(api.board().steps.find((step) => step.code === "PPN-2"))).toBe(before);
+    // A deliberate reopen, then a new finish, records the new time.
+    advance(1);
+    expect(api.markBoardStep("PPN-2", { done: false })).toMatchObject({ doneAt: null, doneBy: null });
+    advance(1);
+    expect(api.markBoardStep("PPN-2", { done: true })).toMatchObject({ doneAt: "2026-12-10T12:03:00.000Z", doneBy: "operator", operatorCompletedAt: "2026-12-10T12:03:00.000Z" });
+  });
+
   it("renames a project on its record and its board entry, and a re-import keeps the new name", () => {
     const { api, state } = setup();
     expect(api.renameProject("ppn", "  PPN   Platform ")).toEqual({ slug: "ppn", title: "PPN Platform", before: "Private Practice Now" });

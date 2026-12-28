@@ -206,6 +206,7 @@ export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonl
   toStart: { id: string; title: string }[];
   running: number;
   next: { id: string; title: string; paused: boolean }[];
+  finished: { count: number; latest: { id: string; title: string; at: string }[] };
 } {
   const groups = groupPlans(project.plans, project.tasks);
   const toStart = groups["needs-you"]
@@ -221,8 +222,15 @@ export function planCounts(project: { plans: readonly LoopPlan[]; tasks: readonl
     .map((plan) => ({ id: plan.id, title: plan.title, paused: plan.status === "paused" }));
   // Waiting plans first; paused ones follow so Focus can count them apart. At most 3 a project.
   const next = [...queued.filter((p) => !p.paused), ...queued.filter((p) => p.paused)].slice(0, 3);
+  // A finished plan is a goal that was reached, once every step is done and merged. One whose steps were all skipped reached nothing.
+  const reached = groups.done.flatMap(({ plan }) => {
+    const steps = isHandLaunched(plan) ? [] : project.tasks.filter((t) => t.planId === plan.id && live(t) && t.status !== "skipped");
+    const mine = steps.every((t) => t.status === "done" && !t.pendingMerges?.length) ? steps : [];
+    const at = mine.map((t) => t.mergedAt ?? t.attempts.at(-1)?.endedAt ?? t.updatedAt).filter(Boolean).sort().at(-1);
+    return at ? [{ id: plan.id, title: plan.title, at }] : [];
+  }).sort((a, b) => b.at.localeCompare(a.at));
   // Hand-launched work (board, conversation, PR flow) isn't a plan the operator made: not counted as one.
-  return { toStart, running: groups.running.filter(({ plan }) => !isHandLaunched(plan)).length, next };
+  return { toStart, running: groups.running.filter(({ plan }) => !isHandLaunched(plan)).length, next, finished: { count: reached.length, latest: reached.slice(0, 5) } };
 }
 
 /** "2 up next", "2 up next, 1 paused" or "1 paused": paused plans aren't counted as waiting their turn. */

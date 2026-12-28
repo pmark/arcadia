@@ -9,6 +9,7 @@
  */
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
+import { troublesOf } from "../../../src/loop/trouble.ts";
 import { rankReadyWork } from "../../../src/loop/workPriority.ts";
 import { triageLevels } from "../../../src/loop/triage.ts";
 import { withWorkStatus } from "../../../src/loop/workStatus.ts";
@@ -16,6 +17,7 @@ import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { projectSizes } from "./projectSize.ts";
 import { findProjectIcon, ICON_MAX_BYTES, iconCandidates, iconPathProblem, projectIconUrl, readProjectIcon } from "./projectIcon.ts";
 import {
   ICON_AUTO,
@@ -214,6 +216,8 @@ export type BoardLauncher = (code: string, expectedRevision?: string, requestKey
 export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
 /** Starts a ready conversation task again (LoopApi.restartConversationTask with the host's launcher). */
 export type ConversationRestarter = (slug: string, taskId: string) => Promise<{ task: { id: string } }>;
+/** Puts a fresh worker on work that stopped with nobody on it (LoopApi.retryStopped with the host's launcher). */
+export type TaskRetrier = (slug: string, taskId: string) => Promise<unknown>;
 /** Stops a conversation task's worker and sets it aside (LoopApi.stopConversationTask with the host's launcher). */
 export type TaskStopper = (slug: string, taskId: string) => Promise<unknown>;
 /** Starts the project's Detect services worker (LoopApi.detectServices with the host's launcher). */
@@ -227,6 +231,8 @@ export interface LoopSourceOptions {
   portfolio?: { id: string; title: string; brand: Brand | null };
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
+  /** Override how a Project's code is measured; default the files git tracks in its folder (projectSize.ts). */
+  sizeOf?: (repoPath: string) => import("../src/contract/operator.ts").ProjectSize | null;
   /** Override where a Project's own icon is looked for; default its folder (projectIcon.ts). */
   iconRoot?: (project: LoopProject) => string;
   now?: () => Date;
@@ -236,6 +242,8 @@ export interface LoopSourceOptions {
   start?: ConversationStarter;
   stop?: TaskStopper;
   restart?: ConversationRestarter;
+  /** Present only when launching is on, on a loop that has it: "Try again" on stopped work. */
+  retry?: TaskRetrier;
   /** Present only when launching is on, on a loop that has it: Detect services in Where it runs. */
   detect?: ServicesDetector;
   /** Development services the host's own file lets a tap start (devServices.ts). Absent: no Start on any link. */
@@ -301,6 +309,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } catch {
       return null;
     }
+  };
+
+  const sizeAt = opts.sizeOf ?? projectSizes();
+  // Kept by Project too: one whose record can't be read right now has not shrunk.
+  const checkouts = new Map<string, string>();
+  const sizeOf = (slug: string, repoPath?: string) => {
+    if (repoPath) checkouts.set(slug, repoPath);
+    const at = checkouts.get(slug);
+    return at ? sizeAt(at) : null;
   };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
@@ -457,10 +474,16 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     portfolio: () =>
       Promise.resolve().then((): Portfolio => {
         const cards = api.listCards({ open: true });
+        // The shared switch, not this process's own flag: the timer's process may be the one that tries again.
+        const switches = api.switches?.();
+        const loopOn = !!switches?.enabled && !switches.killed;
+        // Answered cards count too: they say whether Arcadia took the failure over.
+        const troubles = (p: LoopProject) => p.tasks.some((t) => t.status === "failed") ? troublesOf(p as Parameters<typeof troublesOf>[0], api.listCards({ project: p.slug }), loopOn) : [];
         const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
           if (s.unavailable) return {
             slug: s.slug, title: s.title, brand: null, icon: null, summary: s.unavailable, unavailable: s.unavailable,
             health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null,
+            size: sizeOf(s.slug),
             milestoneEvidence: { status: "unknown" }
           };
           const p = project(s.slug);
@@ -474,6 +497,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             title: s.title,
             brand: brandFor(p),
             icon: iconFor(p),
+            size: sizeOf(s.slug, p.repoPath),
             summary: p.settings.paused ? "Paused." : (wait ?? active?.outcome ?? s.blockedBy ?? "Nothing planned."),
             summaryIsWait: !!wait,
             health: needsYou ? "attention" : projectHealth(p),
@@ -484,6 +508,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             tries: triesOf(p.tasks),
+            troubles: troubles(p),
             plans: planCounts(p),
             lastDone: lastFinished(p.tasks),
             milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }
@@ -968,6 +993,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       const task = project(slug).tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", "The task started, but it's no longer in the project.");
       return task;
+    },
+
+    retryTask: async (slug, taskId) => {
+      if (!opts.retry) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        await opts.retry(slug, taskId);
+      } catch (error) {
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
     },
 
     ...(opts.devServices

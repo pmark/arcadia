@@ -18,6 +18,17 @@ export type FlowReview =
   | { state: "running"; startedAt: string }
   | { state: "pass" | "blocking" | "failed"; at: string; summary: string };
 
+/** A change that was merged: read back from GitHub, or merged here. Never guessed from a pull request leaving the list. */
+export interface FlowLanded {
+  repo: string;
+  number: number;
+  title: string;
+  /** The Project it belongs to, or null when none here owns its repository. */
+  project: string | null;
+  /** When Arcadia merged it or first saw it merged. */
+  at: string;
+}
+
 export interface FlowPr {
   repo: string;
   number: number;
@@ -42,6 +53,8 @@ export interface FlowPr {
   since: string;
   waitingMinutes: number;
   fixing?: boolean;
+  /** The Project whose repository this is, or null when none here owns it. Absent from older hosts. */
+  project?: string | null;
 }
 
 export interface PrFlowView {
@@ -63,6 +76,8 @@ export interface PrFlowView {
   repos: string[];
   /** Why the last sweep fell short, e.g. a repository gh couldn't read. */
   problems: string[];
+  /** What merged in the last week, newest first. Absent from older hosts. */
+  landed?: FlowLanded[];
 }
 
 export const PR_FLOW_OFF: PrFlowView = { on: false, sweptAt: null, prs: [], waiting: 0, oldestMinutes: 0, rung: 0, canFix: false, autoMerge: false, repos: [], problems: [] };

@@ -299,7 +299,8 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
         )}
         <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
       </div>
-      {rows.length > 0 && (
+      {/* Opened from the rovers on one request, that request is all there is. */}
+      {rows.length > 0 && !(onWorld && start !== null) && (
         <Holding
           rows={rows}
           projectOf={projectOf}
@@ -565,7 +566,7 @@ function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projec
 }
 
 /** The newest exchange, answered here: the operator never leaves to read a reply. */
-function Reply({ projects, slug, onSlug }: { projects: ProjectSummary[]; slug: string | null; onSlug: (slug: string | null) => void }) {
+export function Reply({ projects, slug, onSlug }: { projects: ProjectSummary[]; slug: string | null; onSlug: (slug: string | null) => void }) {
   const { pending, error } = useTalk();
   const going = projects.find((project) => pending[project.slug])?.slug ?? null;
   useEffect(() => {

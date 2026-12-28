@@ -87,6 +87,7 @@ import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
 import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
+import { checkProductHealth, readProductHealth } from "./productHealth.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
@@ -111,6 +112,7 @@ import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
+import { troublesOf } from "./trouble.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
@@ -690,6 +692,14 @@ export class LoopApi {
    */
   async checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
     return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }) {
+    return checkProductHealth(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  productHealth() {
+    return readProductHealth(this.store.stateDir);
   }
 
   /**
@@ -2142,6 +2152,36 @@ export class LoopApi {
       const refusal = restartRefusal(project, requireTask(project, taskId)) ?? launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
       return this.launchConversation(full, slug, taskId, false);
+    });
+  }
+
+  /**
+   * The operator's "Try again" on work that stopped with nobody on it
+   * (trouble.ts): one fresh worker, inside every rail a hand launch holds. A
+   * refusal leaves the task as it was, so it is never lost between the two.
+   */
+  async retryStopped(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
+    const full = this.workerDeps(deps);
+    return withLaunchLock(full, async () => {
+      const project = this.store.requireProject(slug);
+      const task = requireTask(project, taskId);
+      const cards = this.store.readCards().cards.filter((card) => card.project === slug);
+      const trouble = troublesOf(project, cards, this.store.readConfig().enabled && !this.store.isKilled(), this.env).find((item) => item.taskId === taskId);
+      if (!trouble) throw new Error(`"${task.title}" changed meanwhile, so nothing was started.`);
+      if (trouble.who === "arcadia") throw new Error(`Arcadia is already trying "${task.title}" again.`);
+      if (!trouble.canRetry) throw new Error(`Another try wouldn't help "${task.title}": something has to change first.`);
+      const refusal = launchRefusal(full, project, this.clock()) ?? samePlanBarrier(project, task);
+      if (refusal) throw new Error(refusal);
+      await this.resetTask(slug, taskId, "ready");
+      try {
+        return await launchTaskLocked(full, slug, taskId, "operator");
+      } catch (error) {
+        this.mutate(slug, (fresh) => {
+          const item = requireTask(fresh, taskId);
+          if (item.status === "ready") item.status = "failed";
+        });
+        throw error;
+      }
     });
   }
 

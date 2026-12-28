@@ -250,6 +250,35 @@ export const waitsOnOperator = (pr: Pick<FlowPr, "owner">): boolean => pr.owner 
 
 // ---- ledger: when each pull request entered its stage, and what was pinged ----
 
+/** A change that was merged: read back from GitHub, or merged here. Never guessed from a pull request leaving the list. */
+export interface FlowLanded {
+  repo: string;
+  number: number;
+  title: string;
+  /** The Project it belongs to, or null when none here owns its repository. */
+  project: string | null;
+  /** When Arcadia merged it or first saw it merged. */
+  at: string;
+}
+
+/** Merges kept for a screen that was closed meanwhile. */
+export const LANDED_KEPT = 40;
+const LANDED_FOR_MS = 7 * DAY;
+
+/** Notes one merge, once, and lets the old ones go. */
+export function noteLanded(ledger: FlowLedger, one: FlowLanded): void {
+  const kept = ledger.landed ?? [];
+  const all = (kept.some((was) => prKey(was) === prKey(one)) ? [...kept] : [one, ...kept]).sort((a, b) => b.at.localeCompare(a.at));
+  ledger.landed = all.filter(({ at }) => Date.parse(all[0].at) - Date.parse(at) < LANDED_FOR_MS).slice(0, LANDED_KEPT);
+}
+
+/** Lets go of merges older than a week, also when nothing new merged. */
+export function dropOldLanded(ledger: FlowLedger, now: Date): void {
+  const kept = ledger.landed?.filter(({ at }) => now.getTime() - Date.parse(at) < LANDED_FOR_MS);
+  if (kept?.length) ledger.landed = kept;
+  else delete ledger.landed;
+}
+
 export interface FlowLedger {
   /** key repo#number → the stage, the head it was seen at, and when it entered the stage. */
   prs: Record<string, { stage: FlowStage; headSha: string; since: string }>;
@@ -258,6 +287,8 @@ export interface FlowLedger {
   sweptAt: string | null;
   /** The repositories whose checks GitHub refuses to start (the account's billing); its setup card reads this (fixIt.ts). */
   checksRefused?: string[];
+  /** What merged in the last week, newest first. */
+  landed?: FlowLanded[];
 }
 
 const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
@@ -269,7 +300,7 @@ export function readLedger(stateDir: string): FlowLedger {
   if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
-    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}) };
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}), ...(Array.isArray(raw.landed) && raw.landed.length ? { landed: raw.landed } : {}) };
   } catch {
     // A torn file starts the clocks again; it never stops the sweep.
     return structuredClone(EMPTY_LEDGER);

@@ -7,29 +7,57 @@
 import * as THREE from "three";
 import type { Brand } from "../contract/operator.ts";
 import { altitude, nightAt, phaseSince } from "../sky/sol-phase.ts";
-import { inTrouble, type Rover, type World } from "../views/world.ts";
-import { CRATERS, FEATURE_REACH, featureAt, groundAt, makeTrail, PLAIN, plainAt, roomFor, TALL, TAP_RADIUS, tapRadii, WIDE, type Feature, type Trail } from "./ground.ts";
-import { makeBeacon, makeBot, makeHome, makeLandmark, makeRover, makeStorm, makeWish, Puffs, type Beacon, type RoverModel } from "./models.ts";
+import { DUST_ON, inTrouble, linksOf, MERGE, type Pad, type Rocket, type Rover, type World } from "../views/world.ts";
+import { BASE_U, chance, FEATURE_REACH, featureAt, fitDistance, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, honorSpot, padSpot, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
+import { makeBase, makeBeacon, makeBot, makeHome, makeLandmark, makeMonument, makePin, makePlan, makeRocket, makeRover, makeSatellite, makeStorm, makeWish, Puffs, type Beacon, type RocketModel, type RoverModel } from "./models.ts";
 import { Weather } from "./weather.ts";
 
 export interface SceneOptions {
   still: boolean;
+  /** A project tapped from afar, or null to go back up. */
   onPick: (slug: string | null) => void;
+  /** A tap on nothing to go to: open ground, or the place the view is already at. */
+  onPlain: () => void;
   /** The operator took hold of the view. */
   onTouch: () => void;
   /** Drawing stopped for good: the page shows the details instead. */
   onFail: () => void;
 }
 
+/** A change on a pad. `flight` is how long ago its launch was called, in seconds; null while it waits. */
+interface Ship {
+  key: string;
+  model: RocketModel;
+  flight: number | null;
+  phase?: Rocket["phase"];
+  /** Merged, and standing until its report calls its launch. */
+  held?: boolean;
+}
+interface PadModel {
+  group: THREE.Group;
+  ships: Ship[];
+  /** Fills the places a launch left free. */
+  refill?: () => void;
+}
+
+/** One project's own site, far from the others. All it holds is placed from the site's own middle. */
 interface Unit {
   slug: string;
+  site: THREE.Group;
+  ground: Ground;
+  pin: THREE.Sprite;
+  base: THREE.Group;
+  yard: THREE.Group;
+  /** What lasts: a monument for each goal reached, a satellite for each release. */
+  honors: THREE.Group;
+  orbit: THREE.Group;
+  pad: PadModel;
   trail: Trail;
   model: RoverModel;
   beacon: Beacon;
   storm: THREE.Group;
   crew: THREE.Group;
   lamps: THREE.Mesh[];
-  hit: THREE.Mesh;
   landmark: THREE.Group;
   /** Its wheel tracks, from home base to where it stands. */
   tracks: THREE.Mesh;
@@ -41,8 +69,18 @@ interface Unit {
 }
 
 const HOME = "";
-/** Home base's tap area, around the middle of the world. */
-const HOME_TAP = 3.6;
+/** Rockets one pad has room for, and monuments and satellites one site has. The words count them all. */
+const SHIPS = 4;
+const HONORS = 5;
+/** A launch waits for the view to come down to it, burns, then lifts off; after this it is out of sight. */
+const IGNITE_S = 1.6;
+const LIFT_S = 3.2;
+const GONE_S = 11;
+const liftOf = (flight: number) => Math.max(0, flight - LIFT_S) ** 2.4 * 2.2;
+/** Home base's tap area, in the middle of the plain. */
+const HOME_TAP = 18;
+/** A site's tap area. Even drawn at its largest it reaches no other site's. */
+const HIT = 30;
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
 const smooth = THREE.MathUtils.smoothstep;
@@ -54,20 +92,35 @@ const placeOf = (rover: Rover) => (rover.total > 0 ? along(rover.done, rover.tot
 const startOf = (rover: Rover) => (rover.total > 0 ? along(rover.from, rover.total) : rover.justArrived ? NO_GOAL : placeOf(rover));
 const PALETTE = ["#ff7d5e", "#5fd0b5", "#a98bff", "#6cb4ff", "#c5d86d", "#ff9fc0", "#f0b46a"];
 const DUST = "#f0c3ad";
+/** How far the view reaches; more when it stands farther off. */
+const REACH = 14_000;
 /** How long the view glides from one place to the next. */
-const GLIDE_S = 3.4;
-/** Where the view may stand beside a rover, turned from straight behind it: the first of the clearest is taken. */
-const SIDES = [0.85, -0.85, 0.35, -0.35, 1.5, -1.5];
-
+const GLIDE_S = 3.8;
+/** And to a launch, which doesn't wait. */
+const QUICK_S = 1.7;
+/** How far off the view stands from a site when it is there. */
+const NEAR = { wide: 70, tall: 92 };
+/** Pinched out past this at a site, the view goes up to the whole plain; pinched in past the other from there, down to the site in the middle. */
+const OUT = 1.6;
+const IN = 0.62;
 export class RoverScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(40, 1, 0.5, 1600);
+  private readonly camera = new THREE.PerspectiveCamera(40, 1, 1, REACH);
   private readonly sun = new THREE.DirectionalLight("#fff0dc", 3);
   private readonly fill = new THREE.HemisphereLight("#cfe0f5", "#6b3a55", 1);
-  private readonly ground = groundMesh();
+  private plain: THREE.Group | null = null;
+  private readonly homeSite = new THREE.Group();
+  private readonly homeGround = siteGround(0, { x: 0, z: 0 });
+  private roads: THREE.Mesh[] = [];
+  private linked = "";
+  private land: Land = { sites: [], craters: [], cones: [] };
+  private quick = false;
   private readonly home = makeHome();
   private readonly homeBeacon = makeBeacon();
+  private readonly homePad: PadModel = { group: new THREE.Group(), ships: [] };
+  /** Merged changes whose launch was already shown, or was before this visit. */
+  private readonly flown = new Set<string>();
   private readonly homeHit = hitArea(HOME, HOME_TAP);
   private readonly puffs = new Puffs(150);
   private readonly wish = makeWish();
@@ -84,18 +137,21 @@ export class RoverScene {
   private yaw = 0;
   private pitch: number | null = null;
   private zoom = 1;
+  /** How far up the view is: 0 at a site, 1 over the whole plain. */
+  private high = 1;
   private dragging = false;
   /** Held upright, as a phone is: the trails run deeper than wide. */
   private tall = false;
   private basePitch = 0.3;
   private readonly eye = new THREE.Vector3();
   private readonly target = new THREE.Vector3();
+  private readonly eyeing = new THREE.Vector3();
   private readonly fromEye = new THREE.Vector3();
   private readonly fromTarget = new THREE.Vector3();
+  /** How far up the view looks, after a rocket. */
+  private gaze = 0;
   /** How far the present glide has come, 0 to 1. */
   private glide = 1;
-  /** Which side of the rover in focus the view stands on. */
-  private side = SIDES[0];
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly options: SceneOptions) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -106,9 +162,9 @@ export class RoverScene {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.05;
-    Object.assign(this.sun.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 140 });
-    this.sun.shadow.camera.updateProjectionMatrix();
-    this.scene.add(this.sun, this.sun.target, this.fill, this.ground.group, this.home.group, this.homeBeacon.group, this.homeHit, this.puffs.group, this.weather.group);
+    this.scene.add(this.sun, this.sun.target, this.fill, this.homeSite, this.puffs.group, this.weather.group);
+    this.homeSite.add(this.homeGround.mesh, this.home.group, this.homeBeacon.group, this.homePad.group, this.homeHit);
+    this.home.group.scale.setScalar(2);
     this.scene.fog = this.weather.fog;
     this.tall = canvas.clientWidth < canvas.clientHeight;
     this.observer = new ResizeObserver(() => this.resize());
@@ -124,14 +180,35 @@ export class RoverScene {
   /** The newest facts. The first ones start from where the operator left off, and drive to now. */
   update(world: World, replay: boolean) {
     if (this.gone) return;
-    const looks = ({ slug, name, brand }: Rover) => JSON.stringify([slug, name, brand?.accent, brand?.mark]);
+    const looks = ({ slug, name, place, brand }: Rover) => JSON.stringify([slug, name, place, brand?.accent, brand?.mark]);
     const places = world.rovers.map(looks).join();
     const placed = this.units.map(({ rover }) => looks(rover)).join();
+    const first = !this.world;
     this.world = world;
-    if (places !== placed) this.place(world.rovers, replay && !this.options.still);
+    if (places !== placed || !this.plain) this.place(world.rovers, replay && !this.options.still);
     this.units.forEach((unit, i) => this.fit(unit, world.rovers[i]));
-    this.shape();
+    this.units.forEach((unit) => this.shape(unit));
+    // With no replay asked for, what merged earlier is over; motion off shows only that it has gone.
+    const quiet = this.options.still || (first && !replay);
+    // What merges while the operator is here waits for its report (liftoff).
+    this.units.forEach((unit) => this.stock(unit.pad, unit.rover.pad, `#${unit.model.color.getHexString()}`, (n) => padSpot(unit.rover.place, n), quiet, !first));
+    this.stock(this.homePad, world.pad, "#6cb4ff", (n) => ({ x: 9 + (n % 2) * 8, z: -7 + (n >> 1) * 8 }), quiet, !first);
+    this.link(world.rovers);
     this.home.pads(world.rovers.reduce((n, rover) => n + rover.bots, 0));
+    this.run();
+  }
+
+  /** Launches what merged at one project (home base is ""), now that its report is up; null launches all that still stands. */
+  liftoff(slug: string | null) {
+    for (const [at, pad] of [[HOME, this.homePad], ...this.units.map((unit) => [unit.slug, unit.pad])] as [string, PadModel][]) {
+      if (slug !== null && slug !== at) continue;
+      // One after another, so each is seen to go.
+      pad.ships.filter(({ held }) => held).forEach((ship, i) => {
+        ship.held = false;
+        ship.flight = -1.6 * i;
+      });
+    }
+    if (this.options.still) this.settle();
     this.run();
   }
 
@@ -142,14 +219,14 @@ export class RoverScene {
   }
 
   /** Bring one rover close (home base is ""), or null for the whole plain. A rover the operator tapped answers with a hop. */
-  look(slug: string | null, tapped = false) {
+  look(slug: string | null, tapped = false, quick = false) {
     if (slug && tapped && !this.options.still) {
       const unit = this.units.find((item) => item.slug === slug);
       if (unit) unit.hop = 1;
     }
     if (slug === this.focus) return;
+    this.quick = quick;
     this.focus = slug;
-    this.side = this.clearSide();
     this.yaw = 0;
     this.pitch = null;
     this.zoom = 1;
@@ -189,40 +266,202 @@ export class RoverScene {
 
   private place(rovers: readonly Rover[], replay: boolean) {
     const before = new Map(this.units.map((unit) => [unit.slug, unit]));
-    for (const unit of this.units) {
-      for (const object of [unit.model.group, unit.beacon.group, unit.storm, unit.crew, unit.hit, unit.landmark, unit.tracks, ...unit.lamps]) {
-        this.scene.remove(object);
-        object.traverse(free);
-      }
+    for (const { site, pad } of this.units) {
+      // A rocket goes on with its flight when the sites are laid out anew.
+      site.remove(pad.group);
+      this.scene.remove(site);
+      site.traverse(free);
     }
-    this.units = rovers.map((rover, i) => {
+    const spread = this.tall ? TALL : WIDE;
+    this.units = rovers.map((rover) => {
       // What was here goes on where it was: how far it came, and the ground opening or closing before it.
       const was = before.get(rover.slug);
-      const color = rover.brand?.accent ?? PALETTE[i % PALETTE.length];
-      const trail = makeTrail(i, rovers.length, this.tall ? TALL : WIDE);
+      const { place } = rover;
+      const color = rover.brand?.accent ?? PALETTE[(place - 1) % PALETTE.length];
+      const trail = makeTrail(place);
       const model = makeRover(color);
-      const landmark = makeLandmark(i, color, signOf(rover.brand, rover.name));
-      landmark.scale.setScalar(1.35);
-      landmark.position.set(trail.end.x, groundAt(trail.end.x, trail.end.z, []) - 0.15, trail.end.z);
-      const unit: Unit = { slug: rover.slug, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], tracks: tracksOf(trail), hit: hitArea(rover.slug, TAP_RADIUS), landmark, rover, t: replay ? startOf(rover) : was?.t ?? placeOf(rover), feature: was?.feature ? { ...featureAt(was.feature.kind, trail, placeOf(was.rover)), k: was.feature.k } : null, hop: 0 };
-      this.scene.add(model.group, unit.beacon.group, unit.storm, unit.crew, unit.hit, unit.tracks, landmark);
+      const sign = signOf(rover.brand, rover.name);
+      const landmark = makeLandmark(place - 1, color, sign);
+      landmark.scale.setScalar(1.7);
+      landmark.position.set(trail.end.x, flatAt(trail.end.x, trail.end.z) - 0.15, trail.end.z);
+      const site = new THREE.Group();
+      const middle = siteAt(place, spread);
+      site.position.set(middle.x, 0, middle.z);
+      const unit: Unit = { slug: rover.slug, site, ground: siteGround(place, middle, trail), pin: makePin(sign), base: new THREE.Group(), yard: new THREE.Group(), honors: new THREE.Group(), orbit: new THREE.Group(), pad: was?.pad ?? { group: new THREE.Group(), ships: [] }, trail, model, beacon: makeBeacon(), storm: makeStorm(), crew: new THREE.Group(), lamps: [], tracks: tracksOf(trail), landmark, rover, t: replay ? startOf(rover) : was?.t ?? placeOf(rover), feature: was?.feature ? { ...featureAt(was.feature.kind, trail, placeOf(was.rover)), k: was.feature.k } : null, hop: 0 };
+      unit.pin.position.y = 22;
+      site.add(unit.ground.mesh, unit.ground.stones!, unit.base, unit.yard, unit.honors, unit.orbit, unit.pad.group, model.group, unit.beacon.group, unit.storm, unit.crew, unit.tracks, landmark, unit.pin, hitArea(rover.slug, HIT));
+      this.scene.add(site);
       return unit;
     });
-    this.ground.scatter(this.units.map(({ trail }) => trail));
+    // A project that left the portfolio takes its rockets with it.
+    for (const { slug, pad } of before.values()) if (!this.units.some((unit) => unit.slug === slug)) pad.group.traverse(free);
+    if (this.plain) {
+      this.scene.remove(this.plain);
+      this.plain.traverse(free);
+    }
+    this.land = makeLand([{ x: 0, z: 0 }, ...this.units.map(({ site }) => ({ x: site.position.x, z: site.position.z }))]);
+    this.plain = plainMesh(this.land);
+    this.scene.add(this.plain);
+    this.linked = "";
+  }
+
+  /** What the project has built, from the numbers it is given; made anew only when one changes. */
+  private build(unit: Unit, place: number) {
+    const { rover, base, yard, model } = unit;
+    const { base: held, plans } = rover;
+    const key = JSON.stringify([held, plans]);
+    if (base.userData.key === key) return;
+    base.userData.key = key;
+    for (const group of [base, yard]) {
+      group.traverse(free);
+      group.clear();
+    }
+    const accent = `#${model.color.getHexString()}`;
+    const middle = onSite(place, BASE_U, 0);
+    const home = makeBase(accent, held);
+    home.position.set(middle.x, flatAt(middle.x, middle.z), middle.z);
+    home.rotation.y = -headingOf(place);
+    base.add(home);
+    const stand = (kind: "running" | "next" | "draft", n: number, side: number) => {
+      const spot = onSite(place, -7 + n * 7.4, side * YARD_V);
+      const plan = makePlan(kind, accent);
+      plan.position.set(spot.x, flatAt(spot.x, spot.z), spot.z);
+      plan.rotation.y = -headingOf(place);
+      yard.add(plan);
+    };
+    const running = Math.min(3, plans.running);
+    const next = Math.min(4 - running, plans.next);
+    for (let i = 0; i < running; i++) stand("running", i, -1);
+    for (let i = 0; i < next; i++) stand("next", running + i, -1);
+    for (let i = 0; i < Math.min(3, plans.drafts); i++) stand("draft", i, 1);
+  }
+
+  /** A monument for each goal it reached and a satellite for each release customers have, from the counts it is given. */
+  private honor({ rover, honors, orbit, model }: Unit, place: number) {
+    const counts = [Math.min(HONORS, rover.reached?.count ?? 0), Math.min(HONORS, rover.released?.count ?? 0)];
+    const key = counts.join();
+    if (honors.userData.key === key) return;
+    honors.userData.key = key;
+    for (const group of [honors, orbit]) {
+      group.traverse(free);
+      group.clear();
+    }
+    const accent = `#${model.color.getHexString()}`;
+    for (let i = 0; i < counts[0]; i++) {
+      const spot = honorSpot(place, i);
+      const monument = makeMonument(accent, i === 0);
+      monument.position.set(spot.x, flatAt(spot.x, spot.z) - 0.1, spot.z);
+      monument.rotation.y = -headingOf(place);
+      honors.add(monument);
+    }
+    for (let i = 0; i < counts[1]; i++) orbit.add(makeSatellite(accent));
+  }
+
+  /** The rockets on one pad: those waiting, and those whose merge is news, which launch. */
+  private stock(pad: PadModel, { ready, landed }: Pad, accent: string, spot: (n: number) => { x: number; z: number }, quiet: boolean, hold: boolean) {
+    pad.refill = () => this.stock(pad, { ready, landed }, accent, spot, quiet, hold);
+    const going = pad.ships.filter((ship) => ship.flight !== null || ship.held);
+    const news = landed.map(({ key }) => key).filter((key) => !this.flown.has(key));
+    news.forEach((key) => this.flown.add(key));
+    const fly = quiet ? [] : news.slice(0, SHIPS - going.length);
+    const waiting = ready.slice(0, SHIPS - going.length - fly.length).map(({ key }) => key);
+    const keep = pad.ships.filter((ship) => going.includes(ship) || waiting.includes(ship.key) || fly.includes(ship.key));
+    for (const ship of pad.ships) {
+      if (keep.includes(ship)) continue;
+      pad.group.remove(ship.model.group);
+      ship.model.group.traverse(free);
+    }
+    for (const key of [...waiting, ...fly]) if (!keep.some((ship) => ship.key === key)) {
+      const model = makeRocket(accent);
+      pad.group.add(model.group);
+      keep.push({ key, model, flight: null });
+    }
+    pad.ships = keep;
+    for (const ship of keep) ship.phase = ready.find(({ key }) => key === ship.key)?.phase;
+    // One after another, so each is seen to go.
+    fly.forEach((key, i) => {
+      const ship = keep.find((one) => one.key === key)!;
+      if (hold) ship.held = true;
+      else ship.flight = -1.6 * i;
+    });
+    // Each stays on the pad it has; a new one takes the first that is free.
+    const taken = new Set(keep.flatMap(({ model }) => (model.group.userData.pad === undefined ? [] : [model.group.userData.pad as number])));
+    for (const { model } of keep) {
+      if (model.group.userData.pad === undefined) {
+        let n = 0;
+        while (taken.has(n)) n++;
+        taken.add(n);
+        model.group.userData.pad = n;
+      }
+      const { x, z } = spot(model.group.userData.pad as number);
+      model.group.position.set(x, flatAt(x, z), z);
+    }
+  }
+
+  private launch(pad: PadModel, site: THREE.Group, dt: number, jump: boolean) {
+    const still = this.options.still;
+    const gold = this.world?.launch ? (this.world.launch.later ? "lantern" : "beacon") : "off";
+    // From high up a rocket stands taller, so one waiting is seen from everywhere.
+    const tall = 1 + 1.1 * this.high;
+    for (const ship of [...pad.ships]) {
+      if (ship.flight !== null) ship.flight = jump ? GONE_S : ship.flight + dt;
+      const flight = ship.flight;
+      if (flight !== null && flight >= GONE_S) {
+        pad.ships = pad.ships.filter((other) => other !== ship);
+        pad.group.remove(ship.model.group);
+        ship.model.group.traverse(free);
+        pad.refill?.();
+        continue;
+      }
+      const { group } = ship.model;
+      group.scale.setScalar(tall);
+      const lift = flight === null ? 0 : liftOf(flight);
+      const burn = flight === null ? 0 : smooth(flight, IGNITE_S, LIFT_S);
+      ship.model.step(lift, burn, flight === null && !ship.held && !ship.phase ? gold : "off", this.clock, still, flight === null ? (ship.held ? "go" : ship.phase) : undefined);
+      // Counting down: steam round its foot, until the merge is confirmed.
+      if (flight === null && (ship.held || ship.phase === "go") && !still && !jump && Math.random() < dt * 9) {
+        const size = site.scale.x * tall;
+        const side = Math.random() * Math.PI * 2;
+        this.puffs.add(site.position.x + (group.position.x + Math.sin(side) * 1.8) * site.scale.x, group.position.y + 0.8 * size, site.position.z + (group.position.z + Math.cos(side) * 1.8) * site.scale.x, { color: "#f4f6ff", life: 1.8, rise: 0.7 * size, from: 0.5 * size, to: 2.2 * size, alpha: 0.5, spread: size });
+      }
+      if (burn > 0 && !still && !jump && Math.random() < dt * 40) {
+        const size = site.scale.x * tall;
+        const low = lift < 14;
+        const drift = () => (Math.random() - 0.5) * (low ? 5 : 1) * size;
+        this.puffs.add(site.position.x + group.position.x * site.scale.x + drift(), (group.position.y + Math.max(0.6, lift - 3)) * site.scale.x, site.position.z + group.position.z * site.scale.x + drift(), { color: "#fff4ea", life: 3, rise: 0.6 * size, from: 1.2 * size, to: (low ? 4.6 : 2.6) * size, alpha: 0.8, spread: (low ? 5 : 0.6) * size });
+      }
+    }
+  }
+
+  /** A road only between projects that one and the same request holds up. */
+  private link(rovers: readonly Rover[]) {
+    const links = linksOf(rovers);
+    const key = JSON.stringify(links);
+    if (key === this.linked) return;
+    this.linked = key;
+    for (const road of this.roads) {
+      this.scene.remove(road);
+      free(road);
+    }
+    const middle = (slug: string) => this.units.find((unit) => unit.slug === slug)!.site.position;
+    this.roads = links.map(([a, b]) => roadOf(middle(a), middle(b), this.land));
+    this.roads.forEach((road) => this.scene.add(road));
   }
 
   private fit(unit: Unit, rover: Rover) {
     const before = unit.rover;
     unit.rover = rover;
+    this.build(unit, rover.place);
+    this.honor(unit, rover.place);
     if (before.total !== rover.total || unit.lamps.length !== rover.total) {
       unit.lamps.forEach((lamp) => {
-        this.scene.remove(lamp);
+        unit.site.remove(lamp);
         free(lamp);
       });
       unit.lamps = Array.from({ length: rover.total }, (_, i) => {
         const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshStandardMaterial({ color: "#f4eee6", emissive: unit.model.color, emissiveIntensity: 0 }));
         lamp.userData.t = along(i + 1, rover.total);
-        this.scene.add(lamp);
+        unit.site.add(lamp);
         return lamp;
       });
     }
@@ -242,15 +481,12 @@ export class RoverScene {
     }
   }
 
-  private features = () => this.units.flatMap(({ feature }) => (feature && feature.k > 0 ? [feature] : []));
-
-  private shape() {
-    this.ground.shape(this.features());
-    for (const { lamps, trail } of this.units) {
-      for (const lamp of lamps) {
-        const spot = trail.at(lamp.userData.t as number);
-        lamp.position.set(spot.x, groundAt(spot.x, spot.z, this.features()) + 0.14, spot.z);
-      }
+  private shape({ ground, feature, lamps, trail }: Unit) {
+    const features = feature && feature.k > 0 ? [feature] : [];
+    ground.shape(features);
+    for (const lamp of lamps) {
+      const spot = trail.at(lamp.userData.t as number);
+      lamp.position.set(spot.x, groundAt(spot.x, spot.z, features) + 0.14, spot.z);
     }
   }
 
@@ -269,7 +505,7 @@ export class RoverScene {
     this.last = performance.now();
     const next = (now: number) => {
       this.frame = requestAnimationFrame(next);
-      this.guard(() => this.step(Math.min(0.05, (now - this.last) / 1000)));
+      this.guard(() => this.step(Math.min(0.1, (now - this.last) / 1000)));
       this.last = now;
     };
     this.frame = requestAnimationFrame(next);
@@ -277,7 +513,11 @@ export class RoverScene {
 
   /** Straight to the end state, in one drawing. */
   private settle() {
-    this.guard(() => this.step(1000));
+    this.guard(() => {
+      // Twice: how large things are drawn follows from where the view came to rest.
+      this.step(1000);
+      this.step(1000);
+    });
   }
 
   private guard(draw: () => void) {
@@ -297,8 +537,9 @@ export class RoverScene {
     if (this.gone || !this.world || !this.canvas.clientWidth) return;
     const jump = dt > 1;
     if (!jump) this.clock += dt;
+    // One drawing has to be right by itself: what is sized by the view's height needs that height first.
+    else this.frameCamera(1000);
     const night = this.light(jump ? 1000 : dt);
-    let moved = false;
     for (const unit of this.units) {
       if (!unit.feature) continue;
       const wanted = unit.rover.state === unit.feature.kind ? 1 : 0;
@@ -306,17 +547,23 @@ export class RoverScene {
       // The ground closes in front of the operator once their answer is in.
       unit.feature.k = jump ? wanted : clamp(unit.feature.k + Math.sign(wanted - unit.feature.k) * dt * 0.6, 0, 1);
       if (unit.feature.k === 0) unit.feature = null;
-      moved = true;
+      this.shape(unit);
     }
-    if (moved) this.shape();
     this.units.forEach((unit, i) => this.drive(unit, i, jump ? 1000 : dt, night));
-    // Tap areas never overlap, however many rovers stand close together.
-    const radii = tapRadii(this.units.map(({ hit }) => hit.position), this.world.home ? HOME_TAP : null);
-    this.units.forEach(({ hit }, i) => hit.scale.setScalar(radii[i] / TAP_RADIUS));
     this.home.step(this.clock, night);
     const home = this.world.home;
     this.homeBeacon.group.position.set(0, 0.4, 0);
-    this.homeBeacon.step(home ? (home.later ? "lantern" : "beacon") : "off", this.clock, dt, night, false, this.options.still);
+    // From high up a site is drawn larger, as on a map, and its gold is seen from everywhere.
+    const scale = 1 + (MAP_SCALE - 1) * this.high;
+    this.homeSite.scale.setScalar(scale);
+    this.homeGround.mesh.scale.setScalar(1 / scale);
+    for (const { site, ground } of this.units) {
+      site.scale.setScalar(scale);
+      ground.mesh.scale.setScalar(1 / scale);
+    }
+    for (const beacon of [this.homeBeacon, ...this.units.map((unit) => unit.beacon)]) beacon.group.scale.set(1 + 2 * this.high, 1 + 3 * this.high, 1 + 2 * this.high);
+    this.homeBeacon.step(home && !(home.front === MERGE && this.homePad.ships.length) ? (home.later ? "lantern" : "beacon") : "off", this.clock, dt, night, false, this.options.still);
+    for (const { pad, site } of [{ pad: this.homePad, site: this.homeSite }, ...this.units]) this.launch(pad, site, dt, jump);
     this.puffs.step(jump ? 1000 : dt);
     this.frameCamera(jump ? 1000 : dt);
     this.renderer.render(this.scene, this.camera);
@@ -334,12 +581,18 @@ export class RoverScene {
     const night = nightAt(phase);
     const scheme = this.canvas.closest<HTMLElement>("[data-scheme]")?.dataset.scheme;
     const dark = scheme ? scheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    const troubles = this.units.filter(({ rover }) => inTrouble(rover)).slice(0, 5).map(({ trail }) => ({ x: trail.end.x * 1.45, z: trail.end.z * 1.45 }));
-    this.weather.step({ dust: this.world?.weather.dust ?? 0, troubles, phase, dark, clock: this.clock, dt, still: this.options.still, around: this.target });
+    const troubles = this.units.filter(({ rover }) => DUST_ON && inTrouble(rover)).slice(0, 5).map(({ site }) => ({ x: site.position.x - 30 - 40 * this.high, z: site.position.z - 34 - 50 * this.high }));
+    this.weather.step({ dust: this.world?.weather.dust ?? 0, troubles, phase, dark, clock: this.clock, dt, still: this.options.still, around: this.target, high: this.high });
     const dust = this.weather.now;
     const low = 1 - smooth(Math.abs(altitude(phase)), 0.05, 0.5);
     const side = 2 * Math.PI * (phase - 0.5);
-    this.sun.position.set(Math.sin(side) * 42 * (1 - night) - 14, 30, 22);
+    const reach = lerp(1, 13, this.high);
+    this.sun.target.position.copy(this.target);
+    this.sun.position.set(Math.sin(side) * 42 * (1 - night) - 14, 30, 22).multiplyScalar(1.6 * reach).add(this.target);
+    if (Math.abs(this.sun.shadow.camera.right - 58 * reach) > 0.5) {
+      Object.assign(this.sun.shadow.camera, { left: -58 * reach, right: 58 * reach, top: 58 * reach, bottom: -58 * reach, near: 1, far: 240 * reach });
+      this.sun.shadow.camera.updateProjectionMatrix();
+    }
     this.sun.color.set("#fff0dc").lerp(new THREE.Color("#ffab7d"), low * (1 - night)).lerp(new THREE.Color("#a9b8ff"), night);
     this.sun.intensity = lerp(3, 1.5, night) * (1 - 0.55 * dust);
     this.fill.color.set("#cfe0f5").lerp(new THREE.Color("#6d78cf"), night);
@@ -360,7 +613,7 @@ export class RoverScene {
     const blocked = arrived && !!unit.feature && unit.feature.k > 0.5;
     const spin = state === "hill" && blocked && !still;
     const spot = trail.at(unit.t + (spin ? Math.max(0, Math.sin(this.clock * 0.9)) * 0.05 : 0));
-    const features = this.features();
+    const features = unit.feature && unit.feature.k > 0 ? [unit.feature] : [];
     const y = (x: number, z: number) => groundAt(x, z, features);
     const scale = ROVER_SCALE;
     const front = y(spot.x + spot.dx * 1.15, spot.z + spot.dz * 1.15);
@@ -383,13 +636,34 @@ export class RoverScene {
     model.pose({ roll, broken, asleep: state === "parked", clock: this.clock + order * 2.3, still, lookAt: mine ? this.camera.position : null, watching: state === "drive" || state === "hill" });
 
     const here = group.position;
+    // Dust and smoke rise over the plain, not on the site: smoke is seen from high up too.
+    const at = unit.site;
+    const puff = (x: number, z: number, y: number, look: Parameters<Puffs["add"]>[3], seen = 1) => {
+      const size = at.scale.x * seen;
+      this.puffs.add(at.position.x + x * at.scale.x, y * at.scale.x, at.position.z + z * at.scale.x, { ...look, rise: look.rise * size, from: look.from * size, to: look.to * size });
+    };
     if (!still && !jump) {
       const busy = state === "drive" || Math.abs(go) > 1e-4;
-      if (busy && Math.random() < dt * (Math.abs(go) > 1e-4 ? 16 : 5)) this.puffs.add(here.x - spot.dx * 1.4, here.y + 0.3, here.z - spot.dz * 1.4, { color: DUST, life: 1.5, rise: 0.5, from: 0.5, to: 1.9, alpha: 0.4 });
-      if (broken && Math.random() < dt * 7) this.puffs.add(here.x + spot.dx * 0.5, here.y + 1.7, here.z + spot.dz * 0.5, { color: "#35304a", life: 3.4, rise: 1.25, from: 0.9, to: 3.4, alpha: 0.75 });
-      if (spin && Math.random() < dt * 14) this.puffs.add(here.x - spot.dx, here.y + 0.1, here.z - spot.dz, { color: DUST, life: 1, rise: 0.9, from: 0.3, to: 1.4, alpha: 0.5 });
-      if (broken && rover.bots > 0 && Math.random() < dt * 22) this.puffs.add(here.x + (Math.random() - 0.5) * 1.6, here.y + 0.8, here.z + (Math.random() - 0.5) * 1.6, { color: "#b9f6ff", life: 0.5, rise: 2.4, from: 0.34, to: 0.05, alpha: 1, spread: 3, fall: 7 });
+      if (DUST_ON && busy && Math.random() < dt * (Math.abs(go) > 1e-4 ? 16 : 5)) puff(here.x - spot.dx * 1.4, here.z - spot.dz * 1.4, here.y + 0.3, { color: DUST, life: 1.5, rise: 0.5, from: 0.5, to: 1.9, alpha: 0.4 });
+      if (DUST_ON && broken && Math.random() < dt * 7) puff(here.x + spot.dx * 0.5, here.z + spot.dz * 0.5, here.y + 1.7, { color: "#35304a", life: 3.4, rise: 1.25, from: 0.9, to: 3.4, alpha: 0.75 }, 1 + 7 * this.high);
+      if (DUST_ON && spin && Math.random() < dt * 14) puff(here.x - spot.dx, here.z - spot.dz, here.y + 0.1, { color: DUST, life: 1, rise: 0.9, from: 0.3, to: 1.4, alpha: 0.5 });
+      if (broken && rover.bots > 0 && Math.random() < dt * 22) puff(here.x + (Math.random() - 0.5) * 1.6, here.z + (Math.random() - 0.5) * 1.6, here.y + 0.8, { color: "#b9f6ff", life: 0.5, rise: 2.4, from: 0.34, to: 0.05, alpha: 1, spread: 3, fall: 7 });
     }
+    unit.yard.children.forEach((plan, i) => {
+      const crane = plan.userData.crane as THREE.Group | undefined;
+      if (crane) crane.rotation.y = 0.5 + (still || state === "parked" ? 0 : Math.sin(this.clock * 0.35 + i * 2 + order) * 0.8);
+    });
+    unit.orbit.children.forEach((satellite, i) => {
+      const angle = i * 2.4 + order + (still ? 0 : this.clock * 0.12);
+      const r = 15 + (i % 3) * 3;
+      satellite.position.set(Math.cos(angle) * r, 14 + (i % 3) * 2.4, Math.sin(angle) * r);
+      satellite.rotation.y = -angle;
+      satellite.scale.setScalar(1 + 0.8 * this.high);
+    });
+    unit.pin.scale.setScalar((PIN * smooth(this.high, 0.15, 0.6)) / (1 + (MAP_SCALE - 1) * this.high) + 1e-4);
+    unit.pin.visible = this.high > 0.15;
+    // What Arcadia can't read is faded, not hidden.
+    unit.pin.material.opacity = state === "storm" ? 0.35 : 1;
     unit.crew.children.forEach((child, i) => {
       if (child instanceof THREE.Sprite) {
         child.position.set(here.x, here.y + 4.1 * scale * 0.8 + (still ? 0 : Math.sin(this.clock * 1.7 + order) * 0.18), here.z);
@@ -409,52 +683,76 @@ export class RoverScene {
       lamp.scale.setScalar(lit ? 1 : 0.5);
     }
     unit.beacon.group.position.set(here.x, here.y + 0.1, here.z);
-    unit.beacon.step(mine ? (rover.later ? "lantern" : "beacon") : "off", this.clock, dt, night, !!this.focus, still);
-    unit.storm.visible = state === "storm";
+    unit.beacon.step(mine ? (rover.later ? "lantern" : "beacon") : "off", this.clock, dt, night, this.high < 0.4, still);
+    unit.storm.visible = DUST_ON && state === "storm";
     if (unit.storm.visible) {
       unit.storm.position.copy(here);
+      unit.storm.scale.setScalar(1 + 5 * this.high);
       unit.storm.rotation.y = still ? 0 : this.clock * 0.4;
     }
     (unit.tracks.geometry).setDrawRange(0, Math.floor(clamp(unit.t, 0, 1) * TRACK_PARTS) * 12);
-    unit.hit.position.set(here.x, here.y + 1, here.z);
   }
 
-  /** Low over the plain, so the horizon is always there. A slow sway and never an orbit, so each project stays where the operator left it. */
+  /** What the view looks at from high up: the sites, home base with them. */
+  private extent() {
+    const spots = [{ x: 0, z: 0 }, ...this.units.map(({ site }) => site.position)];
+    const reach = (of: (spot: { x: number; z: number }) => number) => [Math.min(...spots.map(of)), Math.max(...spots.map(of))];
+    const [left, right] = reach(({ x }) => x);
+    const [back, front] = reach(({ z }) => z);
+    return { x: (left + right) / 2, z: (back + front) / 2, wide: (right - left) / 2 + 90, deep: (front - back) / 2 + 90 };
+  }
+
+  /**
+   * High over the whole plain, or down at one site. It sways slowly and never
+   * orbits, so each project stays where the operator left it.
+   */
   private frameCamera(dt: number) {
     const { tall } = this;
     const unit = this.focus ? this.units.find(({ slug }) => slug === this.focus) : undefined;
-    const near = unit ? unit.model.group.position : this.focus === HOME ? this.home.group.position : null;
-    const heading = unit?.trail.at(unit.t);
-    // Beside the rover and a little behind it: its goal ahead, the plain beyond.
-    const facing = heading ? Math.atan2(-heading.dx, -heading.dz) + this.side : 0;
-    this.basePitch = near ? (tall ? 0.2 : 0.17) : tall ? 0.27 : 0.19;
+    const site = unit?.site ?? (this.focus === HOME ? this.homeSite : null);
+    this.basePitch = site ? (tall ? 0.27 : 0.2) : tall ? 0.36 : 0.27;
     const pitch = this.pitch ?? this.basePitch;
-    const distance = (near ? this.closeness() : (tall ? 86 : 74) * (1 + (roomFor(this.units.length) - 1) * 0.6)) * this.zoom;
-    const yaw = facing + this.yaw + (this.options.still || this.dragging ? 0 : Math.sin(this.clock * 0.11) * 0.1);
-    const to = near ? new THREE.Vector3(near.x, near.y + (tall ? 1 : 1.8), near.z) : new THREE.Vector3(0, tall ? 0 : 3, 0);
+    const place = unit?.rover.place ?? 0;
+    // On a wide screen the trail runs across the view; upright, away from it.
+    const facing = unit ? -headingOf(place) - (tall ? 1.3 : 0.4) : 0;
+    const yaw = facing + this.yaw + (this.options.still || this.dragging ? 0 : Math.sin(this.clock * 0.11) * 0.08);
+    const to = new THREE.Vector3();
+    let distance: number;
+    if (site) {
+      to.copy(site.position);
+      const flying = Math.max(0, ...(unit?.pad ?? this.homePad).ships.map(({ flight }) => (flight === null ? 0 : liftOf(flight))));
+      this.gaze = dt > 1 ? 0 : lerp(this.gaze, Math.min(flying, 46) * 0.65, Math.min(1, dt * 1.6));
+      to.y = (tall ? -5 : -2) + this.gaze;
+      // Coming closer brings the rover itself to the middle.
+      if (unit) to.lerp(this.eyeing.copy(unit.model.group.position).add(site.position), clamp((1 - this.zoom) / 0.5, 0, 1));
+      distance = (tall ? NEAR.tall : NEAR.wide) * (unit ? 1 : 0.7) * this.zoom;
+    } else {
+      const all = this.extent();
+      const half = Math.tan((this.camera.fov * Math.PI) / 360);
+      const turn = facing + this.yaw;
+      const aim = (far: number) => to.set(all.x + Math.sin(turn) * far * (tall ? 0.15 : 0.05), 0, all.z + Math.cos(turn) * far * (tall ? 0.15 : 0.05));
+      const base = Math.max(all.wide / (half * this.camera.aspect), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : 1.04);
+      const spots = [{ x: 0, z: 0 }, ...this.units.map((one) => one.site.position)];
+      const shape = { pitch, yaw: facing + this.yaw, half, aspect: this.camera.aspect, low: tall ? 0.25 : 0.9 };
+      distance = fitDistance(spots, base, (far) => aim(far), shape) * this.zoom;
+      aim(distance);
+    }
     const eye = new THREE.Vector3(to.x + Math.sin(yaw) * Math.cos(pitch) * distance, to.y + Math.sin(pitch) * distance, to.z + Math.cos(yaw) * Math.cos(pitch) * distance);
-    this.glide = dt > 1 ? 1 : Math.min(1, this.glide + dt / GLIDE_S);
+    this.glide = dt > 1 ? 1 : Math.min(1, this.glide + dt / (this.quick ? QUICK_S : GLIDE_S));
     const k = smooth(this.glide, 0, 1);
     this.eye.lerpVectors(this.fromEye, eye, k);
     this.target.lerpVectors(this.fromTarget, to, k);
-    this.eye.y = Math.max(this.eye.y, groundAt(this.eye.x, this.eye.z, []) + 1.6);
+    // From one site to another it rises over the plain between them, and comes down again.
+    const hop = Math.min(this.fromTarget.distanceTo(to), 900) * 0.2 * Math.sin(Math.PI * k);
+    if (site && this.fromEye.y < 200) this.eye.y += hop;
+    this.eye.y = Math.max(this.eye.y, landAt(this.eye.x, this.eye.z, this.land) + 3);
+    const far = this.eye.distanceTo(this.target);
+    this.high = smooth(far, 140, 520);
+    this.camera.near = clamp(far * 0.03, 1, 40);
+    this.camera.far = Math.max(REACH, far * 2);
+    this.camera.updateProjectionMatrix();
     this.camera.position.copy(this.eye);
     this.camera.lookAt(this.target);
-  }
-
-  private closeness = () => (this.tall ? 25 : 19);
-
-  /** The side from which nothing of another project's stands in the way. */
-  private clearSide(): number {
-    const unit = this.units.find(({ slug }) => slug === this.focus);
-    if (!unit) return SIDES[0];
-    const { x, z, dx, dz } = unit.trail.at(placeOf(unit.rover));
-    const others = [...this.units.filter((other) => other !== unit).flatMap(({ trail, rover }) => [trail.at(placeOf(rover)), trail.end]), { x: 0, z: 0 }];
-    const room = (side: number) => {
-      const yaw = Math.atan2(-dx, -dz) + side;
-      return Math.min(6, ...others.flatMap((other) => [0.35, 0.6, 0.85, 1.05].map((k) => Math.hypot(x + Math.sin(yaw) * this.closeness() * k - other.x, z + Math.cos(yaw) * this.closeness() * k - other.z))));
-    };
-    return SIDES.reduce((best, side) => (room(side) > room(best) + 0.5 ? side : best));
   }
 
   private resize() {
@@ -464,7 +762,7 @@ export class RoverScene {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     const tall = width < height;
-    this.camera.fov = tall ? 54 : 38;
+    this.camera.fov = tall ? 50 : 38;
     this.camera.updateProjectionMatrix();
     this.glide = 1;
     if (tall !== this.tall) {
@@ -473,17 +771,27 @@ export class RoverScene {
         const { rovers } = this.world;
         this.place(rovers, false);
         this.units.forEach((unit, i) => this.fit(unit, rovers[i]));
-        this.shape();
+        this.units.forEach((unit) => this.shape(unit));
+        this.link(rovers);
       }
     }
     if (this.world) this.guard(() => this.step(this.options.still ? 1000 : 0));
   }
 
-  // ---- touch: drag to turn, pinch or scroll to come closer, tap to visit
+  // ---- touch: drag to turn, pinch or scroll to go down to a site or up again, tap to visit
 
   private listen<K extends string>(target: EventTarget, type: K, run: (event: Event) => void, options?: AddEventListenerOptions) {
     target.addEventListener(type, run, options);
     this.undo.push(() => target.removeEventListener(type, run, options));
+  }
+
+  /** The site nearest the middle of the picture. */
+  private middleSite(): string | null {
+    const off = ({ site }: Unit) => {
+      const at = this.eyeing.copy(site.position).project(this.camera);
+      return Math.hypot(at.x * this.camera.aspect, at.y);
+    };
+    return this.units.reduce<Unit | null>((best, unit) => (!best || off(unit) < off(best) ? unit : best), null)?.slug ?? null;
   }
 
   private touch() {
@@ -494,12 +802,21 @@ export class RoverScene {
     const picked = (event: PointerEvent): string | null => {
       const box = this.canvas.getBoundingClientRect();
       ray.setFromCamera(new THREE.Vector2(((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2), this.camera);
-      const areas = [...this.units.map(({ hit }) => hit), ...(this.world?.home ? [this.homeHit] : [])];
-      return (ray.intersectObjects(areas, false)[0]?.object.userData.slug as string | undefined) ?? null;
+      const areas = [...this.units.map(({ site }) => site.children.find(({ userData }) => userData.slug)!), ...(this.world?.home ? [this.homeHit] : [])];
+      // From high up the areas of near sites overlap: the one whose middle was tapped closest to wins.
+      const aside = ({ object, distance }: THREE.Intersection) => ray.ray.distanceToPoint(object.getWorldPosition(this.eyeing)) / distance;
+      const hits = ray.intersectObjects(areas, false).map((hit) => ({ slug: hit.object.userData.slug as string, off: aside(hit) }));
+      return hits.sort((a, b) => a.off - b.off)[0]?.slug ?? null;
     };
     const redraw = () => this.options.still && this.settle();
     const closer = (by: number) => {
-      this.zoom = clamp(this.zoom * by, 0.4, 1.6);
+      const zoom = this.zoom * by;
+      if (this.focus !== null && zoom > OUT) return this.options.onPick(null);
+      if (this.focus === null && zoom < IN) {
+        const near = this.middleSite();
+        if (near) return this.options.onPick(near);
+      }
+      this.zoom = clamp(zoom, 0.3, this.focus === null ? 1.25 : OUT);
       redraw();
     };
     this.listen(this.canvas, "pointerdown", (raw) => {
@@ -537,7 +854,11 @@ export class RoverScene {
     const lift = (raw: Event) => {
       const event = raw as PointerEvent;
       if (!points.delete(event.pointerId)) return;
-      if (event.type === "pointerup" && travel <= 6) this.options.onPick(picked(event));
+      if (event.type === "pointerup" && travel <= 6) {
+        const slug = picked(event);
+        if (slug === null || slug === this.focus) this.options.onPlain();
+        else this.options.onPick(slug);
+      }
       if (!points.size) this.dragging = false;
     };
     this.listen(this.canvas, "pointerup", lift);
@@ -553,6 +874,8 @@ export class RoverScene {
 /** How large a rover stands on the plain, and how finely its tracks are laid. */
 const ROVER_SCALE = 1.3;
 const TRACK_PARTS = 90;
+/** How large a project's mark stands over its site, as a share of the view. */
+const PIN = 0.045;
 
 /** Two wheel tracks along a trail; how much of them shows is how far the rover came. */
 function tracksOf(trail: Trail): THREE.Mesh {
@@ -562,7 +885,7 @@ function tracksOf(trail: Trail): THREE.Mesh {
     const { x, z, dx, dz } = trail.at(i / TRACK_PARTS);
     for (const side of [-1.32, -0.88, 0.88, 1.32]) {
       const [px, pz] = [x - dz * side, z + dx * side];
-      points.push(px, plainAt(px, pz) + 0.07, pz);
+      points.push(px, flatAt(px, pz) + 0.07, pz);
     }
     if (i < TRACK_PARTS) for (const a of [i * 4, i * 4 + 2]) index.push(a, a + 1, a + 4, a + 1, a + 5, a + 4);
   }
@@ -580,6 +903,7 @@ function free(object: THREE.Object3D) {
     object.material.dispose();
   }
   if (!(object instanceof THREE.Mesh || object instanceof THREE.Points)) return;
+  if (object instanceof THREE.InstancedMesh) object.dispose();
   (object.geometry as THREE.BufferGeometry).dispose();
   const material = object.material as THREE.Material | THREE.Material[];
   (Array.isArray(material) ? material : [material]).forEach((one) => {
@@ -617,17 +941,70 @@ function signOf(brand: Brand | null, name: string): (context: CanvasRenderingCon
   };
 }
 
-/** The plain, out to the horizon: fine where the projects are, coarser the farther off it is. */
-function groundMesh() {
-  const SEGMENTS = 360;
-  const radii = [0];
-  for (let r = 0; r < PLAIN; ) radii.push((r = r < 52 ? r + 0.34 : r < 230 ? r * 1.03 : r * 1.1));
-  const group = new THREE.Group();
-  const count = radii.length * SEGMENTS;
+/** A dashed road across the plain, from the edge of one site to the edge of another. Gold: it is one request, and the operator's. */
+function roadOf(a: THREE.Vector3, b: THREE.Vector3, land: Land): THREE.Mesh {
+  const length = a.distanceTo(b);
+  const [dx, dz] = [(b.x - a.x) / length, (b.z - a.z) / length];
+  const points: number[] = [];
+  const index: number[] = [];
+  const edge = 26 * MAP_SCALE;
+  const spot = (along: number, side: number) => {
+    const bow = Math.sin((along / length) * Math.PI) * length * 0.07;
+    const [x, z] = [a.x + dx * along - dz * (bow + side), a.z + dz * along + dx * (bow + side)];
+    points.push(x, landAt(x, z, land) + 1.6, z);
+  };
+  for (let s = edge; s < length - edge; s += 22) {
+    for (let part = 0; part < 2; part++) {
+      const n = points.length / 3;
+      const [from, to] = [s + part * 6.5, s + (part + 1) * 6.5];
+      spot(from, -4);
+      spot(from, 4);
+      spot(to, -4);
+      spot(to, 4);
+      index.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  geometry.setIndex(index);
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: "#ffc648", side: THREE.DoubleSide, toneMapped: false }));
+}
+
+const [LOW, MIDDLE, HIGH, PIT, ICE, FAR] = ["#96495a", "#c9756a", "#e9ab89", "#2a1236", "#efe3e6", "#a8606a"].map((value) => new THREE.Color(value));
+/** Old lava flows, a little darker and lighter, far wider than any one project. */
+function flowAt(x: number, z: number, into: THREE.Color): THREE.Color {
+  const flow = Math.sin(x * 0.0061 + Math.sin(z * 0.0045) * 2.2) + Math.sin(z * 0.01 + x * 0.0027 + 2) * 0.7 + Math.sin(x * 0.041 + Math.sin(z * 0.03) * 2.2) * 0.35;
+  return into.copy(MIDDLE).lerp(HIGH, smooth(flow, 0, 1.8) * 0.75).lerp(LOW, smooth(-flow, 0.2, 1.9) * 0.6);
+}
+
+function surfaceOf(count: number, index: number[]) {
   const position = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
   const color = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
   // Flat shading ignores normals, but shadows need one to push away from the surface.
   const normal = new THREE.BufferAttribute(new Float32Array(count * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", position);
+  geometry.setAttribute("color", color);
+  geometry.setAttribute("normal", normal);
+  geometry.setIndex(index);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }));
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  return { mesh, position, color };
+}
+
+interface Ground {
+  mesh: THREE.Mesh;
+  stones: THREE.InstancedMesh | null;
+  shape(features: readonly Feature[]): void;
+}
+
+/** The fine ground of one site. */
+function siteGround(place: number, middle: { x: number; z: number }, trail?: Trail): Ground {
+  const SEGMENTS = 128;
+  const radii = [0];
+  while (radii[radii.length - 1] < PATCH) radii.push(radii[radii.length - 1] + (radii.length < 60 ? 0.5 : 2));
+  const count = radii.length * SEGMENTS;
   const index: number[] = [];
   for (let i = 0; i < radii.length - 1; i++) {
     for (let j = 0; j < SEGMENTS; j++) {
@@ -636,40 +1013,42 @@ function groundMesh() {
       index.push(a, b, a + SEGMENTS, b, b + SEGMENTS, a + SEGMENTS);
     }
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", position);
-  geometry.setAttribute("color", color);
-  geometry.setAttribute("normal", normal);
-  geometry.setIndex(index);
-  const surface = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }));
-  surface.receiveShadow = true;
-  surface.frustumCulled = false;
-  const [low, middle, high, pit, ice, far, mixed] = ["#96495a", "#c9756a", "#e9ab89", "#2a1236", "#efe3e6", "#a8606a", "#000"].map((value) => new THREE.Color(value));
+  const { mesh, position, color } = surfaceOf(count, index);
+  const mixed = new THREE.Color();
   const paint = (n: number, x: number, z: number, features: readonly Feature[]) => {
-    const flat = plainAt(x, z);
+    const flat = flatAt(x, z);
     const y = features.length ? groundAt(x, z, features) : flat;
-    // Old lava flows, a little darker and lighter, wider than any one project.
-    const flow = Math.sin(x * 0.041 + Math.sin(z * 0.03) * 2.2) + Math.sin(z * 0.067 + x * 0.018 + 2) * 0.7;
-    mixed.copy(middle).lerp(high, smooth(flow, 0, 1.6) * 0.75).lerp(low, smooth(-flow, 0.2, 1.7) * 0.6);
-    mixed.lerp(far, smooth(flat, 6, 30) * 0.8);
-    for (const crater of CRATERS) mixed.lerp(ice, 0.8 * smooth(1 - Math.hypot(x - crater.x, z - crater.z) / crater.r, 0.2, 0.55));
-    mixed.lerp(high, smooth(y - flat, 0.4, 3) * 0.8).lerp(pit, smooth(flat - y, 0.5, 2));
+    flowAt(x + middle.x, z + middle.z, mixed).lerp(HIGH, smooth(y - flat, 0.4, 3) * 0.8).lerp(PIT, smooth(flat - y, 0.5, 2));
     position.setXYZ(n, x, y, z);
     color.setXYZ(n, mixed.r, mixed.g, mixed.b);
   };
-  const spot = (n: number): [number, number] => {
-    const r = radii[Math.floor(n / SEGMENTS)];
+  for (let n = 0; n < count; n++) {
     const angle = ((n % SEGMENTS) / SEGMENTS) * Math.PI * 2;
-    return [Math.cos(angle) * r, Math.sin(angle) * r];
-  };
-  for (let n = 0; n < count; n++) paint(n, ...spot(n), []);
+    const r = radii[Math.floor(n / SEGMENTS)];
+    paint(n, Math.cos(angle) * r, Math.sin(angle) * r, []);
+  }
+  let stones: THREE.InstancedMesh | null = null;
+  if (trail) {
+    stones = stonesOf(34);
+    const place3 = new THREE.Object3D();
+    let n = 0;
+    for (let i = 0; n < 34 && i < 400; i++) {
+      const angle = chance(place * 97 + i) * Math.PI * 2;
+      const r = lerp(23, PATCH - 11, chance(place * 97 + i + 0.5));
+      const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
+      if (trail.near(x, z, 6) || [0, 1, 2, 3].some((k) => { const pad = padSpot(place, k); return Math.hypot(pad.x - x, pad.z - z) < 5; })) continue;
+      const size = 0.15 + chance(place * 97 + i + 0.25) ** 4 * 1.5;
+      place3.position.set(x, flatAt(x, z) + size * 0.2, z);
+      setStone(stones, n++, place3, size, i);
+    }
+    stones.count = n;
+  }
   /** Only the land near what opened, closed or moved is drawn anew. */
   let shaped: readonly { x: number; z: number }[] = [];
   const shape = (features: readonly Feature[]) => {
     const near = [...shaped, ...features];
     if (!near.length) return;
-    const fine = radii.findIndex((r) => r > 60) * SEGMENTS;
-    for (let n = 0; n < fine; n++) {
+    for (let n = 0; n < count; n++) {
       const x = position.getX(n);
       const z = position.getZ(n);
       if (near.some((one) => Math.abs(one.x - x) <= FEATURE_REACH && Math.abs(one.z - z) <= FEATURE_REACH)) paint(n, x, z, features);
@@ -677,34 +1056,64 @@ function groundMesh() {
     shaped = features.map(({ x, z }) => ({ x, z }));
     position.needsUpdate = color.needsUpdate = true;
   };
+  return { mesh, stones, shape };
+}
 
-  const STONES = 130;
-  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: "#a35c62", flatShading: true }), STONES);
+function stonesOf(count: number) {
+  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: "#a35c62", flatShading: true }), count);
   stones.castShadow = stones.receiveShadow = true;
   stones.frustumCulled = false;
-  group.add(surface, stones);
-  const chance = (n: number) => {
-    const s = Math.sin(n * 127.1) * 43758.5453;
-    return s - Math.floor(s);
-  };
-  const scatter = (trails: readonly Trail[]) => {
-    const place = new THREE.Object3D();
-    let n = 0;
-    for (let i = 0; n < STONES && i < 1500; i++) {
-      const angle = chance(i) * Math.PI * 2;
-      const r = lerp(8, 150, chance(i + 900) ** 1.4);
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-      if (trails.some((trail) => trail.near(x, z, 3))) continue;
-      const size = (0.1 + chance(i + 55) ** 4 * 0.8) * (1 + r / 70);
-      place.position.set(x, plainAt(x, z) + size * 0.2, z);
-      place.rotation.set(i, i * 2, i * 3);
-      place.scale.set(size, size * 0.7, size);
-      place.updateMatrix();
-      stones.setMatrixAt(n++, place.matrix);
+  return stones;
+}
+function setStone(stones: THREE.InstancedMesh, n: number, place: THREE.Object3D, size: number, turn: number) {
+  place.rotation.set(turn, turn * 2, turn * 3);
+  place.scale.set(size, size * 0.7, size);
+  place.updateMatrix();
+  stones.setMatrixAt(n, place.matrix);
+}
+
+/** The whole plain, out to the horizon: even where the sites are, coarser the farther off it is. */
+function plainMesh(land: Land): THREE.Group {
+  const half = [0];
+  while (half[half.length - 1] < PLAIN) {
+    const last = half[half.length - 1];
+    half.push(last < 1100 ? last + 14 : last * 1.09);
+  }
+  const line = [...half.slice(1).reverse().map((value) => -value), ...half];
+  const side = line.length;
+  const index: number[] = [];
+  for (let i = 0; i < side - 1; i++) {
+    for (let j = 0; j < side - 1; j++) {
+      const a = i * side + j;
+      index.push(a, a + side, a + 1, a + 1, a + side, a + side + 1);
     }
-    stones.count = n;
-    stones.instanceMatrix.needsUpdate = true;
-  };
-  return { group, shape, scatter };
+  }
+  const { mesh, position, color } = surfaceOf(side * side, index);
+  const mixed = new THREE.Color();
+  for (let i = 0; i < side; i++) {
+    for (let j = 0; j < side; j++) {
+      const [x, z] = [line[j], line[i]];
+      const y = landAt(x, z, land);
+      flowAt(x, z, mixed).lerp(FAR, smooth(y, 20, 120) * 0.8).lerp(HIGH, smooth(y, 4, 14) * 0.3);
+      for (const crater of land.craters) mixed.lerp(ICE, 0.8 * smooth(1 - Math.hypot(x - crater.x, z - crater.z) / crater.r, 0.2, 0.55));
+      position.setXYZ(i * side + j, x, y, z);
+      color.setXYZ(i * side + j, mixed.r, mixed.g, mixed.b);
+    }
+  }
+  const boulders = stonesOf(260);
+  const place = new THREE.Object3D();
+  let n = 0;
+  for (let i = 0; n < 260 && i < 700; i++) {
+    const angle = chance(i + 3000) * Math.PI * 2;
+    const r = 1300 * Math.sqrt(chance(i + 3000.5));
+    const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
+    if (land.sites.some((site) => Math.hypot(site.x - x, site.z - z) < SITE * MAP_SCALE + 10)) continue;
+    const size = 0.8 + chance(i + 3000.25) ** 5 * 7;
+    place.position.set(x, landAt(x, z, land) + size * 0.2, z);
+    setStone(boulders, n++, place, size, i);
+  }
+  boulders.count = n;
+  const group = new THREE.Group();
+  group.add(mesh, boulders);
+  return group;
 }
