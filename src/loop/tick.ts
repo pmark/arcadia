@@ -85,7 +85,19 @@ export interface TickDeps {
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
   visionCheckpoints?: VisionCheckpoints;
+  /**
+   * How long a tick waits for another holder of the tick lock (default: not at
+   * all). The timer sets it: the operator app's worker watch takes the same
+   * lock every 30 seconds, and a timer that gave up at once lost its whole
+   * ten-minute turn, so ready work didn't start.
+   */
+  tickLockWaitMs?: number;
+  /** Aborted when the timer is stopped: a tick still waiting for the lock then starts nothing. */
+  tickSignal?: AbortSignal;
 }
+
+/** The timer's wait for the tick lock: longer than one worker watch takes, far shorter than its interval. */
+export const TIMER_LOCK_WAIT_MS = 3 * 60_000;
 
 export type MergeState = "merged" | "open" | "closed" | "unknown";
 /**
@@ -113,20 +125,34 @@ export interface TickReport {
   batch: CardBatch | null;
 }
 
+/** Takes the tick lock, trying again every quarter second for up to waitMs; null when it stayed taken or the wait was aborted. */
+async function waitForTickLock(store: Pick<LoopStore, "acquireTickLock">, now: () => Date, waitMs: number, signal?: AbortSignal): Promise<(() => void) | null> {
+  let release = store.acquireTickLock(now());
+  for (let waited = 0; !release && waited < waitMs && !signal?.aborted; waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    release = store.acquireTickLock(now());
+  }
+  return release;
+}
+
 export async function runTick(deps: TickDeps): Promise<TickReport> {
   const now = deps.now ?? (() => new Date());
-  const gate = loopGate(deps.store, deps.env);
+  let gate = loopGate(deps.store, deps.env);
   if (gate.state === "disabled") return { gate: "disabled", reason: gate.reason, projects: [], batch: null };
   const spendCheck = deps.spendCheck ?? defaultSpendCheck;
   const reports: ProjectTickReport[] = [];
   // The checks run commands (seconds each), so they run before the lock; their results are applied under it.
   const checkedFrom = now();
   const setup = await setupChecks(deps);
-  const release = deps.store.acquireTickLock(now());
+  const release = await waitForTickLock(deps.store, now, deps.tickLockWaitMs ?? 0, deps.tickSignal);
   if (!release) return { gate: gate.state, reason: "Another tick is still running.", projects: [], batch: null };
   let batch: CardBatch | null;
   let returns: ReturnPing[];
   try {
+    if (deps.tickSignal?.aborted) return { gate: gate.state, reason: "The timer was stopped.", projects: [], batch: null };
+    // The operator may have turned the loop off while this tick waited.
+    gate = loopGate(deps.store, deps.env);
+    if (gate.state === "disabled") return { gate: "disabled", reason: gate.reason, projects: [], batch: null };
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
       const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
@@ -1377,11 +1403,7 @@ export class LaunchBusyError extends Error {
  */
 export async function withLaunchLock<T>(deps: Pick<TickDeps, "store" | "now">, fn: () => Promise<T>, lockWaitMs = 5_000): Promise<T> {
   const now = deps.now ?? (() => new Date());
-  let release = deps.store.acquireTickLock(now());
-  for (let waited = 0; !release && waited < lockWaitMs; waited += 250) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    release = deps.store.acquireTickLock(now());
-  }
+  const release = await waitForTickLock(deps.store, now, lockWaitMs);
   if (!release) throw new LaunchBusyError("A loop tick or another launch is running right now. Try again in a minute.");
   try {
     return await fn();
