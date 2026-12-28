@@ -139,6 +139,21 @@ describe("triage pass", () => {
     expect(result.unread).toBe(false);
   });
 
+  it("puts a confirmed outage first at level 1 whatever its start time says", () => {
+    const outage = (id: string, consequenceAt: string | null) =>
+      item(id, { move: "review-outage", heldTaskIds: null, consequenceAt, outage: "Customers are affected." });
+    // Missing, unreadable (the snapshot turns a bad date into null), future and past start times alike.
+    const result = run([item("urgent", { heldTaskIds: ["x"], consequenceAt: yesterday }), outage("o-missing", null), outage("o-future", nextWeek), outage("o-past", yesterday)]);
+    expect(result.items.slice(0, 3).map((entry) => entry.key).sort()).toEqual(["o-future", "o-missing", "o-past"]);
+    for (const entry of result.items.slice(0, 3)) {
+      expect(entry).toMatchObject({ level: 1, verdict: "tell-now", actor: "operator", why: `${entry.title}. Customers are affected.` });
+    }
+    expect(result.items[3]).toMatchObject({ key: "urgent", level: 3 });
+    expect(result.forOperator).toEqual(expect.arrayContaining(["o-missing", "o-future", "o-past"]));
+    // An outage whose records can't be read still reads as unread, never as calm.
+    expect(run([outage("o-torn", null)].map((entry) => ({ ...entry, freshness: "stale" as const, withheld: true }))).items[0]).toMatchObject({ verdict: "unread" });
+  });
+
   it("never reads calm over records it couldn't read", () => {
     const result = run([item("torn", { freshness: "contradictory", move: "refresh", withheld: true, consequenceAt: yesterday }), item("fine")]);
     expect(result.items[0]).toMatchObject({ key: "torn", verdict: "unread" });

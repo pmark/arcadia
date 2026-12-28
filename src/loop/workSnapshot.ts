@@ -277,7 +277,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       recommendable: freshness === "fresh" && readyForReview && actionableMove,
       // "missing" is a project nobody set up here yet, which is no failure.
       withheld: freshness !== "fresh" && freshness !== "missing" &&
-        (["answer", "check-setup", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
+        (["answer", "check-setup", "review-outage", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
       consequenceAt: Number.isFinite(consequence) ? new Date(consequence).toISOString() : null,
       effortMinutes: effort?.minutes ?? null,
       effort,

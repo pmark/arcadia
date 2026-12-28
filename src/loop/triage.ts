@@ -107,7 +107,7 @@ export interface TriageFacts {
   launch?: boolean;
 }
 
-const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-setup", "do-step", "check-launch", "review-task"]);
+const OPERATOR_MOVES: ReadonlySet<WorkItem["move"]> = new Set(["answer", "check-setup", "review-outage", "do-step", "check-launch", "review-task"]);
 const VERDICT_ORDER: Record<TriageVerdict, number> = { "unread": 0, "tell-now": 1, "tell-brief": 2, "let-go": 3, "watch": 4, "handle": 5 };
 const stable = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const releaseTask = (task: LoopTask | undefined) => task?.boardCode?.toUpperCase().startsWith("DEPLOY-") === true;
@@ -173,7 +173,8 @@ export function triage(snapshot: Pick<Snapshot, "observedAt" | "uncertain" | "pr
       const release = isReleaseAsk(card?.plain) || board.some(isDeployStep) || linked.some(releaseTask) || held.some(releaseTask);
       const blocks = (item.heldTaskIds?.length ?? 0) > 0 || (card?.fixIt?.blocks.length ?? 0) > 0;
       // The snapshot's null means the impact was not established: that stays unknown, whoever's the item is.
-      const outage = item.move === "review-outage" && urgency.kind === "now";
+      // A confirmed outage is happening now, whatever its recorded start time says (missing, unreadable or ahead of the clock).
+      const outage = item.move === "review-outage";
       const level: TriageLevel | null = outage ? 1 : release ? 2 : blocks ? 3 : item.heldTaskIds === null ? null : 4;
 
       // Who can act, and so the verdict.
