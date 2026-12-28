@@ -625,7 +625,7 @@ describe("request facts: what waits, minutes and a pull request's change", () =>
   }, at).card);
   const itemOf = (api: LoopApi, id: string) => api.workSnapshot().projects.find((p) => p.slug === "midi")!.items.find((entry) => entry.id === id || entry.cardId === id);
 
-  it("names what waits on a step, says nothing else waits on a request no task holds, and the shared order reads the same", () => {
+  it("names what waits on a step, says nothing about what waits on a request no record ties to work, and the shared order reads the same", () => {
     const { api, add } = setup();
     const op = add("midi", true);
     api.addTask("midi", { planId: op.planId, title: "Verify", dependsOn: [op.id], acceptance: ["Works"] });
@@ -637,7 +637,7 @@ describe("request facts: what waits, minutes and a pull request's change", () =>
     const ranked = rankReadyWork(api.workSnapshot().projects.flatMap((p) => p.items), []).ranked;
     expect(ranked.find((work) => work.id === step.id)).toMatchObject({ waitsOn: ["Document", "Verify"] });
     expect(ranked.find((work) => work.id === step.id)!.explanation).toMatch(/^“Document” and “Verify” wait on it/);
-    expect(ranked.find((work) => work.target.id === lone.id)!.explanation).toMatch(/^Nothing else waits on it/);
+    expect(ranked.find((work) => work.target.id === lone.id)!.explanation).not.toMatch(/waits/i);
     for (const work of ranked) expect(work.explanation).not.toMatch(/unknown/i);
   });
 
@@ -674,7 +674,7 @@ describe("request facts: what waits, minutes and a pull request's change", () =>
     expect(itemOf(api, open.id)).toMatchObject({ effort: { minutes: 4, from: "past-answers" }, effortMinutes: 4 });
     expect(itemOf(api, other.id)).toMatchObject({ effort: null, effortMinutes: null });
     const ranked = rankReadyWork(api.workSnapshot().projects.flatMap((p) => p.items), []).ranked;
-    expect(ranked.find((work) => work.target.id === open.id)!.explanation).toContain("about 4 min, going by past answers like it");
+    expect(ranked.find((work) => work.target.id === open.id)!.explanation).toBe("About 4 min, going by past answers like it.");
     expect(ranked.find((work) => work.target.id === other.id)!.explanation).not.toMatch(/min|effort/);
   });
 

@@ -139,6 +139,12 @@ export function isMomentumCard(card: DecisionCard): boolean {
   return (card.questionKey.startsWith(MOMENTUM_KEY) || card.questionKey.startsWith(ASKED_KEY)) && !card.questionKey.includes(":closed:");
 }
 
+/** The plans a "Start it?" card would start, by id, as its key names them. Empty for any other card. */
+export function momentumPlanIds(card: Pick<DecisionCard, "questionKey">): string[] {
+  const prefix = card.questionKey.startsWith(ASKED_KEY) ? ASKED_KEY : card.questionKey.startsWith(MOMENTUM_KEY) ? MOMENTUM_KEY : null;
+  return prefix ? [...new Set(card.questionKey.slice(prefix.length).split(",").filter(Boolean))] : [];
+}
+
 export interface MomentumApplied {
   approved: string[];
   /** Plans that couldn't be approved, with why (for example a step without criteria). */
@@ -154,8 +160,7 @@ export function applyMomentumAnswer(project: LoopProject, card: DecisionCard, no
   const result: MomentumApplied = { approved: [], refused: [] };
   const choice = card.answer?.optionId;
   if (choice !== "start-all" && choice !== "start-first") return result;
-  const prefix = card.questionKey.startsWith(ASKED_KEY) ? ASKED_KEY : MOMENTUM_KEY;
-  const ids = new Set(card.questionKey.slice(prefix.length).split(",").filter(Boolean));
+  const ids = new Set(momentumPlanIds(card));
   // A plan the card named that is gone can't start either; say so rather than leave the answer looking done.
   for (const id of ids) if (!project.plans.some((plan) => plan.id === id)) result.refused.push({ planId: id, reason: `Plan ${id} no longer exists.` });
   const listed = planQueue(project).filter((plan) => ids.has(plan.id) && plan.status === "draft");
