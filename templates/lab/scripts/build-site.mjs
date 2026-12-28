@@ -24,7 +24,8 @@ export const OUT = "public-site";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
-const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
+/** Names the site keeps for itself. */
+export const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
 const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
 /** A piece's picture, site/covers/<id>.<one of these>. SVG stays home: opened directly it could run on the site. */
 const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];

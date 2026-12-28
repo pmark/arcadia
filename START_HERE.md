@@ -65,6 +65,10 @@ up when you need it.
   There is no button for it yet: in the Lab's folder, write `site/app.json` and
   run `node scripts/build-app.mjs`. The Lab's README has the steps to Xcode and
   Android Studio. Nothing is sent to a store.
+- **Bringing games made elsewhere into your Lab.** In the Lab's folder, run
+  `node scripts/add-games.mjs <folder>` with a folder of built games, such as
+  the Web Game DSL's. Each becomes an experiment, hidden from your site until
+  you switch it on. It never changes an experiment you made yourself.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,

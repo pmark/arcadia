@@ -23,6 +23,7 @@ scripts/serve-site.mjs serves public-site/ on this machine as Cloudflare would
 site/app.json          a phone app made from the site: its name, its id, its pieces
 scripts/build-app.mjs  builds that app's files into app/, for Capacitor
 scripts/app/           the app's one screen
+scripts/add-games.mjs  copies built games into the Lab, each as an experiment
 worker/index.js        one Cloudflare Worker serves public-site/; it keeps no data
 wrangler.jsonc         that Worker's settings
 lab.json               marks this repository as an Arcadia Lab
@@ -40,6 +41,29 @@ optional Three.js background, and Preact buttons on top. All of it comes
 from a CDN, so there is no build step. Its `game-settings.js` holds the
 emoji, speeds, colours and sounds, so it's the file to change together.
 `GAME.md` in the experiment's folder tells the agent how to grow the game.
+
+## Bringing in games made elsewhere
+
+`node scripts/add-games.mjs <folder> [name ...]` copies built games into the
+Lab. The folder holds one folder per game, each with its `index.html` and, if
+it has one, a `picture.jpg` that becomes its cover. For the
+[Web Game DSL](https://github.com/pmark/web-game-dsl) games, make it in a
+clone of that repository:
+
+```sh
+npm ci
+npm run site:build -- /tmp/games      # a folder that doesn't exist yet
+```
+
+That build takes each game's picture, so it needs Google Chrome, or
+`CHROME_PATH` set to another Chromium.
+
+Without names it takes every game. A new one stays hidden from your site; add
+`--show` to switch it on. Run it again to bring the games up to date, titles
+and pictures too, except any you changed in the Lab. One that is already
+switched on is public with your next Publish. It never touches an experiment
+it didn't add, a game whose files you changed, or a name your site already
+uses for a post, a link or a page, and it says which it left alone.
 
 ## Keeping data
 
