@@ -2,7 +2,7 @@
  * Carries out recovery.ts inside a tick, under its lock:
  *
  *   settleStuck    sets aside stuck work that no longer matters (its pull request merged or closed, a newer fix took over,
- *                  the operator already accepted it), and lets a task the operator chose to leave for now wait quietly
+ *                  the operator already accepted it), puts a deploy that never started back to waiting, and lets a task the operator chose to leave for now wait quietly
  *   takeOver       closes the card of each failure Arcadia can clear itself, before anyone is pinged
  *   startRecovery  starts one fresh worker on the oldest of them, inside every rail a loop start holds
  *   handBack       reopens the card when Arcadia can't go on (the loop was turned off, the project paused, the plan parked)
@@ -209,9 +209,32 @@ function returnToHold(store: LoopStore, slug: string, at: Date): void {
   }
 }
 
+const NOT_STARTED = "Deployment did not start: ";
+
+/**
+ * A deploy the host refused before it began changed nothing, and the press was
+ * told why. The step goes back to waiting, where the board keeps trimming what
+ * is already live, instead of a card whose "Try again" meets the same refusal.
+ */
+export function returnUnstartedDeploy(store: LoopStore, slug: string, taskId: string, at: Date): void {
+  const task = store.requireProject(slug).tasks.find((item) => item.id === taskId);
+  const last = task?.attempts.at(-1);
+  if (!task || !stuck(task) || !task.boardCode?.startsWith("DEPLOY-") || last?.outcome !== "failed" || last.workerId || last.hostDeploy || !last.summary?.startsWith(NOT_STARTED)) return;
+  const cardId = task.openCardId;
+  if (cardId && !closeCard(store, cardId, "Nothing was deployed or changed, so this went back to the deploys waiting on the Focus Board.", at)) return;
+  store.updateProject(slug, (fresh) => {
+    const target = fresh.tasks.find((item) => item.id === taskId);
+    if (!target || target.status !== task.status || target.openCardId !== cardId || target.attempts.at(-1)?.id !== last.id) return;
+    target.status = "ready";
+    target.openCardId = null;
+    target.updatedAt = at.toISOString();
+  }, at);
+}
+
 export async function settleStuck(deps: TickDeps, slug: string, now: () => Date): Promise<void> {
   if (!recoveryOn(deps.env)) return;
   returnToHold(deps.store, slug, now());
+  for (const task of deps.store.requireProject(slug).tasks) returnUnstartedDeploy(deps.store, slug, task.id, now());
   const project = deps.store.requireProject(slug);
   for (const task of project.tasks) {
     // A queued fix goes stale the same way; other queued work is the plan's.

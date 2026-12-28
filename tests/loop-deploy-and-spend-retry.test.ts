@@ -154,6 +154,17 @@ describe("merged is not deployed: the card and the Focus Board say so", () => {
     expect(readBoard(state)?.steps.length ?? 0).toBe(ships ? 0 : 1);
   });
 
+  it.each([{ flag: undefined, steps: 0 }, { flag: "1", steps: 1 }])("a change waiting only for the beta channel adds no step (ARCADIA_BETA_DEPLOYS=$flag)", async ({ flag, steps }) => {
+    const { api, state, launcher, tick } = loop("arcadia", { ARCADIA_APP_SELF_RESTART: "1", ARCADIA_PR_FLOW: "1", ARCADIA_BETA_DEPLOYS: flag });
+    await tick();
+    launcher.outcome = { kind: "done", summary: "Added the view. Merging doesn't deploy this; to ship it: run scripts/pilot/promote-beta.sh from the Arcadia release checkout for the beta channel", links: ["https://github.com/pmark/arcadia/pull/9"] };
+    await tick();
+    const card = api.listCards().find((item) => item.kind === "done")!;
+    expect(card.title.includes("(then deploy)")).toBe(steps === 1);
+    expect(card.body.includes("Beta testers get it with the next beta release.")).toBe(steps === 0);
+    expect(readBoard(state)?.steps.length ?? 0).toBe(steps);
+  });
+
   it("a task with no deploy note gets the plain card and no board step", async () => {
     const { api, state, launcher, tick } = loop();
     await tick();
