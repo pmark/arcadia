@@ -16,20 +16,23 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { STAGE_WORD, formatWait, mergeAllWords, nextStep, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
-import type { Status } from "../contract/operator.ts";
+import type { Portfolio, Status } from "../contract/operator.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useBump } from "../client/data.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { Insignia } from "./Insignia.tsx";
+import { LaunchList } from "./LaunchList.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { useSheetFocus } from "./useSheetFocus.ts";
 
 export const MERGE_HASH = "#/merge";
 
 /** `button={false}`: only the sheet, for a screen that says itself that something waits (views/One.tsx). */
-export function MergeDock({ button = true, onSheet, onMerge }: { /** What a press merges, where the screen shows each merge itself (views/World.tsx): the sheet then gets out of the way. */ onMerge?: (prs: FlowPr[]) => void; button?: boolean; /** The sheet opened or closed. */ onSheet?: (open: boolean) => void } = {}) {
+export function MergeDock({ button = true, onSheet, onMerge, projects = [] }: { /** Whose changes the short list names, where a merge is a launch. */ projects?: Portfolio["projects"]; /** What a press merges, where the screen shows each merge itself (views/World.tsx): the sheet then gets out of the way. */ onMerge?: (prs: FlowPr[]) => void; button?: boolean; /** The sheet opened or closed. */ onSheet?: (open: boolean) => void } = {}) {
   const { view, act } = usePrFlow();
   const [open, setOpen] = useState(() => window.location.hash === MERGE_HASH);
+  /** The full list, where the short one came first. */
+  const [full, setFull] = useState(false);
   const showing = open && view.on;
   useEffect(() => onSheet?.(showing), [onSheet, showing]);
   useEffect(() => {
@@ -41,6 +44,7 @@ export function MergeDock({ button = true, onSheet, onMerge }: { /** What a pres
   }, []);
   const close = () => {
     setOpen(false);
+    setFull(false);
     // Leave the merge link's place for the Focus Board, so Back doesn't reopen it.
     if (window.location.hash === MERGE_HASH) window.history.replaceState(null, "", "#/");
   };
@@ -50,7 +54,11 @@ export function MergeDock({ button = true, onSheet, onMerge }: { /** What a pres
     <>
       {/* Kept mounted under the sheet, so closing it gives focus back to this same button. */}
       {button && view.prs.length > 0 && <MergeFab view={view} verb={onMerge ? "launch" : "merge"} hidden={open} onOpen={() => setOpen(true)} />}
-      {open && <MergeSheet view={view} act={act} onClose={close} onMerge={onMerge && ((prs) => { close(); onMerge(prs); })} />}
+      {open && (onMerge && !full ? (
+        <LaunchList view={view} projects={projects} onLaunch={(prs) => { close(); onMerge(prs); }} onDetails={() => setFull(true)} onClose={close} />
+      ) : (
+        <MergeSheet view={view} act={act} onClose={close} onMerge={onMerge && ((prs) => { close(); onMerge(prs); })} />
+      ))}
     </>
   );
 }

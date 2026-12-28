@@ -462,7 +462,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
         </button>
       )}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
-      <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} projects={projects} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
       {cover && !bare && <MergeGlass cover={cover} aloud={aloud} onOpen={setGlass} onFix={(pr) => void sendFixes([pr])} />}
       {navigable && !elsewhere && <WorldNav rover={navRover} part={spot?.part ?? null} count={bots} onStep={step} onPart={(to) => spot && goTo(spot.slug, to, { play: false })} onList={() => setRoster(true)} />}
       {launching ? (

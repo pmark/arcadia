@@ -199,6 +199,14 @@ tells you what's going on".
 
 `views/cover.ts` decides all of it.
 
+## The launch list
+
+The bar is a five-year-old, so the list behind **Launch** holds only what is
+ready: one press for all of it, or one each. A row says whose it is, what it is
+and, in a few plain words, why it's the operator's to launch
+(`views/launchWords.ts`). Pull request numbers, commits, checks and everything
+not ready yet are behind **Details**, which is Operator's own full list.
+
 ## What each thing means
 
 One pure function decides all of it, for the scene and the words alike:

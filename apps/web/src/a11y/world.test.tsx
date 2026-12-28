@@ -472,6 +472,22 @@ describe("the rover world", () => {
     expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
   });
 
+  it("lists only what is ready, in plain words, and keeps the whole list behind Details", async () => {
+    const [one] = [finished(1, "midi")];
+    flow.view = ready(one, { ...fixturePrs()[4], project: null });
+    await draw(sample());
+    await press("1 to launch");
+    const list = () => document.querySelector("[role=dialog]")!;
+    expect(list().textContent).toContain("It touches sign-in, money or secrets.");
+    expect(list().textContent).not.toMatch(/Retry failed|a1b2c3d|#1|pull request/);
+    await press("Details, and 1 other");
+    expect(list().textContent).toContain("Retry failed card payments once");
+    await act(async () => { document.querySelector<HTMLElement>("[role=dialog] [aria-label=Close]")!.click(); await settle(); });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await press("1 to launch");
+    expect(list().textContent).toContain("Ready to launch");
+  });
+
   it("still asks for a second tap on the screens that show no launches", async () => {
     flow.view = ready(finished(1, null), finished(2, null));
     merging.mockResolvedValue({ ok: true, line: "", view: flow.view });
