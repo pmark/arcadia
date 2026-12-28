@@ -620,8 +620,8 @@ describe("device refresh and source contracts", () => {
 });
 
 describe("request facts: what waits, minutes and a pull request's change", () => {
-  const card = (api: LoopApi, key: string, at: Date, taskId: string | null = null) => api.store.updateCards((file) => raiseCard(file, {
-    project: "midi", taskId, kind: "needs-you", questionKey: key, title: `Pick ${key}`, body: "Pick one", options
+  const card = (api: LoopApi, key: string, at: Date, fields: Partial<Pick<DecisionCard, "options" | "taskId" | "plain">> = {}) => api.store.updateCards((file) => raiseCard(file, {
+    project: "midi", taskId: null, kind: "needs-you", questionKey: key, title: `Pick ${key}`, body: "Pick one", options, ...fields
   }, at).card);
   const itemOf = (api: LoopApi, id: string) => api.workSnapshot().projects.find((p) => p.slug === "midi")!.items.find((entry) => entry.id === id || entry.cardId === id);
 
@@ -651,8 +651,8 @@ describe("request facts: what waits, minutes and a pull request's change", () =>
     expect(itemOf(api, `task:midi:${stray.id}`)).toMatchObject({ heldTaskIds: null, waitsOn: null });
   });
 
-  it("takes minutes from the step's instructions, else from past answers to the same kind of request, else gives none", () => {
-    const { api, advance } = setup();
+  it("uses stated minutes for the step they describe and leaves untimed steps and other requests blank", () => {
+    const { api } = setup();
     const plan = api.addPlan("midi", { title: "Timed", outcome: "Timed" });
     const timed = api.addTask("midi", { planId: plan.id, title: "Plug in", acceptance: ["In"], owner: "operator", instructions: [{ text: "Plug it in", minutes: 3 }, { text: "Turn it on", minutes: 2 }] });
     const untimed = api.addTask("midi", { planId: plan.id, title: "Look", acceptance: ["Seen"], owner: "operator", instructions: [{ text: "Look at it" }] });
@@ -661,21 +661,51 @@ describe("request facts: what waits, minutes and a pull request's change", () =>
     expect(itemOf(api, `task:midi:${timed.id}`)).toMatchObject({ effort: { minutes: 5, from: "instructions" }, effortMinutes: 5 });
     expect(itemOf(api, `task:midi:${untimed.id}`)).toMatchObject({ effort: null, effortMinutes: null });
 
-    // Answered on sight after 2, 4 and 6 minutes; one left for two hours says nothing about the time it takes.
-    let at = time.getTime();
-    for (const [n, minutes] of [[1, 2], [2, 4], [3, 6], [4, 120]] as const) {
-      const asked = card(api, `device:${n}`, new Date(at));
-      advance(new Date(at + minutes * 60_000));
-      api.answerCard(asked.id, { optionId: "yes" });
-      at += minutes * 60_000 + 60_000;
+    const review = card(api, "device:review", time, {
+      taskId: timed.id, options: [{ id: "usb", label: "Use USB", consequence: "Use the wired device" },
+        { id: "bluetooth", label: "Use Bluetooth", consequence: "Use the wireless device" }]
+    });
+    expect(itemOf(api, review.id)).toMatchObject({ effort: null, effortMinutes: null });
+  });
+
+  it.each(["operator", "agent relay"])("ignores request-to-answer delays from %s answers (3879)", (source) => {
+    const { api, advance } = setup();
+    const choices = [...options, { id: "later", label: "Review later", consequence: "Leave the request open" }];
+    let at = +time;
+    for (const minutes of [2, 4, 6]) {
+      const asked = card(api, `device:${minutes}`, new Date(at), { options: choices });
+      at += minutes * 60_000;
+      advance(new Date(at));
+      api.answerCard(asked.id, { optionId: "yes", ...(source === "agent relay" && { note: "Allowed once on the operator's delegation." }) });
+      at += 60_000;
     }
-    const open = card(api, "device:5", new Date(at));
-    const other = card(api, "colour:1", new Date(at));
-    expect(itemOf(api, open.id)).toMatchObject({ effort: { minutes: 4, from: "past-answers" }, effortMinutes: 4 });
-    expect(itemOf(api, other.id)).toMatchObject({ effort: null, effortMinutes: null });
+    expect(api.store.readCards().cards.filter((c) => c.answer?.by === "operator")).toHaveLength(3);
+    advance(new Date(at));
+    const open = card(api, "device:open", new Date(at), { options: choices });
+    expect(itemOf(api, open.id)).toMatchObject({ effort: null, effortMinutes: null });
     const ranked = rankReadyWork(api.workSnapshot().projects.flatMap((p) => p.items), []).ranked;
-    expect(ranked.find((work) => work.target.id === open.id)!.explanation).toBe("About 4 min, going by past answers like it.");
-    expect(ranked.find((work) => work.target.id === other.id)!.explanation).not.toMatch(/min|effort/);
+    expect(ranked.find((work) => work.target.id === open.id)!.explanation).toBe("");
+
+    const simple = card(api, "device:simple", new Date(at), {
+      options: [{ ...options[1], id: "a" }, { ...options[0], id: "b" }]
+    });
+    expect(itemOf(api, simple.id)).toMatchObject({ effort: { minutes: 0, from: "yes-no" }, effortMinutes: 0 });
+    const updated = rankReadyWork(api.workSnapshot().projects.flatMap((p) => p.items), []).ranked;
+    expect(updated.find((work) => work.target.id === simple.id)!.explanation).toBe("Under a minute.");
+  });
+
+  it("shows under a minute for a routine permission pair and omits it for a consequential approval", () => {
+    const { api } = setup();
+    const permissions = [{ id: "allow", label: "Allow once", consequence: "Run the command" },
+      { id: "deny", label: "Don't allow", consequence: "Skip the command" }];
+    const routine = { sentence: "Read the test output", happens: "Read the output", undo: "No changes", cost: "None",
+      seenBy: "The worker", tier: "routine" as const, safe: { label: "Don't allow", optionId: "deny" } };
+    const read = card(api, "permit:read", time, { options: permissions, plain: routine });
+    const deploy = card(api, "permit:deploy", time, { options: permissions, plain: { ...routine, tier: "always-ask", sentence: "Deploy to production" } });
+    const review = card(api, "production", time, { plain: deploy.plain });
+    expect(itemOf(api, read.id)).toMatchObject({ effort: { minutes: 0, from: "yes-no" }, effortMinutes: 0 });
+    expect(itemOf(api, deploy.id)).toMatchObject({ effort: null, effortMinutes: null });
+    expect(itemOf(api, review.id)).toMatchObject({ effort: null, effortMinutes: null });
   });
 
   it("says what a pull request to review changes, from the worker that opened it", () => {

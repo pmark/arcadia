@@ -189,7 +189,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     say: (slug, text) => call("say", { slug }, {}, { text }),
     cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
     answerCard: (id, input) => call("answerCard", { id }, {}, input),
-    workPriority: () => call("workPriority"),
+    // Keep saved rankings made with answer delays out of the updated app's offline reads.
+    workPriority: () => call("workPriority", {}, { v: 2 }),
     triage: (since) => call("triage", {}, { since }),
     addTask: (slug, oneLine) => call("addTask", { slug }, {}, { oneLine }),
     addProposal: (slug, draft) => call("addProposal", { slug }, {}, draft),

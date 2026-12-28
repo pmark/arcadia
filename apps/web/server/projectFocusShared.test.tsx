@@ -234,7 +234,8 @@ it("why first falls back plainly when nothing else is ready", () => {
   expect(whyFirst(work, undefined)).toHaveLength(2);
   // With nothing to go on, the Effort line is left out rather than saying unknown.
   expect(effortWords(work)).toBeNull();
-  expect(effortWords({ ...work, effortMinutes: 3, effort: { minutes: 3, from: "past-answers" } })).toBe("About 3 minutes, going by past answers like it");
+  expect(effortWords({ ...work, effortMinutes: 0, effort: { minutes: 0, from: "yes-no" } })).toBe("Under a minute");
+  expect(effortWords({ ...work, effortMinutes: 0 })).toBe("Under a minute");
   expect(whyFirst(work, { ...work, id: "y", title: "Y", impact: 0 }).at(-1)).toMatch(/ties with “Y”/);
   expect(whyFirst({ ...work, impact: 2 }, { ...work, id: "y", title: "Y" }).at(-1)).toBe("It comes before “Y” because it unblocks more work than “Y”.");
 });

@@ -100,7 +100,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await field.fill(draft);
       await page.waitForFunction(async () => {
         const cache = await caches.open("arcadia-offline-v1");
-        const [shell, rank] = await Promise.all([cache.match("/"), cache.match("/api/v1/work-priority")]);
+        const [shell, rank] = await Promise.all([cache.match("/"), cache.match("/api/v1/work-priority?v=2")]);
         return !!rank && !!shell && (await shell.text()).includes('id="root"');
       });
       await phone.setOffline(true);

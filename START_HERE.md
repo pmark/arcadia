@@ -196,6 +196,8 @@ While the service runs, it checks the sites and apps in your release watches eve
 
 Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
 
+The Effort line says **Under a minute** for a simple yes/no request. A timed step shows the estimate from its instructions. The line is omitted when the estimate is unknown.
+
 When nothing needs you, the panel says why, and its one button is a move you may make or a check:
 
 - **Ready work isn't starting**: the loop starts it on its next pass. **See the ready step** opens it.
