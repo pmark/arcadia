@@ -14,8 +14,9 @@ it("shows approximate weekly totals and their sources, or says why there are no 
   document.body.innerHTML = '<div id="root"></div>';
   const el = document.getElementById("root")!;
   root = createRoot(el);
+  const sent: SiteChange[] = [];
   const draw = (plays: LabSiteView["plays"]) => act(async () => root!.render(
-    <SitePlays view={{ ...view, publicAddress: "https://maker.test/", plays }} />
+    <SitePlays view={{ ...view, publicAddress: "https://maker.test/", plays }} busy={false} change={async (c) => (sent.push(c), false)} />
   ));
   await draw([
     { piece: "hello", host: "borrower.test", plays: 2, seconds: 90, newcomers: 2 },
@@ -34,6 +35,8 @@ it("shows approximate weekly totals and their sources, or says why there are no 
   expect(el.textContent).not.toContain("Couldn't read");
   await draw(undefined);
   expect(el.textContent).toContain("Reopen Your site to read this week's plays.");
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Show visitors what\'s hot"]')!.click());
+  expect(sent).toEqual([{ op: "hot", hot: false }]);
 });
 afterEach(() => {
   act(() => root?.unmount());

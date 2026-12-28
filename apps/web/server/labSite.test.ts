@@ -116,6 +116,8 @@ describe("Your site", () => {
     expect(b.view.pieces.filter((p) => p.shown).map((p) => p.id)).toEqual(["hello", "kites"]);
     expect(site(lab).pieces.filter((p) => p.shown).map((p) => p.id)).toEqual(["hello", "kites"]);
     expect(b.view.pending).toBe(2);
+    const quiet = await host.changeSite({ op: "hot", hot: false });
+    expect([b.view.hot, quiet.view.hot, quiet.view.pending, (site(lab) as { hot?: boolean }).hot]).toEqual([true, false, 3, false]);
     await host.changeSite({ op: "embed", piece: "kites", embed: false });
     expect(subjects(lab)).toEqual(expect.arrayContaining(["Site: hello goes up when you publish", "Site: kites goes up when you publish", "Site: Others can't put kites on their sites"]));
     expect(git(lab, "status", "--porcelain")).toBe("");

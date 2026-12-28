@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildSite, listFiles, readPost, readSite } from "../templates/lab/scripts/build-site.mjs";
 
 const TEMPLATE = path.resolve(import.meta.dirname, "../templates/lab");
-const EMPTY = ["_headers", "embed.js", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2", "index.html", "lab-site.json", "site.css", "site.js"];
+const EMPTY = ["_headers", "embed.js", "feed.xml", "fonts/OFL.txt", "fonts/public-sans.woff2", "hot.json", "index.html", "lab-site.json", "site.css", "site.js"];
 const dirs: string[] = [];
 const scratch = () => {
   const dir = mkdtempSync(path.join(tmpdir(), "lab-site-"));
@@ -126,6 +126,7 @@ describe("building a Lab's public site", () => {
       "fonts/OFL.txt",
       "fonts/public-sans.woff2",
       "game/index.html",
+      "hot.json",
       "index.html",
       "kites/index.html",
       "lab-site.json",
@@ -145,6 +146,8 @@ describe("building a Lab's public site", () => {
       "site.js"
     ]);
     expect(report.shown).toEqual(["game", "kites", "shop"]);
+    // Only shown experiments, and nothing about plays in Preview or before the Worker adds them.
+    expect(JSON.parse(readFileSync(path.join(out, "hot.json"), "utf8")).pieces.map((p: { id: string }) => p.id)).toEqual(["game"]);
     const everything = listFiles(out).filter((f) => !f.startsWith("fonts/")).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");
     for (const word of ["SECRET", "UNUSED-LAB", "DEP", "SOURCE", "MAP", "Secret", "Unlisted", "Locked", "Away", "javascript:"]) expect(everything).not.toContain(word);
     const left = report.left.join("\n");

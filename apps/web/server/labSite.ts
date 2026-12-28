@@ -23,23 +23,23 @@ const SITE_FILES = ["wrangler.jsonc", "_github/workflows/deploy.yml", "worker/in
  * its new hash at the end and keep the old ones; labSite.test.ts fails until you do.
  */
 export const SHIPPED_FILES: Record<string, string[]> = {
-  "wrangler.jsonc": ["1608d3cb2f50494b", "bf08f0e8c77360b4", "319cb0b44dd6bbda", "d9f1ceaed1100c7c"],
+  "wrangler.jsonc": ["1608d3cb2f50494b", "bf08f0e8c77360b4", "319cb0b44dd6bbda", "d9f1ceaed1100c7c", "d6c2bfd729a208a4"],
   "_github/workflows/deploy.yml": ["b62781d3ebfdc1c7", "75d02408ef520fc1"],
-  "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0", "e4a81ddd399aee23", "4331752316730f16", "42d1c92c5cdc4a56"],
+  "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0", "e4a81ddd399aee23", "4331752316730f16", "42d1c92c5cdc4a56", "2e1a2d8d8dce6a13"],
   _gitignore: ["8fa716dadb80e7e3", "fdd79a313c899d98"],
-  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9", "987ec807b02e91c4", "29a5af30f12fc2d7", "27662f432ac3cb1d", "3725ae73614273ed", "763fbe93852b03dd"],
+  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9", "987ec807b02e91c4", "29a5af30f12fc2d7", "27662f432ac3cb1d", "3725ae73614273ed", "763fbe93852b03dd", "32221856bf74ca21"],
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59", "774edf177125e77e", "3b5806ec17e25508", "ad3d1c97ac1aa8fc"],
-  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270", "038dc254e2bc01ad", "85d21ff59964ea0a", "2413e35409f6a3a1"],
+  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270", "038dc254e2bc01ad", "85d21ff59964ea0a", "2413e35409f6a3a1", "49a6c311f7b992cd"],
   "scripts/site/embed.js": ["7d82abf450c77d3f", "0e869de233eb61da"],
   "scripts/site/fonts/OFL.txt": ["705a497c781f6463"],
   "scripts/site/fonts/public-sans.woff2": ["5ed4d31c988e73b2"],
   "scripts/site/lab.js": ["c6b40850d2d5a588", "acfc01df896b25ba"],
   "scripts/site/looks/newsprint.json": ["d4cc1b3605ac1fc1"],
   "scripts/site/looks/night.json": ["27b436e2890f9e0c"],
-  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6", "26730401545646a2", "65856b2e18a79368", "cd8bd787efead6a0"],
+  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6", "26730401545646a2", "65856b2e18a79368", "cd8bd787efead6a0", "48ad853b0c5e7498"],
   "scripts/site/shell.js": ["b61455ac9fd9f319", "d77a4dff4ea7fa55", "45f3ed64b1ab403a", "442f84c75a49e86f"],
-  "scripts/site/site.css": ["14e5353f20c126ae", "993cae689c8e42e7", "cd36acc0ee8f212b"],
-  "scripts/site/site.js": ["96ac21459a395e04", "f52d5eb5b2e954a2", "85f31418544aace7", "29c8f1eceb8c38aa"]
+  "scripts/site/site.css": ["14e5353f20c126ae", "993cae689c8e42e7", "cd36acc0ee8f212b", "c87c212f9fb7d1d6", "abd21a4cea851067"],
+  "scripts/site/site.js": ["96ac21459a395e04", "f52d5eb5b2e954a2", "85f31418544aace7", "29c8f1eceb8c38aa", "388f853c5c977c99"]
 };
 export const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
 const PUBLIC = "public-site";
@@ -168,6 +168,10 @@ export function applyChange(doc: Doc, change: SiteChange, ctx: ChangeContext): {
     if (change.op === "show") entry.shown = change.shown;
     else entry.embed = change.embed;
     return { did: [change.op === "show" ? (change.shown ? `${change.piece} goes up when you publish.` : `${change.piece} is only yours again.`) : change.embed ? `Others can put ${change.piece} on their sites.` : `Others can't put ${change.piece} on their sites.`] };
+  }
+  if (change.op === "hot") {
+    doc.hot = change.hot;
+    return { did: [change.hot ? "Visitors see what's hot once you publish." : "Visitors stop seeing play numbers once you publish."] };
   }
   if (change.op === "capture" || change.op === "cover" || change.op === "ask" || change.op === "add-link" || change.op === "read-site" || change.op === "borrow" || change.op === "add-post" || change.op === "edit-post") return { did: [] };
   if (change.op === "edit-piece") {
@@ -299,6 +303,7 @@ export function pendingChanges(doc: Doc, published: Doc | null): number {
   const pb = pageMap(was);
   for (const id of new Set([...pa.keys(), ...pb.keys()])) if (pa.get(id) !== pb.get(id)) n++;
   if (JSON.stringify(doc.look ?? "newsprint") !== JSON.stringify(was.look ?? "newsprint")) n++;
+  if ((doc.hot !== false) !== (was.hot !== false)) n++;
   return n;
 }
 
@@ -337,6 +342,7 @@ export function siteView(v: ViewInput): LabSiteView {
     pending: pendingChanges(v.doc, v.published),
     risk: v.risk,
     did: v.did,
+    hot: v.doc.hot !== false,
     look: lookOf(v.lab, v.doc.look),
     looks: SHIPPED.map((name) => ({ name, label: shipped(v.lab, name).label })),
     iris: v.iris

@@ -154,7 +154,7 @@ describe("Publish", () => {
       const config = JSON.parse(readFileSync(join(h.build(), "wrangler.jsonc"), "utf8"));
       expect(config.assets.directory).toBe("./public-site");
       expect(config.migrations).toEqual([{ tag: "v1", new_sqlite_classes: ["LabStore"] }]);
-      expect(config.assets.run_worker_first).toEqual(["/_lab/plays"]);
+      expect(config.assets.run_worker_first).toEqual(["/_lab/plays", "/hot.json"]);
       expect(config.observability.enabled).toBe(false);
       expect(config.vars.PLAY_READ_KEY).toMatch(/^[\w-]{43}$/);
       expect(readFileSync(join(h.build(), "worker.mjs"), "utf8")).toBe(readFileSync(join(template, "worker/index.js"), "utf8"));
@@ -485,6 +485,7 @@ describe("the build Publish will send", () => {
     const site = JSON.parse(readFileSync(join(lab, "site/site.json"), "utf8"));
     const live = {
       ...site,
+      hot: false,
       look: "night",
       pages: [site.pages[0], site.pages[1], { id: "old", layout: "wall", title: "Old wall" }],
       pieces: [{ id: "rush", shown: true }, { id: "secret", shown: true, title: "Secret" }, { id: "gone", kind: "link", shown: true, title: "A link since removed" }, { id: "rebus", shown: false }]
@@ -492,7 +493,7 @@ describe("the build Publish will send", () => {
     const again = await host(lab, { live: { ...live, pages: [{ ...site.pages[0], title: "Front" }, ...live.pages.slice(1)] } });
     try {
       const { body } = await again.preview();
-      expect(body.changes).toMatchObject({ live: true, pages: ["Changed: Front page", "New page: wall", "New page: Games", "New page: Taken name", "Taken off: Old wall", "Every page: the look changes"], down: ["Secret", "A link since removed"] });
+      expect(body.changes).toMatchObject({ live: true, pages: ["Changed: Front page", "New page: wall", "New page: Games", "New page: Taken name", "Taken off: Old wall", "Every page: the look changes", "Every page: visitors see what's hot"], down: ["Secret", "A link since removed"] });
       expect(body.changes.up).not.toContain("Water Level Rush");
       expect(body.changes.up).toContain("Pocket Comet");
       expect(changeLines(body.changes)).toEqual([...body.changes.pages, ...body.changes.up.map((t) => `Becomes public: ${t}`), "Taken down: Secret", "Taken down: A link since removed"]);
