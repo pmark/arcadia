@@ -96,7 +96,6 @@ test.describe("Your site", () => {
     await expect(page.getByText("wrangler login")).toBeVisible();
     await expect(page.getByText(/https:\/\/[a-z0-9-]+\.you\.workers\.dev/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    if (process.env.SHOT) await page.getByText("First time? Connect Cloudflare").locator("xpath=ancestor::section").screenshot({ path: process.env.SHOT });
     await page.getByLabel("Public site address").fill("https://lab.example.workers.dev/");
     const publish = page.getByRole("button", { name: "Publish", exact: true });
     await publish.evaluate((button: HTMLButtonElement) => button.click());
