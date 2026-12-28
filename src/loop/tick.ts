@@ -216,7 +216,11 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       const over = live && fixOver(live, fixReason(task));
       if (live && over) {
         const workerId = attempt.workerId;
-        const stopped = !workerId || await deps.launcher.stop?.({ id: workerId }).catch(() => false);
+        const stopped = !workerId || await (deps.launcher.stop
+          ? deps.launcher.stop({ id: workerId })
+          // Without a stop capability, settle only once the worker exits on its own.
+          : deps.launcher.poll({ id: workerId }).then((outcome) => outcome !== null)
+        ).catch(() => false);
         if (!stopped) {
           report.polled.push({ taskId: task.id, outcome: "running" });
           report.skipped = `PR #${target.number} is ${over}, but its fixer could not be stopped yet.`;

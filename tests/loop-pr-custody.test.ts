@@ -153,3 +153,20 @@ it("does not start from a stale failing sweep after CI went green", async () => 
   expect(h.tasks()).toHaveLength(0);
   expect(h.launcher.start).not.toHaveBeenCalled();
 });
+
+it("settles an obsolete fix after it exits when the launcher cannot stop it", async () => {
+  const h = fixture(3869, "loop/pr-fix");
+  const { taskId } = await h.launch();
+  const deps = { ...h.deps, launcher: { ...h.launcher, stop: undefined } };
+  h.state.state = "closed";
+  await h.api.pollWorkers(deps);
+  expect(h.tasks()[0].status).toBe("running");
+  expect(h.api.listCards().filter((card) => card.taskId === taskId)).toEqual([]);
+
+  h.launcher.poll.mockResolvedValueOnce({ kind: "failed", summary: "Worker exited", retryable: true });
+  await h.api.pollWorkers(deps);
+  await h.api.pollWorkers(deps);
+  expect(h.tasks()[0]).toMatchObject({ status: "done", attempts: [{ summary: "PR #3869 is already closed. The fixer stopped." }] });
+  expect(h.api.listCards().filter((card) => card.taskId === taskId).map((card) => card.kind)).toEqual(["done"]);
+  expect(h.launcher.start).toHaveBeenCalledTimes(1);
+});
