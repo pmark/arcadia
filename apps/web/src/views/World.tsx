@@ -14,6 +14,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useBump, useOverHttp, useRead } from "../client/data.tsx";
+import { PassingIdea } from "../components/PassingIdea.tsx";
+import { catchUpProject } from "../client/catchUp.ts";
 import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
@@ -498,6 +500,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           </div>
         </div>
       )}
+      <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
+        : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
       </div>
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (

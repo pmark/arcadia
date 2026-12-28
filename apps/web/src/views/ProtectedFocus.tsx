@@ -5,6 +5,7 @@ import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Scope } from "../components/Scope.tsx";
+import { PassingIdea } from "../components/PassingIdea.tsx";
 import { isStepDone } from "../design/status.ts";
 import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from "./protectedFocus.ts";
 import "../styles/focus-period.css";
@@ -59,6 +60,7 @@ export function ProtectedFocus({ focus }: { focus: Focus }) {
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
         <div className="row">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide the rest" : "Show the rest"}</button>
+          <PassingIdea project={{ slug: focus.project, title: projectTitle }} />
           <button type="button" className="btn" onClick={endProtectedFocus}>End focus</button>
         </div>
         {asked && <section className="stack" aria-label="Everything else">

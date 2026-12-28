@@ -73,6 +73,39 @@ function consented() {
   return env;
 }
 
+describe("the passing idea back burner", () => {
+  it("asks once without keeping the words or request, then finds the exact words after reopening state", () => {
+    const { api, stateDir } = setUp();
+    const words = "  Keep the rover's café checklist — and its  spacing.  ";
+    const input: DraftSubmitInput = {
+      by: operator, requestId: "passing-idea-001", baseRevision: 0,
+      ops: [{ op: "add", kind: "idea", text: words }],
+    };
+    const project = "number-trek";
+    const before = new LoopStore(stateDir).readProject(project);
+    expect(refusal(() => api.drafts.submit(project, input)).code).toBe("no-consent");
+    const asked = readFileSync(draftFile(stateDir, project), "utf8");
+    expect(asked).not.toContain(words);
+    expect(asked).not.toContain(input.requestId);
+    expect(refusal(() => api.drafts.submit(project, input)).code).toBe("no-consent");
+    expect(readFileSync(draftFile(stateDir, project), "utf8")).toBe(asked);
+
+    api.drafts.setConsent(project, "operator", "on", "operator-app", true);
+    expect(api.drafts.setConsent(project, "operator", "off", "operator-app", true).consent.operator).toBe("on");
+    api.drafts.setConsent("other", "operator", "off", "cli");
+    expect(refusal(() => api.drafts.submit("other", input)).code).toBe("excluded");
+    expect(readFileSync(draftFile(stateDir, "other"), "utf8")).not.toContain(words);
+    const receipt = api.drafts.submit(project, input);
+    expect(receipt.writes).toEqual({ draft: true, plans: false, tasks: false, cards: false, governedDocuments: false });
+
+    const reopened = new ProjectDrafts(new LoopStore(stateDir));
+    expect(reopened.submit(project, input).replayed).toBe(true);
+    expect(reopened.context(project)).toMatchObject({ plan: null, design: { items: [{ id: receipt.itemIds[0], kind: "idea", text: words }] } });
+    expect(new LoopStore(stateDir).readProject(project)).toEqual(before);
+    expect(refusal(() => reopened.submit(project, { ...input, by: claude })).code).toBe("invalid");
+  });
+});
+
 describe("resolving the Project", () => {
   it("names a Project from its checkout, a subfolder or a worktree, and by slug", () => {
     const { api, trek, worktree } = setUp();
@@ -413,13 +446,13 @@ describe("the CLI", () => {
 });
 
 describe("the Operator API", () => {
-  async function withServer(stateDir: string, fn: (call: (method: string, p: string, body?: unknown) => Promise<{ status: number; json: Record<string, unknown> }>) => Promise<void>) {
+  async function withServer(stateDir: string, fn: (call: (method: string, p: string, body?: unknown, operatorPress?: boolean) => Promise<{ status: number; json: Record<string, unknown> }>) => Promise<void>) {
     const drafts = new ProjectDrafts(new LoopStore(stateDir));
-    const server = createServer(operatorAppHandler({ source: createFixtureSource(), distDir: "/nonexistent-dist", drafts }));
+    const server = createServer(operatorAppHandler({ source: createFixtureSource(), distDir: "/nonexistent-dist", drafts, authenticateActivation: (req) => req.headers["x-fixture-operator"] === "yes" }));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const port = (server.address() as AddressInfo).port;
-    const call = (method: string, p: string, body?: unknown) => new Promise<{ status: number; json: Record<string, unknown> }>((resolve, reject) => {
-      const req = request({ host: "127.0.0.1", port, method, path: `/api/v1${p}`, headers: body ? { "content-type": "application/json" } : {} }, (res) => {
+    const call = (method: string, p: string, body?: unknown, operatorPress = true) => new Promise<{ status: number; json: Record<string, unknown> }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, method, path: `/api/v1${p}`, headers: body ? { "content-type": "application/json", origin: `http://127.0.0.1:${port}`, ...(operatorPress ? { "x-fixture-operator": "yes" } : {}) } : {} }, (res) => {
         let text = "";
         res.on("data", (c: Buffer) => (text += c.toString()));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(text) as Record<string, unknown> }));
@@ -440,6 +473,8 @@ describe("the Operator API", () => {
     await withServer(stateDir, async (call) => {
       const ops = [{ op: "add", kind: "constraint", text: "No grade estimates" }];
       expect(await call("POST", "/drafts/submit", { project: "number-trek", requestId: "req-web-00001", baseRevision: 0, ops })).toMatchObject({ status: 409, json: { refusal: "no-consent" } });
+      expect((await call("POST", "/drafts/consent", { project: "number-trek", scope: "operator", state: "on" }, false)).status).toBe(403);
+      expect(api.drafts.context("number-trek").consent.operator).toBeNull();
       expect((await call("POST", "/drafts/consent", { project: "number-trek", scope: "operator", state: "on" })).status).toBe(200);
       const made = await call("POST", "/drafts/submit", { project: "number-trek", requestId: "req-web-00001", baseRevision: 0, ops, by: { surface: "claude" } });
       expect(made).toMatchObject({ status: 200, json: { kind: "draft-receipt", outcome: "applied", revision: 1 } });

@@ -37,6 +37,8 @@ import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
 import { CatchUpFab, useCatchUp, type CatchUp } from "./components/CatchUpFab.tsx";
+import { PassingIdea } from "./components/PassingIdea.tsx";
+import { catchUpProject } from "./client/catchUp.ts";
 import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -163,7 +165,10 @@ function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap:
             ) : one ? (
               world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing"} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
-              <Zen />
+              <>
+                <PassingIdea project={portfolio.data?.projects.find(({ slug }) => slug === catchUpProject(null, portfolio.data?.projects ?? []))} />
+                <Zen />
+              </>
             ) : place.name === "board" ? (
               <Focus step={place.step} focus={place.focus ?? null} />
             ) : place.name === "portfolio" ? (
