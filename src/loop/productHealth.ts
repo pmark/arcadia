@@ -16,7 +16,7 @@ interface ProductProblem {
   reason: string;
 }
 
-interface HealthRecord {
+export interface HealthRecord {
   checks: Record<string, { at: string; failure: { since: string; count: number } | null }>;
   problems: ProductProblem[];
 }
