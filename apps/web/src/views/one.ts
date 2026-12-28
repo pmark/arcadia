@@ -90,7 +90,7 @@ export function withStopped(fronts: readonly Front[], portfolio: Portfolio, stat
       const id = `task:${project.slug}:${stopped.taskId}`;
       const at = all.findIndex((front) => front.kind === "work" && front.work.id === id);
       if (at >= 0) all[at] = { ...(all[at] as Extract<Front, { kind: "work" }>), stopped };
-      else all.push({ kind: "work", key: `task:${stopped.taskId}`, stopped, work: { id, project: project.slug, title: stopped.title, target: { kind: "task", id: stopped.taskId }, explanation: "", impact: null, consequenceAt: null, actionableAt: null, effortMinutes: null } });
+      else all.push({ kind: "work", key: `task:${stopped.taskId}`, stopped, work: { id, project: project.slug, title: stopped.title, target: { kind: "task", id: stopped.taskId }, explanation: "", impact: null, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: null, changes: null } });
     }
   }
   return all;
