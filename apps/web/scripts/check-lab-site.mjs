@@ -142,7 +142,7 @@ try {
           // The report is still suspended; the game starts and saves anyway.
           await piece.getByRole("button", { name: "Save point" }).click();
           await expect(piece.locator("output")).toHaveText("1");
-          await expect.poll(() => counted.filter((row) => row.plays === "1")).toEqual([{ piece: "tide", host: "lab.example", plays: "1", seconds: "0" }]);
+          await expect.poll(() => counted.filter((row) => row.plays === "1")).toEqual([{ piece: "tide", host: "lab.example", plays: "1", seconds: "0", new: "1" }]);
           await piece.locator("html").evaluate(() => { location.reload(); });
           await expect(piece.locator("output")).toHaveText("Ready");
           await piece.getByRole("button", { name: "Save point" }).click();
@@ -151,6 +151,10 @@ try {
           await page.clock.fastForward(31_000);
           await expect.poll(() => counted.some((row) => row.plays === "0" && Number(row.seconds) >= 15)).toBe(true);
           assert.equal(counted.filter((row) => row.plays === "1").length, 1);
+          // The same browser again: another play, not another new player.
+          await page.goto(`${borrower}/`);
+          await embed.locator("[data-press]").click();
+          await expect.poll(() => counted.filter((row) => row.plays === "1").map((row) => row.new)).toEqual(["1", "0"]);
           assert.deepEqual(await context.cookies(), []);
 
           await page.goto(`${borrower}/embeds/`);
