@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { ASK_WAITER_GONE_MS } from "../../../src/loop/tick.ts";
+import { PRODUCT_HEALTH_INTERVAL_MS } from "../../../src/loop/productHealth.ts";
 import * as sync from "../../../src/loop/syncMain.ts";
 import * as restart from "./selfRestart.ts";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
@@ -345,6 +346,31 @@ describe("refreshing the Focus Board over HTTP", () => {
       expect(api.status().gate.state).toBe("disabled");
     } finally {
       await new Promise((r) => served.server.close(r));
+    }
+  });
+
+  it("samples product health at startup and every five minutes with board refresh off", async () => {
+    const { api, stateDir } = loop();
+    const check = vi.fn(async () => {});
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const served = await serveOperatorApp({
+        api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" },
+        productHealth: { check, everyMs: PRODUCT_HEALTH_INTERVAL_MS }
+      });
+      try {
+        expect(check).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+        expect(check).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(check).toHaveBeenCalledTimes(2);
+      } finally {
+        await new Promise((resolve) => served.server.close(resolve));
+      }
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

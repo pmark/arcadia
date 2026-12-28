@@ -54,6 +54,90 @@ const app = (report: Report) => report.results.find((result) => result.project =
 const site = (report: Report) => report.results.find((result) => result.project === "ppn");
 const page = (build: string) => ({ status: 200, body: `<html><meta name="build" content="${build}"></html>` });
 
+describe("live product health using release watches", () => {
+  function healthFixture() {
+    const { api, state, readers, store, at, asked } = setUp();
+    let online = true;
+    const healthReaders: ReleaseReaders = {
+      app: readers.app,
+      site: async (url) => {
+        if (url === "https://example.com/") {
+          asked.push(url);
+          if (!online) throw new Error("Network unavailable.");
+          return { status: 200, body: "<title>Example Domain</title>" };
+        }
+        return readers.site(url);
+      }
+    };
+    async function sample(minute: number) {
+      at(new Date(Date.UTC(2026, 11, 21, 18, minute)).toISOString());
+      return api.checkProductHealth(healthReaders);
+    }
+    return { api, state, store, sample, asked, offline: () => { online = false; } };
+  }
+
+  it("uses only configured public site and App Store watches and records no releases", async () => {
+    const { api, state, store, sample, asked } = healthFixture();
+    api.updateSettings("ppn", { releases: [{ kind: "site", url: "https://ppn.example.com/" }] });
+    store.site = { status: 200, body: "<title>Private Practice Now</title>" };
+    const { checks } = await sample(0);
+    expect(asked).toEqual(["https://ppn.example.com/", "com.example.trek"]);
+    expect(checks["trek app-store:com.example.trek"].failure).toBeNull();
+    expect(checks["ppn site:https://ppn.example.com/"].failure).toBeNull();
+    expect(readReleaseRecord(state)).toEqual([]);
+  });
+
+  it("ignores a blip and starts a fresh streak after the site answers", async () => {
+    const { store, sample } = healthFixture();
+    store.site = { status: 503, body: "" };
+    await sample(0);
+    store.site = page("a1");
+    await sample(5);
+    store.site = { status: 503, body: "" };
+    await sample(10);
+    expect((await sample(15)).problems).toEqual([]);
+    expect((await sample(20)).problems[0].firstSeenAt).toBe("2026-12-21T18:10:00.000Z");
+  });
+
+  it("does not confirm when the connection goes away or the control cannot be read", async () => {
+    const { store, sample, offline } = healthFixture();
+    store.site = new Error("Network unavailable.");
+    await sample(0);
+    await sample(5);
+    offline();
+    store.app = new Error("Network unavailable.");
+    for (const minute of [10, 15, 20]) {
+      const record = await sample(minute);
+      expect(record.problems).toEqual([]);
+      expect(Object.values(record.checks).every((check) => check.failure === null)).toBe(true);
+    }
+  });
+
+  it("confirms a soft error and delisting only after three checks over ten minutes, then records recovery", async () => {
+    const { api, store, sample } = healthFixture();
+    store.site = { status: 200, body: `${page("a1").body}<h1>Bad Gateway</h1>` };
+    store.app = null;
+    for (const minute of [0, 3, 5, 5]) expect((await sample(minute)).problems).toEqual([]);
+    const { problems } = await sample(10);
+    expect(problems).toEqual([
+      { project: "ppn", channel: "site:https://ppn.example.com/", firstSeenAt: "2026-12-21T18:00:00.000Z", confirmedAt: "2026-12-21T18:10:00.000Z", endedAt: null, reason: "Served an error or placeholder page." },
+      { project: "trek", channel: "app-store:com.example.trek", firstSeenAt: "2026-12-21T18:00:00.000Z", confirmedAt: "2026-12-21T18:10:00.000Z", endedAt: null, reason: "Missing from the App Store." }
+    ]);
+    store.site = page("a2");
+    store.app = { version: "2.0", releasedAt: null, notes: null, url: null };
+    await sample(15);
+    expect(api.productHealth().problems).toEqual(problems.map((problem) => ({ ...problem, endedAt: "2026-12-21T18:15:00.000Z" })));
+  });
+
+  it("needs three samples even when two are ten minutes apart", async () => {
+    const { store, sample } = healthFixture();
+    store.site = { status: 200, body: "<title>Different page</title>" };
+    await sample(0);
+    expect((await sample(10)).problems).toEqual([]);
+    expect((await sample(15)).problems[0].reason).toBe("The expected page marker is missing.");
+  });
+});
+
 describe("the release record", () => {
   it("records an App Store release with its product, what changed, when it was usable and the evidence; a site's first read is its baseline", async () => {
     const { api, state, readers } = setUp();

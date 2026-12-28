@@ -176,6 +176,7 @@ export interface ServeOptions {
   watchEveryMs?: number;
   /** Refreshes the board's pull requests at start, on a timer and on demand. The CLI passes it only when ARCADIA_BOARD_REFRESH=1. */
   refresh?: RefreshDeps;
+  productHealth?: { check: () => Promise<unknown>; everyMs: number };
   /** The PR flow. The CLI passes it only when ARCADIA_PR_FLOW=1. */
   prFlow?: PrFlowDeps;
   /**
@@ -511,6 +512,20 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     };
     quietly();
     const timer = setInterval(quietly, Math.max(2, opts.refresh!.everyMinutes) * 60_000);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+  }
+  if (opts.productHealth) {
+    const { check, everyMs } = opts.productHealth;
+    let checking = false;
+    const sample = () => {
+      if (checking) return;
+      checking = true;
+      void check().catch((error: unknown) => log(`Checking live products failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => { checking = false; });
+    };
+    sample();
+    const timer = setInterval(sample, everyMs);
     timer.unref();
     server.once("close", () => clearInterval(timer));
   }
