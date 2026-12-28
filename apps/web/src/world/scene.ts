@@ -819,6 +819,8 @@ export class RoverScene {
       this.zoom = clamp(zoom, 0.3, this.focus === null ? 1.25 : OUT);
       redraw();
     };
+    // On a phone a held finger would start a text selection, or its magnifier, over the scene.
+    for (const type of ["touchstart", "contextmenu", "selectstart"]) this.listen(this.canvas, type, (raw) => raw.preventDefault(), { passive: false });
     this.listen(this.canvas, "pointerdown", (raw) => {
       const event = raw as PointerEvent;
       this.options.onTouch();

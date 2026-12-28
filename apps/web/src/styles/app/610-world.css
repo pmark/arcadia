@@ -27,6 +27,17 @@
   touch-action: none;
   cursor: grab;
 }
+/* A held or dragging finger turns the world: it never selects the scene or the words over it. What is typed, and what a sheet holds, can still be selected. */
+.shell:has(.world:not([data-flat])) {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.shell:has(.world:not([data-flat])) :is(input, textarea, .sheet, dialog) {
+  user-select: text;
+  -webkit-user-select: text;
+}
 /* Out of reach, the last facts fade: never mistaken for now. */
 .world[data-lost] .world-scene {
   opacity: 0.35;
