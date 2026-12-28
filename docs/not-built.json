@@ -41,6 +41,7 @@
       "missing": "Nothing. Weekly play totals and sources are implemented.",
       "status": "built",
       "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3872",
         "proof": "tests/lab-site-plays.test.ts, apps/web/src/a11y/labSiteArrange.test.tsx and pnpm run test:browser lab-site"
       }
     }
