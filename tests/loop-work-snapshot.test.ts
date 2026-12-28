@@ -85,6 +85,47 @@ describe("the live focus firewall", () => {
     expect(api.listCards()[0].answer).toBeNull();
   });
 
+  it("holds a decision that has only a date before the return, with its date, and interrupts only for a recorded cost", async () => {
+    const { api, add, restart, advance } = setup();
+    const dated = add("midi");
+    const costly = add("midi");
+    api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [
+      { code: "MO-1", project: "midi", kind: "you", title: "Protected step" },
+      { code: "MO-2", project: "midi", kind: "agent", title: "Dated only", consequenceAt: "2026-12-18T18:30:00Z" },
+      { code: "MO-3", project: "midi", kind: "agent", title: "Costly", consequenceAt: "2026-12-18T18:40:00Z", waitingCost: "The store review slot is lost." }
+    ] });
+    const focus = api.beginFocus({ kind: "step", id: "MO-1", project: "midi", title: "", minutes: 60 });
+    const pings: string[] = [];
+    const deps: Parameters<LoopApi["pollWorkers"]>[0] = {
+      launcher: { name: "test", start: async () => { throw new Error("No launch expected"); }, poll: async () => null },
+      provider: "test",
+      notify: (batch, cards) => { pings.push(digestPing(batch, cards).message); }
+    };
+    const raise = (title: string, taskId: string) =>
+      api.store.updateCards((file) => raiseCard(file, { project: "midi", taskId, kind: "needs-you", title, questionKey: title, body: "", links: [], options, recommended: null }, later)).card;
+    const dateOnly = raise("Dated decision", dated.id);
+    patchTask(api, dated.id, { status: "needs-you", boardCode: "MO-2", openCardId: dateOnly.id });
+    advance(later);
+    // A date alone: no alert, no ping, shown as held with its date.
+    expect(restart().protectedFocus()).toMatchObject({ alert: null, held: [{ cardId: dateOnly.id, title: "Dated decision", dueAt: "2026-12-18T18:30:00.000Z" }] });
+    await api.pollWorkers(deps);
+    expect(pings).toEqual([]);
+
+    const expiring = raise("Costly decision", costly.id);
+    patchTask(api, costly.id, { status: "needs-you", boardCode: "MO-3", openCardId: expiring.id });
+    const view = restart().protectedFocus()!;
+    expect(view.alert).toEqual({ cardId: expiring.id, title: "Costly decision", why: "Its cost of waiting lands before your planned return.",
+      dueAt: "2026-12-18T18:40:00.000Z", waitingCost: "The store review slot is lost." });
+    expect(view.held).toEqual([{ cardId: dateOnly.id, title: "Dated decision", dueAt: "2026-12-18T18:30:00.000Z" }]);
+    await api.pollWorkers(deps);
+    expect(pings).toEqual(["Costly decision · By 2026-12-18 18:40 UTC. Its cost of waiting lands before your planned return. Cost of waiting: The store review slot is lost."]);
+
+    const recap = restart().endFocus(focus.period.since);
+    expect(recap.held).toEqual([{ id: dateOnly.id, title: "Dated decision", project: "midi", dueAt: "2026-12-18T18:30:00.000Z" }]);
+    expect(recap.unanswered).toMatchObject([{ cardId: expiring.id }]);
+    expect(api.listCards().every((card) => card.answer === null)).toBe(true);
+  });
+
   it("replays a routine update, a blocker that can wait and an expiring decision through the host and notifier", async () => {
     const { api, add, restart, advance } = setup();
     const wait = add("midi");
@@ -118,11 +159,11 @@ describe("the live focus firewall", () => {
     const expiring = raise("needs-you", "Expiring decision", urgent.id);
     patchTask(api, urgent.id, { status: "needs-you", boardCode: "MO-3", openCardId: expiring.id });
     expect(restart().protectedFocus()?.alert).toEqual({
-      cardId: expiring.id, title: "Expiring decision", why: "Its consequence is due before your planned return.",
+      cardId: expiring.id, title: "Expiring decision", why: "Its cost of waiting lands before your planned return.",
       dueAt: at(45).toISOString(), waitingCost: "The store review slot is lost."
     });
     await api.pollWorkers({ ...deps, quietNow: () => true });
-    expect(pings).toEqual(["Expiring decision · By 2026-12-18 18:45 UTC. Its consequence is due before your planned return. Cost of waiting: The store review slot is lost."]);
+    expect(pings).toEqual(["Expiring decision · By 2026-12-18 18:45 UTC. Its cost of waiting lands before your planned return. Cost of waiting: The store review slot is lost."]);
 
     advance(at(55));
     await restart().pollWorkers(deps);

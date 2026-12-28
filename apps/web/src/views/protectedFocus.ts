@@ -1,4 +1,4 @@
-import type { Board, BoardStep, DecisionCard, LoopProject, Persona, Portfolio, ProjectWorkStatus, RankedWork } from "../contract/operator.ts";
+import type { Board, BoardStep, DecisionCard, FocusView, LoopProject, Persona, Portfolio, ProjectWorkStatus, RankedWork } from "../contract/operator.ts";
 import type { ProtectedFocus } from "../client/protectedFocus.ts";
 import { isStepDone } from "../design/status.ts";
 import { wakeSentence } from "../components/BackBurner.tsx";
@@ -40,13 +40,21 @@ export interface RestFacts {
   returns: number;
   /** Open decisions; null when they couldn't be read. */
   decisions: number | null;
-  /** The earliest recorded consequence of waiting among the other work, from the host's order. */
-  earliest: { title: string; at: string } | null;
+  /** The earliest recorded deadline among the other work, from the host's order. No title: names stay behind Check status. */
+  earliestAt: string | null;
   /** The host's order couldn't be read, so deadlines are unknown. */
   deadlinesUnknown: boolean;
+  /** The host's own firewall verdict, when the host keeps the focus (src/loop/focusFirewall.ts). */
+  firewall?: { alert: boolean; held: number };
 }
 
-export function restFacts(focus: ProtectedFocus, board: Board | null, cards: DecisionCard[] | null, ranked: RankedWork[] | null): RestFacts {
+/** What the host keeps of a focus: its alert and the date-only decisions it held. */
+export interface HostFocus {
+  alert: FocusView["alert"];
+  held: NonNullable<FocusView["held"]>;
+}
+
+export function restFacts(focus: ProtectedFocus, board: Board | null, cards: DecisionCard[] | null, ranked: RankedWork[] | null, host?: HostFocus): RestFacts {
   const others = (board?.steps ?? []).filter((step) => !isStepDone(step) && !(focus.kind === "step" && step.code === focus.id));
   const dated = (ranked ?? [])
     .filter((work) => !(work.target.kind === focus.kind && work.target.id === focus.id) && work.consequenceAt && Number.isFinite(Date.parse(work.consequenceAt)))
@@ -55,8 +63,9 @@ export function restFacts(focus: ProtectedFocus, board: Board | null, cards: Dec
     steps: others.length,
     returns: others.filter((step) => wakeSentence(step) !== "").length,
     decisions: cards ? cards.length : null,
-    earliest: dated[0] ? { title: dated[0].title, at: dated[0].consequenceAt! } : null,
-    deadlinesUnknown: ranked === null
+    earliestAt: dated[0]?.consequenceAt ?? null,
+    deadlinesUnknown: ranked === null,
+    ...(host ? { firewall: { alert: host.alert !== null, held: host.held.length } } : {})
   };
 }
 
@@ -64,13 +73,17 @@ export function whenWords(iso: string): string {
   return new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 }
 
-/** One line on why the rest can wait, or plainly what isn't known. */
+/** One line on why the rest can wait, or plainly what isn't known. It names no project or item. */
 export function restLine(facts: RestFacts, boardRead = true): string {
   const steps = !boardRead ? "the other steps couldn't be read"
     : facts.steps === 0 ? "no other step is open"
     : `${plural(facts.steps, "other open step", "other open steps")} ${facts.steps === 1 ? "waits" : "wait"}, ${facts.returns === facts.steps ? (facts.steps === 1 ? "with its" : "all with a") : `${facts.returns} with a`} recorded return`;
   const decisions = facts.decisions === null ? "open decisions couldn't be read" : facts.decisions === 0 ? "no decision is open" : `${plural(facts.decisions, "decision is", "decisions are")} open`;
-  const when = facts.earliest ? `the earliest recorded cost of waiting is ${facts.earliest.title}, ${whenWords(facts.earliest.at)}`
+  const wall = facts.firewall;
+  const when = wall?.alert ? "only the decision above can't wait; the rest is held"
+    : wall && wall.held > 0 ? `${plural(wall.held, "decision is", "decisions are")} dated before your return with no cost of waiting recorded, so ${wall.held === 1 ? "it is" : "they are"} held`
+    : wall ? "no open decision records customer harm now or a cost of waiting before your return"
+    : facts.earliestAt ? `the earliest recorded deadline is ${whenWords(facts.earliestAt)}`
     : facts.deadlinesUnknown || facts.decisions === null ? "whether any of it is due before you're back is unknown"
     : "nothing records a deadline, so none is known to land before you're back";
   const line = `${steps}; ${decisions}; ${when}.`;
