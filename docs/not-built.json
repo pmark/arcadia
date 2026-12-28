@@ -60,6 +60,14 @@
       "built": "The shared work snapshot carries what waits on each request by name, its minutes with their source, and what a pull request to review changes; the shared order, triage and the Project, Focus, Zen and Compass screens read them.",
       "missing": "The rover world's status reports don't read these facts yet: its files (apps/web/src/world, views/World.tsx, views/world.ts, views/One.tsx, client/oneScreen.ts) were being changed elsewhere and were out of bounds.",
       "status": "open"
+    },
+    {
+      "id": "NB-vision-focus-real-projects",
+      "asked": "The check passes on real projects.",
+      "askedSource": "Vision M3: My time belongs to me, on real projects (vision-focus), Plan done-when",
+      "built": "The Operator sample rehearsal exercises break decisions, shorter windows, optional goals, and a quiet stop after a met goal.",
+      "missing": "The M3 check on real projects, including live goal and ask handling.",
+      "status": "open"
     }
   ]
 }

@@ -105,7 +105,7 @@ describe("M5 recovery rehearsal", () => {
 });
 
 describe("M3 shorter-day rehearsal", () => {
-  it("batches explicit decisions, carries work past both stops and counts only stopped sample days", async () => {
+  it("batches decisions at the break and goes quiet after a goal is met until the operator continues", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -116,12 +116,21 @@ describe("M3 shorter-day rehearsal", () => {
     };
     const decisions = () => host.querySelector('[aria-label="Decisions at this break"]');
     const outcomes = () => host.querySelector('[aria-label="Decision outcomes"]')?.textContent;
+    const enough = () => {
+      expect(Array.from(host.querySelectorAll('[role="status"]'), (node) => node.textContent)).toEqual(["Goal met. That’s enough for today."]);
+      expect(decisions()).toBeNull();
+      expect(Array.from(host.querySelectorAll("button"), (node) => node.textContent)).toEqual([
+        "Rehearse another day", "Continue for today", "Return to Focus Board",
+      ]);
+      expect(host.textContent).toContain("Ellis is working on PR #12");
+      expect(host.textContent).not.toMatch(/observed sample days|streak|Recommend.*Approve/);
+    };
     try {
       await act(async () => root.render(<EnoughToday checkEarlier={() => ({ m1: true, m2: false })} onClose={() => {}} />));
       expect(host.textContent).toContain("M2 recheck failed");
       expect(host.textContent).not.toContain("Set this goal");
       await act(async () => root.render(<EnoughToday checkEarlier={() => ({ m1: true, m2: true })} onClose={() => {}} />));
-      expect(button(host, "Rehearse what matters")).toBeUndefined();
+      expect(button(host, "Continue for today")).toBeUndefined();
       await click("Set this goal and stop by 09:45");
       expect(decisions()).toBeNull();
       await click("Work until the next break (minute 25)");
@@ -133,30 +142,23 @@ describe("M3 shorter-day rehearsal", () => {
       await click("Defer · Returns when the revised outline arrives");
       expect(decisions()?.querySelectorAll("button")).toHaveLength(0);
       await click("Return to the goal");
-      await click("Confirm the next step and stop");
+      await click("Mark goal met and stop");
       expect(outcomes()).toContain("Keep the slot. The reviewer prepares the current build.");
       expect(outcomes()).toContain("Deferred. Returns when the revised outline arrives");
-      expect(host.textContent).toContain("1 of 1 observed sample days");
+      enough();
 
       await click("Rehearse another day");
       await click("Set this goal and stop by 09:05");
       await click("Work until the next break (minute 3)");
       await click("Return to the goal");
-      await click("Confirm the next step and stop");
+      await click("Mark goal met and stop");
       expect(outcomes()?.match(/Unanswered\. Returns /g)).toHaveLength(2);
       expect(host.querySelectorAll('[aria-label="What carries forward"] li')).toHaveLength(3);
       expect(host.textContent).toContain("At the next desktop work block");
-      expect(host.textContent).toContain("2 of 2 observed sample days");
+      enough();
       expect(host.textContent).toContain("M1 rechecked");
       expect(host.textContent).toContain("M2 rechecked");
-      expect(button(host, "Confirm the next step and stop")).toBeUndefined();
-
-      await click("Rehearse another day");
-      await click("Set this goal and stop by 09:05");
-      await click("Stop with the goal still open");
-      expect(host.textContent).toContain("goal stays open for your next Arcadia focus block");
-      expect(host.textContent).toContain("2 of 3 observed sample days");
-      await click("Rehearse what matters");
+      await click("Continue for today");
       expect(host.querySelector("h2")?.textContent).toBe("I am working on what matters");
       expect(host.textContent).toContain("M1 rechecked. M2 rechecked. M3 rechecked · a chosen stop met the goal.");
     } finally {
