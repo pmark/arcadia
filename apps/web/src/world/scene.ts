@@ -240,6 +240,8 @@ export class RoverScene {
     this.quick = quick || near;
     this.focus = slug;
     this.part = part;
+    const unit = this.units.find((one) => one.slug === slug);
+    if (unit) this.staff(unit);
     this.yaw = 0;
     this.pitch = null;
     this.zoom = 1;
@@ -461,6 +463,33 @@ export class RoverScene {
     this.roads.forEach((road) => this.scene.add(road));
   }
 
+  /** The robots drawn: the first ones there is room for, and always the one in view. */
+  private shown({ slug, rover }: Unit): string[] {
+    const ids = rover.crew.map(({ id }) => id);
+    const drawn = ids.slice(0, CREW);
+    if (slug === this.focus && this.part && ids.indexOf(this.part) >= CREW) drawn[CREW - 1] = this.part;
+    return drawn;
+  }
+
+  private staff(unit: Unit) {
+    const { rover } = unit;
+    // Each session known by name has its own robot; an older host only counts them.
+    const short = rover.state === "short" && !rover.crew.length;
+    const ids = rover.crew.length ? this.shown(unit) : Array.from({ length: Math.min(rover.bots, 6) }, () => "");
+    const crew = JSON.stringify([short, ids]);
+    if (unit.crew.userData.crew !== crew) {
+      unit.crew.userData.crew = crew;
+      unit.crew.children.forEach((child) => !(child instanceof THREE.Sprite) && child.traverse(free));
+      unit.crew.clear();
+      if (!short) for (const id of ids) {
+        const bot = makeBot();
+        bot.userData.bot = id;
+        unit.crew.add(bot);
+      }
+      if (short) unit.crew.add(wishFor(this.wish));
+    }
+  }
+
   private fit(unit: Unit, rover: Rover) {
     const before = unit.rover;
     unit.rover = rover;
@@ -478,21 +507,7 @@ export class RoverScene {
         return lamp;
       });
     }
-    // Each session known by name has its own robot; an older host only counts them.
-    const short = rover.state === "short" && !rover.crew.length;
-    const ids = rover.crew.length ? rover.crew.slice(0, CREW).map(({ id }) => id) : Array.from({ length: Math.min(rover.bots, 6) }, () => "");
-    const crew = JSON.stringify([short, ids]);
-    if (unit.crew.userData.crew !== crew) {
-      unit.crew.userData.crew = crew;
-      unit.crew.children.forEach((child) => !(child instanceof THREE.Sprite) && child.traverse(free));
-      unit.crew.clear();
-      if (!short) for (const id of ids) {
-        const bot = makeBot();
-        bot.userData.bot = id;
-        unit.crew.add(bot);
-      }
-      if (short) unit.crew.add(wishFor(this.wish));
-    }
+    this.staff(unit);
     const kind = rover.state === "crevasse" || rover.state === "hill" ? rover.state : null;
     if (kind && (unit.feature?.kind !== kind || before.done !== rover.done || before.total !== rover.total)) {
       // Moved on but still stuck: the same trouble, already open, at the new place.

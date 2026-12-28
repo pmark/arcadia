@@ -3,7 +3,7 @@
  * merge, and it isn't time. It can't be pressed; a tap turns the glass into a
  * little screen that says what is going on. It lifts by itself (views/cover.ts).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAloud } from "../client/aloud.ts";
 import { useOverHttp } from "../client/data.tsx";
 import type { FlowPr } from "../contract/prFlow.ts";
@@ -17,14 +17,20 @@ export function MergeGlass({ cover, aloud, onOpen, onFix }: { cover: Cover; /** 
   // Kept by change, so the next one to come starts under plain glass.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === cover.key;
-  const turn = (key: string | null) => {
-    setOpenOn(key);
-    onOpen(key);
-  };
+  useEffect(() => {
+    if (!open) return;
+    onOpen(cover.key);
+    return () => onOpen(null);
+  }, [open, cover.key, onOpen]);
   useAloud(open && aloud ? `Not yet. ${cover.now}. ${cover.said}` : null, useOverHttp());
   return (
     <div className="merge-glass" data-open={open ? "" : undefined}>
-      <button type="button" className="merge-glass-pane" aria-expanded={open} aria-label={open ? undefined : "Launch: not yet. See what's going on."} onClick={() => turn(open ? null : cover.key)} onKeyDown={(e) => e.key === "Escape" && turn(null)}>
+      <button type="button" className="merge-glass-pane" aria-expanded={open} aria-label={open ? undefined : "Launch: not yet. See what's going on."} onClick={() => setOpenOn(open ? null : cover.key)} onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        // It closes the glass alone, not the visit behind it.
+        e.preventDefault();
+        setOpenOn(null);
+      }}>
         {open ? (
           <span className="merge-lcd">
             <span className="merge-lcd-now">{cover.now}</span>
@@ -42,7 +48,7 @@ export function MergeGlass({ cover, aloud, onOpen, onFix }: { cover: Cover; /** 
           <span className="merge-glass-under" aria-hidden="true"><StatusGlyph status="waiting" size="lg" label="" /> Launch</span>
         )}
       </button>
-      {open && cover.fix && <button type="button" className="btn btn-primary btn-large" onClick={() => onFix(cover.fix!)}>Fix it</button>}
+      {open && cover.fix && <button type="button" className="btn btn-primary btn-large" onClick={() => onFix(cover.fix!)}>{cover.fix.stage === "needs-fix" ? "Fix it" : "Try again"}</button>}
     </div>
   );
 }

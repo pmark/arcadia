@@ -256,6 +256,11 @@ describe("the rover world", () => {
     await step("Next stop");
     expect([last, drawn.part].every((part) => part?.startsWith("work-"))).toBe(true);
     expect(drawn.part).not.toBe(last);
+    // What was open doesn't hold the tour once the visit is over.
+    await press("More");
+    await press("Zoom out");
+    await press("Go back down");
+    expect(button("Less")).toBeUndefined();
     // A tapped robot is visited at once.
     await act(async () => { drawn.tap!.onPick(crew.slug, crew.crew[0].id); await settle(); });
     expect(at()).toEqual([crew.slug, crew.crew[0].id]);

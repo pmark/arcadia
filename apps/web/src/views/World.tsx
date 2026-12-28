@@ -18,7 +18,7 @@ import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { MergeGlass } from "../components/MergeGlass.tsx";
-import { useAloud, useSound } from "../client/aloud.ts";
+import { hush, speaking, useAloud, useSound } from "../client/aloud.ts";
 import { coverOf } from "./cover.ts";
 import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
@@ -33,7 +33,7 @@ import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 import { BotList, SpotCard, WorldNav } from "../components/WorldNav.tsx";
 import { afterPart, BASE, isBot, ROVER, sessionCount, spotsOf, spotWords, stepFrom, type Spot } from "./spots.ts";
-import { HOLD_MS, launchedStops, STOP_MS, stopMs, tourOf, useTour, type Stop } from "./tour.ts";
+import { HOLD_MS, launchedStops, stopMs, tourOf, useTour, type Stop } from "./tour.ts";
 import { useMedia, WorldList } from "./WorldList.tsx";
 import { drawnRovers, MERGE, worldOf, worldWords, type World as Facts } from "./world.ts";
 
@@ -281,10 +281,17 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const onward = looking && playing && !quiet && !held && rover ? afterPart(rover, here) : null;
   useEffect(() => {
     if (!looking) return;
-    // Read aloud, each stop has the time to be heard.
-    const timer = window.setTimeout(() => (onward ? setPart(onward) : setClose(null)), onward ? (sound.on ? STOP_MS : stopMs(here)) : HOLD_MS);
+    const began = Date.now();
+    // What is being said there is said to its end first, unless a voice never reports its end.
+    const go = () => {
+      if (speaking() && Date.now() - began < HOLD_MS) timer = window.setTimeout(go, 500);
+      else if (onward) setPart(onward);
+      else setClose(null);
+    };
+    let timer = window.setTimeout(go, onward ? stopMs(here) : HOLD_MS);
     return () => window.clearTimeout(timer);
-  }, [looking, onward, close, here, held, sound.on]);
+  }, [looking, onward, close, here, held]);
+  useEffect(() => setMore(null), [close, above]);
 
   const facing = flat && !lost ? world : null;
   useEffect(() => {
@@ -330,12 +337,13 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
     : decision ? (decision.at ? { slug: decision.at, part: ROVER } : null)
     : stop?.look ? { slug: stop.look, part: stop.part ?? ROVER } : null;
   const navRover = spot && world ? world.rovers.find(({ slug }) => slug === spot.slug) ?? null : null;
-  const navigable = !flat && !lost && !!world?.rovers.length && !launching && !grounded && refused === null;
+  const navigable = !flat && !lost && !!world && world.rovers.length + world.guests.length > 0 && !launching && !grounded && refused === null;
   const step = (by: 1 | -1) => {
-    if (!navigable) return;
+    if (!navigable) return false;
     const among = botsOnly && visiting !== null;
     const to = stepFrom(spotsOf(world.rovers, among), spot, by);
     if (to) goTo(to.slug, to.part, { play: false, among });
+    return !!to;
   };
   const arrows = useRef(step);
   useEffect(() => {
@@ -352,9 +360,9 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector("dialog[open], [role=dialog]")) return;
-      if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !(event.target as Element).closest?.("input, textarea, select, [contenteditable]")) {
-        event.preventDefault();
-        return arrows.current(event.key === "ArrowRight" ? 1 : -1);
+      if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !(event.target as Element).closest?.("input, textarea, select, [contenteditable], [role=tab], [role=slider]")) {
+        if (arrows.current(event.key === "ArrowRight" ? 1 : -1)) event.preventDefault();
+        return;
       }
       if (event.key !== "Escape") return;
       escape.current();
@@ -394,9 +402,9 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   /** Sends an agent to each, then says only what didn't start. */
   const sendFixes = async (prs: readonly FlowPr[]) => {
     forgetLaunches();
-    for (const { repo, number, headSha } of prs) {
-      const { ok, line } = await act({ move: "fix", repo, number, headSha }).catch(() => ({ ok: false, line: "" }));
-      if (!ok) setRefused(inPlainWords(line, projects, "The fix didn't start. The change is still in the merge list.").title);
+    for (const { repo, number, headSha, stage } of prs) {
+      const { ok, line } = await act({ move: stage === "needs-review" ? "review" : "fix", repo, number, headSha }).catch(() => ({ ok: false, line: "" }));
+      if (!ok) setRefused(inPlainWords(line, projects, "That didn't start. The change is still in the merge list.").title);
     }
     bump();
   };
@@ -419,7 +427,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const told = !card && stop?.part && navRover ? { ...spotWords(navRover, stop.part, new Date()), title: stop.title, said: stop.said } : null;
   const spotKey = spot ? `${spot.slug}\n${spot.part}` : "";
   const spoken = launching ? (launched ? `${launched.title}. ${launched.said}` : null) : grounded ? [grounded.title, ...grounded.lines].join(" ") : refused ?? (rover && !decision && !lost ? `${card!.title}. ${card!.said}` : null);
-  useAloud(!recapOn && !sheet && !elsewhere && !roster && !alone && !flat ? spoken : null, overHttp);
+  // What a visit says comes often, so the device says it: the host's voice is kept for what matters more.
+  useAloud(!recapOn && !sheet && !elsewhere && !roster && !alone && !flat && !(cover && glass === cover.key) ? spoken : null, overHttp && (launching || !!grounded || refused !== null));
   const other = (
     <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
       Something else
@@ -511,7 +520,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
               Keep the rovers still
             </button>
           )}
-          {recap}
+          {/* The recap speaks over nothing, and nothing here stops it. */}
+          <div onClickCapture={hush}>{recap}</div>
         </SomethingElse>
       )}
     </div>

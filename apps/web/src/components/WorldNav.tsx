@@ -54,7 +54,7 @@ export function WorldNav({ rover, part, count, onStep, onPart, onList }: {
         )}
       </div>
       <button type="button" className="btn" aria-label="Next stop" onClick={() => onStep(1)}><Arrow /></button>
-      <button type="button" className="btn" aria-haspopup="dialog" aria-label={`${count} ${count === 1 ? "robot" : "robots"} working: see the list`} onClick={onList}><Picture part="bot" /> {count}</button>
+      <button type="button" className="btn" aria-haspopup="dialog" aria-label={`${count} ${count === 1 ? "robot" : "robots"}: see the list`} onClick={onList}><Picture part="bot" /> {count}</button>
     </nav>
   );
 }
@@ -100,7 +100,7 @@ export function BotList({ world, projects, maybeMore, onGo, onClose }: { world: 
       <div className="scrim" aria-hidden="true" onClick={onClose} />
       <div ref={sheet} className="sheet stack-group world-bots" role="dialog" aria-modal="true" aria-labelledby="world-bots" tabIndex={-1}>
         <div className="spread">
-          <h2 id="world-bots" className="t-title">{count === 0 ? "No robot is working" : `${count} ${count === 1 ? "robot" : "robots"} working`}</h2>
+          <h2 id="world-bots" className="t-title">{count === 0 ? "No robot is at work" : `${count} ${count === 1 ? "robot" : "robots"}`}</h2>
           <button type="button" className="btn btn-quiet" onClick={onClose}>Back</button>
         </div>
         {world.unchecked ? <p>Arcadia couldn't check everything, so there may be more.</p> : maybeMore && <p className="t-small">There may be more: Arcadia can't see every coding agent.</p>}

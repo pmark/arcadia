@@ -113,8 +113,8 @@ export function checkPrAct(body: unknown): PrActInput | string {
   return { move, repo: b.repo.toLowerCase(), number: b.number, headSha: b.headSha };
 }
 
-/** A draft whose title says to wait: Arcadia leaves it a draft (src/loop/prFlow.ts HOLD_WORDS), so this is how a hold is put on record. */
-export const onHold = (pr: Pick<FlowPr, "draft" | "title">): boolean => pr.draft && /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i.test(pr.title);
+/** How a hold is put on record: a draft with "on hold" in its title. Arcadia leaves it a draft (src/loop/prFlow.ts HOLD_WORDS); an unfinished one is only a draft. */
+export const onHold = (pr: Pick<FlowPr, "draft" | "title">): boolean => pr.draft && /\bon hold\b/i.test(pr.title);
 
 export const STAGE_WORD: Record<FlowStage, string> = {
   ready: "ready to merge",
