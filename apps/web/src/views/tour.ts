@@ -65,7 +65,7 @@ function honorOf({ slug, name, reached, released }: Rover, now: Date, timeZone?:
 
 export function tourOf({ world, projects, drawn, handled, releases, now, timeZone }: TourInput): Stop[] {
   const left = world.rovers.length - drawn.length;
-  const stops: Stop[] = [{ key: "all", look: null, title: worldWords(world), said: world.weather.said, ...(left > 0 ? { note: left === 1 ? "One more project is in Details." : `${left} more projects are in Details.` } : {}) }];
+  const stops: Stop[] = [{ key: "all", look: null, title: worldWords(world), said: world.weather.said, ...(left > 0 ? { note: left === 1 ? "One more project is in the list." : `${left} more projects are in the list.` } : {}) }];
   for (const rover of drawn) {
     const note = [
       rover.pad.ready.length > 0 && (rover.pad.ready.length === 1 ? "one change ready to launch" : `${rover.pad.ready.length} changes ready to launch`),

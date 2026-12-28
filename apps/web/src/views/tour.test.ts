@@ -39,7 +39,7 @@ describe("the tour's reports", () => {
 
   it("counts the projects it doesn't visit", () => {
     const all = world(rover("a"), rover("b"), rover("c"));
-    expect(tour(all, { drawn: [all.rovers[0]] }).map(({ note }) => note)).toEqual(["2 more projects are in Details.", undefined]);
+    expect(tour(all, { drawn: [all.rovers[0]] }).map(({ note }) => note)).toEqual(["2 more projects are in the list.", undefined]);
   });
 
   it("reports what Arcadia finished, never as zero when the record couldn't be read", () => {

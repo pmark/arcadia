@@ -32,10 +32,60 @@ shown only for "things that are directly related".
 - **Down at one site**: that project alone, with its base, what its plans are
   building, its trail and its goal, and the other sites' light on the horizon.
 
-A tap on a site, or pinching in, goes down to it. **‹** and **›** beside its name fly to
-the next project. Pinching out, a tap on the open plain or **Zoom out** goes back up. A
+A tap on a site, or pinching in, goes down to it. Pinching out or Escape goes
+back up, and so does the tour after half a minute. A
 site's place comes only from its place in the portfolio, so a new project moves
 none of the others.
+
+## Three things
+
+The operator, 2026-12-27: "reduce the actions that I need to perform down to 2,
+possibly 3 things. That's it. Just very tiny." It should be managed "without
+thinking about it", because each decision "is presented in such a clear way.
+This is not a power user interface."
+
+So over the scene there is one decision at a time, with at most three things to
+press (`views/decision.ts`, `views/Decide.tsx`):
+
+1. **The yes**, in its own words, such as **Renew it**. It is only ever what
+   Arcadia recommends, a permission's own yes, or the one answer there is. A
+   real choice between things, a step or a repair says **Show me** instead and
+   opens the one calm screen on it.
+2. **Not now.** Nothing is answered. It also ends the asking: no other question
+   comes up until the operator presses **I'm ready**, taps a site that has one,
+   or comes back after time away. Something urgent still comes. A worker's
+   permission has its own no here instead, and Not now moves behind the third.
+3. **Something else**: the other answers, a message to Arcadia, the list,
+   keeping the rovers still, Catch me up and the rest of Arcadia.
+
+- Before a yes that costs money, reaches other people or can't be undone, one
+  line says so from the card's own facts. A card without such facts whose words
+  suggest it says that Arcadia can't tell. That one, and any the card itself
+  marks as always deliberate, is asked twice.
+- Every answer waits a moment with **Undo**, as on the one calm screen.
+- Which question comes first is the request list's order, so better triage
+  changes it with no change here.
+
+## Launches
+
+The operator, 2026-12-27: merging should be "extremely clear, fun and fast"; "I
+almost always want to merge all that are ready"; "they actually launch only when
+the merge is confirmed"; and why not "just reuse the exact UI" of Operator's own
+merge button. So that button and its list (`components/MergeDock.tsx`) stand
+here too, whenever a finished change waits for the operator, and **Merge all** is
+one press.
+
+- The press closes the list and starts the sequence (`client/launches.ts`).
+  Merges go to GitHub one after another, each pinned to the version that was
+  reviewed. Closing or leaving the view neither stops nor repeats one.
+- A rocket counts down with a slow white lamp and steam while its merge is under
+  way. It lifts off only when the host lists it as merged.
+- One GitHub refuses stays down, leaning, with a red lamp. One with no answer
+  yet has a blue lamp. After the last launch the view says which didn't go, and
+  why, in words.
+- The view flies to the next rocket and stays eight seconds with each launch, so
+  it never jumps however fast the answers come. **See them all** shows every
+  launch from above at once, and the device keeps that choice.
 
 ## What each thing means
 
@@ -83,17 +133,14 @@ The operator, 2026-12-27: merging "should be handled specifically, and with due
 recognition of notable achievements". So a merge is no longer one more beam. A
 beam asks a question; a rocket is finished work, waiting for a go.
 
-- A tap on its site names each change. **Review and merge** opens the merge
-  sheet over the world, with its own checks. The scene waits under the sheet,
-  then flies to each project that got a merge and shows its launch, with what
-  was merged in words. What merged while the operator was away lifts off when
-  they come back.
+- The operator's own merges launch as "Launches" says. What merged while they
+  were away lifts off when they come back.
 - The host notes a merge only when it made it or read it back from GitHub, and
   keeps a week of them (`src/loop/prFlow.ts` `noteLanded`). It asks again after
   a failed read or a restart. It doesn't note who merged, so no report says so.
 - Goals and releases stay at the site. One from the last week also gets its own
   report in the tour, right after its project's.
-- With reduced motion or **Pause** nothing flies: the words say it, and the
+- With reduced motion or the rovers kept still, nothing flies: the words say it, and the
   rocket is gone.
 
 ## The weather
@@ -123,20 +170,31 @@ something; what Arcadia finished without the operator since the last visit
 releases record). A report with nothing behind it is left out, and a record that
 couldn't be read says so.
 
-- Each stays nine seconds. It waits while a project or the details are open and
-  while the page is hidden, and for half a minute after the operator touches
+- Each stays nine seconds. It waits while a question is asked, a project is open or
+  the page is hidden, and for half a minute after the operator touches
   the scene.
-- **‹** and **›** step through it, and **Pause** stops it. With reduced motion it
-  never goes by itself; the buttons cut from place to place.
-- It isn't announced as it changes. **Details** holds every project at once.
+- **Keep the rovers still**, behind **Something else**, stops it. With reduced
+  motion it never goes by itself.
+- It isn't announced as it changes. The list holds every project at once.
+
+## Nothing in the way
+
+The operator, 2026-12-27: the controls "block the scene and there's no way to
+get rid of them. I feel like I should be able to tap the scene in order to hide
+them". A tap on open ground, or on the site the view is already at, hides every
+control and panel, the header too. The next tap brings them back. The device
+keeps the choice, and the tour goes on meanwhile. Going down to a site keeps the
+scene clear. Two things still show: the merge sheet, and the line that Arcadia
+can't be reached. Escape, or a button that appears for a keyboard or a screen
+reader, brings the controls back too.
 
 ## The list
 
 The operator, 2026-12-27: "a tabular view or a list view that contains all of
 the data that the view uses to render the scene", which "should be something
 that's a totally usable interface when I don't want to have a graphical view".
-**List** puts it in the scene's place, and that choice is kept on the device;
-**Rovers** goes back. It also stands in wherever the scene can't be drawn
+**Everything in a list**, behind **Something else**, puts it in the scene's
+place, and that choice is kept on the device; **Back to the rovers** goes back. It also stands in wherever the scene can't be drawn
 (`apps/web/src/views/WorldList.tsx`).
 
 - Every fact has its name, what it looks like in the scene, and what the record
@@ -163,11 +221,12 @@ the sites spread deeper than wide.
 - It never picks one next move for the operator, and never ranks. If better
   triage arrives, it feeds the same request list, and this view needs no change.
 - It never looks calm when something couldn't be read: it says so in words.
-- It answers nothing. A tap says what is happening there; **Open it** opens
-  the one calm screen, with its own Undo, revision checks and confirmations.
+- It guesses no answer. Where Arcadia recommends nothing it says **Show me**,
+  and every answer keeps the one calm screen's Undo, revision checks and
+  confirmations.
 - It makes no claim of its own. The scene has room for twelve projects. With
   more, it draws every one that needs the operator now, then what is stuck or
-  moving; the details name them all and say how many aren't drawn. What is
+  moving; the list names them all and say how many aren't drawn. What is
   drawn keeps its place for the visit: answering one leaves its rover where it
   stands while the ground closes, and only a new request with no place left
   adds one. Tap areas never overlap, so a tap means one.
@@ -175,18 +234,14 @@ the sites spread deeper than wide.
 
 ## Without the scene
 
-**Details** gives every project in words, grouped by what one would ask first.
-At the top are three counts: what needs the operator (each request once, each
-finished change once), agents working, and releases that reached customers this
-week. Each project has its steps as a bar in its own color. The operator said
-they like it as a side panel (2026-12-27), so on a wide window it stands beside
-the scene, which moves over; on a phone it covers it, with **Back to the world**.
-The same list stands in for the scene where there is no WebGL, where the
-library doesn't load or where drawing fails. The page's heading holds the whole
-scene in one sentence for a screen reader, and the canvas is hidden from it.
-With reduced motion or **Pause** the scene is a still picture of the
-same facts. It draws no frames while the page is hidden, and leaving it frees
-everything it made.
+The list stands in for the scene where there is no WebGL, where the library
+doesn't load or where drawing fails, with the same decision over it. At its top
+are three counts: what needs the operator (each request once, each finished
+change once), agents working, and releases that reached customers this week. The
+page's heading holds the whole scene in one sentence for a screen reader, and
+the canvas is hidden from it. With reduced motion or the rovers kept still, the
+scene is a still picture of the same facts. It draws no frames while the page is
+hidden, and leaving it frees everything it made.
 
 ## Still unproven
 

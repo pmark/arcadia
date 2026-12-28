@@ -325,8 +325,8 @@ const rising = () =>
 
 export interface RocketModel {
   group: THREE.Group;
-  /** `lift` is how high it has gone, `burn` how hard its engines run, 0 to 1. `gold`: the operator's merge would launch it. */
-  step(lift: number, burn: number, gold: "off" | "lantern" | "beacon", clock: number, still: boolean): void;
+  /** `lift` is how high it has gone, `burn` how hard its engines run, 0 to 1. `gold`: the operator's merge would launch it. `phase`: its merge is sent (white lamp, blinking), unconfirmed (blue, steady) or refused (red, steady, and the rocket leans on its tower). */
+  step(lift: number, burn: number, gold: "off" | "lantern" | "beacon", clock: number, still: boolean, phase?: "go" | "wait" | "held"): void;
 }
 
 /** A finished change on its launch pad. While it waits for the operator, gold searchlights cross behind it. */
@@ -361,10 +361,14 @@ export function makeRocket(accent: string): RocketModel {
   const ring = part(new THREE.RingGeometry(2.45, 2.8, 40), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false }), 0, 0.42, 0, false);
   ring.rotation.x = -Math.PI / 2;
   const lantern = part(new THREE.OctahedronGeometry(0.34), glow(GOLD, 2.2), -3, 8, 0, false);
-  group.add(part(tube(2.9, 3.2, 0.4, 24), solid("#b9b0c4"), 0, 0.15, 0), ship, tower, ...beams, ring, lantern);
+  const lamps = { go: "#ffffff", wait: "#6cb4ff", held: "#ff3b2f" } as const;
+  const signal = (["go", "wait", "held"] as const).map((phase) => ({ phase, lamp: part(ball(phase === "held" ? 0.75 : 0.5), new THREE.MeshBasicMaterial({ color: lamps[phase], toneMapped: false }), -3, 8.1, 0, false) }));
+  group.add(part(tube(2.9, 3.2, 0.4, 24), solid("#b9b0c4"), 0, 0.15, 0), ship, tower, ...beams, ring, lantern, ...signal.map(({ lamp }) => lamp));
   return {
     group,
-    step(lift, burn, gold, clock, still) {
+    step(lift, burn, gold, clock, still, phase) {
+      signal.forEach((one) => { one.lamp.visible = one.phase === phase && (phase !== "go" || still || Math.sin(clock * 9) > -0.2); });
+      ship.rotation.z = phase === "held" ? 0.14 : 0;
       ship.position.y = lift + 0.3;
       ship.visible = lift < 900;
       flame.visible = burn > 0.01;

@@ -11,7 +11,6 @@ import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { MERGE, worldGroups, type Ask, type Rover, type World } from "./world.ts";
 import { FACTS, factOf, looksLike, SKY, type FactKey } from "./worldRows.ts";
-import { Count, Steps } from "./WorldDetails.tsx";
 
 interface Moves {
   onOpen: (front: string) => void;
@@ -29,7 +28,7 @@ export function WorldList({ world, asked, released, maybeMore, handled, onOpen, 
   /** What Arcadia settled without the operator since their last visit; null when nothing is on record. */
   handled: string | null;
 } & Moves) {
-  const wide = useMedia("(min-width: 1200px)");
+  const wide = useMedia("(min-width: 75rem)");
   const working = world.rovers.reduce((n, rover) => n + rover.bots, 0);
   const moves = { onOpen, onLater };
   const groups = worldGroups(world.rovers);
@@ -208,4 +207,21 @@ export function useMedia(query: string): boolean {
     return () => media.removeEventListener("change", change);
   }, [query]);
   return matches;
+}
+
+function Count({ n, words }: { n: number; words: string }) {
+  return (
+    <div>
+      <dt className="t-small">{words}</dt>
+      <dd className="t-title">{n}</dd>
+    </div>
+  );
+}
+
+/** More steps than this are too thin to tell apart, so they are drawn as one bar. */
+const SEGMENTS = 20;
+/** The steps of the goal. The words beside it say the same, so it is hidden from a screen reader. */
+function Steps({ done, total }: { done: number; total: number }) {
+  if (total > SEGMENTS) return <span className="world-bar-steps" aria-hidden="true"><span data-done="" style={{ flexGrow: done }} /><span style={{ flexGrow: total - done }} /></span>;
+  return <span className="world-bar-steps" aria-hidden="true">{Array.from({ length: total }, (_, i) => <span key={i} data-done={i < done ? "" : undefined} />)}</span>;
 }

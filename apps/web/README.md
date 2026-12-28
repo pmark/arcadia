@@ -188,7 +188,7 @@ The same switch puts everything about not doing a step now in one place. **Later
 
 ### The rover world (what Operator opens on)
 
-**The rover world** is what an ordinary visit opens (`?world=0`, or Zen in Settings, goes back to Zen on this browser; `?world=1` returns): the whole portfolio as one 3D scene with hardly a word, where a gold beam marks what only the operator can help with. Tap a rover to see what is happening and open the one calm screen on it. **Details** says the same in words, and stands in for the scene where it can't be drawn. `three` loads only while it is on. What everything means: [rover-world.md](../../docs/design/zen/rover-world.md). Try it on fixtures: `?source=fixtures`, and add `&projects=6&seed=2612` for goals and progress.
+**The rover world** is what an ordinary visit opens (`?world=0`, or Zen in Settings, goes back to Zen on this browser; `?world=1` returns): the whole portfolio as one 3D scene with hardly a word, where a gold beam marks what only the operator can help with. It asks one question at a time (yes, **Not now**, **Something else**), merges with the app's own merge button, and a tap on open ground hides it all. A list with every fact stands in for the scene where it can't be drawn, or whenever the operator chooses it. `three` loads only while it is on. What everything means: [rover-world.md](../../docs/design/zen/rover-world.md). Try it on fixtures: `?source=fixtures`, and add `&projects=6&seed=2612` for goals and progress.
 
 ## Keep pull requests moving (PR flow, off by default)
 

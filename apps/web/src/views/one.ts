@@ -71,7 +71,7 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
  * while it still needs them, whatever arrives; things put off for later wait
  * in the list and never come forward by themselves.
  */
-export function pickFront(fronts: readonly Front[], showing: string | null, later: ReadonlySet<string>): Front | null {
+export function pickFront<F extends Front>(fronts: readonly F[], showing: string | null, later: ReadonlySet<string>): F | null {
   return fronts.find((front) => front.key === showing) ?? fronts.find((front) => !later.has(front.key)) ?? null;
 }
 

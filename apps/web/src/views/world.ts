@@ -36,6 +36,8 @@ export interface Rocket {
   /** repo#number */
   key: string;
   title: string;
+  /** Approved: `go` while its merge is sent, `wait` while GitHub hasn't confirmed it, `held` when it said no. */
+  phase?: "go" | "wait" | "held";
 }
 
 /** A launch pad: the changes waiting for the operator's merge, and those merged since they last looked. */

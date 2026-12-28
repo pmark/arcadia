@@ -1,0 +1,95 @@
+/**
+ * One request put as a decision nobody has to think about
+ * (docs/design/zen/rover-world.md, "Three things"): one sentence, at most two
+ * answers, and everything else behind "Something else". It changes no option
+ * and no answer: every choice is the card's own, in the card's own words.
+ */
+import type { DecisionCard, ProjectSummary } from "../contract/operator.ts";
+import { askedPlainly, frontProject, frontTitle, inPlainWords, type Front } from "./one.ts";
+import { zenAskView, type ZenChoice } from "./zen.ts";
+
+export type Does =
+  | { kind: "answer"; card: DecisionCard; choice: ZenChoice }
+  /** It takes more than a yes: go to where it is done. */
+  | { kind: "open" };
+
+export interface Decision {
+  key: string;
+  project: string | null;
+  /** Where the scene shows it; null for home base. */
+  at: string | null;
+  sentence: string;
+  /** What the first answer brings about, or why it is asked; "" when nothing plain is on record. */
+  line: string;
+  /** Said before a yes that costs money, reaches other people or can't be taken back. */
+  care: string;
+  /** Such a yes is asked for twice when the card itself is always deliberate. */
+  confirm: boolean;
+  yes: { label: string; does: Does };
+  /** A permission's own no; null for "Not now", which changes nothing. */
+  no: { label: string; does: Does } | null;
+  /** The card's other answers, behind "Something else". */
+  others: ZenChoice[];
+  card: DecisionCard | null;
+  exact: string | null;
+}
+
+const sentenceOf = (text: string) => (/[.?!]$/.test(text) ? text : `${text}.`);
+const small = (text: string) => text.charAt(0).toLowerCase() + text.slice(1).replace(/[.]+$/, "");
+
+/** Words in a card that carries no facts of its own, but may cost, reach people or destroy. */
+const WEIGHTY = /\b(?:pay|buy|purchase|charge|invoice|refund|spend|\$\d|publish|deploy|release|go(?:es)? live|customers?|subscribers?|send(?:s|ing)?|email|delete|remove|erase|production)\b/i;
+
+/** What to know before saying yes, from the card's own facts. A harmless one says nothing. */
+export function careOf(card: DecisionCard, choice: Pick<ZenChoice, "label" | "consequence">): string {
+  const { plain } = card;
+  if (!plain?.request) return WEIGHTY.test(`${card.title} ${choice.label} ${choice.consequence}`) ? "Arcadia can't say for certain what this costs, who sees it, or whether it can be undone." : "";
+  const said = [];
+  if (/^unknown/i.test(plain.cost)) said.push("Arcadia can't tell what it costs.");
+  else if (!/^(?:free|nothing|usually nothing|no cost)/i.test(plain.cost)) said.push(`It costs ${small(plain.cost)}.`);
+  if (/^unknown/i.test(plain.seenBy)) said.push("Arcadia can't tell who will see it.");
+  else if (/everyone|customer|subscriber|visit|follow|reviewer|people/i.test(plain.seenBy)) said.push(`Seen by ${small(plain.seenBy)}.`);
+  if (/^unknown/i.test(plain.undo)) said.push("Arcadia can't tell whether it can be undone.");
+  else if (!/^(?:yes|nothing changes)/i.test(plain.undo)) said.push(`Can it be undone? ${sentenceOf(plain.undo)}`);
+  return said.join(" ");
+}
+
+const SHOW = { label: "Show me", does: { kind: "open" } } as const;
+
+function askOf(card: DecisionCard, key: string, projects: ProjectSummary[]): Decision {
+  const view = zenAskView(askedPlainly(card), projects);
+  const base = { key, project: card.project, at: card.project, sentence: view.sentence, line: view.line, care: "", confirm: false, no: null, others: [], card, exact: view.exact };
+  if (view.lookCloser) return { ...base, line: "", yes: SHOW };
+  const all = [...view.big, ...view.other];
+  const does = (choice: ZenChoice): Does => ({ kind: "answer", card, choice });
+  // Only a worker waiting for a permission has a no worth a button of its own; any other no is a choice too, kept behind "Something else".
+  const safeId = card.questionKey.startsWith("permit:") ? (card.plain?.safe.optionId ?? null) : null;
+  const safe = all.find((choice) => choice.optionId !== null && choice.optionId === safeId) ?? null;
+  // A yes is what Arcadia recommends, or the only answer there is. A real choice between things is shown, never guessed.
+  const recommended = all.find((choice) => choice.optionId !== null && choice.optionId === card.recommended && choice !== safe);
+  const left = all.filter((choice) => choice !== safe);
+  const go = recommended ?? (safe || left.length === 1 ? left[0] : undefined);
+  if (!go) return { ...base, yes: SHOW, others: all };
+  const care = go.optionId === null ? "" : careOf(card, go);
+  return {
+    ...base,
+    line: inPlainWords(go.consequence, projects, "").title || view.line,
+    care,
+    confirm: view.confirm || (care !== "" && !card.plain?.request),
+    yes: { label: go.label, does: does(go) },
+    no: safe && { label: safe.label, does: does(safe) },
+    others: all.filter((choice) => choice !== go && choice !== safe)
+  };
+}
+
+/** What the wait before an answer goes, with its Undo, is kept under (client/answerSoon.ts). */
+export const waitKey = ({ key, card }: Decision): string => card?.id ?? key;
+
+/** Finished changes never ask this way: they have the merge button (components/MergeDock.tsx). */
+export function decisionOf(front: Exclude<Front, { kind: "merge" }>, projects: ProjectSummary[]): Decision {
+  const base = { key: front.key, project: frontProject(front), at: frontProject(front), line: "", care: "", confirm: false, no: null, others: [], card: null, exact: null };
+  if (front.kind === "ask") return askOf(front.card, front.key, projects);
+  if (front.kind === "cause") return { ...base, at: front.cause.members[0]?.card.project ?? null, sentence: front.cause.title, line: front.cause.body, yes: SHOW };
+  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's a step only you can do." : "Something needs setting up.");
+  return { ...base, sentence: sentenceOf(title), line: front.kind === "work" ? "This one takes a few steps." : "", yes: SHOW, card: front.kind === "fix" ? front.card : null, exact: exact ?? null };
+}

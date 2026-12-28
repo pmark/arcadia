@@ -15,6 +15,8 @@ export interface AmbientFixtureOptions {
   sharedAt?: number[];
   /** 1-based places of the projects whose finished changes are ready to merge, one each; it also gives the projects achievements. */
   launchAt?: number[];
+  /** 1-based places of two projects with a plain question each: one that spends money, one that reaches people. */
+  asksAt?: number[];
   /** Fixed clock for the advances and heartbeats. */
   now?: number;
 }
@@ -81,11 +83,19 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, now = Date.now
   return { portfolio: { id: "room", title: "Portfolio", brand: null, projects }, priority: { revision: `fixture-${seed}`, ranked: [], rotationAvailable: false, statuses } };
 }
 
-/** The preview's two finished changes, shared out over these places. Merging one here lands it, as the host would. */
+/**
+ * The preview's finished changes, one at each of these places. Merging one here lands it, as the host would;
+ * with three or more, GitHub turns the last one down, so that can be seen too.
+ */
 export function ambientPrFlow(places: readonly number[]) {
-  const all = fixturePrs().filter(({ stage }) => stage !== "stale");
-  const yours = all.filter(({ stage, owner }) => stage === "ready" && owner === "operator");
-  return createFixturePrFlow(all, (pr) => (yours.includes(pr) ? `room-${places[yours.indexOf(pr) % places.length]}` : null));
+  const [first, second, ...rest] = fixturePrs().filter(({ stage, owner }) => stage === "ready" && owner === "operator");
+  const others = ["Bigger photos on the front page", "Let people pay in one step", "A kinder welcome letter"].map((title, i) => ({ ...second, ...rest[i], number: 231 + i, url: `https://github.com/acme/storefront/pull/${231 + i}`, title, headSha: `c${i}d4e5f6a1b2`, waitingMinutes: 30 - i }));
+  const yours = [first, second, ...others].slice(0, Math.max(2, places.length));
+  const quiet = fixturePrs().filter(({ stage, owner }) => stage !== "stale" && !(stage === "ready" && owner === "operator"));
+  return createFixturePrFlow([...yours, ...quiet], (pr) => {
+    const at = yours.findIndex(({ number, repo }) => number === pr.number && repo === pr.repo);
+    return at < 0 ? null : `room-${places[at % places.length]}`;
+  }, { mergeMs: 2_500, ...(places.length > 2 ? { refuses: yours.at(-1)!.number } : {}) });
 }
 
 function ambientReleases(projects: readonly ProjectSummary[], now: number): ReleasesView {
@@ -100,6 +110,20 @@ function ambientReleases(projects: readonly ProjectSummary[], now: number): Rele
   };
 }
 
+/** Two everyday questions, with every fact the host would give. */
+const ASKS: Pick<DecisionCard, "title" | "body" | "options" | "recommended" | "plain">[] = [
+  {
+    title: "Send the spring newsletter to 84 readers?", body: "", recommended: "send",
+    options: [{ id: "send", label: "Send it", consequence: "84 readers get it within the hour." }, { id: "later", label: "Hold it", consequence: "It stays a draft." }],
+    plain: { sentence: "Send the spring newsletter to 84 readers?", happens: "84 readers get it", undo: "Not once it's sent", cost: "Free", seenBy: "84 subscribers", tier: "always-ask", safe: { label: "Hold it", optionId: "later" }, request: "Send “Spring at the garden” to the list." }
+  },
+  {
+    title: "Renew the web address for another year?", body: "", recommended: "renew",
+    options: [{ id: "renew", label: "Renew it", consequence: "The site stays where people know it." }, { id: "no", label: "Don't renew", consequence: "It runs out on its own date." }],
+    plain: { sentence: "Renew the web address for another year?", happens: "The address is renewed", undo: "No refund", cost: "$12 a year", seenBy: "Only you", tier: "always-ask", safe: { label: "Don't renew", optionId: "no" }, request: "Renew the address for one year at $12." }
+  }
+];
+
 /** The fixture source with its portfolio and work statuses replaced by a seeded one. */
 export function withAmbientFixture(source: OperatorSource, options: AmbientFixtureOptions): OperatorSource {
   const { portfolio, priority } = ambientFixture(options);
@@ -107,10 +131,19 @@ export function withAmbientFixture(source: OperatorSource, options: AmbientFixtu
     id: `shared-${i}`, project: `room-${i}`, taskId: null, kind: "failed", questionKey: `shared-${i}`, title: "Blocked: Check the finished work", body: "GitHub Actions won't start any job because of billing.", links: [],
     options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "skip", label: "Skip it", consequence: "" }], recommended: null, createdAt: portfolio.projects[i - 1].lastActivityAt!, batchId: null, answer: null
   }));
-  return { ...source, ...(held.length ? { cards: () => Promise.resolve(held) } : {}), ...(options.launchAt ? { releases: () => Promise.resolve(ambientReleases(portfolio.projects, options.now ?? Date.now())) } : {}), portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve(priority) };
+  (options.asksAt ?? []).slice(0, ASKS.length).filter((i) => i >= 1 && i <= options.count).forEach((i, n) => held.unshift({ ...ASKS[n], id: `ask-${i}`, project: `room-${i}`, taskId: null, kind: "needs-you", questionKey: `ask-${i}`, links: [], createdAt: portfolio.projects[i - 1].lastActivityAt!, batchId: null, answer: null }));
+  const answered = new Set<string>();
+  const cards = () => Promise.resolve(held.filter(({ id }) => !answered.has(id)));
+  const answerCard: OperatorSource["answerCard"] = (id, { optionId, note }) => {
+    const card = held.find((one) => one.id === id);
+    if (!card) return Promise.reject(new Error("That question is gone."));
+    answered.add(id);
+    return Promise.resolve({ ...card, answer: { optionId, note: note ?? null, answeredAt: new Date().toISOString(), by: "operator" } });
+  };
+  return { ...source, ...(held.length ? { cards, answerCard } : {}), ...(options.launchAt ? { releases: () => Promise.resolve(ambientReleases(portfolio.projects, options.now ?? Date.now())) } : {}), portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve({ ...priority, ranked: held.filter(({ id }) => id.startsWith("ask-") && !answered.has(id)).map(({ id, project, title }) => ({ target: { kind: "card", id }, project, title }) as WorkPriority["ranked"][number]) }) };
 }
 
-/** Reads `projects`, `seed`, `urgent`, `shared` ("2,5") and `launch` ("1,4") from a fixture preview's query; null when `projects` is absent. */
+/** Reads `projects`, `seed`, `urgent`, `shared` ("2,5"), `asks` ("3,6") and `launch` ("1,4") from a fixture preview's query; null when `projects` is absent. */
 export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOptions | null {
   const count = Number(params.get("projects"));
   if (!params.has("projects") || !Number.isInteger(count) || count < 0 || count > 500) return null;
@@ -119,5 +152,6 @@ export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOp
   const places = (name: string) => (params.get(name) ?? "").split(",").map(Number).filter((i) => Number.isInteger(i) && i > 0);
   const sharedAt = places("shared");
   const launchAt = places("launch");
-  return { ...(launchAt.length ? { launchAt } : {}), ...(sharedAt.length ? { sharedAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
+  const asksAt = places("asks");
+  return { ...(launchAt.length ? { launchAt } : {}), ...(sharedAt.length ? { sharedAt } : {}), ...(asksAt.length ? { asksAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
 }

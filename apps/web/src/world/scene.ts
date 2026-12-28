@@ -7,14 +7,17 @@
 import * as THREE from "three";
 import type { Brand } from "../contract/operator.ts";
 import { altitude, nightAt, phaseSince } from "../sky/sol-phase.ts";
-import { inTrouble, linksOf, MERGE, type Pad, type Rover, type World } from "../views/world.ts";
+import { inTrouble, linksOf, MERGE, type Pad, type Rocket, type Rover, type World } from "../views/world.ts";
 import { BASE_U, chance, FEATURE_REACH, featureAt, fitDistance, flatAt, groundAt, landAt, makeLand, makeTrail, MAP_SCALE, onSite, headingOf, honorSpot, padSpot, PATCH, PLAIN, SITE, siteAt, TALL, WIDE, YARD_V, type Feature, type Land, type Trail } from "./ground.ts";
 import { makeBase, makeBeacon, makeBot, makeHome, makeLandmark, makeMonument, makePin, makePlan, makeRocket, makeRover, makeSatellite, makeStorm, makeWish, Puffs, type Beacon, type RocketModel, type RoverModel } from "./models.ts";
 import { Weather } from "./weather.ts";
 
 export interface SceneOptions {
   still: boolean;
+  /** A project tapped from afar, or null to go back up. */
   onPick: (slug: string | null) => void;
+  /** A tap on nothing to go to: open ground, or the place the view is already at. */
+  onPlain: () => void;
   /** The operator took hold of the view. */
   onTouch: () => void;
   /** Drawing stopped for good: the page shows the details instead. */
@@ -26,6 +29,7 @@ interface Ship {
   key: string;
   model: RocketModel;
   flight: number | null;
+  phase?: Rocket["phase"];
   /** Merged, and standing until its report calls its launch. */
   held?: boolean;
 }
@@ -69,9 +73,9 @@ const HOME = "";
 const SHIPS = 4;
 const HONORS = 5;
 /** A launch waits for the view to come down to it, burns, then lifts off; after this it is out of sight. */
-const IGNITE_S = 3;
-const LIFT_S = 5;
-const GONE_S = 13;
+const IGNITE_S = 1.6;
+const LIFT_S = 3.2;
+const GONE_S = 11;
 const liftOf = (flight: number) => Math.max(0, flight - LIFT_S) ** 2.4 * 2.2;
 /** Home base's tap area, in the middle of the plain. */
 const HOME_TAP = 18;
@@ -90,6 +94,8 @@ const PALETTE = ["#ff7d5e", "#5fd0b5", "#a98bff", "#6cb4ff", "#c5d86d", "#ff9fc0
 const DUST = "#f0c3ad";
 /** How long the view glides from one place to the next. */
 const GLIDE_S = 3.8;
+/** And to a launch, which doesn't wait. */
+const QUICK_S = 1.7;
 /** How far off the view stands from a site when it is there. */
 const NEAR = { wide: 70, tall: 92 };
 /** Pinched out past this at a site, the view goes up to the whole plain; pinched in past the other from there, down to the site in the middle. */
@@ -107,6 +113,7 @@ export class RoverScene {
   private roads: THREE.Mesh[] = [];
   private linked = "";
   private land: Land = { sites: [], craters: [], cones: [] };
+  private quick = false;
   private readonly home = makeHome();
   private readonly homeBeacon = makeBeacon();
   private readonly homePad: PadModel = { group: new THREE.Group(), ships: [] };
@@ -139,9 +146,6 @@ export class RoverScene {
   private readonly eyeing = new THREE.Vector3();
   private readonly fromEye = new THREE.Vector3();
   private readonly fromTarget = new THREE.Vector3();
-  private aside = false;
-  /** The share of the width left to look at. */
-  private open = 1;
   /** How far up the view looks, after a rocket. */
   private gaze = 0;
   /** How far the present glide has come, 0 to 1. */
@@ -213,12 +217,13 @@ export class RoverScene {
   }
 
   /** Bring one rover close (home base is ""), or null for the whole plain. A rover the operator tapped answers with a hop. */
-  look(slug: string | null, tapped = false) {
+  look(slug: string | null, tapped = false, quick = false) {
     if (slug && tapped && !this.options.still) {
       const unit = this.units.find((item) => item.slug === slug);
       if (unit) unit.hop = 1;
     }
     if (slug === this.focus) return;
+    this.quick = quick;
     this.focus = slug;
     this.yaw = 0;
     this.pitch = null;
@@ -227,12 +232,6 @@ export class RoverScene {
     this.fromTarget.copy(this.target);
     this.glide = 0;
     if (this.options.still) this.settle();
-  }
-
-  /** The details cover the right side of a wide window: what is looked at moves into the middle of the rest. */
-  setAside(aside: boolean) {
-    this.aside = aside;
-    this.resize();
   }
 
   turn(by: number) {
@@ -376,6 +375,7 @@ export class RoverScene {
       keep.push({ key, model, flight: null });
     }
     pad.ships = keep;
+    for (const ship of keep) ship.phase = ready.find(({ key }) => key === ship.key)?.phase;
     // One after another, so each is seen to go.
     fly.forEach((key, i) => {
       const ship = keep.find((one) => one.key === key)!;
@@ -415,7 +415,13 @@ export class RoverScene {
       group.scale.setScalar(tall);
       const lift = flight === null ? 0 : liftOf(flight);
       const burn = flight === null ? 0 : smooth(flight, IGNITE_S, LIFT_S);
-      ship.model.step(lift, burn, flight === null && !ship.held ? gold : "off", this.clock, still);
+      ship.model.step(lift, burn, flight === null && !ship.held && !ship.phase ? gold : "off", this.clock, still, flight === null ? (ship.held ? "go" : ship.phase) : undefined);
+      // Counting down: steam round its foot, until the merge is confirmed.
+      if (flight === null && (ship.held || ship.phase === "go") && !still && !jump && Math.random() < dt * 9) {
+        const size = site.scale.x * tall;
+        const side = Math.random() * Math.PI * 2;
+        this.puffs.add(site.position.x + (group.position.x + Math.sin(side) * 1.8) * site.scale.x, group.position.y + 0.8 * size, site.position.z + (group.position.z + Math.cos(side) * 1.8) * site.scale.x, { color: "#f4f6ff", life: 1.8, rise: 0.7 * size, from: 0.5 * size, to: 2.2 * size, alpha: 0.5, spread: size });
+      }
       if (burn > 0 && !still && !jump && Math.random() < dt * 40) {
         const size = site.scale.x * tall;
         const low = lift < 14;
@@ -529,6 +535,8 @@ export class RoverScene {
     if (this.gone || !this.world || !this.canvas.clientWidth) return;
     const jump = dt > 1;
     if (!jump) this.clock += dt;
+    // One drawing has to be right by itself: what is sized by the view's height needs that height first.
+    else this.frameCamera(1000);
     const night = this.light(jump ? 1000 : dt);
     for (const unit of this.units) {
       if (!unit.feature) continue;
@@ -650,7 +658,7 @@ export class RoverScene {
       satellite.rotation.y = -angle;
       satellite.scale.setScalar(1 + 0.8 * this.high);
     });
-    unit.pin.scale.setScalar((PIN * smooth(this.high, 0.15, 0.6)) / unit.site.scale.x + 1e-4);
+    unit.pin.scale.setScalar((PIN * smooth(this.high, 0.15, 0.6)) / (1 + (MAP_SCALE - 1) * this.high) + 1e-4);
     unit.pin.visible = this.high > 0.15;
     unit.crew.children.forEach((child, i) => {
       if (child instanceof THREE.Sprite) {
@@ -713,19 +721,19 @@ export class RoverScene {
       to.y = (tall ? -5 : -2) + this.gaze;
       // Coming closer brings the rover itself to the middle.
       if (unit) to.lerp(this.eyeing.copy(unit.model.group.position).add(site.position), clamp((1 - this.zoom) / 0.5, 0, 1));
-      distance = (tall ? NEAR.tall : NEAR.wide) * (unit ? 1 : 0.7) * (0.5 + 0.5 / this.open) * this.zoom;
+      distance = (tall ? NEAR.tall : NEAR.wide) * (unit ? 1 : 0.7) * this.zoom;
     } else {
       const all = this.extent();
       const half = Math.tan((this.camera.fov * Math.PI) / 360);
       const aim = (far: number) => to.set(all.x, 0, all.z + far * (tall ? 0.15 : 0.05));
-      const base = Math.max(all.wide / (half * this.camera.aspect * this.open), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : this.open < 1 ? 1.22 : 1.04);
+      const base = Math.max(all.wide / (half * this.camera.aspect), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : 1.04);
       const spots = [{ x: 0, z: 0 }, ...this.units.map((one) => one.site.position)];
-      const shape = { pitch, yaw: facing + this.yaw, half, aspect: this.camera.aspect * this.open, low: tall ? 0.25 : 0.9 };
+      const shape = { pitch, yaw: facing + this.yaw, half, aspect: this.camera.aspect, low: tall ? 0.25 : 0.9 };
       distance = fitDistance(spots, base, (far) => aim(far), shape) * this.zoom;
       aim(distance);
     }
     const eye = new THREE.Vector3(to.x + Math.sin(yaw) * Math.cos(pitch) * distance, to.y + Math.sin(pitch) * distance, to.z + Math.cos(yaw) * Math.cos(pitch) * distance);
-    this.glide = dt > 1 ? 1 : Math.min(1, this.glide + dt / GLIDE_S);
+    this.glide = dt > 1 ? 1 : Math.min(1, this.glide + dt / (this.quick ? QUICK_S : GLIDE_S));
     const k = smooth(this.glide, 0, 1);
     this.eye.lerpVectors(this.fromEye, eye, k);
     this.target.lerpVectors(this.fromTarget, to, k);
@@ -749,12 +757,6 @@ export class RoverScene {
     this.camera.aspect = width / height;
     const tall = width < height;
     this.camera.fov = tall ? 50 : 38;
-    // As wide as styles/app/610-world.css makes the details (--space-measure); on a narrow window they cover all of it.
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const covered = this.aside && width > 900 ? Math.min(width / 2, 34 * rem) : 0;
-    this.open = 1 - covered / width;
-    if (covered) this.camera.setViewOffset(width, height, covered / 2, 0, width, height);
-    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.glide = 1;
     if (tall !== this.tall) {
@@ -846,7 +848,11 @@ export class RoverScene {
     const lift = (raw: Event) => {
       const event = raw as PointerEvent;
       if (!points.delete(event.pointerId)) return;
-      if (event.type === "pointerup" && travel <= 6) this.options.onPick(picked(event));
+      if (event.type === "pointerup" && travel <= 6) {
+        const slug = picked(event);
+        if (slug === null || slug === this.focus) this.options.onPlain();
+        else this.options.onPick(slug);
+      }
       if (!points.size) this.dragging = false;
     };
     this.listen(this.canvas, "pointerup", lift);

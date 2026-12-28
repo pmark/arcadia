@@ -43,17 +43,22 @@ function summarize(prs: FlowPr[]): PrFlowView {
 }
 
 /** `projectOf` gives each repository a project of the preview's own; without it the changes belong to none. */
-export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) => string | null = () => null) {
+export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) => string | null = () => null, { mergeMs = 300, refuses = 0 }: { /** How long GitHub takes to confirm a merge. */ mergeMs?: number; /** The change GitHub turns down, by number. */ refuses?: number } = {}) {
   let landed: FlowLanded[] = [];
   const summarized = (list: FlowPr[]): PrFlowView => ({ ...summarize(list), landed });
   let view = summarized(prs.map((pr) => ({ ...pr, project: projectOf(pr) })));
   return {
     view: async (): Promise<PrFlowView> => view,
     act: async (input: PrActInput): Promise<PrActResult> => {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, input.move === "merge" ? mergeMs : 300));
       if (input.move === "sweep") return { ok: true, line: `Read ${view.prs.length} open pull requests.`, view };
       const pr = view.prs.find((p) => p.repo === input.repo && p.number === input.number);
       if (!pr) return { ok: false, line: "That pull request isn't open any more.", view };
+      if (input.move === "merge" && pr.number === refuses) {
+        const why = "It clashes with a newer change. Arcadia is sorting that out.";
+        view = summarized(view.prs.map((p): FlowPr => (p === pr ? { ...p, stage: "needs-fix", owner: "ellis", move: "wait", fixing: true, why } : p)));
+        return { ok: false, line: why, view };
+      }
       let line: string;
       let next: FlowPr[];
       if (input.move === "merge" || input.move === "archive") {
