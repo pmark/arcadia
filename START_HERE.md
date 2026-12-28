@@ -826,8 +826,8 @@ and `undo`.
 > **Deprecated 2026-10-09:** the `/runs` page is deprecated, replaced by `/production`, `/actions`, `/review` and an upcoming `/todo` page; the operator-script library behind it is unchanged until a replacement is governed.
 
 Agent Asks waiting for your Accept or Reject also appear in the Operator app,
-as cards that need you, beside its own cards: the 20 newest from the last 30
-days that ask you to choose (not logs or completions). Accept or Reject there
+as cards that need you, beside its own cards: each Project's 20 newest from
+the last 30 days that ask you to choose (not logs or completions). Accept or Reject there
 settles the Ask exactly as the To-do page below does. Older Asks stay on the
 To-do page. The host turns this off with `ARCADIA_OPERATOR_ASKS=0`.
 
