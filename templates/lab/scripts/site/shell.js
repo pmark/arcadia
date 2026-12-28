@@ -8,7 +8,7 @@
  * The shell answers only its own frame, and only for its own piece: a message
  * from anywhere else gets no answer, and one naming another piece is refused.
  * The piece's name comes from this page (<meta name="lab-piece">), never from
- * a message. Nothing here talks to a server.
+ * a message. Saves stay local. Only aggregate play signals go to the Worker.
  *
  * Built into public-site/play/shell.js by scripts/build-site.mjs.
  */
@@ -224,6 +224,54 @@
   // The published shell has its site's origin. An opaque one (a preview, or a frame sandboxed without
   // allow-same-origin) can keep nothing past the page, so it keeps saves in the page and says so.
   var opaque = root.origin === "null";
+  if (!opaque && typeof root.fetch === "function") {
+    root.addEventListener("load", function () {
+      var host = "unknown";
+      try {
+        var ancestors = root.location.ancestorOrigins;
+        var outer = ancestors && ancestors[ancestors.length - 1];
+        // Embed and shell share an origin, so the embed's origin-only referrer
+        // also works in browsers without ancestorOrigins.
+        if (!outer || outer === "null") {
+          try {
+            if (root.top === root.parent) outer = root.parent.location.origin;
+            else outer = root.parent.document.referrer;
+          } catch { /* cross-origin parent */ }
+        }
+        var at = new URL(outer || doc.referrer || "about:blank");
+        if (/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(at.hostname)) host = at.hostname;
+      } catch { /* attribution is optional */ }
+      function count(plays, seconds) {
+        var fields = new URLSearchParams({ piece: piece, host: host, plays: plays, seconds: seconds });
+        void root.fetch("/_lab/plays?" + fields, {
+          method: "POST", headers: { "x-lab-play": "1" }, mode: "same-origin",
+          credentials: "omit", referrerPolicy: "no-referrer", keepalive: true
+        }).catch(function () {});
+      }
+      // One play per shell document, even if its game reloads. Measure
+      // foreground time only, and never retry a failed signal.
+      count(1, 0);
+      var started = doc.hidden ? null : performance.now();
+      function flush() {
+        if (started === null) return;
+        var elapsed = Math.floor((performance.now() - started) / 1000);
+        if (elapsed > 0) count(0, Math.min(60, elapsed));
+        started += elapsed * 1000;
+      }
+      root.setInterval(flush, 15000);
+      doc.addEventListener("visibilitychange", function () {
+        if (doc.hidden) flush();
+        started = doc.hidden ? null : performance.now();
+      });
+      root.addEventListener("pagehide", function () {
+        flush();
+        started = null;
+      });
+      root.addEventListener("pageshow", function () {
+        if (!doc.hidden && started === null) started = performance.now();
+      });
+    }, { once: true });
+  }
   var idb;
   try {
     idb = opaque ? null : root.indexedDB || null;

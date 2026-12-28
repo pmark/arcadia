@@ -121,22 +121,22 @@ describe("no server store", () => {
     const built = listFiles(out).filter((f) => !f.startsWith("fonts/")).map((f) => readFileSync(path.join(out, f), "utf8")).join("\n");
     expect(built).not.toContain("OPERATOR-APP-STORE");
     expect(readFileSync(path.join(out, "pieces/_lab/lab.js"), "utf8")).toBe(SITE_LAB);
-    for (const code of [SITE_LAB, SHELL]) expect(code).not.toMatch(/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|_lab\/kv/);
+    expect(SITE_LAB).not.toMatch(/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|_lab\/kv/);
+    expect(SHELL.match(/\bfetch\([^\n]+/g)).toEqual([expect.stringContaining('fetch("/_lab/plays?"')]);
+    expect(SHELL).not.toMatch(/XMLHttpRequest|sendBeacon|WebSocket|EventSource|_lab\/kv/);
     const s = await serve(dir);
     try {
       for (const method of ["GET", "POST"]) expect((await fetch(`${s.url}/_lab/kv/game/count`, { method, body: method === "POST" ? '{"value":1}' : undefined })).status).toBe(404);
     } finally {
       s.close();
     }
-    // The Worker has no store and no route of its own: everything goes to the static files.
+    // The Worker has no game-save route: old requests still go to the static files.
     const asked: string[] = [];
     const env = { ASSETS: { fetch: async (r: Request) => (asked.push(`${r.method} ${new URL(r.url).pathname}`), new Response("Not found", { status: 404 })) } };
     expect((await worker.fetch(new Request("https://lab.example/_lab/kv/game/count", { method: "POST", body: '{"value":1}' }), env)).status).toBe(404);
     expect(asked).toEqual(["POST /_lab/kv/game/count"]);
     const config = JSON.parse(readFileSync(path.join(TEMPLATE, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
-    expect(config.durable_objects).toBeUndefined();
-    expect(config.assets.run_worker_first).toBeUndefined();
-    expect(readFileSync(path.join(TEMPLATE, "worker/index.js"), "utf8")).not.toMatch(/DurableObject|storage|STORE/);
+    expect(config.assets.run_worker_first).toEqual(["/_lab/plays"]);
   });
 });
 

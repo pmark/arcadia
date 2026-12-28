@@ -33,6 +33,7 @@
   for (var key in css) set(key, css[key]);
   frame.src = at.href;
   frame.title = piece;
+  frame.setAttribute("referrerpolicy", "origin");
   frame.setAttribute("allow", "autoplay; fullscreen");
   frame.setAttribute("data-lab-embed", show);
   tag.parentNode.insertBefore(frame, tag.nextSibling);

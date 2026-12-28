@@ -30,7 +30,7 @@ import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview, type SitePublished, type SitePublishReview } from "../src/contract/labSite.ts";
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
-import { buildDigest, buildDir, makeBuild, servePreview, workerName, type Build } from "./labSitePublish.ts";
+import { buildDigest, buildDir, makeBuild, parsePlayCounts, servePreview, workerName, type Build } from "./labSitePublish.ts";
 import { legacyPieces, sendSite, siteAddress, type Wrangler } from "./siteDelivery.ts";
 import { Refused, addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
 import { borrowedEntry, findSite } from "./labSiteBorrow.ts";
@@ -871,6 +871,15 @@ export function createLab(opts: LabOptions): Lab {
       return undefined;
     }
   };
+  const playKey = (address: string) => tokenFor(`site-plays/${address}`);
+  async function readPlays(address: string) {
+    try {
+      const result = await fetchPublic(new URL("/_lab/plays", address).href, { ...opts.fetch, authorization: `Bearer ${playKey(address)}`, timeoutMs: 2500 });
+      return result.type === "application/json" ? parsePlayCounts(result.body.toString()) : null;
+    } catch {
+      return null;
+    }
+  }
   let reviewedBuild: { build: Build; lab: string; doc: string; digest: string } | undefined;
   let confirmation: { token: string; address: URL; name: string; expires: number } | undefined;
   let sendingSite = false;
@@ -903,14 +912,18 @@ export function createLab(opts: LabOptions): Lab {
     if (!push.ok) did.push(`Committed it, but couldn't push: ${push.err}`);
   }
 
-  const siteViewOf = (lab: Found, did: string[]) => {
+  const siteViewOf = (lab: Found, did: string[]): LabSiteView => {
     const doc = readDoc(lab.path);
     if (!doc) throw new OperatorError("conflict", "site/site.json can't be read. Fix it, or remove it and open Your site again to start it afresh.");
     const live = published(lab);
     const publicAddress = publishedAddress(live);
     return { ...siteView({ lab: lab.path, doc, published: live, experiments: experimentNames(lab), risk: deployRisk(lab.path), did, iris: !!opts.siteIris, coverHref: (id, file) => `${OPERATOR_API_PREFIX}${LAB_SITE_COVER_PREFIX}${id}?v=${statSync(join(lab.path, file)).mtimeMs.toFixed(0)}` }),
-      publicAddress, publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
+      publicAddress, plays: publicAddress && live?.playCounts !== true ? "publish" : undefined,
+      publishAddress: publicAddress ?? lab.url ?? (typeof doc.address === "string" ? doc.address : undefined) };
   };
+
+  const withPlays = async (view: LabSiteView): Promise<LabSiteView> =>
+    view.publicAddress && view.plays !== "publish" ? { ...view, plays: await readPlays(view.publicAddress) } : view;
 
   const document = (lab: Found) => {
     const doc = readDoc(lab.path);
@@ -1016,7 +1029,7 @@ export function createLab(opts: LabOptions): Lab {
         if (pictures) did.push(...[...pictures.values()].flat());
         const view = siteViewOf(lab, did);
         backgroundPictures.delete(lab.path);
-        return view;
+        return withPlays(view);
       });
     },
 
@@ -1193,14 +1206,14 @@ export function createLab(opts: LabOptions): Lab {
           const first = readJson<{ labPath?: string; name?: string; address?: string }>(firstFile);
           const sentHere = first?.labPath === lab.path && first.name === press.name && first.address === press.address.href;
           const onFirst = () => writeWhole(firstFile, JSON.stringify({ labPath: lab.path, name: press.name, address: press.address.href }));
-          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, published: Boolean(publishedAddress(published(lab))), known: sentHere || Boolean(publishedAddress(published(lab)) ?? lab.url), onFirst, env, network: opts.fetch, wrangler: opts.wrangler });
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, readKey: playKey(press.address.href), published: Boolean(publishedAddress(published(lab))), known: sentHere || Boolean(publishedAddress(published(lab)) ?? lab.url), onFirst, env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
           try {
-            writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes }));
+            writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes, playCounts: true }));
           } catch {
             throw new OperatorError("unavailable", "The new version answered, but Arcadia couldn't record its live address on this host.");
           }
-          return { address, view: siteViewOf(lab, []) };
+          return { address, view: await withPlays(siteViewOf(lab, [])) };
         } catch (error) {
           if (error instanceof OperatorError) throw error;
           throw new OperatorError("unavailable", "Publish couldn't finish checking the build or recording its live address.");

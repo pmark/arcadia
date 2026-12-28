@@ -57,23 +57,22 @@ export function headersFor(rules, path) {
   return out;
 }
 
-/** An http server for `dir` (a built public-site/). The _headers file itself is never served. */
-export function siteServer(dir) {
+/** Static asset binding stand-in. The _headers file itself is never served. */
+export function siteAssets(dir) {
   const root = realpathSync(dir);
   const headersFile = join(root, "_headers");
   const rules = existsSync(headersFile) ? readHeaders(readFileSync(headersFile, "utf8")) : [];
-  return createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://site");
+  return { fetch(request) {
+    const url = new URL(request.url);
     let path;
     try {
       path = decodeURIComponent(url.pathname);
     } catch {
       path = "";
     }
-    const send = (status, headers, body) => {
-      res.writeHead(status, { ...headersFor(rules, url.pathname), ...headers });
-      res.end(req.method === "HEAD" ? undefined : body);
-    };
+    const send = (status, headers, body) => new Response(request.method === "HEAD" ? null : body, {
+      status, headers: { ...headersFor(rules, url.pathname), ...headers }
+    });
     if (!path.startsWith("/") || path.split("/").some((s) => s === ".." || s.startsWith(".")) || path === "/_headers") return send(404, { "content-type": "text/plain" }, "Not found");
     let file = join(root, ...path.split("/").filter(Boolean));
     let real;
@@ -88,7 +87,17 @@ export function siteServer(dir) {
       file = join(real, "index.html");
       if (!existsSync(file)) return send(404, { "content-type": "text/plain" }, "Not found");
     } else file = real;
-    send(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream" }, readFileSync(file));
+    return send(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream" }, readFileSync(file));
+  } };
+}
+
+/** An HTTP server for trying the static site locally. */
+export function siteServer(dir) {
+  const assets = siteAssets(dir);
+  return createServer(async (req, res) => {
+    const response = assets.fetch(new Request(new URL(req.url ?? "/", "http://site"), { method: req.method }));
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
   });
 }
 

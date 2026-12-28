@@ -150,7 +150,7 @@
     frame.className = "art borrowed";
     frame.title = (el.querySelector("h2") || el).textContent.trim() + " by " + el.getAttribute("data-by");
     frame.setAttribute("allow", "autoplay; fullscreen");
-    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("referrerpolicy", window.origin === "null" ? "no-referrer" : "origin");
     frame.setAttribute("data-show", show);
     var art = el.querySelector(".art");
     if (art) art.replaceWith(frame);

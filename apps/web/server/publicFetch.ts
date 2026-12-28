@@ -25,15 +25,15 @@ export class Refused extends Error {}
 
 export interface Got { status: number; location: string | null; type: string; body: AsyncIterable<Buffer>; close(): void }
 /** One GET of `url`, connecting to `ip` only. */
-export type Getter = (url: URL, ip: string, signal: AbortSignal) => Promise<Got>;
-export interface FetchOptions { resolve?: (host: string) => Promise<string[]>; get?: Getter; timeoutMs?: number; maxBytes?: number; maxRedirects?: number }
+export type Getter = (url: URL, ip: string, signal: AbortSignal, authorization?: string) => Promise<Got>;
+export interface FetchOptions { resolve?: (host: string) => Promise<string[]>; get?: Getter; timeoutMs?: number; maxBytes?: number; maxRedirects?: number; authorization?: string }
 
 const resolveAll = async (host: string) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
 
-const httpsGet: Getter = (url, ip, signal) =>
+const httpsGet: Getter = (url, ip, signal, authorization) =>
   new Promise((resolve, reject) => {
     const family = isIP(ip);
-    const req = request(url, { method: "GET", signal, headers: { accept: "text/html, image/*;q=0.9", "user-agent": "ArcadiaLabSite/1" }, lookup: (_h, o, cb) => ((o as { all?: boolean }).all ? (cb as (e: null, a: { address: string; family: number }[]) => void)(null, [{ address: ip, family }]) : cb(null, ip, family)) }, (res) =>
+    const req = request(url, { method: "GET", signal, headers: { accept: "text/html, image/*;q=0.9", "user-agent": "ArcadiaLabSite/1", ...(authorization ? { authorization } : {}) }, lookup: (_h, o, cb) => ((o as { all?: boolean }).all ? (cb as (e: null, a: { address: string; family: number }[]) => void)(null, [{ address: ip, family }]) : cb(null, ip, family)) }, (res) =>
       resolve({ status: res.statusCode ?? 0, location: typeof res.headers.location === "string" ? res.headers.location : null, type: String(res.headers["content-type"] ?? ""), body: res, close: () => res.destroy() })
     );
     req.on("error", reject);
@@ -66,10 +66,10 @@ export async function fetchPublic(address: string, opts: FetchOptions = {}): Pro
       if (!ips.length) throw new Refused(`${host} couldn't be found.`);
       const bad = ips.find((ip) => !publicAddress(ip));
       if (bad) throw new Refused(`${host} points at ${bad}, this computer or a private network, so the host won't read it.`);
-      const got = await get(url, ips[0], abort.signal);
+      const got = opts.authorization ? await get(url, ips[0], abort.signal, opts.authorization) : await get(url, ips[0], abort.signal);
       if (got.status >= 300 && got.status < 400 && got.location) {
         got.close();
-        if (hop >= maxRedirects) throw new Refused("It sent the host round too many redirects.");
+        if (opts.authorization || hop >= maxRedirects) throw new Refused("It sent the host round too many redirects.");
         url = new URL(got.location, url);
         continue;
       }

@@ -42,7 +42,8 @@ describe("/embed.js", () => {
   it("reads nothing from the host page beyond its own tag", () => {
     // The page's document is touched only to find its own tag and make its frame.
     expect([...source.matchAll(/document\.(\w+)/g)].map((m) => m[1]).sort()).toEqual(["createElement", "currentScript"]);
-    for (const reach of ["location", "cookie", "localStorage", "sessionStorage", "indexedDB", "querySelector", "getElementsBy", "getElementById", "innerHTML", "referrer", "top.", "opener", "fetch", "XMLHttpRequest", "sendBeacon", "navigator"])
+    expect(source).toContain('frame.setAttribute("referrerpolicy", "origin")');
+    for (const reach of ["location", "cookie", "localStorage", "sessionStorage", "indexedDB", "querySelector", "getElementsBy", "getElementById", "innerHTML", "document.referrer", "top.", "opener", "fetch", "XMLHttpRequest", "sendBeacon", "navigator"])
       expect(source, reach).not.toContain(reach);
     expect(source).not.toMatch(/\bparent\b(?!Node)/);
     // Of its own tag: its address and the two data attributes.

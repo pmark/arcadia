@@ -30,8 +30,9 @@ anything. `test-results/` is kept out of Git.
 | `focus-period` | `apps/web/scripts/check-focus-period.mjs`: the focus period on an iPhone-sized screen. |
 | `card-patterns` | `apps/web/scripts/check-card-patterns.mjs`: card loading, reduced motion and tile masks, light and dark, phone to desktop. |
 | `phone-controls` | `apps/web/scripts/check-phone-controls.mjs`, asked for by name (about 90 s): nothing hidden under the floating controls, tap targets, contrast on the sky. |
+| `lab-site` | `apps/web/scripts/check-lab-site.mjs`, asked for by name: two made-up Lab sites, private preview, play counts, embeds and takedown at 320, 390 and 1440 pixels in both looks. |
 
-With no names it runs the tour and every check except `phone-controls`.
+With no names it runs the tour and the default checks.
 Name what you want instead, and add places by themselves to tour only those:
 
 ```sh
