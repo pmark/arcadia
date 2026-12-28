@@ -117,7 +117,8 @@ function ownStorage(piece) {
 
 /** A piece's page with the policy and its own storage ahead of everything in it that could load. */
 export function pieceInApp(html, id) {
-  const first = `<meta http-equiv="Content-Security-Policy" content="${PIECE_POLICY}"><script>(${ownStorage})(${JSON.stringify(id)})</script>`;
+  // The charset goes first: it counts only near the top of a page, and a phone sends none with the file.
+  const first = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PIECE_POLICY}"><script>(${ownStorage})(${JSON.stringify(id)})</script>`;
   const live = uncommented(html);
   const at = /<head\b[^>]*>/i.exec(live) ?? /<html\b[^>]*>/i.exec(live) ?? /^\s*<!doctype[^>]*>/i.exec(live);
   const end = at ? at.index + at[0].length : 0;
@@ -180,6 +181,12 @@ export function buildApp(lab) {
   for (const path of [folder, www, config, ...["package.json", ".gitignore", "assets", "assets/icon.png"].map((f) => join(folder, f))])
     if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link; take it away and build again`);
   checkProjects(folder, app.id);
+  let old = {};
+  try {
+    if (existsSync(config)) old = JSON.parse(readFileSync(config, "utf8")) ?? {};
+  } catch (error) {
+    throw new Error(`app/capacitor.config.json isn't JSON (${error.message})`, { cause: error });
+  }
   const scratch = mkdtempSync(join(tmpdir(), "lab-app-"));
   const work = join(folder, `.www-${process.pid}`);
   try {
@@ -225,7 +232,6 @@ export function buildApp(lab) {
     rmSync(www, { recursive: true, force: true });
     renameSync(work, www);
     // Settings added by hand stay; the ones that come from app.json and the look are always the builder's.
-    const old = existsSync(config) ? JSON.parse(readFileSync(config, "utf8")) : {};
     const settings = {
       ...old,
       appId: app.id,

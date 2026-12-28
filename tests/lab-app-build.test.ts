@@ -48,7 +48,7 @@ describe("the phone app", () => {
     expect(left.join("\n")).toMatch(/app-icon\.png .* is missing/);
     expect(read(dir, "www/index.html")).toContain("Rush &lt;b&gt;");
     expect(read(dir, "www/index.html")).not.toMatch(/secret|shop|tide/);
-    expect(read(dir, "www/pieces/rush/index.html")).toMatch(/^<!doctype html><head><meta http-equiv="Content-Security-Policy"/);
+    expect(read(dir, "www/pieces/rush/index.html")).toMatch(/^<!doctype html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"/);
     expect(JSON.parse(read(dir, "capacitor.config.json"))).toMatchObject({ appId: "com.example.arcade", appName: "Pocket Arcade", webDir: "www" });
   });
 
@@ -98,6 +98,9 @@ describe("the phone app", () => {
     put("app/ios/App/App.xcodeproj/project.pbxproj", "PRODUCT_BUNDLE_IDENTIFIER = com.example.other;");
     expect(() => buildApp(dir)).toThrow(/was made for another id than com\.example\.arcade/);
     expect(read(dir, "www/index.html")).toBe(before);
+    rmSync(path.join(dir, "app/ios"), { recursive: true });
+    put("app/capacitor.config.json", "// mine");
+    expect(() => buildApp(dir)).toThrow(/capacitor\.config\.json isn't JSON/);
   });
 
   it("knows code and styles from the internet apart from a link to a page", () => {
@@ -116,8 +119,8 @@ describe("the phone app", () => {
   });
 
   it("puts the policy first in a page with no head of its own", () => {
-    expect(pieceInApp("<!doctype html><p>Hi", "a")).toMatch(/^<!doctype html><meta http-equiv/);
-    expect(pieceInApp("<p>Hi", "a")).toMatch(/^<meta http-equiv/);
-    expect(pieceInApp("<!doctype html><!-- <head> --><html><head><p>Hi", "a")).toMatch(/--><html><head><meta http-equiv/);
+    expect(pieceInApp("<!doctype html><p>Hi", "a")).toMatch(/^<!doctype html><meta charset="utf-8"><meta http-equiv/);
+    expect(pieceInApp("<p>Hi", "a")).toMatch(/^<meta charset="utf-8"><meta http-equiv/);
+    expect(pieceInApp("<!doctype html><!-- <head> --><html><head><p>Hi", "a")).toMatch(/--><html><head><meta charset="utf-8"><meta http-equiv/);
   });
 });
