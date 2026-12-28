@@ -60,6 +60,11 @@ up when you need it.
   counted per browser: it remembers only that it has played the piece.
   Visitors see **Hot now** and a piece's numbers once it has 20 plays in 7
   days. **Show visitors what's hot** in Your site turns that off.
+- **Making a phone app from your Lab site.** The experiments you switched on
+  can also be one app for iPhone and Android, which works with no connection.
+  There is no button for it yet: in the Lab's folder, write `site/app.json` and
+  run `node scripts/build-app.mjs`. The Lab's README has the steps to Xcode and
+  Android Studio. Nothing is sent to a store.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,
