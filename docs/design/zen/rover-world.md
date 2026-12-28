@@ -64,7 +64,8 @@ link to the session, the task or the project. While it is open nothing moves on.
   project here is listed, not drawn. When Arcadia can't see every coding agent,
   the list says there may be more.
 - An older host only counts its agents: the robots are drawn without names.
-- The scene has room for twelve robots at one site; the list has them all.
+- The scene has room for twelve robots at one site, always with the one you are
+  looking at; the list has them all.
 
 ## Three things
 
@@ -167,6 +168,8 @@ it is pressed; then each question, each launch and whatever went wrong is spoken
 by itself, once, and one tap silences it at once.
 
 - It is spoken in the host's own voice, or the device's after eight seconds.
+  What a visit says comes often, so the device's voice says that.
+- A visit moves on only once its words are spoken.
 - Only the device it was turned on for speaks. A desk shows no speaker button,
   so a computer's speakers stay quiet.
 - The tour isn't read out: it never ends.
@@ -187,7 +190,8 @@ tells you what's going on".
   What Arcadia merges itself never shows here.
 - The screen says what is happening, who has it, and three lights: Tests, Second
   look, Your turn. It gives no time, because nothing on record knows one.
-- Where nobody is on a fix, it offers **Fix it**.
+- Where nobody is on a fix, it offers **Fix it**. After a second look that failed
+  it offers **Try again**.
 - The glass lifts by itself when the change is ready.
 - A hold counts only when it is on record: make the pull request a draft and put
   "on hold" in its title. Then the glass says so, and Arcadia neither marks it
