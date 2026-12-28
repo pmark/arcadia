@@ -218,6 +218,41 @@ describe("operator steps in a plan", () => {
     expect(launcher.started.at(-1)?.task.id).toBe(deploy.id);
   });
 
+  it("Issue 3719: a plan step marked done twice keeps its first finish time on the board and the plan; reopen and finish again records a new one", async () => {
+    const { api, launcher, tick, advance } = setup();
+    const { plan, dns } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    await tick();
+    launcher.finish(1, { kind: "done", summary: "Built." });
+    await tick();
+    const code = operatorStepCode(dns.id);
+    api.board();
+    const boardStep = () => api.board().steps.find((item) => item.code === code);
+    const task = () => api.getProject("ppn").tasks.find((item) => item.id === dns.id);
+
+    const firstAt = advance(1).toISOString();
+    api.markBoardStep(code, { done: true });
+    expect(boardStep()).toMatchObject({ doneAt: firstAt, doneBy: "operator" });
+    expect(task()).toMatchObject({ status: "done", operatorCompletedAt: firstAt });
+
+    // The same request replayed later: neither the board nor the plan step moves.
+    advance(1);
+    api.markBoardStep(code, { done: true });
+    expect(boardStep()).toMatchObject({ doneAt: firstAt, doneBy: "operator" });
+    expect(task()).toMatchObject({ status: "done", operatorCompletedAt: firstAt });
+
+    // Reopened on purpose, then finished again: a fresh finish time on both.
+    advance(1);
+    api.markBoardStep(code, { done: false });
+    expect(boardStep()?.doneAt).toBeNull();
+    expect(task()?.status).toBe("ready");
+    const secondAt = advance(1).toISOString();
+    api.markBoardStep(code, { done: true });
+    expect(secondAt).not.toBe(firstAt);
+    expect(boardStep()).toMatchObject({ doneAt: secondAt, doneBy: "operator" });
+    expect(task()).toMatchObject({ status: "done", operatorCompletedAt: secondAt });
+  });
+
   it("undoes a let go before later work starts, and refuses once it has", async () => {
     const { api, launcher, tick } = setup();
     const { plan, dns, deploy } = mixedPlan(api);
