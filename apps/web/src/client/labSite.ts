@@ -48,6 +48,7 @@ export function fixtureLabSite(): LabSiteClient {
     pending: 2,
     risk: null,
     did: [],
+    hot: true,
     look: NEWSPRINT,
     looks: [NEWSPRINT, NIGHT].map(({ name, label }) => ({ name, label })),
     iris: false
@@ -62,6 +63,7 @@ export function fixtureLabSite(): LabSiteClient {
     async change(c) {
       if (c.op === "show" || c.op === "embed")
         view = { ...view, pending: view.pending + 1, pieces: view.pieces.map((p) => (p.id !== c.piece ? p : c.op === "show" ? { ...p, shown: c.shown, status: c.shown ? "up" : "you" } : { ...p, embed: c.embed })) };
+      else if (c.op === "hot") view = { ...view, pending: view.pending + 1, hot: c.hot };
       else if (c.op === "add-page") view = { ...view, pending: view.pending + 1, pages: [...view.pages, { id: pageIdFrom(c.title), title: c.title, layout: c.layout, pieces: 0, places: [] }] };
       else if (c.op === "rename-page") page(c.page, (p) => ({ ...p, title: c.title }));
       else if (c.op === "layout") page(c.page, (p) => ({ ...p, layout: c.layout }));

@@ -92,6 +92,7 @@ try {
         const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 400, hasTouch: width < 400 });
         let assets = up;
         const counted = [];
+        let hot = null;
         let release;
         const hold = new Promise((done) => { release = done; });
         const env = { get ASSETS() { return assets; }, STORE: {
@@ -109,6 +110,7 @@ try {
           if (path === "/embeds/") return route.fulfill({ contentType: "text/html", body: embedLines });
           if (path.startsWith("/preview/")) return preview(route, build.dir);
           if (path === "/_lab/plays") return route.fulfill({ status: 204 });
+          if (path === "/hot.json" && hot) return route.fulfill({ json: { pieces: hot } });
           return fulfill(route, own.fetch(await asRequest(route)));
         });
         try {
@@ -131,6 +133,19 @@ try {
           await page.goto(`${borrower}/`);
           await expect(page.getByRole("link", { name: /My shop/ }).first()).toBeVisible();
           await expect(page.getByRole("link", { name: /A post/ }).first()).toBeVisible();
+          // Quiet: the built file names the shown experiments without numbers, so nothing shows. Then a hot one.
+          await expect(page.locator(".hot, .count")).toHaveCount(0);
+          hot = [{ id: "rush", title: "Rush <b>hour</b>", plays: 1240, newcomers: 310, growth: 48 }];
+          const words = "About 1,240 plays this week, 310 new players, up 48% on the week before";
+          await page.goto(`${borrower}/`);
+          await expect(page.getByRole("region", { name: "Hot now" }).getByText(words)).toBeVisible();
+          await expect(page.locator('article[data-piece="rush"] .count').first()).toHaveText(words);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `hot now fits at ${width}`);
+          await page.getByRole("region", { name: "Hot now" }).getByRole("link", { name: "Rush <b>hour</b>" }).click();
+          await expect(page).toHaveURL(`${borrower}/rush/`);
+          await expect(page.locator(".count")).toHaveText(words);
+          hot = null;
+          await page.goto(`${borrower}/`);
           const borrowed = page.locator('article[data-from="tide"]');
           await expect(borrowed.getByText("From Juniper")).toBeVisible();
           const embed = borrowed.frameLocator("iframe.borrowed");
@@ -142,7 +157,7 @@ try {
           // The report is still suspended; the game starts and saves anyway.
           await piece.getByRole("button", { name: "Save point" }).click();
           await expect(piece.locator("output")).toHaveText("1");
-          await expect.poll(() => counted.filter((row) => row.plays === "1")).toEqual([{ piece: "tide", host: "lab.example", plays: "1", seconds: "0" }]);
+          await expect.poll(() => counted.filter((row) => row.plays === "1")).toEqual([{ piece: "tide", host: "lab.example", plays: "1", seconds: "0", new: "1" }]);
           await piece.locator("html").evaluate(() => { location.reload(); });
           await expect(piece.locator("output")).toHaveText("Ready");
           await piece.getByRole("button", { name: "Save point" }).click();
@@ -151,6 +166,10 @@ try {
           await page.clock.fastForward(31_000);
           await expect.poll(() => counted.some((row) => row.plays === "0" && Number(row.seconds) >= 15)).toBe(true);
           assert.equal(counted.filter((row) => row.plays === "1").length, 1);
+          // The same browser again: another play, not another new player.
+          await page.goto(`${borrower}/`);
+          await embed.locator("[data-press]").click();
+          await expect.poll(() => counted.filter((row) => row.plays === "1").map((row) => row.new)).toEqual(["1", "0"]);
           assert.deepEqual(await context.cookies(), []);
 
           await page.goto(`${borrower}/embeds/`);

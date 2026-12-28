@@ -6,7 +6,8 @@
  * rover that needs them says so alike.
  */
 import { launchKey } from "../client/launches.ts";
-import type { Brand, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView } from "../contract/operator.ts";
+import type { Brand, DirectSessionView, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView } from "../contract/operator.ts";
+import { personaName } from "../contract/personaNames.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { frontProject, frontTitle, inPlainWords, mergeWords, plainTitle, troublesIn, type Front } from "./one.ts";
 import { zenWords } from "./zen.ts";
@@ -57,6 +58,30 @@ export interface Ask {
   later: boolean;
 }
 
+/** One coding agent's session under way: a small robot. */
+export interface Bot {
+  /** The task it is on, or the session's own key where no task here is known. */
+  id: string;
+  title: string;
+  /** The words themselves, where they are too technical to show unasked. */
+  exact?: string;
+  who: string;
+  /** What it runs on, such as "Claude Code"; null when unknown. */
+  agent: string | null;
+  /** `quiet`: its worker hasn't been heard from; it isn't called working. */
+  state: "working" | "quiet";
+  startedAt: string | null;
+  /** When it last did something. */
+  activeAt: string | null;
+  steps: { done: number; total: number; now: string | null } | null;
+  /** Its last written words. */
+  last: string | null;
+  /** The task whose session can be opened here. */
+  session: boolean;
+  /** Opened by hand in a coding agent, so Arcadia only sees that it is there. */
+  direct: boolean;
+}
+
 export type Stage = "camp" | "outpost" | "station" | "settlement" | "city";
 
 export interface Base {
@@ -86,6 +111,8 @@ export interface Rover {
   asks: Ask[];
   /** Agents working now. */
   bots: number;
+  /** Every session under way that is known by name, a robot each. An older host only counts them. */
+  crew: Bot[];
   /** Steps ever finished here. */
   built: number;
   /** How developed it is: what its base looks like. */
@@ -135,6 +162,8 @@ export interface World {
   /** Finished changes ready for the operator's merge. Each stands on its own project's pad, or at home base when no project here owns it. */
   launch: { title: string; later: boolean } | null;
   pad: Pad;
+  /** Sessions under way that belong to no project here: listed, not drawn. */
+  guests: Bot[];
   /** Something behind this couldn't be read, so nothing here may look like all is well. */
   unchecked: boolean;
 }
@@ -151,6 +180,8 @@ export interface WorldInput {
   landedSince?: string | null;
   flow?: Pick<PrFlowView, "prs" | "landed"> | null;
   releases?: ReleasesView | null;
+  /** Sessions opened by hand in coding agents, where the operator lets Arcadia see them. */
+  sessions?: readonly DirectSessionView[];
 }
 
 const SAID: Record<RoverState, string> = {
@@ -233,6 +264,39 @@ function own(project: ProjectSummary, status: ProjectWorkStatus | undefined, bot
   return "still";
 }
 
+/** The sessions on this project's own tasks. What waits for a merge has no agent on it any more. */
+function crewOf(project: ProjectSummary, projects: Portfolio["projects"]): Bot[] {
+  return (project.activeTasks ?? []).filter(({ state }) => state !== "review").map((task) => ({
+    id: task.id,
+    ...inPlainWords(plainTitle(task.title), projects, "A step of this project"),
+    who: personaName(task.persona),
+    agent: task.agent ?? null,
+    state: task.state === "working" ? "working" : "quiet",
+    startedAt: task.startedAt ?? null,
+    activeAt: task.activeAt ?? null,
+    steps: task.progress ?? null,
+    last: task.lastOutput ?? null,
+    session: !!task.session,
+    direct: false
+  }));
+}
+
+function guestOf(session: DirectSessionView, projects: Portfolio["projects"]): Bot {
+  return {
+    id: session.key,
+    ...inPlainWords(session.purpose ?? "", projects, "A session you opened"),
+    who: session.name,
+    agent: session.name,
+    state: "working",
+    startedAt: session.startedAt,
+    activeAt: session.lastEvidenceAt,
+    steps: null,
+    last: null,
+    session: false,
+    direct: true
+  };
+}
+
 const staleWords = (count: number) => (count === 1 ? "One old change waits for you to merge it or put it away." : `${count} old changes wait for you to merge them or put them away.`);
 
 /** The key of the one request that holds every finished change. */
@@ -244,7 +308,7 @@ function releasedOf(releases: ReleasesView | null | undefined, slug: string): Ro
   return all.length ? { count: all.length, version: all[0].version, at: all[0].firstUsableAt } : null;
 }
 
-export function worldOf({ portfolio, statuses, fronts: asked, later, since, unchecked, landedSince, flow, releases }: WorldInput): World {
+export function worldOf({ portfolio, statuses, fronts: asked, later, since, unchecked, landedSince, flow, releases, sessions = [] }: WorldInput): World {
   const merge = asked.find((front) => front.kind === "merge");
   const fronts = asked.filter((front) => front !== merge);
   const slugs = new Set(portfolio.projects.map((project) => project.slug));
@@ -260,6 +324,9 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     from.map((front) => ({ key: front.key, ...askWords(front, portfolio.projects, fallback), later: later.has(front.key) })).sort((a, b) => Number(a.later) - Number(b.later));
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
   const known = slugs;
+  // One already shown as its task isn't shown twice.
+  const tasks = new Set(portfolio.projects.flatMap((project) => (project.activeTasks ?? []).filter(({ state }) => state !== "review").map(({ id }) => id)));
+  const direct = sessions.filter(({ state, taskId }) => state === "active" && !(taskId && tasks.has(taskId)));
   const rovers = portfolio.projects.map((project, order): Rover => {
     const status = statusOf.get(project.slug);
     const here = fronts.filter((front) => slugsOf(front).includes(project.slug));
@@ -289,6 +356,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
       more: Math.max(0, here.length - 1),
       asks: asksOf(here, state === "storm" ? SAID.crevasse : SAID[state]),
       bots,
+      crew: unread ? [] : [...crewOf(project, portfolio.projects), ...direct.filter((one) => one.project === project.slug).map((one) => guestOf(one, portfolio.projects))],
       built: project.counts?.done ?? 0,
       base: baseOf(project),
       plans: { running: project.plans?.running ?? 0, next: project.plans?.next?.length ?? 0, drafts: project.plans?.toStart.length ?? 0 },
@@ -324,6 +392,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     launch: merge && waiting.length ? { title: mergeWords(waiting.length), later: later.has(merge.key) } : null,
     pad,
     asks,
+    guests: direct.filter((one) => !one.project || !known.has(one.project)).map((one) => guestOf(one, portfolio.projects)),
     unchecked: unchecked || rovers.some((rover) => rover.state === "storm")
   };
 }

@@ -78,7 +78,7 @@ The operator pastes another site's address and picks a piece. The site keeps onl
 
 ## 8. Plays
 
-Plays and minutes played per piece, by day, counted on the operator's own Cloudflare Worker, with the site it was played on (host name only). No visitor is identified and no cookie is set. Counts are shown to the operator in the app. Obvious repeat counting from one page is dropped; the numbers are described as approximate.
+Plays and minutes played per piece, by day, counted on the operator's own Cloudflare Worker, with the site it was played on (host name only). No visitor is identified and no cookie is set. New players are counted per browser: the browser itself remembers only that it has played a piece, and sends a yes or no. Daily totals per piece are kept for good, so growth can be shown later; which site a play came from is kept for 35 days. Counts are shown to the operator in the app. Visitors see them too, unless the operator turns that off: "Hot now" at the top of the front page, and a piece's plays, new players and growth over the last 7 days, only once it has 20 plays in them. Anyone can fake a play, so public numbers say "about". Obvious repeat counting from one page is dropped; the numbers are described as approximate.
 
 ## 9. Done when it holds together
 

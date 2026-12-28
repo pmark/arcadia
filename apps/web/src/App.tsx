@@ -149,7 +149,7 @@ function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap:
             {holding ? (
               <Held label={holding.label} />
             ) : one ? (
-              world ? <World recap={<CatchUpFab recap={recap} />} /> : <One recap={<CatchUpFab recap={recap} />} />
+              world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing"} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
               <Zen />
             ) : place.name === "board" ? (

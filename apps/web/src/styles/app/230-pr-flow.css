@@ -117,6 +117,14 @@
   font-weight: var(--type-heading-weight);
   overflow-wrap: anywhere;
 }
+/* The short list where a merge is a launch (components/LaunchList.tsx). */
+.launch-words {
+  gap: 0;
+  min-width: 0;
+}
+.launch-note {
+  margin: 0;
+}
 .merge-said {
   margin: 0;
   padding: var(--space-gap-related);

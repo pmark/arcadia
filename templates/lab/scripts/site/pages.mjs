@@ -138,7 +138,7 @@ function document_({ site, pages, current, up, title, layout, body }) {
     <link rel="alternate" type="application/atom+xml" href="${up}feed.xml" title="${escape(name)}" />
     <script src="${up}site.js" defer></script>
   </head>
-  <body data-layout="${layout}">
+  <body data-layout="${layout}"${site.hot === false ? "" : ` data-hot="${up}hot.json"`}>
     <header class="top">
       <a class="masthead" href="${here(up)}">${escape(name)}</a>
       <nav class="pages" aria-label="Pages">

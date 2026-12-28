@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProjectSummary } from "../contract/operator.ts";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
+import { useAloud } from "../client/aloud.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
@@ -55,7 +56,9 @@ export function useSay(projects: ProjectSummary[], onRefused: (words: string) =>
   }, [source, overHttp, bump, projects, onRefused]);
 }
 
-export function Decide({ decision, project, sure, onSure, onSay, onOpen, onLater, onElse, onDone }: {
+export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, onLater, onElse, onDone }: {
+  /** Nothing covers it and nothing else is being said, so it may be spoken. */
+  aloud: boolean;
   decision: Decision;
   project: ProjectSummary | null;
   /** An answer that has to be given twice, waiting for the second time. */
@@ -94,6 +97,11 @@ export function Decide({ decision, project, sure, onSure, onSay, onOpen, onLater
   const { yes, no } = decision;
   const label = sure?.kind === "answer" ? sure.choice.label : yes.label;
   const press = (does: Does) => (does.kind === "open" ? onOpen() : decision.confirm && does === yes.does ? onSure(does) : onSay(does));
+  const noLabel = no ? no.label : "Not now";
+  const said = failed && soon.kind === "failed" ? `${result} ${soon.error.message}` : result ?? (sure
+    ? `${label}: are you sure? ${care}`
+    : [project && `${project.title}.`, decision.sentence, decision.line, care, `The big button says: ${yes.label}. The other one says: ${noLabel}.`].filter(Boolean).join(" "));
+  useAloud(aloud ? said : null, useOverHttp());
   const buttons = result !== null ? (
     <>
       {failed && !slept && <button type="button" className="btn btn-primary btn-large" onClick={() => void sendNow(id)}>Try again</button>}
@@ -107,7 +115,7 @@ export function Decide({ decision, project, sure, onSure, onSay, onOpen, onLater
   ) : (
     <>
       <button type="button" className="btn btn-primary btn-large" onClick={() => press(yes.does)}>{yes.label}</button>
-      <button type="button" className="btn btn-large" onClick={() => (no ? press(no.does) : onLater())}>{no ? no.label : "Not now"}</button>
+      <button type="button" className="btn btn-large" onClick={() => (no ? press(no.does) : onLater())}>{noLabel}</button>
       <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={onElse}>Something else</button>
     </>
   );

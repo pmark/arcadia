@@ -76,6 +76,8 @@ export interface FlowPr extends OpenPr {
   waitingMinutes: number;
   /** A fix worker is already on this head. */
   fixing?: boolean;
+  /** Not ready yet, and its merge will be the operator's once it is. */
+  forOperator?: boolean;
 }
 
 export interface FlowSettings {
@@ -116,6 +118,9 @@ export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "base
 /** What the loop knows about a draft's author: its worker is still on it, or finished and left it. */
 export type DraftAuthor = "working" | "finished" | null;
 
+/** Words in a title that say to wait. A draft that carries them is on hold: nothing here marks it ready or merges it. */
+export const HOLD_WORDS = /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i;
+
 /** How long after its worker finished a draft counts as left behind: its last push and its task settle minutes apart. */
 export const DRAFT_LEFT_MS = 2 * 60 * 60_000;
 /** A draft nobody has touched for this long is mentioned in its Project's conversation. */
@@ -129,7 +134,7 @@ export const DRAFT_QUIET_MS = DAY;
  * rules ask for one. A title that says it isn't ready is believed.
  */
 export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview): string | null {
-  if (!pr.draft || !fixable(pr) || author === "working" || /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i.test(pr.title)) return null;
+  if (!pr.draft || !fixable(pr) || author === "working" || HOLD_WORDS.test(pr.title)) return null;
   if (author === "finished") return "the worker that wrote it has finished";
   return review.state === "pass" ? "it passed its review" : null;
 }

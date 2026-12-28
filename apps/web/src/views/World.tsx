@@ -17,6 +17,9 @@ import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
+import { MergeGlass } from "../components/MergeGlass.tsx";
+import { hush, speaking, useAloud, useSound } from "../client/aloud.ts";
+import { coverOf } from "./cover.ts";
 import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
@@ -28,7 +31,9 @@ import { careFor, decisionOf, waitKey, type Does } from "./decision.ts";
 import { frontUrgent, inPlainWords, pickFront } from "./one.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
-import { HOLD_MS, launchedStops, tourOf, useTour, type Stop } from "./tour.ts";
+import { BotList, SpotCard, WorldNav } from "../components/WorldNav.tsx";
+import { afterPart, BASE, isBot, ROVER, sessionCount, spotsOf, spotWords, stepFrom, type Spot } from "./spots.ts";
+import { HOLD_MS, launchedStops, stopMs, tourOf, useTour, type Stop } from "./tour.ts";
 import { useMedia, WorldList } from "./WorldList.tsx";
 import { drawnRovers, MERGE, worldOf, worldWords, type World as Facts } from "./world.ts";
 
@@ -71,7 +76,7 @@ const forget = () => {
 };
 const insideNow = (): Inside => (window.history.state as { world?: Inside } | null)?.world ?? null;
 
-export function World({ recap }: { recap?: React.ReactNode } = {}) {
+export function World({ recap, recapOn = false }: { recap?: React.ReactNode; /** It is being written or played, so nothing here talks over it. */ recapOn?: boolean } = {}) {
   const [visit, setVisit] = useState(() => ({ n: 0, since: lastSeen() }));
   const [inside, setInside] = useState<Inside>(() => (window.location.hash === MERGE_HASH ? { front: null } : wasAway() ? null : insideNow()));
   /** The scene as last shown on this visit, so coming back out shows what changed. */
@@ -116,6 +121,7 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
       shown={shown}
       cameOut={cameOut}
       recap={recap}
+      recapOn={recapOn}
       onOpen={(front) => {
         window.history.pushState({ world: { front } }, "");
         setInside({ front });
@@ -124,12 +130,21 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
   );
 }
 
-function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.ReactNode; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
+function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: React.ReactNode; recapOn: boolean; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
   const facts = useOneFacts();
   const [later, keepLater] = useLater(facts);
   const { portfolio, priority, flow, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
   /** The project tapped, or home base. */
   const [close, setClose] = useState<string | null>(null);
+  /** What of it is in view: its base, its rover or one robot (views/spots.ts). */
+  const [part, setPart] = useState<string>(BASE);
+  /** The visit goes on by itself: base, rover, each robot. A step of the operator's own ends that. */
+  const [playing, setPlaying] = useState(false);
+  /** Came from the list of robots, so the arrows go from robot to robot, whatever the project. */
+  const [botsOnly, setBotsOnly] = useState(false);
+  /** The stop whose "More" is open. */
+  const [more, setMore] = useState<string | null>(null);
+  const [roster, setRoster] = useState(false);
   /** The scene can't be drawn here. */
   const [undrawn, setUndrawn] = useState(false);
   const [chose, setChose] = useState(() => read(LIST_KEY) === "1");
@@ -166,6 +181,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const handled = useHandled(from);
   const releaseRead = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null));
   const releases = releaseRead.data ?? null;
+  const sessionRead = useRead("directSessions", (s) => s.directSessions?.() ?? Promise.resolve(null));
   const words = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // Back from inside: the page says where the operator is now.
@@ -177,9 +193,9 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const projects = portfolio.data?.projects ?? [];
   // Finished changes have a button of their own, so they are never one of the questions.
   const asks = fronts.filter((item) => item.kind !== "merge");
-  const world = ready && portfolio.data ? withLaunches(worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases }), launches, projects) : null;
+  const world = ready && portfolio.data ? withLaunches(worldOf({ portfolio: portfolio.data, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases, sessions: sessionRead.data?.sessions }), launches, projects) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
-  const drawn = world ? drawnRovers(world.rovers, new Set(shown.current?.rovers.map(({ slug }) => slug))) : [];
+  const drawn = world ? drawnRovers(world.rovers, new Set([...(shown.current?.rovers.map(({ slug }) => slug) ?? []), ...(close ? [close] : [])])) : [];
   // The scene waits for the first full read, so its replay starts from facts. After that it stays while Arcadia is out of reach, and says so.
   const started = useRef(false);
   if (known) started.current = true;
@@ -188,11 +204,13 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const rover = world?.rovers.find(({ slug }) => slug === close) ?? null;
   const base = close === HOME ? world?.home ?? null : null;
   const visiting = rover || base ? close : null;
+  // A robot whose work ended while it was in view gives its place to its rover.
+  const here = rover && isBot(part) && !rover.crew.some(({ id }) => id === part) ? ROVER : part;
 
   // One thing at a time: what they tapped, else what is already in front, else the first that isn't put off.
   const tapped = rover ? rover.front : (base?.front ?? null);
   const pressing = rest || above ? asks.filter((item) => !later.has(item.key) && frontUrgent(item, priority.data ?? null, Date.now())) : asks;
-  const front = lost || flat ? null : visiting !== null ? (asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
+  const front = lost || flat ? null : visiting !== null ? (rover && here !== ROVER ? null : asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
   const decision = front ? decisionOf(front, projects) : null;
   const frontKey = visiting === null ? (front?.key ?? null) : null;
   useEffect(() => {
@@ -205,7 +223,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
   // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
-  const busy = !!lost || sheet || elsewhere || refused !== null;
+  const busy = !!lost || sheet || elsewhere || roster || refused !== null;
   // A launch waits while an answer can still be undone, so its Undo stays in reach.
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
@@ -214,7 +232,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   // After "Not now" the first report doesn't ask again.
   if (stops.length && asks.length > 0 && !world!.unchecked) stops[0] = { ...stops[0], title: asks.length === 1 ? "One thing is here when you're ready." : `${asks.length} things are here when you're ready.` };
   const touring = !busy && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
-  const tour = useTour(stops, !quiet && touring && !held && !cheer.length);
+  const tour = useTour(stops, !quiet && touring && !held && !cheer.length && more === null);
   // What merges while the operator is here is seen first: each project's own launch, then on as before.
   const launched = !busy && !undoing && cheer.length ? cheer[0] : null;
   const stop = launched ?? (touring ? tour.stop : null);
@@ -258,12 +276,22 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     return () => window.clearTimeout(timer);
   }, [held]);
   // A visit with nothing to decide has no button to end it: it ends by itself, and the tour goes on.
-  const looking = visiting !== null && (!decision || alone);
+  const looking = visiting !== null && (!decision || alone) && !busy && more === null;
+  const sound = useSound();
+  const onward = looking && playing && !quiet && !held && rover ? afterPart(rover, here) : null;
   useEffect(() => {
     if (!looking) return;
-    const timer = window.setTimeout(() => setClose(null), HOLD_MS);
+    const began = Date.now();
+    // What is being said there is said to its end first, unless a voice never reports its end.
+    const go = () => {
+      if (speaking() && Date.now() - began < HOLD_MS) timer = window.setTimeout(go, 500);
+      else if (onward) setPart(onward);
+      else setClose(null);
+    };
+    let timer = window.setTimeout(go, onward ? stopMs(here) : HOLD_MS);
     return () => window.clearTimeout(timer);
-  }, [looking, close, held]);
+  }, [looking, onward, close, here, held]);
+  useEffect(() => setMore(null), [close, above]);
 
   const facing = flat && !lost ? world : null;
   useEffect(() => {
@@ -291,11 +319,36 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     setSure(null);
     setAbove(true);
   };
-  const goTo = (slug: string) => {
+  const goTo = (slug: string, to = BASE, { play = true, among = false } = {}) => {
     setSure(null);
     setAbove(false);
+    setHeld(0);
+    setMore(null);
+    setRoster(false);
     setClose(slug);
+    setPart(to);
+    setPlaying(play);
+    setBotsOnly(among);
   };
+  const bots = world ? sessionCount(world.rovers, world.guests) : 0;
+  /** Where the view is, whoever took it there. */
+  const spot: Spot | null = visiting !== null ? (rover ? { slug: rover.slug, part: here } : null)
+    : above ? null
+    : decision ? (decision.at ? { slug: decision.at, part: ROVER } : null)
+    : stop?.look ? { slug: stop.look, part: stop.part ?? ROVER } : null;
+  const navRover = spot && world ? world.rovers.find(({ slug }) => slug === spot.slug) ?? null : null;
+  const navigable = !flat && !lost && !!world && world.rovers.length + world.guests.length > 0 && !launching && !grounded && refused === null;
+  const step = (by: 1 | -1) => {
+    if (!navigable) return false;
+    const among = botsOnly && visiting !== null;
+    const to = stepFrom(spotsOf(world.rovers, among), spot, by);
+    if (to) goTo(to.slug, to.part, { play: false, among });
+    return !!to;
+  };
+  const arrows = useRef(step);
+  useEffect(() => {
+    arrows.current = step;
+  });
   const escape = useRef(() => {});
   useEffect(() => {
     escape.current = () => {
@@ -306,7 +359,12 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   });
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [role=dialog]")) return;
+      if (event.defaultPrevented || document.querySelector("dialog[open], [role=dialog]")) return;
+      if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !(event.target as Element).closest?.("input, textarea, select, [contenteditable], [role=tab], [role=slider]")) {
+        if (arrows.current(event.key === "ArrowRight" ? 1 : -1)) event.preventDefault();
+        return;
+      }
+      if (event.key !== "Escape") return;
       escape.current();
     };
     window.addEventListener("keydown", key);
@@ -344,9 +402,9 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   /** Sends an agent to each, then says only what didn't start. */
   const sendFixes = async (prs: readonly FlowPr[]) => {
     forgetLaunches();
-    for (const { repo, number, headSha } of prs) {
-      const { ok, line } = await act({ move: "fix", repo, number, headSha }).catch(() => ({ ok: false, line: "" }));
-      if (!ok) setRefused(inPlainWords(line, projects, "The fix didn't start. The change is still in the merge list.").title);
+    for (const { repo, number, headSha, stage } of prs) {
+      const { ok, line } = await act({ move: stage === "needs-review" ? "review" : "fix", repo, number, headSha }).catch(() => ({ ok: false, line: "" }));
+      if (!ok) setRefused(inPlainWords(line, projects, "That didn't start. The change is still in the merge list.").title);
     }
     bump();
   };
@@ -358,7 +416,19 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     setClose(null);
   };
   const shipped = releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null;
+  // A launch, or a merge that stayed down, already says what it is about.
+  const cover = launching || grounded || lost || elsewhere || alone ? null : coverOf(flow);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
+  /** The glass was tapped, and says what is going on. */
+  const [glass, setGlass] = useState<string | null>(null);
+  const aloud = !busy && !alone && !flat && !recapOn;
+  // A visit, or a report of the tour, at one part of a project.
+  const card = rover ? spotWords(rover, here, new Date()) : null;
+  const told = !card && stop?.part && navRover ? { ...spotWords(navRover, stop.part, new Date()), title: stop.title, said: stop.said } : null;
+  const spotKey = spot ? `${spot.slug}\n${spot.part}` : "";
+  const spoken = launching ? (launched ? `${launched.title}. ${launched.said}` : null) : grounded ? [grounded.title, ...grounded.lines].join(" ") : refused ?? (rover && !decision && !lost ? `${card!.title}. ${card!.said}` : null);
+  // What a visit says comes often, so the device says it: the host's voice is kept for what matters more.
+  useAloud(!recapOn && !sheet && !elsewhere && !roster && !alone && !flat && !(cover && glass === cover.key) ? spoken : null, overHttp && (launching || !!grounded || refused !== null));
   const other = (
     <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
       Something else
@@ -367,9 +437,14 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const at = grounded ? (grounded.at ?? HOME) : decision ? (decision.at ?? HOME) : null;
   const look = above ? null : launching ? visiting ?? (launched ? launched.look : counting) : visiting ?? (at === null ? stop?.look ?? null : at === HOME || drawn.some(({ slug }) => slug === at) ? at : null);
 
+  const lookPart = launching || above || look === null || look === HOME ? null : visiting !== null ? here : decision ? ROVER : grounded ? null : stop?.part ?? null;
+  const nth = navRover && spot ? navRover.crew.findIndex(({ id }) => id === spot.part) : -1;
+  const note = nth >= 0 ? `${navRover!.name}. Robot ${nth + 1} of ${navRover!.crew.length}` : null;
+  const opened = more !== null && more === spotKey;
+
   return (
     <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug) => (slug === null ? zoomOut() : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
       {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
       {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
       <h1 ref={words} className={lost || flat || world?.unchecked || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
@@ -378,8 +453,18 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
       {flat && world && <WorldList world={world} asked={asked} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
       <div className="world-foot">
       {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
+      {sound.can && !flat && !lost && !bare && (
+        <button type="button" className="btn world-sound" aria-label="Sound" aria-pressed={sound.on} onClick={sound.toggle}>
+          <svg className="glyph sz-lg" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 6 H4.5 L8 3 V13 L4.5 10 H2 Z" fill="currentColor" />
+            <path d={sound.on ? "M10 6 Q11.2 8 10 10 M12 4.2 Q14.4 8 12 11.8" : "M10.5 6 L14.5 10 M14.5 6 L10.5 10"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+          </svg>
+        </button>
+      )}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
-      <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} projects={projects} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      {cover && !bare && <MergeGlass cover={cover} aloud={aloud} onOpen={setGlass} onFix={(pr) => void sendFixes([pr])} />}
+      {navigable && !elsewhere && <WorldNav steps={!!world?.rovers.length} rover={navRover} part={spot?.part ?? null} count={bots} onStep={step} onPart={(to) => spot && goTo(spot.slug, to, { play: false })} onList={() => setRoster(true)} />}
       {launching ? (
         <div className="world-rest">
           <Caption stop={{ key: launched?.key ?? next!.key, look: null, title: above && launches.length > 1 ? "Launching" : launched ? launched.title : "Counting down", said: [!(above && launches.length > 1) && launched?.said, launches.length > 1 && sequenceWords(launches)].filter(Boolean).join(" ") || "It lifts off when GitHub confirms the merge." }} label="Launches" />
@@ -403,10 +488,10 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
           <div className="world-three"><button type="button" className="btn btn-primary btn-large" onClick={() => setRefused(null)}>OK</button></div>
         </section>
       ) : decision ? (
-        <Decide key={id} decision={decision} project={projects.find(({ slug }) => slug === decision.project) ?? null} sure={sure?.id === id ? sure.does : null} onSure={(does) => setSure(does && { id: id!, does })} onSay={answer} onOpen={() => open(decision.key)} onLater={() => putOff(decision.key)} onElse={() => setElsewhere(true)} onDone={() => setClose(null)} />
+        <Decide key={id} aloud={aloud && !(cover && glass === cover.key)} decision={decision} project={projects.find(({ slug }) => slug === decision.project) ?? null} sure={sure?.id === id ? sure.does : null} onSure={(does) => setSure(does && { id: id!, does })} onSay={answer} onOpen={() => open(decision.key)} onLater={() => putOff(decision.key)} onElse={() => setElsewhere(true)} onDone={() => setClose(null)} />
       ) : (
         <div className="world-rest">
-          {rover && !flat && !lost ? <Caption stop={{ key: rover.slug, look: rover.slug, title: rover.name, said: rover.said }} label="What is happening here" /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
+          {(card || told) && !flat && !lost ? <SpotCard key={spotKey} words={(card ?? told)!} note={note} label={card ? "What is happening here" : `Status report ${tour.at + 1} of ${stops.length}`} more={opened} onMore={(on) => setMore(on ? spotKey : null)} /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
             {!lost && other}
@@ -414,6 +499,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
         </div>
       )}
       </div>
+      {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
         <SomethingElse decision={decision} projects={projects} at={visiting} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
           {!undrawn && (
@@ -434,7 +520,8 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
               Keep the rovers still
             </button>
           )}
-          {recap}
+          {/* The recap speaks over nothing, and nothing here stops it. */}
+          <div onClickCapture={hush}>{recap}</div>
         </SomethingElse>
       )}
     </div>
@@ -467,7 +554,7 @@ function Caption({ stop, label }: { stop: Stop; label: string }) {
 }
 
 /** The drawing. Its library is asked for only here, so nothing of it loads while the world is off. */
-function Scene({ world, live, still, close, look, quick, launch, shown, onPick, onTouch, onPlain, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; /** Launches: the view goes there without delay. */ quick: boolean; /** The merge being reported, as its report and its project; "hold" while a report waits, null when none does. */ launch: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null) => void; onTouch: () => void; onPlain: () => void; onFail: () => void }) {
+function Scene({ world, live, still, close, look, part, quick, launch, shown, onPick, onTouch, onPlain, onFail }: { world: Facts; live: boolean; still: boolean; close: string | null; look: string | null; /** What of it (views/spots.ts); null for the whole site. */ part: string | null; /** Launches: the view goes there without delay. */ quick: boolean; /** The merge being reported, as its report and its project; "hold" while a report waits, null when none does. */ launch: string | null; shown: React.RefObject<Facts | null>; onPick: (slug: string | null, bot?: string) => void; onTouch: () => void; onPlain: () => void; onFail: () => void }) {
   const place = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<RoverScene | null>(null);
   const quiet = useReducedMotion() || still;
@@ -485,7 +572,7 @@ function Scene({ world, live, still, close, look, quick, launch, shown, onPick, 
       ({ RoverScene }) => {
         if (over) return;
         try {
-          made = new RoverScene(canvas, { still: quietAtStart.current, onPick: (slug) => calls.current.onPick(slug), onTouch: () => calls.current.onTouch(), onPlain: () => calls.current.onPlain(), onFail: () => calls.current.onFail() });
+          made = new RoverScene(canvas, { still: quietAtStart.current, onPick: (slug, bot) => calls.current.onPick(slug, bot), onTouch: () => calls.current.onTouch(), onPlain: () => calls.current.onPlain(), onFail: () => calls.current.onFail() });
           setScene(made);
         } catch {
           calls.current.onFail();
@@ -515,8 +602,8 @@ function Scene({ world, live, still, close, look, quick, launch, shown, onPick, 
     shown.current = now;
   }, [scene, live, facts, shown]);
   useEffect(() => {
-    scene?.look(look, look !== null && look === close, quick);
-  }, [scene, look, close, quick]);
+    scene?.look(look, look !== null && look === close, quick, part);
+  }, [scene, look, close, quick, part]);
   // Each rocket goes when its own report is up, so none leaves unseen.
   useEffect(() => {
     if (launch !== "hold") scene?.liftoff(launch === null || launch.endsWith("\n*") ? null : launch.split("\n")[1]);

@@ -118,11 +118,14 @@ export function borrowNotice(site: Pick<BorrowableSite, "address" | "maker">): s
   return `A piece you add from here keeps running from ${host}, made by ${site.maker}, with their name and link. ${site.maker} can change it or take it down at any time; if they do, it leaves your site by itself.`;
 }
 
-export interface SitePlayCount { piece: string; host: string; plays: number; seconds: number }
+/** `newcomers`: plays from browsers that hadn't played the piece before; 0 from a site published before they were counted. */
+export interface SitePlayCount { piece: string; host: string; plays: number; seconds: number; newcomers: number }
 
 export interface LabSiteView {
   /** This week (UTC). `publish` means the live version needs updating. Null means a read failed. */
   plays?: SitePlayCount[] | "publish" | null;
+  /** Visitors see what's hot (site.json hot, on unless false). */
+  hot: boolean;
   publicAddress?: string;
   publishAddress?: string;
   /** Pages in order; a site without any shows its one implied front page. */
@@ -146,6 +149,8 @@ export interface LabSiteView {
 export type SiteChange =
   | { op: "show"; piece: string; shown: boolean }
   | { op: "embed"; piece: string; embed: boolean }
+  /** Whether visitors see what's hot: play numbers and "Hot now". */
+  | { op: "hot"; hot: boolean }
   | { op: "add-page"; title: string; layout: SiteLayout }
   | { op: "rename-page"; page: string; title: string }
   | { op: "layout"; page: string; layout: SiteLayout }
@@ -202,6 +207,7 @@ export function checkSiteChange(body: unknown): SiteChange | string {
   const checks: Record<string, () => SiteChange | string> = {
     show: () => (piece && flag("shown") !== null ? { op: "show", piece, shown: flag("shown")! } : "Send { op: \"show\", piece, shown: true or false }"),
     embed: () => (piece && flag("embed") !== null ? { op: "embed", piece, embed: flag("embed")! } : "Send { op: \"embed\", piece, embed: true or false }"),
+    hot: () => (flag("hot") !== null ? { op: "hot", hot: flag("hot")! } : "Send { op: \"hot\", hot: true or false }"),
     "add-page": () => (title && l ? { op: "add-page", title, layout: l } : "A page needs a name of up to 60 characters and a layout: front, feed, wall or gallery"),
     "rename-page": () => (page && title ? { op: "rename-page", page, title } : "A page's new name is 1 to 60 characters"),
     layout: () => (page && l ? { op: "layout", page, layout: l } : "A layout is front, feed, wall or gallery"),

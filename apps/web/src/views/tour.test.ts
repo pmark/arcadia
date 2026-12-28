@@ -4,8 +4,8 @@ import type { Handled, HandledEntry } from "../design/handled.ts";
 import { launchedStops, tourOf } from "./tour.ts";
 import { airOf, type Rover, type World } from "./world.ts";
 
-const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ place: 1, slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, asks: [], bots: 0, built: 0, base: { stage: "camp", parts: [], measured: true }, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
-const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, asks: [], launch: null, pad: { ready: [], landed: [] }, unchecked: false });
+const rover = (slug: string, extra: Partial<Rover> = {}): Rover => ({ place: 1, slug, name: `Project ${slug}`, brand: null, state: "still", you: false, later: false, front: null, more: 0, asks: [], bots: 0, crew: [], built: 0, base: { stage: "camp", parts: [], measured: true }, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "Nothing is running here right now.", lastDoneAt: null, ...extra });
+const world = (...rovers: Rover[]): World => ({ rovers, weather: airOf(rovers, false), home: null, asks: [], guests: [], launch: null, pad: { ready: [], landed: [] }, unchecked: false });
 const NONE: Handled = { state: "none" };
 const now = new Date("2026-12-27T18:00:00Z");
 const tour = (of: World, extra: { handled?: Handled; releases?: ReleasesView; drawn?: Rover[] } = {}) => tourOf({ world: of, projects: [], drawn: extra.drawn ?? of.rovers, handled: extra.handled ?? NONE, releases: extra.releases ?? null, now, timeZone: "UTC" });
@@ -14,13 +14,14 @@ const finished = (count: number, ...titles: string[]): Handled => ({ state: "rea
 describe("the tour's reports", () => {
   it("starts with the whole plain and its weather, then goes in the portfolio's own order whatever needs the operator", () => {
     const stops = tour(world(rover("a"), rover("b", { state: "broken", said: "It broke down." }), rover("c", { state: "crevasse", you: true, front: "card:1", said: "Which photo?" })));
-    expect(stops.map(({ look }) => look)).toEqual([null, "a", "b", "c"]);
+    expect(stops.map(({ look }) => look)).toEqual([null, "a", "a", "b", "b", "c", "c"]);
+    expect(stops.slice(1, 3).map(({ part }) => part)).toEqual(["base", "rover"]);
     expect(stops[0]).toMatchObject({ title: "1 project needs you.", said: "One project broke down or is stuck. Arcadia has it in hand." });
-    expect(stops[3]).toMatchObject({ title: "Project c", said: "Which photo?" });
+    expect(stops[6]).toMatchObject({ title: "Project c", said: "Which photo?" });
   });
 
   it("says how far along a project is, who works on it and where it is going", () => {
-    const [, stop] = tour(world(rover("a", { state: "drive", said: "Moving.", bots: 2, goal: "Open the garden", done: 2, total: 5, lastDoneAt: "2026-12-27T16:30:00Z" })));
+    const [, , stop] = tour(world(rover("a", { state: "drive", said: "Moving.", bots: 2, goal: "Open the garden", done: 2, total: 5, lastDoneAt: "2026-12-27T16:30:00Z" })));
     expect(stop).toMatchObject({ said: "Moving. On the way to: Open the garden", note: "2 of 5 steps · 2 agents working · last finished something 4:30 PM" });
   });
 
@@ -39,7 +40,7 @@ describe("the tour's reports", () => {
 
   it("counts the projects it doesn't visit", () => {
     const all = world(rover("a"), rover("b"), rover("c"));
-    expect(tour(all, { drawn: [all.rovers[0]] }).map(({ note }) => note)).toEqual(["2 more projects are in the list.", undefined]);
+    expect(tour(all, { drawn: [all.rovers[0]] }).map(({ note }) => note)).toEqual(["2 more projects are in the list.", undefined, undefined]);
   });
 
   it("reports what Arcadia finished, never as zero when the record couldn't be read", () => {

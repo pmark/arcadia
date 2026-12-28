@@ -146,7 +146,7 @@ export async function sendSite(input: { dir: string; id: string; name: string; a
     name,
     main: "worker.mjs",
     compatibility_date: "2025-11-01",
-    assets: { directory: "./public-site", binding: "ASSETS", run_worker_first: ["/_lab/plays"] },
+    assets: { directory: "./public-site", binding: "ASSETS", run_worker_first: ["/_lab/plays", "/hot.json"] },
     observability: { enabled: false },
     vars: { PLAY_READ_KEY: input.readKey },
     durable_objects: { bindings: [{ name: "STORE", class_name: "LabStore" }] },

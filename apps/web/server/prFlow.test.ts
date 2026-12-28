@@ -360,6 +360,18 @@ describe("PR flow auto-merge", () => {
     }
   });
 
+  it("says ahead of time whose merge an unfinished one will be, and guesses nothing", async () => {
+    const pr = open({ checks: "pending", mergeableState: "blocked" });
+    const at = async (opts: Parameters<typeof harness>[0]) => (await harness({ autoMerge: true, prs: [pr], ...opts }).flow.sweep()).prs[0].forOperator;
+    expect(await at({ files: [{ filename: ".github/workflows/ci.yml", additions: 2, deletions: 0 }] })).toBe(true);
+    expect(await at({})).toBeUndefined();
+    expect(await at({ files: new Error("gh down") })).toBeUndefined();
+    expect(await at({ autoMerge: false })).toBe(true);
+    expect(await at({ prs: [{ ...pr, labels: ["arcadia:operator-merge"] }] })).toBe(true);
+    expect(await at({ prs: [{ ...pr, draft: true, labels: ["arcadia:operator-merge"] }] })).toBeUndefined();
+    expect(await at({ prs: [{ ...pr, draft: true, title: "On hold: tidy", labels: ["arcadia:operator-merge"] }] })).toBe(true);
+  });
+
   it("follows a label added after the first sweep on the same head", async () => {
     const pr = open({ mergeableState: "clean" });
     const h = harness({ autoMerge: true, prs: [pr], pull: { mergeableState: "blocked" }, republishSends: false });

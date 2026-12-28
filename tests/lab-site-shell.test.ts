@@ -136,7 +136,7 @@ describe("no server store", () => {
     expect((await worker.fetch(new Request("https://lab.example/_lab/kv/game/count", { method: "POST", body: '{"value":1}' }), env)).status).toBe(404);
     expect(asked).toEqual(["POST /_lab/kv/game/count"]);
     const config = JSON.parse(readFileSync(path.join(TEMPLATE, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
-    expect(config.assets.run_worker_first).toEqual(["/_lab/plays"]);
+    expect(config.assets.run_worker_first).toEqual(["/_lab/plays", "/hot.json"]);
   });
 });
 

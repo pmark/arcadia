@@ -1,13 +1,15 @@
 /*
  * The public site's one page script, for its own pages and its embeds
- * (/embed/<piece>/<size>/). Every page reads without it. It does four things:
+ * (/embed/<piece>/<size>/). Every page reads without it. It does five things:
  * a player starts only when pressed, putting the piece's shell (/play/<piece>/)
  * where its picture was; Copy copies a line from "Put it on your site"; an
  * embed tells the page that framed it its size and title, so /embed.js can fit
  * the frame; and a piece borrowed from another Arcadia site appears, running
  * from that maker's own embed, only while the maker's /lab-site.json still
- * offers it. Apart from that one read of the maker's list, without cookies, it
- * reads no other page and sends nothing anywhere.
+ * offers it. When the operator lets visitors see what's hot, it reads this
+ * site's own /hot.json, puts "Hot now" at the top of the front page and the
+ * numbers on each card. Apart from that and the maker's list, without
+ * cookies, it reads no other page and sends nothing anywhere.
  *
  * Built into public-site/site.js by scripts/build-site.mjs.
  */
@@ -168,6 +170,56 @@
     setTimeout(function () {
       if (!heard) leave(el, true);
     }, 12000);
+  }
+
+  // What's hot: only pieces with enough plays are in the answer, so a quiet site shows nothing at all.
+  var hotAt = document.body.getAttribute("data-hot");
+  if (hotAt && typeof fetch === "function")
+    fetch(hotAt, { credentials: "omit" })
+      .then(function (res) {
+        return res.ok ? res.json() : null;
+      })
+      .then(function (json) {
+        var rows = json && Array.isArray(json.pieces) ? json.pieces.filter(function (p) { return p && p.plays > 0; }) : [];
+        for (var r = 0; r < rows.length; r++) {
+          var cards = document.querySelectorAll('article[data-piece="' + rows[r].id + '"]');
+          for (var a = 0; a < cards.length; a++) (cards[a].querySelector("h1, h2") || cards[a]).insertAdjacentElement("afterend", line(rows[r], "count"));
+        }
+        var front = document.querySelector('body[data-layout="front"] .front');
+        if (front && rows.length) front.before(hotNow(rows.slice(0, 3)));
+      })
+      .catch(function () { /* no numbers today */ });
+
+  function many(n, one, more) {
+    return n.toLocaleString() + " " + (n === 1 ? one : more);
+  }
+  function line(p, name) {
+    var el = document.createElement("p");
+    el.className = name;
+    var words = ["About " + many(p.plays, "play", "plays") + " this week"];
+    if (p.newcomers > 0) words.push(many(p.newcomers, "new player", "new players"));
+    if (p.growth >= 10) words.push("up " + p.growth.toLocaleString() + "% on the week before");
+    el.textContent = words.join(", ");
+    return el;
+  }
+  function hotNow(rows) {
+    var box = document.createElement("section");
+    box.className = "hot";
+    box.setAttribute("aria-labelledby", "hot-title");
+    var title = document.createElement("h2");
+    title.id = "hot-title";
+    title.textContent = "Hot now";
+    var list = document.createElement("ol");
+    for (var h = 0; h < rows.length; h++) {
+      var item = document.createElement("li");
+      var link = document.createElement("a");
+      link.href = new URL(rows[h].id + "/", new URL(hotAt, location.href)).href;
+      link.textContent = rows[h].title;
+      item.append(link, line(rows[h], "count"));
+      list.append(item);
+    }
+    box.append(title, list);
+    return box;
   }
 
   // An embed: tell the framing page how big it is, so a card or banner never cuts off and a button fits its words.

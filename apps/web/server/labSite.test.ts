@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { OperatorSource } from "../src/contract/operator.ts";
 import { checkSiteChange } from "../src/contract/labSite.ts";
 import { copyTemplate, createLab } from "./lab.ts";
-import { deployRisk, pendingChanges, type Capture } from "./labSite.ts";
+import { SHIPPED_FILES, deployRisk, pendingChanges, siteFiles, type Capture } from "./labSite.ts";
 import type { Picture } from "./pictures.ts";
 
 const template = fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
@@ -41,6 +42,15 @@ function labOn(path: string, opts: { capture?: Capture; site?: boolean; pictures
 }
 const site = (lab: string) => JSON.parse(readFileSync(join(lab, "site/site.json"), "utf8")) as { pieces: { id: string; shown?: boolean }[]; pages?: Record<string, unknown>[] };
 const subjects = (lab: string) => git(lab, "log", "--format=%s").split("\n");
+
+describe("the template's site files", () => {
+  it("are each on record as shipped, so a Lab holding this version is brought up to date by the next", () => {
+    const template = fileURLToPath(new URL("../../../templates/lab", import.meta.url));
+    const current = Object.fromEntries(siteFiles(template).map((t) => [t, createHash("sha256").update(readFileSync(join(template, t))).digest("hex").slice(0, 16)]));
+    // Failing? You changed a template file: add its new hash at the end of its list in labSite.ts, and keep the others.
+    expect(Object.fromEntries(Object.keys(current).map((t) => [t, SHIPPED_FILES[t]?.at(-1)]))).toEqual(current);
+  });
+});
 
 describe("Your site", () => {
   it.each([["show", "shown"], ["embed", "embed"]])("requires a boolean for %s", (op, key) => {
@@ -106,6 +116,8 @@ describe("Your site", () => {
     expect(b.view.pieces.filter((p) => p.shown).map((p) => p.id)).toEqual(["hello", "kites"]);
     expect(site(lab).pieces.filter((p) => p.shown).map((p) => p.id)).toEqual(["hello", "kites"]);
     expect(b.view.pending).toBe(2);
+    const quiet = await host.changeSite({ op: "hot", hot: false });
+    expect([b.view.hot, quiet.view.hot, quiet.view.pending, (site(lab) as { hot?: boolean }).hot]).toEqual([true, false, 3, false]);
     await host.changeSite({ op: "embed", piece: "kites", embed: false });
     expect(subjects(lab)).toEqual(expect.arrayContaining(["Site: hello goes up when you publish", "Site: kites goes up when you publish", "Site: Others can't put kites on their sites"]));
     expect(git(lab, "status", "--porcelain")).toBe("");

@@ -14,16 +14,17 @@ it("shows approximate weekly totals and their sources, or says why there are no 
   document.body.innerHTML = '<div id="root"></div>';
   const el = document.getElementById("root")!;
   root = createRoot(el);
+  const sent: SiteChange[] = [];
   const draw = (plays: LabSiteView["plays"]) => act(async () => root!.render(
-    <SitePlays view={{ ...view, publicAddress: "https://maker.test/", plays }} />
+    <SitePlays view={{ ...view, publicAddress: "https://maker.test/", plays }} busy={false} change={async (c) => (sent.push(c), false)} />
   ));
   await draw([
-    { piece: "hello", host: "borrower.test", plays: 2, seconds: 90 },
-    { piece: "hello", host: "maker.test", plays: 1, seconds: 30 }
+    { piece: "hello", host: "borrower.test", plays: 2, seconds: 90, newcomers: 2 },
+    { piece: "hello", host: "maker.test", plays: 1, seconds: 30, newcomers: 0 }
   ]);
   expect(el.textContent).toContain("Approximate plays and minutes since Monday (UTC).");
-  expect(el.textContent).toContain("Hello, Lab3 plays, 2 minutes");
-  expect(el.textContent).toContain("borrower.test · 2 plays, 1.5 minutes");
+  expect(el.textContent).toContain("Hello, Lab3 plays, 2 new players, 2 minutes");
+  expect(el.textContent).toContain("borrower.test · 2 plays, 2 new players, 1.5 minutes");
   expect(el.textContent).toContain("maker.test · 1 play, 0.5 minutes");
   await draw([]);
   expect(el.textContent).toContain("No plays this week.");
@@ -34,6 +35,8 @@ it("shows approximate weekly totals and their sources, or says why there are no 
   expect(el.textContent).not.toContain("Couldn't read");
   await draw(undefined);
   expect(el.textContent).toContain("Reopen Your site to read this week's plays.");
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Show visitors what\'s hot"]')!.click());
+  expect(sent).toEqual([{ op: "hot", hot: false }]);
 });
 afterEach(() => {
   act(() => root?.unmount());

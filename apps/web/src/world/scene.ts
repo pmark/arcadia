@@ -15,7 +15,7 @@ import { Weather } from "./weather.ts";
 export interface SceneOptions {
   still: boolean;
   /** A project tapped from afar, or null to go back up. */
-  onPick: (slug: string | null) => void;
+  onPick: (slug: string | null, bot?: string) => void;
   /** A tap on nothing to go to: open ground, or the place the view is already at. */
   onPlain: () => void;
   /** The operator took hold of the view. */
@@ -90,6 +90,10 @@ const along = (n: number, total: number) => 0.04 + 0.94 * (n / total);
 const NO_GOAL = 0.35;
 const placeOf = (rover: Rover) => (rover.total > 0 ? along(rover.done, rover.total) : rover.state === "arrived" ? 0.98 : NO_GOAL);
 const startOf = (rover: Rover) => (rover.total > 0 ? along(rover.from, rover.total) : rover.justArrived ? NO_GOAL : placeOf(rover));
+/** Robots one site has room for; the list has them all. */
+const CREW = 12;
+/** How far off the view stands from one part of a site. */
+const PART = { base: { wide: 36, tall: 60 }, rover: { wide: 19, tall: 30 }, bot: { wide: 8, tall: 13 } };
 const PALETTE = ["#ff7d5e", "#5fd0b5", "#a98bff", "#6cb4ff", "#c5d86d", "#ff9fc0", "#f0b46a"];
 const DUST = "#f0c3ad";
 /** How far the view reaches; more when it stands farther off. */
@@ -134,6 +138,10 @@ export class RoverScene {
   private last = 0;
   private clock = 0;
   private focus: string | null = null;
+  /** What of that site: its "base", its "rover", one robot's id, or all of it. */
+  private part: string | null = null;
+  /** The ring under the robot in view. */
+  private readonly ring = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.06, 8, 40), new THREE.MeshBasicMaterial({ color: "#8ff0ff", toneMapped: false }));
   private yaw = 0;
   private pitch: number | null = null;
   private zoom = 1;
@@ -162,7 +170,9 @@ export class RoverScene {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.05;
-    this.scene.add(this.sun, this.sun.target, this.fill, this.homeSite, this.puffs.group, this.weather.group);
+    this.scene.add(this.sun, this.sun.target, this.fill, this.homeSite, this.puffs.group, this.weather.group, this.ring);
+    this.ring.rotation.x = Math.PI / 2;
+    this.ring.visible = false;
     this.homeSite.add(this.homeGround.mesh, this.home.group, this.homeBeacon.group, this.homePad.group, this.homeHit);
     this.home.group.scale.setScalar(2);
     this.scene.fog = this.weather.fog;
@@ -219,14 +229,19 @@ export class RoverScene {
   }
 
   /** Bring one rover close (home base is ""), or null for the whole plain. A rover the operator tapped answers with a hop. */
-  look(slug: string | null, tapped = false, quick = false) {
-    if (slug && tapped && !this.options.still) {
+  look(slug: string | null, tapped = false, quick = false, part: string | null = null) {
+    const near = slug !== null && slug === this.focus;
+    if (slug && tapped && !near && !this.options.still) {
       const unit = this.units.find((item) => item.slug === slug);
       if (unit) unit.hop = 1;
     }
-    if (slug === this.focus) return;
-    this.quick = quick;
+    if (near && part === this.part) return;
+    // From one part of a site to the next is a step, not a flight.
+    this.quick = quick || near;
     this.focus = slug;
+    this.part = part;
+    const unit = this.units.find((one) => one.slug === slug);
+    if (unit) this.staff(unit);
     this.yaw = 0;
     this.pitch = null;
     this.zoom = 1;
@@ -448,6 +463,33 @@ export class RoverScene {
     this.roads.forEach((road) => this.scene.add(road));
   }
 
+  /** The robots drawn: the first ones there is room for, and always the one in view. */
+  private shown({ slug, rover }: Unit): string[] {
+    const ids = rover.crew.map(({ id }) => id);
+    const drawn = ids.slice(0, CREW);
+    if (slug === this.focus && this.part && ids.indexOf(this.part) >= CREW) drawn[CREW - 1] = this.part;
+    return drawn;
+  }
+
+  private staff(unit: Unit) {
+    const { rover } = unit;
+    // Each session known by name has its own robot; an older host only counts them.
+    const short = rover.state === "short" && !rover.crew.length;
+    const ids = rover.crew.length ? this.shown(unit) : Array.from({ length: Math.min(rover.bots, 6) }, () => "");
+    const crew = JSON.stringify([short, ids]);
+    if (unit.crew.userData.crew !== crew) {
+      unit.crew.userData.crew = crew;
+      unit.crew.children.forEach((child) => !(child instanceof THREE.Sprite) && child.traverse(free));
+      unit.crew.clear();
+      if (!short) for (const id of ids) {
+        const bot = makeBot();
+        bot.userData.bot = id;
+        unit.crew.add(bot);
+      }
+      if (short) unit.crew.add(wishFor(this.wish));
+    }
+  }
+
   private fit(unit: Unit, rover: Rover) {
     const before = unit.rover;
     unit.rover = rover;
@@ -465,14 +507,7 @@ export class RoverScene {
         return lamp;
       });
     }
-    const bots = rover.state === "short" ? 0 : Math.min(rover.bots, 6);
-    if (unit.crew.children.length !== (rover.state === "short" ? 1 : bots) || (rover.state === "short") !== !!unit.crew.userData.wish) {
-      unit.crew.children.forEach((child) => !(child instanceof THREE.Sprite) && child.traverse(free));
-      unit.crew.clear();
-      unit.crew.userData.wish = rover.state === "short";
-      for (let i = 0; i < bots; i++) unit.crew.add(makeBot());
-      if (rover.state === "short") unit.crew.add(wishFor(this.wish));
-    }
+    this.staff(unit);
     const kind = rover.state === "crevasse" || rover.state === "hill" ? rover.state : null;
     if (kind && (unit.feature?.kind !== kind || before.done !== rover.done || before.total !== rover.total)) {
       // Moved on but still stuck: the same trouble, already open, at the new place.
@@ -564,6 +599,9 @@ export class RoverScene {
     for (const beacon of [this.homeBeacon, ...this.units.map((unit) => unit.beacon)]) beacon.group.scale.set(1 + 2 * this.high, 1 + 3 * this.high, 1 + 2 * this.high);
     this.homeBeacon.step(home && !(home.front === MERGE && this.homePad.ships.length) ? (home.later ? "lantern" : "beacon") : "off", this.clock, dt, night, false, this.options.still);
     for (const { pad, site } of [{ pad: this.homePad, site: this.homeSite }, ...this.units]) this.launch(pad, site, dt, jump);
+    const bot = this.botInView();
+    this.ring.visible = !!bot;
+    if (bot) bot.getWorldPosition(this.ring.position).setY(this.ring.position.y + 0.08);
     this.puffs.step(jump ? 1000 : dt);
     this.frameCamera(jump ? 1000 : dt);
     this.renderer.render(this.scene, this.camera);
@@ -672,8 +710,8 @@ export class RoverScene {
       const side = i % 2 ? -1 : 1;
       const turn = i * 2.6 + 0.8;
       const behind = 0.2 + (i >> 1) * 1.3;
-      const x = broken ? spot.x + Math.cos(turn) * 1.95 : spot.x - spot.dx * behind - spot.dz * side * 1.9;
-      const z = broken ? spot.z + Math.sin(turn) * 1.95 : spot.z - spot.dz * behind + spot.dx * side * 1.9;
+      const x = broken ? spot.x + Math.cos(turn) * 2.7 : spot.x - spot.dx * behind - spot.dz * side * 1.9;
+      const z = broken ? spot.z + Math.sin(turn) * 2.7 : spot.z - spot.dz * behind + spot.dx * side * 1.9;
       child.position.set(x, y(x, z) + (still ? 0 : Math.abs(Math.sin(this.clock * (broken ? 6 : 3.4) + i * 1.7)) * 0.16), z);
       child.rotation.y = broken ? Math.atan2(z - spot.z, spot.x - x) : Math.atan2(-spot.dz, spot.dx);
     });
@@ -691,6 +729,47 @@ export class RoverScene {
       unit.storm.rotation.y = still ? 0 : this.clock * 0.4;
     }
     (unit.tracks.geometry).setDrawRange(0, Math.floor(clamp(unit.t, 0, 1) * TRACK_PARTS) * 12);
+  }
+
+  private botInView(): THREE.Object3D | null {
+    if (!this.part) return null;
+    return this.units.find(({ slug }) => slug === this.focus)?.crew.children.find(({ userData }) => userData.bot === this.part) ?? null;
+  }
+
+  /** Where one part of a site is, how far off to stand and from which side; null for all of the site. */
+  private partView(unit: Unit | undefined, to: THREE.Vector3): { distance: number; facing: number | null } | null {
+    if (!unit || !this.part) return null;
+    const size = this.tall ? "tall" : "wide";
+    const { group } = unit.model;
+    const bot = this.botInView();
+    let distance: number = PART.rover[size];
+    let facing: number | null = null;
+    if (this.part === "base") {
+      // All its infrastructure: the base itself, a camp small and a city wide, and the plans in its yard.
+      const home = unit.base.children[0].position;
+      const reach = lerp(5, 14, Math.min(1, unit.rover.base.parts.length / 14));
+      const all = new THREE.Box2(new THREE.Vector2(home.x - reach, home.z - reach), new THREE.Vector2(home.x + reach, home.z + reach));
+      for (const { position } of unit.yard.children) all.expandByPoint(new THREE.Vector2(position.x - 3, position.z - 3)).expandByPoint(new THREE.Vector2(position.x + 3, position.z + 3));
+      to.set((all.min.x + all.max.x) / 2, home.y, (all.min.y + all.max.y) / 2);
+      distance = (PART.base[size] * all.min.distanceTo(all.max)) / 40;
+      to.y += 3;
+    } else if (bot) {
+      to.copy(bot.position);
+      // From outside, a little ahead: its face, with the rover behind it.
+      const { dx, dz } = unit.trail.at(unit.t);
+      const [ox, oz] = [bot.position.x - group.position.x, bot.position.z - group.position.z];
+      const far = Math.hypot(ox, oz) || 1;
+      facing = Math.atan2(ox / far + dx * 0.9, oz / far + dz * 0.9);
+      distance = PART.bot[size];
+      to.y += 0.7;
+    } else {
+      to.copy(group.position);
+      to.y += 1.2;
+    }
+    to.add(unit.site.position);
+    // Upright, the words cover the foot of the picture: what matters stands above them.
+    to.y -= distance * (this.tall ? 0.17 : 0.03);
+    return { distance, facing };
   }
 
   /** What the view looks at from high up: the sites, home base with them. */
@@ -714,11 +793,15 @@ export class RoverScene {
     const pitch = this.pitch ?? this.basePitch;
     const place = unit?.rover.place ?? 0;
     // On a wide screen the trail runs across the view; upright, away from it.
-    const facing = unit ? -headingOf(place) - (tall ? 1.3 : 0.4) : 0;
-    const yaw = facing + this.yaw + (this.options.still || this.dragging ? 0 : Math.sin(this.clock * 0.11) * 0.08);
     const to = new THREE.Vector3();
+    const close = this.partView(unit, to);
+    const facing = close?.facing ?? (unit ? -headingOf(place) - (tall ? 1.3 : 0.4) : 0);
+    const yaw = facing + this.yaw + (this.options.still || this.dragging ? 0 : Math.sin(this.clock * 0.11) * 0.08);
     let distance: number;
-    if (site) {
+    if (close) {
+      this.gaze = 0;
+      distance = close.distance * this.zoom;
+    } else if (site) {
       to.copy(site.position);
       const flying = Math.max(0, ...(unit?.pad ?? this.homePad).ships.map(({ flight }) => (flight === null ? 0 : liftOf(flight))));
       this.gaze = dt > 1 ? 0 : lerp(this.gaze, Math.min(flying, 46) * 0.65, Math.min(1, dt * 1.6));
@@ -743,12 +826,14 @@ export class RoverScene {
     this.eye.lerpVectors(this.fromEye, eye, k);
     this.target.lerpVectors(this.fromTarget, to, k);
     // From one site to another it rises over the plain between them, and comes down again.
-    const hop = Math.min(this.fromTarget.distanceTo(to), 900) * 0.2 * Math.sin(Math.PI * k);
+    const way = this.fromTarget.distanceTo(to);
+    // Within a site it stays low.
+    const hop = (way < 60 ? 0 : Math.min(way, 900)) * 0.2 * Math.sin(Math.PI * k);
     if (site && this.fromEye.y < 200) this.eye.y += hop;
-    this.eye.y = Math.max(this.eye.y, landAt(this.eye.x, this.eye.z, this.land) + 3);
+    this.eye.y = Math.max(this.eye.y, landAt(this.eye.x, this.eye.z, this.land) + (close && k > 0.9 ? 1 : 3));
     const far = this.eye.distanceTo(this.target);
     this.high = smooth(far, 140, 520);
-    this.camera.near = clamp(far * 0.03, 1, 40);
+    this.camera.near = clamp(far * 0.03, 0.3, 40);
     this.camera.far = Math.max(REACH, far * 2);
     this.camera.updateProjectionMatrix();
     this.camera.position.copy(this.eye);
@@ -808,6 +893,18 @@ export class RoverScene {
       const hits = ray.intersectObjects(areas, false).map((hit) => ({ slug: hit.object.userData.slug as string, off: aside(hit) }));
       return hits.sort((a, b) => a.off - b.off)[0]?.slug ?? null;
     };
+    /** The robot tapped at the site in view, within a fingertip. */
+    const tappedBot = (event: PointerEvent): string | null => {
+      const unit = this.units.find(({ slug }) => slug === this.focus);
+      if (!unit) return null;
+      const box = this.canvas.getBoundingClientRect();
+      const off = (child: THREE.Object3D) => {
+        const at = child.getWorldPosition(this.eyeing).setY(this.eyeing.y + 0.6).project(this.camera);
+        return at.z > 1 ? Infinity : Math.hypot(((at.x + 1) / 2) * box.width - (event.clientX - box.left), ((1 - at.y) / 2) * box.height - (event.clientY - box.top));
+      };
+      const near = unit.crew.children.filter(({ userData }) => userData.bot).map((child) => ({ id: child.userData.bot as string, off: off(child) })).sort((a, b) => a.off - b.off)[0];
+      return near && near.off < 26 ? near.id : null;
+    };
     const redraw = () => this.options.still && this.settle();
     const closer = (by: number) => {
       const zoom = this.zoom * by;
@@ -819,6 +916,8 @@ export class RoverScene {
       this.zoom = clamp(zoom, 0.3, this.focus === null ? 1.25 : OUT);
       redraw();
     };
+    // On a phone a held finger would start a text selection, or its magnifier, over the scene.
+    for (const type of ["touchstart", "contextmenu", "selectstart"]) this.listen(this.canvas, type, (raw) => raw.preventDefault(), { passive: false });
     this.listen(this.canvas, "pointerdown", (raw) => {
       const event = raw as PointerEvent;
       this.options.onTouch();
@@ -855,9 +954,13 @@ export class RoverScene {
       const event = raw as PointerEvent;
       if (!points.delete(event.pointerId)) return;
       if (event.type === "pointerup" && travel <= 6) {
-        const slug = picked(event);
-        if (slug === null || slug === this.focus) this.options.onPlain();
-        else this.options.onPick(slug);
+        const bot = tappedBot(event);
+        if (bot) this.options.onPick(this.focus, bot);
+        const slug = bot ? null : picked(event);
+        if (!bot) {
+          if (slug === null || slug === this.focus) this.options.onPlain();
+          else this.options.onPick(slug);
+        }
       }
       if (!points.size) this.dragging = false;
     };
