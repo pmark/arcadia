@@ -182,6 +182,8 @@ ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
 
 Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHub (every 15 minutes and on Refresh), marking a step done when its pull request merges. Open http://127.0.0.1:3031/. A press keeps every rail: the OFF switch, project pause, one worker per project, the daily cap and the spend guard. Setup and details: [apps/web/README.md](apps/web/README.md) ("Launch workers from the Focus Board") and [docs/loop.md](docs/loop.md) ("Focus Board").
 
+While the service runs, it checks the sites and apps in your release watches every five minutes. Run `arcadia loop releases health` on the host to see confirmed problems, when each was first seen, and when it ended.
+
 **Finding the next step.** Zen and Focus show the same suggestion from the host. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
 
 Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.

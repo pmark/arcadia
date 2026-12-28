@@ -2,6 +2,14 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-live-product-response",
+      "asked": "A live product that stops answering is noticed within 30 minutes and ranked above everything else.",
+      "askedSource": "Notice when a live product breaks, Plan done-when",
+      "built": "The running Operator service samples release watches every five minutes and records confirmed outages and recovery.",
+      "missing": "Ranking confirmed customer harm above other work and routing it into investigation.",
+      "status": "open"
+    },
+    {
       "id": "NB-PPN-M01-BASELINE",
       "asked": "Document the verified claims, preview, predicted effect, baseline, comparison, review window, harm threshold and rollback.",
       "askedSource": "Prepare a PPN marketing experiment and monitoring checks, acceptance criterion 1",

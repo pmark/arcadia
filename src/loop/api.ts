@@ -86,6 +86,7 @@ import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
 import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
+import { checkProductHealth, readProductHealth } from "./productHealth.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
@@ -689,6 +690,14 @@ export class LoopApi {
    */
   async checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
     return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }) {
+    return checkProductHealth(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+  }
+
+  productHealth() {
+    return readProductHealth(this.store.stateDir);
   }
 
   /**

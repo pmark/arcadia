@@ -22,6 +22,7 @@ import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
 import { appStoreLookup, channelOf, publicSiteReader, siteWatch, type ReleaseWatch } from "../loop/releases.js";
+import { PRODUCT_HEALTH_INTERVAL_MS } from "../loop/productHealth.js";
 import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
@@ -839,6 +840,7 @@ export function registerLoopCommands(program: Command): void {
               quietNow: (now) => quietNow(loopApi.store.readConfig(), now) }
           : undefined,
         refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, releases: () => loopApi.checkReleases(), everyMinutes: boardRefreshMinutes() } : undefined,
+        productHealth: { check: () => loopApi.checkProductHealth(), everyMs: PRODUCT_HEALTH_INTERVAL_MS },
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
               list: githubOpenPrs,
@@ -1092,6 +1094,7 @@ interface OperatorAppModule {
     allowedHosts?: string[];
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
+    productHealth?: { check: () => Promise<unknown>; everyMs: number };
     prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => BackupHealth };
@@ -1374,6 +1377,15 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
         view.waiting.length === 0 ? "No finished work is waiting to reach customers." : "Finished, not yet with customers:",
         ...view.waiting.map((item) => `  ${item.product}: ${item.title}. Waits on ${whom[item.waitsOn]} since ${day(item.since)}. ${item.why}`)
       ]);
+    })());
+  common(releases.command("health").description("Show recorded live-product problems")
+    .option("--check", "Sample the public release watches before showing the record"))
+    .action((options: Opts & { check?: boolean }) => run(async () => {
+      const loopApi = api(options);
+      const record = options.check ? await loopApi.checkProductHealth() : loopApi.productHealth();
+      print(options, record, () => record.problems.length
+        ? record.problems.map((problem) => `${problem.project} ${problem.channel}: ${problem.reason} First seen ${problem.firstSeenAt}, confirmed ${problem.confirmedAt}, ${problem.endedAt ? `ended ${problem.endedAt}` : "ongoing"}.`)
+        : ["No confirmed live-product problems recorded."]);
     })());
   common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
     .action((options: Opts) => run(async () => {
