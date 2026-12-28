@@ -1,4 +1,4 @@
-import { focusAlerts, focusRecap, holdFocusCards, type FocusRecap, type FocusRequest, type FocusView } from "./focusFirewall.js";
+import { focusAlerts, focusHeldDates, focusRecap, holdFocusCards, type FocusRecap, type FocusRequest, type FocusView } from "./focusFirewall.js";
 import { WATCH_GAP_MINUTES, WATCH_PROCESS_STARTED_AT, type LoopStore } from "./store.js";
 import { triage, triageFacts, triageLevels, triageOn } from "./triage.js";
 import { rankReadyWork } from "./workPriority.js";
@@ -17,9 +17,11 @@ export function readFocus(store: LoopStore, env: NodeJS.ProcessEnv, now: Date): 
   const { focus, cards } = store.readCards();
   if (!focus) return null;
   const { kind, id, project, title, since, returnAt } = focus;
+  const order = focusOrder(store, env, now);
   return {
     period: { kind, id, project, title, since, returnAt },
-    alert: focusAlerts(focus, focusOrder(store, env, now), cards)[0] ?? null
+    alert: focusAlerts(focus, order, cards)[0] ?? null,
+    held: focusHeldDates(focus, order, cards)
   };
 }
 
@@ -29,7 +31,7 @@ export function startFocus(store: LoopStore, { minutes, ...target }: FocusReques
     if (file.focus) throw new Error("End the current focus before protecting another step.");
     const period = { ...target, since: now.toISOString(), returnAt: new Date(now.getTime() + minutes * 60_000).toISOString() };
     file.focus = { ...period, lastWatch: null, gaps: [], interrupted: [], held: [] };
-    return { period, alert: null };
+    return { period, alert: null, held: [] };
   });
 }
 
@@ -63,6 +65,9 @@ export function finishFocus(store: LoopStore, since: string, env: NodeJS.Process
     holdFocusCards(file);
     focus.held = focus.held.filter((id) => !urgent.has(id));
     const recap = focusRecap(file, focus, now.toISOString(), WATCH_GAP_MINUTES * 60_000, WATCH_PROCESS_STARTED_AT);
+    // A date-only decision comes back held, with its date.
+    const dated = new Map(focusHeldDates(focus, order, file.cards).map(({ cardId, dueAt }) => [cardId, dueAt]));
+    for (const entry of recap.held) if (dated.has(entry.id)) entry.dueAt = dated.get(entry.id);
     recap.unanswered = unanswered;
     recap.held.push(...returns.held);
     recap.recordsUnknown = returns.recordsUnknown;

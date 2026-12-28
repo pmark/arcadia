@@ -109,7 +109,7 @@ describe("protecting a focus", () => {
 
   it("keeps routine work out of the live view, shows a host-authorized interruption and opens the return summary", async () => {
     const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
-    const alert = { cardId: card.id, title: card.title, why: "Its consequence is due before your planned return.",
+    const alert = { cardId: card.id, title: card.title, why: "Its cost of waiting lands before your planned return.",
       dueAt: "2026-12-29T17:30:00.000Z", waitingCost: "Confirmation emails miss the launch." };
     const endFocus = vi.fn(async () => ({
       held: [{ id: "routine", title: "Routine update", project: "arcadia" }, { id: "blocker", title: "Blocker that can wait", project: "ppn" }],
@@ -122,6 +122,9 @@ describe("protecting a focus", () => {
     expect(document.querySelector("[role='alert']")?.textContent).toContain("Confirmation emails miss the launch.");
     expect(document.querySelector("[role='alert'] time")?.getAttribute("datetime")).toBe(alert.dueAt);
     expect(document.body.textContent).not.toMatch(/Routine update|Blocker that can wait|Private Practice Now/);
+    // Why the rest can wait, from the host's own firewall, before Check status.
+    expect(document.querySelector("[aria-label='Why this one']")?.textContent)
+      .toMatch(/Why the rest can wait.*1 decision is open; only the decision above can't wait; the rest is held\./);
     expect(endFocus).not.toHaveBeenCalled();
     await press("Review decision");
     expect(document.body.textContent).toContain("Short");
@@ -136,6 +139,30 @@ describe("protecting a focus", () => {
     expect(document.querySelector("[aria-label='Unknown coverage'] time")?.getAttribute("datetime")).toBe(CHANGED);
   });
 
+  it("says why the rest can wait for a host-kept focus before Check status, and shows a date-only decision as held with its date", async () => {
+    const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
+    const HELD_AT = "2026-12-29T17:00:00.000Z";
+    const held = [{ cardId: card.id, title: card.title, dueAt: HELD_AT }];
+    const endFocus = vi.fn(async () => ({ held: [{ id: card.id, title: card.title, project: "ppn", dueAt: HELD_AT }], unanswered: [], gaps: [] }));
+    await draw({ protectedFocus: async () => ({ period, alert: null, held }), endFocus });
+    onlyTheFocus();
+    const why = document.querySelector("[aria-label='Why this one']")!.textContent;
+    expect(why).toMatch(/Why the rest can wait.*1 decision is open; 1 decision is dated before your return with no cost of waiting recorded, so it is held\./);
+    // Project names and the decision itself stay behind Check status.
+    for (const name of ["Private Practice Now", "MIDI Opener", "Loop only", card.title]) expect(document.body.textContent).not.toContain(name);
+    await press("Check status");
+    const rest = document.querySelector("[aria-label='Everything else']")!;
+    expect(rest.textContent).toContain("Private Practice Now");
+    const row = [...rest.querySelectorAll("li")].find((li) => li.textContent?.startsWith(card.title))!;
+    expect(row.textContent).toMatch(/Held · dated .*, no cost of waiting recorded/);
+    expect(row.querySelector("time")?.getAttribute("datetime")).toBe(HELD_AT);
+    expect(document.querySelector("[role='alert']")).toBeNull();
+    await press("End focus");
+    const recapRow = [...document.querySelectorAll("li")].find((li) => li.textContent?.startsWith(card.title))!;
+    expect(recapRow.textContent).toContain("held, dated");
+    expect(recapRow.querySelector("time")?.getAttribute("datetime")).toBe(HELD_AT);
+  });
+
   it("starts from the calm screen's item in front and shows only the step, its outcome and why the rest can wait", async () => {
     adoptOneScreenLink("?one=1");
     await draw();
@@ -145,7 +172,8 @@ describe("protecting a focus", () => {
     expect(document.querySelector("h1")?.textContent).toBe("Add Terms and Refund pages");
     const text = document.body.textContent;
     expect(text).toContain("Open Number Trek to paying families: Families can pay and play on launch day.");
-    expect(text).toMatch(/other open steps wait, \d+ with a recorded return; 1 decision is open; the earliest recorded cost of waiting is Which confirmation email should new clients get\?/);
+    expect(text).toMatch(/other open steps wait, \d+ with a recorded return; 1 decision is open; the earliest recorded deadline is /);
+    expect(text).not.toContain(card.title);
     // The rest only when asked: every other project, who has it and when it comes back, or that it isn't known.
     expect(text).not.toContain("Private Practice Now");
     await press("Check status");
@@ -160,7 +188,7 @@ describe("protecting a focus", () => {
     expect(rows[3].textContent).toContain("Next in this project's start queue");
     expect(rows[4].textContent).toContain("Current commitment unknown");
     expect(status.querySelector("a")).toBeNull();
-    expect(rest.textContent).toContain("cost of waiting from");
+    expect(rest.textContent).toMatch(/dated .*, no cost of waiting recorded/);
     expect(rest.textContent).not.toContain("Add Terms and Refund pages");
     const results = await (vi.useRealTimers(), axe.run(document.querySelector(".protected-focus")!, { rules: { "color-contrast": { enabled: false } } }));
     expect(results.violations.map((v) => v.id)).toEqual([]);
