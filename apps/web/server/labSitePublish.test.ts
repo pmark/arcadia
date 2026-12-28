@@ -14,6 +14,7 @@ import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, changeLine
 import { operatorAppHandler } from "./host.ts";
 import { copyTemplate, createLab, type LabOptions } from "./lab.ts";
 import { BUILDS, OUT, expected, unexpected } from "./labSitePublish.ts";
+import { LOGIN_HELP } from "./siteDelivery.ts";
 import { WEB_TYPES, labSiteFixture, listFiles } from "../../../tests/fixtures/labSiteFixture.mjs";
 
 const template = fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
@@ -273,6 +274,21 @@ describe("Publish", () => {
       const refused = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
       expect(refused.body.message).toMatch(/^my-lab is already live in Cloudflare at another address, so nothing was sent;/);
       expect(fake.wrangler.mock.calls.at(-1)![0]).toEqual(["deployments", "status", "--json", "--name", "my-lab", "--config", "wrangler.jsonc"]);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("finds Wrangler where the Connect Cloudflare guide installs it, though Arcadia's own PATH has neither it nor Node", async () => {
+    const home = mkdtempSync(join(tmpdir(), "guide-home-"));
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    // Signed out, so Publish stops after its first call and nothing is ever sent.
+    writeFileSync(join(home, ".local/bin/wrangler"), "#!/usr/bin/env node\nconsole.error('You are not authenticated.');\nprocess.exit(1);\n", { mode: 0o755 });
+    const h = await host(fixtureLab(), { delivery: { env: { HOME: home, PATH: "/nowhere" } } });
+    try {
+      const ready = await h.post(LAB_SITE_PUBLISH_PATH, { op: "review", address: target });
+      const stopped = await h.post(LAB_SITE_PUBLISH_PATH, { op: "confirm", confirmation: ready.body.confirmation });
+      expect(stopped.body.message).toBe(LOGIN_HELP);
     } finally {
       h.close();
     }

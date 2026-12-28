@@ -27,7 +27,7 @@ async function open(browser: Browser, width: number, height: number, scheme: "li
     }
   });
   if (publish) {
-    const site = await fixtureLabSite().open();
+    const site = { ...await fixtureLabSite().open(), siteName: "lab" };
     const preview = { ...await fixtureLabSite().preview(), href: "/private-preview/" };
     const address = "https://lab.example.workers.dev/";
     await context.route(`${ORIGIN}${OPERATOR_API_PREFIX}/**`, async (route) => {
