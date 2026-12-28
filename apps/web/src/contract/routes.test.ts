@@ -25,8 +25,30 @@ describe("operator routes", () => {
     // Server-side only: picture bytes, the coordinator's step rewrite and its draft_plan save (no HTTP route on purpose).
     // A Project's icon bytes are served outside it too (handler.ts, PROJECT_ICON_PATH).
     const notRoutes = new Set(["artifactUrl", "readArtifact", "readProjectIcon", "reviseStep", "savePlan"]);
-    const verbs = Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)).sort();
+    const liveFocus = ["beginFocus", "endFocus", "protectedFocus"];
+    const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveFocus].sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
+  });
+
+  it("uses the live host for focus and requires a matching start time to end it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-focus-routes-"));
+    try {
+      const api = new LoopApi(dir, {});
+      api.importBoard({ title: "Focus", projects: [{ slug: "ppn", title: "PPN" }], steps: [
+        { code: "PPN-1", project: "ppn", kind: "you", title: "Check intake" }
+      ] });
+      const source = createLoopSource(api, { conversationsDir: join(dir, "conversations") });
+      const query = new URLSearchParams();
+      const target = { project: "ppn", kind: "step", id: "PPN-1", minutes: 25 };
+      expect(() => ROUTES.beginFocus.call(source, {}, query, { ...target, minutes: 0 })).toThrow(/planned return/);
+      const { period } = await ROUTES.beginFocus.call(source, {}, query, target);
+      expect(await ROUTES.protectedFocus.call(source)).toMatchObject({ period });
+      await expect(ROUTES.endFocus.call(source, {}, query, { since: "2026-12-01T00:00:00Z" })).rejects.toThrow(/changed/);
+      await expect(ROUTES.endFocus.call(source, {}, query, { since: period.since })).resolves.toMatchObject({ held: [] });
+      await expect(ROUTES.protectedFocus.call(source)).resolves.toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("exposes shared priority as a read and supports a host without ranking evidence", async () => {
