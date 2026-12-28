@@ -68,6 +68,8 @@ export interface Base {
 
 export interface Rover {
   slug: string;
+  /** Its place in the portfolio, from 1: where its site lies, however many are drawn. */
+  place: number;
   name: string;
   brand: Brand | null;
   state: RoverState;
@@ -257,7 +259,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     from.map((front) => ({ key: front.key, ...askWords(front, portfolio.projects, fallback), later: later.has(front.key) })).sort((a, b) => Number(a.later) - Number(b.later));
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
   const known = slugs;
-  const rovers = portfolio.projects.map((project): Rover => {
+  const rovers = portfolio.projects.map((project, order): Rover => {
     const status = statusOf.get(project.slug);
     const here = fronts.filter((front) => slugsOf(front).includes(project.slug));
     const now = here.filter((front) => !later.has(front.key));
@@ -276,6 +278,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     const words = front ? askWords(front, portfolio.projects, SAID[state]) : { title: has && (state === "broken" || state === "hill") ? has.said : saidOf(state, project, status) };
     return {
       slug: project.slug,
+      place: order + 1,
       name: project.title,
       brand: project.brand,
       state,

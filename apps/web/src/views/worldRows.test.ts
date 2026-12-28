@@ -4,7 +4,7 @@ import type { Rover } from "./world.ts";
 import { FACTS, factOf, looksLike } from "./worldRows.ts";
 
 const now = new Date("2026-12-27T18:00:00Z");
-const empty: Rover = { slug: "a", name: "A", brand: null, state: "still", you: false, later: false, front: null, more: 0, asks: [], bots: 0, built: 0, base: { stage: "camp", parts: [], measured: true }, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "", lastDoneAt: null };
+const empty: Rover = { place: 1, slug: "a", name: "A", brand: null, state: "still", you: false, later: false, front: null, more: 0, asks: [], bots: 0, built: 0, base: { stage: "camp", parts: [], measured: true }, plans: { running: 0, next: 0, drafts: 0 }, upNext: null, tied: [], pad: { ready: [], landed: [] }, reached: null, released: null, goal: null, done: 0, total: 0, from: 0, justArrived: false, said: "", lastDoneAt: null };
 const all = (rover: Rover) => FACTS.map(({ key }) => factOf(rover, key, now, "UTC"));
 
 describe("the list's facts", () => {

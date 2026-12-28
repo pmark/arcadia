@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, Portfolio, ProjectWorkStatus, Trouble } from "../contract/operator.ts";
-import { careOf, decisionOf } from "./decision.ts";
+import { careFor, careOf, decisionOf } from "./decision.ts";
 import { withStopped } from "./one.ts";
 
 const card = (over: Partial<DecisionCard>): DecisionCard => ({ id: "c", project: "shop", taskId: null, kind: "needs-you", questionKey: "q", title: "Which picture goes first?", body: "", links: [], options: [{ id: "a", label: "The garden", consequence: "" }, { id: "b", label: "The fence", consequence: "" }], recommended: null, createdAt: "2026-12-01T00:00:00Z", batchId: null, answer: null, ...over });
@@ -28,6 +28,25 @@ describe("a request as one decision", () => {
     expect(careOf({ ...permit, plain: { ...plain, cost: "Unknown", undo: "Unknown" } }, yes)).toBe("Arcadia can't tell what it costs. Arcadia can't tell whether it can be undone.");
     const deploy = put(card({ title: "Publish the new page?", recommended: "a" }));
     expect([deploy.care !== "", deploy.confirm]).toEqual([true, true]);
+  });
+
+  it("asks twice for a price in the title, and for any other answer that is weighty or always deliberate", () => {
+    const price = put(card({ title: "Renew the address for $12?", options: [{ id: "a", label: "Renew it", consequence: "" }], recommended: "a" }));
+    expect([price.care !== "", price.confirm]).toEqual([true, true]);
+    const twice = (one: DecisionCard) => {
+      const decision = put(one);
+      return decision.others.map((choice) => careFor(decision, { kind: "answer", card: one, choice }).twice);
+    };
+    expect(twice(card({}))).toEqual([false, false]);
+    expect(twice(card({ plain: { ...plain, tier: "always-ask" } }))).toEqual([true, true]);
+    expect(twice(card({ options: [{ id: "a", label: "Wait", consequence: "" }, { id: "b", label: "Send it to customers", consequence: "" }] }))).toEqual([false, true]);
+  });
+
+  it("asks once about stopped work that has its own card already", () => {
+    const stopped: Trouble = { taskId: "t1", title: "Add the new photos", who: "nobody", canRetry: true };
+    const portfolio = { projects: [{ slug: "shop", title: "Shop", troubles: [stopped] }] } as unknown as Portfolio;
+    const own = card({ kind: "failed", taskId: "t1" });
+    expect(withStopped([{ kind: "ask", key: "card:c", card: own }], portfolio, [])).toHaveLength(1);
   });
 
   it("asks to try again what stopped with nobody on it, and shows it when another try won't help", () => {

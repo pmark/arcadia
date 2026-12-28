@@ -195,6 +195,8 @@ describe("a portfolio larger than the scene", () => {
     const drawn = drawnRovers(rovers).map(({ slug }) => slug);
     expect(drawn).toHaveLength(DRAWN);
     expect(drawn.slice(-2)).toEqual(["p13", "p14"]);
+    // A site lies by its place in the portfolio, so who else is drawn never moves it.
+    expect(drawnRovers(rovers).at(-1)!.place).toBe(names.indexOf("p14") + 1);
     expect(drawn).toEqual([...drawn].sort((a, b) => names.indexOf(a) - names.indexOf(b)));
   });
 

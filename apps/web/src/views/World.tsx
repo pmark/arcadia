@@ -21,9 +21,10 @@ import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
 import { Decide, SomethingElse, useSay } from "./Decide.tsx";
+import { usePendingAnswer } from "../client/answerSoon.ts";
 import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches } from "../client/launches.ts";
 import { groundedWords, sequenceWords, withLaunches } from "./launching.ts";
-import { decisionOf, waitKey, type Does } from "./decision.ts";
+import { careFor, decisionOf, waitKey, type Does } from "./decision.ts";
 import { frontUrgent, inPlainWords, pickFront } from "./one.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
@@ -205,6 +206,8 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
   // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
   const busy = !!lost || sheet || elsewhere || refused !== null;
+  // A launch waits while an answer can still be undone, so its Undo stays in reach.
+  const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
   const bump = useBump();
   const stops = world ? tourOf({ world, projects, drawn, handled, releases, now: new Date() }) : [];
@@ -213,7 +216,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const touring = !busy && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
   const tour = useTour(stops, !quiet && touring && !held && !cheer.length);
   // What merges while the operator is here is seen first: each project's own launch, then on as before.
-  const launched = !busy && cheer.length ? cheer[0] : null;
+  const launched = !busy && !undoing && cheer.length ? cheer[0] : null;
   const stop = launched ?? (touring ? tour.stop : null);
   // Followed one by one, each keeps the view for a while; from above they all go as soon as each is confirmed.
   useEffect(() => {
@@ -224,9 +227,9 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   useEffect(() => hearLanded(flow), [flow]);
   const next = launches.find(({ state }) => state === "sending") ?? launches.find(underWay) ?? null;
   const counting = useSteady(next && (drawn.some(({ slug }) => slug === next.pr.project) ? next.pr.project! : HOME));
-  const launching = !busy && (!!next || cheer.length > 0);
-  const grounded = launching ? null : groundedWords(launches, projects, flow);
-  const over = launches.length > 0 && !next && !cheer.length && !grounded;
+  const launching = !busy && !undoing && (!!next || cheer.length > 0);
+  const grounded = launching || undoing ? null : groundedWords(launches, projects, flow);
+  const over = !undoing && launches.length > 0 && !next && !cheer.length && !grounded;
   useEffect(() => {
     if (!over) return;
     // The host's list is read before this, so what it just confirmed has had its launch.
@@ -335,7 +338,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     setSure(null);
     if (does.kind === "open") return open(decision!.key);
     // An answer from "Something else" is as deliberate as the first one.
-    if (elsewhere && decision!.confirm) return setSure({ id: id!, does });
+    if (elsewhere && careFor(decision!, does).twice) return setSure({ id: id!, does });
     say(does);
   };
   /** Sends an agent to each, then says only what didn't start. */

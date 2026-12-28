@@ -40,7 +40,7 @@ const sentenceOf = (text: string) => (/[.?!]$/.test(text) ? text : `${text}.`);
 const small = (text: string) => text.charAt(0).toLowerCase() + text.slice(1).replace(/[.]+$/, "");
 
 /** Words in a card that carries no facts of its own, but may cost, reach people or destroy. */
-const WEIGHTY = /\b(?:pay|buy|purchase|charge|invoice|refund|spend|\$\d|publish|deploy|release|go(?:es)? live|customers?|subscribers?|send(?:s|ing)?|email|delete|remove|erase|production)\b/i;
+const WEIGHTY = /\$\s?\d|\b(?:pay|buy|purchase|charge|invoice|refund|spend|publish|deploy|release|go(?:es)? live|customers?|subscribers?|send(?:s|ing)?|email|delete|remove|erase|production)\b/i;
 
 /** What to know before saying yes, from the card's own facts. A harmless one says nothing. */
 export function careOf(card: DecisionCard, choice: Pick<ZenChoice, "label" | "consequence">): string {
@@ -71,7 +71,7 @@ function askOf(card: DecisionCard, key: string, projects: ProjectSummary[]): Dec
   const recommended = all.find((choice) => choice.optionId !== null && choice.optionId === card.recommended && choice !== safe);
   const left = all.filter((choice) => choice !== safe);
   const go = recommended ?? (safe || left.length === 1 ? left[0] : undefined);
-  if (!go) return { ...base, yes: SHOW, others: all };
+  if (!go) return { ...base, confirm: view.confirm, yes: SHOW, others: all };
   const care = go.optionId === null ? "" : careOf(card, go);
   return {
     ...base,
@@ -82,6 +82,13 @@ function askOf(card: DecisionCard, key: string, projects: ProjectSummary[]): Dec
     no: safe && { label: safe.label, does: does(safe) },
     others: all.filter((choice) => choice !== go && choice !== safe)
   };
+}
+
+/** What to know before one of the card's other answers, and whether to ask for it twice: the first answer's own warning isn't about these. */
+export function careFor(decision: Decision, does: Does): { care: string; twice: boolean } {
+  if (does.kind !== "answer") return { care: "", twice: false };
+  const care = does.choice.optionId === null ? "" : careOf(does.card, does.choice);
+  return { care, twice: decision.confirm || (care !== "" && !does.card.plain?.request) };
 }
 
 /** What the wait before an answer goes, with its Undo, is kept under (client/answerSoon.ts). */

@@ -16,9 +16,12 @@ import { AskBox } from "../components/AskBox.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
-import { waitKey, type Decision, type Does } from "./decision.ts";
+import { careFor, waitKey, type Decision, type Does } from "./decision.ts";
 import { draftKeyOf, Reply } from "./One.tsx";
 import { zenResult } from "./zen.ts";
+
+/** A page that slept through the wait never sends late: the question comes back instead. */
+const SLEPT = "You were away, so nothing was sent.";
 
 /** Sends one answer after the usual wait with Undo. A start the host refused comes back through `onRefused`. */
 export function useSay(projects: ProjectSummary[], onRefused: (words: string) => void): (does: Exclude<Does, { kind: "open" }>) => void {
@@ -27,9 +30,8 @@ export function useSay(projects: ProjectSummary[], onRefused: (words: string) =>
   const bump = useBump();
   return useCallback((does) => {
     const generation = homeReadGeneration();
-    // A page that slept through the wait asks again rather than sending late.
     const fresh = () => {
-      if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering this request.");
+      if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error(SLEPT);
     };
     if (does.kind === "retry") {
       answerSoon({ cardId: does.key, optionId: "retry", label: "A fresh agent takes it on.", consequence: "" }, async () => {
@@ -86,14 +88,16 @@ export function Decide({ decision, project, sure, onSure, onSay, onOpen, onLater
     return () => window.clearTimeout(timer);
   }, [sent]);
   const failed = soon?.kind === "failed";
+  const slept = soon?.kind === "failed" && soon.error.message === SLEPT;
+  const care = sure ? careFor(decision, sure).care : decision.care;
   const result = failed ? "That didn't go through." : soon ? soon.pending.label : sent;
   const { yes, no } = decision;
   const label = sure?.kind === "answer" ? sure.choice.label : yes.label;
   const press = (does: Does) => (does.kind === "open" ? onOpen() : decision.confirm && does === yes.does ? onSure(does) : onSay(does));
   const buttons = result !== null ? (
     <>
-      {failed && <button type="button" className="btn btn-primary btn-large" onClick={() => void sendNow(id)}>Try again</button>}
-      {(failed || soon?.kind === "waiting") && <button type="button" className="btn btn-large" onClick={() => undoAnswer(id)}>{failed ? "Cancel" : "Undo"}</button>}
+      {failed && !slept && <button type="button" className="btn btn-primary btn-large" onClick={() => void sendNow(id)}>Try again</button>}
+      {(failed || soon?.kind === "waiting") && <button type="button" className="btn btn-large" onClick={() => undoAnswer(id)}>{slept ? "Ask me again" : failed ? "Cancel" : "Undo"}</button>}
     </>
   ) : sure ? (
     <>
@@ -121,7 +125,7 @@ export function Decide({ decision, project, sure, onSure, onSay, onOpen, onLater
         </h2>
         {failed && soon.kind === "failed" && <p className="t-small">{soon.error.message}</p>}
         {result === null && !sure && decision.line && <p>{decision.line}</p>}
-        {result === null && decision.care && <p className="world-care">{decision.care}</p>}
+        {result === null && care && <p className="world-care">{care}</p>}
         <div className="world-three">{buttons}</div>
       </section>
     </Scope>

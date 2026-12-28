@@ -92,6 +92,8 @@ const placeOf = (rover: Rover) => (rover.total > 0 ? along(rover.done, rover.tot
 const startOf = (rover: Rover) => (rover.total > 0 ? along(rover.from, rover.total) : rover.justArrived ? NO_GOAL : placeOf(rover));
 const PALETTE = ["#ff7d5e", "#5fd0b5", "#a98bff", "#6cb4ff", "#c5d86d", "#ff9fc0", "#f0b46a"];
 const DUST = "#f0c3ad";
+/** How far the view reaches; more when it stands farther off. */
+const REACH = 14_000;
 /** How long the view glides from one place to the next. */
 const GLIDE_S = 3.8;
 /** And to a launch, which doesn't wait. */
@@ -104,7 +106,7 @@ const IN = 0.62;
 export class RoverScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(40, 1, 1, 14000);
+  private readonly camera = new THREE.PerspectiveCamera(40, 1, 1, REACH);
   private readonly sun = new THREE.DirectionalLight("#fff0dc", 3);
   private readonly fill = new THREE.HemisphereLight("#cfe0f5", "#6b3a55", 1);
   private plain: THREE.Group | null = null;
@@ -178,7 +180,7 @@ export class RoverScene {
   /** The newest facts. The first ones start from where the operator left off, and drive to now. */
   update(world: World, replay: boolean) {
     if (this.gone) return;
-    const looks = ({ slug, name, brand }: Rover) => JSON.stringify([slug, name, brand?.accent, brand?.mark]);
+    const looks = ({ slug, name, place, brand }: Rover) => JSON.stringify([slug, name, place, brand?.accent, brand?.mark]);
     const places = world.rovers.map(looks).join();
     const placed = this.units.map(({ rover }) => looks(rover)).join();
     const first = !this.world;
@@ -189,7 +191,7 @@ export class RoverScene {
     // With no replay asked for, what merged earlier is over; motion off shows only that it has gone.
     const quiet = this.options.still || (first && !replay);
     // What merges while the operator is here waits for its report (liftoff).
-    this.units.forEach((unit, i) => this.stock(unit.pad, unit.rover.pad, `#${unit.model.color.getHexString()}`, (n) => padSpot(i + 1, n), quiet, !first));
+    this.units.forEach((unit) => this.stock(unit.pad, unit.rover.pad, `#${unit.model.color.getHexString()}`, (n) => padSpot(unit.rover.place, n), quiet, !first));
     this.stock(this.homePad, world.pad, "#6cb4ff", (n) => ({ x: 9 + (n % 2) * 8, z: -7 + (n >> 1) * 8 }), quiet, !first);
     this.link(world.rovers);
     this.home.pads(world.rovers.reduce((n, rover) => n + rover.bots, 0));
@@ -271,15 +273,15 @@ export class RoverScene {
       site.traverse(free);
     }
     const spread = this.tall ? TALL : WIDE;
-    this.units = rovers.map((rover, i) => {
+    this.units = rovers.map((rover) => {
       // What was here goes on where it was: how far it came, and the ground opening or closing before it.
       const was = before.get(rover.slug);
-      const color = rover.brand?.accent ?? PALETTE[i % PALETTE.length];
-      const place = i + 1;
+      const { place } = rover;
+      const color = rover.brand?.accent ?? PALETTE[(place - 1) % PALETTE.length];
       const trail = makeTrail(place);
       const model = makeRover(color);
       const sign = signOf(rover.brand, rover.name);
-      const landmark = makeLandmark(i, color, sign);
+      const landmark = makeLandmark(place - 1, color, sign);
       landmark.scale.setScalar(1.7);
       landmark.position.set(trail.end.x, flatAt(trail.end.x, trail.end.z) - 0.15, trail.end.z);
       const site = new THREE.Group();
@@ -449,8 +451,8 @@ export class RoverScene {
   private fit(unit: Unit, rover: Rover) {
     const before = unit.rover;
     unit.rover = rover;
-    this.build(unit, this.units.indexOf(unit) + 1);
-    this.honor(unit, this.units.indexOf(unit) + 1);
+    this.build(unit, rover.place);
+    this.honor(unit, rover.place);
     if (before.total !== rover.total || unit.lamps.length !== rover.total) {
       unit.lamps.forEach((lamp) => {
         unit.site.remove(lamp);
@@ -710,7 +712,7 @@ export class RoverScene {
     const site = unit?.site ?? (this.focus === HOME ? this.homeSite : null);
     this.basePitch = site ? (tall ? 0.27 : 0.2) : tall ? 0.36 : 0.27;
     const pitch = this.pitch ?? this.basePitch;
-    const place = unit ? this.units.indexOf(unit) + 1 : 0;
+    const place = unit?.rover.place ?? 0;
     // On a wide screen the trail runs across the view; upright, away from it.
     const facing = unit ? -headingOf(place) - (tall ? 1.3 : 0.4) : 0;
     const yaw = facing + this.yaw + (this.options.still || this.dragging ? 0 : Math.sin(this.clock * 0.11) * 0.08);
@@ -727,7 +729,8 @@ export class RoverScene {
     } else {
       const all = this.extent();
       const half = Math.tan((this.camera.fov * Math.PI) / 360);
-      const aim = (far: number) => to.set(all.x, 0, all.z + far * (tall ? 0.15 : 0.05));
+      const turn = facing + this.yaw;
+      const aim = (far: number) => to.set(all.x + Math.sin(turn) * far * (tall ? 0.15 : 0.05), 0, all.z + Math.cos(turn) * far * (tall ? 0.15 : 0.05));
       const base = Math.max(all.wide / (half * this.camera.aspect), (all.deep * Math.sin(pitch)) / half) * (tall ? 1.36 : 1.04);
       const spots = [{ x: 0, z: 0 }, ...this.units.map((one) => one.site.position)];
       const shape = { pitch, yaw: facing + this.yaw, half, aspect: this.camera.aspect, low: tall ? 0.25 : 0.9 };
@@ -746,6 +749,7 @@ export class RoverScene {
     const far = this.eye.distanceTo(this.target);
     this.high = smooth(far, 140, 520);
     this.camera.near = clamp(far * 0.03, 1, 40);
+    this.camera.far = Math.max(REACH, far * 2);
     this.camera.updateProjectionMatrix();
     this.camera.position.copy(this.eye);
     this.camera.lookAt(this.target);

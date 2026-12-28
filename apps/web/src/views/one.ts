@@ -85,6 +85,8 @@ export function withStopped(fronts: readonly Front[], portfolio: Portfolio, stat
     if (project.paused || project.unavailable || status?.cause === "off" || status?.cause === "stale") continue;
     for (const stopped of troublesIn(project, status)) {
       if (stopped.who !== "nobody") continue;
+      // Its own card already asks: one request, not two.
+      if (all.some((front) => (front.kind === "ask" || front.kind === "fix") && front.card.project === project.slug && front.card.taskId === stopped.taskId)) continue;
       const id = `task:${project.slug}:${stopped.taskId}`;
       const at = all.findIndex((front) => front.kind === "work" && front.work.id === id);
       if (at >= 0) all[at] = { ...(all[at] as Extract<Front, { kind: "work" }>), stopped };

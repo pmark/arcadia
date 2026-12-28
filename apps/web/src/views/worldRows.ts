@@ -5,7 +5,7 @@
  * drawing, so the list can't leave out something the scene shows.
  */
 import { sinceClock } from "../design/digest.ts";
-import type { Rover, RoverState, Stage } from "./world.ts";
+import type { Rocket, Rover, RoverState, Stage } from "./world.ts";
 
 export type FactKey = "goal" | "size" | "agents" | "plans" | "merge" | "steps" | "reached" | "released" | "last";
 
@@ -40,8 +40,11 @@ export function factOf(rover: Rover, key: FactKey, now: Date, timeZone?: string)
       return lines(bots > 0 && `${bots} working`);
     case "plans":
       return lines(plans.running > 0 && `${plans.running} running`, plans.next > 0 && `${plans.next} up next`, plans.drafts > 0 && `${plans.drafts} not started`, upNext && `Next: ${upNext}`);
-    case "merge":
-      return lines(pad.ready.length > 0 && `${pad.ready.length} ready to merge`, pad.landed.length > 0 && `${pad.landed.length} merged since you last looked`);
+    case "merge": {
+      const count = (...phases: Rocket["phase"][]) => pad.ready.filter(({ phase }) => phases.includes(phase)).length;
+      const [ready, sent, held] = [count(undefined), count("go", "wait"), count("held")];
+      return lines(ready > 0 && `${ready} ready to merge`, sent > 0 && `${sent} waiting for GitHub`, held > 0 && `${held} didn't merge`, pad.landed.length > 0 && `${pad.landed.length} merged since you last looked`);
+    }
     case "steps":
       return lines(built > 0 && String(built));
     case "reached":

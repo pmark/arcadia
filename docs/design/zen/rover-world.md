@@ -66,7 +66,8 @@ press (`views/decision.ts`, `views/Decide.tsx`):
 - Before a yes that costs money, reaches other people or can't be undone, one
   line says so from the card's own facts. A card without such facts whose words
   suggest it says that Arcadia can't tell. That one, and any the card itself
-  marks as always deliberate, is asked twice.
+  marks as always deliberate, is asked twice. The answers behind **Something
+  else** follow the same rule, each with its own warning.
 - Every answer waits a moment with **Undo**, as on the one calm screen.
 - Which question comes first is the request list's order, so better triage
   changes it with no change here.
@@ -182,7 +183,8 @@ beam asks a question; a rocket is finished work, waiting for a go.
 - The operator's own merges launch as "Launches" says. What merged while they
   were away lifts off when they come back.
 - The host notes a merge only when it made it or read it back from GitHub, and
-  keeps a week of them (`src/loop/prFlow.ts` `noteLanded`). It asks again after
+  keeps a week of them, at most the newest 40 (`src/loop/prFlow.ts`
+  `noteLanded`), so only those can lift off on a return. It asks again after
   a failed read or a restart. It doesn't note who merged, so no report says so.
 - Goals and releases stay at the site. One from the last week also gets its own
   report in the tour, right after its project's.
@@ -287,7 +289,8 @@ the sites spread deeper than wide.
 ## Without the scene
 
 The list stands in for the scene where there is no WebGL, where the library
-doesn't load or where drawing fails, with the same decision over it. At its top
+doesn't load or where drawing fails. Each request in it has **Open it**, where it is
+answered. At its top
 are three counts: what needs the operator (each request once, each finished
 change once), agents working, and releases that reached customers this week. The
 page's heading holds the whole scene in one sentence for a screen reader, and

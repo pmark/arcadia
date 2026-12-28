@@ -43,7 +43,8 @@ export interface Grounded {
 
 /** Who has a change that didn't launch, from the host's own record of it now. */
 function whoHas(one: Launch, now: FlowPr | undefined, canFix: boolean): string {
-  if (one.state === "waiting") return "GitHub hasn't confirmed it. If it does, it launches by itself.";
+  const theirs = !!now && (now.fixing || now.owner === "ellis" || now.owner === "author");
+  if (one.state === "waiting" && !theirs) return "GitHub hasn't confirmed it. If it does, it launches by itself.";
   if (!now) return "It's no longer on Arcadia's list of open changes.";
   if (now.owner === "operator" && now.stage === "ready") return "You can try it again.";
   if (now.fixing) return "An agent is fixing it. It comes back here when it's ready.";
@@ -57,16 +58,17 @@ export function groundedWords(launches: readonly Launch[], projects: Portfolio["
   const left = launches.filter(({ state }) => state === "held" || state === "waiting");
   if (!left.length || launches.some(underWay)) return null;
   const nowOf = (one: Launch) => flow.prs.find((pr) => launchKey(pr) === one.key);
+  const known = left.flatMap((one) => nowOf(one) ?? []);
   const held = left.filter(({ state }) => state === "held").flatMap((one) => nowOf(one) ?? []);
   return {
     at: left[0].pr.project ?? null,
     title: left.length === 1 ? `“${titleOf(left[0], projects)}” didn't launch.` : `${left.length} changes didn't launch.`,
     lines: left.map((one) => {
-      const why = one.state === "held" ? `${inPlainWords(one.line, projects, "GitHub wouldn't merge it yet.").title} ` : "";
+      const why = one.state === "held" ? `${/changed since you looked/i.test(one.line) ? "It changed after you looked, so nothing was merged." : inPlainWords(one.line, projects, "GitHub wouldn't merge it yet.").title} ` : "";
       const said = why + whoHas(one, nowOf(one), flow.canFix);
       return left.length === 1 ? said : `“${titleOf(one, projects)}”: ${said}`;
     }),
     again: held.filter((pr) => pr.owner === "operator" && pr.stage === "ready"),
-    fix: flow.canFix ? held.filter((pr) => pr.owner === "ellis" && pr.move === "fix" && !pr.fixing) : []
+    fix: flow.canFix ? known.filter((pr) => pr.owner === "ellis" && pr.move === "fix" && !pr.fixing) : []
   };
 }

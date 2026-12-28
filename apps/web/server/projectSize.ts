@@ -28,7 +28,11 @@ export function partsOf(paths: readonly string[]): number[] {
     let loose = 0;
     for (const file of files) {
       if (file.length - 1 <= depth) loose += 1;
-      else folders.set(file[depth], [...(folders.get(file[depth]) ?? []), file]);
+      else {
+        const inside = folders.get(file[depth]);
+        if (inside) inside.push(file);
+        else folders.set(file[depth], [file]);
+      }
     }
     for (const inside of folders.values()) {
       if (inside.length > code.length * SHARE && depth < DEEPEST && inside.some((file) => file.length - 1 > depth + 1)) look(inside, depth + 1);

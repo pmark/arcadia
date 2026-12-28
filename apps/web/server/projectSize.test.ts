@@ -12,6 +12,12 @@ describe("the parts of a project's code", () => {
     expect(partsOf([...files("src", 5), ...files("node_modules/x", 90), ...files("ios/Pods/y", 40), ...files("tests", 20), ...files("docs", 8), ...files("src/art", 20, "png"), "src/a.test.ts", ".github/run.sh"])).toEqual([5]);
   });
 
+  it("reads a very large folder without holding up the app", () => {
+    const started = performance.now();
+    expect(partsOf(files("src/big", 60_000))).toEqual([60_000]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("knows a new project from an empty one", () => {
     expect(partsOf(["README.md"])).toEqual([]);
     expect(partsOf(["index.html"])).toEqual([1]);
