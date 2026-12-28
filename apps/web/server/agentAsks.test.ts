@@ -44,10 +44,19 @@ it("keeps only recent Asks that wait for a choice, newest first, so an old backl
   const items = Array.from({ length: 25 }, (_, i) => ask(`agentask_${String(i).padStart(2, "0")}`, `2026-12-${String(1 + i).padStart(2, "0")}T00:00:00Z`));
   const log = ask("agentask_log", "2026-12-27T00:00:00Z", { intent: "log" });
   const done = ask("agentask_done", "2026-12-27T00:00:00Z", { intent: "complete" });
-  const kept = recentAsks([old, log, done, ...items], NOW, 30);
+  const inline = ask("agentask_auto", "2026-12-27T00:00:00Z", { intent: "auto" });
+  const kept = recentAsks([old, log, done, inline, ...items], NOW, 30);
   expect(kept).toHaveLength(20);
-  expect(kept[0].proposalId).toBe("agentask_24");
+  expect(kept[0].proposalId).toBe("agentask_auto");
   expect(kept.some((k) => ["agentask_old", "agentask_log", "agentask_done"].includes(k.proposalId))).toBe(false);
+});
+
+it("shows an inline Ask (intent auto), and a Project's own Asks even when others fill the portfolio's twenty", async () => {
+  const others = Array.from({ length: 22 }, (_, i) => ask(`agentask_p${i}`, `2026-12-27T${String(i).padStart(2, "0")}:00:00Z`, { project: "ppn" }));
+  const inline = ask("agentask_inline", "2026-12-20T00:00:00Z", { intent: "auto", project: "midi-opener" });
+  const { source } = setUp([...others, inline]);
+  expect(await source.cards({ open: true })).toHaveLength(20);
+  expect((await source.cards({ project: "midi-opener", open: true })).map((c) => c.id)).toEqual([`${ASK_CARD_PREFIX}agentask_inline`]);
 });
 
 it("shows a pending Ask as an open card that turns the weather amber", async () => {

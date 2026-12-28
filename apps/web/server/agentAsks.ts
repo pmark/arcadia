@@ -13,7 +13,8 @@
  * - Accept and Reject run the same two-phase `arcadia agent-ask settle`
  *   (preview, then apply with that preview's fingerprint) that the dashboard's
  *   buttons run. The operator's own press is the approval; anything the
- *   settlement refuses is refused here too.
+ *   settlement refuses is refused here too. The coordinator's answer_card
+ *   refuses Ask cards (coordinatorActions.ts), so chat never settles one.
  */
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -80,11 +81,14 @@ export function askCard(item: AgentAskPendingItem): DecisionCard {
   };
 }
 
-/** Intents that record something rather than ask the operator to choose: a log, a completion, an automatic settle. */
-const NOT_A_CHOICE = new Set(["log", "complete", "auto"]);
+/**
+ * Intents that record something rather than ask the operator to choose: a log or a completion.
+ * "auto" is not one: it is every natural-language or inline Ask's intent, and its gate always asks (src/ask/settlement.ts).
+ */
+const NOT_A_CHOICE = new Set(["log", "complete"]);
 
-/** Asks that wait for the operator's choice, newest first, inside the window, at most MAX_ASK_CARDS. */
-export function recentAsks(items: readonly AgentAskPendingItem[], now: Date, windowDays: number): AgentAskPendingItem[] {
+/** Asks that wait for the operator's choice inside the window, newest first. */
+export function waitingAsks(items: readonly AgentAskPendingItem[], now: Date, windowDays: number): AgentAskPendingItem[] {
   const since = now.getTime() - windowDays * 24 * 60 * 60 * 1000;
   return items
     .filter((item) => !NOT_A_CHOICE.has(item.intent))
@@ -92,9 +96,12 @@ export function recentAsks(items: readonly AgentAskPendingItem[], now: Date, win
       const at = Date.parse(item.createdAt);
       return Number.isFinite(at) && at >= since;
     })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, MAX_ASK_CARDS);
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
+
+/** The same, at most MAX_ASK_CARDS. */
+export const recentAsks = (items: readonly AgentAskPendingItem[], now: Date, windowDays: number): AgentAskPendingItem[] =>
+  waitingAsks(items, now, windowDays).slice(0, MAX_ASK_CARDS);
 
 export interface AskCardsOptions {
   read: PendingAskReader;
@@ -123,7 +130,7 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
     if (cache && at - cache.at < CACHE_MS) return cache.items;
     let read: AgentAskPendingItem[];
     try {
-      read = recentAsks(opts.read(), now(), windowDays);
+      read = waitingAsks(opts.read(), now(), windowDays);
     } catch {
       // An unreadable workspace hides Ask cards; every loop card still shows.
       read = cache?.items ?? [];
@@ -131,26 +138,32 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
     cache = { at, items: read };
     return read;
   };
-  const cards = () => items().filter((item) => !settling.has(item.proposalId)).map(askCard);
+  // The cap applies after the Project filter, so a Project's own view shows its newest Asks even when others' fill the portfolio's.
+  const asksFor = (project?: string) =>
+    items().filter((item) => !settling.has(item.proposalId) && (!project || item.project === project)).slice(0, MAX_ASK_CARDS).map(askCard);
+  const cards = () => asksFor();
   const matching = (query?: { project?: string; open?: boolean }) =>
     // Ask cards are always open (answer null), so an open-only or unfiltered list includes them; an answered-only list never does.
-    query?.open === false ? [] : cards().filter((card) => !query?.project || card.project === query.project);
+    query?.open === false ? [] : asksFor(query?.project);
 
   return {
     cards,
     api<T extends LoopApiLike>(api: T): T {
       const listCards: LoopApiLike["listCards"] = (query) => [...api.listCards(query), ...matching(query)];
       const withTiming = api.cardsWithWaitTiming?.bind(api);
-      const listProjects: LoopApiLike["listProjects"] = () => {
+      const withAskCounts = (list: ReturnType<LoopApiLike["listProjects"]>) => {
         const extra = new Map<string, number>();
         for (const card of cards()) extra.set(card.project, (extra.get(card.project) ?? 0) + 1);
-        return api.listProjects().map((p) => (extra.has(p.slug) ? { ...p, openCards: p.openCards + extra.get(p.slug)! } : p));
+        return list.map((p) => (extra.has(p.slug) ? { ...p, openCards: p.openCards + extra.get(p.slug)! } : p));
       };
+      const listProjects: LoopApiLike["listProjects"] = () => withAskCounts(api.listProjects());
+      const readable = api.readableProjects?.bind(api);
       return new Proxy(api, {
         get(target, key, receiver) {
           if (key === "listCards") return listCards;
           if (key === "cardsWithWaitTiming" && withTiming) return (query?: { project?: string; open?: boolean; limit?: number }) => [...withTiming(query), ...matching(query)];
           if (key === "listProjects") return listProjects;
+          if (key === "readableProjects" && readable) return () => withAskCounts(readable());
           const value = Reflect.get(target, key, receiver);
           return typeof value === "function" ? value.bind(target) : value;
         }
@@ -206,7 +219,8 @@ function runCliJson<T>(args: string[], timeoutMs: number): Promise<T> {
   const command = useSource ? tsx : process.execPath;
   const argv = [useSource ? sourceCli : built, ...args, "--json"];
   return new Promise((done, fail) => {
-    execFile(command, argv, { cwd: root, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+    // The activity log names who settled: the operator, through this app (the dashboard sets "dashboard").
+    execFile(command, argv, { cwd: root, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ARCADIA_SURFACE: "operator" } }, (error, stdout, stderr) => {
       type Envelope = { ok?: boolean; data?: T; error?: { message?: string } };
       let parsed: Envelope | null;
       try {
