@@ -530,6 +530,29 @@ describe("review fixes", () => {
     expect(existsSync(lock)).toBe(false);
   });
 
+  it("starts nothing when the timer was stopped while the tick waited", async () => {
+    const { api, launcher, state } = setup();
+    approvedPlanWithTasks(api, ["A"]);
+    const lock = path.join(state, "tick.lock");
+    writeFileSync(lock, "1 now\n");
+    const stopped = new AbortController();
+    setTimeout(() => { stopped.abort(); rmSync(lock); }, 400);
+    await api.tick({ launcher, provider: "claude", spendCheck: clear, tickLockWaitMs: 5_000, tickSignal: stopped.signal });
+    expect(launcher.started).toHaveLength(0);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("lets go of the lock when the settings can't be read after the wait", async () => {
+    const { api, launcher, state } = setup();
+    approvedPlanWithTasks(api, ["A"]);
+    const lock = path.join(state, "tick.lock");
+    writeFileSync(lock, "1 now\n");
+    setTimeout(() => { writeFileSync(path.join(state, "config.json"), "{"); rmSync(lock); }, 400);
+    await expect(api.tick({ launcher, provider: "claude", spendCheck: clear, tickLockWaitMs: 5_000 })).rejects.toThrow();
+    expect(launcher.started).toHaveLength(0);
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("starts nothing when the loop was turned off while the tick waited", async () => {
     const { api, launcher, state } = setup();
     approvedPlanWithTasks(api, ["A"]);

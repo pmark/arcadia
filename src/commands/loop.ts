@@ -674,7 +674,7 @@ export function registerLoopCommands(program: Command): void {
       // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
       await runLoopTimer({
         intervalMinutes: every,
-        tick: () => loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS }),
+        tick: () => loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS, tickSignal: controller.signal }),
         log: (line) => process.stdout.write(`${line}\n`),
         signal: controller.signal,
         newCode: await watchCode(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")),
