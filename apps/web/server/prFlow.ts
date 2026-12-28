@@ -601,7 +601,11 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         landed(repo, number, pr.title, slug);
         return { ok: true, line: `#${number} is already merged.`, view: patch(repo, number, null) };
       }
-      if (pr.state !== "open") return { ok: true, line: `#${number} is already closed.`, view: patch(repo, number, null) };
+      if (pr.state !== "open") {
+        const view = patch(repo, number, null);
+        const line = `#${number} is already closed.`;
+        return input.move === "merge" ? refuse(line) : { ok: true, line, view };
+      }
       const moved = pr.headSha !== headSha && !pr.headSha.startsWith(headSha);
       switch (input.move) {
         case "merge": {

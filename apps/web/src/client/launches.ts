@@ -6,6 +6,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { FlowPr, PrActInput, PrActResult, PrFlowView } from "../contract/prFlow.ts";
+import { PrActRefused } from "./prFlow.ts";
 
 export interface Launch {
   /** repo#number, as in the rover world. GitHub ignores the case of a name, so this does too. */
@@ -47,9 +48,9 @@ export async function startLaunches(prs: readonly FlowPr[], act: (input: PrActIn
       try {
         const { ok, line, view } = await act({ move: "merge", repo: pr.repo, number: pr.number, headSha: pr.headSha });
         mark(key, { state: isLanded(view, key) ? "launched" : ok ? "waiting" : "held", line });
-      } catch {
+      } catch (error) {
         // No answer isn't a no: the next read tells.
-        mark(key, { state: "waiting", line: "" });
+        mark(key, error instanceof PrActRefused ? { state: "held", line: error.message } : { state: "waiting", line: "" });
       }
       onSent();
     }

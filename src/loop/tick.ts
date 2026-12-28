@@ -11,6 +11,7 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout.js";
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
@@ -1241,7 +1242,8 @@ export async function startTask(
   requestKey?: string,
   recheck?: (fresh: LoopProject, at: Date) => void,
   hold?: CommitHold,
-  recovery?: Recovery
+  recovery?: Recovery,
+  retry?: LoopTask
 ): Promise<ProjectTickReport["started"]> {
   const project = deps.store.requireProject(slug);
   const plan = requirePlan(project, planId);
@@ -1288,6 +1290,7 @@ export async function startTask(
   // Claim before launching, so a crash between the two leaves a visible running task, not a double start.
   // `stamp` is the time the project write records; help moves it to its post-lock time before the write.
   const stamp = new Date(at.getTime());
+  let startsBeforeRetry: LoopProject["startsByDay"] | undefined;
   try {
     (hold ?? ((fn) => fn()))(() => deps.store.updateProject(slug, (fresh) => {
       // A hand launch rechecks its rails on the state it claims, after every await above (the previous worker's poll).
@@ -1303,6 +1306,13 @@ export async function startTask(
       }
       // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
       recheck?.(fresh, at);
+      if (retry) {
+        const stopped = fresh.tasks.find((item) => item.id === taskId);
+        if (!stopped || !isDeepStrictEqual(stopped, retry)) throw new Error(`"${retry.title}" changed meanwhile, so nothing was started.`);
+        startsBeforeRetry = fresh.startsByDay;
+        // Change straight from failed to running in the claim's write.
+        stopped.status = "ready";
+      }
       claim(fresh, task.id, attemptId, at, launchedBy, requestKey, recovery);
     }, stamp));
   } catch (error) {
@@ -1339,13 +1349,33 @@ export async function startTask(
     handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior });
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
+    const starts = startsBeforeRetry;
+    if (retry && starts && !preparingRelease) {
+      const restored = deps.store.updateProject(slug, (fresh) => {
+        const current = fresh.tasks.find((item) => item.id === taskId);
+        const attempt = current?.attempts.at(-1);
+        // Another writer may have replaced the claim or stopped it meanwhile.
+        if (current?.status !== "running" || attempt?.id !== attemptId || attempt.workerId !== null) return false;
+        current.attempts.pop();
+        const last = current.attempts.at(-1);
+        const recovering = retry.attempts.at(-1)?.recovering;
+        if (last && recovering !== undefined) last.recovering = recovering;
+        current.status = "failed";
+        if (current.updatedAt === at.toISOString()) current.updatedAt = retry.updatedAt;
+        fresh.startsByDay = starts;
+        return true;
+      }, at);
+      if (restored) delete report.claimedAttemptId;
+      report.skipped = summary;
+      return null;
+    }
     applyOutcome(deps.store, slug, task.id, { kind: "failed", summary, retryable: !preparingRelease }, at);
     // Whoever pressed Launch is told why right here, so no card is left behind asking about it.
     if (preparingRelease) returnUnstartedDeploy(deps.store, slug, task.id, at);
     report.skipped = launchedBy === "loop" ? "worker failed to start" : summary;
     return null;
   }
-  recordHandle(deps.store, slug, task.id, attemptId, handle, at);
+  recordHandle(deps.store, slug, task.id, attemptId, handle, at, retry !== undefined);
   if (agent) deps.launcher.agents?.started(agent);
   return { taskId: task.id, attemptId, persona: task.persona };
 }
@@ -1420,7 +1450,7 @@ export type LaunchOrigin = "loop" | "operator" | "help";
 /** Holds other records' locks around the attempt's claim, so nothing they guard can change between the final check and the commit. */
 export type CommitHold = <T>(fn: () => T) => T;
 
-export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: LaunchOrigin = "operator", requestKey?: string, recheck?: (fresh: LoopProject, at: Date) => void, hold?: CommitHold): Promise<LaunchResult> {
+export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: string, by: LaunchOrigin = "operator", requestKey?: string, recheck?: (fresh: LoopProject, at: Date) => void, hold?: CommitHold, retry?: LoopTask): Promise<LaunchResult> {
   const now = deps.now ?? (() => new Date());
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -1429,7 +1459,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   if (isOperatorTask(task)) throw new Error(`"${task.title}" is your own step; no worker starts for it. Mark it done on the Focus Board when you've done it.`);
   const parkedPlan = project.plans.find((item) => item.id === task.planId && item.parked);
   if (parkedPlan) throw new Error(`"${parkedPlan.title}" is on the back burner. Bring it back first to launch its steps.`);
-  if (task.status !== "ready") throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
+  if (task.status !== (retry ? "failed" : "ready")) throw new Error(`"${task.title}" is ${task.status}, not ready to launch.`);
   if (waitsForVisionProof(project, task)) throw new Error(`"${task.title}" waits for verified M0.6 fresh-session proof.`);
   if (task.acceptance.length === 0) throw new Error(`"${task.title}" has no acceptance criteria, so it can't start.`);
   // A hand launch never jumps its own plan's order: explained, with a proposal, before anything starts.
@@ -1442,7 +1472,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const claimed = () => ({ taskId: task.id, attemptId: report.claimedAttemptId!, persona: task.persona });
   let started: Awaited<ReturnType<typeof startTask>>;
   try {
-    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck, hold);
+    started = await startTask(deps, slug, task.planId, task.id, by, at, report, ready.agent, requestKey, recheck, hold, undefined, retry);
   } catch (error) {
     // Thrown after the claim (saving the worker's handle, say): the attempt is on record, and its start is unknown.
     if (report.claimedAttemptId) throw new LaunchClaimedError((error as Error).message, claimed());
@@ -1632,12 +1662,22 @@ async function deliverDigest(deps: TickDeps, batch: CardBatch | null): Promise<v
 }
 
 /** Puts the worker's handle (and its session id, when known) on its attempt. */
-function recordHandle(store: LoopStore, slug: string, taskId: string, attemptId: string, handle: { id: string; sessionId?: string | null }, at: Date): void {
+function recordHandle(store: LoopStore, slug: string, taskId: string, attemptId: string, handle: { id: string; sessionId?: string | null }, at: Date, retry = false): void {
   store.updateProject(slug, (fresh) => {
-    const attempt = fresh.tasks.find((item) => item.id === taskId)?.attempts.find((item) => item.id === attemptId);
+    const task = fresh.tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const index = task.attempts.findIndex((item) => item.id === attemptId);
+    const attempt = task.attempts[index];
     if (!attempt) return;
     attempt.workerId = handle.id;
     if (handle.sessionId) attempt.sessionId = handle.sessionId;
+    if (retry && task.status === "running" && index === task.attempts.length - 1) {
+      const previous = task.attempts[index - 1];
+      if (previous?.outcome === "failed") previous.resetByOperator = true;
+      task.openCardId = null;
+      delete task.letGoAt;
+      endHold(task, at);
+    }
   }, at);
 }
 

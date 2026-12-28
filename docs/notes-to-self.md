@@ -289,7 +289,9 @@ When a CI job has failed but the workflow still runs, `gh run view <run> --job
 <job> --log-failed` may say the log is unavailable. The read-only endpoint
 `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job>/logs`
 returned a completed job log while other shards ran. Filter to the failing step
-and preserve its check URL.
+and preserve its check URL. If `gh run view` cannot write its log cache, use
+`gh api repos/<owner>/<repo>/check-runs/<job>/annotations` for GitHub's recorded
+test failures and their file locations (verified on #3901).
 
 Five Go-parity cases in `tests/session-launch.test.ts` refuse an inherited `CODEX_SANDBOX` marker before fixture assertions; ordinary host escalation still inherited it on 2026-10-14. Do not unset the marker or weaken tests. `vitest run tests/session-launch.test.ts -t '^launchGuardedHostSession'` covers the launch path; preserve the broader refusal and require clean-environment CI for the full file. Evidence: `docs/reports/launch-failure-keeps-cause-2026-10-14.md`.
 

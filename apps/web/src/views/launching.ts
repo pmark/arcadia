@@ -27,7 +27,7 @@ export function sequenceWords(launches: readonly Launch[]): string {
   const away = launches.filter(({ state }) => state === "launched").length;
   const held = launches.filter(({ state }) => state === "held").length;
   const wait = launches.filter(({ state }) => state === "waiting").length;
-  return [`${away} of ${launches.length} merged.`, wait > 0 && `${wait} waiting for GitHub.`, held > 0 && `${held} held on the ground.`].filter(Boolean).join(" ");
+  return [`${away} of ${launches.length} merged.`, wait > 0 && `${wait} waiting for GitHub.`, held > 0 && `${held} refused.`].filter(Boolean).join(" ");
 }
 
 export interface Grounded {
@@ -65,7 +65,7 @@ export function groundedWords(launches: readonly Launch[], projects: Portfolio["
     at: left[0].pr.project ?? null,
     title: left.length === 1 ? `“${titleOf(left[0], projects)}” didn't launch.` : `${left.length} changes didn't launch.`,
     lines: left.map((one) => {
-      const why = one.state === "held" ? `${/changed since you looked/i.test(one.line) ? "It changed after you looked, so nothing was merged." : inPlainWords(one.line, projects, "GitHub wouldn't merge it yet.").title} ` : "";
+      const why = one.state === "held" ? `Merge refused. ${/changed since you looked/i.test(one.line) ? "It changed after you looked, so nothing was merged." : inPlainWords(one.line, projects, "Open the change for details.").title} ` : "";
       const said = why + whoHas(one, nowOf(one), flow.canFix);
       return left.length === 1 ? said : `“${titleOf(one, projects)}”: ${said}`;
     }),
