@@ -1455,6 +1455,7 @@ export interface CardAnswerInput {
 }
 
 export type { RankedWork } from "../../../../src/loop/workPriority.ts";
+export type { FocusRequest, FocusTarget, FocusView, FocusRecap } from "../../../../src/loop/focusFirewall.ts";
 export type { TriageItem, TriageView } from "../../../../src/loop/triage.ts";
 export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
@@ -1465,6 +1466,9 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
+  protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
+  beginFocus?(input: import("../../../../src/loop/focusFirewall.ts").FocusRequest): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView>;
+  endFocus?(since: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
   /** Every open thing with its verdict, and what Arcadia handled by itself since `since` (the last day when absent; src/loop/triage.ts). Null while triage is off. */
   triage?(since?: string): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;

@@ -321,6 +321,22 @@ export const ROUTES = {
     call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
+  protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
+  beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
+    const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
+    if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id || typeof project !== "string" || !project ||
+        typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) {
+      throw new OperatorError("invalid", "Choose a step and a planned return within 8 hours.");
+    }
+    if (!s.beginFocus) throw new OperatorError("unavailable", "This host can't protect focus yet.");
+    return s.beginFocus({ kind, id, project, minutes, title: "" });
+  } },
+  endFocus: { method: "POST", path: "/protected-focus/end", call: (s, _p, _q, b) => {
+    const { since } = (b ?? {}) as Record<string, unknown>;
+    if (typeof since !== "string" || !Number.isFinite(Date.parse(since))) throw new OperatorError("invalid", "The focus start time is required.");
+    if (!s.endFocus) throw new OperatorError("unavailable", "This host can't end focus yet.");
+    return s.endFocus(since);
+  } },
   triage: {
     method: "GET",
     path: "/triage",

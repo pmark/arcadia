@@ -35,7 +35,7 @@ import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
-import { protectFocus } from "../client/protectedFocus.ts";
+import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import { WalkAway } from "./WalkAway.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
@@ -186,7 +186,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
         <div className="row">
           {/* The whole app becomes the protected view until the operator ends it (App.tsx, views/ProtectedFocus.tsx). */}
-          <button className="btn" onClick={() => protectFocus({ kind: "step", id: stage.step.code, project: stage.step.project, title: stage.step.title })}>Protect this focus</button>
+          <ProtectFocusButton target={{ kind: "step", id: stage.step.code, project: stage.step.project, title: stage.step.title }} />
           {samples && <button className="btn" onClick={() => setPeriodStep(stage.step)}>Rehearse a focus period</button>}
         </div>
       )}
