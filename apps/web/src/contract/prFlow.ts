@@ -148,9 +148,9 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
 }
 
 /** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
-export function mergeAllWords(count: number, armed = false): string {
+export function mergeAllWords(count: number, armed = false, verb: "Merge" | "Launch" = "Merge"): string {
   const which = count === 2 ? "both" : `all ${count}`;
-  return armed ? `Tap again to merge ${which}` : `Merge ${which}`;
+  return armed ? `Tap again to ${verb.toLowerCase()} ${which}` : `${verb} ${which}`;
 }
 
 export function formatWait(minutes: number): string {

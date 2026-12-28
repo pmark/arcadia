@@ -37,6 +37,7 @@
 .world-caption,
 .world-hint,
 .world-zoom,
+.world-sound,
 .world-rest .btn {
   background: color-mix(in srgb, var(--color-surface-canvas) 66%, transparent);
   backdrop-filter: blur(calc(var(--blur-chrome) / 2));
@@ -47,6 +48,7 @@
   .world-caption,
   .world-hint,
   .world-zoom,
+  .world-sound,
   .world-rest .btn {
     background: var(--color-surface-canvas);
     backdrop-filter: none;
@@ -117,7 +119,7 @@
   pointer-events: auto;
 }
 .world-foot {
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto auto 1fr;
 }
 .world-foot > * {
   grid-column: 1 / -1;
@@ -127,15 +129,20 @@
   grid-area: 1 / 1;
   align-self: center;
 }
+/* Sound on or off, beside it: one tap silences it. */
+.world-foot > .world-sound {
+  grid-area: 1 / 2;
+  align-self: center;
+}
 /* Operator's own merge button, over whatever else is asked. */
 .world-foot > .merge-fab {
   position: static;
-  grid-area: 1 / 2;
+  grid-area: 1 / 3;
   justify-self: end;
 }
 /* The same button under glass while it isn't time (components/MergeGlass.tsx). A tap turns the glass into a small lit screen. */
 .merge-glass {
-  grid-area: 1 / 2;
+  grid-area: 1 / 3;
   justify-self: end;
   display: grid;
   gap: var(--space-gap-related);

@@ -346,13 +346,51 @@ describe("the rover world", () => {
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("Finished change 1");
   });
 
+  it("says each question by itself once sound is on, only on a device in the hand, and one tap silences it", async () => {
+    const said: string[] = [];
+    const cancel = vi.fn();
+    const held = { matches: true };
+    const media = window.matchMedia?.bind(window);
+    vi.stubGlobal("speechSynthesis", { cancel, speak: ({ text }: { text: string }) => void (text && said.push(text)), speaking: false });
+    vi.stubGlobal("SpeechSynthesisUtterance", class { constructor(public text: string) {} });
+    window.matchMedia = ((query: string) => (query.includes("pointer: coarse") ? { ...held, media: query, addEventListener() {}, removeEventListener() {} } : media?.(query) ?? { matches: false, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
+    drawn.on = true;
+    const speaker = () => document.querySelector<HTMLButtonElement>(".world-sound");
+    const tap = () => act(async () => { speaker()!.click(); await settle(); });
+    try {
+      await draw(sample([3]));
+      expect(speaker()?.getAttribute("aria-pressed")).toBe("false");
+      expect(said).toEqual([]);
+      await tap();
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(question());
+      expect(said[0]).toContain(choices()[0]);
+      await press("Something else");
+      await press("Back");
+      expect(said).toHaveLength(1);
+      cancel.mockClear();
+      await tap();
+      expect(cancel).toHaveBeenCalled();
+      expect(speaker()?.getAttribute("aria-pressed")).toBe("false");
+      await away();
+      held.matches = false;
+      localStorage.setItem("arcadia.world.sound", "1");
+      await draw(sample([3]));
+      expect(speaker()).toBeNull();
+      expect(said).toHaveLength(1);
+    } finally {
+      window.matchMedia = media;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the merge button under glass until it is time, and the glass says what is going on", async () => {
     const coming = { ...finished(1, null), stage: "reviewing" as const, owner: "sage" as const, move: "wait" as const, forOperator: true };
     flow.view = { ...PR_FLOW_OFF, on: true, prs: [coming] };
     await draw(sample());
     const glass = () => document.querySelector<HTMLButtonElement>(".merge-glass-pane");
     expect(document.querySelector(".merge-fab")).toBeNull();
-    expect(glass()?.getAttribute("aria-label")).toBe("Merge: not yet. See what's going on.");
+    expect(glass()?.getAttribute("aria-label")).toBe("Launch: not yet. See what's going on.");
     await act(async () => { glass()!.click(); await settle(); });
     expect(merging).not.toHaveBeenCalled();
     expect(document.querySelector(".sheet")).toBeNull();
@@ -404,8 +442,8 @@ describe("the rover world", () => {
       return { ok: true, line: "", view };
     });
     await draw(sample());
-    await press("2 to merge");
-    await press("Merge both");
+    await press("2 to launch");
+    await press("Launch both");
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(merging.mock.calls.map(([{ move, number }]) => [move, number])).toEqual([["merge", 1], ["merge", 2]]);
     expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”. 1 of 2 merged. 1 held on the ground.");

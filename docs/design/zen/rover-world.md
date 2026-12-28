@@ -118,8 +118,9 @@ trouble without saying who has it (`views/one.ts` `withStopped`,
 The operator, 2026-12-27: merging should be "extremely clear, fun and fast"; "I
 almost always want to merge all that are ready"; "they actually launch only when
 the merge is confirmed"; and why not "just reuse the exact UI" of Operator's own
-merge button. So that button and its list (`components/MergeDock.tsx`) stand
-here too, whenever a finished change waits for the operator, and **Merge all** is
+merge button. Here it is called **Launch**, because that is what it looks
+like; the list says that a launch is a merge. So that button and its list (`components/MergeDock.tsx`) stand
+here too, whenever a finished change waits for the operator, and **Launch all** is
 one press.
 
 - The press closes the list and starts the sequence (`client/launches.ts`).
@@ -133,6 +134,23 @@ one press.
 - The view flies to the next rocket and stays eight seconds with each launch, so
   it never jumps however fast the answers come. **Zoom out** shows every
   launch from above at once.
+
+## Sound
+
+The operator prefers to hear Arcadia, and a child can't read the question. On a
+phone or tablet one speaker button stands beside **Zoom out**. Sound is off until
+it is pressed; then each question, each launch and whatever went wrong is spoken
+by itself, once, and one tap silences it at once.
+
+- It is spoken in the host's own voice, or the device's after eight seconds.
+- Only the device it was turned on for speaks. A desk shows no speaker button,
+  so a computer's speakers stay quiet.
+- The tour isn't read out: it never ends.
+- It stops with the page hidden, the controls cleared, a sheet open or a recap
+  playing. Speaking unasked is otherwise for interrupts only (UX-VISION); here
+  the operator asked, by turning it on.
+
+`client/aloud.ts` does it.
 
 ## The glass over the merge button
 

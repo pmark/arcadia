@@ -18,6 +18,7 @@ import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { MergeGlass } from "../components/MergeGlass.tsx";
+import { useAloud, useSound } from "../client/aloud.ts";
 import { coverOf } from "./cover.ts";
 import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
@@ -73,7 +74,7 @@ const forget = () => {
 };
 const insideNow = (): Inside => (window.history.state as { world?: Inside } | null)?.world ?? null;
 
-export function World({ recap }: { recap?: React.ReactNode } = {}) {
+export function World({ recap, recapOn = false }: { recap?: React.ReactNode; /** It is being written or played, so nothing here talks over it. */ recapOn?: boolean } = {}) {
   const [visit, setVisit] = useState(() => ({ n: 0, since: lastSeen() }));
   const [inside, setInside] = useState<Inside>(() => (window.location.hash === MERGE_HASH ? { front: null } : wasAway() ? null : insideNow()));
   /** The scene as last shown on this visit, so coming back out shows what changed. */
@@ -118,6 +119,7 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
       shown={shown}
       cameOut={cameOut}
       recap={recap}
+      recapOn={recapOn}
       onOpen={(front) => {
         window.history.pushState({ world: { front } }, "");
         setInside({ front });
@@ -126,7 +128,7 @@ export function World({ recap }: { recap?: React.ReactNode } = {}) {
   );
 }
 
-function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.ReactNode; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
+function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: React.ReactNode; recapOn: boolean; since: number | null; shown: React.RefObject<Facts | null>; cameOut: React.RefObject<boolean>; onOpen: (front: string | null) => void }) {
   const facts = useOneFacts();
   const [later, keepLater] = useLater(facts);
   const { portfolio, priority, flow, fronts, live, ready, connected, flowAnswer, unchecked } = facts;
@@ -363,6 +365,12 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   // A launch, or a merge that stayed down, already says what it is about.
   const cover = launching || grounded || lost || elsewhere || alone ? null : coverOf(flow);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
+  const sound = useSound();
+  /** The glass was tapped, and says what is going on. */
+  const [glass, setGlass] = useState<string | null>(null);
+  const aloud = !busy && !alone && !flat && !recapOn;
+  const spoken = launching ? (launched ? `${launched.title}. ${launched.said}` : null) : grounded ? [grounded.title, ...grounded.lines].join(" ") : refused;
+  useAloud(!recapOn && !sheet && !elsewhere && !alone && !flat ? spoken : null, overHttp);
   const other = (
     <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
       Something else
@@ -382,9 +390,17 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
       {flat && world && <WorldList world={world} asked={asked} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
       <div className="world-foot">
       {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
+      {sound.can && !flat && !lost && !bare && (
+        <button type="button" className="btn world-sound" aria-label="Sound" aria-pressed={sound.on} onClick={sound.toggle}>
+          <svg className="glyph sz-lg" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 6 H4.5 L8 3 V13 L4.5 10 H2 Z" fill="currentColor" />
+            <path d={sound.on ? "M10 6 Q11.2 8 10 10 M12 4.2 Q14.4 8 12 11.8" : "M10.5 6 L14.5 10 M14.5 6 L10.5 10"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+          </svg>
+        </button>
+      )}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
       <MergeDock button={!launching && !lost && !elsewhere && !alone && flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready")} onSheet={setSheet} onMerge={(prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
-      {cover && !bare && <MergeGlass cover={cover} onFix={(pr) => void sendFixes([pr])} />}
+      {cover && !bare && <MergeGlass cover={cover} aloud={aloud} onOpen={setGlass} onFix={(pr) => void sendFixes([pr])} />}
       {launching ? (
         <div className="world-rest">
           <Caption stop={{ key: launched?.key ?? next!.key, look: null, title: above && launches.length > 1 ? "Launching" : launched ? launched.title : "Counting down", said: [!(above && launches.length > 1) && launched?.said, launches.length > 1 && sequenceWords(launches)].filter(Boolean).join(" ") || "It lifts off when GitHub confirms the merge." }} label="Launches" />
@@ -408,7 +424,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
           <div className="world-three"><button type="button" className="btn btn-primary btn-large" onClick={() => setRefused(null)}>OK</button></div>
         </section>
       ) : decision ? (
-        <Decide key={id} decision={decision} project={projects.find(({ slug }) => slug === decision.project) ?? null} sure={sure?.id === id ? sure.does : null} onSure={(does) => setSure(does && { id: id!, does })} onSay={answer} onOpen={() => open(decision.key)} onLater={() => putOff(decision.key)} onElse={() => setElsewhere(true)} onDone={() => setClose(null)} />
+        <Decide key={id} aloud={aloud && !(cover && glass === cover.key)} decision={decision} project={projects.find(({ slug }) => slug === decision.project) ?? null} sure={sure?.id === id ? sure.does : null} onSure={(does) => setSure(does && { id: id!, does })} onSay={answer} onOpen={() => open(decision.key)} onLater={() => putOff(decision.key)} onElse={() => setElsewhere(true)} onDone={() => setClose(null)} />
       ) : (
         <div className="world-rest">
           {rover && !flat && !lost ? <Caption stop={{ key: rover.slug, look: rover.slug, title: rover.name, said: rover.said }} label="What is happening here" /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
