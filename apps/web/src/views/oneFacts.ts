@@ -8,7 +8,7 @@ import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
-import { frontsOf } from "./one.ts";
+import { frontsOf, withStopped } from "./one.ts";
 
 export function useOneFacts() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -21,7 +21,8 @@ export function useOneFacts() {
   useHomeReadRetry(overHttp, useBump());
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const ready = !!portfolio.data && !!cards.data && priority.state !== "reading";
-  const { fronts, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
+  const { fronts: ranked, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
+  const fronts = ready ? withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []) : ranked;
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
   const unchecked = !!priority.data?.unread || flowAnswer === "failed";
   return { portfolio, cards, priority, flow, flowAnswer, act, overHttp, connected, live, ready, fronts, held, unchecked };

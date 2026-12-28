@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DecisionCard, LoopTask, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import type { DecisionCard, LoopTask, Trouble, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
 import type { FlowLanded, FlowPr } from "../contract/prFlow.ts";
 import { fixturePrs } from "../fixtures/prFlow.ts";
 import { triesOf } from "../design/activeTasks.ts";
-import { frontsOf, type Front } from "./one.ts";
+import { frontsOf, withStopped, type Front } from "./one.ts";
 import { DRAWN, drawnRovers, linksOf, worldGroups, worldOf, worldWords } from "./world.ts";
 
 const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
@@ -13,12 +13,13 @@ const card = (id: string, slug: string, extra: Partial<DecisionCard> = {}): Deci
 const world = (projects: ProjectSummary[], statuses: ProjectWorkStatus[] = [], fronts: Front[] = [], extra: { later?: string[]; since?: string; unchecked?: boolean } = {}) =>
   worldOf({ portfolio: { id: "p", title: "P", brand: null, projects }, statuses, fronts, later: new Set(extra.later), since: extra.since ?? null, unchecked: !!extra.unchecked });
 const fronts = (...cards: DecisionCard[]) => frontsOf(cards, null, { on: false, waiting: 0 }).fronts;
+const trouble = (extra: Partial<Trouble> = {}): Trouble => ({ taskId: "t", title: "Add the photos", who: "arcadia", canRetry: false, ...extra });
 const working = { id: "t", title: "Work", persona: "ellis" as const, state: "working" as const, pending: [] };
 
 describe("what each rover is doing", () => {
   it("reads each state from the project's own records", () => {
     const { rovers } = world(
-      [project("a", { activeTasks: [working, { ...working, id: "u" }] }), project("b"), project("c", { paused: true }), project("d"), project("e"), project("f"), project("g", { unavailable: "Can't be read." }), project("h", { tries: { t: 3 } })],
+      [project("a", { activeTasks: [working, { ...working, id: "u" }] }), project("b"), project("c", { paused: true }), project("d"), project("e"), project("f", { troubles: [trouble()] }), project("g", { unavailable: "Can't be read." }), project("h", { tries: { t: 3 }, troubles: [trouble()] })],
       [status("a", "moving"), status("b", "capacity"), status("c", "paused"), status("d", "complete"), status("e", "waiting"), status("f", "failed"), status("h", "failed")]
     );
     expect(rovers.map(({ state }) => state)).toEqual(["drive", "short", "parked", "arrived", "still", "broken", "storm", "hill"]);
@@ -28,7 +29,7 @@ describe("what each rover is doing", () => {
 
   it("lights a beacon only for what is the operator's, on every project alike", () => {
     const { rovers } = world(
-      [project("a"), project("b", { tries: { t: 4 } }), project("c", { tries: { t: 1 } }), project("d", { health: "failed" })],
+      [project("a"), project("b", { tries: { t: 4 } }), project("c", { tries: { t: 1 } }), project("d", { health: "failed", troubles: [trouble()] })],
       [status("d", "failed")],
       fronts(card("1", "a"), card("2", "b", { kind: "failed", taskId: "t" }), card("3", "c", { kind: "failed", taskId: "t" }))
     );
@@ -55,9 +56,32 @@ describe("what each rover is doing", () => {
   });
 });
 
+describe("who has what looks like trouble", () => {
+  const said = (extra: Partial<ProjectSummary>) => world([project("a", extra)], [status("a", "failed")]).rovers[0];
+
+  it("says Arcadia has it, when it tries again and when the operator would hear", () => {
+    expect(said({ troubles: [trouble()] }).said).toBe("Arcadia has this. It tries “Add the photos” again as soon as it can, and asks you only if that doesn't work.");
+    expect(said({ troubles: [trouble({ nextAt: new Date(Date.now() + 600_000).toISOString() })] }).said).toMatch(/again after \d+:\d\d [AP]M, and asks/);
+    expect(said({ troubles: [], activeTasks: [{ ...working, state: "stuck" }] }).said).toContain("The agent on “Work” went quiet, so Arcadia starts it over");
+  });
+
+  it("looks broken without a request only when Arcadia has it", () => {
+    // Failed on record, but set aside on purpose: nothing is wrong, so nothing looks it.
+    expect(said({ health: "failed", troubles: [] }).state).toBe("still");
+    for (const extra of [{ troubles: [trouble({ who: "nobody" })] }, {}]) {
+      const projects = [project("a", extra)];
+      const statuses = [status("a", "failed", { next: { kind: "open-task", taskId: "t", label: "", consequence: "" }, text: "“Add the photos” failed." })];
+      const asked = withStopped([], { id: "p", title: "P", brand: null, projects }, statuses);
+      const [rover] = world(projects, statuses, asked).rovers;
+      expect([rover.state, rover.you, rover.front]).toEqual(["broken", true, "task:t"]);
+      expect(rover.said).toMatch(/^“.+” stopped, and nobody is on it\.$/);
+    }
+  });
+});
+
 describe("the weather over the plain", () => {
   const air = (...states: Partial<ProjectSummary>[]) => world(states.map((extra, i) => project(`p${i}`, extra))).weather;
-  const broken = { health: "failed" as const };
+  const broken = { troubles: [trouble()] };
   const hidden = { unavailable: "Can't be read." };
 
   it("is clear only when everything was read and nothing broke, and what needs the operator never darkens it", () => {
@@ -70,9 +94,9 @@ describe("the weather over the plain", () => {
   it("thickens with each project in trouble, and storms when Arcadia can't see half of them", () => {
     const one = air(broken, {}, {}, {});
     const two = air(broken, broken, {}, {});
-    expect(one).toMatchObject({ kind: "dust", said: "Dust in the air: one project broke down or is stuck." });
+    expect(one).toMatchObject({ kind: "dust", said: "Dust in the air: one project broke down or is stuck. Arcadia has it in hand." });
     expect(two.dust).toBeGreaterThan(one.dust);
-    expect(air(broken, hidden, {}, {}).said).toBe("Dust in the air: one project broke down or is stuck, and Arcadia can't see one project.");
+    expect(air(broken, hidden, {}, {}).said).toBe("Dust in the air: one project broke down or is stuck, and Arcadia can't read one project and keeps trying. Arcadia has it in hand.");
     expect(air(hidden, hidden, {}, {}).kind).toBe("storm");
   });
 
@@ -150,7 +174,7 @@ describe("the words for the whole scene", () => {
 describe("a portfolio larger than the scene", () => {
   it("draws what needs the operator and what is stuck or moving first, in the portfolio's own order", () => {
     const names = Array.from({ length: 15 }, (_, i) => `p${i}`);
-    const { rovers } = world(names.map((slug) => project(slug)), names.map((slug, i) => status(slug, i === 13 ? "failed" : "waiting")), fronts(card("1", "p14")));
+    const { rovers } = world(names.map((slug) => project(slug, slug === "p13" ? { troubles: [trouble()] } : {})), names.map((slug, i) => status(slug, i === 13 ? "failed" : "waiting")), fronts(card("1", "p14")));
     const drawn = drawnRovers(rovers).map(({ slug }) => slug);
     expect(drawn).toHaveLength(DRAWN);
     expect(drawn.slice(-2)).toEqual(["p13", "p14"]);

@@ -10,6 +10,8 @@ import { zenAskView, type ZenChoice } from "./zen.ts";
 
 export type Does =
   | { kind: "answer"; card: DecisionCard; choice: ZenChoice }
+  /** A fresh agent on work that stopped. */
+  | { kind: "retry"; key: string; project: string; taskId: string }
   /** It takes more than a yes: go to where it is done. */
   | { kind: "open" };
 
@@ -90,6 +92,15 @@ export function decisionOf(front: Exclude<Front, { kind: "merge" }>, projects: P
   const base = { key: front.key, project: frontProject(front), at: frontProject(front), line: "", care: "", confirm: false, no: null, others: [], card: null, exact: null };
   if (front.kind === "ask") return askOf(front.card, front.key, projects);
   if (front.kind === "cause") return { ...base, at: front.cause.members[0]?.card.project ?? null, sentence: front.cause.title, line: front.cause.body, yes: SHOW };
+  if (front.kind === "work" && front.stopped) {
+    const { taskId, canRetry } = front.stopped;
+    const { title, exact } = inPlainWords(frontTitle(front), projects, "One step");
+    const name = exact ? title : `“${title.replace(/[.?!]+$/, "")}”`;
+    const says = { ...base, exact: exact ?? null };
+    return canRetry
+      ? { ...says, sentence: `${name} stopped. Try again?`, line: "Nobody is on it now. A fresh agent starts on it.", yes: { label: "Try again", does: { kind: "retry", key: front.key, project: front.work.project, taskId } } }
+      : { ...says, sentence: `${name} stopped, and nobody is on it.`, line: "Another try won't help until something changes.", yes: SHOW };
+  }
   const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's a step only you can do." : "Something needs setting up.");
   return { ...base, sentence: sentenceOf(title), line: front.kind === "work" ? "This one takes a few steps." : "", yes: SHOW, card: front.kind === "fix" ? front.card : null, exact: exact ?? null };
 }

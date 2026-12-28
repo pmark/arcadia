@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { DecisionCard } from "../contract/operator.ts";
+import type { DecisionCard, Portfolio, ProjectWorkStatus, Trouble } from "../contract/operator.ts";
 import { careOf, decisionOf } from "./decision.ts";
+import { withStopped } from "./one.ts";
 
 const card = (over: Partial<DecisionCard>): DecisionCard => ({ id: "c", project: "shop", taskId: null, kind: "needs-you", questionKey: "q", title: "Which picture goes first?", body: "", links: [], options: [{ id: "a", label: "The garden", consequence: "" }, { id: "b", label: "The fence", consequence: "" }], recommended: null, createdAt: "2026-12-01T00:00:00Z", batchId: null, answer: null, ...over });
 const put = (one: DecisionCard) => decisionOf({ kind: "ask", key: `card:${one.id}`, card: one }, []);
@@ -27,5 +28,24 @@ describe("a request as one decision", () => {
     expect(careOf({ ...permit, plain: { ...plain, cost: "Unknown", undo: "Unknown" } }, yes)).toBe("Arcadia can't tell what it costs. Arcadia can't tell whether it can be undone.");
     const deploy = put(card({ title: "Publish the new page?", recommended: "a" }));
     expect([deploy.care !== "", deploy.confirm]).toEqual([true, true]);
+  });
+
+  it("asks to try again what stopped with nobody on it, and shows it when another try won't help", () => {
+    const stopped: Trouble = { taskId: "t1", title: "Add the new photos", who: "nobody", canRetry: true };
+    const portfolio = (troubles: Trouble[], over = {}) => ({ projects: [{ slug: "shop", title: "Shop", troubles, ...over }] }) as unknown as Portfolio;
+    const asked = (trouble: Trouble) => {
+      const [front] = withStopped([], portfolio([trouble]), []);
+      return decisionOf(front as Parameters<typeof decisionOf>[0], []);
+    };
+    const again = asked(stopped);
+    expect([again.sentence, again.yes, again.at]).toEqual(["“Add the new photos” stopped. Try again?", { label: "Try again", does: { kind: "retry", key: "task:t1", project: "shop", taskId: "t1" } }, "shop"]);
+    expect(asked({ ...stopped, canRetry: false }).yes).toEqual({ label: "Show me", does: { kind: "open" } });
+    // What Arcadia has isn't asked, nor anything in a project that is paused or can't be read.
+    expect(withStopped([], portfolio([{ ...stopped, who: "arcadia" }]), [])).toEqual([]);
+    expect(withStopped([], portfolio([stopped], { paused: true }), [])).toEqual([]);
+    expect(withStopped([], portfolio([stopped]), [{ project: "shop", cause: "off" } as ProjectWorkStatus])).toEqual([]);
+    // The host already ranks it: one request, not two.
+    const ranked = withStopped([], portfolio([stopped]), []);
+    expect(withStopped(ranked, portfolio([stopped]), [])).toHaveLength(1);
   });
 });

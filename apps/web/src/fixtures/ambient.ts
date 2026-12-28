@@ -3,7 +3,7 @@
  * glance test (docs/design/zen/room-display.md): `?source=fixtures&projects=100&seed=2612&urgent=97`.
  * The same count, seed and urgent place always give the same portfolio.
  */
-import type { DecisionCard, OperatorSource, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView, Status, TaskStatus, WorkPriority } from "../contract/operator.ts";
+import type { DecisionCard, LoopTask, OperatorSource, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView, Status, TaskStatus, WorkPriority } from "../contract/operator.ts";
 import { createFixturePrFlow, fixturePrs } from "./prFlow.ts";
 
 export interface AmbientFixtureOptions {
@@ -17,6 +17,8 @@ export interface AmbientFixtureOptions {
   launchAt?: number[];
   /** 1-based places of two projects with a plain question each: one that spends money, one that reaches people. */
   asksAt?: number[];
+  /** 1-based places of projects where work stopped and nobody is on it. */
+  stoppedAt?: number[];
   /** Fixed clock for the advances and heartbeats. */
   now?: number;
 }
@@ -37,7 +39,7 @@ function rng(seed: number) {
   };
 }
 
-export function ambientFixture({ count, seed, urgentAt, launchAt, now = Date.now() }: AmbientFixtureOptions): { portfolio: Portfolio; priority: WorkPriority } {
+export function ambientFixture({ count, seed, urgentAt, launchAt, stoppedAt, now = Date.now() }: AmbientFixtureOptions): { portfolio: Portfolio; priority: WorkPriority } {
   const random = rng(seed);
   const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)];
   const projects: ProjectSummary[] = [];
@@ -59,6 +61,9 @@ export function ambientFixture({ count, seed, urgentAt, launchAt, now = Date.now
       health,
       openCards: health === "attention" ? 1 : 0,
       counts,
+      // As a host does: what failed is being tried again, unless nobody is on it.
+      ...(stoppedAt?.includes(i) ? { troubles: [{ taskId: `stopped-${i}`, title: "Put the opening hours on the front page", who: "nobody" as const, canRetry: true }] } :
+        { troubles: health === "failed" ? [{ taskId: `failed-${i}`, title: "Add the new photos", who: "arcadia" as const, nextAt: new Date(now + 25 * 60_000).toISOString(), canRetry: false }] : [] }),
       paused: health === "idle" && random() < 0.3,
       lastActivityAt: new Date(now - Math.floor(random() * 30 * 60_000)).toISOString(),
       plans: {
@@ -140,10 +145,16 @@ export function withAmbientFixture(source: OperatorSource, options: AmbientFixtu
     answered.add(id);
     return Promise.resolve({ ...card, answer: { optionId, note: note ?? null, answeredAt: new Date().toISOString(), by: "operator" } });
   };
-  return { ...source, ...(held.length ? { cards, answerCard } : {}), ...(options.launchAt ? { releases: () => Promise.resolve(ambientReleases(portfolio.projects, options.now ?? Date.now())) } : {}), portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve({ ...priority, ranked: held.filter(({ id }) => id.startsWith("ask-") && !answered.has(id)).map(({ id, project, title }) => ({ target: { kind: "card", id }, project, title }) as WorkPriority["ranked"][number]) }) };
+  const retryTask: OperatorSource["retryTask"] = (slug, taskId) => {
+    const project = portfolio.projects.find((one) => one.slug === slug);
+    if (!project?.troubles?.some((one) => one.taskId === taskId)) return Promise.reject(new Error("Nothing is stopped there any more."));
+    Object.assign(project, { troubles: [], health: "working", counts: { ...project.counts, running: 1 } });
+    return Promise.resolve({ id: taskId } as LoopTask);
+  };
+  return { ...source, retryTask, ...(held.length ? { cards, answerCard } : {}), ...(options.launchAt ? { releases: () => Promise.resolve(ambientReleases(portfolio.projects, options.now ?? Date.now())) } : {}), portfolio: () => Promise.resolve(portfolio), workPriority: () => Promise.resolve({ ...priority, ranked: held.filter(({ id }) => id.startsWith("ask-") && !answered.has(id)).map(({ id, project, title }) => ({ target: { kind: "card", id }, project, title }) as WorkPriority["ranked"][number]) }) };
 }
 
-/** Reads `projects`, `seed`, `urgent`, `shared` ("2,5"), `asks` ("3,6") and `launch` ("1,4") from a fixture preview's query; null when `projects` is absent. */
+/** Reads `projects`, `seed`, `urgent`, `shared` ("2,5"), `asks` ("3,6"), `stopped` ("2") and `launch` ("1,4") from a fixture preview's query; null when `projects` is absent. */
 export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOptions | null {
   const count = Number(params.get("projects"));
   if (!params.has("projects") || !Number.isInteger(count) || count < 0 || count > 500) return null;
@@ -153,5 +164,6 @@ export function ambientFixtureOptions(params: URLSearchParams): AmbientFixtureOp
   const sharedAt = places("shared");
   const launchAt = places("launch");
   const asksAt = places("asks");
-  return { ...(launchAt.length ? { launchAt } : {}), ...(sharedAt.length ? { sharedAt } : {}), ...(asksAt.length ? { asksAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
+  const stoppedAt = places("stopped");
+  return { ...(launchAt.length ? { launchAt } : {}), ...(sharedAt.length ? { sharedAt } : {}), ...(asksAt.length ? { asksAt } : {}), ...(stoppedAt.length ? { stoppedAt } : {}), count, seed: Number.isFinite(seed) ? seed : 1, urgentAt: Number.isInteger(urgentAt) ? urgentAt : 0 };
 }

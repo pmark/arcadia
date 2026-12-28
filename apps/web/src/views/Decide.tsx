@@ -31,6 +31,16 @@ export function useSay(projects: ProjectSummary[], onRefused: (words: string) =>
     const fresh = () => {
       if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering this request.");
     };
+    if (does.kind === "retry") {
+      answerSoon({ cardId: does.key, optionId: "retry", label: "A fresh agent takes it on.", consequence: "" }, async () => {
+        fresh();
+        if (!source.retryTask) throw new Error("Arcadia can't start it from here.");
+        await source.retryTask(does.project, does.taskId);
+        bump();
+        notifyWrote();
+      });
+      return;
+    }
     const { card, choice } = does;
     const project = projects.find(({ slug }) => slug === card.project) ?? null;
     answerSoon({ cardId: card.id, optionId: choice.optionId ?? "", label: zenResult(card, choice, project, projects), consequence: choice.consequence }, async () => {

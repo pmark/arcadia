@@ -4,7 +4,7 @@
  * drawn. It invents nothing: a row says only what the host's own records say,
  * and a time only where past runs give one (hearBack.ts).
  */
-import type { About, DecisionCard, Portfolio, ProjectSummary, RankedWork, Status, WorkPriority } from "../contract/operator.ts";
+import type { About, DecisionCard, Portfolio, ProjectSummary, ProjectWorkStatus, RankedWork, Status, Trouble, WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { groupByCause, type Cause } from "../design/causes.ts";
 import { ZEN_UNCHECKED, zenAsks, zenWords } from "./zen.ts";
@@ -14,7 +14,7 @@ export type Front =
   | { kind: "cause"; key: string; cause: Cause }
   | { kind: "ask"; key: string; card: DecisionCard }
   /** Something the host ranks that isn't a request, such as an operator step. */
-  | { kind: "work"; key: string; work: RankedWork }
+  | { kind: "work"; key: string; work: RankedWork; /** It stopped and nobody is on it. */ stopped?: Trouble }
   /** A broken setup, with its own card for putting it right. */
   | { kind: "fix"; key: string; card: DecisionCard }
   | { kind: "merge"; key: string; count: number };
@@ -64,6 +64,34 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
   for (const cause of causes) place({ kind: "cause", key: `cause:${cause.id}`, cause });
   if (flow.on && flow.waiting > 0) place({ kind: "merge", key: "merge", count: flow.waiting });
   return { fronts, held: rest.filter((card) => !placed.has(`card:${card.id}`)) };
+}
+
+/** Stopped work in a project and who has it. An older host names only what failed, never who is on it, so then nobody is known to be. */
+export function troublesIn(project: ProjectSummary, status: ProjectWorkStatus | undefined): Trouble[] {
+  if (project.troubles) return project.troubles;
+  return status?.cause === "failed" && status.next.kind === "open-task" ? [{ taskId: status.next.taskId, title: status.text.match(/“(.+?)”/)?.[1] ?? "One step", who: "nobody", canRetry: false }] : [];
+}
+
+/**
+ * The requests, with every piece of stopped work nobody is on among them:
+ * nothing may look broken without somebody having it, so what Arcadia isn't
+ * trying again is the operator's to say yes to.
+ */
+export function withStopped(fronts: readonly Front[], portfolio: Portfolio, statuses: readonly ProjectWorkStatus[]): Front[] {
+  const statusOf = new Map(statuses.map((status) => [status.project, status]));
+  const all = [...fronts];
+  for (const project of portfolio.projects) {
+    const status = statusOf.get(project.slug);
+    if (project.paused || project.unavailable || status?.cause === "off" || status?.cause === "stale") continue;
+    for (const stopped of troublesIn(project, status)) {
+      if (stopped.who !== "nobody") continue;
+      const id = `task:${project.slug}:${stopped.taskId}`;
+      const at = all.findIndex((front) => front.kind === "work" && front.work.id === id);
+      if (at >= 0) all[at] = { ...(all[at] as Extract<Front, { kind: "work" }>), stopped };
+      else all.push({ kind: "work", key: `task:${stopped.taskId}`, stopped, work: { id, project: project.slug, title: stopped.title, target: { kind: "task", id: stopped.taskId }, explanation: "", impact: null, consequenceAt: null, actionableAt: null, effortMinutes: null } });
+    }
+  }
+  return all;
 }
 
 /**

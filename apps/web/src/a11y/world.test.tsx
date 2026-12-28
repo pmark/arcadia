@@ -60,6 +60,7 @@ const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 const { RELEASES_OFF } = await import("../contract/routes.ts");
+const { sendNow } = await import("../client/answerSoon.ts");
 const { AWAY_MS } = await import("../views/World.tsx");
 const { HOLD_MS, STOP_MS } = await import("../views/tour.ts");
 
@@ -390,8 +391,32 @@ describe("the rover world", () => {
       vi.useRealTimers();
     }
     expect(question()).toBe("“Finished change 2” didn't launch.");
-    await press("OK");
+    // Nothing stays down without a next move: it is ready again, so it can be sent again.
+    expect(document.querySelector(".world-ask")?.textContent).toContain("You can try it again.");
+    expect(choices()).toEqual(["Try again", "Not now"]);
+    await press("Not now");
     expect(question()).toBeUndefined();
+  });
+
+  it("says who has whatever looks broken, and asks when nobody does", async () => {
+    drawn.on = true;
+    const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 6, seed: 2612, urgentAt: 0, stoppedAt: [2] });
+    const retry = vi.spyOn(source, "retryTask");
+    await draw(source);
+    expect(question()).toBe("“Put the opening hours on the front page” stopped. Try again?");
+    expect(choices()).toEqual(["Try again", "Not now", "Something else"]);
+    const { rovers } = updates().at(-1)![1] as World;
+    expect(rovers[1]).toMatchObject({ state: "broken", you: true });
+    // Every other one in trouble names who has it and when.
+    const theirs = rovers.filter(({ state, you }) => state === "broken" && !you);
+    expect(theirs.length).toBeGreaterThan(0);
+    for (const { said } of theirs) expect(said).toMatch(/^Arcadia has this\. It tries “Add the new photos” again after .+, and asks you only if that doesn't work\.$/);
+    await press("Try again");
+    expect(choices()).toEqual(["Undo"]);
+    expect(retry).not.toHaveBeenCalled();
+    await act(async () => { await sendNow("task:stopped-2"); await settle(); });
+    expect(retry).toHaveBeenCalledWith("room-2", "stopped-2");
+    expect((updates().at(-1)![1] as World).rovers[1]).toMatchObject({ state: "drive", you: false });
   });
 
   it("reports a merge confirmed after the sheet was closed, and also where the scene can't be drawn", async () => {

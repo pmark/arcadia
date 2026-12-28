@@ -15,7 +15,7 @@ describe("the tour's reports", () => {
   it("starts with the whole plain and its weather, then goes in the portfolio's own order whatever needs the operator", () => {
     const stops = tour(world(rover("a"), rover("b", { state: "broken", said: "It broke down." }), rover("c", { state: "crevasse", you: true, front: "card:1", said: "Which photo?" })));
     expect(stops.map(({ look }) => look)).toEqual([null, "a", "b", "c"]);
-    expect(stops[0]).toMatchObject({ title: "1 project needs you.", said: "Dust in the air: one project broke down or is stuck." });
+    expect(stops[0]).toMatchObject({ title: "1 project needs you.", said: "Dust in the air: one project broke down or is stuck. Arcadia has it in hand." });
     expect(stops[3]).toMatchObject({ title: "Project c", said: "Which photo?" });
   });
 

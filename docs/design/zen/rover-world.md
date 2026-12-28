@@ -66,6 +66,26 @@ press (`views/decision.ts`, `views/Decide.tsx`):
 - Which question comes first is the request list's order, so better triage
   changes it with no change here.
 
+## Nobody's trouble
+
+The operator, 2026-12-27, about a smoking rover that said only "It broke down":
+"This rover is broken without a way to resolve it." So nothing looks like
+trouble without saying who has it (`views/one.ts` `withStopped`,
+`src/loop/trouble.ts`):
+
+- **Arcadia has it.** The words say what it does next, when, and that it asks
+  only if that doesn't work. The time is the loop's own (`recovery.ts`).
+- **The operator has it.** It is a question like any other.
+- **Nobody has it.** It becomes a question: **Try again** puts one fresh agent
+  on it, inside every limit a start by hand has, and a refusal leaves it asked.
+  Where another try can't help, it says so, and **Show me** opens it.
+- Work set aside on purpose, or accepted as it is, is no trouble and looks like
+  none.
+- A change that didn't launch says who has it now, from the pull request's own
+  record, with **Try again** or **Fix it** where nobody does.
+- What Arcadia can't read, it keeps trying to read. A saved file that is damaged
+  doesn't mend itself, and nothing here repairs one yet.
+
 ## Launches
 
 The operator, 2026-12-27: merging should be "extremely clear, fun and fast"; "I
@@ -112,7 +132,7 @@ One pure function decides all of it, for the scene and the words alike:
 | A small gold lantern | They chose **Not now** | the same list the one calm screen keeps |
 | In a crevasse | It waits for an answer or a step from the operator | a request there |
 | At a steep hill, slipping back | The same work has failed three times or more, not counting questions it asked | `tries` |
-| Smoke, a wheel off | Something broke | a failure |
+| Smoke, a wheel off | Something stopped or broke; the words say who has it | `troubles`, a failure's request, or an agent gone quiet |
 | A bubble with a robot in it | Ready, but every agent here is busy or the day's starts are used up | cause `capacity` |
 | Panels folded, head down | The operator paused it, or Arcadia's own work is switched off; the words say which | `paused`, or cause `off` |
 | At its landmark | Every step of the goal is finished | cause `complete`, or all steps done |

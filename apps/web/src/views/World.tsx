@@ -7,24 +7,24 @@
  * Left alone, it goes round by itself: one short status report after another
  * (tour.ts), with the view on what each is about.
  *
- * A tap on a rover says what is happening there and opens the one calm screen
- * on it. The details (WorldDetails.tsx) say the same things in words beside the
- * scene. The list (WorldList.tsx) holds every fact the scene is drawn from and
- * takes its place: when the operator chooses it, and wherever the scene can't
- * be drawn. A view only: it answers nothing itself.
+ * One thing is asked at a time (Decide.tsx), and nothing looks like trouble
+ * without saying who has it. The list (WorldList.tsx) holds every fact the
+ * scene is drawn from and takes its place: when the operator chooses it, and
+ * wherever the scene can't be drawn.
  */
 import { useEffect, useRef, useState } from "react";
 import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
+import type { FlowPr } from "../contract/prFlow.ts";
 import { RELEASES_OFF } from "../contract/routes.ts";
 import type { RoverScene } from "../world/scene.ts";
 import { Decide, SomethingElse, useSay } from "./Decide.tsx";
 import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches } from "../client/launches.ts";
 import { groundedWords, sequenceWords, withLaunches } from "./launching.ts";
 import { decisionOf, waitKey, type Does } from "./decision.ts";
-import { frontUrgent, pickFront } from "./one.ts";
+import { frontUrgent, inPlainWords, pickFront } from "./one.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 import { HOLD_MS, launchedStops, tourOf, useTour, type Stop } from "./tour.ts";
@@ -226,7 +226,7 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
   const next = launches.find(({ state }) => state === "sending") ?? launches.find(underWay) ?? null;
   const counting = useSteady(next && (drawn.some(({ slug }) => slug === next.pr.project) ? next.pr.project! : HOME));
   const launching = !busy && (!!next || cheer.length > 0);
-  const grounded = launching ? null : groundedWords(launches, projects);
+  const grounded = launching ? null : groundedWords(launches, projects, flow);
   const over = launches.length > 0 && !next && !cheer.length && !grounded;
   useEffect(() => {
     if (!over) return;
@@ -328,6 +328,15 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
     if (elsewhere && decision!.confirm) return setSure({ id: id!, does });
     say(does);
   };
+  /** Sends an agent to each, then says only what didn't start. */
+  const sendFixes = async (prs: readonly FlowPr[]) => {
+    forgetLaunches();
+    for (const { repo, number, headSha } of prs) {
+      const { ok, line } = await act({ move: "fix", repo, number, headSha }).catch(() => ({ ok: false, line: "" }));
+      if (!ok) setRefused(inPlainWords(line, projects, "The fix didn't start. The change is still in the merge list.").title);
+    }
+    bump();
+  };
   const isReady = () => {
     setRest(false);
     // Everything was put off: it all comes back, one at a time.
@@ -374,7 +383,14 @@ function Outside({ since, shown, cameOut, recap, onOpen }: { recap?: React.React
         <section className="panel world-ask" aria-labelledby="world-ask">
           <h2 id="world-ask" className="t-title" tabIndex={-1}><span role="status">{grounded.title}</span></h2>
           {grounded.lines.map((line) => <p key={line}>{line}</p>)}
-          <div className="world-three"><button type="button" className="btn btn-primary btn-large" onClick={forgetLaunches}>OK</button></div>
+          <div className="world-three">
+            {grounded.again.length > 0 ? (
+              <button type="button" className="btn btn-primary btn-large" onClick={() => void startLaunches(grounded.again, act, bump)}>Try again</button>
+            ) : grounded.fix.length > 0 && (
+              <button type="button" className="btn btn-primary btn-large" onClick={() => void sendFixes(grounded.fix)}>{grounded.fix.length === 1 ? "Fix it" : "Fix them"}</button>
+            )}
+            <button type="button" className={grounded.again.length || grounded.fix.length ? "btn btn-large" : "btn btn-primary btn-large"} onClick={forgetLaunches}>{grounded.again.length || grounded.fix.length ? "Not now" : "OK"}</button>
+          </div>
         </section>
       ) : refused !== null ? (
         <section className="panel world-ask" aria-labelledby="world-ask">

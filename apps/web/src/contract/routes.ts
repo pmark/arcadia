@@ -755,6 +755,14 @@ export const ROUTES = {
   },
   stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
   restartTask: { method: "POST", path: "/projects/:slug/tasks/:id/restart", call: (s, pr) => s.restartTask(p(pr, "slug"), p(pr, "id")) },
+  retryTask: {
+    method: "POST",
+    path: "/projects/:slug/tasks/:id/retry",
+    call: (s, pr) => {
+      if (!s.retryTask) throw new OperatorError("unavailable", "This host's loop can't try stopped work again from here yet; update the Arcadia checkout.");
+      return s.retryTask(p(pr, "slug"), p(pr, "id"));
+    }
+  },
   detectServices: {
     method: "POST",
     path: "/projects/:slug/places/detect",

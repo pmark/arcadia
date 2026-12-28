@@ -7,7 +7,7 @@
  */
 import type { Brand, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
-import { frontProject, frontTitle, inPlainWords, mergeWords, type Front } from "./one.ts";
+import { frontProject, frontTitle, inPlainWords, mergeWords, plainTitle, troublesIn, type Front } from "./one.ts";
 import { zenWords } from "./zen.ts";
 
 export type RoverState =
@@ -141,13 +141,13 @@ export interface WorldInput {
 const SAID: Record<RoverState, string> = {
   crevasse: "It needs you.",
   hill: "Several tries haven't worked.",
-  broken: "It broke down.",
+  broken: "Something stopped here.",
   drive: "Moving.",
   short: "Ready to go. Arcadia starts it as soon as its limits allow.",
   still: "Nothing is running here right now.",
   parked: "Resting, because you paused it.",
   arrived: "Arrived. Every step is finished.",
-  storm: "Arcadia can't see this one right now."
+  storm: "Arcadia can't read this one right now. It keeps trying, and starts nothing here until it can."
 };
 
 const slugsOf = (front: Front): string[] => {
@@ -166,16 +166,37 @@ function saidOf(state: RoverState, project: ProjectSummary, status: ProjectWorkS
 /** How stuck a request leaves its project. A shared outside cause is the operator's step, however often it was tried. */
 function yours(front: Front, tries: Record<string, number>): RoverState {
   if (front.kind === "fix") return "broken";
+  if (front.kind === "work" && front.stopped) return (tries[front.stopped.taskId] ?? 0) >= HILL_TRIES ? "hill" : "broken";
   if (front.kind !== "ask" || front.card.kind !== "failed") return "crevasse";
   return (front.card.taskId ? tries[front.card.taskId] ?? 0 : 0) >= HILL_TRIES ? "hill" : "broken";
 }
 
-function own(project: ProjectSummary, status: ProjectWorkStatus | undefined, bots: number): RoverState {
+/** One request in plain words. Work that stopped says so, instead of reading like work under way. */
+function askWords(front: Front, projects: Portfolio["projects"], fallback: string): { title: string; exact?: string } {
+  const words = inPlainWords(frontTitle(front), projects, fallback);
+  return front.kind === "work" && front.stopped && !words.exact ? { title: `“${words.title.replace(/[.?!]+$/, "")}” stopped, and nobody is on it.` } : words;
+}
+
+/** What is stuck here with nobody asking the operator about it: Arcadia has it, so the words say what it does next. */
+function handled(project: ProjectSummary, status: ProjectWorkStatus | undefined, projects: Portfolio["projects"], now: number): { ids: string[]; said: string } | null {
+  const troubles = troublesIn(project, status).filter(({ who }) => who === "arcadia");
+  const quiet = (project.activeTasks ?? []).filter((task) => task.state === "stuck");
+  const first = troubles[0] ?? quiet[0];
+  if (!first) return null;
+  const { title, exact } = inPlainWords(plainTitle(first.title), projects, "one step");
+  const name = exact ? title : `“${title.replace(/[.?!]+$/, "")}”`;
+  const next = troubles[0]?.nextAt;
+  const when = next && Date.parse(next) > now ? `after ${new Date(next).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : "as soon as it can";
+  const said = troubles[0]
+    ? `Arcadia has this. It tries ${name} again ${when}, and asks you only if that doesn't work.`
+    : `Arcadia has this. The agent on ${name} went quiet, so Arcadia starts it over if it doesn't come back, and asks you only if that doesn't work.`;
+  return { ids: [...troubles.map(({ taskId }) => taskId), ...quiet.map(({ id }) => id)], said };
+}
+
+function own(project: ProjectSummary, status: ProjectWorkStatus | undefined, bots: number, stuck: readonly string[]): RoverState {
   if (project.paused || status?.cause === "paused" || status?.cause === "off") return "parked";
-  // Tries of the work that is stuck; of any work here when the host names none.
-  const named = (project.activeTasks ?? []).filter((task) => task.state === "stuck").map((task) => project.tries?.[task.id] ?? 0);
-  const stuck = named.length ? named : Object.values(project.tries ?? {});
-  if (status?.cause === "failed" || project.health === "failed" || (project.activeTasks ?? []).some((task) => task.state === "stuck")) return stuck.some((n) => n >= HILL_TRIES) ? "hill" : "broken";
+  // Only what somebody has: what nobody is on is asked about instead (one.ts withStopped).
+  if (stuck.length) return stuck.some((id) => (project.tries?.[id] ?? 0) >= HILL_TRIES) ? "hill" : "broken";
   if (bots > 0) return "drive";
   if (status?.cause === "capacity") return "short";
   if (status?.cause === "complete" || (status?.milestone && status.milestone.total > 0 && status.milestone.done >= status.milestone.total)) return "arrived";
@@ -206,7 +227,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     return { ready: waiting.filter(here).map(rocket), landed: landed.filter(here).map(rocket) };
   };
   const asksOf = (from: readonly Front[], fallback: string): Ask[] =>
-    from.map((front) => ({ key: front.key, ...inPlainWords(frontTitle(front), portfolio.projects, fallback), later: later.has(front.key) })).sort((a, b) => Number(a.later) - Number(b.later));
+    from.map((front) => ({ key: front.key, ...askWords(front, portfolio.projects, fallback), later: later.has(front.key) })).sort((a, b) => Number(a.later) - Number(b.later));
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
   const known = slugs;
   const rovers = portfolio.projects.map((project): Rover => {
@@ -216,7 +237,8 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     const front = now[0] ?? here[0] ?? null;
     const unread = !!project.unavailable || status?.cause === "stale";
     const bots = unread ? 0 : (project.activeTasks ?? []).filter((task) => task.state === "working").length || (project.counts?.running ?? 0);
-    const state = unread ? "storm" : front ? yours(front, project.tries ?? {}) : own(project, status, bots);
+    const has = handled(project, status, portfolio.projects, Date.now());
+    const state = unread ? "storm" : front ? yours(front, project.tries ?? {}) : own(project, status, bots, has?.ids ?? []);
     const goal = status?.milestone ?? null;
     const done = goal ? Math.min(goal.done, goal.total) : 0;
     // Work still waiting to merge isn't a finished step yet.
@@ -224,7 +246,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     const finished = since ? (project.recentTasks ?? []).filter((task) => task.outcome === "done" && !pending.has(task.id) && Date.parse(task.endedAt) > Date.parse(since)) : [];
     // Only this goal's own finished steps move its rover; on an older host, which doesn't say, nothing replays.
     const lately = goal ? finished.filter((task) => task.planId === goal.planId).length : 0;
-    const words = front ? inPlainWords(frontTitle(front), portfolio.projects, SAID[state]) : { title: saidOf(state, project, status) };
+    const words = front ? askWords(front, portfolio.projects, SAID[state]) : { title: has && (state === "broken" || state === "hill") ? has.said : saidOf(state, project, status) };
     return {
       slug: project.slug,
       name: project.title,
@@ -284,12 +306,14 @@ export const inTrouble = ({ state }: Rover) => state === "broken" || state === "
  */
 export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
   const hidden = rovers.filter(({ state }) => state === "storm").length;
-  if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: 1, said: "The dust storm clears when Arcadia can see everything again." };
+  if (unchecked || (hidden > 0 && hidden * 2 >= rovers.length)) return { kind: "storm", dust: 1, said: "Arcadia can't read everything right now. It keeps trying, and the storm clears as soon as it can." };
   const stuck = rovers.filter(inTrouble).length - hidden;
   if (!stuck && !hidden) return { kind: "clear", dust: 0, said: "Clear skies: every project was read, and nothing has broken down." };
+  const theirs = rovers.filter((rover) => inTrouble(rover) && rover.state !== "storm" && !rover.you).length;
+  const who = !stuck ? "" : theirs === stuck ? " Arcadia has it in hand." : theirs ? " Arcadia has some of it in hand, and asks you about the rest." : " Arcadia asks you about it.";
   const count = (n: number) => (n === 1 ? "one project" : `${n} projects`);
-  const why = [stuck && `${count(stuck)} broke down or ${stuck === 1 ? "is" : "are"} stuck`, hidden && `Arcadia can't see ${count(hidden)}`].filter(Boolean).join(", and ");
-  return { kind: "dust", dust: 0.3 + 0.4 * ((stuck + hidden) / rovers.length), said: `Dust in the air: ${why}.` };
+  const why = [stuck && `${count(stuck)} broke down or ${stuck === 1 ? "is" : "are"} stuck`, hidden && `Arcadia can't read ${count(hidden)} and keeps trying`].filter(Boolean).join(", and ");
+  return { kind: "dust", dust: 0.3 + 0.4 * ((stuck + hidden) / rovers.length), said: `Dust in the air: ${why}.${who}` };
 }
 
 /** The whole scene in one sentence: its accessible name, and the first line of the details. */

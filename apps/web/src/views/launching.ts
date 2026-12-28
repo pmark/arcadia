@@ -1,6 +1,7 @@
 /** Approved merges as the rover world shows them (client/launches.ts, docs/design/zen/rover-world.md, "Launches"). */
-import { underWay, type Launch } from "../client/launches.ts";
+import { launchKey, underWay, type Launch } from "../client/launches.ts";
 import type { Portfolio } from "../contract/operator.ts";
+import type { FlowPr, PrFlowView } from "../contract/prFlow.ts";
 import { inPlainWords } from "./one.ts";
 import type { Pad, Rocket, World } from "./world.ts";
 
@@ -29,16 +30,43 @@ export function sequenceWords(launches: readonly Launch[]): string {
   return [`${away} of ${launches.length} merged.`, wait > 0 && `${wait} waiting for GitHub.`, held > 0 && `${held} held on the ground.`].filter(Boolean).join(" ");
 }
 
-/** What the operator should hear once the sequence is over: whatever didn't launch, and why. Null when everything did. */
-export function groundedWords(launches: readonly Launch[], projects: Portfolio["projects"]): { title: string; lines: string[]; /** The project of the first. */ at: string | null } | null {
+export interface Grounded {
+  title: string;
+  lines: string[];
+  /** The project of the first. */
+  at: string | null;
+  /** Ready again as they are now: one press sends them. */
+  again: FlowPr[];
+  /** Nobody is on these, and an agent can be sent. */
+  fix: FlowPr[];
+}
+
+/** Who has a change that didn't launch, from the host's own record of it now. */
+function whoHas(one: Launch, now: FlowPr | undefined, canFix: boolean): string {
+  if (one.state === "waiting") return "GitHub hasn't confirmed it. If it does, it launches by itself.";
+  if (!now) return "It's no longer on Arcadia's list of open changes.";
+  if (now.owner === "operator" && now.stage === "ready") return "You can try it again.";
+  if (now.fixing) return "An agent is fixing it. It comes back here when it's ready.";
+  if (now.owner === "ellis" && now.move === "fix") return canFix ? "Nobody is on it yet. An agent can fix it." : "It needs a fix, and agents can't be started from this app right now.";
+  if (now.owner === "author") return "It needs a change from whoever made it. It comes back here when it's ready.";
+  return "Arcadia is checking it again. It comes back here when it's ready.";
+}
+
+/** What the operator should hear once the sequence is over: whatever didn't launch, why, and who has it. Null when everything did. */
+export function groundedWords(launches: readonly Launch[], projects: Portfolio["projects"], flow: Pick<PrFlowView, "prs" | "canFix">): Grounded | null {
   const left = launches.filter(({ state }) => state === "held" || state === "waiting");
   if (!left.length || launches.some(underWay)) return null;
+  const nowOf = (one: Launch) => flow.prs.find((pr) => launchKey(pr) === one.key);
+  const held = left.filter(({ state }) => state === "held").flatMap((one) => nowOf(one) ?? []);
   return {
     at: left[0].pr.project ?? null,
     title: left.length === 1 ? `“${titleOf(left[0], projects)}” didn't launch.` : `${left.length} changes didn't launch.`,
     lines: left.map((one) => {
-      const why = one.state === "waiting" ? "GitHub hasn't confirmed it. If it does, it launches by itself." : inPlainWords(one.line, projects, "GitHub wouldn't merge it yet.").title;
-      return left.length === 1 ? why : `“${titleOf(one, projects)}”: ${why}`;
-    })
+      const why = one.state === "held" ? `${inPlainWords(one.line, projects, "GitHub wouldn't merge it yet.").title} ` : "";
+      const said = why + whoHas(one, nowOf(one), flow.canFix);
+      return left.length === 1 ? said : `“${titleOf(one, projects)}”: ${said}`;
+    }),
+    again: held.filter((pr) => pr.owner === "operator" && pr.stage === "ready"),
+    fix: flow.canFix ? held.filter((pr) => pr.owner === "ellis" && pr.move === "fix" && !pr.fixing) : []
   };
 }

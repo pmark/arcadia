@@ -73,8 +73,20 @@ describe("launches in the scene", () => {
   it("says what stayed down, once the rest is done", () => {
     const all = [launch(1, "launched"), launch(2, "waiting"), launch(3, "held", "It clashes with a newer change.")];
     expect(sequenceWords(all)).toBe("1 of 3 merged. 1 waiting for GitHub. 1 held on the ground.");
-    expect(groundedWords([...all, launch(4, "queued")], [])).toBeNull();
-    expect(groundedWords([launch(1, "launched")], [])).toBeNull();
-    expect(groundedWords(all, [])).toMatchObject({ title: "2 changes didn't launch.", lines: ["“Finished change 2”: GitHub hasn't confirmed it. If it does, it launches by itself.", "“Finished change 3”: It clashes with a newer change."] });
+    expect(groundedWords([...all, launch(4, "queued")], [], { prs: [], canFix: true })).toBeNull();
+    expect(groundedWords([launch(1, "launched")], [], { prs: [], canFix: true })).toBeNull();
+    expect(groundedWords(all, [], { prs: [], canFix: true })).toMatchObject({ title: "2 changes didn't launch.", lines: ["“Finished change 2”: GitHub hasn't confirmed it. If it does, it launches by itself.", "“Finished change 3”: It clashes with a newer change. It's no longer on Arcadia's list of open changes."] });
+  });
+
+  it("names who has a change that didn't launch, and offers a next move only when nobody has it", () => {
+    const now = (over: Partial<FlowPr>, canFix = true) => {
+      const said = groundedWords([launch(3, "held", "It clashes with a newer change.")], [], { prs: [{ ...pr(3), stage: "needs-fix", owner: "ellis", move: "fix", ...over }], canFix })!;
+      return [said.lines[0].replace("It clashes with a newer change. ", ""), said.again.length, said.fix.length];
+    };
+    expect(now({ stage: "ready", owner: "operator", move: "merge" })).toEqual(["You can try it again.", 1, 0]);
+    expect(now({})).toEqual(["Nobody is on it yet. An agent can fix it.", 0, 1]);
+    expect(now({}, false)).toEqual(["It needs a fix, and agents can't be started from this app right now.", 0, 0]);
+    expect(now({ move: "wait", fixing: true })).toEqual(["An agent is fixing it. It comes back here when it's ready.", 0, 0]);
+    expect(now({ stage: "reviewing", owner: "sage", move: "wait" })).toEqual(["Arcadia is checking it again. It comes back here when it's ready.", 0, 0]);
   });
 });

@@ -12,6 +12,7 @@ import { checksRefused } from "../src/loop/github.js";
 import { draftAuthor, fixSourceId, readLedger, writeLedger } from "../src/loop/prFlow.js";
 import { freshBase, runGit, type GitRunner } from "../src/loop/syncMain.js";
 import type { MergeState } from "../src/loop/tick.js";
+import { troublesOf } from "../src/loop/trouble.js";
 import type { LoopTask, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 import { CliWorkerLauncher, repairedWorkerOutcome } from "../src/loop/workers.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
@@ -648,5 +649,60 @@ describe("a task the operator chose to leave for now", () => {
     const theirs = await run("operator");
     expect(theirs.h.open()).toHaveLength(1);
     expect(theirs.h.launcher.started).toHaveLength(2);
+  });
+});
+
+describe("stopped work and who has it", () => {
+  const troubles = (h: ReturnType<typeof setup>, on = true) => troublesOf(h.api.getProject("shop"), h.api.listCards({ project: "shop" }), on, { ARCADIA_LOOP: "1" });
+
+  it("is Arcadia's while a try is due, with its time, and the operator's card after that", async () => {
+    const h = setup();
+    const { id } = h.add("Fix the header");
+    h.launcher.failStarts = 9;
+    await h.tick();
+    expect(troubles(h)).toEqual([{ taskId: id, title: "Fix the header", who: "arcadia", nextAt: "2026-12-24T12:05:00.000Z", canRetry: false }]);
+    // With the loop off nobody starts it.
+    expect(troubles(h, false)[0].who).toBe("nobody");
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/already trying/);
+    for (const minutes of [5, 30, 120]) {
+      h.wait(minutes);
+      await h.tick();
+    }
+    expect(h.open()).toHaveLength(1);
+    expect(troubles(h)).toEqual([]);
+  });
+
+  it("is nobody's once its question was closed without a next try, and Try again puts one worker on it", async () => {
+    const h = setup();
+    const { id } = h.add("Fix the header");
+    await h.tick();
+    h.launcher.finish(1, blocked(SANDBOX));
+    await h.tick();
+    h.launcher.finish(2, blocked(SANDBOX));
+    await h.tick();
+    // An old record: failed, its card closed, and nothing taking it further.
+    h.api.store.updateCards((file) => file.cards.forEach((card) => { card.answer ??= { optionId: null, note: "", answeredAt: "2026-12-24T12:00:00Z", by: "arcadia" }; }));
+    h.api.store.updateProject("shop", (project) => { Object.assign(project.tasks[0], { status: "failed", openCardId: null }); }, new Date());
+    expect(troubles(h)).toEqual([{ taskId: id, title: "Fix the header", who: "nobody", canRetry: true }]);
+    // A rail that refuses leaves it exactly where it was, still asked about.
+    await expect(h.api.retryStopped("shop", id, { ...h.deps, spendCheck: () => ({ ok: false as const, reason: "Spend guard: risk." }) })).rejects.toThrow(/risk/);
+    expect([h.task(id).status, troubles(h)[0].who]).toEqual(["failed", "nobody"]);
+    await h.api.retryStopped("shop", id, h.deps);
+    expect([h.task(id).status, h.launcher.started.length, troubles(h)]).toEqual(["running", 3, []]);
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/changed meanwhile/);
+  });
+
+  it("offers no try that can't help, and says nothing of what was set aside on purpose", async () => {
+    const h = setup();
+    const { id } = h.add("Fix the header");
+    await h.tick();
+    h.launcher.finish(1, { kind: "failed", cause: "spec", summary: "The step names a page that doesn't exist." });
+    await h.tick();
+    h.api.store.updateCards((file) => file.cards.forEach((card) => { card.answer = { optionId: null, note: "", answeredAt: "2026-12-24T12:00:00Z", by: "arcadia" }; }));
+    h.api.store.updateProject("shop", (project) => { Object.assign(project.tasks[0], { status: "failed", openCardId: null }); }, new Date());
+    expect(troubles(h)).toMatchObject([{ who: "nobody", canRetry: false }]);
+    await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/something has to change first/);
+    h.api.store.updateProject("shop", (project) => { Object.assign(project.tasks[0].attempts[0], { cause: "blocked", summary: "Stood down by the coordinator." }); }, new Date());
+    expect(troubles(h)).toEqual([]);
   });
 });

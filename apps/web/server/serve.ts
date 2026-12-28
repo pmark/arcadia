@@ -95,6 +95,8 @@ export interface LaunchApiLike {
   startConversationTask?(slug: string, input: ConversationTaskInput, deps: LaunchDeps): Promise<{ task: { id: string } }>;
   /** Starts a ready conversation task again. */
   restartConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<{ task: { id: string } }>;
+  /** Puts a fresh worker on work that stopped with nobody on it. */
+  retryStopped?(slug: string, taskId: string, deps: LaunchDeps): Promise<unknown>;
   /** Approves a plan and launches its next ready step; deps null approves only. */
   startPlan?(slug: string, planId: string, deps: LaunchDeps | null): Promise<{ plan: LoopPlan; launch: { taskId: string } | null; note: string | null }>;
   /** Stops a conversation task's worker (under the launch lock) and sets the task aside. */
@@ -249,6 +251,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     opts.launch && launchApi && typeof launchApi.restartConversationTask === "function"
       ? (slug: string, taskId: string) => launchApi.restartConversationTask!(slug, taskId, opts.launch!)
       : undefined;
+  const retry =
+    opts.launch && launchApi && typeof launchApi.retryStopped === "function" ? (slug: string, taskId: string) => launchApi.retryStopped!(slug, taskId, opts.launch!) : undefined;
   const detect =
     opts.launch && launchApi && typeof launchApi.detectServices === "function" ? (slug: string) => launchApi.detectServices!(slug, opts.launch!) : undefined;
   // Start on a plan card is the operator's own press: with launching off it still approves.
@@ -292,7 +296,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           },
           logDir: join(opts.stateDir, "web", "dev-services")
         });
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,

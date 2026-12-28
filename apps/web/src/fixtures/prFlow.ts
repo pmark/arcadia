@@ -55,7 +55,7 @@ export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) 
       const pr = view.prs.find((p) => p.repo === input.repo && p.number === input.number);
       if (!pr) return { ok: false, line: "That pull request isn't open any more.", view };
       if (input.move === "merge" && pr.number === refuses) {
-        const why = "It clashes with a newer change. Arcadia is sorting that out.";
+        const why = "It clashes with a newer change.";
         view = summarized(view.prs.map((p): FlowPr => (p === pr ? { ...p, stage: "needs-fix", owner: "ellis", move: "wait", fixing: true, why } : p)));
         return { ok: false, line: why, view };
       }

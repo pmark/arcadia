@@ -1128,6 +1128,18 @@ export interface ActivityHistory {
   truncated: boolean;
 }
 
+/** Stopped work that isn't on a card of the operator's (copies src/loop/trouble.ts). */
+export interface Trouble {
+  taskId: string;
+  title: string;
+  /** `nobody`: nothing happens to it until the operator says so. */
+  who: "arcadia" | "nobody";
+  /** Arcadia's next try starts no sooner than this; absent when it may start at any pass. */
+  nextAt?: string;
+  /** A fresh worker could help, so "Try again" is worth offering. */
+  canRetry: boolean;
+}
+
 /** A task whose latest attempt ended recently, for Activity's "Recent" list. Same projection rules as ActiveTask. */
 export interface RecentTask {
   id: string;
@@ -1152,6 +1164,8 @@ export interface ProjectSummary {
   activeTasks?: ActiveTask[];
   /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
   recentTasks?: RecentTask[];
+  /** Work that stopped and isn't on a card, with who has it (src/loop/trouble.ts). Absent from older hosts. */
+  troubles?: Trouble[];
   /** How often each stopped task has failed (design/activeTasks.ts triesOf). Absent from older hosts. */
   tries?: Record<string, number>;
   slug: string;
@@ -1612,6 +1626,8 @@ export interface OperatorSource {
   stopTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
   restartTask(slug: string, taskId: string): Promise<LoopTask>;
+  /** Puts a fresh worker on work that stopped with nobody on it (ProjectSummary.troubles). Same rails as startTask. Absent on hosts whose loop can't. */
+  retryTask?(slug: string, taskId: string): Promise<LoopTask>;
   /**
    * Detect services in Where it runs: starts the project's Detect services
    * worker now, under the same rails as startTask. Its findings merge into the
