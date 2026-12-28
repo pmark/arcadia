@@ -1,10 +1,13 @@
 /*
  * The public site's one page script, for its own pages and its embeds
- * (/embed/<piece>/<size>/). Every page reads without it. It does three things:
+ * (/embed/<piece>/<size>/). Every page reads without it. It does four things:
  * a player starts only when pressed, putting the piece's shell (/play/<piece>/)
- * where its picture was; Copy copies a line from "Put it on your site"; and an
+ * where its picture was; Copy copies a line from "Put it on your site"; an
  * embed tells the page that framed it its size and title, so /embed.js can fit
- * the frame. It reads no other page and sends nothing anywhere.
+ * the frame; and a piece borrowed from another Arcadia site appears, running
+ * from that maker's own embed, only while the maker's /lab-site.json still
+ * offers it. Apart from that one read of the maker's list, without cookies, it
+ * reads no other page and sends nothing anywhere.
  *
  * Built into public-site/site.js by scripts/build-site.mjs.
  */
@@ -57,6 +60,84 @@
         }
       );
     });
+
+  // Borrowed pieces (scripts/site/pages.mjs): each stays hidden until its maker's /lab-site.json still offers it.
+  var borrowed = document.querySelectorAll("[data-borrow]");
+  var lists = {};
+  for (var b = 0; b < borrowed.length; b++) (lists[borrowed[b].getAttribute("data-borrow")] = lists[borrowed[b].getAttribute("data-borrow")] || []).push(borrowed[b]);
+  for (var list in lists) ask(list, lists[list]);
+
+  // Every element of one borrowed piece leaves together: its card and its gallery stop.
+  function leave(el) {
+    var all = document.querySelectorAll("[data-borrow]");
+    for (var n = 0; n < all.length; n++) if (all[n].getAttribute("data-borrow") === el.getAttribute("data-borrow") && all[n].getAttribute("data-from") === el.getAttribute("data-from")) all[n].remove();
+    // A gallery whose large piece left opens its next stop instead of an empty space.
+    var gallery = document.querySelector(".gallery");
+    if (gallery && !gallery.querySelector("article")) {
+      var next = document.querySelector(".strip a:not([data-borrow])");
+      if (next) location.replace(next.href);
+    }
+  }
+
+  // One read of the maker's list per page, without cookies or referrer; no answer in time is the same as no.
+  function ask(at, els) {
+    var done = false;
+    var stop = typeof AbortController === "function" ? new AbortController() : null;
+    var answer = function (json) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      var offered = {};
+      var pieces = json && Array.isArray(json.pieces) ? json.pieces : [];
+      for (var p = 0; p < pieces.length; p++) if (pieces[p] && typeof pieces[p].id === "string" && pieces[p].embed && typeof pieces[p].embed === "object") offered[pieces[p].id] = pieces[p].embed;
+      for (var e = 0; e < els.length; e++) {
+        var embed = Object.prototype.hasOwnProperty.call(offered, els[e].getAttribute("data-from")) ? offered[els[e].getAttribute("data-from")] : null;
+        if (!embed || typeof embed[els[e].getAttribute("data-show")] !== "string") leave(els[e]);
+        else if (els[e].tagName === "ARTICLE") run(els[e]);
+        else els[e].hidden = false;
+      }
+    };
+    var timer = setTimeout(function () {
+      if (stop) stop.abort();
+      answer(null);
+    }, 8000);
+    if (!/^https:\/\//.test(at) || typeof fetch !== "function") return answer(null);
+    fetch(at, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-cache", signal: stop ? stop.signal : undefined })
+      .then(function (res) {
+        return res.ok ? res.json() : null;
+      })
+      .then(answer, function () {
+        answer(null);
+      });
+  }
+
+  // The piece runs from its maker's own embed, in the maker's sandbox; a frame that never says it is there leaves.
+  function run(el) {
+    var at = new URL(el.getAttribute("data-frame"));
+    if (at.protocol !== "https:") return leave(el);
+    var show = el.getAttribute("data-show");
+    var frame = document.createElement("iframe");
+    frame.src = at.href;
+    frame.className = "art borrowed";
+    frame.title = (el.querySelector("h2") || el).textContent.trim() + " by " + el.getAttribute("data-by");
+    frame.setAttribute("allow", "autoplay; fullscreen");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("data-show", show);
+    var art = el.querySelector(".art");
+    if (art) art.replaceWith(frame);
+    else el.prepend(frame);
+    var heard = false;
+    window.addEventListener("message", function (event) {
+      var data = event.data;
+      if (event.source !== frame.contentWindow || event.origin !== at.origin || !data || data.labEmbed !== show) return;
+      heard = true;
+      if (show === "card" && isFinite(data.height) && data.height > 0) frame.style.height = Math.max(40, Math.min(1200, Math.ceil(data.height))) + "px";
+    });
+    el.hidden = false;
+    setTimeout(function () {
+      if (!heard) leave(el);
+    }, 12000);
+  }
 
   // An embed: tell the framing page how big it is, so a card or banner never cuts off and a button fits its words.
   var body = document.body;

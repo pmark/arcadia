@@ -100,17 +100,25 @@ const own = (p, up) => (p.page ? `${up}${p.page}` : p.address);
 function acts(p, up) {
   if (p.kind === "experiment") return `<a class="button play" href="${up}${p.play}">Play ${escape(p.title)}</a>`;
   if (p.kind === "link") return `<a class="button" href="${escape(p.address)}">Go to ${escape(host(p.address))}</a>`;
+  if (p.kind === "borrowed" && p.site) return `<a class="button" href="${escape(p.address)}">See it on ${escape(host(p.address))}</a>`;
   if (p.kind === "borrowed") return `<a class="button play" href="${escape(p.address)}">Play on ${escape(host(p.address))}</a>`;
   return "";
 }
 const words = (p) => (p.words ? `<div class="words">${p.words.split(/\r?\n\s*\r?\n/).map((w) => `<p>${escape(w.trim())}</p>`).join("")}</div>` : "");
 
+/**
+ * A borrowed piece stays hidden until site.js has read its maker's /lab-site.json and found it still offered; then it
+ * runs from the maker's own /embed/<piece>/<size>/ in the place of its picture. Taken down, embedding off or no answer,
+ * and every element of it leaves the page, so no gap and no broken frame stays.
+ */
+const borrow = (p) => (p.kind === "borrowed" && p.site ? ` data-borrow="${escape(p.site)}lab-site.json" data-from="${escape(p.from)}" data-frame="${escape(`${p.site}embed/${p.from}/${p.show}/`)}" data-show="${p.show}" data-by="${escape(p.maker ?? host(p.site))}" hidden` : "");
+
 /** One placed piece: the same card in every layout, carrying its size and place whatever the layout does with them. */
 function card({ piece: p, size, place }, up, { long = false, more = "" } = {}) {
-  const from = p.kind === "borrowed" ? `<p class="from">From ${escape(p.maker ?? host(p.address))}</p>` : "";
+  const from = p.kind !== "borrowed" ? "" : p.site ? `<p class="from">From <a href="${escape(p.site)}">${escape(p.maker ?? host(p.site))}</a></p>` : `<p class="from">From ${escape(p.maker ?? host(p.address))}</p>`;
   const line = p.line ? `<p class="line">${escape(p.line)}</p>` : "";
   const act = acts(p, up) + more;
-  return `      <article class="piece size-${size} type-${p.type} kind-${p.kind}" data-piece="${escape(p.id)}" data-size="${size}" data-place="${place}">
+  return `      <article class="piece size-${size} type-${p.type} kind-${p.kind}" data-piece="${escape(p.id)}" data-size="${size}" data-place="${place}"${borrow(p)}>
         ${art(p, up)}
         ${from}<h2><a href="${escape(own(p, up))}">${escape(p.title)}</a></h2>
         ${line}${long ? words(p) : ""}${act ? `<p class="acts">${act}</p>` : ""}
@@ -170,7 +178,7 @@ function layoutBody(page, places, up, extra = {}) {
   const big = places[i];
   if (!big) return `${heading}\n      <p>Nothing here yet.</p>`;
   const steps = [i > 0 ? `<a class="quiet" href="${stop(places[i - 1])}">Previous</a>` : "", i < places.length - 1 ? `<a class="quiet" href="${stop(places[i + 1])}">Next</a>` : ""].join("");
-  const strip = places.map((p, n) => `<a href="${stop(p)}"${n === i ? ' aria-current="true"' : ""}>${art(p.piece, up)}<span>${escape(p.piece.title)}</span></a>`).join("\n        ");
+  const strip = places.map((p, n) => `<a href="${stop(p)}"${n === i ? ' aria-current="true"' : ""}${borrow(p.piece)}>${art(p.piece, up)}<span>${escape(p.piece.title)}</span></a>`).join("\n        ");
   return `      <h1 class="page-title hidden">${escape(page.title)}</h1>\n      <div class="gallery">\n${card(big, up, { long: true, more: steps })}\n      </div>\n      <nav class="strip" aria-label="Browse ${escape(page.title)}">\n        ${strip}\n      </nav>`;
 }
 

@@ -3,7 +3,7 @@ import "./dom.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { AddScreen, Arrange } from "../views/LabSite.tsx";
+import { AddScreen, Arrange, BorrowedRow } from "../views/LabSite.tsx";
 import { fixtureLabSite } from "../client/labSite.ts";
 import type { LabSiteView, SiteChange, SiteLayout } from "../contract/labSite.ts";
 
@@ -30,7 +30,7 @@ async function draw(layout: SiteLayout) {
       const r = await client.change(c);
       setView(laid(r.view));
       setUndo(r.undo ?? null);
-      return true;
+      return r;
     };
     return screen === "arrange" ? <Arrange view={view} pageId="front" busy={false} change={change} undo={undo} words={words} setWords={setWords} /> : <AddScreen view={view} busy={false} change={change} />;
   }
@@ -111,9 +111,9 @@ describe("Add to your site", () => {
     const box = document.querySelector<HTMLTextAreaElement>("textarea")!;
     const submit = () => document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await type(box, "https://kites.example/shop");
-    expect(submit().textContent).toBe("Add the link");
+    expect(submit().textContent).toBe("Add");
     await press(submit());
-    expect(ui.sent.at(-1)).toEqual({ op: "add-link", address: "https://kites.example/shop" });
+    expect(ui.sent.slice(-2)).toEqual([{ op: "read-site", address: "https://kites.example/shop" }, { op: "add-link", address: "https://kites.example/shop" }]);
     const link = document.querySelector<HTMLAnchorElement>('a[href="https://kites.example/shop"]')!;
     expect(link.target).toBe("_blank");
     await type(document.querySelector<HTMLTextAreaElement>("textarea")!, "The wind is up.");
@@ -124,5 +124,34 @@ describe("Add to your site", () => {
     expect(buttons(document.querySelector('[aria-labelledby="site-hidden-head"]')!)).toEqual(["Add"]);
     await press(document.querySelector<HTMLButtonElement>('[aria-label="Add Tide clock"]')!);
     expect(ui.sent.at(-1)).toEqual({ op: "show", piece: "tide-clock", shown: true });
+  });
+
+  it("lists another Arcadia site's pieces after saying they keep running from the maker's site, which can change or take them down", async () => {
+    const ui = await draw("front");
+    await ui.show("add");
+    await type(document.querySelector<HTMLTextAreaElement>("textarea")!, "https://juniper.example/");
+    await press(document.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    expect(ui.sent.at(-1)).toEqual({ op: "read-site", address: "https://juniper.example/" });
+    const list = document.querySelector('[aria-labelledby="site-borrow-head"]')!;
+    const note = list.querySelector('[role="note"]')!;
+    expect(note.textContent).toBe("A piece you add from here keeps running from juniper.example, made by Juniper, with their name and link. Juniper can change it or take it down at any time; if they do, it leaves your site by itself.");
+    const add = list.querySelector<HTMLButtonElement>('[aria-label="Add Pocket Comet by Juniper"]')!;
+    // The operator reads it before the Add button, in reading order.
+    expect(note.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await press(add);
+    expect(ui.sent.at(-1)).toEqual({ op: "borrow", address: "https://juniper.example/", piece: "comet" });
+    expect(document.querySelector('[aria-labelledby="site-borrow-head"]')).toBeNull();
+  });
+
+  it("names a borrowed piece's maker and where it runs, and hides it in one tap", async () => {
+    const sent: SiteChange[] = [];
+    const piece = { id: "comet", kind: "borrowed" as const, title: "<b>Pocket Comet</b>", shown: true, embed: true, status: "live" as const, cover: null, line: null, date: null, words: null, address: "https://juniper.example/comet/", maker: "Juniper" };
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById("root")!);
+    await act(async () => root!.render(<ul><BorrowedRow piece={piece} busy={false} change={async (c) => (sent.push(c), false)} /></ul>));
+    expect(document.body.textContent).toContain("By Juniper, running from juniper.example. On your site");
+    expect(document.querySelector("b")).toBeNull();
+    await press(document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="<b>Pocket Comet</b> on your site"]')!);
+    expect(sent).toEqual([{ op: "show", piece: "comet", shown: false }]);
   });
 });

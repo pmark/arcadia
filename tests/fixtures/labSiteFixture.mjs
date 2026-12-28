@@ -47,7 +47,7 @@ export function labSiteFixture({ look = "newsprint", frontLayout = "front" } = {
         { id: "words", kind: "post", shown: true },
         { id: "shop", kind: "link", shown: true, type: "tool", address: "https://shop.example/a?b=1&c=2", title: `My shop ${MARKUP}`, line: `Line ${MARKUP}` },
         { id: "secret", shown: false, type: "game" },
-        { id: "tide", kind: "borrowed", shown: true, type: "game", address: "https://maker.example/tide/", title: "Tide Clock", maker: "Juniper", picture: "https://maker.example/tide.png" },
+        { id: "tide", kind: "borrowed", shown: true, type: "game", address: "https://maker.example/tide/", site: "https://maker.example/", from: "tide", title: "Tide Clock", maker: "Juniper", picture: "https://maker.example/tide.png" },
         { id: "comet", shown: true, type: "game" }
       ]
     })

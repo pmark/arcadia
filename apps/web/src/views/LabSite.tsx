@@ -6,7 +6,7 @@
  * the exact preview before asking for confirmation.
  */
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, changeLines, type LabSiteView, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SitePublishReview, type SiteSize } from "../contract/labSite.ts";
+import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, borrowNotice, changeLines, type BorrowableSite, type LabSiteView, type SiteChangeReport, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SitePublishReview, type SiteSize } from "../contract/labSite.ts";
 import { useLab } from "../client/lab.ts";
 import { fixtureLabSite, httpLabSite, type LabSiteClient } from "../client/labSite.ts";
 import { holdPicture } from "../client/ask.ts";
@@ -18,7 +18,8 @@ import { ExperimentPage } from "./ExperimentPage.tsx";
 const STATUS: Record<PieceStatus, string> = { live: "On your site", up: "Goes up when you publish", down: "Comes down when you publish", you: "Only you" };
 let fixture: LabSiteClient | null = null;
 /** Resolves true when the change was made. */
-type Change = (c: SiteChange) => Promise<boolean>;
+/** Sends one change; the report, or false when it failed (the error is shown). */
+type Change = (c: SiteChange) => Promise<SiteChangeReport | false>;
 type Screen = { kind: "site" } | { kind: "arrange"; page: string } | { kind: "add" };
 
 export function LabSite() {
@@ -61,7 +62,7 @@ function SiteScreen() {
       setUndo(report.undo ?? null);
       setPreview(null);
       setReview(null);
-      return true;
+      return report;
     } catch (e) {
       why(e);
       return false;
@@ -144,6 +145,12 @@ function SiteScreen() {
           <ul className="stack lab-rows">
             {view.pieces.filter((p) => p.kind === "experiment").map((p) => <PieceRow key={p.id} piece={p} busy={busy} change={change} />)}
           </ul>
+        </section>
+      )}
+      {screen.kind === "site" && view.pieces.some((p) => p.kind === "borrowed") && (
+        <section className="panel stack lab-list" aria-labelledby="site-borrowed-head">
+          <h2 className="t-heading" id="site-borrowed-head">Borrowed from other sites</h2>
+          <ul className="stack lab-rows">{view.pieces.filter((p) => p.kind === "borrowed").map((p) => <BorrowedRow key={p.id} piece={p} busy={busy} change={change} />)}</ul>
         </section>
       )}
       {review ? (
@@ -412,8 +419,18 @@ export function Arrange({ view, pageId, busy, change, undo, words, setWords }: {
 export function AddScreen({ view, busy, change }: { view: LabSiteView; busy: boolean; change: Change }) {
   const [box, setBox] = useState("");
   const [title, setTitle] = useState("");
+  const [found, setFound] = useState<BorrowableSite | null>(null);
   const address = /^https:\/\/\S+$/.test(box.trim());
-  const submit = () => void change(address ? { op: "add-link", address: box.trim() } : { op: "add-post", words: box.trim(), ...(title.trim() ? { title: title.trim() } : {}) }).then((ok) => ok && (setBox(""), setTitle("")));
+  const done = (ok: unknown) => ok && (setBox(""), setTitle(""), setFound(null));
+  const addLink = () => void change({ op: "add-link", address: box.trim() }).then(done);
+  // An address is first read as another Arcadia site; one that isn't is added as a link.
+  const submit = () => {
+    if (!address) return void change({ op: "add-post", words: box.trim(), ...(title.trim() ? { title: title.trim() } : {}) }).then(done);
+    void change({ op: "read-site", address: box.trim() }).then((report) => {
+      if (report && report.found) setFound(report.found);
+      else if (report) addLink();
+    });
+  };
   const links = view.pieces.filter((p) => p.kind === "link");
   const posts = view.pieces.filter((p) => p.kind === "post").sort(newestFirst);
   const hidden = view.pieces.filter((p) => p.kind === "experiment" && !p.shown);
@@ -431,9 +448,10 @@ export function AddScreen({ view, busy, change }: { view: LabSiteView; busy: boo
           </label>
         )}
         <div className="row">
-          <button type="submit" className="btn btn-primary" disabled={busy || !box.trim()}>{address ? "Add the link" : "Add the post"}</button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !box.trim()}>{address ? "Add" : "Add the post"}</button>
         </div>
       </form>
+      {found && <BorrowList site={found} busy={busy} borrow={(piece) => void change({ op: "borrow", address: found.address, piece }).then(done)} asLink={addLink} />}
       {links.length > 0 && (
         <section className="panel stack lab-list" aria-labelledby="site-links-head">
           <h2 className="t-heading" id="site-links-head">Links</h2>
@@ -495,6 +513,51 @@ function PostRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; 
           <button type="button" className="btn" disabled={busy} onClick={() => void change({ op: "remove-piece", piece: p.id })}>Take off</button>
         </div>
       </form>
+    </li>
+  );
+}
+
+/** Another Arcadia site's pieces, after what borrowing means; every word from that site is shown as plain text. */
+export function BorrowList({ site, busy, borrow, asLink }: { site: BorrowableSite; busy: boolean; borrow: (piece: string) => void; asLink: () => void }) {
+  return (
+    <section className="panel stack lab-list" aria-labelledby="site-borrow-head">
+      <h2 className="t-heading" id="site-borrow-head">{site.name}, by {site.maker}</h2>
+      <p className="t-small" role="note">{borrowNotice(site)}</p>
+      {site.pieces.length === 0 && <p className="t-small lab-note">It offers no pieces for other sites just now.</p>}
+      <ul className="stack lab-rows">
+        {site.pieces.map((p) => (
+          <li key={p.id} className="panel-sunken row lab-row">
+            <span className="stack grow site-words">
+              <span className="lab-title">{p.title}</span>
+              {p.line && <span className="t-small lab-note">{p.line}</span>}
+            </span>
+            <button type="button" className="btn" disabled={busy} aria-label={`Add ${p.title} by ${site.maker}`} onClick={() => borrow(p.id)}>Add</button>
+          </li>
+        ))}
+      </ul>
+      <div className="row">
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={asLink}>Add it as a link instead</button>
+      </div>
+    </section>
+  );
+}
+
+/** A borrowed piece: who made it and where it runs, a switch to hide it in one tap, and Take off. */
+export function BorrowedRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
+  const host = p.address ? new URL(p.address).host : "its maker's site";
+  return (
+    <li className="panel-sunken stack lab-row">
+      <div className="row site-piece">
+        <span className="site-cover site-card" aria-hidden="true">{p.title}</span>
+        <span className="stack grow site-words">
+          <span className="lab-title">{p.title}</span>
+          <span className="t-small lab-note">By {p.maker ?? host}, running from {host}. {STATUS[p.status]}</span>
+        </span>
+        <Switch on={p.shown} label={`${p.title} on your site`} busy={busy} onFlip={() => void change({ op: "show", piece: p.id, shown: !p.shown })} />
+      </div>
+      <div className="row site-links">
+        <button type="button" className="btn" disabled={busy} onClick={() => void change({ op: "remove-piece", piece: p.id })}>Take off</button>
+      </div>
     </li>
   );
 }

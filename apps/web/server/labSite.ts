@@ -26,13 +26,14 @@ const EARLIER: Record<string, string[]> = {
   "_github/workflows/deploy.yml": ["b62781d3ebfdc1c7"],
   "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0"],
   _gitignore: ["8fa716dadb80e7e3"],
-  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9"],
+  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9", "987ec807b02e91c4"],
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59", "774edf177125e77e"],
   "scripts/site/lab.js": ["c6b40850d2d5a588"],
   "scripts/site/shell.js": ["b61455ac9fd9f319"],
-  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6"],
-  "scripts/site/site.css": ["14e5353f20c126ae"],
-  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270"]
+  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6", "26730401545646a2"],
+  "scripts/site/site.css": ["14e5353f20c126ae", "993cae689c8e42e7"],
+  "scripts/site/site.js": ["96ac21459a395e04"],
+  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270", "038dc254e2bc01ad"]
 };
 export const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
 const PUBLIC = "public-site";
@@ -141,6 +142,9 @@ export function coverOf(lab: string, id: string): string | null {
   return null;
 }
 
+/** Pieces Take off removes from site.json (an experiment is only switched off). */
+const TAKEN_OFF = new Set(["link", "post", "borrowed"]);
+
 /** The Lab's experiment folders. */
 export interface ChangeContext { experiments: string[] }
 
@@ -157,7 +161,7 @@ export function applyChange(doc: Doc, change: SiteChange, ctx: ChangeContext): {
     else entry.embed = change.embed;
     return { did: [change.op === "show" ? (change.shown ? `${change.piece} goes up when you publish.` : `${change.piece} is only yours again.`) : change.embed ? `Others can put ${change.piece} on their sites.` : `Others can't put ${change.piece} on their sites.`] };
   }
-  if (change.op === "capture" || change.op === "cover" || change.op === "ask" || change.op === "add-link" || change.op === "add-post" || change.op === "edit-post") return { did: [] };
+  if (change.op === "capture" || change.op === "cover" || change.op === "ask" || change.op === "add-link" || change.op === "read-site" || change.op === "borrow" || change.op === "add-post" || change.op === "edit-post") return { did: [] };
   if (change.op === "edit-piece") {
     const entry = entries(pieces).find((p) => p.id === change.piece);
     if (!entry || entry.kind !== "link") throw new OperatorError("not_found", `There's no link called ${change.piece}.`);
@@ -170,7 +174,7 @@ export function applyChange(doc: Doc, change: SiteChange, ctx: ChangeContext): {
   if (change.op === "remove-piece") {
     const at = pieces.findIndex((p) => (p as Entry)?.id === change.piece);
     const entry = at < 0 ? undefined : (pieces[at] as Entry);
-    if (!entry || (entry.kind !== "link" && entry.kind !== "post")) throw new OperatorError("not_found", `There's no link or post called ${change.piece}.`);
+    if (!entry || !TAKEN_OFF.has(entry.kind as string)) throw new OperatorError("not_found", `There's no link, post or borrowed piece called ${change.piece}.`);
     pieces.splice(at, 1);
     const placements = pagesOf(doc).flatMap((page) => {
       if (!Array.isArray(page.places)) return [];
@@ -185,7 +189,7 @@ export function applyChange(doc: Doc, change: SiteChange, ctx: ChangeContext): {
   }
   if (change.op === "restore-piece") {
     const entry = change.entry as Entry;
-    if (typeof entry.id !== "string" || !PAGE_ID.test(entry.id) || (entry.kind !== "link" && entry.kind !== "post")) throw new OperatorError("invalid", "That isn't a piece this site can bring back.");
+    if (typeof entry.id !== "string" || !PAGE_ID.test(entry.id) || !TAKEN_OFF.has(entry.kind as string)) throw new OperatorError("invalid", "That isn't a piece this site can bring back.");
     if (entries(pieces).some((p) => p.id === entry.id) || ctx.experiments.includes(entry.id)) throw new OperatorError("conflict", `"${entry.id}" was taken since.`);
     pieces.splice(Math.min(change.at, pieces.length), 0, entry);
     const pages = pagesOf(doc);
@@ -309,7 +313,7 @@ export function siteView(v: ViewInput): LabSiteView {
     const file = coverOf(v.lab, id);
     const post = kind === "post" ? readPostFile(v.lab, id) : null;
     const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : null);
-    return { id, kind, title: str(e?.title)?.slice(0, 80) ?? post?.title ?? post?.date ?? (kind === "experiment" ? own(id) : id), shown, embed: e?.embed !== false, status: status(shown, id), cover: file ? v.coverHref(id, file) : null, line: str(e?.line), date: post?.date ?? str(e?.date), address: str(e?.address), words: post?.words ?? null };
+    return { id, kind, title: str(e?.title)?.slice(0, 80) ?? post?.title ?? post?.date ?? (kind === "experiment" ? own(id) : id), shown, embed: e?.embed !== false, status: status(shown, id), cover: file ? v.coverHref(id, file) : null, line: str(e?.line), date: post?.date ?? str(e?.date), address: str(e?.address), words: post?.words ?? null, ...(kind === "borrowed" ? { maker: str(e?.maker) } : {}) };
   };
   const shownCount = listed.filter((p) => p.shown === true).length;
   const shownIds = listed.filter((p) => p.shown === true && typeof p.id === "string").map((p) => p.id);

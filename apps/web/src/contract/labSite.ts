@@ -103,6 +103,19 @@ export interface SitePiece {
   date: string | null;
   words: string | null;
   address: string | null;
+  /** A borrowed piece's maker, by name. */
+  maker?: string | null;
+}
+
+/** A piece another Arcadia site lists in its /lab-site.json for others to embed, read as plain text and https: addresses only. */
+export interface BorrowablePiece { id: string; kind: "experiment" | "link" | "post"; type: string; title: string; line: string | null; maker: string; page: string; picture: string | null }
+/** Another Arcadia site, from its /lab-site.json: `address` is where that list is, the maker's own site. */
+export interface BorrowableSite { address: string; name: string; maker: string; pieces: BorrowablePiece[] }
+
+/** What the operator reads before borrowing from `site`, every time. */
+export function borrowNotice(site: Pick<BorrowableSite, "address" | "maker">): string {
+  const host = new URL(site.address).host;
+  return `A piece you add from here keeps running from ${host}, made by ${site.maker}, with their name and link. ${site.maker} can change it or take it down at any time; if they do, it leaves your site by itself.`;
 }
 
 export interface LabSiteView {
@@ -145,6 +158,10 @@ export type SiteChange =
   | { op: "ask"; page: string; words: string }
   /** An https: address read on the host into a shown link piece. */
   | { op: "add-link"; address: string }
+  /** Reads an address as another Arcadia site: the report's `found` lists its pieces others may embed. Changes nothing. */
+  | { op: "read-site"; address: string }
+  /** Adds one of those pieces, read again from the maker's list, as a shown borrowed piece. */
+  | { op: "borrow"; address: string; piece: string }
   | { op: "edit-piece"; piece: string; title: string; line: string }
   | { op: "add-post"; words: string; title?: string }
   | { op: "edit-post"; piece: string; words: string; title?: string }
@@ -163,6 +180,8 @@ export interface SiteChangeReport {
   view: LabSiteView;
   /** What Undo sends back. */
   undo?: SiteChange;
+  /** After read-site: the other Arcadia site, or null when the address isn't one. */
+  found?: BorrowableSite | null;
 }
 
 const text = (v: unknown) => (typeof v === "string" && v.trim() && v.trim().length <= 60 ? v.trim() : null);
@@ -174,6 +193,7 @@ const layout = (v: unknown) => ((SITE_LAYOUTS as readonly unknown[]).includes(v)
 export function checkSiteChange(body: unknown): SiteChange | string {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const [piece, page, title, l] = [name(b.piece), name(b.page), text(b.title), layout(b.layout)];
+  const address = typeof b.address === "string" && /^https:\/\/\S+$/.test(b.address.trim()) && b.address.length <= 2000 ? b.address.trim() : null;
   const flag = (key: string) => (typeof b[key] === "boolean" ? b[key] : null);
   const checks: Record<string, () => SiteChange | string> = {
     show: () => (piece && flag("shown") !== null ? { op: "show", piece, shown: flag("shown")! } : "Send { op: \"show\", piece, shown: true or false }"),
@@ -192,7 +212,9 @@ export function checkSiteChange(body: unknown): SiteChange | string {
       return { op: "arrange", ...(b.places !== undefined ? { page: page!, places: places as SitePlace[] | null } : {}), ...(b.look !== undefined ? { look: look as string | LookSpec | null } : {}) };
     },
     ask: () => (page && words(b.words) ? { op: "ask", page, words: words(b.words)! } : "Say what you want for this page in up to 4,000 characters"),
-    "add-link": () => (typeof b.address === "string" && /^https:\/\/\S+$/.test(b.address.trim()) && b.address.length <= 2000 ? { op: "add-link", address: b.address.trim() } : "A link is an https: address"),
+    "add-link": () => (address ? { op: "add-link", address } : "A link is an https: address"),
+    "read-site": () => (address ? { op: "read-site", address } : "Another site is an https: address"),
+    borrow: () => (address && piece ? { op: "borrow", address, piece } : "Name the other site's https: address and its piece"),
     "edit-piece": () => (piece && text(b.title) && typeof b.line === "string" && b.line.length <= 160 ? { op: "edit-piece", piece, title: text(b.title)!, line: b.line.trim() } : "A piece needs a name of up to 60 characters and a line of up to 160"),
     "add-post": () => (words(b.words) && (b.title === undefined || b.title === "" || text(b.title)) ? { op: "add-post", words: words(b.words)!, ...(text(b.title) ? { title: text(b.title)! } : {}) } : "A post is 1 to 4,000 characters, with a title of up to 60"),
     "edit-post": () => (piece && words(b.words) && (b.title === undefined || b.title === "" || text(b.title)) ? { op: "edit-post", piece, words: words(b.words)!, ...(text(b.title) ? { title: text(b.title)! } : {}) } : "A post is 1 to 4,000 characters, with a title of up to 60"),

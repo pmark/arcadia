@@ -119,7 +119,7 @@ for (const [size, width, height] of [["phone", 390, 844], ["laptop", 1280, 800]]
         await button("Add to your site").click();
         const box = page.getByLabel("An https: address, or a post");
         await box.fill("https://example.com/guide");
-        await button("Add the link").click();
+        await button("Add").click();
         await expect(page.getByRole("heading", { name: "Links", exact: true })).toBeVisible();
         await box.fill(POST);
         await page.getByLabel("Its title (optional)").fill("Lab news");
