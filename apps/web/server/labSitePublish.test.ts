@@ -149,7 +149,18 @@ describe("Publish", () => {
       const config = JSON.parse(readFileSync(join(h.build(), "wrangler.jsonc"), "utf8"));
       expect(config.assets.directory).toBe("./public-site");
       expect(config.migrations).toEqual([{ tag: "v1", new_sqlite_classes: ["LabStore"] }]);
-      expect(readFileSync(join(h.build(), "worker.mjs"), "utf8")).not.toMatch(/delete|storage|\/kv\//);
+      expect(config.assets.run_worker_first).toEqual(["/_lab/plays"]);
+      expect(config.observability.enabled).toBe(false);
+      expect(config.vars.PLAY_READ_KEY).toMatch(/^[\w-]{43}$/);
+      expect(readFileSync(join(h.build(), "worker.mjs"), "utf8")).toBe(readFileSync(join(template, "worker/index.js"), "utf8"));
+      expect(JSON.stringify(published.body)).not.toContain(config.vars.PLAY_READ_KEY);
+      fake.get.mockImplementation(async (url, _ip, _signal, authorization) => {
+        expect(url.href).toBe(`${target}_lab/plays`);
+        expect(authorization).toBe(`Bearer ${config.vars.PLAY_READ_KEY}`);
+        return { status: 200, type: "application/json", location: null, close() {},
+          body: (async function* () { yield Buffer.from('[{"piece":"rush","host":"borrower.test","plays":2,"seconds":90}]'); })() };
+      });
+      expect((await h.post(LAB_SITE_PATH, {})).body.plays).toEqual([{ piece: "rush", host: "borrower.test", plays: 2, seconds: 90 }]);
       await expect((await fetch(`${h.url}${preview.href}`)).text()).resolves.toContain(preview.id);
       expect(JSON.parse(readFileSync(join(h.stateDir, "lab-site-published.json"), "utf8"))).toMatchObject({ buildId: preview.id, publicAddress: target });
       expect(await h.shares()).toEqual(expect.arrayContaining([["rush", `${target}rush/`], ["secret", null]]));

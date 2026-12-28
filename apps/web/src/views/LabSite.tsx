@@ -59,7 +59,7 @@ function SiteScreen() {
       const report = await client.change(c);
       // Reading another site changes nothing here, so Undo, the preview and the publish review stay.
       if (c.op === "read-site") return report;
-      setView(report.view);
+      setView((previous) => ({ ...report.view, plays: previous?.plays }));
       setDid(report.did);
       setUndo(report.undo ?? null);
       setPreview(null);
@@ -141,6 +141,7 @@ function SiteScreen() {
       {screen.kind === "arrange" && <Arrange view={view} pageId={screen.page} busy={busy} change={change} undo={undo} words={words} setWords={setWords} />}
       {screen.kind === "add" && <AddScreen view={view} busy={busy} change={change} />}
       {screen.kind === "site" && <Pages pages={view.pages} busy={busy} change={change} arrange={(page) => setScreen({ kind: "arrange", page })} />}
+      {screen.kind === "site" && <SitePlays view={view} />}
       {screen.kind === "site" && (
         <section className="panel stack lab-list" aria-labelledby="site-pieces-head">
           <h2 className="t-heading" id="site-pieces-head">Experiments</h2>
@@ -183,6 +184,34 @@ function SiteScreen() {
 }
 
 /** The build Publish will send: its private address, and a plain list of what changes against what is live. */
+export function SitePlays({ view }: { view: Pick<LabSiteView, "plays" | "pieces" | "publicAddress"> }) {
+  const byPiece = new Map<string, NonNullable<LabSiteView["plays"]>>();
+  for (const row of view.plays ?? []) {
+    const rows = byPiece.get(row.piece) ?? [];
+    rows.push(row);
+    byPiece.set(row.piece, rows);
+  }
+  const counts = (plays: number, seconds: number) =>
+    `${plays} ${plays === 1 ? "play" : "plays"}, ${(seconds / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })} minutes`;
+  return (
+    <section className="panel stack lab-list" aria-labelledby="site-plays-head">
+      <h2 className="t-heading" id="site-plays-head">Plays this week</h2>
+      <p className="t-small lab-note">Approximate plays and minutes since Monday (UTC).</p>
+      {view.plays == null && view.publicAddress ? <p>Couldn't read this week's plays.</p> :
+        !byPiece.size ? <p>No plays this week.</p> :
+        <ul className="stack">
+          {[...byPiece].map(([piece, rows]) => (
+            <li key={piece}>
+              <strong>{view.pieces.find((entry) => entry.id === piece)?.title ?? piece}</strong>
+              <p>{counts(rows.reduce((total, row) => total + row.plays, 0), rows.reduce((total, row) => total + row.seconds, 0))}</p>
+              <ul>{rows.map((row) => <li key={row.host}>{row.host === "unknown" ? "Unknown site" : row.host} · {counts(row.plays, row.seconds)}</li>)}</ul>
+            </li>
+          ))}
+        </ul>}
+    </section>
+  );
+}
+
 function PreviewPanel({ preview }: { preview: SitePreview }) {
   return (
     <section className="panel stack lab-list" aria-labelledby="site-preview-head">

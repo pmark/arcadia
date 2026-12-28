@@ -52,7 +52,7 @@ export function siteHeaders(experiments) {
   const csp = (policy) => ["! Content-Security-Policy", `Content-Security-Policy: ${policy}`];
   // A piece's own rules change only the policy; the rest comes once from /pieces/* or /play/*.
   const raw = (embed) => csp(`sandbox ${PIECE_SANDBOX}${ancestors(embed)}`);
-  const shell = (embed) => csp(`default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'${ancestors(embed)}`);
+  const shell = (embed) => csp(`default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'${ancestors(embed)}`);
   const referrer = "Referrer-Policy: no-referrer";
   const anywhere = ["Access-Control-Allow-Origin: *", "Cross-Origin-Resource-Policy: cross-origin"];
   const rules = [

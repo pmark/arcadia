@@ -3,11 +3,33 @@ import "./dom.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { AddScreen, Arrange, BorrowedRow } from "../views/LabSite.tsx";
+import { AddScreen, Arrange, BorrowedRow, SitePlays } from "../views/LabSite.tsx";
 import { fixtureLabSite } from "../client/labSite.ts";
 import type { LabSiteView, SiteChange, SiteLayout } from "../contract/labSite.ts";
 
 let root: Root | null = null;
+
+it("shows approximate weekly totals and their sources, or says why there are no numbers", async () => {
+  const view = await fixtureLabSite().open();
+  document.body.innerHTML = '<div id="root"></div>';
+  const el = document.getElementById("root")!;
+  root = createRoot(el);
+  const draw = (plays: LabSiteView["plays"]) => act(async () => root!.render(
+    <SitePlays view={{ ...view, publicAddress: "https://maker.test/", plays }} />
+  ));
+  await draw([
+    { piece: "hello", host: "borrower.test", plays: 2, seconds: 90 },
+    { piece: "hello", host: "maker.test", plays: 1, seconds: 30 }
+  ]);
+  expect(el.textContent).toContain("Approximate plays and minutes since Monday (UTC).");
+  expect(el.textContent).toContain("Hello, Lab3 plays, 2 minutes");
+  expect(el.textContent).toContain("borrower.test · 2 plays, 1.5 minutes");
+  expect(el.textContent).toContain("maker.test · 1 play, 0.5 minutes");
+  await draw([]);
+  expect(el.textContent).toContain("No plays this week.");
+  await draw(null);
+  expect(el.textContent).toContain("Couldn't read this week's plays.");
+});
 afterEach(() => {
   act(() => root?.unmount());
   root = null;

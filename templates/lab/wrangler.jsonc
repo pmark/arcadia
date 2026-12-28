@@ -1,8 +1,8 @@
 // One Worker for the Lab's public site. It serves only public-site/, which
 // `node scripts/build-site.mjs` builds from the pieces switched on in
 // site/site.json, never experiments/, so a hidden experiment can't be
-// published. public-site/_headers sandboxes every piece. There is no server
-// store: what a piece saves stays in the visitor's browser.
+// published. public-site/_headers sandboxes every piece. The Worker keeps
+// play totals only. What a piece saves stays in the visitor's browser.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "lab",
@@ -10,6 +10,10 @@
   "compatibility_date": "2025-11-01",
   "assets": {
     "directory": "./public-site",
-    "binding": "ASSETS"
-  }
+    "binding": "ASSETS",
+    "run_worker_first": ["/_lab/plays"]
+  },
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "LabStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LabStore"] }]
 }

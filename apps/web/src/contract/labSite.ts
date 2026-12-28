@@ -118,7 +118,11 @@ export function borrowNotice(site: Pick<BorrowableSite, "address" | "maker">): s
   return `A piece you add from here keeps running from ${host}, made by ${site.maker}, with their name and link. ${site.maker} can change it or take it down at any time; if they do, it leaves your site by itself.`;
 }
 
+export interface SitePlayCount { piece: string; host: string; plays: number; seconds: number }
+
 export interface LabSiteView {
+  /** This week (UTC). Missing before first publish, null when the site could not be read. */
+  plays?: SitePlayCount[] | null;
   publicAddress?: string;
   publishAddress?: string;
   /** Pages in order; a site without any shows its one implied front page. */

@@ -15,7 +15,7 @@ import type { ServerResponse } from "node:http";
 import { extname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { OperatorError } from "../src/contract/operator.ts";
-import { SITE_RESERVED, type SiteChanges } from "../src/contract/labSite.ts";
+import { PAGE_ID, SITE_RESERVED, type SiteChanges, type SitePlayCount } from "../src/contract/labSite.ts";
 import { pagesOf, writeWhole, type Doc } from "./labSite.ts";
 import { versionMarker } from "./siteDelivery.ts";
 
@@ -34,6 +34,21 @@ const load = async <T,>(templateDir: string, file: string): Promise<T> => (await
 
 export const BUILDS = "lab-site-builds";
 export const OUT = "public-site";
+
+export function parsePlayCounts(body: string): SitePlayCount[] | null {
+  const rows: unknown = JSON.parse(body);
+  if (!Array.isArray(rows)) return null;
+  const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+  const clean: SitePlayCount[] = [];
+  for (const row of rows) {
+    if (!row || typeof row.piece !== "string" || !PAGE_ID.test(row.piece) ||
+        typeof row.host !== "string" || row.host.length > 253 ||
+        (row.host !== "unknown" && !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(row.host)) ||
+        !count(row.plays) || !count(row.seconds)) return null;
+    clean.push({ piece: row.piece, host: row.host, plays: row.plays, seconds: row.seconds });
+  }
+  return clean;
+}
 /** A build's id: what its Preview token is made from. */
 export const BUILD_ID = /^[0-9a-f]{12}$/;
 const COVERS = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
@@ -59,6 +74,7 @@ export function buildDigest(dir: string): string {
     }
   };
   walk(join(dir, OUT));
+  hash.update(readFileSync(join(dir, "worker.mjs")));
   return hash.digest("hex");
 }
 
@@ -171,6 +187,7 @@ export async function makeBuild(input: { lab: string; stateDir: string; template
     }
     const index = join(dir, OUT, "index.html");
     writeWhole(index, readFileSync(index, "utf8") + versionMarker(id));
+    writeWhole(join(dir, "worker.mjs"), readFileSync(join(input.templateDir, "worker/index.js"), "utf8"));
     writeWhole(join(dir, "wrangler.jsonc"), wranglerConfig(workerName(input.lab)));
     const build: Build = { id, dir, files, hashes, shown: report.shown, left: report.left, changes };
     writeWhole(join(dir, "build.json"), `${JSON.stringify({ ...build, dir: undefined }, null, 2)}\n`);

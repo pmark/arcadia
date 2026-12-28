@@ -119,7 +119,7 @@ export async function legacyPieces(address: URL, names: string[], network?: Fetc
 /** About a minute: a new address can take that long to start answering, and giving up now takes the new version down. */
 const VERIFY_TRIES = 12;
 
-export async function sendSite(input: { dir: string; id: string; name: string; address: URL; published: boolean; known: boolean; onFirst: () => void; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
+export async function sendSite(input: { dir: string; id: string; name: string; address: URL; readKey: string; published: boolean; known: boolean; onFirst: () => void; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
   const { dir, id, name, address, network } = input;
   const workers = address.hostname.endsWith(".workers.dev");
   if (workers && !new RegExp(`^${name}\\.[a-z0-9-]+\\.workers\\.dev$`).test(address.hostname)) {
@@ -140,17 +140,15 @@ export async function sendSite(input: { dir: string; id: string; name: string; a
   if (before !== "none" && !workers && !input.known) throw fail(`${name} is already live in Cloudflare at another address, so nothing was sent; publish to that address, or put it in the Lab's lab.json as "url" first.`);
   const failed = async (message: string) => fail(`${message} ${await putBack(run, name, dir, env, before)}`);
 
-  // The original Lab Worker already has this migration tag; retaining the class preserves
-  // its objects while the new Worker exposes only static assets and no data endpoints.
-  writeWhole(join(dir, "worker.mjs"), `import { DurableObject } from "cloudflare:workers";
-export class LabStore extends DurableObject {}
-export default { fetch(request, env) { return env.ASSETS.fetch(request); } };
-`);
+  // The original Lab Worker already has this migration tag. The counter uses
+  // a separate object in the same class, while the old saves remain untouched.
   writeWhole(join(dir, "wrangler.jsonc"), JSON.stringify({
     name,
     main: "worker.mjs",
     compatibility_date: "2025-11-01",
-    assets: { directory: "./public-site", binding: "ASSETS" },
+    assets: { directory: "./public-site", binding: "ASSETS", run_worker_first: ["/_lab/plays"] },
+    observability: { enabled: false },
+    vars: { PLAY_READ_KEY: input.readKey },
     durable_objects: { bindings: [{ name: "STORE", class_name: "LabStore" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["LabStore"] }],
     workers_dev: workers,
