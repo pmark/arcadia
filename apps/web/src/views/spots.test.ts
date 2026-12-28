@@ -13,11 +13,11 @@ describe("the way round", () => {
   it("gives a robot to each session under way, once, and none to what only waits for a merge", () => {
     const { rovers, guests } = world(
       [project("a", [task("one"), task("two", { state: "stuck" }), task("three", { state: "review" })])],
-      [direct("same", { project: "a", taskId: "one" }), direct("hand", { project: "a" }), direct("over", { project: "a", state: "ended" }), direct("away")]
+      [direct("same", { project: "a", taskId: "one" }), direct("reading", { project: "a", taskId: "three" }), direct("hand", { project: "a" }), direct("over", { project: "a", state: "ended" }), direct("away")]
     );
-    expect(rovers[0].crew.map(({ id, state }) => [id, state])).toEqual([["one", "working"], ["two", "quiet"], ["hand", "working"]]);
+    expect(rovers[0].crew.map(({ id, state }) => [id, state])).toEqual([["one", "working"], ["two", "quiet"], ["reading", "working"], ["hand", "working"]]);
     expect(guests.map(({ id }) => id)).toEqual(["away"]);
-    expect(sessionCount(rovers, guests)).toBe(4);
+    expect(sessionCount(rovers, guests)).toBe(5);
   });
 
   it("goes base, rover, robots, then the next project, round both ways, or only from robot to robot", () => {
@@ -31,6 +31,7 @@ describe("the way round", () => {
     expect(stepFrom(spotsOf(rovers, true), { slug: "a", part: "one" }, 1)).toEqual({ slug: "b", part: "two" });
     // Its work ended while it was in view.
     expect(stepFrom(all, { slug: "b", part: "gone" }, 1)).toEqual({ slug: "b", part: "base" });
+    expect(stepFrom(spotsOf(rovers, true), { slug: "b", part: "gone" }, -1)).toEqual({ slug: "b", part: "two" });
     expect(stepFrom([], null, 1)).toBeNull();
     expect([afterPart(rovers[0], "base"), afterPart(rovers[0], "rover"), afterPart(rovers[0], "one")]).toEqual(["rover", "one", null]);
   });

@@ -4,7 +4,7 @@
  * until then, kept for this device alone, and played only by the browser it
  * was turned on in. Offered on phones and tablets only: a desk's speakers stay quiet.
  */
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { speak, speechAvailable, stopSpeaking } from "../voice/speech.ts";
 import { hostVoice, unlockedPlayer } from "./catchUp.ts";
 
@@ -53,9 +53,12 @@ export function hush(): void {
   stop = null;
 }
 
-/** Says these words in Arcadia's own voice, or the device's where the host has none ready in time. */
-function say(words: string, overHttp: boolean): void {
-  if (words === last) return;
+/** True while something is being said, or fetched to be said. */
+export const speaking = () => stop !== null;
+
+/** Says these words in Arcadia's own voice, or the device's where the host has none ready in time. What it returns stops these words alone, never another's. */
+function say(words: string, overHttp: boolean): () => void {
+  if (words === last) return () => {};
   hush();
   last = words;
   const fetching = new AbortController();
@@ -89,6 +92,12 @@ function say(words: string, overHttp: boolean): void {
     await speak(words);
     ended();
   })();
+  return () => {
+    if (stop !== mine) return;
+    hush();
+    // Cut off because the page went away, it wasn't heard: it is said again on the way back.
+    if (document.visibilityState === "hidden") last = "";
+  };
 }
 
 export function useSound(): { can: boolean; on: boolean; toggle: () => void } {
@@ -99,23 +108,23 @@ export function useSound(): { can: boolean; on: boolean; toggle: () => void } {
   useEffect(() => {
     if (!now) return;
     window.addEventListener("pointerup", unlock, { once: true });
-    // Nothing goes on talking in a pocket.
-    const away = () => document.visibilityState === "hidden" && hush();
-    document.addEventListener("visibilitychange", away);
-    return () => {
-      window.removeEventListener("pointerup", unlock);
-      document.removeEventListener("visibilitychange", away);
-    };
+    return () => window.removeEventListener("pointerup", unlock);
   }, [now]);
   return { can: canHold(), on: now, toggle: useCallback(() => setSound(!isOn()), []) };
 }
 
+const hearVisible = (hear: () => void) => {
+  document.addEventListener("visibilitychange", hear);
+  return () => document.removeEventListener("visibilitychange", hear);
+};
+
 /** Says `words` while they stand on the screen, and stops when they go. Null says nothing. */
 export function useAloud(words: string | null, overHttp: boolean): void {
   const { on: sound } = useSound();
-  useEffect(() => {
-    if (!sound || !words) return;
-    say(words, overHttp);
-    return hush;
-  }, [sound, words, overHttp]);
+  // Nothing talks in a pocket; what stands there on the way back is said then.
+  const visible = useSyncExternalStore(hearVisible, () => document.visibilityState !== "hidden", () => true);
+  // Which voice is asked for when the words come; a change of it never stops them halfway.
+  const http = useRef(overHttp);
+  http.current = overHttp;
+  useEffect(() => (sound && visible && words ? say(words, http.current) : undefined), [sound, visible, words]);
 }

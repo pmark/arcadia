@@ -256,6 +256,11 @@ describe("the rover world", () => {
     await step("Next stop");
     expect([last, drawn.part].every((part) => part?.startsWith("work-"))).toBe(true);
     expect(drawn.part).not.toBe(last);
+    // What was open doesn't hold the tour once the visit is over.
+    await press("More");
+    await press("Zoom out");
+    await press("Go back down");
+    expect(button("Less")).toBeUndefined();
     // A tapped robot is visited at once.
     await act(async () => { drawn.tap!.onPick(crew.slug, crew.crew[0].id); await settle(); });
     expect(at()).toEqual([crew.slug, crew.crew[0].id]);
@@ -414,6 +419,20 @@ describe("the rover world", () => {
       await press("Something else");
       await press("Back");
       expect(said).toHaveLength(1);
+      // Put away in the middle, it stops, and is said again on the way back.
+      const page = async (state: string) => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); });
+      };
+      await tap();
+      said.length = 0;
+      await tap();
+      expect(said).toHaveLength(1);
+      await page("hidden");
+      expect(said).toHaveLength(1);
+      await page("visible");
+      expect(said).toHaveLength(2);
+      said.length = 1;
       // Turned off and on again, it is said again; the next tap stops it in the middle.
       await tap();
       await tap();
@@ -430,6 +449,7 @@ describe("the rover world", () => {
       expect(said).toHaveLength(2);
     } finally {
       window.matchMedia = media;
+      Reflect.deleteProperty(document, "visibilityState");
       vi.unstubAllGlobals();
     }
   });
@@ -465,6 +485,22 @@ describe("the rover world", () => {
     expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”.");
     expect((updates().at(-1)![1] as World).pad.landed.map(({ title }) => title)).toEqual(["Finished change 1"]);
     expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
+  });
+
+  it("lists only what is ready, in plain words, and keeps the whole list behind Details", async () => {
+    const [one] = [finished(1, "midi")];
+    flow.view = ready(one, { ...fixturePrs()[4], project: null });
+    await draw(sample());
+    await press("1 to launch");
+    const list = () => document.querySelector("[role=dialog]")!;
+    expect(list().textContent).toContain("It touches sign-in, money or secrets.");
+    expect(list().textContent).not.toMatch(/Retry failed|a1b2c3d|#1|pull request/);
+    await press("Details, and 1 other");
+    expect(list().textContent).toContain("Retry failed card payments once");
+    await act(async () => { document.querySelector<HTMLElement>("[role=dialog] [aria-label=Close]")!.click(); await settle(); });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    await press("1 to launch");
+    expect(list().textContent).toContain("Ready to launch");
   });
 
   it("still asks for a second tap on the screens that show no launches", async () => {

@@ -31,7 +31,6 @@ import {
   dropOldLanded,
   noteLanded,
   fixable,
-  HOLD_WORDS,
   operatorMergeReason,
   placePrs,
   prKey,
@@ -48,7 +47,7 @@ import {
 } from "../../../src/loop/prFlow.ts";
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import type { ConversationMessage } from "../src/contract/operator.ts";
-import { PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
+import { onHold, PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
 import { FixAlreadyOver } from "../../../src/loop/prCustody.ts";
 import type { ConversationLog } from "./coordinator.ts";
 import { reviewBlocks, type PullRequests } from "./coordinatorActions.ts";
@@ -388,7 +387,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     // Whose merge an unfinished one will be, so the app can say that it's coming. Only a word ahead of time:
     // the merge itself is decided below, from files read afresh.
     for (const pr of prs) {
-      if (pr.stage === "ready" || pr.stage === "stale" || (pr.draft && !HOLD_WORDS.test(pr.title))) continue;
+      if (pr.stage === "ready" || pr.stage === "stale" || (pr.draft && !onHold(pr))) continue;
       const slug = slugOf.get(prKey(pr));
       if (!opts.autoMerge || !slug) {
         pr.forOperator = true;

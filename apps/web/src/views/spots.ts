@@ -29,8 +29,8 @@ export function stepFrom(spots: readonly Spot[], from: Spot | null, by: 1 | -1):
   if (!spots.length) return null;
   let at = from ? spots.findIndex(({ slug, part }) => slug === from.slug && part === from.part) : -1;
   if (at < 0 && from) {
-    const here = spots.findIndex(({ slug }) => slug === from.slug);
-    if (here >= 0) return spots[here];
+    const here = spots.filter(({ slug }) => slug === from.slug);
+    if (here.length) return here[by > 0 ? 0 : here.length - 1];
   }
   if (at < 0) at = by > 0 ? -1 : 0;
   return spots[(at + by + spots.length) % spots.length];

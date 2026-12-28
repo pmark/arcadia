@@ -19,7 +19,7 @@ export interface Cover {
   lights: { name: string; light: Light }[];
   /** How many more are on their way. */
   more: number;
-  /** Nobody is on its fix, and the host can send someone. */
+  /** Nobody is on it, and the operator can send someone: to fix it, or to read it again. */
   fix: FlowPr | null;
 }
 
@@ -31,9 +31,12 @@ export function coverOf(view: PrFlowView): Cover | null {
   const coming = view.prs.filter((pr) => pr.forOperator && NEAR.includes(pr.stage)).sort((a, b) => NEAR.indexOf(a.stage) - NEAR.indexOf(b.stage));
   const pr = coming[0];
   if (!pr) return null;
-  const fix = pr.stage === "needs-fix" && pr.move === "fix" && !pr.fixing && view.canFix ? pr : null;
+  const fix = (pr.stage === "needs-fix" && pr.move === "fix" && !pr.fixing && view.canFix) || unread(pr) ? pr : null;
   return { key: `${pr.repo}#${pr.number}`, title: plainTitle(pr.title), ...words(pr, fix !== null), lights: lightsOf(pr), more: coming.length - 1, fix };
 }
+
+/** Its reading failed, and Arcadia starts only one by itself for each version. */
+const unread = (pr: FlowPr) => pr.stage === "needs-review" && pr.review.state === "failed" && !onHold(pr);
 
 function words(pr: FlowPr, sendable: boolean): Pick<Cover, "now" | "said"> {
   if (onHold(pr)) return { now: "On hold", said: "Someone paused this one. They'll say when it can go." };
@@ -43,6 +46,7 @@ function words(pr: FlowPr, sendable: boolean): Pick<Cover, "now" | "said"> {
     return { now: "Testing it", said: pr.checks === "unknown" ? "Arcadia couldn't see the tests. It looks again soon." : "The tests are running." };
   }
   if (pr.stage === "reviewing") return { now: "Second look", said: "Sage is reading it, to catch mistakes." };
+  if (unread(pr)) return { now: "Second look failed", said: "Nobody finished reading it. Try again to send Sage." };
   if (pr.stage === "needs-review") return { now: "Waiting in line", said: "Sage reads it next, to catch mistakes." };
   if (pr.fixing) return { now: "Fixing it", said: "Something was wrong. Ellis is fixing it." };
   if (pr.owner === "arcadia" || (pr.move === "wait" && pr.owner !== "author")) return { now: "Checking again", said: "Arcadia is reading the newest version." };

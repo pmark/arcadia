@@ -325,7 +325,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
   const known = slugs;
   // One already shown as its task isn't shown twice.
-  const tasks = new Set(portfolio.projects.flatMap((project) => (project.activeTasks ?? []).map(({ id }) => id)));
+  const tasks = new Set(portfolio.projects.flatMap((project) => (project.activeTasks ?? []).filter(({ state }) => state !== "review").map(({ id }) => id)));
   const direct = sessions.filter(({ state, taskId }) => state === "active" && !(taskId && tasks.has(taskId)));
   const rovers = portfolio.projects.map((project, order): Rover => {
     const status = statusOf.get(project.slug);
