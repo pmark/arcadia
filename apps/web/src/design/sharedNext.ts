@@ -27,8 +27,8 @@ export function waitWords(work: RankedWork, now: number): string {
 export function effortWords(work: RankedWork): string | null {
   const effort = work.effort ?? (work.effortMinutes === null ? null : { minutes: work.effortMinutes, from: "instructions" as const });
   if (!effort) return null;
-  const about = `About ${span(effort.minutes * 60_000)}`;
-  return effort.from === "instructions" ? `${about}, by its instructions` : `${about}, going by past answers like it`;
+  if (effort.from === "yes-no") return "Under a minute";
+  return `About ${span(effort.minutes * 60_000)}, by its instructions`;
 }
 
 /** What delay costs, when the record says when. */
