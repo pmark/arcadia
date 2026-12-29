@@ -190,7 +190,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
     answerCard: (id, input) => call("answerCard", { id }, {}, input),
     // Keep saved rankings made with answer delays out of the updated app's offline reads.
-    workPriority: () => call("workPriority", {}, { v: 2 }),
+    workPriority: () => call("workPriority", {}, { v: 3 }),
+    setFocusChoice: (id) => call("setFocusChoice", {}, {}, { id }),
     protectedFocus: () => call("protectedFocus"),
     dailyGoal: () => call("dailyGoal"),
     offDuty: () => call("offDuty"),

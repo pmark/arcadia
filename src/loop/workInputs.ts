@@ -73,7 +73,7 @@ function boardStep(step: unknown): boolean {
       string(deploy.title) && string(deploy.ship) && rows(deploy.prs, string))) &&
     optional(step.prs, (links) => rows(links, string)) && optional(step.acceptance, (criteria) => rows(criteria, string)) &&
     optional(step.waitRevision, string) && optional(step.waitScopeRevision, string) &&
-    optional(step.customerHarm, string) && optional(step.waitingCost, string);
+    optional(step.customerHarm, string) && optional(step.waitingCost, string) && optional(step.impactAt, string);
 }
 
 function workBoard(stateDir: string, writing = false) {

@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { useBump, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import type { WorkNext } from "../contract/operator.ts";
 import { consequenceWords, controlWords, effortWords, sharedView, waitWords, whyFirst } from "../design/sharedNext.ts";
+import { focusAdvice, focusFacts } from "../design/focusAdvice.ts";
 import { Failed, Reading } from "./Reading.tsx";
 import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
@@ -16,12 +18,22 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
   const priority = useWorkPriority();
   const bump = useBump();
   const { run, busy, error } = useWrite();
+  const choiceWrite = useWrite();
+  const [available, setAvailable] = useState<number | null>(null);
+  const [selection, setSelection] = useState("");
   if (priority.state === "reading" && !priority.data) return <Reading what="the next step" />;
   const data = priority.data;
   // An older host, or none yet: the views' own notices say so.
   if (!data) return null;
-  const view = sharedView(data, project);
   const stale = priority.state === "error";
+  const focus = project === null && data.focusChoice !== undefined && !stale;
+  const advice = focus ? focusAdvice(data.ranked, available) : null;
+  const choice = focus ? data.focusChoice : null;
+  const chosen = choice && data.ranked.find(({ id }) => id === choice.id);
+  const selected = data.ranked.some(({ id }) => id === selection) ? selection : "";
+  const first = chosen || advice?.pick;
+  const order = first ? [first, ...data.ranked.filter(({ id }) => id !== first.id)] : [];
+  const view = sharedView(focus ? { ...data, ranked: order } : data, project);
   // Times are as of the host's read, so every device says the same.
   const now = Date.parse(data.observedAt ?? "") || Date.now();
   const status = view.status;
@@ -52,7 +64,7 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
       </dl>
       {top ? (
         <div className="stack shared-top">
-          <p className="t-label">Top action{project ? "" : ` · ${title}`}</p>
+          <p className="t-label">{chosen ? "Your choice" : "Top action"}{project ? "" : ` · ${title}`}</p>
           <a className="btn btn-primary btn-wrap" href={priorityHref(top)}>{top.title}</a>
           <p className="t-small">{controlWords(top)}</p>
           <dl className="shared-facts">
@@ -60,22 +72,66 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
             {effortWords(top) && <div><dt className="t-label">Effort</dt><dd>{effortWords(top)}</dd></div>}
             <div><dt className="t-label">Consequence</dt><dd>{consequenceWords(top, now)}</dd></div>
           </dl>
-          <details className="shared-why">
+          {!focus && <details className="shared-why">
             <summary>Why first?</summary>
             <ul className="t-small">{whyFirst(top, view.batch[0] ?? (project ? undefined : data.ranked[1])).map((line) => <li key={line}>{line}</li>)}</ul>
-          </details>
+          </details>}
           {status && status.cause !== "action" && <p className="t-small" data-status={status.cause}>Also: {status.text}</p>}
         </div>
       ) : (
         <div className="stack shared-idle">
-          <p className="t-label">{stale ? "Couldn't refresh" : `Why nothing is next${project || !title ? "" : ` · ${title}`}`}</p>
+          <p className="t-label">{advice && data.ranked.length ? "Nothing fits this time budget" : stale ? "Couldn't refresh" : `Why nothing is next${project || !title ? "" : ` · ${title}`}`}</p>
+          {(!advice || data.ranked.length === 0) && <>
           <p className="shared-cause" data-status={stale ? "stale" : status?.cause}>
             {stale ? `This is the last read, from ${new Date(data.observedAt ?? now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Arcadia offers nothing to start or restart until a fresh read.` :
               status?.text ?? "Nothing is ready, and no project reported a status."}
           </p>
           {status || stale ? nextControl(status?.next ?? { kind: "refresh", label: "Check again", consequence: "" }) : null}
           <p className="t-small">{stale ? "Reads the host again. Nothing starts or restarts." : status?.next.consequence}</p>
+          </>}
         </div>
+      )}
+      {advice && (data.ranked.length > 0 || choice) && (
+        <details className="shared-why">
+          <summary>Why first?</summary>
+          <div className="stack">
+            <p role="status">{advice.reason}</p>
+            {advice.pick && <>
+              <p className="t-small">Arcadia recommends <a href={priorityHref(advice.pick)}>{advice.pick.title}</a>.</p>
+              {advice.pick.explanation && <p className="t-small">{advice.pick.explanation}</p>}
+              <dl className="shared-facts">
+                {focusFacts(advice.pick).map(([label, value]) => <div key={label}><dt className="t-label">{label}</dt><dd>{value}</dd></div>)}
+              </dl>
+            </>}
+            {available === null && <p className="t-small">Recorded customer harm comes first. The host's order uses triage when enabled, then what work waits, consequence date, time ready, effort, readiness and project turns.</p>}
+            <label>
+              Time available for this block
+              <select value={available ?? ""} onChange={(event) => setAvailable(event.target.value ? Number(event.target.value) : null)}>
+                <option value="">No time limit</option>
+                {[5, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
+              </select>
+            </label>
+            {choice && <p className="t-small" role="status">{chosen ? `Your choice, “${chosen.title}”, stays first until you change it.` :
+              `Your choice, “${choice.title}”, is still saved. It isn't available in Focus right now.`}</p>}
+            {data.ranked.length > 0 && (
+              <form className="stack" onSubmit={(event) => {
+                event.preventDefault();
+                if (selected) void choiceWrite.run((source) => source.setFocusChoice!(selected));
+              }}>
+                <label>
+                  Your first step
+                  <select value={selected} onChange={(event) => setSelection(event.target.value)}>
+                    <option value="">Choose work</option>
+                    {data.ranked.map((work) => <option key={work.id} value={work.id}>{work.title} · {data.statuses?.find(({ project }) => project === work.project)?.title ?? work.project}</option>)}
+                  </select>
+                </label>
+                <button type="submit" className="btn" disabled={!selected || choiceWrite.busy}>Keep my choice first</button>
+              </form>
+            )}
+            {choice && <button type="button" className="btn" disabled={choiceWrite.busy} onClick={() => void choiceWrite.run((source) => source.setFocusChoice!(null))}>Release my choice</button>}
+            {choiceWrite.error && <Failed error={choiceWrite.error} />}
+          </div>
+        </details>
       )}
       {view.batch.length > 0 && !stale && (
         <div className="stack">

@@ -10,6 +10,9 @@ export interface FocusCommitment {
   blocked: boolean;
 }
 
+/** A standing operator choice, separate from a timed protected focus period. */
+export type FocusChoice = { id: string; title: string };
+
 export interface FocusProjectStatus {
   state: "verified" | "stale";
   hasSteps: boolean;

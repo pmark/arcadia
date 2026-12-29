@@ -57,6 +57,9 @@ export type RankedWork = PriorityFacts & RequestFacts & {
   explanation: string;
   customerHarm?: string;
   waitingCost?: string;
+  impactAt?: string;
+  commitments?: string[];
+  humanOnly?: boolean;
   /** Importance from the triage pass (triage.ts): 1 most, 4 least, null not established. Absent when triage is off. */
   level?: 1 | 2 | 3 | 4 | null;
 };
@@ -97,8 +100,11 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
     const work: RankedWork = {
       ...facts, ...request, id: item.id, project: item.project, title: item.title, target,
       explanation: item.outage ?? requestExplanation({ ...request, consequenceAt: facts.consequenceAt, actionableAt: facts.actionableAt }),
-      ...(item.customerHarm ? { customerHarm: item.customerHarm } : {}),
+      ...(item.customerHarm || item.outage ? { customerHarm: item.customerHarm || item.outage } : {}),
       ...(item.waitingCost ? { waitingCost: item.waitingCost } : {}),
+      ...(item.impactAt ? { impactAt: item.impactAt } : {}),
+      ...(item.commitments?.length ? { commitments: item.commitments } : {}),
+      ...(item.humanOnly !== undefined ? { humanOnly: item.humanOnly } : {}),
       ...(levels ? { level: levels.get(item.id) ?? null } : {})
     };
     return [{ work, readiness: item.move === "check-launch" ? 1 : 0 }];

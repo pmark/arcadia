@@ -6,6 +6,8 @@
  * state is the operator's own choice, in this browser, so it survives a restart.
  */
 
+import { fitsCapacity } from "../design/focusCapacity.ts";
+
 export type Level = "high" | "medium" | "low";
 const RANK: Record<Level, number> = { high: 3, medium: 2, low: 1 };
 
@@ -92,7 +94,7 @@ export type Recommendation = {
  */
 export function recommend(assumption: Assumption = "as-recorded"): Recommendation {
   const [repair, beta] = candidates(assumption);
-  const fits = { repair: repair.minutes <= CAPACITY.minutes, beta: beta.minutes <= CAPACITY.minutes };
+  const fits = { repair: fitsCapacity(repair.minutes, CAPACITY.minutes), beta: fitsCapacity(beta.minutes, CAPACITY.minutes) };
   const order = ["customerHarm", "costOfDelay", "leverage"] as const;
   let decidedBy: Factor = "capacity";
   let pick = fits.repair || !fits.beta ? repair : beta;

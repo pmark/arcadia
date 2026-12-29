@@ -322,6 +322,12 @@ export const ROUTES = {
     call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
+  setFocusChoice: { method: "POST", path: "/focus-choice", call: (s, _p, _q, b) => {
+    const { id } = (b ?? {}) as Record<string, unknown>;
+    if (!s.setFocusChoice) throw new OperatorError("unavailable", "This host can't keep a Focus choice yet.");
+    if (id === null) return s.setFocusChoice(null);
+    return s.setFocusChoice(str(b, "id", 512));
+  } },
   protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
   dailyGoal: { method: "GET", path: "/daily-goal", call: (s) => s.dailyGoal?.() ?? Promise.resolve(null) },
   offDuty: { method: "GET", path: "/off-duty", call: (s) => s.offDuty?.() ?? Promise.resolve(null) },
