@@ -112,6 +112,9 @@
 .merge-row[data-stage="stale"] {
   border-left: 4px solid var(--color-status-attention);
 }
+.merge-stale {
+  gap: var(--space-gap-tight);
+}
 .merge-title {
   font-family: var(--type-heading-family);
   font-weight: var(--type-heading-weight);

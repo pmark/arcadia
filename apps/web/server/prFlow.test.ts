@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: () => "ok" | "down"; during?: () => Promise<void> } = {}) {
+function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: () => "ok" | "down"; during?: () => Promise<void> } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -121,6 +121,10 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     files: async () => {
       if (opts.files instanceof Error) throw opts.files;
       return opts.files ?? [{ filename: "src/receipt.ts", additions: 4, deletions: 1 }];
+    },
+    branchFiles: async () => {
+      if (opts.base instanceof Error) throw opts.base;
+      return new Map(Object.entries(opts.base ?? {}));
     },
     settleMs: 1,
     resweepMs: 60 * 60_000,
@@ -346,6 +350,33 @@ describe("PR flow presses", () => {
     expect(h.calls.filter((c) => !c.startsWith("read"))).toEqual(["close acme/storefront#12"]);
   });
 
+  const old = { updatedAt: "2026-12-01T00:00:00Z", draft: true, mergeableState: "draft" };
+  const files = [{ filename: "src/receipt.ts", additions: 4, deletions: 1, status: "modified", sha: "r2" }];
+
+  it("recommends archiving an old one only when its base already has everything in it", async () => {
+    const landed = (await harness({ prs: [open(old)], files, base: { "src/receipt.ts": "r2" } }).flow.sweep()).prs[0];
+    expect(landed).toMatchObject({ stage: "stale", move: "archive", archive: { safe: true, why: "Safe to archive: main already has everything in it." } });
+    const unique = harness({ prs: [open(old)], files, base: { "src/receipt.ts": "r1" } });
+    expect((await unique.flow.sweep()).prs[0]).toMatchObject({ stage: "stale", move: "ready", archive: { safe: false } });
+    const unread = await harness({ prs: [open(old)], files, base: new Error("HTTP 502") }).flow.sweep();
+    expect(unread.prs[0]).toMatchObject({ move: "ready", archive: { safe: false, why: expect.stringContaining("couldn't check") } });
+  });
+
+  it("won't archive one that changed since the reason was shown", async () => {
+    const h = harness({ pull: { headSha: "def5678" } });
+    const result = await h.flow.act({ move: "archive", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result).toMatchObject({ ok: false, line: expect.stringContaining("Nothing was archived") });
+    expect(h.calls.some((c) => c.startsWith("close"))).toBe(false);
+  });
+
+  it("gets an old draft moving by marking it ready, and leaves nothing waiting on the operator", async () => {
+    const h = harness({ prs: [open(old)], files, pull: { draft: true } });
+    await h.flow.sweep();
+    const result = await h.flow.act({ move: "ready", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(h.calls).toContain("ready acme/storefront#12");
+    expect(result).toMatchObject({ ok: true, view: { waiting: 0, prs: [{ draft: false, stage: "checking" }] } });
+  });
+
   it("starts Ellis on a press only when launching is on", async () => {
     const off = harness({ prs: [open({ checks: "failing" })] });
     await off.flow.sweep();
@@ -527,6 +558,27 @@ describe("what landed", () => {
 
 describe("pull requests nobody is moving", () => {
   const draft = (over: Partial<OpenPr> = {}) => open({ draft: true, mergeableState: "dirty", headRef: "loop/task_1-att_1", ...over });
+
+  it("marks a draft nobody has touched for a day ready, and keeps its merge with the operator across restarts", async () => {
+    const mine = { headRef: "codex/charts", updatedAt: "2026-12-10T11:00:00Z" };
+    const prs = [draft(mine)];
+    const h = harness({ prs, verdicts: {}, autoMerge: true });
+    await h.flow.sweep();
+    expect(h.calls).toContain("ready acme/storefront#12");
+    expect(h.getLedger().leftDrafts).toEqual(["acme/storefront#12"]);
+    // Reviewed and green later, by an app started afresh.
+    const later = harness({ prs, autoMerge: true });
+    prs[0] = open({ ...mine, updatedAt: "2026-12-11T11:00:00Z" });
+    later.getLedger().leftDrafts = ["acme/storefront#12"];
+    const [pr] = (await later.restart().sweep()).prs;
+    expect(pr).toMatchObject({ stage: "ready", owner: "operator", why: expect.stringContaining("nobody said it was finished") });
+    expect(later.calls.some((c) => c.startsWith("merge"))).toBe(false);
+    const working = harness({ prs: [draft(mine)], verdicts: {}, author: "working" });
+    await working.flow.sweep();
+    const held = harness({ prs: [draft({ ...mine, title: "On hold: charts" }), draft({ ...mine, number: 13, title: "Charts (preview only)" })], verdicts: {} });
+    await held.flow.sweep();
+    expect([...working.calls, ...held.calls]).toEqual([]);
+  });
 
   it("marks a finished worker's draft ready, once, and leaves one that is being written or says it isn't ready", async () => {
     const h = harness({ prs: [draft()], author: "finished" });

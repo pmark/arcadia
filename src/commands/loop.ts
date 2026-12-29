@@ -26,7 +26,7 @@ import { PRODUCT_HEALTH_INTERVAL_MS } from "../loop/productHealth.js";
 import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
-import { ghJson, githubFixPr, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
+import { ghJson, githubBranchFiles, githubFixPr, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
 import { quietNow } from "../loop/quietNights.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
@@ -865,6 +865,7 @@ export function registerLoopCommands(program: Command): void {
               pull: process.env.ARCADIA_PR_FLOW_PULL !== "0",
               waySync: waySyncFor(loopApi.store.stateDir),
               files: githubPrFiles,
+              branchFiles: githubBranchFiles,
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
           : undefined,
@@ -1109,7 +1110,7 @@ interface OperatorAppModule {
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; readFixPr?: TickDeps["readFixPr"]; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
     productHealth?: { check: () => Promise<unknown>; everyMs: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; branchFiles?: typeof githubBranchFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => BackupHealth };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */

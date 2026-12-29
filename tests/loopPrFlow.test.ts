@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { foldChecks } from "../src/loop/github.js";
-import { AUTO_MERGE_LABEL, OPERATOR_MERGE_LABEL, classifyPr, operatorMergeReason, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
+import { foldChecks, githubBranchFiles } from "../src/loop/github.js";
+import { AUTO_MERGE_LABEL, OPERATOR_MERGE_LABEL, archiveCase, classifyPr, operatorMergeReason, escalate, fixSourceId, placePrs, prepareFixTask, readLedger, rungFor, writeLedger, type FlowLedger, type FlowReview, type OpenPr } from "../src/loop/prFlow.js";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -36,6 +36,31 @@ function pr(over: Partial<OpenPr> = {}): OpenPr {
 const pass: FlowReview = { state: "pass", at: minutesBefore(20), summary: "passed" };
 const empty = (): FlowLedger => ({ prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null });
 
+describe("archiveCase", () => {
+  const file = (over = {}) => ({ filename: "src/a.ts", additions: 3, deletions: 1, status: "modified", sha: "a1", ...over });
+  const base = new Map([["src/a.ts", "a1"], ["src/b.ts", "b2"]]);
+  it("is safe only when the base already ends up with every file", () => {
+    expect(archiveCase([file()], base, "main")).toEqual({ safe: true, why: "Safe to archive: main already has everything in it." });
+    expect(archiveCase([], base, "main").safe).toBe(true);
+    expect(archiveCase([file(), file({ filename: "src/b.ts", sha: "b1" }), file({ filename: "src/new.ts", sha: "n", status: "added" })], base, "main")).toMatchObject({ safe: false, why: expect.stringContaining("2 of its 3 changed files differ from main") });
+  });
+  it("follows deletions and renames, and never takes a permissions change on trust", () => {
+    expect(archiveCase([file({ filename: "src/gone.ts", status: "removed" })], base, "main").safe).toBe(true);
+    expect(archiveCase([file({ status: "removed" })], base, "main").safe).toBe(false);
+    expect(archiveCase([file({ status: "renamed", previousFilename: "src/old.ts" })], base, "main").safe).toBe(true);
+    expect(archiveCase([file({ status: "renamed", previousFilename: "src/b.ts" })], base, "main").safe).toBe(false);
+    expect(archiveCase([file({ additions: 0, deletions: 0 })], base, "main").safe).toBe(false);
+    expect(archiveCase([file({ status: "changed" })], base, "main").safe).toBe(false);
+  });
+  it("is never safe when something couldn't be read", async () => {
+    expect(archiveCase(null, base, "main").safe).toBe(false);
+    expect(archiveCase([file()], null, "main").safe).toBe(false);
+    expect(archiveCase([file({ sha: undefined })], base, "main").safe).toBe(false);
+    await expect(githubBranchFiles("acme/storefront", "main", async () => ({ truncated: true, tree: [] }))).rejects.toThrow(/couldn't list all/);
+    expect(await githubBranchFiles("acme/storefront", "main", async () => ({ truncated: false, tree: [{ path: "src", type: "tree", sha: "t" }, { path: "src/a.ts", type: "blob", sha: "a1" }] }))).toEqual(new Map([["src/a.ts", "a1"]]));
+  });
+});
+
 describe("classifyPr", () => {
   it("puts a reviewed, green, clean pull request on the operator to merge", () => {
     expect(classifyPr(pr(), pass, NOW)).toMatchObject({ stage: "ready", owner: "operator", move: "merge" });
@@ -60,8 +85,19 @@ describe("classifyPr", () => {
     expect(classifyPr(pr({ checks: "pending", mergeableState: "unstable" }), pass, NOW).stage).toBe("checking");
     expect(classifyPr(pr({ draft: true }), pass, NOW).owner).toBe("author");
   });
-  it("proposes archiving anything untouched for a week, draft or not", () => {
-    expect(classifyPr(pr({ draft: true, updatedAt: minutesBefore(8 * 24 * 60) }), pass, NOW)).toMatchObject({ stage: "stale", move: "archive", owner: "operator" });
+  it("never proposes archiving for age alone: an old one says what would get it moving", () => {
+    const old = { updatedAt: minutesBefore(8 * 24 * 60) };
+    const none: FlowReview = { state: "none" };
+    expect(classifyPr(pr({ ...old, draft: true }), pass, NOW)).toMatchObject({ stage: "stale", move: "ready", owner: "operator", why: "Untouched for 8 days. Still a draft." });
+    expect(classifyPr(pr({ ...old, draft: true, title: "WIP: export" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
+    expect(classifyPr(pr({ ...old, mergeableState: "dirty" }), pass, NOW)).toMatchObject({ stage: "stale", move: "fix" });
+    expect(classifyPr(pr({ ...old, mergeableState: "dirty", headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
+    expect(classifyPr(pr(old), none, NOW)).toMatchObject({ stage: "stale", move: "review" });
+    expect(classifyPr(pr(old), { state: "running", startedAt: "t" }, NOW).stage).toBe("reviewing");
+  });
+  it("hands an old one to Ellis once a fix is running", () => {
+    const [placed] = placePrs(empty(), [{ pr: pr({ updatedAt: minutesBefore(8 * 24 * 60), checks: "failing" }), review: pass, fixing: true }], NOW);
+    expect(placed).toMatchObject({ stage: "needs-fix", owner: "ellis", move: "wait" });
   });
   it("never calls a pull request ready when GitHub blocks it, and sends no worker at a rule", () => {
     expect(classifyPr(pr({ mergeableState: "blocked" }), pass, NOW)).toMatchObject({ stage: "needs-fix", owner: "author", move: "wait" });
