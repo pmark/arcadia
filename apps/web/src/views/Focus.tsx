@@ -66,6 +66,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
   const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
   const [walkStep, setWalkStep] = useState<BoardStep | null>(null);
   const [available, setAvailable] = useState<number | null>(null);
+  const [ideasKept, setIdeasKept] = useState(0);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
 
@@ -128,8 +129,8 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
     stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : null,
     full.projects,
   ));
-  // The step on the stage was opened by the operator: it shows its working record.
-  const recordOpen = overHttp && !step && chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step);
+  // The unfinished step the operator opened on the stage: it shows its working record, and an idea kept now is linked to it.
+  const openStep = overHttp && !step && chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) ? stage.step : null;
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -159,8 +160,8 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
         <h1 className="sr-only">Focus</h1>
         <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
-        {/* An open step keeps its own Keep an idea, beside its next action, so the idea is linked to the step (OpenStepRecord). */}
-        {!samples && !recordOpen && <PassingIdea project={ideaProject} />}
+        {/* Owned here, not by the open step, so words being typed outlast a step that changes or finishes meanwhile. */}
+        {!samples && <PassingIdea project={ideaProject && openStep?.project === ideaProject.slug ? { slug: ideaProject.slug, title: ideaProject.title, beside: `step:${openStep.code}` } : ideaProject} onKept={() => setIdeasKept((n) => n + 1)} />}
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
           <span className="brief-long">Today's brief ›</span>
@@ -194,7 +195,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick}
-          recordOpen={recordOpen} />
+          recordOpen={!!openStep} ideasKept={ideasKept} />
       )}
       {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
         <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
@@ -581,7 +582,8 @@ function Stage({
   people,
   portfolio,
   pick,
-  recordOpen
+  recordOpen,
+  ideasKept
 }: {
   stage: StageState;
   chosen: BoardFocus | null;
@@ -591,6 +593,8 @@ function Stage({
   portfolio: PortfolioT | null;
   pick: BoardStep | null;
   recordOpen: boolean;
+  /** How many ideas were kept from this view: a new one is read into the record. */
+  ideasKept: number;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
@@ -715,7 +719,7 @@ function Stage({
             <StepAction step={step} board={board} large onSaved={selection.adopt} />
           </div>
         )}
-        {recordOpen && !done && <OpenStepRecord key={step.code} step={step} />}
+        {recordOpen && !done && <OpenStepRecord key={step.code} step={step} ideasKept={ideasKept} />}
         {foot}
       </section>
     </Scope>

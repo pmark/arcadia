@@ -287,9 +287,9 @@ unchecked instruction, "nothing of yours yet" while a worker runs, and only
 then a labelled guess from the pull request or a failed attempt; otherwise it
 is unknown.
 
-Ideas kept from an open step (its own **Keep an idea**, under the next action,
-on the Focus Board or in its sheet) or from the protected view carry the step's task id, pull
-request or board code as their ref (the host checks it; the words stay verbatim), so a
+Ideas kept from an open step (with **Keep an idea** on the Focus Board or in
+the step's sheet) carry its board code as their ref; from the protected view,
+the step's task id, pull request or board code (the host checks it; the words stay verbatim), so a
 "Next: …" said there becomes the record's next action.
 
 The host remembers the last ordinary step you open in the existing Cards

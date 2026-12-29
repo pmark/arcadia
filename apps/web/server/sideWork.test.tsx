@@ -131,7 +131,7 @@ it("reserves a suggested creative block on the installed path and opens it with 
   const record = reopened.node.querySelector('[aria-label="Working record"]');
   expect(record?.querySelector("p strong")?.textContent).toBe("Explore ideas for Studio");
   expect(reopened.node.textContent).toContain("Make room for playful sketches.");
-  expect(reopened.button("Keep an idea")).toBeDefined();
+  expect([...reopened.node.querySelectorAll("button")].filter((button) => button.textContent === "Keep an idea")).toHaveLength(1);
   await reopened.click("End focus");
   expect(reopened.node.querySelector("h1")?.textContent).toBe("Back from focus");
   expect(h.restart().protectedFocus()).toBeNull();
