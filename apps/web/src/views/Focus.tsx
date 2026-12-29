@@ -121,7 +121,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
   const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
     stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");
   const ideaProject = full.projects.find(({ slug }) => slug === catchUpProject(
-    stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : recommended?.project ?? null,
+    stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : null,
     full.projects,
   ));
   // A chosen card can't be called answered until the cards have been read.

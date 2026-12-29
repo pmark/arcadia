@@ -137,6 +137,10 @@ it("opens live Focus with recorded reasons and keeps a changed choice through a 
   expect(h.restart().focusChoice()).toBeNull();
   const quickId = "step:workshop:WS-1";
   await expect(focus.source.setFocusChoice!("removed")).rejects.toThrow(/no longer available/);
+  await focus.choose("Your first step", `task:studio:${review.id}`);
+  await focus.click("Keep my choice first");
+  expect(section().querySelector(".shared-top a")?.textContent).toBe(reviewStep.title);
+  expect(section().textContent).toContain("Your choice's recorded estimate exceeds this time budget.");
   await focus.choose("Your first step", quickId);
   await focus.click("Keep my choice first");
   expect(h.restart().focusChoice()).toEqual({ id: quickId, title: quickStep.title });
@@ -169,6 +173,17 @@ it("opens live Focus with recorded reasons and keeps a changed choice through a 
   await unavailable.choose("Time available", "15");
   expect(unavailable.node.textContent).toContain("Every recorded estimate exceeds 15 minutes");
   expect(unavailable.node.querySelector(".shared-top a")).toBeNull();
+  unavailable.close();
+
+  h.api.store.updateCards((file) => raiseCard(file, {
+    kind: "product-outage", project: "studio", taskId: null, title: "Live studio outage",
+    questionKey: "outage", body: "The live site is returning errors.", links: [], options: [], recommended: null,
+  }, new Date(2026, 11, 28, 18)));
+  const outage = await openFocus(h);
+  const first = (await outage.source.workPriority!())!.ranked.find((entry) => entry.title === "Live studio outage");
+  expect(first?.customerHarm).toBeUndefined();
+  expect(outage.node.querySelector(".shared-top a")?.textContent).toBe("Live studio outage");
+  expect(outage.node.textContent).toContain("The live site is returning errors.");
 });
 
 it("uses the installed app path to accept the host's real-work suggestion in one press and hold the app after completion", async () => {

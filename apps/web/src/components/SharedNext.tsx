@@ -66,6 +66,7 @@ export function SharedNext({ project = null, pause = true, budget }: {
           <p className="t-label">{chosen ? "Your choice" : "Top action"}{project ? "" : ` · ${title}`}</p>
           <a className="btn btn-primary btn-wrap" href={priorityHref(top)}>{top.title}</a>
           <p className="t-small">{controlWords(top)}</p>
+          {focus?.choiceExceedsBudget && <p className="t-small">Your choice's recorded estimate exceeds this time budget.</p>}
           <dl className="shared-facts">
             <div><dt className="t-label">Wait</dt><dd>{waitWords(top, now)}</dd></div>
             {effortWords(top) && <div><dt className="t-label">Effort</dt><dd>{effortWords(top)}</dd></div>}
@@ -94,9 +95,9 @@ export function SharedNext({ project = null, pause = true, budget }: {
         <details className="shared-why">
           <summary>Why first?</summary>
           <div className="stack">
+            {advice.pick && <p className="t-small">Arcadia recommends <a href={priorityHref(advice.pick)}>{advice.pick.title}</a>.</p>}
             <p role="status">{advice.reason}</p>
             {advice.pick && <>
-              <p className="t-small">Arcadia recommends <a href={priorityHref(advice.pick)}>{advice.pick.title}</a>.</p>
               {advice.pick.explanation && <p className="t-small">{advice.pick.explanation}</p>}
               <dl className="shared-facts">
                 {focusFacts(advice.pick).map(([label, value]) => <div key={label}><dt className="t-label">{label}</dt><dd>{value}</dd></div>)}
@@ -128,10 +129,10 @@ export function SharedNext({ project = null, pause = true, budget }: {
               </form>
             )}
             {choice && <button type="button" className="btn" disabled={choiceWrite.busy} onClick={() => void choiceWrite.run((source) => source.setFocusChoice!(null))}>Release my choice</button>}
-            {choiceWrite.error && <Failed error={choiceWrite.error} />}
           </div>
         </details>
       )}
+      {choiceWrite.error && <Failed error={choiceWrite.error} />}
       {view.batch.length > 0 && !stale && (
         <div className="stack">
           <p className="t-label">Next steps</p>

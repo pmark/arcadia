@@ -56,6 +56,7 @@ export type RankedWork = PriorityFacts & RequestFacts & {
   target: { kind: "card" | "step" | "task"; id: string };
   explanation: string;
   customerHarm?: string;
+  outage?: string;
   waitingCost?: string;
   impactAt?: string;
   commitments?: string[];
@@ -100,7 +101,8 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
     const work: RankedWork = {
       ...facts, ...request, id: item.id, project: item.project, title: item.title, target,
       explanation: item.outage ?? requestExplanation({ ...request, consequenceAt: facts.consequenceAt, actionableAt: facts.actionableAt }),
-      ...(item.customerHarm || item.outage ? { customerHarm: item.customerHarm || item.outage } : {}),
+      ...(item.customerHarm ? { customerHarm: item.customerHarm } : {}),
+      ...(item.outage ? { outage: item.outage } : {}),
       ...(item.waitingCost ? { waitingCost: item.waitingCost } : {}),
       ...(item.impactAt ? { impactAt: item.impactAt } : {}),
       ...(item.commitments?.length ? { commitments: item.commitments } : {}),

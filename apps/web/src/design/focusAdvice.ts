@@ -18,11 +18,14 @@ function hostReason(first: RankedWork, next: RankedWork | undefined) {
 }
 
 export function focusAdvice(ranked: readonly RankedWork[], available: number | null) {
-  const harm = ranked.find((work) => work.customerHarm);
+  const harm = ranked.find((work) => work.outage) ?? ranked.find((work) => work.customerHarm);
   const baseline = harm ?? ranked[0];
   const pick = harm ?? ranked.find((work) => fitsCapacity(work.effortMinutes, available));
   if (!baseline) return { pick, reason: "No verified work is ready." };
-  if (harm) return { pick, reason: `“${harm.title}” ${available === null ? "comes first" : "stays first"}. Its record shows harm reaching customers now.` };
+  if (harm) {
+    const evidence = harm.outage ? "The host recorded a live product outage." : "Its record shows harm reaching customers now.";
+    return { pick, reason: `“${harm.title}” ${available === null ? "comes first" : "stays first"}. ${evidence}` };
+  }
   if (!pick) return { pick, reason: `The recommendation clears. Every recorded estimate exceeds ${available} minutes.` };
   if (pick !== baseline) return {
     pick,
@@ -37,7 +40,7 @@ export function focusAdvice(ranked: readonly RankedWork[], available: number | n
 export function focusFacts(work: RankedWork) {
   const impact = work.impactAt ? Date.parse(work.impactAt) : NaN;
   return [
-    ["Customer harm", work.customerHarm || UNKNOWN],
+    ["Customer harm", work.outage || work.customerHarm || UNKNOWN],
     ["Commitments", work.commitments?.join(" · ") || UNKNOWN],
     ["Cost of waiting", work.waitingCost || UNKNOWN],
     ["When it lands", Number.isFinite(impact) ? new Date(impact).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : UNKNOWN],
@@ -55,5 +58,6 @@ export function focusOrder(data: WorkPriority, available: number | null) {
   const chosen = choice ? data.ranked.find(({ id }) => id === choice.id) : undefined;
   const first = chosen ?? advice.pick;
   const ranked = first ? [first, ...data.ranked.filter(({ id }) => id !== first.id)] : [];
-  return { advice, choice, chosen, ranked };
+  const choiceExceedsBudget = chosen !== undefined && !fitsCapacity(chosen.effortMinutes, available);
+  return { advice, choice, chosen, ranked, choiceExceedsBudget };
 }
