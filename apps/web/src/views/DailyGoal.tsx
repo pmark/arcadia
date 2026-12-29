@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { DailyGoal, DailyGoalChange } from "../../../../src/loop/dailyGoal.ts";
-import { useWrite } from "../client/data.tsx";
+import { useRead, useWrite } from "../client/data.tsx";
+import { ExtLink } from "../components/ExtLink.tsx";
 import { Scope } from "../components/Scope.tsx";
 
 function useGoalChange() {
@@ -47,12 +48,23 @@ export function DailyGoalPanel({ goal, suggestion }: { goal: DailyGoal; suggesti
 
 export function DailyGoalRest({ goal, passive, onOffDuty }: { goal: DailyGoal & { title: string }; passive: boolean; onOffDuty?: () => void }) {
   const { change, busy, error } = useGoalChange();
+  const cards = useRead("cards:open", (source) => source.cards({ open: true }));
+  // The one request a met goal doesn't hold (src/loop/tick.ts): customers are affected now.
+  const outages = (cards.data ?? []).filter((card) => card.kind === "product-outage" && card.answer === null);
   return <Scope kind="portfolio" brand={null} className="protected-focus">
     <main className="protected-focus-body stack" aria-labelledby="goal-met">
       <h1 id="goal-met">Today's goal is met</h1>
+      {passive && outages.length > 0 && <p>Check Operator. Something needs you now.</p>}
       {!passive && <>
         <p>{goal.title}</p>
-        <p>Requests will wait. Agents can keep working.</p>
+        {outages.map((card) => <section key={card.id} role="alert" className="stack" aria-label="Urgent">
+          <h2>Needs you now</h2>
+          <p><strong>{card.title}</strong></p>
+          <p>{card.body}</p>
+          {card.links.map((url) => <p key={url}><ExtLink url={url} /></p>)}
+        </section>)}
+        {cards.state === "error" && <p role="status">Urgent problems couldn't be refreshed, so there may be news.</p>}
+        <p>{outages.length ? "Other requests" : "Requests"} will wait. Agents can keep working.</p>
         <button type="button" className="btn" disabled={busy} onClick={() => change({ day: goal.day, action: "continue" })}>See more work today</button>
         {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
         {error && <p role="alert">{error.message}</p>}

@@ -338,7 +338,8 @@ host starts a fresh day.
 **Mark goal met** records the operator's confirmation and opens a quiet
 screen across the app. Open decisions and work stay in their own records.
 Agent work carries on and the host holds the next requests until you choose
-**See more work today** or the next day begins. The stopping time is a
+**See more work today** or the next day begins. Only a live product outage
+still pings, outside quiet nights, and shows on the quiet screen. The stopping time is a
 reminder. No day scores or comparisons are kept. The installed HTTP handler,
 client and Focus view are covered with isolated host records in
 `apps/web/server/dailyGoal.test.tsx`. Use on the operator's phone still needs

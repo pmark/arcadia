@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { raiseCard } from "../../../src/loop/cards.ts";
 import { App } from "../src/App.tsx";
 import { SourceProvider } from "../src/client/data.tsx";
 import { createHttpSource } from "../src/client/http.ts";
@@ -108,6 +109,27 @@ it("uses the installed app path to accept the host's real-work suggestion in one
   expect(h.restart().protectedFocus()?.period).toEqual(period);
   expect(h.restart().dailyGoal()).toEqual({ ...set, state: "continued" });
   expect(await reopened.source.changeDailyGoal!({ day: set.day, action: "meet" })).toEqual({ ...set, state: "continued" });
+});
+
+it("shows a live product outage on the quiet screen after the goal is met, and nothing else that waits", async () => {
+  const h = host();
+  const { day } = h.api.dailyGoal();
+  h.api.changeDailyGoal({ day, action: "set", title: "Finish the draft" });
+  h.api.changeDailyGoal({ day, action: "meet" });
+  h.api.store.updateCards((file) => {
+    const base = { project: "studio", taskId: null, body: "Customers are affected.", links: [], options: [], recommended: null };
+    raiseCard(file, { ...base, kind: "product-outage", title: "Studio website is having a problem", questionKey: "outage" }, new Date());
+    raiseCard(file, { ...base, kind: "needs-you", title: "Choose the wording", questionKey: "wording", options: ["Short", "Long"].map((label) => ({ id: label, label, consequence: "" })) }, new Date());
+  });
+  const rest = await openFocus(h);
+  expect(rest.node.querySelector("[role='alert']")?.textContent).toMatch(/Needs you now.*Studio website is having a problem.*Customers are affected/);
+  expect(rest.node.textContent).toContain("Other requests will wait.");
+  expect(rest.node.textContent).not.toContain("Choose the wording");
+  expect(rest.node.textContent).not.toContain("couldn't be refreshed");
+  rest.close();
+  const display = await openFocus(h, "#/display");
+  expect(display.node.textContent).toContain("Check Operator. Something needs you now.");
+  expect(display.node.textContent).not.toContain("Studio website");
 });
 
 it("keeps a skip across clients for the host day and accepts the operator's own goal and optional stop on a new day", async () => {

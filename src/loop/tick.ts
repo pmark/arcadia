@@ -1583,7 +1583,11 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   return deps.store.updateCards((file) => {
     const offDuty = activeOffDuty(file, at);
     if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
-    if (dailyGoalHolds(file, at)) return null;
+    // A met goal ends the day's asks, but a live product outage is customer harm now.
+    if (dailyGoalHolds(file, at)) {
+      if (quiet || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
+      return claimOutage(file, at);
+    }
     if (file.focus) {
       const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];
       // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
@@ -1667,10 +1671,18 @@ async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Da
   }
 }
 
+const isOutage = (card: DecisionCard) => card.kind === "product-outage";
+
+/** Claims undelivered outages only: one at a time in a focus, together outside it. */
+function claimOutage(file: CardsFile, at: Date, tried: ReadonlySet<string> = new Set()): CardBatch | null {
+  if (!file.focus) return batchPending(file, at, (card) => isOutage(card) && !tried.has(card.id));
+  const alert = focusAlerts(file.focus, [], file.cards).filter(undelivered(file)).find(({ cardId }) => !tried.has(cardId));
+  return alert ? claimFocusAlert(file, file.focus, alert, at) : null;
+}
+
 /** Outages use the same batch claim even on a host that does not watch workers. */
 export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notify" | "notifyOn" | "quietNow">, now: Date): Promise<void> {
   if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
-  const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
   // Each is claimed just before its own send, so a stop part-way leaves the rest to a later check.
   const tried = new Set<string>();
@@ -1682,10 +1694,7 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
     const batch = deps.store.updateCards((file) => {
       const offDuty = activeOffDuty(file, now);
       if (offDuty) return claimOffDutyException(file, offDuty, now, (card) => isOutage(card) && !tried.has(card.id) && offDutyAllows(offDuty, card, false));
-      if (dailyGoalHolds(file, now)) return null;
-      if (!file.focus) return batchPending(file, now, (card) => isOutage(card) && !tried.has(card.id));
-      const alert = focusAlerts(file.focus, [], file.cards).filter(undelivered(file)).find(({ cardId }) => !tried.has(cardId));
-      return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
+      return claimOutage(file, now, tried);
     });
     if (!batch) return;
     for (const id of batch.cardIds) tried.add(id);
@@ -1702,7 +1711,9 @@ async function deliverDigest(deps: Pick<TickDeps, "store" | "notify" | "quietNow
       const offDuty = activeOffDuty(file, at);
       if (offDuty) return batch.offDutySince !== offDuty.since || !file.cards.some((card) =>
         card.batchId === batch.id && offDutyAllows(offDuty, card, deps.quietNow?.(at) === true));
-      return !!batch.offDutySince || dailyGoalHolds(file, at) || (!!file.focus && !batch.focusAlert);
+      // A met goal holds every batch but one of outages alone.
+      const outages = batch.cardIds.every((id) => file.cards.some((card) => card.id === id && isOutage(card)));
+      return !!batch.offDutySince || (!outages && dailyGoalHolds(file, at)) || (!!file.focus && !batch.focusAlert);
     };
     const file = deps.store.readCards();
     if (shouldHold(file)) {
