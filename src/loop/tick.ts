@@ -1581,7 +1581,9 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   return deps.store.updateCards((file) => {
     if (file.focus) {
       const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];
-      const alert = alerts.find(undelivered(file));
+      // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
+      const outages = new Set(quiet ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
+      const alert = alerts.find((entry) => !outages.has(entry.cardId) && undelivered(file)(entry));
       holdFocusCards(file, alert?.cardId);
       if (!alert || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
       return claimFocusAlert(file, file.focus, alert, at);

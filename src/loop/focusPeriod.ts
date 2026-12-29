@@ -18,9 +18,11 @@ export function readFocus(store: LoopStore, env: NodeJS.ProcessEnv, now: Date): 
   if (!focus) return null;
   const { kind, id, project, title, since, returnAt } = focus;
   const order = focusOrder(store, env, now);
+  const [alert = null, ...more] = focusAlerts(focus, order, cards);
   return {
     period: { kind, id, project, title, since, returnAt },
-    alert: focusAlerts(focus, order, cards)[0] ?? null,
+    alert,
+    ...(more.length ? { more } : {}),
     held: focusHeldDates(focus, order, cards)
   };
 }

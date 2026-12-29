@@ -209,8 +209,8 @@ describe("live product health using release watches", () => {
       ] });
       const pings: string[] = [];
       const notify = (batch: Parameters<typeof digestPing>[0], cards: Parameters<typeof digestPing>[1]) => { pings.push(digestPing(batch, cards).message); };
-      const poll = () => h.api.pollWorkers({
-        launcher: { name: "test", start: async () => { throw new Error("No launch expected"); }, poll: async () => null }, provider: "test", notify
+      const poll = (quiet = false) => h.api.pollWorkers({
+        launcher: { name: "test", start: async () => { throw new Error("No launch expected"); }, poll: async () => null }, provider: "test", notify, quietNow: () => quiet
       });
       const begin = () => h.api.beginFocus({ kind: "step", id: "MO-1", project: "midi", title: "", minutes: 60 }).period.since;
       return { ...h, pings, notify, poll, begin };
@@ -224,8 +224,8 @@ describe("live product health using release watches", () => {
       store.site = down;
       for (const minute of [5, 10, 15]) await sample(minute);
       const [outage] = api.listCards({ open: true });
-      expect(api.protectedFocus()?.alert).toMatchObject({ cardId: outage.id, dueAt: null, why: "Customers are being harmed now.", waitingCost: outage.body });
-      const send = through === "the worker watch" ? poll : () => notifyProductOutages({ store: api.store, notify }, new Date("2026-12-21T18:15:00Z"));
+      expect(api.protectedFocus()?.alert).toMatchObject({ cardId: outage.id, dueAt: null, why: "Customers are being harmed now.", waitingCost: `${outage.links[0]} · ${outage.body}` });
+      const send = through === "the worker watch" ? () => poll() : () => notifyProductOutages({ store: api.store, notify }, new Date("2026-12-21T18:15:00Z"));
       await send();
       await send();
       expect(pings).toEqual([expect.stringMatching(/^PPN website is having a problem · Now\. Customers are being harmed now\./)]);
@@ -234,7 +234,7 @@ describe("live product health using release watches", () => {
       expect(api.protectedFocus()?.alert).toBeNull();
     });
 
-    it("keeps an outage known before the focus in view without a second ping, behind a newer one", async () => {
+    it("keeps a known outage in view without a second ping, shows a newer one beside it, and waits out a quiet night", async () => {
       const { api, store, sample, pings, poll, begin } = focused();
       store.site = down;
       for (const minute of [0, 5, 10]) await sample(minute);
@@ -249,7 +249,9 @@ describe("live product health using release watches", () => {
       store.app = null;
       for (const minute of [20, 25, 30]) await sample(minute);
       const newer = api.listCards({ open: true }).find((card) => card.id !== known.id)!;
-      expect(api.protectedFocus()?.alert?.cardId).toBe(newer.id);
+      expect(api.protectedFocus()).toMatchObject({ alert: { cardId: known.id }, more: [{ cardId: newer.id }] });
+      await poll(true);
+      expect(pings).toHaveLength(1);
       await poll();
       expect(pings).toHaveLength(2);
       const recap = api.endFocus(since);

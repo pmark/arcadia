@@ -120,9 +120,13 @@ describe("the live focus firewall", () => {
     await api.pollWorkers(deps);
     expect(pings).toEqual(["Costly decision · By 2026-12-18 18:40 UTC. Its cost of waiting lands before your planned return. Cost of waiting: The store review slot is lost."]);
 
+    // An outage can't be answered out of the way, so the decision stays in view beside it.
+    const outage = api.store.updateCards((file) => raiseCard(file, { project: "second", taskId: null, kind: "product-outage", title: "Site is having a problem", questionKey: "outage", body: "Customers are affected." }, later)).card;
+    expect(restart().protectedFocus()).toMatchObject({ alert: { cardId: outage.id }, more: [{ cardId: expiring.id }] });
+
     const recap = restart().endFocus(focus.period.since);
     expect(recap.held).toEqual([{ id: dateOnly.id, title: "Dated decision", project: "midi", dueAt: "2026-12-18T18:30:00.000Z" }]);
-    expect(recap.unanswered).toMatchObject([{ cardId: expiring.id }]);
+    expect(recap.unanswered).toMatchObject([{ cardId: outage.id }, { cardId: expiring.id }]);
     expect(api.listCards().every((card) => card.answer === null)).toBe(true);
   });
 

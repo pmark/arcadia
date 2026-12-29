@@ -168,8 +168,8 @@ open decision interrupts only for recorded customer harm now, or for a
 recorded cost of waiting (`waitingCost`, or the existing permission expiry)
 whose `consequenceAt` lands strictly before the planned return. A confirmed
 outage of a live product is customer harm now, though it has nothing to answer:
-a new one interrupts once, and one already known when the focus began stays in
-view without another ping and never hides something newer. A date alone
+it pings once, outside quiet nights, and stays in view until the product
+recovers. The view shows everything that can't wait. A date alone
 never interrupts: the host keeps such a decision in the view's `held` list,
 and the view and the return summary show it as held, with its date. The
 alert and the corresponding phone or Discord digest name the decision, why

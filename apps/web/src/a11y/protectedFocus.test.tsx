@@ -116,8 +116,11 @@ describe("protecting a focus", () => {
       unanswered: [alert],
       gaps: [{ from: CHANGED, to: DUE }]
     })).mockRejectedValueOnce(new TypeError("Connection interrupted"));
-    await draw({ protectedFocus: async () => ({ period, alert }), endFocus });
+    const outage = { cardId: "outage", title: "Example website is having a problem", why: "Customers are being harmed now.", dueAt: null, waitingCost: "HTTP 503." };
+    await draw({ protectedFocus: async () => ({ period, alert, more: [outage] }), endFocus });
     expect(document.querySelector(".protected-focus")).not.toBeNull();
+    expect(document.querySelectorAll("[role='alert']")).toHaveLength(2);
+    expect(document.querySelectorAll("[role='alert']")[1].textContent).toMatch(/Needs you now.*Example website is having a problem.*HTTP 503/);
     expect(document.querySelector(".chrome")).toBeNull();
     expect(document.querySelector("[role='alert']")?.textContent).toContain("Confirmation emails miss the launch.");
     expect(document.querySelector("[role='alert'] time")?.getAttribute("datetime")).toBe(alert.dueAt);
