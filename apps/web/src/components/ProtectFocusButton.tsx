@@ -3,7 +3,8 @@ import { useSource, useWrite } from "../client/data.tsx";
 import { protectFocus } from "../client/protectedFocus.ts";
 import type { FocusTarget } from "../contract/operator.ts";
 
-export function ProtectFocusButton({ target, quiet = false }: { target: FocusTarget; quiet?: boolean }) {
+/** `before` runs just before the focus starts (picking set-aside work up restores its kept working record). */
+export function ProtectFocusButton({ target, quiet = false, label = "Protect this focus", before }: { target: FocusTarget; quiet?: boolean; label?: string; before?: () => void }) {
   const [minutes, setMinutes] = useState(90);
   const source = useSource();
   const { run, busy, error } = useWrite();
@@ -18,10 +19,11 @@ export function ProtectFocusButton({ target, quiet = false }: { target: FocusTar
     </label>}
     <button type="button" className={quiet ? "btn btn-quiet" : "btn"} disabled={busy} onClick={() => {
       void run(async (source) => {
+        before?.();
         if (source.beginFocus) await source.beginFocus({ ...target, minutes });
         else protectFocus(target);
       });
-    }}>Protect this focus</button>
+    }}>{label}</button>
     {error && <p role="alert">{error.message}</p>}
   </>;
 }

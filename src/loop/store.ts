@@ -59,6 +59,8 @@ export interface CardsFile {
   offDuty?: import("./offDuty.js").OffDutyRecord;
   lastFocusRecap?: { since: string; recap: FocusRecap };
   decisionBreak?: import("./decisionBreak.js").DecisionBreakRecord;
+  /** Side work kept for later and commitments a switch set aside (sideWork.ts). */
+  sideWork?: import("./sideWork.js").SideWorkRecord;
 }
 
 export interface LoopDiscordConfig {

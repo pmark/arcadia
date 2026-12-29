@@ -101,7 +101,7 @@ export function App({ labs = false }: { labs?: boolean }) {
     if (place.name === "display") return <PassiveFocus urgent={!!shared?.alert} stale={sharedFocus.state === "error"} />;
     return (
       <ProjectIcons>
-        <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
+        <ProtectedFocus key={`${focus.since}:${focus.kind}:${focus.project}:${focus.id}`} focus={focus} returnAt={shared?.period.returnAt}
           goal={goal}
           alert={sharedFocus.state === "ready" ? shared?.alert ?? null : shared?.alert ?? undefined} stale={sharedFocus.state === "error"} more={shared?.more} held={shared?.held}
           onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />

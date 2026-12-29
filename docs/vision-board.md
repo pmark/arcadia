@@ -494,9 +494,55 @@ or press **Release my choice**.
 
 The installed HTTP handler, client and Focus view are exercised together
 against isolated host project records in `apps/web/server/dailyGoal.test.tsx`.
-A walkthrough on the operator's live projects still needs evidence. Switching
-with a return plan and protecting scheduled creative blocks are still proved
-in the rehearsal below.
+A walkthrough on the operator's live projects still needs evidence.
+Protecting scheduled creative blocks is still proved only in the rehearsal
+below.
+
+## Side work during a protected focus (F04)
+
+The installed app's protected focus now has **Turn to something else**. Choose
+one of your other open steps on the Focus Board, or **An idea, in my words**.
+One line says what it would set aside: "Switching now sets aside “…” in …,
+protected until …". Then choose what brings the one that waits back (**When
+this focus ends**, **In two hours**, **Tomorrow at 9:00** or a time you choose)
+and one of two choices. Nothing asks for a reason or judges one.
+
+- **Keep it for later.** The protected step stays protected. An idea is kept
+  word for word on its project's back burner, the existing draft journal used
+  by **Keep an idea**, with the same capture consent. A step goes on the Focus
+  Board's back burner with "Kept for later during the focus on “…”".
+- **Switch now.** For a step, the protection moves to it and the firewall,
+  planned return and held updates carry on. For an idea, the idea is kept and the
+  protection ends with the usual **Back from focus** recap, so the displaced
+  step needs a time to return. The displaced step goes on the back burner with
+  "Set aside for “…” by your choice". Its working record goes with it: the host
+  keeps the record the protected view last kept on this device, and the record
+  is still derived from the host's own records. A step a worker or a card holds
+  stays on the board and says so. A calm-screen task stays in its plan.
+
+While the focus lasts, **Waiting with its return** lists what waits and when it
+comes back, with the displaced step's kept next action. "When this focus ends"
+brings a step back from the back burner at **End focus**, with no ping. A time
+that passes during a protected focus waits for its end. **Back as you asked**
+appears on **Back from focus** and on the Focus Board. **Pick it up** protects
+the step again and restores its kept record, so after 15 minutes or more it
+opens on **Pick up here** with what changed since. **Put it away** clears the
+entry. An idea stays on its shelf. The record (`sideWork`) sits in the Cards
+journal beside the focus. Parks are ordinary back-burner parks, and ideas are
+ordinary draft items. There is no new store.
+
+Code: `src/loop/sideWork.ts`, `LoopApi.sideWork`/`changeSideWork`,
+`apps/web/src/views/SideWork.tsx`. Tests: `tests/loop-side-work.test.ts`
+covers keeping an idea and a step, both kinds of switch, the returns and the
+refusals on the host's records. `apps/web/server/sideWork.test.tsx` takes the
+installed app's handler and HTTP client with isolated host records. It switches
+to a step and back through **Pick it up**, keeps an idea until the focus ends,
+and switches to an idea for a time.
+
+Not built yet: turning aside is offered only inside a host-kept protected
+focus, not from the Focus Board or the calm screen. A switch can't start work
+that isn't a board step: an idea is kept, not started. Use on the operator's own
+projects and phone still needs an observed check.
 
 ## Rehearse M4 · I am working on what matters (F03 F04 F14)
 
@@ -530,7 +576,8 @@ in the rehearsal below.
    recommendation stays visible and isn't asked again. **Release my choice**
    clears it.
 
-The rehearsal changes no Plan, priority, schedule or vision. Code:
+The rehearsal changes no Plan, priority, schedule or vision. Side work in the
+real app is described under "Side work during a protected focus (F04)" above. Code:
 `apps/web/src/views/priorityReplay.ts` and `WhatMatters.tsx`. Tests:
 `priorityReplay.test.ts` and the M4 case in `apps/web/src/a11y/walkAway.test.tsx`.
 `node apps/web/scripts/check-walk-away.mjs` (after the build) checks M2–M4,

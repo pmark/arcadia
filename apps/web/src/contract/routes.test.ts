@@ -28,6 +28,7 @@ describe("operator routes", () => {
     const liveFocus = [
       "beginFocus", "endFocus", "protectedFocus", "dailyGoal", "changeDailyGoal", "offDuty",
       "changeOffDuty", "decisionBreak", "changeDecisionBreak", "dayFit", "changeDayFit", "setFocusChoice",
+      "sideWork", "changeSideWork",
     ];
     const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveFocus].sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
