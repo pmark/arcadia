@@ -78,7 +78,12 @@ describe("live product health using release watches", () => {
       at(new Date(Date.UTC(2026, 11, 21, 18, minute)).toISOString());
       return api.checkProductHealth(healthReaders);
     }
-    return { api, state, store, sample, asked, offline: () => { online = false; } };
+    /** A line of the release record: an app seen live. */
+    const recorded = (project: string, bundleId: string) => appendFileSync(recordFile(state), `${JSON.stringify({
+      kind: "baseline", project, product: project, channel: `app-store:${bundleId}`, version: "1.0", previous: null, changes: null,
+      firstUsableAt: null, recordedAt: "2026-12-21T08:00:00Z", evidence: { read: "test", at: "2026-12-21T08:00:00Z", saw: "1.0" }
+    })}\n`);
+    return { api, state, store, sample, asked, recorded, offline: () => { online = false; } };
   }
 
   it("uses only configured public site and App Store watches and records no releases", async () => {
@@ -134,6 +139,37 @@ describe("live product health using release watches", () => {
     store.app = { version: "2.0", releasedAt: null, notes: null, url: null };
     await sample(15);
     expect(api.productHealth().problems).toEqual(problems.map((problem) => ({ ...problem, endedAt: "2026-12-21T18:15:00.000Z" })));
+  });
+
+  it("raises nothing for an app that never launched", async () => {
+    const { api, store, sample, recorded } = healthFixture();
+    recorded("midi", "com.example.midi");
+    store.app = null;
+    for (const minute of [0, 5, 10, 15]) expect((await sample(minute)).problems).toEqual([]);
+    expect(api.listCards()).toEqual([]);
+  });
+
+  it("raises a delisting that only a health check, or another Project's record, had seen live", async () => {
+    for (const seenBy of ["health", "record"]) {
+      const { store, sample, recorded } = healthFixture();
+      recorded("midi", seenBy === "record" ? "com.example.trek" : "com.example.midi");
+      if (seenBy === "health") await sample(0);
+      store.app = null;
+      for (const minute of [5, 10, 15]) await sample(minute);
+      expect((await sample(20)).problems).toMatchObject([{ project: "trek", endedAt: null, reason: "Missing from the App Store." }]);
+    }
+  });
+
+  it("keeps the alarm with no release record to go by, and closes it once the record shows the app never launched", async () => {
+    const { api, store, sample, recorded } = healthFixture();
+    store.app = null;
+    for (const minute of [0, 5, 10]) await sample(minute);
+    const [wrong] = api.listCards({ open: true });
+    expect(wrong.title).toBe("TREK App Store listing is having a problem");
+    recorded("midi", "com.example.midi");
+    expect((await sample(15)).problems[0]).toMatchObject({ endedAt: "2026-12-21T18:15:00.000Z", endedReason: "never-live" });
+    expect(api.listCards({ open: true })).toEqual([]);
+    expect(api.listCards().find((card) => card.id === wrong.id)?.answer?.note).toBe("Arcadia has never seen this app on the App Store, so this isn't an outage.");
   });
 
   it("needs three samples even when two are ten minutes apart", async () => {

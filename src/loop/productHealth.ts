@@ -14,13 +14,15 @@ interface ProductProblem {
   firstSeenAt: string;
   confirmedAt: string;
   endedAt: string | null;
-  endedReason?: "watch-removed";
+  endedReason?: "watch-removed" | "never-live";
   reason: string;
 }
 
 export interface HealthRecord {
   checks: Record<string, { at: string; failure: { since: string; count: number } | null }>;
   problems: ProductProblem[];
+  /** App Store channels a health check itself has found listed. */
+  appsSeen?: string[];
 }
 
 const recordFile = (stateDir: string) => path.join(stateDir, "product-health.json");
@@ -59,6 +61,20 @@ async function problemWith(watch: ReleaseWatch, readers: ReleaseReaders): Promis
   }
 }
 
+/**
+ * App Store channels the release record has seen live, for any Project: a
+ * bundle id that shipped once has customers. Null when there is no record to
+ * go by, which is not proof that an app never launched.
+ */
+function releasedApps(stateDir: string): Set<string> | null {
+  try {
+    const record = readReleaseRecord(stateDir);
+    return record.length ? new Set(record.map((entry) => entry.channel)) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function connected(url: string, read: ReleaseReaders["site"]): Promise<boolean> {
   try {
     const { status, body } = await read(url);
@@ -72,12 +88,13 @@ async function connected(url: string, read: ReleaseReaders["site"]): Promise<boo
 export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<HealthRecord> {
   const { stateDir } = store;
   const watches = projects.flatMap((project) => (project.releases ?? []).map((watch) => ({ project: project.slug, watch })));
+  const released = releasedApps(stateDir);
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
-    const reason = await problemWith(watch, readers);
+    const found = await problemWith(watch, readers);
     const control = CONTROL_SITES.find((url) => watch.kind !== "site" || new URL(watch.url).hostname !== new URL(url).hostname)!;
-    return { project, channel: channelOf(watch), reason, control };
+    return { project, channel: channelOf(watch), app: watch.kind === "app-store", found, control };
   }));
-  const needed = new Set(samples.filter((sample) => sample.reason !== null).map((sample) => sample.control));
+  const needed = new Set(samples.filter((sample) => sample.found !== null).map((sample) => sample.control));
   const controls = new Map(await Promise.all([...needed].map(async (url) => [url, await connected(url, readers.site)] as const)));
   const at = now.toISOString();
   const file = recordFile(stateDir);
@@ -100,7 +117,14 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         changed = true;
       }
     }
-    for (const { project, channel, reason, control } of samples) {
+    for (const { project, channel, app, found, control } of samples) {
+      if (app && found === null && !record.appsSeen?.includes(channel)) {
+        record.appsSeen = [...(record.appsSeen ?? []), channel];
+        changed = true;
+      }
+      // An app that never launched has nothing to break and no customer to affect.
+      const neverLive = app && found !== null && released !== null && !released.has(channel) && !record.appsSeen?.includes(channel);
+      const reason = neverLive ? null : found;
       const key = watchKey(project, channel);
       const previous = record.checks[key];
       // Concurrent runs can finish out of order. Ignore replays and older samples.
@@ -111,7 +135,10 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         : null;
       record.checks[key] = { at, failure: streak };
       changed = true;
-      if (active && reason === null) active.endedAt = at;
+      if (active && reason === null) {
+        active.endedAt = at;
+        if (neverLive) active.endedReason = "never-live";
+      }
       if (!active && reason !== null && streak && streak.count >= 3 && now.getTime() - Date.parse(streak.since) >= MIN_FAILURE_MS) {
         record.problems.push({ project, channel, firstSeenAt: streak.since, confirmedAt: at, endedAt: null, reason });
       }
@@ -171,7 +198,9 @@ function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: 
       const card = existing.get(questionKey);
       existing.delete(questionKey);
       if (problem.endedAt) {
-        const note = problem.endedReason === "watch-removed" ? "This product watch was removed." : "The product passed its health check again.";
+        const note = problem.endedReason === "watch-removed" ? "This product watch was removed."
+          : problem.endedReason === "never-live" ? "Arcadia has never seen this app on the App Store, so this isn't an outage."
+          : "The product passed its health check again.";
         if (card && !card.answer) card.answer = { optionId: null, note, by: "arcadia", answeredAt: problem.endedAt };
         continue;
       }
