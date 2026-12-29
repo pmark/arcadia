@@ -405,6 +405,12 @@ on a phone. When no step is known to fit, a step with no recorded minutes is
 offered as "Minutes unknown", never as fitting. Under it, Operator counts what
 wasn't offered: longer, needs the Mac, or minutes unknown.
 
+**Energy** is **Usual** or **Low**. Choosing **Low** with the same minutes and
+device offers the lightest step that fits: the fewest minutes left, then the
+fewest parts left. No step records the energy it takes, so Operator goes by
+those. It names the step your usual energy would get, or says why the
+recommendation stays.
+
 **Shorten today and keep my goal**, or **Shorten today with a smaller goal**,
 which replaces today's goal with the step that fits. Without a goal, the
 button sets that step as today's goal. Every other open step of yours goes on
@@ -413,6 +419,10 @@ says "Moved off today when the day was shortened to N minutes" and when it
 comes back. A step that can't move, such as one a worker is on, stays with
 its reason. Agent steps keep going. Nothing is let go or marked done, and the
 steps return at midnight without anyone remembering them.
+
+Shortening again, after your time or energy changed, chooses from the whole
+day again, including what the last shortening moved. What isn't chosen keeps
+its return time, and one undo still restores the day as it was at first.
 
 **Undo shortening** brings back each step this shortening moved and puts the
 goal back, from any device. A step changed after it was moved, such as being

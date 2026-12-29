@@ -198,7 +198,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     offDuty: () => call("offDuty"),
     changeOffDuty: (change) => call("changeOffDuty", {}, {}, change),
     changeDailyGoal: (change) => call("changeDailyGoal", {}, {}, change),
-    dayFit: (asked) => call("dayFit", {}, { minutes: asked?.minutes, device: asked?.device }),
+    dayFit: (asked) => call("dayFit", {}, { minutes: asked?.minutes, device: asked?.device, energy: asked?.energy }),
     changeDayFit: (change) => call("changeDayFit", {}, {}, change),
     beginFocus: (input) => call("beginFocus", {}, {}, input),
     endFocus: (since) => call("endFocus", {}, {}, { since }),

@@ -358,8 +358,8 @@ export const ROUTES = {
   } },
   dayFit: { method: "GET", path: "/day-fit", call: (s, _p, q) => {
     if (!q.has("minutes") && !q.has("device")) return s.dayFit?.() ?? Promise.resolve(null);
-    const asked = validFitRequest(Number(q.get("minutes")), q.get("device"));
-    if (!asked) throw new OperatorError("invalid", `Say how many minutes you have (1 to ${MAX_FIT_MINUTES}) and whether you're on a phone or at the desk.`);
+    const asked = validFitRequest(Number(q.get("minutes")), q.get("device"), q.get("energy"));
+    if (!asked) throw new OperatorError("invalid", `Say how many minutes you have (1 to ${MAX_FIT_MINUTES}) and whether you're on a phone or at the desk. Energy is usual or low.`);
     return s.dayFit?.(asked) ?? Promise.resolve(null);
   } },
   changeDayFit: { method: "POST", path: "/day-fit", call: (s, _p, _q, b) => {
@@ -367,8 +367,8 @@ export const ROUTES = {
     if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new OperatorError("invalid", "The day is required.");
     if (!s.changeDayFit) throw new OperatorError("unavailable", "This host can't shorten the day yet.");
     if (undo === true) return s.changeDayFit({ day, undo: true });
-    const { minutes, device, goal } = (shorten ?? {}) as Record<string, unknown>;
-    const asked = validFitRequest(minutes, device);
+    const { minutes, device, energy, goal } = (shorten ?? {}) as Record<string, unknown>;
+    const asked = validFitRequest(minutes, device, energy);
     if (!asked || (goal !== "keep" && goal !== "smaller")) throw new OperatorError("invalid", "Say how long you have, on what, and whether to keep the goal.");
     return s.changeDayFit({ day, shorten: { ...asked, goal } });
   } },
