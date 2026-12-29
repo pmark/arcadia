@@ -10,6 +10,7 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import type { FocusRecap, FocusView } from "../contract/operator.ts";
 import { isStepDone } from "../design/status.ts";
 import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from "./protectedFocus.ts";
+import { PickUp, WorkingRecordView, useWorkingRecord } from "./WorkingRecord.tsx";
 import "../styles/focus-period.css";
 
 /**
@@ -19,10 +20,12 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
+export function ProtectedFocus({ focus, returnAt, alert, held, onEnd }: {
   focus: Focus;
   returnAt?: string;
   alert?: FocusView["alert"];
+  /** The date-only decisions the host held (FocusView.held). */
+  held?: FocusView["held"];
   onEnd?: (recap: FocusRecap) => void;
 }) {
   const board = useRead("board", (s) => s.board());
@@ -36,7 +39,9 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
   const { run, busy, error } = useWrite();
   const bump = useBump();
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  const working = useWorkingRecord(focus, { board, project, cards, people });
+  // Coming back after a while opens on the exact next action (views/WorkingRecord.tsx); otherwise on the step.
+  useEffect(() => { if (!working.returning) heading.current?.focus(); }, []);
 
   const step = focus.kind === "step" ? board.data?.steps.find((entry) => entry.code === focus.id) ?? null : null;
   const task = focus.kind === "task" ? project.data?.tasks.find((entry) => entry.id === focus.id) ?? null : null;
@@ -51,12 +56,16 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
   const urgent = cardsRead?.find((card) => card.id === alert?.cardId);
   const ranked = priority.data ? priority.data.ranked : null;
   const commitments = asked ? otherCommitments(focus, board.data ?? null, portfolio.data ?? null, priority.data?.statuses ?? [], people.data ?? [], priority.state === "error") : [];
+  // The host keeps this focus: once its view is read, its own firewall says why the rest waits.
+  const host = onEnd && alert !== undefined ? { alert, held: held ?? [] } : undefined;
+  const heldDates = new Map((held ?? []).map((entry) => [entry.cardId, entry.dueAt]));
   // Only the first read is waited for; a refresh keeps the last line.
-  const rest = (board.state === "reading" && !boardRead) || (cards.state === "reading" && !read(cards)) ? null : restLine(restFacts(focus, board.data ?? null, cardsRead, ranked), boardRead);
+  const rest = (board.state === "reading" && !boardRead) || (cards.state === "reading" && !read(cards)) ? null : restLine(restFacts(focus, board.data ?? null, cardsRead, ranked, host), boardRead);
 
   return (
     <Scope kind="project" brand={summary?.brand ?? null} className="protected-focus">
       <main className="protected-focus-body stack" aria-labelledby="protected-focus-title">
+        <PickUp working={working} />
         <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
@@ -76,17 +85,18 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
         {gone && <p>This {focus.kind === "step" ? "step" : "task"} is no longer in the records. Its focus holds until you end it.</p>}
         {done && <p>It is marked done. Its focus holds until you end it.</p>}
         {step?.detail && <Markdown text={step.detail} compact />}
+        <WorkingRecordView working={working} />
         <section className="stack" aria-label="Why this one">
           <h2 className="t-label">The outcome it serves</h2>
           {project.state === "reading" && !project.data ? <p>Reading the plan…</p>
             : serves.kind === "plan" ? <p><strong>{serves.plan}</strong>: {serves.outcome}</p> : <p>{serves.why}</p>}
-          {!onEnd && <><h2 className="t-label">Why the rest can wait</h2>
-            <p>{rest ?? "Reading the rest of the work…"}</p></>}
+          <h2 className="t-label">Why the rest can wait</h2>
+          <p>{rest ?? "Reading the rest of the work…"}</p>
         </section>
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
         <div className="row">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
-          <PassingIdea project={{ slug: focus.project, title: projectTitle }} />
+          <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
           <button type="button" className="btn" disabled={busy} onClick={() => {
             if (!onEnd) return endProtectedFocus();
             void run(async (source) => {
@@ -105,7 +115,6 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
         </div>
         {error && <p role="alert">{error.message}</p>}
         {asked && <section className="stack" aria-label="Everything else">
-          {onEnd && <p>{rest ?? "Reading the rest of the work…"}</p>}
           {priority.state === "reading" && <p>Reading project status…</p>}
           {commitments.length > 0 ? <ul aria-label="Other project commitments">
             {commitments.map((entry) => (
@@ -122,8 +131,12 @@ export function ProtectedFocus({ focus, returnAt, alert, onEnd }: {
           {!cardsRead ? <p>Open decisions couldn't be read, so whether one is waiting is unknown.</p>
             : cardsRead.length === 0 ? <p>No open decisions.</p>
             : <ul>{cardsRead.map((card) => {
-              const due = ranked?.find((work) => work.target.kind === "card" && work.target.id === card.id)?.consequenceAt;
-              return <li key={card.id}>{card.plain?.sentence ?? card.title} · {due ? `cost of waiting from ${whenWords(due)}` : ranked ? "no deadline recorded" : "deadline unknown"}</li>;
+              const work = ranked?.find((entry) => entry.target.kind === "card" && entry.target.id === card.id);
+              const heldAt = heldDates.get(card.id);
+              const due = heldAt ?? work?.consequenceAt;
+              return <li key={card.id}>{card.plain?.sentence ?? card.title} · {heldAt ? <>Held · dated <time dateTime={heldAt}>{whenWords(heldAt)}</time>, no cost of waiting recorded</>
+                : due ? (work?.waitingCost || work?.customerHarm ? `cost of waiting from ${whenWords(due)}` : `dated ${whenWords(due)}, no cost of waiting recorded`)
+                : ranked ? "no deadline recorded" : "deadline unknown"}</li>;
             })}</ul>}
           <p className="t-small">End focus to work on held items.</p>
         </section>}
@@ -150,7 +163,7 @@ export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => 
       <h1 id="focus-return-title" ref={heading} tabIndex={-1}>Back from focus</h1>
       <h2>{recap.held.length} held {recap.held.length === 1 ? "update" : "updates"}</h2>
       {recap.recordsUnknown && <p>Some project records couldn't be verified. More updates may have waited.</p>}
-      {recap.held.length > 0 && <ul>{recap.held.map(({ id, title, project }) => <li key={id}>{title} · {project}</li>)}</ul>}
+      {recap.held.length > 0 && <ul>{recap.held.map(({ id, title, project, dueAt }) => <li key={id}>{title} · {project}{dueAt && <> · held, dated <time dateTime={dueAt}>{whenWords(dueAt)}</time></>}</li>)}</ul>}
       {!!recap.unanswered?.length && <section className="stack" aria-label="Urgent decisions still open">
         <h2>Urgent decisions still open</h2>
         <ul>{recap.unanswered.map(({ cardId, title, dueAt, waitingCost }) => <li key={cardId}>

@@ -24,7 +24,8 @@ export const OUT = "public-site";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KINDS = new Set(["experiment", "link", "post", "borrowed"]);
 const TYPES = new Set(["game", "puzzle", "music", "art", "tool", "other"]);
-const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
+/** Names the site keeps for itself. */
+export const RESERVED = new Set(["_lab", "play", "pieces", "posts", "covers", "fonts", "embed", "embed.js", "site.js", "lab-site.json", "hot.json", "feed.xml", "index.html"]);
 const HERE = (file) => readFileSync(new URL(`./site/${file}`, import.meta.url), "utf8");
 /** A piece's picture, site/covers/<id>.<one of these>. SVG stays home: opened directly it could run on the site. */
 const COVER_TYPES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"];
@@ -125,6 +126,11 @@ const kept = (name) =>
   /^tsconfig(\..*)?\.json$/i.test(name) ||
   /\.(test|spec)\.[a-z]+$/i.test(name) ||
   /^check([.-].*)?\.[a-z]+$/i.test(name);
+/** Whether a file, by its path in its folder, is of a kind and place that the site publishes. */
+export const isPublished = (file) => {
+  const parts = file.split("/");
+  return !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) && WEB_TYPES.has(extname(file).toLowerCase()) && !kept(parts.at(-1));
+};
 
 // ---- reading, tolerantly ----
 
@@ -227,7 +233,7 @@ export function readPost(source) {
 const inside = (root, full) => full === root || full.startsWith(root + sep);
 
 /** Public inputs must be regular files with no links at any level below the Lab. */
-function plainFile(lab, ...parts) {
+export function plainFile(lab, ...parts) {
   const root = realpathSync(lab);
   const path = join(root, ...parts);
   const st = lstatSync(path);
@@ -309,7 +315,8 @@ const makersPicture = (piece) => {
 
 /**
  * Builds `lab`'s public site into `lab/public-site` (or `out`, as the Operator app's Preview and
- * Publish do, outside the Lab), fresh. Returns what it built and every piece or file it left out, named.
+ * Publish do, outside the Lab), fresh. Returns what it built (`pieces` as
+ * drawn, for build-app.mjs) and every piece or file it left out, named.
  */
 export function buildSite(lab, { out = join(lab, OUT) } = {}) {
   const experiments = join(lab, "experiments");
@@ -388,9 +395,7 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
     try {
       // A real path equal to the plain one: no link anywhere on the way, and no hard link.
       ok =
-        !parts.some((s) => s.startsWith(".") || KEPT_FOLDERS.has(s.toLowerCase())) &&
-        WEB_TYPES.has(extname(file).toLowerCase()) &&
-        !kept(parts.at(-1)) &&
+        isPublished(file) &&
         realpathSync(src) === join(realpathSync(experiments), "_lab", ...parts) &&
         inside(realpathSync(lab), realpathSync(experiments)) &&
         lstatSync(src).isFile() &&
@@ -450,7 +455,7 @@ export function buildSite(lab, { out = join(lab, OUT) } = {}) {
   }
   rmSync(out, { recursive: true, force: true });
   renameSync(work, out);
-  return { out, files, shown: shown.map((p) => p.id), left };
+  return { out, files, shown: shown.map((p) => p.id), left, pieces: shown, look: site.look };
 }
 
 /** Every file under `dir`, as sorted relative paths with forward slashes. */
@@ -471,7 +476,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const lab = fileURLToPath(new URL("../", import.meta.url));
   try {
     const report = buildSite(lab);
-    if (process.argv.includes("--json")) console.log(JSON.stringify(report, null, 2));
+    if (process.argv.includes("--json")) console.log(JSON.stringify({ out: report.out, files: report.files, shown: report.shown, left: report.left }, null, 2));
     else {
       for (const line of report.left) console.log(`Left out: ${line}`);
       console.log(`Built ${OUT}/: ${report.shown.length} shown piece(s), ${report.files.length} file(s). Nothing was published.`);

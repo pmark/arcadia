@@ -490,16 +490,28 @@ describe("the rover world", () => {
   const ready = (...prs: FlowPr[]): PrFlowView => ({ ...PR_FLOW_OFF, on: true, waiting: prs.length, prs, landed: [] });
 
   it.each([false, true])("opens a real way to put away an old change (another is ready: %s)", async (anotherIsReady) => {
-    const old = { ...finished(1, "midi"), stage: "stale" as const, owner: "operator" as const, move: "archive" as const };
+    const old = { ...finished(1, "midi"), stage: "stale" as const, owner: "operator" as const, move: "archive" as const, archive: { safe: true, why: "Safe to archive: main already has everything in it." } };
     flow.view = anotherIsReady ? ready(old, finished(2, "midi")) : ready(old);
     merging.mockResolvedValue({ ok: true, line: "Closed and saved.", view: ready() });
     await draw();
     expect(!!document.querySelector(".merge-fab")).toBe(anotherIsReady);
     await press("See old changes");
     expect(text()).toContain("Finished change 1");
+    expect(text()).toContain("Safe to archive: main already has everything in it.");
     expect(merging).not.toHaveBeenCalled();
     await press("Archive");
     expect(merging).toHaveBeenCalledExactlyOnceWith({ move: "archive", repo: old.repo, number: old.number, headSha: old.headSha });
+  });
+
+  it("points at what gets an old change moving when archiving isn't shown safe", async () => {
+    const old = { ...finished(1, "midi"), stage: "stale" as const, owner: "operator" as const, move: "ready" as const, archive: { safe: false, why: "Not shown safe to archive." } };
+    flow.view = ready(old);
+    merging.mockResolvedValue({ ok: true, line: "Moving.", view: ready() });
+    await draw();
+    await press("See old changes");
+    expect(text()).toContain("Archive anyway");
+    await press("Get it moving");
+    expect(merging).toHaveBeenCalledExactlyOnceWith({ move: "ready", repo: old.repo, number: old.number, headSha: old.headSha });
   });
 
   it("merges from here: a change is named at its own project, and the sheet opens over the world", async () => {

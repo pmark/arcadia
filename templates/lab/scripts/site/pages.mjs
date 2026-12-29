@@ -37,8 +37,8 @@ const COLOR = /^#[0-9a-f]{6}$/i;
 const VALUE = /^[a-z0-9.%# -]{1,40}$/i;
 const kebab = (k) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
-/** site.css: the served font, the look's values as custom properties, then the layouts (which read only those properties). */
-export function siteCss(look) {
+/** site.css: the served font, the look's values as custom properties, then the layouts (which read only those properties; the phone app passes its own). */
+export function siteCss(look, layouts = readFileSync(new URL("./site.css", import.meta.url), "utf8")) {
   const vars = [];
   for (const [k, v] of Object.entries(look.colors ?? {})) if (COLOR.test(v)) vars.push(`--c-${kebab(k)}: ${v};`);
   for (const [k, v] of Object.entries(look.shape ?? {})) if (VALUE.test(String(v))) vars.push(`--s-${kebab(k)}: ${v};`);
@@ -49,7 +49,7 @@ export function siteCss(look) {
   return `@font-face { font-family: "Public Sans"; src: url("fonts/public-sans.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root { color-scheme: ${scheme}; ${vars.join(" ")} }
 ${types.join("\n")}
-${readFileSync(new URL("./site.css", import.meta.url), "utf8")}`;
+${layouts}`;
 }
 
 /**

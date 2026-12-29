@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -102,6 +102,19 @@ describe("work monitor failure handling", () => {
     }
   });
 
+  // A status that takes the optional lock and is then killed on timeout leaves
+  // an empty index.lock behind. Rewriting the index is the visible sign of it.
+  it.each([undefined, "per-ref"] as const)("reads status without taking the index lock (%s)", (mode) => {
+    const { repository, worktrees } = createRepository();
+    const checkouts = [repository, ...worktrees];
+    const indexes = checkouts.map((cwd) => git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).trim());
+    // Stale stat data is what an ordinary status would lock the index to refresh.
+    for (const cwd of checkouts) utimesSync(path.join(cwd, "README.md"), new Date("2020-01-01"), new Date("2020-01-01"));
+    const before = indexes.map((file) => readFileSync(file));
+    scan(repository, mode);
+    indexes.forEach((file, index) => expect(readFileSync(file).equals(before[index])).toBe(true));
+  });
+
   it("retries a failed status once, sequentially, and keeps the true answer", () => {
     const { repository, worktrees } = createRepository();
     writeFileSync(path.join(worktrees[1], "dirty.txt"), "dirty\n");
@@ -112,7 +125,7 @@ describe("work monitor failure handling", () => {
     const failed = new Set<string>();
     control.fail = (command, args, cwd) => {
       if (command === process.execPath) return true;
-      if (command !== "git" || args[0] !== "status" || failed.has(cwd)) return false;
+      if (command !== "git" || !args.includes("status") || failed.has(cwd)) return false;
       failed.add(cwd);
       return true;
     };

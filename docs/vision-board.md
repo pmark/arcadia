@@ -136,13 +136,21 @@ Board (select a step) or from the calm screen's item in front when that item
 is a step or task. The whole app then becomes one solid view on the opaque
 canvas: no sky, header, board text, badge, merge button, companion, catch-up
 or routine announcement is drawn in or around it, in light or dark and in
-every Project's room. It shows the step and the outcome of its plan. Ask
-for status to see the other open steps and their back-burner wake, the
-open decisions and the host's work order
-(`consequenceAt`). Where a record is missing, the view says so: "No plan
-outcome is recorded for this step", "when it comes back isn't recorded",
-"whether any of it is due before you're back is unknown". The Focus Board's
-own holding plan doesn't count as a plan outcome.
+every Project's room. It shows the step, the outcome of its plan and one
+line on why the rest can wait, before Check status is pressed, whether the
+host or this browser keeps the focus. The line counts the other open steps
+and their recorded returns and the open decisions, and names no Project or
+item. When the host keeps the focus it ends with the host firewall's own
+verdict: nothing records customer harm now or a cost of waiting before the
+return; or so many decisions are dated before the return with no recorded
+cost, so they are held; or only the decision shown above can't wait (harm now or a cost before
+the return). A browser-kept focus gives the earliest recorded deadline
+instead. Ask for status to see the other open steps and their back-burner
+wake, the open decisions and the host's work order (`consequenceAt`). Where
+a record is missing, the view says so: "No plan outcome is recorded for this
+step", "when it comes back isn't recorded", "whether any of it is due before
+you're back is unknown". The Focus Board's own holding plan doesn't count as
+a plan outcome.
 
 **Check status** shows one row for each other Project, including Projects off
 the Focus Board. Each row shows the current commitment, who has it, the last
@@ -151,16 +159,18 @@ loop's existing work and board records. A recorded return comes first, and a
 known queue position or dependency can explain the wait. The row says when a
 Project is blocked, its evidence is stale, it has no steps, or a fact is
 unknown. Open decisions remain below the Project rows, each with its recorded
-cost of waiting or "no deadline recorded". **Hide status** closes this list
+cost of waiting, "Held · dated …, no cost of waiting recorded" for a
+date-only decision, or "no deadline recorded". **Hide status** closes this list
 while the focus stays protected.
 **Planned return** sets the focus horizon. The live host keeps one focus in
 the existing cards journal, shared across browsers and restarts. A verified
-open decision interrupts only for recorded customer harm now or a consequence
-strictly before the planned return. The alert and the corresponding phone or
-Discord digest name the decision, why now, when and what waiting costs.
-The shared order reads the linked board step's `consequenceAt`, optional
-`waitingCost` or `customerHarm` evidence, or the existing permission expiry.
-An unrecorded cost says so. Routine digests, back-burner returns and PR
+open decision interrupts only for recorded customer harm now, or for a
+recorded cost of waiting (`waitingCost`, or the existing permission expiry)
+whose `consequenceAt` lands strictly before the planned return. A date alone
+never interrupts: the host keeps such a decision in the view's `held` list,
+and the view and the return summary show it as held, with its date. The
+alert and the corresponding phone or Discord digest name the decision, why
+now, when and what waiting costs. Routine digests, back-burner returns and PR
 escalations wait. Existing channel and Project delivery settings apply.
 Passing the planned return leaves both the focus and its unanswered decisions
 open.
@@ -169,7 +179,8 @@ open.
 watch as **Unknown coverage**. A restarted watcher can show a short gap.
 A gap with no restart evidence is flagged after 20 minutes. Automated evidence includes a host
 replay against the real loop and notifier code in
-`tests/loop-work-snapshot.test.ts`, the live-path app read in
+`tests/loop-work-snapshot.test.ts` (including a date-only decision held
+beside a costly one that interrupts), the live-path app read in
 `a11y/protectedFocus.test.tsx`, and a sample-data browser check
 (`pnpm run test:browser protected-focus`) across four rooms, light and dark,
 at phone and laptop sizes. The installed-host walkthrough on real Projects
@@ -241,9 +252,51 @@ the shelf to bring it back, including after an app restart. A save links
 earlier ideas on the same shelf with shared wording. Ideas stay parked until
 you look at them.
 
-The walk-away rehearsal still uses sample data for its specific PR trigger,
-working record and off-duty routing. M2 isn't achieved until an observed
-return on real work is recorded and the operator recognizes it.
+### Live now in Operator (F07)
+
+The protected focus (F01) now keeps a **working record** of its step as you
+go. It is derived on every read from records the host already keeps: the
+step (title, plan outcome, "Done when", checked instructions, pull requests as
+last read), its thread (`step:<CODE>`, its task's and its open card's
+messages), the task's worker reports (summaries, checks, concerns, failed
+attempts) and kept ideas whose ref is the step's task or pull request. It has
+six parts: what it is for, evidence so far, paths ruled out, open question,
+the exact next action and what is going on without you. Each line says
+**Recorded** or **Arcadia's guess** and where it came from; a sentence in the
+thread that says a path was ruled out is a guess ("said, not checked"). A part
+with no line says it is unknown. The next action is, in order: your own kept
+idea beside the step starting "Next:", an open decision to answer, the first
+unchecked instruction, "nothing of yours yet" while a worker runs, and only
+then a labelled guess from the pull request or a failed attempt; otherwise it
+is unknown.
+
+Ideas kept from the protected view now carry the step's task id or pull
+request as their ref (the host checks it; the words stay verbatim), so a
+"Next: …" said there becomes the record's next action.
+
+Nothing is written at exit. The app keeps the last derived record on this
+device (`arcadia.focus.record`, beside the focus) whenever it changes and once
+a minute while on screen, so an abrupt close loses nothing. Opening the
+protected view 15 minutes or more after it was last on screen is a return: it
+opens on **Pick up here** with the exact next action, then **What changed
+since**: messages in the project's conversation, worker attempts that ended,
+steps done or back from the back burner, pull request changes, new decisions,
+new kept ideas and a changed next action, oldest first, with those touching
+this step marked **Touches this step**. A source that can't be read is named
+as unknown; if none can, it opens on the record as kept on this device. The
+chat stays closed. **Back on it** folds the return part away; **End focus**
+lets the kept record go.
+
+Not built yet: a step merely opened, without protecting it, keeps no record;
+the record isn't shared with the operator's other devices; and an idea kept
+from the Zen or world box carries no step. Code: `views/workingRecord.ts`,
+`views/WorkingRecord.tsx`, `client/workingRecord.ts`. Tests:
+`views/workingRecord.test.ts` and `a11y/stopResume.test.tsx` (an abrupt close
+at 16:52, resumed at 09:00 next day, also with the host unreachable).
+
+The walk-away rehearsal still uses sample data for its specific PR trigger
+and off-duty routing. M2 isn't achieved until an observed return on real work
+is recorded and the operator recognizes it.
 
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 

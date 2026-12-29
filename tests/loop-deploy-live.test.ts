@@ -75,6 +75,16 @@ describe("which ship notes the running app proves", () => {
     }
     expect(appOnlyRelease("ARCADIA_BOARD_LAUNCH=1 arcadia loop serve", { ARCADIA_BOARD_LAUNCH: "1" })).toBe(true);
   });
+
+  // Found 2026-12-28: both were live, and stayed on the board as waiting.
+  it("accepts a fast-forward pull, and a restart that keeps its settings", () => {
+    const on = { ARCADIA_OPERATOR_APP: "1", ARCADIA_BOARD_LAUNCH: "1", ARCADIA_PR_FLOW: "1" };
+    const restart = "run pnpm --filter arcadia-web build from merged main on the Operator host, then restart its service with ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 ARCADIA_PR_FLOW=1 pnpm arcadia loop serve, retaining its existing settings";
+    expect(appOnlyRelease("run git pull --ff-only origin main && pnpm --filter arcadia-web build && arcadia-app restart from the Arcadia Mac\u2019s dev Operator checkout", {})).toBe(true);
+    expect(appOnlyRelease(restart, on)).toBe(true);
+    expect(appOnlyRelease(restart, {})).toBe(false);
+    expect(appOnlyRelease("restart the operator app, then change its existing settings", on)).toBe(false);
+  });
 });
 
 // Found 2026-12-27: "Deploy 16 merged changes" asked the operator for a beta release they had postponed.

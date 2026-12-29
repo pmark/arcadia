@@ -16,7 +16,7 @@ export const LAB_SITE_ENV = "ARCADIA_LAB_SITE";
 export const labSiteOn = (env: NodeJS.ProcessEnv = process.env) => env[LAB_SITE_ENV] !== "0";
 
 /** The template's site files, by their template path (the Lab's own names: _github is .github, _gitignore is .gitignore). */
-const SITE_FILES = ["wrangler.jsonc", "_github/workflows/deploy.yml", "worker/index.js", "_gitignore", "scripts/build-site.mjs", "scripts/serve-site.mjs", "site/FORMAT.md"];
+const SITE_FILES = ["wrangler.jsonc", "_github/workflows/deploy.yml", "worker/index.js", "_gitignore", "scripts/build-site.mjs", "scripts/serve-site.mjs", "scripts/build-app.mjs", "scripts/add-games.mjs", "site/FORMAT.md"];
 /**
  * SHA-256 (first 16 hex) of every version of the template's site files Arcadia shipped, the current one last. A
  * Lab file matching one was never changed by hand, so it is brought up to date. When you change a template file, add
@@ -27,16 +27,20 @@ export const SHIPPED_FILES: Record<string, string[]> = {
   "_github/workflows/deploy.yml": ["b62781d3ebfdc1c7", "75d02408ef520fc1"],
   "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0", "e4a81ddd399aee23", "4331752316730f16", "42d1c92c5cdc4a56", "2e1a2d8d8dce6a13", "b95cc3318f21ff39"],
   _gitignore: ["8fa716dadb80e7e3", "fdd79a313c899d98"],
-  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9", "987ec807b02e91c4", "29a5af30f12fc2d7", "27662f432ac3cb1d", "3725ae73614273ed", "763fbe93852b03dd", "32221856bf74ca21"],
+  "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9", "987ec807b02e91c4", "29a5af30f12fc2d7", "27662f432ac3cb1d", "3725ae73614273ed", "763fbe93852b03dd", "32221856bf74ca21", "849129a4dd210726", "c88eb2983b4a821c"],
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59", "774edf177125e77e", "3b5806ec17e25508", "ad3d1c97ac1aa8fc"],
-  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270", "038dc254e2bc01ad", "85d21ff59964ea0a", "2413e35409f6a3a1", "49a6c311f7b992cd"],
+  "site/FORMAT.md": ["ce9dbc4323969591", "e17e486fe388f29f", "12e5ece80c1cc0c0", "46b2a41dbda67270", "038dc254e2bc01ad", "85d21ff59964ea0a", "2413e35409f6a3a1", "49a6c311f7b992cd", "5cc1c5991fd7fd6e"],
+  "scripts/build-app.mjs": ["66c4bf5c1858a62e"],
+  "scripts/add-games.mjs": ["cd1b7c045e4afab1"],
+  "scripts/app/app.css": ["2e7513327f9efe14"],
+  "scripts/app/app.js": ["49e8172daaa61fc4"],
   "scripts/site/embed.js": ["7d82abf450c77d3f", "0e869de233eb61da"],
   "scripts/site/fonts/OFL.txt": ["705a497c781f6463"],
   "scripts/site/fonts/public-sans.woff2": ["5ed4d31c988e73b2"],
   "scripts/site/lab.js": ["c6b40850d2d5a588", "acfc01df896b25ba"],
   "scripts/site/looks/newsprint.json": ["d4cc1b3605ac1fc1"],
   "scripts/site/looks/night.json": ["27b436e2890f9e0c"],
-  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6", "26730401545646a2", "65856b2e18a79368", "cd8bd787efead6a0", "48ad853b0c5e7498"],
+  "scripts/site/pages.mjs": ["a4da67477a781c6e", "56b44dc649807aa6", "26730401545646a2", "65856b2e18a79368", "cd8bd787efead6a0", "48ad853b0c5e7498", "2ec1a55aac986c36"],
   "scripts/site/shell.js": ["b61455ac9fd9f319", "d77a4dff4ea7fa55", "45f3ed64b1ab403a", "442f84c75a49e86f"],
   "scripts/site/site.css": ["14e5353f20c126ae", "993cae689c8e42e7", "cd36acc0ee8f212b", "c87c212f9fb7d1d6", "abd21a4cea851067"],
   "scripts/site/site.js": ["96ac21459a395e04", "f52d5eb5b2e954a2", "85f31418544aace7", "29c8f1eceb8c38aa", "388f853c5c977c99"]
@@ -60,7 +64,7 @@ export function writeWhole(file: string, bytes: Buffer | string): void {
 }
 
 /** Every template file a Lab's site is kept up to date with. */
-export const siteFiles = (templateDir: string) => [...SITE_FILES, ...walk(templateDir, "scripts/site")];
+export const siteFiles = (templateDir: string) => [...SITE_FILES, ...walk(templateDir, "scripts/site"), ...walk(templateDir, "scripts/app")];
 
 /** Lab paths to write, from the template (null: site/site.json, made here), and those left because they were changed by hand. */
 export interface UpToDate { write: { to: string; from: string | null }[]; kept: string[] }

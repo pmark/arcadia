@@ -61,12 +61,13 @@ async function readCorePart(): Promise<ConsoleCoreData> {
 
 export async function loadQueuePart(options: { fresh?: boolean } = {}): Promise<ConsoleQueuePart> {
   const [queue, schedule] = await Promise.allSettled([
-    cachedStale("production-console:queue", QUEUE_TTL_MS, () => loadWorkQueue(), { fresh: options.fresh }),
+    cachedStale("production-console:queue", QUEUE_TTL_MS, () => loadWorkQueue(), { maxStaleMs: QUEUE_TTL_MS, fresh: options.fresh }),
     cachedStale("production-console:schedule", QUEUE_TTL_MS, () => loadScheduleSummary(), { fresh: options.fresh })
   ]);
   const batch = schedule.status === "fulfilled" ? schedule.value.data.batch : null;
   return {
     generatedAt: new Date().toISOString(),
+    queueGeneratedAt: queue.status === "fulfilled" ? queue.value.data.generatedAt : undefined,
     queue: queue.status === "fulfilled" ? trimWorkQueue(queue.value.data) : null,
     queueError: queue.status === "rejected" ? describe(queue.reason) : null,
     batch: batch ? trimBatch(batch) : null,

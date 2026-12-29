@@ -15,7 +15,7 @@
  * `#/merge` (the Discord ping's link) opens the sheet over wherever you are.
  */
 import { useEffect, useRef, useState } from "react";
-import { STAGE_WORD, formatWait, mergeAllWords, nextStep, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
+import { STAGE_WORD, formatWait, mergeAllWords, nextStep, type FlowPr, type FlowStage, type PrActInput, type PrFlowView, type PrMove } from "../contract/prFlow.ts";
 import type { Portfolio, Status } from "../contract/operator.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useBump } from "../client/data.tsx";
@@ -119,7 +119,7 @@ function MergeFab({ view, verb, hidden, onOpen }: { view: PrFlowView; /** Where 
   // What is ready is what the button is about; anything left too long is in the list under it.
   const words = quiet
     ? `${view.prs.length} open`
-    : ready ? `${ready} to ${verb}` : `${view.waiting} to archive`;
+    : ready ? `${ready} to ${verb}` : view.prs.every((pr) => pr.owner !== "operator" || pr.move === "archive") ? `${view.waiting} to archive` : `${view.waiting} stuck`;
   const wait = view.rung >= 2 ? formatWait(view.oldestMinutes) : null;
   // Lead with the words on the button, so a voice user can say what they see (WCAG 2.5.3).
   const label = quiet
@@ -242,7 +242,8 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
   const yours = view.prs.filter((pr) => pr.owner === "operator");
   const ready = yours.filter((pr) => pr.stage === "ready");
   const moving = view.prs.filter((pr) => pr.owner !== "operator" && pr.stage !== "draft");
-  const drafts = view.prs.filter((pr) => pr.stage === "draft");
+  const quiet = view.prs.filter((pr) => pr.stage === "draft" && pr.move === "ready");
+  const drafts = view.prs.filter((pr) => pr.stage === "draft" && pr.move !== "ready");
   const headline =
     view.waiting === 0
       ? view.prs.length === 0
@@ -314,21 +315,13 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
                       {busy === `${pr.repo}#${pr.number}` ? "Merging…" : verb}
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busy !== null}
-                      onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "archive", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
-                      aria-label={`Archive #${pr.number}, ${pr.title}: close it and keep its branch`}
-                    >
-                      {busy === `${pr.repo}#${pr.number}` ? "Archiving…" : "Archive"}
-                    </button>
+                    <StaleMoves pr={pr} canFix={view.canFix} busy={busy !== null} onPress={(move) => void press(`${pr.repo}#${pr.number}`, { move, repo: pr.repo, number: pr.number, headSha: pr.headSha })} />
                   )}
                 </PrRow>
               ))}
             </ul>
             <p className="t-small" style={{ margin: 0 }}>
-              {verb} goes through GitHub's own rules at the reviewed head and can't be undone here. Archive closes it and keeps its branch.
+              {verb} goes through GitHub's own rules at the reviewed head and can't be undone here. Archive closes a change and keeps its branch, so it can be reopened on GitHub.
             </p>
           </section>
         )}
@@ -372,6 +365,29 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
           </section>
         )}
 
+        {quiet.length > 0 && (
+          <section className="stack" aria-labelledby="merge-quiet">
+            <h3 id="merge-quiet" className="t-label" style={{ margin: 0 }}>
+              Quiet drafts, whenever you like
+            </h3>
+            <ul className="merge-list">
+              {quiet.map((pr) => (
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "ready", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
+                    aria-label={`Get it moving: #${pr.number}, ${pr.title}`}
+                  >
+                    Get it moving
+                  </button>
+                </PrRow>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {drafts.length > 0 && (
           <details className="stand">
             <summary className="t-small">
@@ -402,6 +418,24 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
         )}
       </div>
     </>
+  );
+}
+
+/** An old pull request's buttons. Archive is the one to press only when nothing would be lost; otherwise what gets it moving is. */
+function StaleMoves({ pr, canFix, busy, onPress }: { pr: FlowPr; canFix: boolean; busy: boolean; onPress: (move: PrMove) => void }) {
+  const go = pr.move === "ready" ? "Get it moving" : pr.move === "fix" && canFix ? "Fix" : pr.move === "review" ? "Review" : null;
+  const safe = !!pr.archive?.safe;
+  return (
+    <div className="stack merge-stale">
+      {!safe && go && (
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => onPress(pr.move as PrMove)} aria-label={`${go}: #${pr.number}, ${pr.title}`}>
+          {go}
+        </button>
+      )}
+      <button type="button" className={safe ? "btn btn-primary" : "btn btn-quiet"} disabled={busy} onClick={() => onPress("archive")} aria-label={`${safe ? "Archive" : "Archive anyway"} #${pr.number}, ${pr.title}: close it and keep its branch`}>
+        {safe ? "Archive" : "Archive anyway"}
+      </button>
+    </div>
   );
 }
 

@@ -104,6 +104,8 @@ export interface ConsoleCoreData {
 
 export interface ConsoleQueuePart {
   generatedAt: string;
+  /** The underlying queue projection's clock, including when served from cache. */
+  queueGeneratedAt?: string;
   queue: ConsoleQueueData | null;
   queueError: string | null;
   batch: ConsoleBatchData | null;

@@ -13,11 +13,12 @@
  *   - escalates when the operator is the blocker: the app's floating button
  *     counts them, and a Discord ping climbs a ladder as the oldest waits.
  *
- * The operator's presses (merge, review, fix, archive) are their own act.
+ * The operator's presses (merge, review, fix, ready, archive) are their own act.
  * Merge goes through the same gates as the coordinator's merge verb: a
  * repository the host allows, a passing independent review of exactly the
  * head the operator saw, GitHub's clean mergeability with the head pinned.
- * Archive closes the pull request and keeps its branch. Nothing here pushes.
+ * Archive closes the pull request and keeps its branch; the sweep proposes it
+ * only when the base already has everything in it. Nothing here pushes.
  *
  * Off unless the host sets ARCADIA_PR_FLOW=1 (serve.ts).
  */
@@ -25,9 +26,10 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   DEFAULT_FLOW_SETTINGS,
-  DRAFT_QUIET_MS,
+  archiveCase,
   escalate,
   holdEscalation,
+  LEFT_DRAFT_HOLD,
   dropOldLanded,
   noteLanded,
   fixable,
@@ -116,6 +118,8 @@ export interface PrFlowOptions {
   wayProblems?: () => { slug: string | null; line: string }[];
   /** The files a pull request changes (src/loop/github.ts githubPrFiles), for deciding who merges it. */
   files?: (repo: string, number: number) => Promise<PrFile[]>;
+  /** Every file on a branch now, path to content id (src/loop/github.ts githubBranchFiles), for telling what archiving would lose. */
+  branchFiles?: (repo: string, branch: string) => Promise<ReadonlyMap<string, string>>;
   /**
    * Keeps each registered checkout's default branch at the latest merged code (fast-forward only,
    * src/loop/syncMain.ts), at the start of every sweep, so after every merge too.
@@ -258,7 +262,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       problems.push(`Checking Arcadia Way updates failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     const unread: string[] = [];
-    const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
+    const found: { pr: OpenPr; review: FlowReview; fixing: boolean; working: boolean; slug: string | null }[] = [];
     for (const repo of repos) {
       let open: OpenPr[];
       try {
@@ -272,7 +276,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       for (const pr of open) {
         const review = toFlowReview(opts.reviews.status(requestFor(slug ?? "", pr)));
         const fixing = slug ? opts.api.prFixing(slug, pr) : false;
-        found.push({ pr, review, fixing, slug });
+        found.push({ pr, review, fixing, working: !!slug && pr.draft && opts.api.prDraftAuthor?.(slug, pr) === "working", slug });
       }
     }
     // What left the list was merged or closed somewhere else, such as on GitHub: only a merge read back counts as one.
@@ -318,33 +322,33 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         await opts.pulls.rerunChecks(pr.repo, pr.headSha).catch((error: unknown) => opts.onLog?.(`PR flow: couldn't re-run checks on ${pr.repo}#${pr.number}: ${error instanceof Error ? error.message : String(error)}`));
       }
       if (!pr.draft || !slug || drafted.has(once)) continue;
-      const why = readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null, pr.review);
-      if (why) {
-        try {
-          await opts.pulls.markReady(pr.repo, pr.number);
-          drafted.add(once);
-          resweepSoon = true;
-          record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
-          await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);
-        } catch (error) {
-          opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
-          const refusals = (draftRefusals.get(once) ?? 0) + 1;
-          draftRefusals.set(once, refusals);
-          if (refusals >= 3) {
-            drafted.add(once);
-            await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
-          }
-        }
-      } else if (at.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS && opts.api.prDraftAuthor?.(slug, pr) !== "working") {
+      // One Arcadia marked ready before and that is a draft again was put back on purpose.
+      const why = ledger.readied?.includes(prKey(pr)) ? null : readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null);
+      if (!why) continue;
+      try {
+        await opts.pulls.markReady(pr.repo, pr.number);
         drafted.add(once);
-        await note(slug, `${pr.repo}#${pr.number} “${pr.title}” has been a draft for over a day with nobody working on it, so review and merge skip it. Mark it ready or close it.`);
+        ledger.readied = [...(ledger.readied ?? []), prKey(pr)];
+        resweepSoon = true;
+        record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
+        await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);
+      } catch (error) {
+        opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
+        const refusals = (draftRefusals.get(once) ?? 0) + 1;
+        draftRefusals.set(once, refusals);
+        if (refusals >= 3) {
+          drafted.add(once);
+          await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
+        }
       }
     }
 
     // Keep review moving: start one per head that needs it, a few at a time.
-    let reviewing = prs.filter((pr) => pr.stage === "reviewing").length;
+    let reviewing = prs.filter((pr) => pr.review.state === "running").length;
     for (const pr of prs) {
-      if (pr.stage !== "needs-review" || reviewing >= maxReviews) continue;
+      // A quiet draft is reviewed as it is, so the operator decides on it with the review in hand.
+      const quiet = pr.draft && pr.move === "ready" && pr.review.state === "none";
+      if ((pr.stage !== "needs-review" && !quiet) || reviewing >= maxReviews) continue;
       const slug = slugOf.get(prKey(pr));
       const once = `${prKey(pr)}@${pr.headSha}`;
       if (!slug || autoReviewed.has(once)) continue;
@@ -382,6 +386,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
 
     const holdsOf = (slug: string | null | undefined, pr: FlowPr) => [
       ...((slug && opts.api.prGapHolds?.(slug, pr)) || []),
+      ...(ledger.leftDrafts?.includes(prKey(pr)) ? [LEFT_DRAFT_HOLD] : []),
       ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
     ];
 
@@ -404,6 +409,17 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     }
     const heads = new Set(prs.map((pr) => `${prKey(pr)}@${pr.headSha}`));
     for (const head of filesAhead.keys()) if (!heads.has(head)) filesAhead.delete(head);
+
+    // An old one is offered for archive only when its base already has everything in it; anything else says what would be lost.
+    const bases = new Map<string, ReadonlyMap<string, string> | null>();
+    for (const pr of prs) {
+      if (pr.stage !== "stale") continue;
+      const files = (await opts.files?.(pr.repo, pr.number).catch(() => null)) ?? null;
+      const key = `${pr.repo}\n${pr.baseRef}`;
+      if (files?.length && !bases.has(key)) bases.set(key, (await opts.branchFiles?.(pr.repo, pr.baseRef).catch(() => null)) ?? null);
+      pr.archive = archiveCase(files, files?.length === 0 ? new Map() : bases.get(key) ?? null, pr.baseRef);
+      if (pr.archive.safe) pr.move = "archive";
+    }
 
     // Who merges: Arcadia merges a ready pull request itself unless the merge is consequential.
     if (opts.autoMerge) {
@@ -523,6 +539,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     else ledger.escalation = nextEscalation.escalation;
     // Kept to ask about again; placing the open ones lets go of the rest.
     for (const [key, was] of asked) ledger.prs[key] = was;
+    const left = ledger.leftDrafts?.filter((key) => key in ledger.prs);
+    if (left?.length) ledger.leftDrafts = left;
+    else delete ledger.leftDrafts;
+    const readied = ledger.readied?.filter((key) => key in ledger.prs);
+    if (readied?.length) ledger.readied = readied;
+    else delete ledger.readied;
     opts.api.savePrFlowLedger(ledger);
     if (ping && !quiet && opts.ping) {
       try {
@@ -619,7 +641,21 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           void sweep().catch(() => {});
           return { ok: true, line: outcome.line, view: patch(repo, number, null) };
         }
+        case "ready": {
+          if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}); sweep again first.`);
+          const seen = current.prs.find((p) => p.repo === repo && p.number === number);
+          if (seen?.move !== "ready") return refuse(`#${number} isn't a draft Arcadia can take over${seen ? ` (${seen.why})` : "; sweep again first"}.`);
+          if (pr.draft) await opts.pulls.markReady(repo, number);
+          record({ move: "ready", repo, number, headSha, outcome: "done" });
+          await note(slug, `Marked ${repo}#${number} “${pr.title}” ready for review. (You pressed Get it moving.)`);
+          const view = patch(repo, number, ({ archive: _, ...p }) => ({ ...p, draft: false, stage: "checking", owner: "github", move: "wait", why: "Marked ready. Arcadia reads it again in a moment.", waitingMinutes: 0 }));
+          // GitHub works out whether it merges cleanly only now, so give it a moment.
+          setTimeout(() => void sweep().catch(() => {}), opts.resweepMs ?? 60_000).unref?.();
+          return { ok: true, line: `#${number} is ready for review. Arcadia takes it from here.`, view };
+        }
         case "archive": {
+          // Whatever it said about losing nothing was about the head on the screen.
+          if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}), so it isn't abandoned. Nothing was archived.`);
           await opts.pulls.close(repo, number);
           const line = `Archived ${repo}#${number} “${pr.title}”: closed, its branch kept. Reopen it on GitHub to bring it back.`;
           record({ move: "archive", repo, number, headSha, outcome: "done" });

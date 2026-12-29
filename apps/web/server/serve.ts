@@ -148,6 +148,8 @@ export interface PrFlowDeps {
   autoMerge?: boolean;
   /** The files a pull request changes (src/loop/github.ts githubPrFiles). */
   files?: (repo: string, number: number) => Promise<PrFile[]>;
+  /** Every file on a branch now, path to content id (src/loop/github.ts githubBranchFiles). */
+  branchFiles?: (repo: string, branch: string) => Promise<ReadonlyMap<string, string>>;
   /** Extra owner/name repositories to sweep beyond the registered Projects'. */
   extraRepos?: string[];
 }
@@ -442,6 +444,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
             : undefined,
           wayProblems: opts.prFlow.waySync ? () => wayProblems(opts.api) : undefined,
           files: opts.prFlow.files,
+          branchFiles: opts.prFlow.branchFiles,
           log: conversationLog,
           logFile: join(webState, "pr-flow-actions.jsonl"),
           onLog: log

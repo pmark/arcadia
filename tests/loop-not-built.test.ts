@@ -13,7 +13,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { readBoard } from "../src/loop/board.js";
 import { buildCloseout, parseWorkReport } from "../src/loop/closeout.js";
 import { openNotBuilt } from "../src/loop/deployStep.js";
-import { cardGaps, partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
+import { cardGaps, draftHold, partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
 import { operatorMergeReason, prGapHolds } from "../src/loop/prFlow.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -125,6 +125,21 @@ describe("before the merge", () => {
     const step = readBoard(api.store.stateDir)!.steps[0];
     expect(step.detail).toMatch(/^When this was added, something you asked for wasn't built: The trail for regions three to six/);
     expect(step.acceptance?.[0]).toMatch(/stop and ask the operator/);
+  });
+
+  it("finds why a draft waits in its own words, and nothing in one that gives no reason", () => {
+    for (const line of [
+      "Draft until Dana says yes.",
+      "A draft on purpose: merging publishes it, and Dana wants to play it first.",
+      "Draft on purpose: this is a preview, not a release.",
+      "The comparative visitor test remains open.",
+      "The wording has not been reviewed by a lawyer.",
+      "Please don't merge this before the launch.",
+      "Merging to `main` can deploy the site."
+    ]) expect(draftHold("Add a page", `## What changes\n\nA new page.\n\n${line}`)).not.toBeNull();
+    expect(draftHold("Add a page", "## On hold\n\nThis is held as a draft on purpose, for the lawyer.")).toContain("for the lawyer");
+    expect(draftHold("Add a page", "```\noperator_gate: merge-authority\n```")).toBe("operator_gate: merge-authority");
+    expect(draftHold("Add a page", "Adds three charts to Activity.\n\n## QA plan\n\nOpen Activity.\n\noperator_gate: none")).toBeNull();
   });
 
   it("asks, when the worker stayed silent but the words give it away", async () => {

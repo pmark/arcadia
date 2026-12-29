@@ -270,9 +270,11 @@ const NOT_THE_APP = /go-broker|services\.sh|restart-arcadia-services|recover-arc
 export function appOnlyRelease(ship: string, env: NodeJS.ProcessEnv): boolean {
   if (!ship.trim() || ship.length >= 500) return false;
   if (appOnlyShip(ship, env)) return true;
-  if (!MENTIONS_APP.test(ship) || NOT_THE_APP.test(ship)) return false;
+  // "Keeping its existing settings" changes none.
+  const asked = ship.replace(/\b(?:retaining|keeping|preserving|with) (?:its|the) (?:existing|current) settings\b/gi, " ");
+  if (!MENTIONS_APP.test(ship) || NOT_THE_APP.test(asked)) return false;
   // A flag the app must be started with is a change the self-restart doesn't make.
-  if ((ship.match(/(?<![\w-])--[\w-]+/g) ?? []).some((flag) => flag !== "--frozen-lockfile" && flag !== "--filter" && flag !== "--dir")) return false;
+  if ((ship.match(/(?<![\w-])--[\w-]+/g) ?? []).some((flag) => !["--frozen-lockfile", "--ff-only", "--filter", "--dir"].includes(flag))) return false;
   // The app restarts with the same environment: only a flag it already runs with, or one that is on by default, is no change.
   for (const assignment of ship.matchAll(/([\w.-]+)=([^\s,;)]*)/g)) {
     const [, name, value] = assignment;

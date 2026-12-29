@@ -60,6 +60,15 @@ up when you need it.
   counted per browser: it remembers only that it has played the piece.
   Visitors see **Hot now** and a piece's numbers once it has 20 plays in 7
   days. **Show visitors what's hot** in Your site turns that off.
+- **Making a phone app from your Lab site.** The experiments you switched on
+  can also be one app for iPhone and Android, which works with no connection.
+  There is no button for it yet: in the Lab's folder, write `site/app.json` and
+  run `node scripts/build-app.mjs`. The Lab's README has the steps to Xcode and
+  Android Studio. Nothing is sent to a store.
+- **Bringing games made elsewhere into your Lab.** In the Lab's folder, run
+  `node scripts/add-games.mjs <folder>` with a folder of built games, such as
+  the Web Game DSL's. Each becomes an experiment, hidden from your site until
+  you switch it on. It never changes an experiment you made yourself.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,
@@ -92,8 +101,10 @@ up when you need it.
   your choice.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
-  and when Arcadia first saw it. The request is read-only and
-  closes when a health check confirms recovery or you remove the watch.
+  and when Arcadia first saw it. It includes the last recorded change when
+  available, says the cause is unknown and recommends investigating now.
+  Any deploy or rollback requires your approval. The request closes when a
+  health check confirms recovery or you remove the watch.
   Your existing push settings control whether you also get a ping.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
