@@ -1,0 +1,107 @@
+import { useId, useState } from "react";
+import type { DayFitView, FitDevice } from "../../../../src/loop/dayFit.ts";
+import { MAX_FIT_MINUTES } from "../../../../src/loop/dayFit.ts";
+import { useRead, useWrite } from "../client/data.tsx";
+import { href } from "../client/router.ts";
+import { usePhone } from "../client/ui.ts";
+
+const CHOICES = [5, 15, 60] as const;
+
+export const minutesWords = (minutes: number) => minutes === 60 ? "1 hour" : minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minute${minutes === 1 ? "" : "s"}`;
+const deviceWords = (device: FitDevice) => device === "phone" ? "on a phone" : "at the desk";
+
+export function returnWords(at: string): string {
+  const on = new Date(at);
+  return `Comes back ${on.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} at ${on.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} (host time)`;
+}
+
+/** F09 on the live Focus Board: say how long there is, get one step that fits, and shorten today without losing anything. */
+export function DayFitPanel() {
+  const phone = usePhone();
+  const [device, setDevice] = useState<FitDevice | null>(null);
+  const [minutes, setMinutes] = useState<number | null>(null);
+  const [other, setOther] = useState("");
+  const [undone, setUndone] = useState<DayFitView["undone"] | null>(null);
+  const on = device ?? (phone ? "phone" : "desk");
+  const asked = minutes ? { minutes, device: on } : undefined;
+  const fit = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}` : ""}`, (s) => s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
+  const { run, busy, error } = useWrite();
+  const heading = useId();
+  const view = fit.data;
+  if (!view) return null;
+  const change = (input: Parameters<NonNullable<import("../contract/operator.ts").OperatorSource["changeDayFit"]>>[0]) => {
+    setUndone(null);
+    void run(async (source) => {
+      if (!source.changeDayFit) throw new Error("The host couldn't change today.");
+      const result = await source.changeDayFit(input);
+      if (result.undone) {
+        setUndone(result.undone);
+        setMinutes(null);
+      }
+      return result;
+    });
+  };
+  const goalTitle = "title" in view.goal && (view.goal.state === "set") ? view.goal.title : null;
+  const shorten = (goal: "keep" | "smaller") => asked && change({ day: view.day, shorten: { ...asked, goal } });
+  const { step, others } = view;
+  const notOffered = [
+    others.tooLong && `${others.tooLong} take longer`,
+    others.needsDesk && `${others.needsDesk} need the Mac`,
+    others.unknownMinutes && `${others.unknownMinutes} with minutes unknown`,
+  ].filter(Boolean);
+  return <section className="panel stack" aria-labelledby={heading}>
+    <h2 id={heading}>How long do you have?</h2>
+    <fieldset className="row">
+      <legend>On</legend>
+      <label><input type="radio" name={`${heading}-device`} checked={on === "phone"} onChange={() => setDevice("phone")} /> A phone</label>
+      <label><input type="radio" name={`${heading}-device`} checked={on === "desk"} onChange={() => setDevice("desk")} /> The desk (Mac)</label>
+    </fieldset>
+    <div className="row">
+      {CHOICES.map((choice) => <button key={choice} type="button" className="btn" aria-pressed={minutes === choice} onClick={() => setMinutes(choice)}>{minutesWords(choice)}</button>)}
+      <form className="row" onSubmit={(event) => {
+        event.preventDefault();
+        const value = Number(other);
+        if (Number.isInteger(value) && value >= 1 && value <= MAX_FIT_MINUTES) setMinutes(value);
+      }}>
+        <label>Other, in minutes <input type="number" min={1} max={MAX_FIT_MINUTES} value={other} onChange={(event) => setOther(event.target.value)} /></label>
+        <button type="submit" className="btn">Fit</button>
+      </form>
+    </div>
+    {view.asked && <div className="stack" aria-live="polite">
+      {step ? <>
+        <p>{step.known ? `Fits ${minutesWords(view.asked.minutes)} ${deviceWords(view.asked.device)}` : `Nothing of yours is known to fit ${minutesWords(view.asked.minutes)}. This one's minutes are unknown`} ·{" "}
+          <a href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}><strong>{step.title}</strong></a></p>
+        <p className="t-small">{step.minutes === null ? "Minutes unknown" : `About ${minutesWords(step.minutes)}`}{step.needsDesk ? " · needs the Mac" : ""}</p>
+      </> : <p>Nothing of yours fits {minutesWords(view.asked.minutes)} {deviceWords(view.asked.device)}.</p>}
+      {notOffered.length > 0 && <p className="t-small">Not offered: {notOffered.join(", ")}.</p>}
+      <p className="t-small">Shortening moves your other open steps to the back burner until tomorrow. Agents keep working.</p>
+      <div className="row">
+        <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("keep")}>
+          {goalTitle ? `Shorten today and keep my goal: ${goalTitle}` : "Shorten today"}</button>
+        {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
+          <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("smaller")}>
+            {goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
+      </div>
+    </div>}
+    {view.shortened && <section className="stack" aria-label="Today, shortened">
+      <h3>Today is shortened to {minutesWords(view.shortened.minutes)}</h3>
+      {view.shortened.goalAfter && view.shortened.goalBefore && "title" in view.shortened.goalAfter &&
+        <p>Goal: {view.shortened.goalAfter.title}{"title" in view.shortened.goalBefore ? ` (was: ${view.shortened.goalBefore.title})` : " (there was no goal before)"}</p>}
+      {view.shortened.moved.length > 0 ? <>
+        <p>Moved to the back burner:</p>
+        <ul>{view.shortened.moved.map((moved) => <li key={moved.code}>{moved.code} · {moved.title}. {returnWords(moved.returnsAt)}.</li>)}</ul>
+      </> : <p>No step needed to move.</p>}
+      {view.shortened.stayed.length > 0 && <>
+        <p>Stayed on today:</p>
+        <ul>{view.shortened.stayed.map((stayed) => <li key={stayed.code}>{stayed.code} · {stayed.title}. {stayed.why}</li>)}</ul>
+      </>}
+      <button type="button" className="btn" disabled={busy} onClick={() => change({ day: view.day, undo: true })}>Undo shortening</button>
+    </section>}
+    {undone && <p role="status">
+      Today is back as it was: {undone.restored.length ? `${undone.restored.join(", ")} back on today` : "no step needed to come back"}{undone.goalRestored ? ", and the goal is restored" : ""}.
+      {undone.left.map(({ code, why }) => ` ${code}: ${why}`).join("")}
+    </p>}
+    {fit.state === "error" && <p role="alert">{fit.error.message}</p>}
+    {error && <p role="alert">{error.message}</p>}
+  </section>;
+}

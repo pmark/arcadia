@@ -389,6 +389,51 @@ treated as a break. The off-duty return still sends its usual digest if the
 host's watch reaches the return time before the operator opens the app. Use
 on the operator's phone with real decisions still needs an observed check.
 
+## Fit the real day to the time there is (F09)
+
+The live Focus Board now asks **How long do you have?** under today's goal.
+Choose **5 minutes**, **15 minutes**, **1 hour** or type the minutes, and say
+whether you're on **A phone** or at **The desk (Mac)**. A phone-width screen
+starts on the phone. Operator offers one of your own open steps from your
+projects on the host's board. Steps that are parked, done or waiting on a
+worker or a card aren't offered. A step matching today's goal comes first.
+
+A step fits only by its recorded minutes. When each remaining part has
+minutes, those are added up; otherwise the step's own estimate is used. A step
+whose remaining part has a command to type needs the Mac, so it isn't offered
+on a phone. When no step is known to fit, a step with no recorded minutes is
+offered as "Minutes unknown", never as fitting. Under it, Operator counts what
+wasn't offered: longer, needs the Mac, or minutes unknown.
+
+**Shorten today and keep my goal**, or **Shorten today with a smaller goal**,
+which replaces today's goal with the step that fits. Without a goal, the
+button sets that step as today's goal. Every other open step of yours goes on
+the existing back burner until the start of tomorrow in host time. Each one
+says "Moved off today when the day was shortened to N minutes" and when it
+comes back. A step that can't move, such as one a worker is on, stays with
+its reason. Agent steps keep going. Nothing is let go or marked done, and the
+steps return at midnight without anyone remembering them.
+
+**Undo shortening** brings back each step this shortening moved and puts the
+goal back, from any device. A step changed after it was moved, such as being
+brought back by hand, stays as it is, and the undo says so. A goal marked met
+since then also stays. The record (`dayFit`) sits in the Cards journal
+beside today's goal. The moves are ordinary back-burner parks on the Focus
+Board. There is no new store.
+
+Code: `src/loop/dayFit.ts`, `LoopApi.dayFit`/`changeDayFit`,
+`apps/web/src/views/DayFit.tsx`. Tests: `tests/loop-day-fit.test.ts` covers
+the fit, shortening, undo, a step a worker holds and the next-morning return
+on the host's records. `apps/web/server/dayFit.test.tsx` takes the installed
+app's handler and HTTP client. It covers five minutes on a phone with a
+smaller goal, the moved steps with their return, undo from a second client
+and unknown minutes.
+
+Not built yet: the device is the operator's choice, preset from screen width.
+It doesn't check what the phone can actually open. The fit reads the operator's
+own steps only, not decisions waiting at a break (F06 offers those). Use on
+the operator's phone with real projects still needs an observed check.
+
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 
 1. Run M2 on sample step `AR-1`. After **I’m back on the thread** and the
