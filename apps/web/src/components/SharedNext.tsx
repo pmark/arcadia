@@ -3,7 +3,7 @@ import { useBump, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import type { WorkNext } from "../contract/operator.ts";
 import { consequenceWords, controlWords, effortWords, sharedView, waitWords, whyFirst } from "../design/sharedNext.ts";
-import { focusAdvice, focusFacts } from "../design/focusAdvice.ts";
+import { focusFacts, focusOrder } from "../design/focusAdvice.ts";
 import { Failed, Reading } from "./Reading.tsx";
 import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
@@ -14,26 +14,25 @@ import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPrior
  * control: the top action, or the permitted move for the precise idle cause.
  * Reading it writes nothing; stale evidence offers only a fresh read.
  */
-export function SharedNext({ project = null, pause = true }: { project?: string | null; pause?: boolean }) {
+export function SharedNext({ project = null, pause = true, budget }: {
+  project?: string | null;
+  pause?: boolean;
+  budget?: { available: number | null; setAvailable: (minutes: number | null) => void };
+}) {
   const priority = useWorkPriority();
   const bump = useBump();
   const { run, busy, error } = useWrite();
   const choiceWrite = useWrite();
-  const [available, setAvailable] = useState<number | null>(null);
   const [selection, setSelection] = useState("");
   if (priority.state === "reading" && !priority.data) return <Reading what="the next step" />;
   const data = priority.data;
   // An older host, or none yet: the views' own notices say so.
   if (!data) return null;
   const stale = priority.state === "error";
-  const focus = project === null && data.focusChoice !== undefined && !stale;
-  const advice = focus ? focusAdvice(data.ranked, available) : null;
-  const choice = focus ? data.focusChoice : null;
-  const chosen = choice && data.ranked.find(({ id }) => id === choice.id);
+  const focus = project === null && budget && !stale ? focusOrder(data, budget.available) : null;
+  const { advice, choice, chosen } = focus ?? {};
   const selected = data.ranked.some(({ id }) => id === selection) ? selection : "";
-  const first = chosen || advice?.pick;
-  const order = first ? [first, ...data.ranked.filter(({ id }) => id !== first.id)] : [];
-  const view = sharedView(focus ? { ...data, ranked: order } : data, project);
+  const view = sharedView(focus ? { ...data, ranked: focus.ranked } : data, project);
   // Times are as of the host's read, so every device says the same.
   const now = Date.parse(data.observedAt ?? "") || Date.now();
   const status = view.status;
@@ -91,7 +90,7 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
           </>}
         </div>
       )}
-      {advice && (data.ranked.length > 0 || choice) && (
+      {budget && advice && (data.ranked.length > 0 || choice) && (
         <details className="shared-why">
           <summary>Why first?</summary>
           <div className="stack">
@@ -103,10 +102,10 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
                 {focusFacts(advice.pick).map(([label, value]) => <div key={label}><dt className="t-label">{label}</dt><dd>{value}</dd></div>)}
               </dl>
             </>}
-            {available === null && <p className="t-small">Recorded customer harm comes first. The host's order uses triage when enabled, then what work waits, consequence date, time ready, effort, readiness and project turns.</p>}
+            {budget.available === null && <p className="t-small">Recorded customer harm comes first. The host's order uses triage when enabled, then what work waits, consequence date, time ready, effort, readiness and project turns.</p>}
             <label>
               Time available for this block
-              <select className="select" value={available ?? ""} onChange={(event) => setAvailable(event.target.value ? Number(event.target.value) : null)}>
+              <select className="select" value={budget.available ?? ""} onChange={(event) => budget.setAvailable(event.target.value ? Number(event.target.value) : null)}>
                 <option value="">No time limit</option>
                 {[5, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
               </select>

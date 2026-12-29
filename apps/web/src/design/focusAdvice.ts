@@ -1,4 +1,4 @@
-import type { RankedWork } from "../contract/operator.ts";
+import type { RankedWork, WorkPriority } from "../contract/operator.ts";
 import { fitsCapacity } from "./focusCapacity.ts";
 import { effortWords } from "./sharedNext.ts";
 
@@ -45,4 +45,15 @@ export function focusFacts(work: RankedWork) {
     ["Only you can do it", work.humanOnly === undefined ? UNKNOWN : work.humanOnly ? "Yes" : "No"],
     ["Effort", effortWords(work) || UNKNOWN],
   ];
+}
+
+/** One order for the Focus card, keyboard navigation and the suggested goal. */
+export function focusOrder(data: WorkPriority, available: number | null) {
+  const choice = data.focusChoice;
+  if (choice === undefined) return null;
+  const advice = focusAdvice(data.ranked, available);
+  const chosen = choice ? data.ranked.find(({ id }) => id === choice.id) : undefined;
+  const first = chosen ?? advice.pick;
+  const ranked = first ? [first, ...data.ranked.filter(({ id }) => id !== first.id)] : [];
+  return { advice, choice, chosen, ranked };
 }

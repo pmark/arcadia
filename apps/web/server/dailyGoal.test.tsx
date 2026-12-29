@@ -13,6 +13,7 @@ import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { App } from "../src/App.tsx";
 import { SourceProvider } from "../src/client/data.tsx";
 import { createHttpSource } from "../src/client/http.ts";
+import { href } from "../src/client/router.ts";
 import { operatorAppHandler } from "./host.ts";
 import { createLoopSource } from "./loopSource.ts";
 
@@ -154,6 +155,8 @@ it("opens live Focus with recorded reasons and keeps a changed choice through a 
   await reopened.choose("Time available", "5");
   expect(reopened.node.textContent).toContain("Its record shows harm reaching customers now");
   expect(reopened.node.querySelector(".shared-top a")?.textContent).toBe(quickStep.title);
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", cancelable: true })));
+  expect(window.location.hash).toBe(href({ name: "board", step: quickStep.code }));
   reopened.close();
 
   setBoard([reviewStep]);
