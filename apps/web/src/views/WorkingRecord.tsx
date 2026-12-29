@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRead, useSource, useWrite, type Read } from "../client/data.tsx";
 import { draftClient } from "../client/drafts.ts";
-import { PassingIdea } from "../components/PassingIdea.tsx";
 import type { FocusTarget } from "../../../../src/loop/focusFirewall.ts";
 import { keepRecord, keptRecord } from "../client/workingRecord.ts";
 import type { DraftItem } from "../contract/drafts.ts";
@@ -48,7 +47,7 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
   project: Read<LoopProject>;
   cards: Read<DecisionCard[]>;
   people: Read<Persona[]>;
-}, { returnedAt, ordinary = false }: { returnedAt?: string; ordinary?: boolean } = {}): Working {
+}, { returnedAt, ordinary = false, ideasKept = 0 }: { returnedAt?: string; ordinary?: boolean; ideasKept?: number } = {}): Working {
   const { board, project, cards, people } = reads;
   const conversation = useRead(`conversation:${focus.project}:record`, (s) => s.conversation(focus.project, { limit: CONVERSATION_LIMIT }));
   const [drafts, setDrafts] = useState<DraftItem[] | null | undefined>(undefined);
@@ -65,7 +64,7 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
     );
     return () => { live = false; };
     // Again after one is kept here, and on a return: another device may have kept one meanwhile.
-  }, [focus.project, ideasRead, returning]);
+  }, [focus.project, ideasRead, ideasKept, returning]);
 
   const has = <T,>(r: Read<T>): T | null => (r.data !== undefined && r.data !== null ? r.data : null);
   const firstRead = (r: Read<unknown>) => r.state === "reading" && r.data === undefined;
@@ -151,7 +150,7 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
 }
 
 /** Remember an explicitly opened step before the slower working-record reads finish. */
-export function OpenStepRecord({ step }: { step: BoardStep }) {
+export function OpenStepRecord({ step, ideasKept }: { step: BoardStep; ideasKept: number }) {
   const { code, project, title } = step;
   const source = useSource();
   const { run, error } = useWrite();
@@ -163,14 +162,11 @@ export function OpenStepRecord({ step }: { step: BoardStep }) {
   const projectRead = useRead(`project:${project}`, (s) => s.project(project));
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
-  const working = useWorkingRecord(focus, { board, project: projectRead, cards, people }, { ordinary: true });
-  const projectTitle = board.data?.projects.find((entry) => entry.slug === project)?.title ?? project;
+  const working = useWorkingRecord(focus, { board, project: projectRead, cards, people }, { ordinary: true, ideasKept });
   return <>
     {error && <p role="status">This host couldn't keep the step to resume. {error.message}</p>}
     <PickUp working={working} />
     <WorkingRecordView working={working} />
-    {/* The step is on the board, so an idea can name it even before its records are read. */}
-    <div className="row"><PassingIdea project={{ slug: project, title: projectTitle, beside: working.beside ?? `step:${code}` }} onKept={working.readIdeas} /></div>
   </>;
 }
 

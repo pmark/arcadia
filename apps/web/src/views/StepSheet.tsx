@@ -35,6 +35,7 @@ import { useStepSelection } from "../client/stepSelection.ts";
 import { useHandoff } from "../client/handoff.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { cantDoNow, deferralPatch, keepsSentence } from "../design/cantDoNow.ts";
+import { PassingIdea } from "../components/PassingIdea.tsx";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
 
 /**
@@ -99,6 +100,8 @@ function SelectedStepSheet({
     }
     wasClosing.current = closing;
   }, [closing]);
+  const recordable = !!step && !closing && !step.parked && !isStepDone(step);
+  const [ideasKept, setIdeasKept] = useState(0);
   const project = step ? board.projects.find((p) => p.slug === step.project) : undefined;
   const pending = usePendingLaunch(code);
   const launchedNow = step && pending ? launchProgress(step, pending) : null;
@@ -158,7 +161,9 @@ function SelectedStepSheet({
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
-          {overHttp && step && !stale && !closing && !step.parked && !isStepDone(step) && <OpenStepRecord step={step} />}
+          {overHttp && step && recordable && !stale && <OpenStepRecord step={step} ideasKept={ideasKept} />}
+          {/* Outside the record's own conditions: words being typed outlast a step that changes or finishes meanwhile. */}
+          {overHttp && <div className="row"><PassingIdea project={step && recordable ? { slug: step.project, title: project?.title ?? step.project, beside: `step:${code}` } : undefined} onKept={() => setIdeasKept((n) => n + 1)} /></div>}
           {step && !stale && !closing && <ParkPanel key={`park-${step.code}`} step={step} board={board} offer={!board.preparedSteps || step.kind !== "you"} onSaved={adopt} />}
         </div>
       </Scope>

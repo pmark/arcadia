@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect } from "vitest";
@@ -191,7 +191,10 @@ export function sandbox(runId: string, options: { clone?: boolean } = {}) {
     }
     return spawnSync("bash", [path.join(scripts, `${id}.sh`), ...args], { env: childEnv, encoding: "utf8", timeout: 240_000, input: "" });
   };
-  const runDirs = () => existsSync(path.join(scripts, "runs")) ? readdirSync(path.join(scripts, "runs")).sort().map((d) => path.join(scripts, "runs", d)) : [];
+  // Runs are named <second>Z-<pid>. Two in the same second go by when they were written: as text, pid 10001 sorts before 9999, so the latest receipt could be an earlier run's.
+  const runOrder = (a: string, b: string) => a.split("-")[0].localeCompare(b.split("-")[0])
+    || statSync(path.join(scripts, "runs", a)).birthtimeMs - statSync(path.join(scripts, "runs", b)).birthtimeMs;
+  const runDirs = () => existsSync(path.join(scripts, "runs")) ? readdirSync(path.join(scripts, "runs")).sort(runOrder).map((d) => path.join(scripts, "runs", d)) : [];
   const receipts = (id: string) => runDirs().filter((d) => existsSync(path.join(d, "receipt.json")))
     .map((d) => ({ dir: d, json: JSON.parse(readFileSync(path.join(d, "receipt.json"), "utf8")) })).filter((r) => r.json.id === id);
   const receipt = (id: string) => { const own = receipts(id); if (own.length === 0) throw new Error(`no ${id} receipt`); return own[own.length - 1]; };
