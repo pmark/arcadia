@@ -3,7 +3,7 @@ import { useSource, useWrite } from "../client/data.tsx";
 import { protectFocus } from "../client/protectedFocus.ts";
 import type { FocusTarget } from "../contract/operator.ts";
 
-export function ProtectFocusButton({ target, quiet = false }: { target: FocusTarget; quiet?: boolean }) {
+export function ProtectFocusButton({ target, quiet = false, label = "Protect this focus", onStarted }: { target: FocusTarget; quiet?: boolean; label?: string; onStarted?: () => void }) {
   const [minutes, setMinutes] = useState(90);
   const source = useSource();
   const { run, busy, error } = useWrite();
@@ -20,8 +20,9 @@ export function ProtectFocusButton({ target, quiet = false }: { target: FocusTar
       void run(async (source) => {
         if (source.beginFocus) await source.beginFocus({ ...target, minutes });
         else protectFocus(target);
+        onStarted?.();
       });
-    }}>Protect this focus</button>
+    }}>{label}</button>
     {error && <p role="alert">{error.message}</p>}
   </>;
 }

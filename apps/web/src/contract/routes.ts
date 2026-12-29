@@ -383,6 +383,20 @@ export const ROUTES = {
     if (!asked || (goal !== "keep" && goal !== "smaller")) throw new OperatorError("invalid", "Say how long you have, on what, and whether to keep the goal.");
     return s.changeDayFit({ day, shorten: { ...asked, goal } });
   } },
+  sideWork: { method: "GET", path: "/side-work", call: (s) => s.sideWork?.() ?? Promise.resolve(null) },
+  changeSideWork: { method: "POST", path: "/side-work", call: (s, _p, _q, b) => {
+    if (!s.changeSideWork) throw new OperatorError("unavailable", "This host can't keep side work yet.");
+    const { keep, switch: change, dismiss } = (b ?? {}) as Record<string, unknown>;
+    if (typeof dismiss === "string" && dismiss) return s.changeSideWork({ dismiss });
+    const body = (keep ?? change) as Record<string, unknown> | undefined;
+    const { since, kind, id, project } = (body?.focus ?? {}) as Record<string, unknown>;
+    if (!body || typeof since !== "string" || !Number.isFinite(Date.parse(since)) || (kind !== "step" && kind !== "task") ||
+        typeof id !== "string" || !id || typeof project !== "string" || !project || typeof body.target !== "object" || typeof body.returns !== "object") {
+      throw new OperatorError("invalid", "Say what you're turning to, whether to keep it or switch, and what brings the other back.");
+    }
+    const input = { focus: { since, kind, id, project } as const, target: body.target as never, returns: body.returns as never };
+    return keep ? s.changeSideWork({ keep: input }) : s.changeSideWork({ switch: { ...input, record: body.record } });
+  } },
   beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
     const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
     if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id || typeof project !== "string" || !project ||

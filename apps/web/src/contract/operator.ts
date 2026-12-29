@@ -1478,6 +1478,9 @@ export interface OperatorSource {
   /** The one step of the operator's that fits the minutes, device and energy they have, and today's shortening (src/loop/dayFit.ts). */
   dayFit?(asked?: import("../../../../src/loop/dayFit.ts").FitAsk): Promise<import("../../../../src/loop/dayFit.ts").DayFitView | null>;
   changeDayFit?(change: import("../../../../src/loop/dayFit.ts").DayFitChange): Promise<import("../../../../src/loop/dayFit.ts").DayFitView>;
+  /** Side work kept for later, commitments a switch set aside, and what came back as asked (src/loop/sideWork.ts). */
+  sideWork?(): Promise<import("../../../../src/loop/sideWork.ts").SideWorkView | null>;
+  changeSideWork?(change: import("../../../../src/loop/sideWork.ts").SideWorkChange): Promise<import("../../../../src/loop/sideWork.ts").SideWorkView & { recap?: import("../../../../src/loop/focusFirewall.ts").FocusRecap }>;
   beginFocus?(input: import("../../../../src/loop/focusFirewall.ts").FocusRequest): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView>;
   endFocus?(since: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
