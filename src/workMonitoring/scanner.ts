@@ -682,7 +682,10 @@ class BatchedRefFacts {
   }
 }
 
-const STATUS_ARGS = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
+// A pure read must not take Git's optional index lock: status holds it, empty,
+// for the whole untracked-file scan, and the SIGKILL a slow read gets on
+// timeout would leave it behind, blocking every later pull and commit there.
+const STATUS_ARGS = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"];
 
 function parseChanges(result: CommandResult): WorkingCopyChanges {
   if (!result.ok || !result.stdout) return emptyChanges();
