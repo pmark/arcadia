@@ -131,7 +131,7 @@ export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: 
   if (Number.isFinite(idle) && idle >= settings.staleDays * DAY && next.stage !== "reviewing") {
     // Its move is what would get it going again; only the host, with proof that nothing is lost, makes it "archive".
     const held = pr.draft && HOLD_WORDS.test(pr.title);
-    return { stage: "stale", owner: "operator", move: pr.draft ? (held ? "wait" : "ready") : next.move, why: `Untouched for ${Math.floor(idle / DAY)} days. ${held ? "Its title says to wait." : next.why}` };
+    return { stage: "stale", owner: "operator", move: pr.draft ? (held || !fixable(pr) ? "wait" : "ready") : next.move, why: `Untouched for ${Math.floor(idle / DAY)} days. ${held ? "Its title says to wait." : next.why}` };
   }
   return next;
 }

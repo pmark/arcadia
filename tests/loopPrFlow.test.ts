@@ -90,6 +90,7 @@ describe("classifyPr", () => {
     const none: FlowReview = { state: "none" };
     expect(classifyPr(pr({ ...old, draft: true }), pass, NOW)).toMatchObject({ stage: "stale", move: "ready", owner: "operator", why: "Untouched for 8 days. Still a draft." });
     expect(classifyPr(pr({ ...old, draft: true, title: "WIP: export" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
+    expect(classifyPr(pr({ ...old, draft: true, headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
     expect(classifyPr(pr({ ...old, mergeableState: "dirty" }), pass, NOW)).toMatchObject({ stage: "stale", move: "fix" });
     expect(classifyPr(pr({ ...old, mergeableState: "dirty", headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
     expect(classifyPr(pr(old), none, NOW)).toMatchObject({ stage: "stale", move: "review" });

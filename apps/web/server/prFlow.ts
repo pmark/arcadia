@@ -327,8 +327,12 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       const why = readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null, pr.review, at);
       if (why) {
         try {
+          if (why === LEFT_DRAFT) {
+            ledger.leftDrafts = [...new Set([...(ledger.leftDrafts ?? []), prKey(pr)])];
+            // On record before it is ready, so a sweep cut short here can't leave one that Arcadia merges by itself.
+            opts.api.savePrFlowLedger({ ...opts.api.prFlowLedger(), leftDrafts: ledger.leftDrafts });
+          }
           await opts.pulls.markReady(pr.repo, pr.number);
-          if (why === LEFT_DRAFT) ledger.leftDrafts = [...new Set([...(ledger.leftDrafts ?? []), prKey(pr)])];
           drafted.add(once);
           resweepSoon = true;
           record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
@@ -643,6 +647,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         }
         case "ready": {
           if (moved) return refuse(`#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}); sweep again first.`);
+          const seen = current.prs.find((p) => p.repo === repo && p.number === number);
+          if (seen?.move !== "ready") return refuse(`#${number} isn't a draft Arcadia can take over${seen ? ` (${seen.why})` : "; sweep again first"}.`);
           if (pr.draft) await opts.pulls.markReady(repo, number);
           record({ move: "ready", repo, number, headSha, outcome: "done" });
           await note(slug, `Marked ${repo}#${number} “${pr.title}” ready for review. (You pressed Get it moving.)`);

@@ -377,6 +377,13 @@ describe("PR flow presses", () => {
     expect(result).toMatchObject({ ok: true, view: { waiting: 0, prs: [{ draft: false, stage: "checking" }] } });
   });
 
+  it("won't mark a draft ready that it didn't offer to take over", async () => {
+    const h = harness({ prs: [open({ ...old, title: "On hold: export" })], files, pull: { draft: true } });
+    await h.flow.sweep();
+    expect(await h.flow.act({ move: "ready", repo: "acme/storefront", number: 12, headSha: "abc1234" })).toMatchObject({ ok: false });
+    expect(h.calls.some((c) => c.startsWith("ready"))).toBe(false);
+  });
+
   it("starts Ellis on a press only when launching is on", async () => {
     const off = harness({ prs: [open({ checks: "failing" })] });
     await off.flow.sweep();
@@ -566,6 +573,10 @@ describe("pull requests nobody is moving", () => {
     await h.flow.sweep();
     expect(h.calls).toContain("ready acme/storefront#12");
     expect(h.getLedger().leftDrafts).toEqual(["acme/storefront#12"]);
+    // On record before GitHub is asked, so also when it refuses.
+    const cut = harness({ prs: [draft(mine)], verdicts: {}, refuseReady: 99 });
+    await cut.flow.sweep();
+    expect(cut.getLedger().leftDrafts).toEqual(["acme/storefront#12"]);
     // Reviewed and green later, by an app started afresh.
     const later = harness({ prs, autoMerge: true });
     prs[0] = open({ ...mine, updatedAt: "2026-12-11T11:00:00Z" });
