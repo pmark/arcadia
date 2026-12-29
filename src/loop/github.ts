@@ -264,18 +264,30 @@ export async function githubPrFiles(repo: string, number: number): Promise<PrFil
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new Error(`${repo}#${number} isn't a pull request.`);
   const out: PrFile[] = [];
   for (let page = 1; page <= 30; page += 1) {
-    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; previous_filename?: string; additions?: number; deletions?: number }[];
+    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; previous_filename?: string; additions?: number; deletions?: number; status?: string; sha?: string | null }[];
     out.push(
       ...batch.map((f) => ({
         filename: String(f.filename ?? ""),
         ...(typeof f.previous_filename === "string" ? { previousFilename: f.previous_filename } : {}),
         additions: Number(f.additions ?? 0),
-        deletions: Number(f.deletions ?? 0)
+        deletions: Number(f.deletions ?? 0),
+        ...(typeof f.status === "string" ? { status: f.status } : {}),
+        ...(typeof f.sha === "string" ? { sha: f.sha } : {})
       }))
     );
     if (batch.length < 100) return out;
   }
   throw new Error(`${repo}#${number} changes more files than GitHub lists (3,000).`);
+}
+
+/**
+ * Every file on a branch as it is now, path to content id, for telling whether it already has a pull request's changes
+ * (prFlow.ts archiveCase). Read-only. Throws rather than return part of a tree, so a file it didn't see can't count as gone.
+ */
+export async function githubBranchFiles(repo: string, branch: string, read: (apiPath: string) => Promise<unknown> = ghJson): Promise<Map<string, string>> {
+  const tree = (await read(`repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`)) as { truncated?: boolean; tree?: { path?: string; sha?: string; type?: string }[] };
+  if (tree.truncated !== false || !Array.isArray(tree.tree)) throw new Error(`GitHub couldn't list all of ${repo}'s ${branch}.`);
+  return new Map(tree.tree.flatMap((item) => (item.type !== "tree" && item.path && item.sha ? [[item.path, item.sha] as const] : [])));
 }
 
 /** Maps with at most `limit` running at once, in order. */

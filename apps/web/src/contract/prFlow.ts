@@ -3,7 +3,7 @@
  * Shapes copy src/loop/prFlow.ts (the app doesn't import the loop).
  *
  *   GET  /prs        the latest sweep: every open pull request, its stage and its one move
- *   POST /prs/act    the operator's press: merge, review, fix, archive, or sweep now
+ *   POST /prs/act    the operator's press: merge, review, fix, ready, archive, or sweep now
  */
 
 export const PR_FLOW_PATH = "/prs" as const;
@@ -11,7 +11,7 @@ export const PR_FLOW_ACT_PATH = "/prs/act" as const;
 
 export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
 export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github" | "arcadia";
-export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
+export type FlowMove = "fix" | "review" | "ready" | "wait" | "merge" | "archive";
 
 export type FlowReview =
   | { state: "none" }
@@ -55,6 +55,8 @@ export interface FlowPr {
   fixing?: boolean;
   /** Not ready yet, and its merge will be the operator's once it is. Absent when Arcadia merges it, or can't tell. */
   forOperator?: boolean;
+  /** Stale only: whether archiving it loses anything, and the sentence that says so. Absent from older hosts. */
+  archive?: { safe: boolean; why: string };
   /** The Project whose repository this is, or null when none here owns it. Absent from older hosts. */
   project?: string | null;
 }
@@ -64,7 +66,7 @@ export interface PrFlowView {
   on: boolean;
   sweptAt: string | null;
   prs: FlowPr[];
-  /** How many wait on the operator (ready to merge, or stale to archive). */
+  /** How many wait on the operator (ready to merge, or stale). */
   waiting: number;
   /** The oldest of those, in minutes. */
   oldestMinutes: number;
@@ -84,7 +86,7 @@ export interface PrFlowView {
 
 export const PR_FLOW_OFF: PrFlowView = { on: false, sweptAt: null, prs: [], waiting: 0, oldestMinutes: 0, rung: 0, canFix: false, autoMerge: false, repos: [], problems: [] };
 
-export type PrMove = "merge" | "review" | "fix" | "archive";
+export type PrMove = "merge" | "review" | "fix" | "ready" | "archive";
 
 export interface PrActInput {
   move: PrMove | "sweep";
@@ -106,7 +108,7 @@ export function checkPrAct(body: unknown): PrActInput | string {
   const b = (body ?? {}) as Record<string, unknown>;
   const move = b.move;
   if (move === "sweep") return { move };
-  if (move !== "merge" && move !== "review" && move !== "fix" && move !== "archive") return "move must be merge, review, fix, archive or sweep";
+  if (move !== "merge" && move !== "review" && move !== "fix" && move !== "ready" && move !== "archive") return "move must be merge, review, fix, ready, archive or sweep";
   if (typeof b.repo !== "string" || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(b.repo)) return "repo must be owner/name";
   if (typeof b.number !== "number" || !Number.isInteger(b.number) || b.number < 1) return "number must be a pull request number";
   if (typeof b.headSha !== "string" || !/^[0-9a-f]{7,64}$/i.test(b.headSha)) return "headSha must be the head commit you saw";
@@ -135,7 +137,7 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
   const then = autoMerge ? "Then Arcadia merges it, unless it's consequential." : "Then your Merge.";
   if (pr.stage === "ready") return pr.owner === "arcadia" ? "Next: Arcadia merges it at the next sweep." : "Next: your Merge.";
   if (pr.owner === "arcadia" && pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
-  if (pr.stage === "stale") return "Next: your Merge or Archive.";
+  if (pr.stage === "stale") return staleStep(pr, canFix);
   if (pr.stage === "draft") return `Next: its author marks it ready. Then review. ${then}`;
   if (pr.stage === "checking") return `Next: GitHub finishes its checks. ${then}`;
   if (pr.stage === "reviewing") return `Next: Sage finishes the review. ${then}`;
@@ -145,6 +147,16 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
   if (pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
   if (!canFix) return `Next: a fix on its branch (fix workers are off in this app). Then review. ${then}`;
   return `Next: a fix (press Fix to send Ellis). Then review. ${then}`;
+}
+
+/** What to do with an old one: archive it only with proof that nothing is lost, else what would get it moving. */
+function staleStep(pr: FlowPr, canFix: boolean): string {
+  const lost = pr.archive?.why ?? "Arcadia couldn't check what archiving it would set aside.";
+  if (pr.archive?.safe) return lost;
+  if (pr.move === "ready") return `${lost} Get it moving: Arcadia fixes and reviews it.`;
+  if (pr.move === "fix" && canFix) return `${lost} Fix sends Ellis.`;
+  if (pr.move === "review") return `${lost} A review gets it moving.`;
+  return `${lost} Archive it only if you no longer want it.`;
 }
 
 /** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
