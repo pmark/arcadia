@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Status } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
-import { IDEAS } from "../client/labs.ts";
 import { go, usePlace, type Place } from "../client/router.ts";
 import { planStatus, taskStatus } from "../design/status.ts";
 import { normalize } from "../voice/grammar.ts";
@@ -91,7 +90,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [
-      { id: "focus", label: "Focus", where: "Every project's next steps", status: null, place: { name: "board", step: null } },
+      { id: "focus", label: "Focus", where: "Every project's next steps", status: null, place: { name: "board", step: null, home: "full" } },
       { id: "home", label: "Portfolio", where: "Every project", status: null, place: { name: "portfolio" } }
     ];
     const titleOf = (s: string) => portfolio.data?.projects.find((p) => p.slug === s)?.title ?? s;
@@ -118,7 +117,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
     }
     out.push({ id: "remote", label: "Remote", where: "Use this device as the remote for a big screen", status: null, place: { name: "remote" } });
     // Ideas last: many matching ideas must never push a place (Remote, a doc) past the 40 shown.
-    if (p && IDEAS) {
+    if (p) {
       for (const pr of p.proposals) {
         out.push({ id: `prop-${pr.id}`, label: pr.title, where: `${p.title} · idea`, status: null, place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "proposal", id: pr.id } } });
       }

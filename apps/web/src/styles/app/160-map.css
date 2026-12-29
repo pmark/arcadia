@@ -1,0 +1,59 @@
+/* ---------- Map (module → proposal → plan → task) ---------- */
+.module {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+}
+.module + .module {
+  padding-top: var(--space-gap-group);
+  border-top: 1px solid var(--color-line-subtle);
+}
+.node {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: none;
+  color: inherit;
+}
+.node:hover {
+  background: var(--color-surface-sunken);
+}
+.node[aria-current="true"] {
+  border-color: var(--color-line-strong);
+  background: var(--color-surface-raised);
+}
+.node[data-kind="proposal"] {
+  border-style: dashed;
+  border-color: var(--color-line-subtle);
+}
+.indent {
+  padding-left: var(--space-inset-card);
+  border-left: 1px solid var(--color-line-subtle);
+  margin-left: var(--space-inset-control);
+}
+.criteria {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.criteria li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-gap-related);
+  align-items: start;
+}
+/* A step's pull requests: glyph, words, link. */
+.criteria.pr-list li {
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+}

@@ -3,8 +3,9 @@
  * CSS inventory for the operator app (docs/design/operator-css/README.md).
  *
  * Reads the stylesheets in the order the browser applies them (main.tsx imports
- * app.css, which @imports fonts.css and tokens.css, then main.tsx imports
- * vision.css) and expands every style rule into one line:
+ * app.css, which @imports fonts.css, tokens.css and its parts under app/, then
+ * main.tsx imports vision.css; see css-sources.mjs) and expands every style rule
+ * into one line:
  *
  *   <file>:<line> | <@media/@supports stack> | <selector list> | <declarations>
  *
@@ -19,6 +20,7 @@
  *   node apps/web/scripts/css-inventory.mjs --footprint <class...> [--list]  the rules a change to these classes must read
  *   node apps/web/scripts/css-inventory.mjs --write    rewrite docs/design/operator-css/inventory.generated.md
  *   node apps/web/scripts/css-inventory.mjs --check    fail if that file no longer matches the stylesheets
+ *   node apps/web/scripts/css-inventory.mjs --compare <rev>  fail unless the cascade (file:line dropped) equals <rev>'s
  *
  * No dependencies: the app's CSS is plain (no nesting, no @layer), and the
  * parser refuses what it does not understand rather than guess.
@@ -26,13 +28,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { cascadeOrder, entryPoints, workingTree } from "./css-sources.mjs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const web = join(here, "..");
 const repo = join(web, "../..");
-const styles = join(web, "src/styles");
 const generated = join(repo, "docs/design/operator-css/inventory.generated.md");
 
 /** Strip comments and keep the line of every character, so rules keep their source line. */
@@ -169,21 +171,42 @@ function splitTop(s, sep) {
   return out;
 }
 
-/** The stylesheets in cascade order: each file's @imports come before its own rules. */
-export function loadCascade() {
-  const order = [];
-  const seen = new Set();
-  const visit = (name) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    const parsed = parseCss(readFileSync(join(styles, name), "utf8"), `src/styles/${name}`);
-    for (const imp of parsed.imports) visit(imp.href.replace(/^\.\//, ""));
-    order.push(parsed);
+/**
+ * The stylesheets in cascade order: each file's @imports come before its own rules.
+ * `read` maps a path relative to apps/web to its text (the working tree by default,
+ * or a Git revision for --compare). Missing imports, cycles and repeats throw.
+ */
+export function loadCascade(read = workingTree) {
+  const entry = entryPoints(read);
+  const sheets = cascadeOrder(entry, read).map(({ file, text }) => parseCss(text, file));
+  return { entry, sheets };
+}
+
+/** A reader for the stylesheets at a Git revision. */
+export function atRevision(rev) {
+  return (rel) => {
+    try {
+      return execFileSync("git", ["show", `${rev}:apps/web/${rel}`], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
+    } catch {
+      return null;
+    }
   };
-  const main = readFileSync(join(web, "src/main.tsx"), "utf8");
-  const entry = [...main.matchAll(/import\s+["']\.\/styles\/([^"']+\.css)["']/g)].map((m) => m[1]);
-  for (const name of entry) visit(name);
-  return { entry: entry.map((e) => `src/styles/${e}`), sheets: order };
+}
+
+/**
+ * Compare two cascades rule by rule with file:line dropped (the normalized expanded
+ * sequence). Equal means every selector, declaration, condition and their order are
+ * unchanged, whichever files the rules live in. Returns the differing lines, at most
+ * `limit` of them, as "- before" / "+ after" pairs by position.
+ */
+export function compareCascades(before, after, limit = 40) {
+  const a = before.sheets.flatMap((s) => s.rules).map((r) => expandRule(r, { withSource: false }));
+  const b = after.sheets.flatMap((s) => s.rules).map((r) => expandRule(r, { withSource: false }));
+  const diffs = [];
+  for (let k = 0; k < Math.max(a.length, b.length) && diffs.length < limit; k++) {
+    if (a[k] !== b[k]) diffs.push({ index: k, before: a[k] ?? null, after: b[k] ?? null });
+  }
+  return { equal: diffs.length === 0, rules: { before: a.length, after: b.length }, diffs };
 }
 
 export function expandRule(r, { withSource = true } = {}) {
@@ -458,6 +481,19 @@ if (isMain) {
     const conditions = new Set(hits.map((l) => l.split(" | ")[1]).filter((c) => c !== "-"));
     console.log(JSON.stringify({ classes: [...want], rules: hits.length, files, sections: sections.size, conditions: [...conditions], firstLine: Math.min(...lines), lastLine: Math.max(...lines) }));
     if (process.argv.includes("--list")) for (const h of hits) console.log(h);
+  } else if (arg === "--compare") {
+    const rev = process.argv[3];
+    if (!rev) {
+      console.error("usage: css-inventory.mjs --compare <git revision>");
+      process.exit(2);
+    }
+    const result = compareCascades(loadCascade(atRevision(rev)), loadCascade());
+    if (result.equal) console.log(`cascade unchanged against ${rev}: ${result.rules.after} rules, same selectors, declarations, conditions and order`);
+    else {
+      console.error(`cascade differs from ${rev} (${result.rules.before} rules before, ${result.rules.after} after); first differences by position:`);
+      for (const d of result.diffs) console.error(`  #${d.index}\n  - ${d.before}\n  + ${d.after}`);
+      process.exit(1);
+    }
   } else if (arg === "--write") {
     const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
     writeFileSync(generated, generatedFile(inv, revision));

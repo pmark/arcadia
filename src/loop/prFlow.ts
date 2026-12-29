@@ -21,6 +21,7 @@
  * Pure apart from the ledger file: GitHub reads, reviews, merges and pings
  * are the host's (apps/web/server/prFlow.ts).
  */
+import { mergeHold } from "./notBuilt.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { addPlan, addTask } from "./model.js";
@@ -46,10 +47,14 @@ export interface OpenPr {
   createdAt: string;
   updatedAt: string;
   checks: "passing" | "failing" | "pending" | "none" | "unknown";
+  /** Its failing checks never ran: GitHub refused to start them (the account's billing). No fix worker can help. */
+  checksRefused?: boolean;
   /** GitHub's mergeable_state: clean, unstable, blocked, behind, dirty, draft, unknown, has_hooks. */
   mergeableState: string;
   /** Its labels' names; `arcadia:operator-merge` and `arcadia:auto-merge` steer who merges it. */
   labels?: string[];
+  /** Sentences in its title or description that say it may be part of something bigger (notBuilt.ts); absent when none do. */
+  partial?: string[];
 }
 
 /** The latest independent review of exactly this head. */
@@ -71,6 +76,8 @@ export interface FlowPr extends OpenPr {
   waitingMinutes: number;
   /** A fix worker is already on this head. */
   fixing?: boolean;
+  /** Not ready yet, and its merge will be the operator's once it is. */
+  forOperator?: boolean;
 }
 
 export interface FlowSettings {
@@ -108,9 +115,56 @@ export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "base
   );
 }
 
+/** What the loop knows about a draft's author: its worker is still on it, or finished and left it. */
+export type DraftAuthor = "working" | "finished" | null;
+
+/** Words in a title that say to wait. A draft that carries them is on hold: nothing here marks it ready or merges it. */
+export const HOLD_WORDS = /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i;
+
+/** How long after its worker finished a draft counts as left behind: its last push and its task settle minutes apart. */
+export const DRAFT_LEFT_MS = 2 * 60 * 60_000;
+/** A draft nobody has touched for this long is mentioned in its Project's conversation. */
+export const DRAFT_QUIET_MS = DAY;
+
+/**
+ * Why Arcadia should mark a draft ready itself, or null to leave it alone. A
+ * draft is skipped by review and merge, so one whose author is gone waits for
+ * ever, and everything that depends on it waits too. Ready isn't merged: it
+ * still needs its fix, its review, green checks and the operator where those
+ * rules ask for one. A title that says it isn't ready is believed.
+ */
+export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview): string | null {
+  if (!pr.draft || !fixable(pr) || author === "working" || HOLD_WORDS.test(pr.title)) return null;
+  if (author === "finished") return "the worker that wrote it has finished";
+  return review.state === "pass" ? "it passed its review" : null;
+}
+
+/** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
+export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
+  const plain = (link: string) => link.toLowerCase().replace(/\/$/, "");
+  return (project?.tasks ?? [])
+    .filter((task) => pr.headRef.startsWith(`loop/${task.id}-`) || task.attempts.some((attempt) => attempt.links.some((link) => plain(link) === plain(pr.url))))
+    .flatMap((task) => {
+      const plan = project!.plans.find((item) => item.id === task.planId);
+      return (plan && mergeHold(plan, task)) ?? [];
+    });
+}
+
+/** The loop task whose worker opened this branch (loop/<task>-<attempt>), or null. */
+export function draftAuthor(project: LoopProject | null, headRef: string, now: Date): DraftAuthor {
+  const task = project?.tasks.find((item) => headRef.startsWith(`loop/${item.id}-`));
+  if (!task) return null;
+  if (task.status !== "done" && task.status !== "skipped") return "working";
+  const ended = Date.parse(task.attempts.at(-1)?.endedAt ?? task.updatedAt);
+  return now.getTime() - ended >= DRAFT_LEFT_MS ? "finished" : "working";
+}
+
 function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
   if (pr.draft) return { stage: "draft", owner: "author", move: "wait", why: "Still a draft." };
   if (pr.mergeableState === "dirty") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It has merge conflicts with its base branch." };
+  if (pr.checks === "failing" && pr.checksRefused) {
+    return { stage: "checking", owner: "github", move: "wait", why: "GitHub isn't starting this repository's checks because of the account's billing. Its code isn't at fault, and Arcadia asks for them again every hour." };
+  }
   if (pr.checks === "failing") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "A check is failing." };
   if (pr.mergeableState === "behind") return { stage: "needs-fix", owner: "ellis", move: "fix", why: "It is behind its base branch and must be updated." };
   if (review.state === "blocking") return { stage: "needs-fix", owner: "ellis", move: "fix", why: `Its review found a blocker: ${review.summary}` };
@@ -147,11 +201,18 @@ export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
 /** A label that lets Arcadia merge it even where the path rules below would ask the operator (not past the size limit). */
 export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
 
+/** Changed paths no label hands to Arcadia: a release can go ahead on them (scripts/check-not-built.mjs), so the operator always merges them. */
+const ALWAYS_OPERATOR: { test: RegExp; why: string }[] = [
+  { test: /^docs\/decisions\//, why: "it changes a Decision" },
+  { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" },
+  { test: /^scripts\/check-not-built\.mjs$/, why: "it changes the check that stops a release" }
+];
+
 /** Changed paths whose merge is consequential: the operator merges these himself. */
 const CONSEQUENTIAL: { test: RegExp; why: string }[] = [
   { test: /^\.github\//, why: "it changes CI or the repository's own rules" },
   { test: /(^|\/)(CONSTITUTION|AGENTS|CLAUDE)\.md$/, why: "it changes the rules agents work by" },
-  { test: /^docs\/(decisions|strategy)\//, why: "it changes a Decision or the strategy" },
+  { test: /^docs\/strategy\//, why: "it changes the strategy" },
   { test: /(^|\/)migrations?\/|\.sql$/i, why: "it changes a database schema" },
   { test: /(^|[/._-])(auth|billing|payments?|secrets?|credentials?|paddle|stripe)([/._-]|$)/i, why: "it touches sign-in, payments or secrets" },
   { test: /(^|\/)(Dockerfile|fly\.toml|vercel\.json|netlify\.toml|wrangler\.toml)$|(^|\/)(infra|deploy|terraform)\/|\.tf$/i, why: "it changes how the app deploys" },
@@ -170,13 +231,15 @@ export const LARGE_PR_LINES = 1500;
  * labels first, then the paths it changes, then its size. Files that couldn't
  * be read (null) leave the merge to the operator.
  */
-export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = ""): string | null {
+export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [], headRef = "", holds: string[] = []): string | null {
   const names = labels.map((l) => l.toLowerCase());
   if (WAY_UPDATE_BRANCH.test(headRef)) return "it updates the rules agents work by";
   if (names.includes(OPERATOR_MERGE_LABEL)) return `it is labelled ${OPERATOR_MERGE_LABEL}`;
+  // What it leaves out (notBuilt.ts), known from its plan and worker or suggested by its own words: no label clears it.
+  if (holds.length > 0) return holds[0];
   if (!files) return "Arcadia couldn't read which files it changes";
   // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
-  for (const rule of names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL) {
+  for (const rule of [...ALWAYS_OPERATOR, ...(names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL)]) {
     for (const f of files) {
       const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
       if (path) return `${rule.why} (${path})`;
@@ -192,12 +255,45 @@ export const waitsOnOperator = (pr: Pick<FlowPr, "owner">): boolean => pr.owner 
 
 // ---- ledger: when each pull request entered its stage, and what was pinged ----
 
+/** A change that was merged: read back from GitHub, or merged here. Never guessed from a pull request leaving the list. */
+export interface FlowLanded {
+  repo: string;
+  number: number;
+  title: string;
+  /** The Project it belongs to, or null when none here owns its repository. */
+  project: string | null;
+  /** When Arcadia merged it or first saw it merged. */
+  at: string;
+}
+
+/** Merges kept for a screen that was closed meanwhile. */
+export const LANDED_KEPT = 40;
+const LANDED_FOR_MS = 7 * DAY;
+
+/** Notes one merge, once, and lets the old ones go. */
+export function noteLanded(ledger: FlowLedger, one: FlowLanded): void {
+  const kept = ledger.landed ?? [];
+  const all = (kept.some((was) => prKey(was) === prKey(one)) ? [...kept] : [one, ...kept]).sort((a, b) => b.at.localeCompare(a.at));
+  ledger.landed = all.filter(({ at }) => Date.parse(all[0].at) - Date.parse(at) < LANDED_FOR_MS).slice(0, LANDED_KEPT);
+}
+
+/** Lets go of merges older than a week, also when nothing new merged. */
+export function dropOldLanded(ledger: FlowLedger, now: Date): void {
+  const kept = ledger.landed?.filter(({ at }) => now.getTime() - Date.parse(at) < LANDED_FOR_MS);
+  if (kept?.length) ledger.landed = kept;
+  else delete ledger.landed;
+}
+
 export interface FlowLedger {
   /** key repo#number → the stage, the head it was seen at, and when it entered the stage. */
   prs: Record<string, { stage: FlowStage; headSha: string; since: string }>;
   /** The escalation rung last pinged, and when; reset when nothing waits on the operator. */
   escalation: { rung: number; at: string | null; keys: string[] };
   sweptAt: string | null;
+  /** The repositories whose checks GitHub refuses to start (the account's billing); its setup card reads this (fixIt.ts). */
+  checksRefused?: string[];
+  /** What merged in the last week, newest first. */
+  landed?: FlowLanded[];
 }
 
 const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
@@ -209,7 +305,7 @@ export function readLedger(stateDir: string): FlowLedger {
   if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
-    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null };
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}), ...(Array.isArray(raw.landed) && raw.landed.length ? { landed: raw.landed } : {}) };
   } catch {
     // A torn file starts the clocks again; it never stops the sweep.
     return structuredClone(EMPTY_LEDGER);
@@ -274,6 +370,8 @@ function byUrgency(a: FlowPr, b: FlowPr): number {
  */
 export const ESCALATION_LADDER = [15, 60, 240, 720] as const;
 export const ESCALATION_REPEAT_MINUTES = 720;
+/** Pull requests that join a wait already pinged share one ping: at most one an hour, however many arrive. */
+export const JOINED_PING_MINUTES = 60;
 
 export interface FlowPing {
   message: string;
@@ -299,9 +397,10 @@ export function formatWait(minutes: number): string {
 
 /**
  * The one ping this sweep owes, or null. It pings only when the oldest wait
- * climbs to a new rung, or when a pull request joins the waiting set at the
- * same rung, so a quiet operator hears more as time passes and never the same
- * line twice. Updates the ledger's escalation.
+ * climbs to a new rung, or when a pull request has joined the waiting set at
+ * the same rung and the last ping is an hour old, so a quiet operator hears
+ * more as time passes, never the same line twice, and once when several join
+ * together. Updates the ledger's escalation.
  */
 export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, appUrl?: string | null): FlowPing | null {
   const waiting = prs.filter(waitsOnOperator);
@@ -317,7 +416,13 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
   // A merge or archive lowers the rung only when the oldest wait does; keep the keys current either way.
   const previous = ledger.escalation;
   ledger.escalation = { rung, at: previous.at, keys };
-  if (rung === 0 || !(climbed || (added && rung >= previous.rung && previous.rung > 0))) return null;
+  const joined = added && rung >= previous.rung && previous.rung > 0;
+  if (rung > 0 && !climbed && joined && previous.at && now.getTime() - Date.parse(previous.at) < JOINED_PING_MINUTES * 60_000) {
+    // Too soon after the last ping: only what was already mentioned stays known, so the first sweep after the hour mentions the rest.
+    ledger.escalation.keys = keys.filter((key) => previous.keys.includes(key));
+    return null;
+  }
+  if (rung === 0 || !(climbed || joined)) return null;
   ledger.escalation.at = now.toISOString();
   const ready = waiting.filter((pr) => pr.stage === "ready").length;
   const stale = waiting.length - ready;
@@ -327,6 +432,21 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
   const base = appUrl?.trim().replace(/\/+$/, "");
   const link = base ? `${base}/#/merge` : (waiting.find((pr) => pr.waitingMinutes === oldest)?.url ?? null);
   return { message: `Arcadia: ${loud}${what}.${tail}`, link, kind: "attention", rung };
+}
+
+/**
+ * Quiet nights (quietNights.ts): no ping, and the ladder isn't climbed, so the first sweep after it sends one ping for the
+ * rung reached by then. The rung still comes down when the oldest wait does, or a pull request that joined overnight could
+ * stay below an old rung and never be mentioned.
+ */
+export function holdEscalation(ledger: FlowLedger, prs: readonly FlowPr[]): void {
+  const waiting = prs.filter(waitsOnOperator);
+  if (waiting.length === 0) {
+    ledger.escalation = { rung: 0, at: null, keys: [] };
+    return;
+  }
+  const rung = rungFor(Math.max(...waiting.map((pr) => pr.waitingMinutes)));
+  ledger.escalation = { ...ledger.escalation, rung: Math.min(ledger.escalation.rung, rung) };
 }
 
 // ---- the fix worker's task ----
@@ -341,6 +461,7 @@ export function fixTask(pr: FlowPr): { title: string; acceptance: string[]; allo
   return {
     title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 200),
     acceptance: [
+      `Check ${pr.url} before editing and again before pushing. If it merged, closed or no longer needs this fix, finish with one line giving the reason and any unpushed files or commits.`,
       `Work on the pull request's own head: git fetch origin pull/${pr.number}/head && git checkout --detach FETCH_HEAD. Push only with git push origin HEAD:refs/heads/${pr.headRef}, never force; open no new pull request.`,
       `Fix why it can't merge: ${pr.why}`,
       ...(pr.checks === "failing"
@@ -396,8 +517,10 @@ export function hasFixTask(project: LoopProject | null, pr: { repo: string; numb
   return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn);
 }
 
-/** True when a fix worker is running on (or waiting on the operator for) this head. */
+/** True when a fix worker has custody of this pull request, even after its head changes. */
 export function isFixing(project: LoopProject | null, pr: { repo: string; number: number; headSha: string }): boolean {
-  const sourceId = fixSourceId(pr);
-  return !!project?.tasks.some((task) => task.sourceId === sourceId && !task.withdrawn && (task.status === "running" || task.status === "needs-you"));
+  const prefix = `pr-flow:${prKey(pr)}@`;
+  return !!project?.tasks.some((task) => task.sourceId?.startsWith(prefix) &&
+    (task.status === "running" || (task.sourceId === fixSourceId(pr) && !task.withdrawn &&
+      (task.status === "needs-you" || task.attempts.at(-1)?.recovering === true))));
 }

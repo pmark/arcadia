@@ -1,47 +1,67 @@
 import { useSyncExternalStore } from "react";
+import { href, parse, type Place } from "./router.ts";
 
-/**
- * Whether Zen's calm screens are showing or the operator stepped out to the
- * full app (Zen design §4.8: "Full view", then "Back to calm"). Kept for this
- * tab only: a new tab opens calm again.
- */
-const KEY = "arcadia.zen.full";
-const subs = new Set<() => void>();
+export type OperatorHome = "zen" | "full";
+const HOME_KEY = "arcadia.zen";
+const homeSubscribers = new Set<() => void>();
+let fallbackHome: OperatorHome = "zen";
 
-function read(): boolean {
+export function savedHome(): OperatorHome {
   try {
-    return sessionStorage.getItem(KEY) === "1";
+    const choice = localStorage.getItem(HOME_KEY);
+    return choice === "0" ? "full" : "zen";
   } catch {
-    return fallback;
+    return fallbackHome;
   }
 }
-let fallback = false;
 
-/** True while the operator has stepped out of Zen into the full app. */
-export function zenFullNow(): boolean {
-  return read();
-}
-
-export function setZenFull(full: boolean): void {
-  fallback = full;
+export function saveHome(home: OperatorHome): void {
+  fallbackHome = home;
   try {
-    if (full) sessionStorage.setItem(KEY, "1");
-    else sessionStorage.removeItem(KEY);
+    localStorage.setItem(HOME_KEY, home === "zen" ? "1" : "0");
   } catch {
-    /* storage off: the choice lasts this page */
+    // The preference still applies while this page is open.
   }
-  subs.forEach((f) => f());
+  homeSubscribers.forEach((notify) => notify());
 }
 
-export function useZenFull(): boolean {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    read,
-    () => false
-  );
+/** Old opt-in links used this same key. Absence never recorded an opt-out. */
+export function adoptLegacyHomeLink(search: string): void {
+  const flag = new URLSearchParams(search).get("zen");
+  if (flag === "1" || flag === "0") saveHome(flag === "1" ? "zen" : "full");
+}
+
+/** Older builds kept a temporary Full visit in tab storage instead of the address. */
+export function restoreLegacyFullVisit(continuing: boolean): void {
+  try {
+    const key = "arcadia.zen.full";
+    if (sessionStorage.getItem(key) !== "1") return;
+    sessionStorage.removeItem(key);
+    if (!continuing) return;
+    const place = parse(window.location.hash);
+    if (place.name === "board" && !place.home && isZenHome(place, savedHome())) {
+      window.history.replaceState(window.history.state, "", href({ name: "board", step: null, home: "full" }));
+    }
+  } catch {
+    // A new page can still use its requested route and stored drafts.
+  }
+}
+
+function subscribeHome(notify: () => void) {
+  homeSubscribers.add(notify);
+  window.addEventListener("storage", notify);
+  return () => {
+    homeSubscribers.delete(notify);
+    window.removeEventListener("storage", notify);
+  };
+}
+
+export function useSavedHome(): OperatorHome {
+  return useSyncExternalStore(subscribeHome, savedHome, () => "zen" as const);
+}
+
+export function isZenHome(place: Place, home: OperatorHome): boolean {
+  return place.name === "board" && !place.step && !place.focus && (place.home ?? home) !== "full";
 }
 
 /* ---------- Since you last looked, and the last project (Zen design §5.4, §4.5) ---------- */

@@ -5,10 +5,9 @@
  * merge button, a target under 44, or a heading onto the bare sky.
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { appCss } from "../../scripts/css-sources.mjs";
 
-const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const css = appCss();
 
 /** Every rule as [selectors, body], with the media query it sits in (or ""). */
 function rules(text: string): { media: string; selectors: string; body: string }[] {

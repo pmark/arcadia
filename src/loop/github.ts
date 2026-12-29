@@ -1,25 +1,61 @@
 /** GitHub reads through the gh CLI: the loop's merge check and the Focus Board's pull request reader. */
 import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
+import { prHints } from "./notBuilt.js";
 import type { MergeCheck, MergeState } from "./tick.js";
 import type { OpenPr, PrFile } from "./prFlow.js";
 import type { IssueTracker, TrackedIssue } from "./bug.js";
+import type { FixPrReader } from "./prCustody.js";
 
-export const githubMergeCheck: MergeCheck = (url) => {
+/** Reads the current head and the checks for that same head, including closed PRs. */
+export const githubFixPr: FixPrReader = async ({ repo, number }, options) => {
+  if (!parsePrUrl(`https://github.com/${repo}/pull/${number}`)) return null;
+  try {
+    const pr = await ghJson(`repos/${repo}/pulls/${number}`) as {
+      state?: string; merged?: boolean; draft?: boolean;
+      head?: { sha?: string; ref?: string }; mergeable_state?: string;
+    };
+    if (!pr.head?.sha || !pr.head.ref || (pr.state !== "open" && pr.state !== "closed")) return null;
+    const state = pr.merged ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
+    let pushedAt: string | null | undefined;
+    if (state === "open" && options?.activity) {
+      const ref = encodeURIComponent(`refs/heads/${pr.head.ref}`);
+      const activity = await ghJson(`repos/${repo}/activity?ref=${ref}&direction=desc&time_period=day&per_page=1`) as { after?: string; timestamp?: string }[];
+      const latest = activity[0];
+      // If the activity log and PR disagree about the head, wait before touching the branch.
+      if (latest && (latest.after !== pr.head.sha || !latest.timestamp)) return null;
+      pushedAt = latest?.timestamp ?? null;
+    }
+    return {
+      state,
+      head: pr.head.sha,
+      headRef: pr.head.ref,
+      pushedAt,
+      mergeableState: pr.mergeable_state ?? "unknown",
+      checks: state === "open" ? await headChecks(repo, pr.head.sha) : "none"
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const githubMergeCheck: MergeCheck = (url, options) => {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(url);
   if (!match || match[1].startsWith(".") || match[2].startsWith(".")) return Promise.resolve<MergeState>("unknown");
   // Asynchronous, so a slow GitHub never stalls the operator app's server that also runs this.
   return new Promise<MergeState>((resolve) => {
-    execFile("gh", ["api", `repos/${match[1]}/${match[2]}/pulls/${match[3]}`, "--jq", "[.merged, .state] | @tsv"], { encoding: "utf8", timeout: 30_000 }, (error, stdout) => {
+    execFile("gh", ["api", `repos/${match[1]}/${match[2]}/pulls/${match[3]}`, "--jq", "[.merged, .state, .head.ref] | @tsv"], { encoding: "utf8", timeout: 30_000 }, (error, stdout) => {
       if (error) return resolve("unknown");
-      const [merged, state] = stdout.trim().split("\t");
+      const [merged, state, head] = stdout.trim().split("\t");
+      // Asked about a particular branch's pull request: any other PR's state says nothing about it.
+      if (options?.headPrefix !== undefined && !(head ?? "").startsWith(options.headPrefix)) return resolve("unknown");
       resolve(merged === "true" ? "merged" : state === "closed" ? "closed" : "open");
     });
   });
 };
 
-/** Runs `gh api <path>` and parses its JSON, or rejects with gh's own words. */
-function ghJson(apiPath: string): Promise<unknown> {
+/** Runs `gh api <path>` (a GET: no method or fields are ever passed) and parses its JSON, or rejects with gh's own words. */
+export function ghJson(apiPath: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     execFile("gh", ["api", apiPath], { encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
@@ -86,6 +122,26 @@ export async function headChecks(repo: string, sha: string): Promise<BoardPrStat
   }
 }
 
+/** GitHub's own words on a job it never started because of the account's billing. */
+const JOBS_REFUSED = /recent account payments have failed|spending limit needs to be increased/i;
+
+/** True when every failed job of a commit was refused by GitHub before it started, so nothing in the code failed. */
+export async function checksRefused(repo: string, sha: string, read: (apiPath: string) => Promise<unknown> = ghJson): Promise<boolean> {
+  try {
+    const list = (await read(`repos/${repo}/commits/${sha}/check-runs?per_page=100`)) as { check_runs?: { id: number; conclusion?: string | null; output?: { annotations_count?: number } }[] };
+    const failed = (list.check_runs ?? []).filter((run) => ["failure", "timed_out", "startup_failure", "action_required"].includes(run.conclusion ?? ""));
+    // One job that did run and fail is enough for this to be the code's.
+    if (failed.length === 0 || failed.some((run) => !run.output?.annotations_count)) return false;
+    for (const run of failed.slice(0, 5)) {
+      const notes = (await read(`repos/${repo}/check-runs/${run.id}/annotations`)) as { message?: string }[];
+      if (!notes.some((item) => JOBS_REFUSED.test(item.message ?? ""))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The default pull request reader for Focus Board refreshes: state, draft,
  * merge time, mergeability and the head commit's checks, through the gh CLI.
@@ -102,6 +158,7 @@ export const githubPrReader: PrReader = async (url) => {
       draft?: boolean;
       merged?: boolean;
       merged_at?: string | null;
+      merge_commit_sha?: string | null;
       mergeable?: boolean | null;
       mergeable_state?: string;
       head?: { sha?: string };
@@ -117,6 +174,7 @@ export const githubPrReader: PrReader = async (url) => {
       mergeable: "unknown",
       mergedAt: pr.merged_at ?? null
     };
+    if (state === "merged" && typeof pr.merge_commit_sha === "string" && /^[0-9a-f]{40}$/i.test(pr.merge_commit_sha)) out.mergeCommit = pr.merge_commit_sha.toLowerCase();
     if (state === "open" || state === "draft") {
       out.mergeable = pr.mergeable_state === "dirty" || pr.mergeable === false ? "conflicts" : pr.mergeable === true ? "clean" : "unknown";
       const sha = pr.head?.sha;
@@ -144,6 +202,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     number: number;
     html_url: string;
     title: string;
+    body?: string | null;
     draft?: boolean;
     user?: { login?: string } | null;
     head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
@@ -164,6 +223,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     4,
     async (item) => {
       const details = await githubPrReader(item.html_url);
+      const partial = prHints(String(item.title ?? ""), String(item.body ?? ""));
       let mergeableState = "unknown";
       try {
         const pr = (await ghJson(`repos/${repo}/pulls/${item.number}`)) as { mergeable_state?: string };
@@ -171,6 +231,8 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
       } catch {
         // Unknown keeps it out of "ready"; the next sweep reads it again.
       }
+      // Checks of the head this listing names, so checks and head can't come from two different pushes.
+      const checks = item.head?.sha ? await headChecks(repo, item.head.sha) : details.checks;
       return {
         repo: repo.toLowerCase(),
         number: item.number,
@@ -184,9 +246,10 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         baseRef: item.base?.ref ?? "",
         createdAt: item.created_at,
         updatedAt: item.updated_at,
-        // Checks of the head this listing names, so checks and head can't come from two different pushes.
-        checks: item.head?.sha ? await headChecks(repo, item.head.sha) : details.checks,
+        checks,
+        ...(checks === "failing" && item.head?.sha && (await checksRefused(repo, item.head.sha)) ? { checksRefused: true } : {}),
         mergeableState,
+        ...(partial.length > 0 ? { partial } : {}),
         labels: (item.labels ?? []).map((l) => String(l.name ?? "")).filter(Boolean)
       } satisfies OpenPr;
     }

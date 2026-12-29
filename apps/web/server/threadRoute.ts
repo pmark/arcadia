@@ -127,7 +127,9 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
 
 /**
  * Work the room started in the last FOLLOW_UP_MS, still going, when the
- * words point back at it ("make it bigger"): the newest such task.
+ * words point back at it ("make it bigger"): the newest such task. None when
+ * one turn started several at once: which one is the classifier's to weigh,
+ * or the operator's to say.
  */
 export function followUpTask(text: string, ctx: Pick<RouteContext, "now" | "tasks" | "messages">): LoopTask | null {
   if (!POINTS_BACK.test(text)) return null;
@@ -141,8 +143,13 @@ export function followUpTask(text: string, ctx: Pick<RouteContext, "now" | "task
     .map((t) => ({ t, at: startedAt(t) }))
     .filter(({ at }) => Number.isFinite(at) && ctx.now - at >= 0 && ctx.now - at <= FOLLOW_UP_MS)
     .sort((a, b) => b.at - a.at);
+  // Several started by one turn (a fan-out): "make it bigger" could mean any of them, so the words don't settle it.
+  if (fresh.length > 1 && fresh[0].at - fresh[1].at <= SAME_TURN_MS) return null;
   return fresh[0]?.t ?? null;
 }
+
+/** Tasks started this close together came from one turn. */
+const SAME_TURN_MS = 2 * 60_000;
 
 /** The threads a classifier picks from: General, the follow-up's task, then the list's order (needs-you, then recent), ROUTE_CANDIDATES or fewer. */
 export function routeCandidates(ctx: RouteContext): RouteCandidate[] {

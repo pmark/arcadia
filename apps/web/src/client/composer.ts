@@ -82,10 +82,15 @@ export const askMark = (about: About): string => threadKey(about);
 export function askAbout(ask: AskAbout): "composer" | "room" {
   if (focusComposer(ask)) return "composer";
   setUi({ arrival: { slug: ask.slug, about: ask.about, label: ask.label, back: window.location.hash || "#/", mark: askMark(ask.about), y: window.scrollY } });
-  go({ name: "project", slug: ask.slug, tab: "map", sheet: null });
+  openRoom(ask.slug);
+  return "room";
+}
+
+/** Opens a Project's room, on its conversation. */
+export function openRoom(slug: string): void {
+  go({ name: "project", slug, tab: "map", sheet: null });
   // On a phone the room may be behind Map, Docs or Crew: bring it forward.
   window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
-  return "room";
 }
 
 /**

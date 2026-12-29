@@ -35,6 +35,18 @@ describe("stepVoice", () => {
 });
 
 describe("topMenu", () => {
+  it("opens a read-only outage by number and reads the evidence and recovery rule", () => {
+    const outage = {
+      ...icons(), id: "outage", kind: "product-outage" as const, title: "Website is having a problem",
+      options: [], answer: null, body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC."
+    };
+    const top = topMenu({ cards: [outage], steps: [], title });
+    expect(hear("one", top)).toMatchObject({ kind: "item", item: { action: { kind: "open-card", cardId: outage.id } } });
+    const menu = cardMenu(outage, title(outage.project));
+    expect(menu.intro).toContain(`${outage.body} This request closes when the product recovers.`);
+    expect(menu.items.map(({ action }) => action.kind)).toEqual(["back"]);
+  });
+
   it("lists open cards then the operator's own steps, marking screen-only ones", () => {
     const fix = { ...icons(), id: "fix", kind: "fix-it" as const, createdAt: "2026-01-01T00:00:00Z" };
     const m = topMenu({ cards: [icons(), fix], steps: [step(), step({ code: "ARC-10", instructions: [{ text: "Paste", command: "x" }] })], title });

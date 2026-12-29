@@ -4,6 +4,7 @@ import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { DecisionDetails, DecisionScope, isDeliberate, PendingStrip, ReplyTiming } from "./DecisionCardView.tsx";
 import { CardEvidence } from "./CardEvidence.tsx";
+import { CardPattern } from "./CardPattern.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { namedCard } from "../contract/personaNames.ts";
@@ -28,7 +29,7 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
   const sealed = !!card.answer;
   // Answered elsewhere while one waited here: the waiting one is dropped, never sent.
   useEffect(() => {
-    if (sealed && soon && soon.kind !== "sending") undoAnswer(card.id);
+    if (sealed && soon && !soon.pending.members && soon.kind !== "sending") undoAnswer(card.id);
   }, [sealed, soon, card.id]);
 
   const plain = card.plain?.request ? card.plain : undefined;
@@ -49,7 +50,8 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
     });
 
   return (
-    <article className="thread-card stack" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
+    <article className="thread-card stack card-surface" data-permission={permit ? "" : undefined} aria-label={`Card from ${askerName}: ${question}`}>
+      <CardPattern loading={busy || soon?.kind === "sending"} />
       <div className="row thread-card-head">
         <StatusGlyph status="attention" size="md" label="Needs you" />
         <Insignia persona={asker} size="md" plate people={people} />
@@ -59,7 +61,9 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
       </div>
       <DecisionScope card={card} />
       {artifacts.length > 0 && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {soon && !deliberate ? (
+      {card.kind === "product-outage" ? (
+        <p className="t-small">{card.body}</p>
+      ) : soon && !deliberate ? (
         <PendingStrip state={soon} cardId={card.id} />
       ) : card.options.length === 0 ? (
         <button type="button" className="option thread-card-seen" disabled={busy} onClick={() => void run((s) => s.answerCard(card.id, { optionId: null }))} aria-label="Seen">

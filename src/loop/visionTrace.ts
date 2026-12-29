@@ -31,10 +31,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { VisionRecovery } from "../ask/visionRecovery.js";
+import { ARCADIA_VISION_SOURCES, type VisionRecovery } from "../ask/visionRecovery.js";
 import { redactSecrets } from "../sessions/validationEvidence.js";
 import { checksFor, reportedChecks } from "./closeout.js";
-import { isSettled } from "./model.js";
+import { isVisionBoardProof, verifiedVisionProofAt } from "./model.js";
 import { assertSlug, withFileLock, writeJsonAtomic } from "./store.js";
 import type { LoopProject, LoopTask } from "./types.js";
 import type { PortfolioView, VisionAuthor } from "./visions.js";
@@ -68,11 +68,16 @@ export type DeferralWake =
   | { kind: "after-step"; task: string }
   | { kind: "after-intention"; intention: string };
 
+/** "skipped" is no answer: it never counts as a yes or a no. */
+export type BenefitAnswer = "helped" | "did-not-help" | "skipped";
+
 /** What a caller records. `at`, `by` and the receipt are added by the ledger. */
 export type LedgerInput =
   | { kind: "evidence"; intention: string; stage: "built" | "reachable" | "in-use" | "regression"; ref: string; sourceRevision: string; note?: string }
   | { kind: "confirm"; intention: string; observation: string }
   | { kind: "recognized"; intention: string; ref: string; sourceRevision: string; note?: string }
+  /** The operator's answer to a milestone's optional "Did this help?", about the in-use observations it showed. */
+  | { kind: "answer"; milestone: string; answer: BenefitAnswer; observations: string[] }
   | { kind: "deferral"; intention: string; reason: string; wake: DeferralWake; owner?: string }
   | { kind: "resume"; intention: string }
   | { kind: "review"; intentions: string[]; note?: string }
@@ -93,7 +98,7 @@ export type LedgerEntry = LedgerInput & {
   projects?: string[];
 };
 
-const OPERATOR_ONLY = new Set<LedgerInput["kind"]>(["confirm", "recognized", "disposition", "aspiration", "link", "unlink", "standalone", "choice"]);
+const OPERATOR_ONLY = new Set<LedgerInput["kind"]>(["confirm", "recognized", "answer", "disposition", "aspiration", "link", "unlink", "standalone", "choice"]);
 
 export interface LedgerReceipt {
   kind: "vision-ledger-receipt";
@@ -120,13 +125,17 @@ export function ledgerSurface(agent: string | undefined): VisionAuthor["surface"
 }
 
 export class TraceRefusal extends Error {
-  constructor(readonly code: "not-operator" | "invalid" | "request-reused" | "not-shareable" | "code-is-not-use", message: string) {
+  constructor(readonly code: "not-operator" | "invalid" | "request-reused" | "not-shareable" | "code-is-not-use" | "stale", message: string) {
     super(message);
     this.name = "TraceRefusal";
   }
 }
 
 interface LedgerFile { schema: typeof TRACE_SCHEMA; entries: LedgerEntry[]; receipts: Record<string, LedgerReceipt> }
+
+/** What a done step alone can't show: that it landed, can be reached, was seen in use, and the operator found it helped. */
+const PROOF_STAGES = ["built", "reachable", "verified-in-use", "recognized"] as const;
+export type ProofStage = (typeof PROOF_STAGES)[number];
 
 export interface TraceProblem { code: "missing-link" | "milestone-mismatch" | "missing-intention" | "unknown-intention" | "stale-evidence" | "invalid-trigger" | "deferral-due" | "regression-open" | "recovery-incomplete"; ref: string; owner: string; message: string }
 
@@ -154,6 +163,8 @@ export interface IntentionTrace {
     | { kind: "deferred"; reason: string; wake: DeferralWake; since: string; due: boolean; owner: string }
     | { kind: "disposed"; disposition: string; into: string | null }
     | { kind: "gap"; owner: string }
+    /** Its steps are done, but `stage` isn't shown yet: finished work isn't a kept promise. The owner makes the next move. */
+    | { kind: "proof"; stage: ProofStage; owner: string; answer?: Exclude<BenefitAnswer, "helped"> }
     | { kind: "none" };
   /** Each stage separately, as it stands now; null where nothing trustworthy shows it. */
   stages: Record<Stage, StageEvidence | null>;
@@ -162,6 +173,8 @@ export interface IntentionTrace {
   /** Dated verified-in-use and recognition entries, kept after any later regression. */
   wins: Array<StageEvidence & { stage: "verified-in-use" | "recognized" }>;
   regression: (StageEvidence & { owner: string }) | null;
+  /** The newest in-use observation that still counts, and the operator's standing answer. `current` is false once something new was seen. */
+  observation: (StageEvidence & { answer: { answer: BenefitAnswer; at: string; requestId: string; about: string; current: boolean } | null }) | null;
   disposition: { disposition: string; into: string | null; reason: string; at: string } | null;
   /** Intentions merged into or replaced by this one; their links stay traceable here and on their own rows. */
   absorbed: string[];
@@ -173,7 +186,7 @@ export interface IntentionTrace {
 export interface IntentionTraceView {
   kind: "vision-trace";
   project: string;
-  m0: { provedAt: string | null; unmet: string | null; waiting: string[] };
+  m0: { provedAt: string | null; unmet: string | null; waiting: string[]; proof?: { task: string; attempt: string; owner: string } };
   intentions: IntentionTrace[];
   problems: TraceProblem[];
   authority: { createsWork: false; changesPriorities: false };
@@ -183,9 +196,9 @@ export interface IntentionTraceView {
  * "M0.6 fix" is implementation work, even when its PR has landed. */
 function m0Proof(project: LoopProject | null, recovery: VisionRecovery): IntentionTraceView["m0"] {
   const pending = (unmet: string) => ({ provedAt: null, unmet, waiting: Object.keys(MILESTONE_MAP) });
-  const plans = project?.plans.filter((p) => p.title === "Arcadia Vision Board · Nothing is lost" && p.status !== "draft");
-  const proofs = project?.tasks.filter((t) => !t.withdrawn && /^M0\.6\s*·/.test(t.title)
-    && plans?.some((p) => p.id === t.planId)) ?? [];
+  const plans = project?.plans.filter((p) => p.status !== "draft");
+  const proofs = project?.tasks.filter((t) => !t.withdrawn
+    && isVisionBoardProof(project.slug, plans?.find((p) => p.id === t.planId)?.title, t)) ?? [];
   const proof = proofs.length === 1 ? proofs[0] : undefined;
   if (recovery.status !== "complete") return pending("M0.6 · Recover the vision, both sources and all 14 intentions");
   if (!proof?.acceptance.length) return pending("M0.6 · Prove a fresh agent can recover both levels without reminders");
@@ -193,10 +206,52 @@ function m0Proof(project: LoopProject | null, recovery: VisionRecovery): Intenti
   const checks = checksFor(proof.acceptance, reportedChecks(attempt?.report));
   const unmet = checks.find((check) => check.met !== "yes" || !check.evidence.trim());
   if (unmet) return pending("M0.6 · " + unmet.criterion);
-  if (!isSettled(proof) || attempt?.outcome !== "done" || !attempt.endedAt || !Number.isFinite(Date.parse(attempt.endedAt))) {
-    return pending(proof.title);
+  const provedAt = verifiedVisionProofAt(proof);
+  if (!provedAt || !attempt) return pending(proof.title);
+  return { provedAt, unmet: null, waiting: [], proof: { task: proof.id, attempt: attempt.id, owner: attempt.persona } };
+}
+
+export interface MilestoneAchievement {
+  project: string;
+  milestone: string;
+  revision: string;
+  at: string;
+  proof: { kind: "task"; owner: string; task: string; attempt: string }
+    | { kind: "vision-ledger"; owner: "operator"; records: string[] };
+}
+
+export type MilestoneEvidence =
+  | { status: "unknown" }
+  | { status: "verified"; achievements: Array<MilestoneAchievement & { eventId?: string }> };
+
+/** Completion comes from the Vision Board proof and its existing trace gates. */
+export function verifiedLandmarks(trace: IntentionTraceView): MilestoneAchievement[] {
+  if (trace.project !== ARCADIA_VISION_SOURCES.project || trace.problems.some((p) => p.code === "recovery-incomplete")) return [];
+  const { proof, provedAt } = trace.m0;
+  if (!proof?.owner || !proof.task || !proof.attempt || !provedAt) return [];
+  const base = { project: trace.project };
+  const achievements: MilestoneAchievement[] = [{
+    ...base, milestone: "M0", revision: proof.attempt, at: provedAt, proof: { kind: "task", ...proof }
+  }];
+  for (const [milestone, ids] of Object.entries(MILESTONE_MAP)) {
+    const current = ids.map((id) => trace.intentions.find((i) => i.id === id));
+    if (trace.m0.waiting.includes(milestone) || !current.every((i): i is IntentionTrace => !!i && i.milestone === milestone
+      && i.expectedMilestone === milestone && i.stage === "recognized" && !i.regression && !i.stale.length
+      && (i.next.kind === "none" || i.next.kind === "disposed"))) continue;
+    const records = current.map((i) => ({
+      source: i.source.revision, observed: i.stages["verified-in-use"]!, recognized: i.stages.recognized!
+    }));
+    const times = records.flatMap(({ observed, recognized }) => [observed.at, recognized.at]);
+    if (times.some((at) => !Number.isFinite(Date.parse(at)))
+      || records.some(({ observed, recognized }) => observed.by === "record" || recognized.by !== "operator")) continue;
+    achievements.push({
+      ...base, milestone, at: new Date(Math.max(Date.parse(provedAt), ...times.map((at) => Date.parse(at)))).toISOString(),
+      // Re-reporting the same observation or recognition does not change the proof identity.
+      revision: hash(records.map(({ source, observed }) => [source, observed.ref])),
+      proof: { kind: "vision-ledger", owner: "operator", records: records.flatMap(({ observed, recognized }) => [observed.requestId, recognized.requestId]) }
+    });
   }
-  return { provedAt: attempt.endedAt, unmet: null, waiting: [] };
+  return achievements;
 }
 
 function hash(value: unknown): string {
@@ -308,6 +363,24 @@ export class VisionLedger {
         if (CODE_REF.test(ref)) throw new TraceRefusal("code-is-not-use", "Recognition is the operator's own word, not a code change; cite where they said it.");
         return { kind: "recognized", intention: fid(input.intention), ref, sourceRevision: cleanText(input.sourceRevision, "sourceRevision"), ...(input.note ? { note: cleanText(input.note, "note") } : {}) };
       }
+      case "answer": {
+        const intentions = Object.entries(MILESTONE_MAP).find(([id]) => id === input.milestone)?.[1];
+        if (!intentions) throw new TraceRefusal("invalid", `"${String(input.milestone)}" is not a milestone (M1–M5).`);
+        if (!["helped", "did-not-help", "skipped"].includes(input.answer)) throw new TraceRefusal("invalid", "answer is helped, did-not-help or skipped.");
+        if (!Array.isArray(input.observations) || input.observations.length === 0) throw new TraceRefusal("invalid", "An answer names the observations it is about.");
+        const entries = this.read().entries;
+        const observations = [...new Set(input.observations)];
+        for (const id of observations) {
+          const seen = entries.find((e) => e.requestId === id);
+          if (seen?.kind !== "evidence" || seen.stage !== "in-use" || !intentions.includes(seen.intention)) throw new TraceRefusal("invalid", `No in-use observation ${String(id)} for ${input.milestone}.`);
+          // The answer is about what was on screen: a newer observation or a regression asks afresh.
+          const newest = ofKind(entries, "evidence").filter((e) => e.intention === seen.intention && (e.stage === "regression" || (e.stage === "in-use" && e.sourceRevision === seen.sourceRevision))).at(-1);
+          // A page left open across a source change must not reopen what was answered since.
+          const answeredSince = ofKind(entries, "answer").some((a) => a.observations.some((o) => entries.findIndex((e) => e.requestId === o && e.kind === "evidence" && e.intention === seen.intention) > entries.indexOf(seen)));
+          if (newest?.requestId !== id || answeredSince) throw new TraceRefusal("stale", `Something newer was recorded for ${seen.intention}. Look again before you answer.`);
+        }
+        return { kind: "answer", milestone: input.milestone, answer: input.answer, observations };
+      }
       case "deferral": {
         const problem = wakeProblem(input.wake);
         if (problem) throw new TraceRefusal("invalid", problem);
@@ -379,11 +452,59 @@ function citingSteps(project: LoopProject | null): Map<string, IntentionStep[]> 
   return steps;
 }
 
+/** `seen` is what the answer was about; `through` is the last observation the operator has responded to, even with a skip. */
+type StandingAnswer = { entry: Of<"answer">; seen: Of<"evidence">; through: Of<"evidence"> };
+
+/**
+ * The operator's latest answer about each intention, and the ledger as those answers leave it. "Yes" both confirms the
+ * observation and recognizes the benefit. The latest word stands: a later answer withdraws an earlier one, and "no" also
+ * withdraws a recognition recorded in the terminal. A skip is no answer, so it never replaces a yes or a no. A regression or a new source revision closes what came before it,
+ * so a dated win earned earlier is kept.
+ */
+function applyAnswers(entries: LedgerEntry[]): { entries: LedgerEntry[]; standing: Map<string, StandingAnswer> } {
+  const byId = new Map(entries.map((e) => [e.requestId, e] as const));
+  const standing = new Map<string, StandingAnswer>();
+  const recognized = new Map<string, Of<"recognized">[]>();
+  const withdrawn = new Set<string>();
+  const covered = (e: Of<"answer">) => e.observations.map((id) => byId.get(id)).filter((x): x is Of<"evidence"> => x?.kind === "evidence");
+  const word = (e: LedgerEntry, intention: string) => `${e.requestId}:${intention}`;
+  for (const e of entries) {
+    if (e.kind === "evidence" && e.stage === "regression") {
+      standing.delete(e.intention);
+      recognized.delete(e.intention);
+    } else if (e.kind === "recognized") {
+      recognized.set(e.intention, [...(recognized.get(e.intention) ?? []), e]);
+      if (standing.get(e.intention)?.entry.answer !== "helped") standing.delete(e.intention);
+    } else if (e.kind === "answer") {
+      for (const seen of covered(e)) {
+        const { intention, sourceRevision } = seen;
+        const prior = standing.get(intention);
+        if (e.answer === "skipped" && prior?.seen.sourceRevision === sourceRevision && prior.entry.answer !== "skipped") {
+          standing.set(intention, { ...prior, through: seen });
+          continue;
+        }
+        if (prior?.seen.sourceRevision === sourceRevision) withdrawn.add(word(prior.entry, intention));
+        if (e.answer === "did-not-help") for (const r of recognized.get(intention) ?? []) if (r.sourceRevision === sourceRevision) withdrawn.add(word(r, intention));
+        standing.set(intention, { entry: e, seen, through: seen });
+      }
+    }
+  }
+  return { standing, entries: entries.flatMap((e): LedgerEntry[] => {
+    if (e.kind === "recognized") return withdrawn.has(word(e, e.intention)) ? [] : [e];
+    if (e.kind !== "answer" || e.answer !== "helped") return [e];
+    return [e, ...covered(e).filter((seen) => !withdrawn.has(word(e, seen.intention))).flatMap(({ intention, sourceRevision, requestId }): LedgerEntry[] => [
+      { kind: "confirm", intention, observation: requestId, requestId: `${e.requestId}:confirm:${intention}`, by: e.by, at: e.at },
+      { kind: "recognized", intention, ref: "Answered “Yes, it helped” in Vision", sourceRevision, requestId: `${e.requestId}:recognized:${intention}`, by: e.by, at: e.at }
+    ])];
+  }) };
+}
+
 /**
  * Each intention's trace for one Project: derived, read-only and the same for
  * the same inputs. Problems name an owner; gaps go to Rowan.
  */
-export function traceIntentions(recovery: VisionRecovery, project: LoopProject | null, entries: LedgerEntry[], now: Date): IntentionTraceView {
+export function traceIntentions(recovery: VisionRecovery, project: LoopProject | null, recorded: LedgerEntry[], now: Date): IntentionTraceView {
+  const { entries, standing } = applyAnswers(recorded);
   const problems: TraceProblem[] = [];
   if (recovery.status !== "complete") {
     problems.push({ code: "recovery-incomplete", ref: recovery.project, owner: GAP_OWNER, message: `Vision recovery is incomplete (${recovery.problems.length} problem(s)); the trace shows what was recovered.` });
@@ -440,7 +561,8 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
     // A regression reopens the intention even when checked against an older source revision:
     // a reported failure stays open until a newer confirmed observation clears it.
     const lastRegression = latest(evidence.filter((e) => e.stage === "regression"));
-    const currentConfirmations = new Set(confirms.filter((c) => fresh.some((e) => e.requestId === c.observation)).map((c) => c.requestId));
+    const currentConfirmations = new Set(confirms.filter((c) => fresh.some((e) => e.requestId === c.observation
+      && (!lastRegression || order(e) > order(lastRegression)))).map((c) => c.requestId));
     const lastVerified = latest(wins.filter((w) => w.stage === "verified-in-use" && currentConfirmations.has(w.requestId)));
     const lastRecognized = latest(recognitions.filter((e) => e.sourceRevision === revision).map(ev));
     // A regression holds until a newer confirmed observation; the dated wins stay in `wins`.
@@ -468,6 +590,13 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
     const open = lastRegression && !(lastVerified && order(lastVerified) > order(lastRegression)) ? { ...ev(lastRegression), owner } : null;
     if (open) problems.push({ code: "regression-open", ref: it.id, owner, message: `${it.id} failed a check on ${open.at}${lastVerified ? ` after its verified win of ${lastVerified.at}` : ""}; it stays open with ${owner}.` });
 
+    const seen = latest(fresh.filter((e) => e.stage === "in-use" && (!lastRegression || order(e) > order(lastRegression))));
+    const said = standing.get(it.id);
+    const observation: IntentionTrace["observation"] = seen && { ...ev(seen), answer: said?.seen.sourceRevision === revision
+      // The same observation recorded twice is nothing new.
+      ? { answer: said.entry.answer, at: said.entry.at, requestId: said.entry.requestId, about: said.seen.ref,
+          current: fresh.every((e) => e.stage !== "in-use" || order(e) <= order(said.through) || e.ref === said.through.ref || e.ref === said.seen.ref) } : null };
+
     const disposed = latest(dispositions.filter((d) => d.intention === it.id));
     const deferral = latest(ofKind(mine, "deferral"));
     const resumed = deferral ? ofKind(mine, "resume").some((r) => order(r) > order(deferral)) : true;
@@ -488,12 +617,20 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       next = { kind: "deferred", reason: deferral.reason, wake: w, since: deferral.at, due, owner: deferredOwner };
     } else if (nextStep) {
       next = { kind: "step", task: nextStep.task, title: nextStep.title, persona: nextStep.persona };
-    } else if (own.every((s) => s.status === "skipped") || open) {
+    } else if (own.every((s) => s.status === "skipped") || (open && !observation)) {
+      // A regression seen working again waits on proof below; it stays open until the operator confirms it.
       next = { kind: "gap", owner: GAP_OWNER };
       if (own.length === 0) problems.push({ code: "missing-link", ref: it.id, owner: GAP_OWNER, message: `${it.id} has no Plan step that delivers it (its ID in the step's title), deferral or disposition; Rowan owns the gap.` });
       else if (own.every((s) => s.status === "skipped")) problems.push({ code: "missing-link", ref: it.id, owner: GAP_OWNER, message: `${it.id} has only skipped delivering steps and no deferral or disposition.` });
     } else {
-      next = { kind: "none" };
+      const unproven = own.some((s) => s.status === "done") ? PROOF_STAGES.find((s) => !stages[s]) : undefined;
+      // Only the operator confirms an observation or recognizes the benefit.
+      const theirs = (unproven === "recognized" || unproven === "verified-in-use") && !!observation;
+      const answer = theirs && observation.answer?.current ? observation.answer.answer : undefined;
+      next = !unproven ? open ? { kind: "gap", owner: GAP_OWNER } : { kind: "none" }
+        // Once answered, it isn't asked again until something new is seen in use.
+        : answer && answer !== "helped" ? { kind: "proof", stage: unproven, owner: GAP_OWNER, answer }
+        : { kind: "proof", stage: unproven, owner: theirs ? "operator" : GAP_OWNER };
     }
     const reviews = ofKind(entries, "review").filter((r) => r.intentions.includes(it.id));
     const lastReview = latest(reviews);
@@ -503,7 +640,7 @@ export function traceIntentions(recovery: VisionRecovery, project: LoopProject |
       rationale: { promise: it.motivation, recommendation: it.recommendation },
       source: { requestId: it.source.requestId, proposalId: it.source.proposalId, revision },
       owner: next.kind === "deferred" ? next.owner : open ? open.owner : owner,
-      steps: cites, next, stages, stage, wins, regression: open,
+      steps: cites, next, stages, stage, wins, regression: open, observation,
       disposition: disposed ? { disposition: disposed.disposition, into: disposed.into ?? null, reason: disposed.reason, at: disposed.at } : null,
       absorbed: dispositions.filter((d) => d.into === it.id).map((d) => d.intention).sort(),
       lastReview: lastReview ? { at: lastReview.at, by: lastReview.by.surface } : null,

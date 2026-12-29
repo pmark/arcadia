@@ -143,10 +143,10 @@ describe("live announcements", () => {
     await act(async () => void (await send!("ppn", "Is the site live?")));
     await wait(MIN_HOLD_MS * 2);
 
-    const replies = heard.filter((t) => t.includes("Noted."));
-    expect(replies, heard.join(" | ")).toEqual(["Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"]);
+    const replies = heard.filter((t) => t.includes("I saved"));
+    expect(replies, heard.join(" | ")).toEqual(["Rowan replied in Private Practice Now: I saved your message in this sample project."]);
     // Nothing partial: no sentence holds only the start of the reply.
-    expect(heard.filter((t) => t.includes("Noted") && !t.includes("connected yet"))).toEqual([]);
+    expect(heard.filter((t) => t.includes("I saved") && !t.includes("in this sample project"))).toEqual([]);
     // The operator's own words aren't read back to them.
     expect(heard.some((t) => t.includes("Is the site live?"))).toBe(false);
   }, 60_000);
@@ -186,7 +186,7 @@ describe("live announcements", () => {
     expect(region.textContent).toMatch(/^Rowan replied/);
     await wait(MIN_HOLD_MS * 4);
     expect(heard.filter((t) => /replied|Approve the copy/.test(t)), heard.join(" | ")).toEqual([
-      "Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)",
+      "Rowan replied in Private Practice Now: I saved your message in this sample project.",
       "New card in Private Practice Now: Approve the copy."
     ]);
   }, 60_000);
@@ -259,10 +259,10 @@ describe("live announcements", () => {
     const heard = listen();
 
     await act(async () => void (await send!("ppn", "When do we launch?")));
-    await until(() => heard.some((t) => t.includes("Pick the launch day")) && heard.some((t) => t.includes("Noted.")), heard);
+    await until(() => heard.some((t) => t.includes("Pick the launch day")) && heard.some((t) => t.includes("I saved")), heard);
     await wait(MIN_HOLD_MS * 3);
-    expect(heard.filter((t) => t.includes("Noted.")), heard.join(" | ")).toEqual([
-      "Rowan replied in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+    expect(heard.filter((t) => t.includes("I saved")), heard.join(" | ")).toEqual([
+      "Rowan replied in Private Practice Now: I saved your message in this sample project."
     ]);
     expect(heard.filter((t) => t.includes("Pick the launch day")), heard.join(" | ")).toEqual(["New card in Private Practice Now: Pick the launch day."]);
   }, 60_000);
@@ -280,7 +280,7 @@ describe("live announcements", () => {
     let withCard = false;
     const conversationOf = source.conversation.bind(source);
     source.conversation = async (slug) =>
-      (await conversationOf(slug)).map((m) => (withCard && slug === "ppn" && m.from.kind === "persona" && m.parts.some((p) => p.kind === "text" && p.text.startsWith("Noted.")) ? { ...m, parts: [...m.parts, { kind: "card" as const, cardId }] } : m));
+      (await conversationOf(slug)).map((m) => (withCard && slug === "ppn" && m.from.kind === "persona" && m.parts.some((p) => p.kind === "text" && p.text.startsWith("I saved")) ? { ...m, parts: [...m.parts, { kind: "card" as const, cardId }] } : m));
     function Cards() {
       useCardsHook();
       return null;
@@ -303,12 +303,12 @@ describe("live announcements", () => {
 
     withCard = true;
     await act(async () => void (await source.say("ppn", "When do we launch?")));
-    await until(() => heard.some((t) => t.includes("Noted.")), heard);
+    await until(() => heard.some((t) => t.includes("I saved")), heard);
     messageHeard = true;
     await until(() => heard.some((t) => t.includes("Choose the launch city")), heard);
     await wait(MIN_HOLD_MS * 3);
-    expect(heard.filter((t) => t.includes("Noted.")), heard.join(" | ")).toEqual([
-      "New message from Rowan in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+    expect(heard.filter((t) => t.includes("I saved")), heard.join(" | ")).toEqual([
+      "New message from Rowan in Private Practice Now: I saved your message in this sample project."
     ]);
     expect(heard.filter((t) => t.includes("Choose the launch city")), heard.join(" | ")).toEqual(["New card in Private Practice Now: Choose the launch city."]);
   }, 60_000);
@@ -326,10 +326,10 @@ describe("live announcements", () => {
     // Let the first reads count as heard, then a reply lands.
     await wait(1000);
     await source.say("ppn", "Is the site live?");
-    await until(() => heard.some((t) => t.includes("Noted.")), heard);
+    await until(() => heard.some((t) => t.includes("I saved")), heard);
     await wait(MIN_HOLD_MS * 2);
-    expect(heard.filter((t) => t.includes("Noted.")), heard.join(" | ")).toEqual([
-      "New message from Rowan in Private Practice Now: Noted. (Fixture reply: the coordinator isn't connected yet.)"
+    expect(heard.filter((t) => t.includes("I saved")), heard.join(" | ")).toEqual([
+      "New message from Rowan in Private Practice Now: I saved your message in this sample project."
     ]);
   }, 60_000);
 });

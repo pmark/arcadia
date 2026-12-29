@@ -143,6 +143,9 @@ report that blocker.
 arcadia loop save-plan <project> '<plan json>' --to <draft|queued|first|back-burner>
 ```
 
+If the plan delivers less than the user asked for, name the rest in the
+plan's `leavesOut` list, one line each. They read it before Start.
+
 Choose placement from the user's latest instruction in context. These
 examples show the arguments you supply. The user needs no command syntax
 or second approval for the placement they already requested.

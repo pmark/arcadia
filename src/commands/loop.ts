@@ -21,20 +21,27 @@ import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../a
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { withReadOnlyDatabase } from "../db/connection.js";
 import { SIZE_POINTS, VELOCITY_TIME_ZONE, type PortfolioVelocity, type VelocityDelivery } from "../loop/velocity.js";
+import { appStoreLookup, channelOf, publicSiteReader, siteWatch, type ReleaseWatch } from "../loop/releases.js";
+import { PRODUCT_HEALTH_INTERVAL_MS } from "../loop/productHealth.js";
+import { zonedInstant } from "../loop/planBurner.js";
 import { hostFixItChecks } from "../loop/fixIt.js";
-import { githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
+import { appStoreReader } from "../loop/appStore.js";
+import { ghJson, githubFixPr, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
+import { quietNow } from "../loop/quietNights.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
 import type { LoopConfig } from "../loop/store.js";
 import type { FlowPing } from "../loop/prFlow.js";
 import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick, watchCode } from "../loop/timer.js";
-import type { TickDeps } from "../loop/tick.js";
+import { notifyProductOutages, TIMER_LOCK_WAIT_MS, type TickDeps } from "../loop/tick.js";
 import { AgentRouter } from "../loop/agents.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PlanStatus } from "../loop/types.js";
+import { getWorkspacePaths } from "../workspace/paths.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
+import { backupHealth, backupStopped, readBackupState, readWorkspaceBackupConfig, recordFailure, writeBackupState, type BackupHealth } from "../backup/workspaceBackup.js";
 import { assetsRoot } from "../assets/workspaceAssets.js";
 
 export const LOOP_STATE_ENV = "ARCADIA_LOOP_STATE";
@@ -192,6 +199,7 @@ function notifyView(config: LoopConfig) {
     ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, token: ntfyTokenSet(config) ? "(set)" : null },
     ntfySubscribe: config.push.ntfy.enabled ? ntfySubscribeUrl(config.push.ntfy) : null,
     pushover: { enabled: config.push.pushover.enabled },
+    quietNights: config.quietNights !== false,
     appUrl: config.appUrl
   };
 }
@@ -317,6 +325,8 @@ export function registerLoopCommands(program: Command): void {
       print(options, { slug, reviewSkill: value }, () => [`${slug}: PRs pass the "${value}" review before the coordinator merges them.`]);
     })());
 
+  registerReleaseCommands(loop, common);
+
   common(loop.command("add <slug> <line...>").description('Add a task in one line: "[module/][plan:] Title -- criterion; criterion @persona"'))
     .action((slug: string, words: string[], options: Opts) => run(() => {
       const result = api(options).addQuickTask(slug, words.join(" "));
@@ -363,7 +373,7 @@ export function registerLoopCommands(program: Command): void {
       print(options, plan, () => [`"${plan.title}" is on the back burner (${plan.status}); it comes back ${plan.parked!.wake.kind === "date" ? "at " : ""}${planWakeWords(project, plan.parked!)}.`]);
     })());
 
-  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
+  common(loop.command("save-plan <slug> <plan>").description("Save a plan from any chat and place it, in one write: plan is JSON (inline, a file, or - for stdin) {title, outcome, acceptance, steps: [{title, acceptance, owner?: agent|operator, instructions? (operator), persona?, size?}], inOrder?, module?, leavesOut?: [what they asked for that this plan doesn't deliver]}. A title that exists updates that draft or is refused. Queueing needs --words; without them it is saved as a draft")
     .addOption(new Option("--to <where>", "Where it goes").choices(["draft", "queued", "first", "back-burner"]).makeOptionMandatory())
     .option("--wake <wake>", "The back burner's way back: date:<2026-12-20 | 2026-12-20T09:30 (the project's zone) | ISO time>, after:<planId>, room or someday")
     .addOption(new Option("--comes-back-as <status>", "What a back-burner plan comes back as (queued needs --words)").choices(["draft", "queued"]))
@@ -524,6 +534,12 @@ export function registerLoopCommands(program: Command): void {
       print(options, task, () => [`Task ${task.id} is ${task.status}.`]);
     })());
 
+  common(loop.command("finished <slug> <taskId> <proof>").description("Mark an agent task done because its work landed another way; the proof (a link, a commit, a check) stays on the task"))
+    .action((slug: string, taskId: string, proof: string, options: Opts) => run(() => {
+      const task = api(options).finishElsewhere(slug, taskId, proof);
+      print(options, task, () => [`Task ${task.id} is done. Kept on it: ${task.attempts.at(-1)?.summary}`]);
+    })());
+
   common(loop.command("enable").description("Set config enabled (still needs ARCADIA_LOOP=1)")).action((options: Opts) => run(() => {
     print(options, api(options).setEnabled(true).gate, () => ["Loop config enabled."]);
   })());
@@ -581,7 +597,7 @@ export function registerLoopCommands(program: Command): void {
     .option("--worker <shell>", WORKER_HELP))
     .action((options: Opts & WorkerOpts) => run(async () => {
       const loopApi = api(options);
-      const report = await loopApi.tick(tickDeps(loopApi, options));
+      const report = await loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS });
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
@@ -608,7 +624,7 @@ export function registerLoopCommands(program: Command): void {
     })());
   common(board.command("refresh").description("Read every step's pull requests from GitHub (read-only) and mark steps whose pull requests merged as done"))
     .action((options: Opts) => run(async () => {
-      const report = await api(options).refreshBoard(githubPrReader);
+      const report = await api(options).refreshBoard(githubPrReader, undefined, appStoreReader);
       print(options, report, () => [
         `Read ${report.checked} pull ${report.checked === 1 ? "request" : "requests"}.${report.merged.length > 0 ? ` Done because they merged: ${report.merged.join(", ")}.` : ""}`,
         ...report.unreadable.map((item) => `  couldn't read ${item.url}: ${item.error}`)
@@ -658,7 +674,7 @@ export function registerLoopCommands(program: Command): void {
       // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
       await runLoopTimer({
         intervalMinutes: every,
-        tick: () => loopApi.tick(tickDeps(loopApi, options)),
+        tick: () => loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS, tickSignal: controller.signal }),
         log: (line) => process.stdout.write(`${line}\n`),
         signal: controller.signal,
         newCode: await watchCode(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")),
@@ -693,6 +709,7 @@ export function registerLoopCommands(program: Command): void {
       `Discord digest: ${config.discord.enabled ? `on${config.discord.channel ? ` (channel ${config.discord.channel})` : ""}` : "off"}`,
       `ntfy: ${config.push.ntfy.enabled ? `on, topic ${config.push.ntfy.topic} on ${config.push.ntfy.server}` : "off"}${view.ntfySubscribe ? `\n  Subscribe on the phone: ${view.ntfySubscribe}` : ""}`,
       `Pushover: ${config.push.pushover.enabled ? pushoverKeysState(config) : "off"}`,
+      `Quiet nights: ${view.quietNights ? "on, pings that can wait are held from 10 PM to 7 AM" : "off"}`,
       `Links open: ${config.appUrl ?? "(no app URL; set one with --app-url)"}`
     ]);
   })());
@@ -759,6 +776,13 @@ export function registerLoopCommands(program: Command): void {
       loopApi.store.writeConfig(next);
       print(options, { pushover: { enabled: pushover.enabled }, keys: file }, () => [`Pushover is ${onOrOff}. Keys are read from the environment or ${file}.${pushover.enabled ? " Try it: arcadia loop notify test" : ""}`]);
     })());
+  common(notify.command("nights <onOrOff>").description("Quiet nights: hold pings that can wait from 10 PM to 7 AM (on by default)"))
+    .action((onOrOff: string, options: Opts) => run(() => {
+      if (onOrOff !== "on" && onOrOff !== "off") throw new Error("Say on or off.");
+      const quietNights = onOrOff === "on";
+      api(options).updatePortfolioSettings({ quietNights });
+      print(options, { quietNights }, () => [quietNights ? "Quiet nights are on: pings that can wait are held from 10 PM to 7 AM. A broken setup still pings." : "Quiet nights are off: pings come at any hour."]);
+    })());
   common(notify.command("test").description("Send one test ping through every backend that is on").option("--message <text>", "What to send", "Arcadia: test ping. Notifications work."))
     .action((options: Opts & { message: string }) => run(async () => {
       const loopApi = api(options);
@@ -809,17 +833,31 @@ export function registerLoopCommands(program: Command): void {
         port,
         allowedHosts: options.allowHost,
         assetsDir: workspaceAssetsDir(),
+        // Recent pending Agent Asks show in Operator as cards (apps/web/server/agentAsks.ts); off with ARCADIA_OPERATOR_ASKS=0.
+        agentAsks: process.env.ARCADIA_OPERATOR_ASKS !== "0",
         launch: launching
-          ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
+          ? { launcher: appLauncher!, provider: appLauncher!.spendProvider, mergeCheck: githubMergeCheck, readFixPr: githubFixPr, notify: process.env[APP_NOTIFY_ENV] === "1" ? digestNotifier(loopApi) : undefined,
               returnPing: process.env[APP_NOTIFY_ENV] === "1" ? returnPinger(loopApi) : undefined,
-              notifyOn: () => digestDeliverable(loopApi) }
+              notifyOn: () => digestDeliverable(loopApi),
+              quietNow: (now) => quietNow(loopApi.store.readConfig(), now) }
           : undefined,
-        refresh: refreshing ? { reader: githubPrReader, everyMinutes: boardRefreshMinutes() } : undefined,
+        refresh: refreshing ? { reader: githubPrReader, store: appStoreReader, releases: () => loopApi.checkReleases(), everyMinutes: boardRefreshMinutes() } : undefined,
+        productHealth: {
+          everyMs: PRODUCT_HEALTH_INTERVAL_MS,
+          check: async () => {
+            await loopApi.checkProductHealth();
+            if (process.env[APP_NOTIFY_ENV] === "1") await notifyProductOutages({
+              store: loopApi.store, notify: digestNotifier(loopApi), notifyOn: () => digestDeliverable(loopApi),
+              quietNow: (now) => quietNow(loopApi.store.readConfig(), now)
+            }, new Date());
+          }
+        },
         prFlow: process.env[PR_FLOW_ENV] === "1"
           ? {
               list: githubOpenPrs,
               everyMinutes: prFlowMinutes(),
               ping: prFlowPing(loopApi),
+              quietNow: (now) => quietNow(loopApi.store.readConfig(), now),
               appUrl: loopApi.store.readConfig().appUrl,
               autoFix: process.env[PR_FLOW_AUTO_FIX_ENV] === "1",
               autoMerge: process.env[PR_FLOW_AUTO_MERGE_ENV] === "1",
@@ -830,7 +868,8 @@ export function registerLoopCommands(program: Command): void {
               extraRepos: (process.env.ARCADIA_PR_FLOW_REPOS ?? "").split(",")
             }
           : undefined,
-        tidySync: tidySyncFor(loopApi.store.stateDir)
+        tidySync: tidySyncFor(loopApi.store.stateDir),
+        workspaceBackup: workspaceBackupFor(loopApi)
       });
       process.stdout.write([
         `Operator app on ${served.url} (coordinator chat: ${served.coordinator}${served.coordinatorActions ? ", with operator verbs" : ""}; Focus Board launching: ${launching ? "on" : `off, set ${BOARD_LAUNCH_ENV}=1 to turn it on`}; task sessions: ${served.sessions ?? "off"}${served.sessions === "off" || !served.sessions ? ", set ARCADIA_TASK_SESSIONS=1 to turn them on" : ""}; shared session: ${served.session ? "on" : "off"}; board refresh: ${refreshing ? `every ${boardRefreshMinutes()} minutes` : `off, set ${BOARD_REFRESH_ENV}=1 to turn it on`}; PR flow: ${served.prFlow && served.prFlow !== "off" ? served.prFlow : `off, set ${PR_FLOW_ENV}=1 to turn it on`})`,
@@ -926,6 +965,56 @@ export function tidySyncFor(stateDir: string, env: NodeJS.ProcessEnv = process.e
   };
 }
 
+/**
+ * The daily backup of the workspace itself, as `arcadia backup workspace
+ * --if-due` in a process of its own (it reads gigabytes). It does nothing until
+ * the operator turns it on with `arcadia backup daily on`. When there has been
+ * no good copy for two days the operator is pinged, at most once a day and
+ * never in quiet hours: a backup that stopped must not stay quiet.
+ */
+export function workspaceBackupFor(loopApi: LoopApi, env: NodeJS.ProcessEnv = process.env, ping = prFlowPing(loopApi, env)): { run: () => Promise<void>; stop: () => void; health: () => BackupHealth } | undefined {
+  let workspace: string | null = null;
+  try { workspace = resolveWorkspace({ env }).workspacePath ?? null; } catch { /* no workspace: nothing to back up */ }
+  if (!workspace || path.resolve(loopApi.store.stateDir) !== path.join(path.resolve(workspace), "loop")) return undefined;
+  const home = workspace;
+  const { configFile } = getWorkspacePaths(home);
+  let child: ReturnType<typeof execFile> | null = null;
+  let stopped = false;
+  const tell = async (): Promise<void> => {
+    const now = new Date();
+    const config = loopApi.store.readConfig();
+    const problem = backupStopped(home, readWorkspaceBackupConfig(configFile), now);
+    const { alertedAt } = readBackupState(home);
+    if (!problem || !ping || quietNow(config, now) || (alertedAt && now.getTime() - Date.parse(alertedAt) < 24 * 60 * 60_000)) return;
+    if (loopApi.holdFocusNotices([{ id: "workspace-backup", title: problem, project: "Arcadia" }])) return;
+    await ping({ message: problem, link: config.appUrl ?? null, kind: "attention", rung: 1 });
+    writeBackupState(home, { ...readBackupState(home), alertedAt: now.toISOString() });
+  };
+  return {
+    health: () => backupHealth(home, configFile, new Date()),
+    stop: () => {
+      stopped = true;
+      child?.kill("SIGTERM");
+    },
+    run: async () => {
+      if (!readWorkspaceBackupConfig(configFile).daily) return;
+      const failure = await new Promise<Error | null>((resolve) => {
+        child = execFile(
+          process.execPath,
+          [...process.execArgv, process.argv[1], "backup", "workspace", "--if-due", "--workspace", home],
+          { encoding: "utf8", timeout: 3 * 60 * 60_000, env, maxBuffer: 8 * 1024 * 1024 },
+          // Stopped with the app: not a failure. It is still due, so the next start's look makes the copy.
+          (error, _stdout, stderr) => { child = null; resolve(error && !stopped ? new Error(tidyFailure(error, stderr)) : null); }
+        );
+      });
+      // A child that was killed or timed out couldn't say so itself.
+      if (failure && !readBackupState(home).error) recordFailure(home, failure.message);
+      if (!stopped) await tell().catch((error: unknown) => process.stderr.write(`The ping about workspace backups wasn't sent: ${error instanceof Error ? error.message : String(error)}\n`));
+      if (failure) throw failure;
+    }
+  };
+}
+
 /** The tidy child's last words, or how it ended when it said nothing (a signal, a time limit, an exit code). */
 export function tidyFailure(error: Error & { code?: unknown; signal?: unknown; killed?: boolean }, stderr: string): string {
   const said = stderr.trim().split("\n").at(-1);
@@ -945,9 +1034,11 @@ function tickDeps(loopApi: LoopApi, options: WorkerOpts): Omit<TickDeps, "store"
     launcher,
     provider: options.provider ?? launcher.spendProvider,
     mergeCheck: githubMergeCheck,
+    readFixPr: githubFixPr,
     notify: digestNotifier(loopApi),
     // A return from the back burner is marked pinged only when a ping can go somewhere.
     notifyOn: () => digestDeliverable(loopApi),
+    quietNow: (now) => quietNow(loopApi.store.readConfig(), now),
     returnPing: returnPinger(loopApi),
     fixItChecks: hostFixItChecks(() => loopApi.store.readConfig(), loopApi.store.stateDir)
   };
@@ -1014,10 +1105,13 @@ interface OperatorAppModule {
     stateDir: string;
     port: number;
     allowedHosts?: string[];
-    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean };
-    refresh?: { reader: typeof githubPrReader; everyMinutes: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
+    agentAsks?: boolean;
+    launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; readFixPr?: TickDeps["readFixPr"]; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
+    refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
+    productHealth?: { check: () => Promise<unknown>; everyMs: number };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
+    workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => BackupHealth };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */
     assetsDir?: string;
   }): Promise<{
@@ -1190,7 +1284,7 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
       const view = api(options).visionTrace(recovered(options));
       print(options, view, () => [
         ...view.m0.waiting.map((id) => `${id} waiting on M0 · ${view.m0.unmet}`),
-        ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
+        ...view.intentions.map((it) => `${it.id} ${it.milestone} ${it.stage} · owner ${it.owner} · next ${it.next.kind === "step" ? `${it.next.task} (${it.next.persona})` : it.next.kind === "deferred" ? `deferred until ${it.next.wake.kind}${it.next.due ? " (due)" : ""}: ${it.next.reason}` : it.next.kind === "disposed" ? `${it.next.disposition}${it.next.into ? ` into ${it.next.into}` : ""}` : it.next.kind === "proof" ? `${it.next.stage} not shown yet (${it.next.owner})${it.next.answer ? ` · operator: ${it.next.answer}` : ""}` : it.next.kind}${it.regression ? " · REGRESSION open" : ""}`),
         ...view.problems.map((p) => `! ${p.code} ${p.ref} → ${p.owner}: ${p.message}`),
         `${view.intentions.length} intentions, ${view.problems.length} problem(s); read-only, creates no work.`
       ]);
@@ -1248,5 +1342,124 @@ function registerVisionCommands(loop: Command, common: (command: Command) => Com
         ...(options.corrects === undefined ? {} : { corrects: Number(options.corrects) })
       });
       print(options, receipt, () => [`${receipt.outcome}${receipt.replayed ? " (replayed)" : ""}: revision ${receipt.headRevision}`, ...receipt.nonActions]);
+    })());
+}
+
+/**
+ * Releases that reached customers (src/loop/releases.ts): what each project
+ * watches, a read of those public places, and the week's count by product.
+ * Nothing here deploys, signs in or writes in a project's repository.
+ */
+function registerReleaseCommands(loop: Command, common: (command: Command) => Command): void {
+  const releases = loop.command("releases").description("Releases that reached customers: recorded from the App Store's public lookup and sites' public addresses");
+  const when = (iso: string | null) => iso ? new Intl.DateTimeFormat("en-US", { timeZone: VELOCITY_TIME_ZONE, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso)) : "unknown";
+  common(releases.command("show", { isDefault: true }).description("Which releases reached customers, by product (default: the last seven days); reads the record only")
+    .option("--since <date>", "Start of the window: a day or day and time (read in Pacific time), or an ISO time with its offset"))
+    .action((options: Opts & { since?: string }) => run(() => {
+      // A bare day is the start of that day where the window is shown, never midnight UTC.
+      const since = options.since === undefined ? undefined : zonedInstant(options.since, VELOCITY_TIME_ZONE) ?? undefined;
+      if (options.since !== undefined && !since) throw new Error(`--since ${options.since} isn't a date.`);
+      const summary = api(options).releases({ since });
+      const tracked = summary.projects.filter((project) => project.tracked);
+      const unread = (places: { last: { ok: boolean } | null }[]) => places.filter((place) => !place.last?.ok).length;
+      print(options, summary, () => [
+        tracked.length === 0
+          ? "No project says how its releases are recognized yet, so nothing is counted. Set one: arcadia loop releases watch <slug> --app <bundle id> | --site <https address> [--pattern <regex>]"
+          : `${summary.count} ${summary.count === 1 ? "release" : "releases"} reached customers from ${when(summary.since)} to ${when(summary.until)} (Pacific).`,
+        ...summary.projects.flatMap((project) => !project.tracked ? [`  ${project.title}: not tracked`] : [
+          `  ${project.title}: ${project.releases.length}${unread(project.places) ? ` so far (${unread(project.places)} of ${project.places.length} ${project.places.length === 1 ? "place" : "places"} not read, so this may be missing some)` : ""}`,
+          ...project.releases.map((entry) => `    ${entry.version} (${entry.channel}), usable ${when(entry.firstUsableAt)}${entry.changes ? `: ${entry.changes.split("\n")[0].slice(0, 100)}` : ""}`),
+          ...project.places.filter((place) => !place.last || !place.last.ok).map((place) => `    ${place.channel}: ${place.last ? `couldn't be read at ${when(place.last.at)}: ${place.last.note}` : "not read yet"}`)
+        ])
+      ]);
+    })());
+  common(releases.command("weeks").description("This week's releases by product and the four weeks before, and finished work that hasn't reached customers yet, with who it waits on"))
+    .action((options: Opts) => run(() => {
+      const view = api(options).releaseWeeks();
+      const day = (iso: string | null) => iso ? new Intl.DateTimeFormat("en-US", { timeZone: view.timeZone, month: "short", day: "numeric" }).format(new Date(iso)) : "an unknown time";
+      const whom = { operator: "you", arcadia: "Arcadia", outside: "someone outside" } as const;
+      print(options, view, () => [
+        ...view.weeks.flatMap((week, i) => [
+          `${i === 0 ? "This week" : `${i} ${i === 1 ? "week" : "weeks"} before`} (${week.from} to ${week.to}): ${week.count} ${week.count === 1 ? "release" : "releases"} reached customers.`,
+          ...week.products.flatMap((product) => [
+            ...product.releases.map((release) => `  ${product.title} ${release.version}, ${day(release.firstUsableAt)}${release.addedLater ? " (added later)" : ""}: ${release.link}`),
+            ...(product.unknown.length > 0 ? [`  ${product.title}: ${product.unknown.length} more ${product.unknown.length === 1 ? "deploy" : "deploys"} can't be judged, so not counted (unknown).`] : [])
+          ])
+        ]),
+        ...(view.notTracked.length > 0 ? [`Not tracked: ${view.notTracked.map((project) => project.title).join(", ")}.`] : []),
+        ...view.unread.map((project) => `${project.title} may be missing some: ${project.channels.join(", ")} wasn't read last time.`),
+        view.waiting.length === 0 ? "No finished work is waiting to reach customers." : "Finished, not yet with customers:",
+        ...view.waiting.map((item) => `  ${item.product}: ${item.title}. Waits on ${whom[item.waitsOn]} since ${day(item.since)}. ${item.why}`)
+      ]);
+    })());
+  common(releases.command("health").description("Show recorded live-product problems")
+    .option("--check", "Sample the public release watches before showing the record"))
+    .action((options: Opts & { check?: boolean }) => run(async () => {
+      const loopApi = api(options);
+      const record = options.check ? await loopApi.checkProductHealth() : loopApi.productHealth();
+      print(options, record, () => record.problems.length
+        ? record.problems.map((problem) => `${problem.project} ${problem.channel}: ${problem.reason} First seen ${problem.firstSeenAt}, confirmed ${problem.confirmedAt}, ${problem.endedAt ? `ended ${problem.endedAt}${problem.endedReason === "watch-removed" ? " (watch removed)" : ""}` : "ongoing"}.`)
+        : ["No confirmed live-product problems recorded."]);
+    })());
+  common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
+    .action((options: Opts) => run(async () => {
+      const report = await api(options).checkReleases();
+      print(options, report, () => [
+        `Read ${report.results.length} ${report.results.length === 1 ? "place" : "places"}.`,
+        ...report.results.map((result) => `  ${result.project} ${result.channel}: ${result.outcome}${result.version ? ` ${result.version}` : ""}${result.note ? ` (${result.note})` : ""}`),
+        ...(report.notTracked.length > 0 ? [`Not tracked: ${report.notTracked.join(", ")}.`] : [])
+      ]);
+    })());
+  common(releases.command("import <slug>").description("Add past releases from public evidence, read only: each watched app's App Store version history, and with --deploys a watched site's production deploy checks on GitHub. Each line is marked as added later; running it again adds nothing")
+    .option("--since <date>", "Start of the window: a day (Pacific) or an ISO time (default: four weeks ago)")
+    .option("--deploys <owner/name>", "The GitHub repository whose production deploy checks show the site's releases")
+    .option("--site <url>", "With --deploys: the watched site those deploys serve")
+    .option("--branch <name...>", "With --deploys: the branches production deployed from (default main)")
+    .option("--check <name>", "With --deploys: the deploy check run's exact name", "Cloudflare Pages")
+    .option("--paths <list>", "With --deploys: comma-separated paths whose change is what a visitor gets, like site/,public/")
+    .option("--dry-run", "Say what it would add, and write nothing"))
+    .action((slug: string, options: Opts & { since?: string; deploys?: string; site?: string; branch?: string[]; check: string; paths?: string; dryRun?: boolean }) => run(async () => {
+      const since = options.since === undefined ? new Date(Date.now() - 28 * 86_400_000) : zonedInstant(options.since, VELOCITY_TIME_ZONE);
+      if (!since) throw new Error(`--since ${options.since} isn't a date.`);
+      if ((options.site !== undefined || options.paths !== undefined || options.branch !== undefined) && options.deploys === undefined) throw new Error("--site, --branch and --paths go with --deploys.");
+      if (options.deploys !== undefined && (options.site === undefined || options.paths === undefined)) throw new Error("--deploys needs --site (the watched site) and --paths (what a visitor gets).");
+      const deploys = options.deploys === undefined ? undefined : {
+        repo: options.deploys, site: options.site!, check: options.check, branches: options.branch ?? ["main"],
+        paths: options.paths!.split(",").map((part) => part.trim()).filter(Boolean)
+      };
+      const report = await api(options).importPastReleases(slug, { since, deploys, dryRun: options.dryRun }, { app: appStoreLookup, page: publicSiteReader, github: ghJson });
+      const added = report.lines.filter((line) => line.outcome === "added");
+      const count = (kind: string) => added.filter((line) => line.kind === kind).length;
+      print(options, report, () => [
+        `${report.dryRun ? "Would add" : "Added"} ${added.length} of ${report.lines.length} past ${report.lines.length === 1 ? "line" : "lines"} found from ${when(report.since)} to ${when(report.until)} (Pacific): ${count("release")} counted as releases, ${count("unchanged")} deploys that changed nothing a visitor gets, ${count("unknown")} unknown.`,
+        ...report.lines.map((line) => `  ${line.outcome === "already" ? "already recorded" : line.kind} ${line.channel} ${line.version.length === 40 ? line.version.slice(0, 7) : line.version}, live ${when(line.at)}: ${line.saw}`)
+      ]);
+    })());
+  common(releases.command("watch <slug>").description("Show or set how a project's releases are recognized")
+    .option("--app <bundleId>", "Its App Store app, by public bundle id")
+    .option("--country <cc>", "The App Store country to read (default us)")
+    .option("--site <url>", "A public https address of its website")
+    .option("--pattern <regex>", "With --site: a regular expression whose first (group) is the version the page serves (a new site with none: the page itself is compared, leaving out what changes on every visit)")
+    .option("--no-pattern", "With --site: drop the site's version pattern and compare the page itself")
+    .option("--clear", "Stop tracking this project's releases"))
+    .action((slug: string, options: Opts & { app?: string; country?: string; site?: string; pattern?: string | false; clear?: boolean }) => run(() => {
+      const loopApi = api(options);
+      let watches = loopApi.getProject(slug).settings.releases ?? [];
+      if (options.clear) watches = [];
+      if (options.pattern !== undefined && options.site === undefined) throw new Error("--pattern goes with --site.");
+      if (options.country !== undefined && options.app === undefined) throw new Error("--country goes with --app.");
+      // A place already watched is replaced (a new country or pattern), never listed twice.
+      const put = (watch: ReleaseWatch) => { watches = [...watches.filter((had) => channelOf(had) !== channelOf(watch)), watch]; };
+      if (options.app !== undefined) put({ kind: "app-store", bundleId: options.app, ...(options.country ? { country: options.country } : {}) });
+      if (options.site !== undefined) {
+        put(siteWatch(watches, options.site, options.pattern));
+      }
+      const changed = options.clear || options.app !== undefined || options.site !== undefined;
+      const settings = changed ? loopApi.updateSettings(slug, { releases: watches }) : loopApi.getProject(slug).settings;
+      const now = settings.releases ?? [];
+      print(options, { slug, releases: now }, () => now.length === 0 ? [`${slug}: not tracked.`] : [
+        `${slug} releases are recognized from:`,
+        ...now.map((watch) => watch.kind === "app-store" ? `  the App Store app ${watch.bundleId} (${watch.country ?? "us"})` : (watch.version !== undefined ? `  ${watch.url}, version found by /${watch.version}/` : `  ${watch.url}, by what the page serves (tokens and times left out)`))
+      ]);
     })());
 }

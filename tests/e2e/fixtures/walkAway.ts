@@ -104,7 +104,7 @@ export async function walkAwayHost(root: string, distDir: string, journey: keyof
     async poll() { return null; }
   };
   const source = createLoopSource(api, {
-    now: clock, visitsFile, conversationsDir: join(root, "conversations"),
+    now: clock, visitsFile, conversationsDir: join(root, "conversations"), threadsFile: join(root, "threads.jsonl"),
     launch: (code, revision, key) => api.launchBoardStep(code, { launcher, provider: "claude", spendCheck: () => ({ ok: true }) }, revision, key)
   });
   const handle = operatorAppHandler({ source, distDir });

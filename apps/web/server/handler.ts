@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
-import { HEALTH_PATH } from "../src/contract/health.ts";
+import { HEALTH_PATH, type HealthCheck } from "../src/contract/health.ts";
 import { cachedHostHealth } from "./hostHealth.ts";
 import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
@@ -30,11 +30,14 @@ import {
   type SessionStatus
 } from "../src/contract/session.ts";
 import type { SessionHub } from "./session.ts";
+import { MOMENT_CLAIM_PATH } from "../src/contract/moments.ts";
+import { checkMomentClaim } from "../../../src/loop/milestoneMoments.ts";
 import { PR_FLOW_ACT_PATH, PR_FLOW_OFF, PR_FLOW_PATH, checkPrAct } from "../src/contract/prFlow.ts";
 import type { PrFlow } from "./prFlow.ts";
 import { APP_UPDATE_OFF, APP_UPDATE_PATH } from "../src/contract/appUpdate.ts";
 import type { SelfRestart } from "./selfRestart.ts";
 import { ASSET_ROUTE, type AssetReader } from "./workspaceAssets.ts";
+import { PROJECT_ICON_PATH } from "./projectIcon.ts";
 import { ASK_ROUTE_PATH, MAX_PICTURES, MAX_PICTURE_BYTES, PICTURES_PATH, checkTurnInput } from "../src/contract/ask.ts";
 import type { PictureStore } from "./pictures.ts";
 import type { AskRouter } from "./askRoute.ts";
@@ -42,6 +45,7 @@ import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type Learne
 import type { LearnedStore } from "./learned.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
+import { LAB_SITE_COVER_PREFIX, LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, PAGE_ID, checkSiteChange } from "../src/contract/labSite.ts";
 import type { LabIdeas } from "./labIdeas.ts";
 import { LAB_IDEAS_ACT_PATH, LAB_IDEAS_PATH, LAB_IDEAS_PIC_PREFIX, LAB_IDEAS_SETTINGS_PATH, checkAddIdea, checkIdeaAct, checkIdeaName, checkIdeaSettings } from "../src/contract/labIdeas.ts";
 import { LIBRARY_ROUTE, newestFirst, type LibraryView } from "../src/contract/outputs.ts";
@@ -93,6 +97,8 @@ export interface OperatorHandlerOptions {
   labIdeas?: LabIdeas;
   /** The Library ledger in the workspace asset store (library.ts). Absent, GET /projects/<slug>/library answers that it is off. */
   library?: Pick<OutputLedger, "read">;
+  /** The workspace backup's line on the Health page. Absent, the page doesn't mention it. */
+  backupHealth?: () => HealthCheck;
   /** Each Project's shared draft (src/loop/drafts.ts). Absent, the /drafts routes answer that drafts are off. */
   drafts?: Pick<ProjectDrafts, "context" | "submit" | "setConsent" | "stamp">;
   /** How often a live draft stream looks for a change (draftStream.ts); 100 ms by default. */
@@ -141,7 +147,10 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
     if (refusal) return send(res, 403, { error: "forbidden", message: refusal });
     const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
     try {
-      if (req.method === "GET" && path === HEALTH_PATH) return send(res, 200, await cachedHostHealth());
+      if (req.method === "GET" && path === HEALTH_PATH) {
+        const health = await cachedHostHealth();
+        return send(res, 200, opts.backupHealth ? { ...health, access: [opts.backupHealth(), ...health.access] } : health);
+      }
       if (req.method === "GET" && path === COORDINATOR_STATUS_PATH) {
         const status: CoordinatorStatus = opts.coordinator?.status() ?? { live: false, persona: null };
         return send(res, 200, status.live ? { ...status, ...(opts.pictures ? { pictures: true } : {}), ...(opts.askRouter ? { route: true } : {}) } : status);
@@ -194,6 +203,18 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           }
           return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
         }
+      }
+      if (path === MOMENT_CLAIM_PATH) {
+        // REQ-11: pairing and presence come from the hub, never from the screen that asks. Presence proves no claim.
+        if (req.method !== "POST") return send(res, 405, { error: "invalid", message: "Use POST" });
+        const input = checkMomentClaim(await readJson(req));
+        if (typeof input === "string") throw new OperatorError("invalid", input);
+        const pairs = opts.session?.pairs() ?? [];
+        const present = new Set((opts.session?.devices() ?? []).map((d) => d.id));
+        const preferred = pairs.some((p) => p.stage.device === input.device);
+        const preferredPresent = pairs.some((p) => p.stage.device !== input.device && present.has(p.stage.device));
+        if (!source.claimMoment) return send(res, 200, { status: "recap-only", win: input.win, reason: "unavailable" });
+        return send(res, 200, await source.claimMoment(input, { preferred, preferredPresent }));
       }
       if (path === ACTIVATIONS_PATH) {
         if (!opts.governedActivations) return send(res, 200, { items: [], canApprove: false, unavailable: "Governed activations are unavailable" });
@@ -321,9 +342,12 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
             return send(res, 200, drafts.submit(input.project, input.input));
           }
           if (req.method === "POST" && path === DRAFTS_CONSENT_PATH) {
+            if (!req.headers.origin || opts.authenticateActivation?.(req) !== true) {
+              return send(res, 403, { error: "forbidden", message: "Only the verified operator can change capture consent. Use the signed-in Tailnet app or your terminal." });
+            }
             const input = checkDraftConsent(await readJson(req));
             if (typeof input === "string") throw new OperatorError("invalid", input);
-            return send(res, 200, drafts.setConsent(input.project, input.scope, input.state, "operator-app"));
+            return send(res, 200, drafts.setConsent(input.project, input.scope, input.state, "operator-app", input.first));
           }
         } catch (error) {
           if (error instanceof DraftRefusal) {
@@ -365,6 +389,42 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (path === LAB_IDEAS_ACT_PATH) return send(res, 200, await ideas.act(check(checkIdeaAct(body))));
         return send(res, 200, ideas.settings(check(checkIdeaSettings(body))));
       }
+      if (path === LAB_SITE_PATH || path === LAB_SITE_PREVIEW_PATH || path === LAB_SITE_PUBLISH_PATH || path.startsWith(LAB_SITE_COVER_PREFIX)) {
+        if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
+        if (path === LAB_SITE_PUBLISH_PATH && req.method === "POST") {
+          if (!req.headers.origin || req.headers["sec-fetch-site"] !== "same-origin" || opts.authenticateActivation?.(req) !== true) {
+            return send(res, 403, { error: "forbidden", message: "Open Your site over your Operator app's Tailscale address to publish as the verified operator." });
+          }
+          const body = (await readJson(req)) as Record<string, unknown> | null;
+          try {
+            if (body?.op === "review" && typeof body.address === "string" && (body.preview === undefined || typeof body.preview === "string")) {
+              return send(res, 200, await opts.lab.reviewPublish({ address: body.address, preview: body.preview }));
+            }
+            if (body?.op === "confirm" && typeof body.confirmation === "string") return send(res, 200, await opts.lab.confirmPublish(body.confirmation));
+            throw new OperatorError("invalid", "Review your site's changes before confirming Publish.");
+          } catch (error) {
+            if (error instanceof OperatorError) throw error;
+            throw new OperatorError("unavailable", "Publish couldn't read the Lab or its saved preview on this host.");
+          }
+        }
+        if (req.method === "POST" && path === LAB_SITE_PREVIEW_PATH) return send(res, 200, await opts.lab.sitePreview());
+        if (req.method === "GET" && path.startsWith(LAB_SITE_COVER_PREFIX)) {
+          const piece = path.slice(LAB_SITE_COVER_PREFIX.length);
+          const cover = PAGE_ID.test(piece) ? await opts.lab.siteCover(piece) : null;
+          if (!cover) return send(res, 404, { error: "not_found", message: "That piece has no picture: it shows its title card." });
+          res.setHeader("content-type", cover.type);
+          res.setHeader("cache-control", "private, max-age=86400");
+          res.setHeader("x-content-type-options", "nosniff");
+          return void res.end(cover.bytes);
+        }
+        if (req.method !== "POST" || path !== LAB_SITE_PATH) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        // An empty body opens Your site (bringing a Lab made earlier up to date); anything else is one change.
+        const body = (await readJson(req)) as Record<string, unknown> | null;
+        if (!body || body.op === undefined) return send(res, 200, await opts.lab.site());
+        const change = checkSiteChange(body);
+        if (typeof change === "string") throw new OperatorError("invalid", change);
+        return send(res, 200, await opts.lab.changeSite(change));
+      }
       if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH || path === LAB_PREVIEW_PATH || path === LAB_ASK_PATH) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
         if (req.method === "GET" && path === LAB_PATH) return send(res, 200, await opts.lab.view());
@@ -380,6 +440,8 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (path === LAB_ASK_PATH) return send(res, 200, await opts.lab.ask(check(checkLabAsk(body))));
         return send(res, 200, await opts.lab.graduate(check(checkGraduate(body))));
       }
+      const icon = req.method === "GET" ? PROJECT_ICON_PATH.exec(path) : null;
+      if (icon) return await sendProjectIcon(res, source, icon[1], url.searchParams.get("path"), url.searchParams.has("v"));
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
       const library = req.method === "GET" ? LIBRARY_ROUTE.exec(path) : null;
@@ -451,6 +513,23 @@ async function sendArtifact(res: ServerResponse, source: OperatorSource, cardId:
   res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("cache-control", "private, max-age=300");
+  res.end(found.bytes);
+}
+
+/**
+ * A Project's own icon (projectIcon.ts): an image file inside its folder,
+ * never one outside it. Same guards as a card picture, so an SVG opened on
+ * its own can't run in the app's origin. An address with `v` names one
+ * version of the file, so the browser may keep it for a day.
+ */
+async function sendProjectIcon(res: ServerResponse, source: OperatorSource, slug: string, path: string | null, versioned: boolean): Promise<void> {
+  const found = source.readProjectIcon ? await source.readProjectIcon(slug, path) : null;
+  if (!found) return send(res, 404, { error: "not_found", message: "This project has no such icon" });
+  res.statusCode = 200;
+  res.setHeader("content-type", found.type);
+  res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("cache-control", versioned ? "private, max-age=86400" : "private, max-age=300");
   res.end(found.bytes);
 }
 

@@ -128,6 +128,8 @@ export interface PlanDraftInput {
   /** Steps run one after another (each waits on the one before) unless false. */
   inOrder?: boolean;
   module?: string | null;
+  /** What the operator asked for that this plan doesn't deliver, one per line (notBuilt.ts). */
+  leavesOut?: string[];
 }
 
 export const MAX_PLAN_STEPS = 12;
@@ -144,6 +146,7 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   const isLines = (v: unknown) => Array.isArray(v) && v.every((line) => typeof line === "string");
   if (typeof input.title !== "string" || typeof input.outcome !== "string") throw new Error("A plan needs a title and an outcome, as text.");
   if (!isLines(input.acceptance)) throw new Error("\"Done when\" must be a list of lines.");
+  if (input.leavesOut !== undefined && !isLines(input.leavesOut)) throw new Error("What the plan leaves out must be a list of lines.");
   if (!Array.isArray(input.steps) || !input.steps.every((step) => step && typeof step.title === "string" && isLines(step.acceptance)))
     throw new Error("Each step needs a title and a list of criteria.");
   const title = requireText(input.title, "Plan title");
@@ -156,6 +159,9 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
   if (acceptance.length === 0) throw new Error("A plan needs at least one \"Done when\" check.");
   if (acceptance.length > PLAN_LIMITS.checks) throw new Error(`A plan holds at most ${PLAN_LIMITS.checks} "Done when" checks.`);
   acceptance.forEach((line) => long(line, PLAN_LIMITS.line, "A \"Done when\" check"));
+  const leavesOut = (input.leavesOut ?? []).map((line) => line.trim()).filter(Boolean);
+  if (leavesOut.length > PLAN_LIMITS.checks) throw new Error(`Name at most ${PLAN_LIMITS.checks} things the plan leaves out.`);
+  leavesOut.forEach((line) => long(line, PLAN_LIMITS.line, "Something the plan leaves out"));
   if (input.steps.length === 0) throw new Error("A plan needs at least one step.");
   if (input.steps.length > MAX_PLAN_STEPS) throw new Error(`A plan holds at most ${MAX_PLAN_STEPS} steps; split it into two plans.`);
   input.steps.forEach((step, i) => {
@@ -179,6 +185,9 @@ export function draftPlan(project: LoopProject, input: PlanDraftInput, now: Date
     empty.updatedAt = now.toISOString();
   }
   plan.acceptance = acceptance;
+  // Left unsaid, an earlier save's gaps stay: only an explicit empty list clears them.
+  if (leavesOut.length > 0) plan.leavesOut = leavesOut;
+  else if (input.leavesOut) delete plan.leavesOut;
   plan.source ??= { kind: "coordinator" };
   let previous: LoopTask | null = null;
   for (const step of input.steps) {
@@ -293,6 +302,11 @@ export function revisePlan(project: LoopProject, planId: string, input: PlanRevi
 
 const busy = (task: LoopTask) => task.status === "running" || task.status === "needs-you";
 
+export function activeAgentTasks(project: LoopProject, planId: string): LoopTask[] {
+  return project.tasks.filter((task) => task.planId === planId && !task.withdrawn && !isOperatorTask(task)
+    && (task.status === "ready" || task.status === "running"));
+}
+
 /** Turns an exploring proposal into a draft plan. The plan still needs approval. */
 export function promoteProposal(project: LoopProject, proposalId: string, input: { outcome?: string } = {}, now: Date = new Date()): LoopPlan {
   const proposal = project.proposals.find((item) => item.id === proposalId);
@@ -314,6 +328,12 @@ export function setPlanStatus(project: LoopProject, planId: string, status: Loop
   const plan = requirePlan(project, planId);
   // A parked plan keeps the state it was parked in until it comes back (planBurner.ts).
   if (plan.parked && status !== "done" && status !== plan.status) throw new Error(`"${plan.title}" is on the back burner. Bring it back first to change it.`);
+  if (status === "done") {
+    const active = activeAgentTasks(project, planId);
+    if (active.length) {
+      throw new Error(`Cannot mark "${plan.title}" done while these agent tasks are ready or running: ${active.map((task) => task.title).join(", ")}.`);
+    }
+  }
   if (status === "approved") {
     const tasks = project.tasks.filter((task) => task.planId === plan.id);
     if (tasks.length === 0) throw new Error(`Plan ${plan.id} has no tasks; add at least one before approving.`);
@@ -595,7 +615,7 @@ export function nextReadyTaskIn(project: LoopProject, planId: string, eligible?:
       if (operatorStepOpen(task)) return null;
       continue;
     }
-    if (task.status !== "ready" || task.acceptance.length === 0 || task.withdrawn) continue;
+    if (task.status !== "ready" || task.onHold || task.acceptance.length === 0 || task.withdrawn) continue;
     if (eligible && !eligible(task)) continue;
     if (waitsForVisionProof(project, task, plan?.title)) continue;
     // A dependency the operator skipped no longer holds anything up: the plan moves on without it.
@@ -683,7 +703,7 @@ export function taskHolds(project: LoopProject, env = process.env): Map<string, 
       waits.set(task, deps);
     }
     for (const target of waits.keys()) {
-      if (target.status !== "ready" || isOperatorTask(target) || !target.acceptance.length || isHostDeployTask(project, target, env)) continue;
+      if (target.status !== "ready" || target.onHold || isOperatorTask(target) || !target.acceptance.length || isHostDeployTask(project, target, env)) continue;
       const seen = new Set<string>();
       const pending = [target];
       while (pending.length) {
@@ -698,6 +718,7 @@ export function taskHolds(project: LoopProject, env = process.env): Map<string, 
         let key = task.id;
         let label = `"${task.title}" (${task.status === "done" ? "awaiting merge" : task.status})`;
         if (isOperatorTask(task)) label = `your step "${task.title}" (on the Focus Board)`;
+        else if (task.onHold) label = `"${task.title}" (left for now, as you chose)`;
         else if (task.status === "ready" && isHostDeployTask(project, task, env)) label = `"${task.title}" (launch on the Focus Board)`;
         else if (task.status === "ready" && conflict) {
           key = plan.id;

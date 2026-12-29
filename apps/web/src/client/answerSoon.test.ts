@@ -78,6 +78,26 @@ describe("one-tap answers with Undo", () => {
     expect(answerStateOf("c1")).toBeNull();
   });
 
+  it("keeps the group intact when a member tries to enqueue a second answer", async () => {
+    let finish!: () => void;
+    const sendGroup = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const sendSingle = vi.fn(async () => {});
+    answerSoon({ ...pick("cause:bill"), members: ["c1", "c2"] }, sendGroup);
+    expect(answerSoon(pick("c2"), sendSingle)).toBe(false);
+    expect(answerStateOf("c2")?.kind).toBe("waiting");
+    const sent = sendNow("c1");
+    expect(answerStateOf("c2")?.kind).toBe("sending");
+    expect(answerSoon(pick("c2"), sendSingle)).toBe(false);
+    expect(undoAnswer("c2")).toBe(false);
+    finish();
+    await sent;
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect(sendGroup).toHaveBeenCalledTimes(1);
+    expect(sendSingle).not.toHaveBeenCalled();
+    expect(answerStateOf("c1")).toBeNull();
+    expect(answerStateOf("c2")).toBeNull();
+  });
+
   it("leaving the page sends what is still waiting", async () => {
     const a = vi.fn(async () => {});
     const b = vi.fn(async () => {});

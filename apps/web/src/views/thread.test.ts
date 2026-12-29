@@ -24,9 +24,10 @@ import { ThreadView, forwardedIn, turnIn } from "./ThreadView.tsx";
 import { HistoryView } from "./Conversation.tsx";
 import { RoomView } from "./Room.tsx";
 import { NARROW, threadShowsRoom, type FullProject } from "./Project.tsx";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const SLUG = "ppn";
-const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const css = appCss();
 const tokens = readFileSync(fileURLToPath(new URL("../styles/tokens.css", import.meta.url)), "utf8");
 
 const wrap = (source: OperatorSource, el: ReactElement) => renderToStaticMarkup(createElement(SourceProvider, { source, children: createElement(TalkProvider, { children: el }) }));
@@ -524,6 +525,39 @@ describe("calm and quick (pmark, 2026-12-20)", () => {
     expect(forwardedIn([op("Please   make it SHORTER today")], t, { ...s.project, tasks: [{ ...task, ask: "make it shorter" }] })?.from).toContain("General");
     expect(forwardedIn([by("rowan", "Earlier"), said], t, { ...s.project, tasks: [{ ...task, ask: "Make it shorter" }] })).toBeNull();
     expect(forwardedIn([said], summary({ about: { kind: "topic", id: "general" } }), s.project)).toBeNull();
+  });
+
+  it("heads each thread a turn handed out with the words it was asked with, from its Started-from line", async () => {
+    const s = await setting();
+    const task = s.project.tasks[0];
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === task.id ? { ...x, ask: "Finish the demos, fix the copy and build the import" } : x)) };
+    const thread = { key: `task:${task.id}`, title: task.title };
+    const pill = msg({ kind: "system" }, "Started from [General](#/p/ppn/thread/topic%3Ageneral)", { thread });
+    const note = msg({ kind: "system" }, "Started “Finish the demos” with Ellis", { thread });
+    const later = msg({ kind: "operator" }, "Make the first one shorter", { thread });
+    const t = summary({ key: thread.key, about: { kind: "task", id: task.id }, title: task.title });
+    expect(forwardedIn([pill, note], t, project)).toEqual({ said: pill.id, pill: pill.id, from: "[General](#/p/ppn/thread/topic%3Ageneral)", words: "Finish the demos, fix the copy and build the import" });
+    // Words typed in the thread later don't take the card's place.
+    expect(forwardedIn([pill, note, later], t, project)?.said).toBe(pill.id);
+    // Someone speaking first: nothing was forwarded.
+    expect(forwardedIn([by("rowan", "Earlier"), pill], t, project)).toBeNull();
+    const html = wrap(s.source, createElement(ThreadView, { project, people: s.people, thread: t, messages: [pill, note, later], cards: new Map(), coordinator: "rowan", onClose: () => {} }));
+    expect(html).toContain('data-speaker="forwarded"');
+    expect(html).toContain("Finish the demos, fix the copy and build the import");
+    expect(visible(html)).not.toContain("Started from");
+  });
+
+  it("hangs the threads a reply started under it, each opening its thread, with its state", async () => {
+    const s = await setting();
+    const [a, b] = s.project.tasks;
+    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === a.id ? { ...x, status: "running" as const, openCardId: null } : x.id === b.id ? { ...x, status: "ready" as const, openCardId: null } : x)) };
+    const reply: ConversationMessage = { ...by("rowan", "I'm starting all of it now."), parts: [{ kind: "text", text: "I'm starting all of it now." }, { kind: "started", tasks: [a.id, b.id] }] };
+    const html = wrap(s.source, createElement(HistoryView, { project, people: s.people, messages: [reply], cards: [], threads: [] }));
+    expect(html).toContain('aria-label="Threads it started"');
+    expect(html).toContain(`href="#/p/ppn/thread/task%3A${a.id}"`);
+    expect(html).toContain(`href="#/p/ppn/thread/task%3A${b.id}"`);
+    expect(html.indexOf(a.title)).toBeLessThan(html.indexOf(b.title));
+    expect(html).toMatch(/data-status="working"[\s\S]*data-status="waiting"/);
   });
 
   it("draws the words just sent, and the reply as it streams, only in the thread they were sent in", () => {

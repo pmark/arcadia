@@ -1,0 +1,80 @@
+/* ---------- Card patterns ---------- */
+.card-surface {
+  position: relative;
+  isolation: isolate;
+}
+
+:root,
+[data-room-sky] {
+  --card-pattern-image: url("./patterns/interlocking-waves.svg");
+  --card-pattern-size: 48px 32px;
+}
+
+[data-room-sky="morning-calm"],
+[data-room-sky="encore"] {
+  --card-pattern-image: url("./patterns/tall-waves.svg");
+  --card-pattern-size: 36px 56px;
+}
+
+[data-room-sky="olivine"],
+[data-room-sky="trail"] {
+  --card-pattern-image: url("./patterns/cube-maze.svg");
+  --card-pattern-size: 48px 56px;
+}
+
+/* Paint above the card background and below its contents. Inverse ink makes
+   these lines lighter in light mode and darker in dark mode. */
+.card-pattern,
+.card-shimmer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.card-pattern {
+  background-color: var(--color-ink-inverse);
+  opacity: 0.48;
+  -webkit-mask-image: var(--card-pattern-image);
+  mask-image: var(--card-pattern-image);
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-size: var(--card-pattern-size);
+  mask-size: var(--card-pattern-size);
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
+}
+
+.reading-card .reading {
+  margin: 0;
+}
+
+.card-shimmer {
+  overflow: hidden;
+}
+
+.card-shimmer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 35%, color-mix(in srgb, var(--color-ink-inverse) 22%, transparent) 50%, transparent 65%);
+  animation: card-shimmer-sweep 1.8s linear infinite;
+  will-change: transform;
+}
+
+.card-shimmer[data-wide]::before {
+  animation-duration: 2.4s;
+}
+
+@keyframes card-shimmer-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-shimmer::before {
+    animation: none;
+    display: none;
+  }
+}

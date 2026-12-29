@@ -11,8 +11,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { contrast, hexToRgb } from "../design/brand.ts";
 import { ROOM_SKIES, roomSkyTable, type SkyName } from "../design/rooms.ts";
+import { appCss } from "../../scripts/css-sources.mjs";
 
-const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+const css = appCss();
 const tokens = readFileSync(fileURLToPath(new URL("../styles/tokens.css", import.meta.url)), "utf8");
 const html = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8");
 

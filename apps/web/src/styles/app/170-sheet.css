@@ -1,0 +1,41 @@
+/* ---------- Sheet (overlay) ---------- */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--elevation-overlay-z);
+  background: var(--color-surface-scrim);
+  animation: fade-in var(--motion-duration-quick) var(--motion-ease-enter);
+}
+.sheet:focus {
+  outline: none;
+}
+.sheet {
+  position: fixed;
+  z-index: calc(var(--elevation-overlay-z) + 1);
+  right: var(--space-gap-related);
+  top: var(--space-gap-related);
+  bottom: var(--space-gap-related);
+  width: min(560px, calc(100vw - var(--space-gap-group)));
+  overflow: auto;
+  padding: var(--space-inset-sheet);
+  border-radius: var(--radius-sheet);
+  background: linear-gradient(var(--tint-cast), var(--tint-cast)), var(--color-surface-raised);
+  backdrop-filter: blur(var(--blur-chrome));
+  box-shadow: var(--elevation-overlay-shadow);
+  animation: sheet-in var(--motion-duration-settle) var(--motion-ease-enter);
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateX(8%);
+    opacity: 0;
+  }
+}
+.doc-body {
+  white-space: pre-wrap;
+  font-family: var(--type-body-family);
+}

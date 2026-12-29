@@ -19,8 +19,11 @@ const projectSlug = (value: unknown) => typeof value === "string" && /^[a-z0-9][
 const planStatuses = new Set(["draft", "approved", "paused", "done"]);
 const taskStatuses = new Set(["ready", "running", "needs-you", "done", "failed", "skipped"]);
 
+const replyWait = (value: unknown) => optional(value, (waiting) => record(waiting) && string(waiting.who) && Number.isInteger(waiting.part));
+
 function parked(value: unknown, after: "plan" | "step"): boolean {
   if (!record(value) || !string(value.at) || !optional(value.why, string) || !record(value.wake)) return false;
+  if (!replyWait(value.waitingOn)) return false;
   const wake = value.wake;
   return wake.kind === "room" || wake.kind === "someday" ||
     (wake.kind === "date" && string(wake.on)) || (wake.kind === "after" && string(wake[after]));
@@ -29,7 +32,8 @@ function parked(value: unknown, after: "plan" | "step"): boolean {
 function instructions(value: unknown): boolean {
   return rows(value, (line) => record(line) && string(line.text) && optional(line.link, string) &&
     optional(line.command, string) && optional(line.check, string) && optional(line.undo, string) &&
-    optional(line.minutes, Number.isFinite));
+    optional(line.minutes, Number.isFinite) &&
+    optional(line.message, (message) => record(message) && string(message.to) && string(message.body)));
 }
 
 function attempt(value: unknown): boolean {
@@ -61,14 +65,15 @@ export function readWorkProject(store: LoopStore, slug: string) {
 function boardStep(step: unknown): boolean {
   return record(step) && projectSlug(step.project) && string(step.code) && string(step.title) && string(step.group) && string(step.detail) &&
     (step.kind === "you" || step.kind === "agent" || step.kind === "agent-mac") &&
-    optional(step.parked, (value) => parked(value, "step")) && optional(step.instructions, instructions) &&
+    optional(step.parked, (value) => parked(value, "step")) && optional(step.cameBack, (back) => record(back) && replyWait(back.waitingOn)) && optional(step.instructions, instructions) &&
     optional(step.checked, (checks) => rows(checks, Number.isInteger)) &&
     optional(step.taskId, string) && optional(step.planTask, string) && optional(step.doneAt, string) &&
     optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url) && optional(pr.title, string))) &&
     optional(step.deploys, (deploys) => rows(deploys, (deploy) => record(deploy) && string(deploy.taskId) &&
       string(deploy.title) && string(deploy.ship) && rows(deploy.prs, string))) &&
     optional(step.prs, (links) => rows(links, string)) && optional(step.acceptance, (criteria) => rows(criteria, string)) &&
-    optional(step.waitRevision, string) && optional(step.waitScopeRevision, string);
+    optional(step.waitRevision, string) && optional(step.waitScopeRevision, string) &&
+    optional(step.customerHarm, string) && optional(step.waitingCost, string);
 }
 
 function workBoard(stateDir: string, writing = false) {
@@ -90,7 +95,9 @@ function workBoard(stateDir: string, writing = false) {
     const projects = board.projects.filter((entry) => (record(entry) && projectSlug(entry.slug) && string(entry.title) &&
       optional(entry.goal, string) && optional(entry.repo, string) &&
       (entry.stand === undefined || rows(entry.stand, string))) || reject(entry, "slug"))
-      .map((entry) => entry.stand === undefined ? { ...entry, stand: [] } : entry);
+      
+      // The same row, not a copy, so what a refresh writes on it is saved.
+      .map((entry) => entry.stand === undefined ? Object.assign(entry, { stand: [] }) : entry);
     const steps = board.steps.filter((step) => boardStep(step) || reject(step, "project"));
     return { stored: board, board: { ...board, projects, steps }, unknown, damagedProjects };
   } catch (error) {

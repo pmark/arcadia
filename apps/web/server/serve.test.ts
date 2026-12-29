@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { ASK_WAITER_GONE_MS } from "../../../src/loop/tick.ts";
+import { PRODUCT_HEALTH_INTERVAL_MS } from "../../../src/loop/productHealth.ts";
 import * as sync from "../../../src/loop/syncMain.ts";
 import * as restart from "./selfRestart.ts";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
@@ -44,6 +46,56 @@ describe("arcadia loop serve", () => {
     }
   });
 
+  it("holds a supervised restart while a running worker's permission request can still be answered, and only then", async () => {
+    const { api, stateDir } = loop();
+    const asks = join(stateDir, "runs", "w1", "asks");
+    mkdirSync(asks, { recursive: true });
+    const plan = api.addPlan("demo", { title: "P", outcome: "o" });
+    const task = api.addTask("demo", { planId: plan.id, title: "T", acceptance: ["works"] });
+    const setTask = (status: "running" | "failed", endedAt: string | null) =>
+      api.store.updateProject("demo", (project) => {
+        const t = project.tasks.find((item) => item.id === task.id)!;
+        t.status = status;
+        t.attempts = [{ id: "att_1", persona: "ellis", workerId: "w1", startedAt: new Date().toISOString(), endedAt, outcome: null, summary: null, links: [] }] as unknown as typeof t.attempts;
+      });
+    const ask = (id: string, untouchedMs = 0) => {
+      const file = join(asks, `${id}.json`);
+      writeFileSync(file, JSON.stringify({ tool: "Bash", input: { command: "ls" }, at: new Date().toISOString() }));
+      const at = new Date(Date.now() - untouchedMs);
+      utimesSync(file, at, at);
+    };
+    const supervisor = vi.spyOn(restart, "createSelfRestart");
+    try {
+      const served = await serveOperatorApp({
+        api, stateDir, port: 0,
+        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" }
+      });
+      try {
+        const [opts] = supervisor.mock.calls[0];
+        setTask("running", null);
+        expect(opts.waitingOn!()).toEqual([]);
+        ask("abandoned", ASK_WAITER_GONE_MS + 60_000);
+        expect(opts.busy()).toBe(false);
+        ask("one");
+        expect(opts.waitingOn!()).toEqual(["an open permission request"]);
+        ask("two");
+        expect(opts.waitingOn!()).toEqual(["2 open permission requests"]);
+        expect(opts.busy()).toBe(true);
+        writeFileSync(join(asks, "one.answer.json"), JSON.stringify({ behavior: "deny", by: "timeout" }));
+        writeFileSync(join(asks, "two.answer.json"), JSON.stringify({ behavior: "allow", by: "operator" }));
+        expect(opts.busy()).toBe(false);
+        ask("three");
+        expect(opts.busy()).toBe(true);
+        setTask("failed", new Date().toISOString()); // its worker ended: nobody can use an answer
+        expect(opts.busy()).toBe(false);
+      } finally {
+        await new Promise((r) => served.server.close(r));
+      }
+    } finally {
+      supervisor.mockRestore();
+    }
+  });
+
   it("continues pulling later projects if the app restart check fails", async () => {
     const { api, stateDir } = loop();
     const first = mkdtempSync(join(tmpdir(), "app-"));
@@ -73,6 +125,26 @@ describe("arcadia loop serve", () => {
     } finally {
       supervisor.mockRestore();
       pull.mockRestore();
+    }
+  });
+
+  it("asks whether the night is quiet for the PR flow's pings and for the worker watch", async () => {
+    const { api, stateDir } = loop();
+    const flowQuiet = vi.fn(() => true);
+    const watchQuiet = vi.fn(() => true);
+    const served = await serveOperatorApp({
+      api, stateDir, port: 0, watchEveryMs: 50, log: () => {},
+      env: { ARCADIA_OPERATOR_APP: "1" },
+      launch: { launcher: new FakeLauncher(), provider: "claude", notify: () => {}, quietNow: watchQuiet },
+      prFlow: { everyMinutes: 10, list: async () => [], ping: () => {}, quietNow: flowQuiet }
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(flowQuiet).toHaveBeenCalled();
+        expect(watchQuiet).toHaveBeenCalled();
+      });
+    } finally {
+      await new Promise((r) => served.server.close(r));
     }
   });
 
@@ -272,6 +344,51 @@ describe("refreshing the Focus Board over HTTP", () => {
       board = await (await post(`${served.url}api/v1/board/refresh`)).json();
       expect(board.steps[0]).toMatchObject({ doneBy: "merged", doneAt: "2026-12-11T04:00:00Z" });
       expect(api.status().gate.state).toBe("disabled");
+    } finally {
+      await new Promise((r) => served.server.close(r));
+    }
+  });
+
+  it("samples product health at startup and every five minutes with board refresh off", async () => {
+    const { api, stateDir } = loop();
+    const check = vi.fn(async () => {});
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const served = await serveOperatorApp({
+        api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" },
+        productHealth: { check, everyMs: PRODUCT_HEALTH_INTERVAL_MS }
+      });
+      try {
+        expect(check).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+        expect(check).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(check).toHaveBeenCalledTimes(2);
+      } finally {
+        await new Promise((resolve) => served.server.close(resolve));
+      }
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads releases on the refresh timer, and a failed read only logs", async () => {
+    const { api, stateDir } = loop();
+    api.importBoard(withPr);
+    let reads = 0;
+    const lines: string[] = [];
+    const releases = async () => {
+      reads += 1;
+      throw new Error("The App Store answered 503.");
+    };
+    const reader = async (url: string) => ({ url, repo: "acme/docs", number: 5, title: "Docs", state: "open" as const, checks: "passing" as const, mergeable: "clean" as const, mergedAt: null });
+    const served = await serveOperatorApp({ api, stateDir, port: 0, env: { ARCADIA_OPERATOR_APP: "1" }, refresh: { reader, releases, everyMinutes: 15 }, log: (line) => lines.push(line) });
+    try {
+      for (let i = 0; i < 40 && !lines.some((line) => line.startsWith("Reading releases")); i += 1) await new Promise((r) => setTimeout(r, 25));
+      expect(reads).toBe(1);
+      expect(lines).toContain("Reading releases failed: The App Store answered 503.");
     } finally {
       await new Promise((r) => served.server.close(r));
     }

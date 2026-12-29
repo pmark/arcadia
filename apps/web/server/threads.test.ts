@@ -132,13 +132,13 @@ describe("work Rowan starts takes the turn into its thread", () => {
   };
 
   /** A host whose log is the source's own conversation, with Rowan's verbs on. */
-  async function post(body: { text: string; about?: About }) {
+  async function post(body: { text: string; about?: About }, runtime: CoordinatorRuntime = rowanStarts) {
     let append: (m: ConversationMessage) => void = () => {};
     const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
     const log = { append: (m: ConversationMessage) => append(m) };
     const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "coordinator-actions.jsonl");
     const actions = createCoordinatorActions({ source, log, pulls, reviews, allowedRepos: async () => [], logFile, settleMs: 0 });
-    const coordinator = createCoordinatorChat({ source, log, runtime: rowanStarts, actions });
+    const coordinator = createCoordinatorChat({ source, log, runtime, actions });
     const before = new Set((await source.conversation(SLUG)).map((m) => m.id));
     // The turn's response in memory: no port to listen on.
     const res = Object.assign(new EventEmitter(), {
@@ -200,5 +200,41 @@ describe("work Rowan starts takes the turn into its thread", () => {
     const left = all.filter((m) => m.thread?.key === `card:${card.id}` && said.some((s) => s.id === m.id));
     expect(left).toHaveLength(1);
     expect(left[0]).toMatchObject({ from: { kind: "system" }, parts: [{ kind: "text", text: `Carried on in [${TITLE}](#/p/${SLUG}/thread/task%3A${task.id})` }] });
+  });
+
+  it("a message that starts several tasks keeps its words and the reply in the room, lists each new thread under the reply, and opens each with a line back", async () => {
+    const OTHERS = ["Finish homepage demo sequences", "Build site replacement copy import"];
+    /** Rowan as a script: three separate pieces of work from one message (Claude Projects' fan-out). */
+    const rowanFansOut: CoordinatorRuntime = {
+      async *turn(input) {
+        yield { kind: "session", id: "s1" };
+        const start = input.actions!.find((a) => a.name === "start_task")!;
+        for (const title of [TITLE, ...OTHERS]) await start.run({ title, acceptance: "It is done", persona: "ellis", quote: "Please fix it" });
+        yield { kind: "done", text: "I'm starting all three now; each has its own thread." };
+      }
+    };
+    const { source, said, all } = await post({ text: WORDS }, rowanFansOut);
+    const tasks = (await source.project(SLUG)).tasks;
+    const ids = [TITLE, ...OTHERS].map((title) => tasks.find((t) => t.title === title)!.id);
+
+    // The words and the reply stay in General, once each; the reply lists the three threads in order.
+    const operator = said.filter((m) => m.from.kind === "operator");
+    expect(operator).toHaveLength(1);
+    expect(operator[0].thread?.key).toBe("topic:general");
+    const reply = said.find((m) => m.from.kind === "persona")!;
+    expect(reply.thread?.key).toBe("topic:general");
+    expect(reply.parts.find((p) => p.kind === "started")).toEqual({ kind: "started", tasks: ids });
+
+    // Each new thread opens with where it came from, then its start note; none holds the words.
+    for (const id of ids) {
+      const opened = all.filter((m) => m.thread?.key === `task:${id}`);
+      expect(opened[0]).toMatchObject({ from: { kind: "system" }, parts: [{ kind: "text", text: `Started from [General](#/p/${SLUG}/thread/topic%3Ageneral)` }] });
+      expect(opened.some((m) => m.from.kind === "operator")).toBe(false);
+      expect(opened.some((m) => m.parts.some((p) => p.kind === "text" && /^Started “/.test(p.text)))).toBe(true);
+    }
+
+    // The room lists all three threads, and General with the words and the reply.
+    const keys = (await source.threads!(SLUG)).threads.map((t) => t.key);
+    for (const id of ids) expect(keys).toContain(`task:${id}`);
   });
 });

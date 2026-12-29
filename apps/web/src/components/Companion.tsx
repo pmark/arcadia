@@ -690,7 +690,8 @@ function latestPer(unread: { slug: string; message: ConversationMessage }[]) {
   return [...by.values()].reverse();
 }
 
-function Line({ message, people, fresh = false, cardTitle }: { message: ConversationMessage; people: Persona[]; fresh?: boolean; cardTitle: (id: string) => string | undefined }) {
+/** One message as a compact bubble. */
+export function Line({ message, people, fresh = false, cardTitle }: { message: ConversationMessage; people: Persona[]; fresh?: boolean; cardTitle: (id: string) => string | undefined }) {
   const from = message.from;
   const who = from.kind === "persona" ? (people.find((p) => p.id === from.persona)?.name ?? from.persona) : from.kind === "operator" ? "You" : "Arcadia";
   return (

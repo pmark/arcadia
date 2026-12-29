@@ -54,7 +54,8 @@ export function fixtureLab(): LabClient {
       { number: 3, title: "Build the Tide clock experiment", url: "https://github.com/octocat/lab/pull/3", experiments: ["tide-clock"] },
       { number: 4, title: "Count by twos", url: "https://github.com/octocat/lab/pull/4", experiments: ["hello"] }
     ],
-    copies: [{ id: "0123456789ab", branch: "loop/task_hello-att_1", subject: "Make the counter bounce", at: "2026-12-16T10:00:00Z" }]
+    copies: [{ id: "0123456789ab", branch: "loop/task_hello-att_1", subject: "Make the counter bounce", at: "2026-12-16T10:00:00Z" }],
+    site: true
   };
   return {
     view: async () => view,

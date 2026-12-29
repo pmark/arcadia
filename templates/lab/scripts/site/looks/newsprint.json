@@ -1,0 +1,7 @@
+{
+  "label": "Newsprint",
+  "about": "Ink on warm paper: heavy headlines, thin rules, square corners.",
+  "scheme": "light",
+  "colors": { "paper": "#fbf2e1", "ink": "#1c1814", "soft": "#4d4338", "rule": "#1c1814", "accent": "#1530d6", "onAccent": "#ffffff", "tile": "#fbf2e1", "tileInk": "#1c1814", "drawn": "#1c1814", "drawnInk": "#fbf2e1" },
+  "shape": { "radius": "0", "buttonRadius": "0", "gap": "1.25rem", "cardRule": "2px", "pad": "0.75rem 0 0", "rule": "2px", "headingWeight": "900", "headingTracking": "-0.03em", "mastheadCase": "uppercase" }
+}

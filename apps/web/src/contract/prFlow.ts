@@ -18,6 +18,17 @@ export type FlowReview =
   | { state: "running"; startedAt: string }
   | { state: "pass" | "blocking" | "failed"; at: string; summary: string };
 
+/** A change that was merged: read back from GitHub, or merged here. Never guessed from a pull request leaving the list. */
+export interface FlowLanded {
+  repo: string;
+  number: number;
+  title: string;
+  /** The Project it belongs to, or null when none here owns its repository. */
+  project: string | null;
+  /** When Arcadia merged it or first saw it merged. */
+  at: string;
+}
+
 export interface FlowPr {
   repo: string;
   number: number;
@@ -42,6 +53,10 @@ export interface FlowPr {
   since: string;
   waitingMinutes: number;
   fixing?: boolean;
+  /** Not ready yet, and its merge will be the operator's once it is. Absent when Arcadia merges it, or can't tell. */
+  forOperator?: boolean;
+  /** The Project whose repository this is, or null when none here owns it. Absent from older hosts. */
+  project?: string | null;
 }
 
 export interface PrFlowView {
@@ -63,6 +78,8 @@ export interface PrFlowView {
   repos: string[];
   /** Why the last sweep fell short, e.g. a repository gh couldn't read. */
   problems: string[];
+  /** What merged in the last week, newest first. Absent from older hosts. */
+  landed?: FlowLanded[];
 }
 
 export const PR_FLOW_OFF: PrFlowView = { on: false, sweptAt: null, prs: [], waiting: 0, oldestMinutes: 0, rung: 0, canFix: false, autoMerge: false, repos: [], problems: [] };
@@ -96,6 +113,9 @@ export function checkPrAct(body: unknown): PrActInput | string {
   return { move, repo: b.repo.toLowerCase(), number: b.number, headSha: b.headSha };
 }
 
+/** How a hold is put on record: a draft with "on hold" in its title. Arcadia leaves it a draft (src/loop/prFlow.ts HOLD_WORDS); an unfinished one is only a draft. */
+export const onHold = (pr: Pick<FlowPr, "draft" | "title">): boolean => pr.draft && /\bon hold\b/i.test(pr.title);
+
 export const STAGE_WORD: Record<FlowStage, string> = {
   ready: "ready to merge",
   stale: "stale",
@@ -128,9 +148,9 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
 }
 
 /** The sheet's merge-everything button, worded as said aloud: "Merge both", "Merge all 3". */
-export function mergeAllWords(count: number, armed = false): string {
+export function mergeAllWords(count: number, armed = false, verb: "Merge" | "Launch" = "Merge"): string {
   const which = count === 2 ? "both" : `all ${count}`;
-  return armed ? `Tap again to merge ${which}` : `Merge ${which}`;
+  return armed ? `Tap again to ${verb.toLowerCase()} ${which}` : `${verb} ${which}`;
 }
 
 export function formatWait(minutes: number): string {

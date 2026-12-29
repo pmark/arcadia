@@ -2722,6 +2722,18 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `launch <code>` | Launch one Focus Board agent step now; the loop's stop, caps and spend guard still hold (`--harness`, `--provider`, `--worker`; see [Loop workers](#loop-workers-a-harness-or-a-custom-command)). |
 | `serve` | Serve the operator web app on `127.0.0.1:3031` (needs `ARCADIA_OPERATOR_APP=1`; the coordinator chat also needs `ARCADIA_COORDINATOR_CHAT`, the phone-and-screen session `ARCADIA_OPERATOR_SESSION=1`; `--port`, `--allow-host`). |
 
+### Releases that reached customers
+
+`arcadia loop releases` keeps the host's record of which releases reached customers. See [loop.md](loop.md) "Releases that reached customers".
+
+| Verb | Purpose |
+| --- | --- |
+| `releases [--since <date>]` | Which releases reached customers, by product (default: the last seven days), from the host's record alone. A bare day starts at midnight Pacific. A project that says nothing about its releases shows "not tracked", never 0. |
+| `releases weeks` | This week's releases by product with a link to each, the four weeks before, and finished work not yet with customers, with who it waits on (you, Arcadia or someone outside) and since when. The same read as the Operator's Releases page (`#/releases`). |
+| `releases check` | Read each tracked project's App Store listing (Apple's public lookup) and public sites once, and append new releases to the record. No sign-in, key or deploy. |
+| `releases import <slug>` | Add past releases from public evidence, read only: each watched app's App Store version history, and with `--deploys <owner/name> --site <watched url> --paths <list>` (`--branch`, `--check`) the site's production deploy checks on GitHub. A deploy that changed nothing a visitor gets isn't counted; one that can't be judged is listed as unknown. Each line is marked as added later; running it again adds nothing. `--since` (default four weeks ago), `--dry-run`. See docs/loop.md. |
+| `releases watch <slug>` | Show or set how a project's releases are recognized: `--app <bundleId>` (`--country`, default `us`), `--site <https address>` with `--pattern <regex>` (its first group is the version the page serves) or without one (the page itself is compared, with tokens, nonces, times and the parts it rotates between visits left out; see docs/loop.md), `--clear`. Naming a place already watched replaces it (a new country or pattern); naming a site again without `--pattern` keeps its pattern, and `--no-pattern` drops it. A switch between a pattern and the page starts a new baseline, not a release. |
+
 ### Loop workers: a harness or a custom command
 
 `loop tick`, `loop run` and `loop launch` start workers. Two flags choose what

@@ -312,6 +312,7 @@ export function independentRefusal(project: LoopProject, task: LoopTask | undefi
   if (isOperatorTask(task)) return `"${task.title}" is the operator's own step.`;
   if (blockers.some((blocker) => blocker.id === task.id)) return `"${task.title}" is the waiting request itself.`;
   if (task.withdrawn || task.status !== "ready" || task.acceptance.length === 0) return `"${task.title}" isn't ready to start.`;
+  if (task.onHold) return `"${task.title}" waits, as the operator chose.`;
   const plan = project.plans.find((item) => item.id === task.planId);
   if (!plan || plan.status !== "approved") return `"${task.title}" isn't in an approved plan.`;
   if (plan.parked) return `"${plan.title}" is on the back burner.`;
@@ -408,7 +409,7 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
     dependencies: item.freshness === "fresh" && request.eligible
       ? { ok: true, detail: "Its prerequisites are met and its records are fresh." }
       : { ok: false, detail: item.freshness === "fresh" ? "Its prerequisites are not met." : "Its records need a refresh." },
-    impact: heldIds === null ? { ok: false, detail: "Its blocking impact is unknown." }
+    impact: heldIds === null ? { ok: false, detail: "Its plan's records disagree, so what waits on it isn't counted." }
       : heldIds.length === 0 ? { ok: false, detail: "No dependent work waits on it." }
       : { ok: true, detail: `It holds ${heldIds.length} ${heldIds.length === 1 ? "step" : "steps"}.` },
     allowance,
@@ -419,15 +420,18 @@ export function projectHelp(input: HelpInput): HelpProjection | null {
     linked.some((task) => isSettled(task) || task.status === "done" || task.status === "skipped") || steps.some((entry) => entry.doneAt);
   const withdrawn = linked.some((task) => task.withdrawn) || steps.some((entry) => entry.letGo);
   const deferred = steps.some((entry) => entry.parked) || linked.some((task) => plans.get(task.planId)?.parked);
+  // Waiting for a reply isn't putting it off, so it isn't called the back burner.
+  const replyFrom = steps.find((entry) => entry.parked?.waitingOn)?.parked?.waitingOn?.who;
   const wait = item.wait;
   const suppressed: HelpSuppression | null =
     closed ? { cause: "closed", reason: "This request is closed, so no more help is prepared for it." } :
     withdrawn ? { cause: "withdrawn", reason: "This request was withdrawn or let go." } :
+    replyFrom ? { cause: "deferred", reason: `This request is waiting for ${replyFrom} to reply.` } :
     deferred ? { cause: "deferred", reason: "This request is on the back burner until it comes back." } :
     !scopeOk ? { cause: "changed", reason: "This request changed. Help starts over once the new wording has its own wait." } :
     item.freshness !== "fresh" || !request.eligible || !wait || wait.eligibleMs === null || !wait.assistanceTimingReady
       ? { cause: "unverified", reason: "Its waiting time isn't verified right now, so no stage runs." } :
-    heldIds === null ? { cause: "unverified", reason: "Its blocking impact is unknown, so no stage runs." } :
+    heldIds === null ? { cause: "unverified", reason: "Its plan's records disagree, so what waits on it isn't counted and no stage runs." } :
     heldIds.length === 0 ? { cause: "cosmetic", reason: "Nothing waits on this choice. Aging alone never adds work for it." } :
     null;
   const eligibleMs = wait?.eligibleMs ?? null;

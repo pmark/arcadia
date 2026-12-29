@@ -42,8 +42,11 @@ export interface RaiseCardInput {
   recommended?: string | null;
   /** The ask in everyday words (plain.ts); words only. */
   plain?: PlainAsk;
+  permissionRequestedAt?: string;
+  standingCandidate?: DecisionCard["standingCandidate"];
   /** Only on a fix-it card (fixIt.ts raises them). */
   fixIt?: FixIt;
+  outageSince?: string;
 }
 
 export type RaiseResult =
@@ -74,8 +77,11 @@ export function raiseCard(file: CardsFile, input: RaiseCardInput, now: Date = ne
     options,
     recommended,
     ...(input.plain ? { plain: input.plain } : {}),
+    ...(input.permissionRequestedAt ? { permissionRequestedAt: input.permissionRequestedAt } : {}),
+    ...(input.standingCandidate ? { standingCandidate: input.standingCandidate } : {}),
     ...(input.fixIt ? { fixIt: input.fixIt } : {}),
-    observeWait: true,
+    ...(input.outageSince ? { outageSince: input.outageSince } : {}),
+    ...(input.kind === "product-outage" ? {} : { observeWait: true as const }),
     createdAt: now.toISOString(),
     batchId: null,
     answer: null
@@ -94,13 +100,15 @@ export function cardSelectionRevision(card: DecisionCard): string {
   const fixScope = fix && [fix.check, fix.cause, fix.blocks, fix.action, fix.closesWhen, fix.command];
   return createHash("sha256").update(JSON.stringify([
     card.id, card.project, card.taskId, card.questionKey, card.kind, card.title, card.body,
-    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision
+    card.options, card.recommended, card.plain, fixScope, card.links, card.artifacts, card.waitScopeRevision,
+    ...(card.standingCandidate ? [card.standingCandidate] : [])
   ])).digest("hex");
 }
 
 export function answerCard(file: CardsFile, cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }, now: Date = new Date()): DecisionCard {
   const card = file.cards.find((item) => item.id === cardId);
   if (!card) throw new Error(`No card ${cardId}.`);
+  if (card.kind === "product-outage") throw new Error("This request closes when the product recovers.");
   if (input.expectedRevision !== undefined && input.expectedRevision !== cardSelectionRevision(card)) {
     throw new Error("This request changed. You can't submit until you review it again.");
   }
@@ -123,12 +131,13 @@ export function answerCard(file: CardsFile, cardId: string, input: { optionId?: 
   return card;
 }
 
-/** Puts every undelivered card into one batch. Returns null when there is nothing new. */
-export function batchPending(file: CardsFile, now: Date = new Date()): CardBatch | null {
-  const waiting = file.cards.filter((card) => card.batchId === null);
+/** Puts every undelivered card into one batch, or only those `only` picks. Returns null when there is nothing new. */
+export function batchPending(file: CardsFile, now: Date = new Date(), only: (card: DecisionCard) => boolean = () => true): CardBatch | null {
+  const waiting = file.cards.filter((card) => card.batchId === null && only(card));
   // A question already closed before it was delivered (a worker's that ended, say) needs no ping.
   // So does a fix-it card whose check passed again before anyone heard of it.
-  const closed = waiting.filter((card) => (card.kind === "needs-you" || card.kind === "fix-it") && card.answer !== null);
+  // And a failure Arcadia took over (recovery.ts) or settled itself: it pings only if it comes back.
+  const closed = waiting.filter((card) => card.answer !== null && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage" || (card.kind === "failed" && card.answer.by === "arcadia")));
   const pending = waiting.filter((card) => !closed.includes(card));
   if (pending.length === 0) {
     for (const card of closed) card.batchId = "closed-before-delivery";
@@ -148,6 +157,8 @@ function headline(cards: DecisionCard[]): string {
   const done = count("done");
   const failed = count("failed");
   const fix = cards.filter((card) => card.kind === "fix-it" && card.answer === null).length;
+  const outages = count("product-outage");
+  if (outages > 0) parts.push(`${outages} live product outage${outages === 1 ? "" : "s"}`);
   if (fix > 0) parts.push(`${fix} setup${fix === 1 ? "" : "s"} to fix`);
   if (needs > 0) parts.push(`${needs} need${needs === 1 ? "s" : ""} you`);
   if (failed > 0) parts.push(`${failed} failed`);
@@ -169,4 +180,27 @@ export function answersForTask(file: CardsFile, project: string, taskId: string,
       const note = card.answer?.note ? ` Note: ${card.answer.note}` : "";
       return `Operator answered "${card.title}": ${option ? option.label : "no option"}.${note}`;
     });
+}
+
+/** How long a report card (a "Done" or "Ready to merge" note with nothing to choose) stays unread before Arcadia files it. */
+export const REPORT_CARD_DAYS = 7;
+
+/**
+ * Files report cards nobody read within REPORT_CARD_DAYS: Arcadia marks them
+ * read, by time. They ask nothing (no options), so this answers no question
+ * and changes no task; it only stops old reports piling up as unanswered
+ * (273 on the operator's Mac, 2026-12-20). Cards that ask something, and
+ * fix-it cards, are never touched. Mutates the file; returns how many it filed.
+ */
+export function fileOldReports(file: CardsFile, now: Date, days = REPORT_CARD_DAYS): number {
+  const cutoff = now.getTime() - days * 86_400_000;
+  let filed = 0;
+  for (const card of file.cards) {
+    if (card.answer !== null || card.options.length > 0 || card.kind !== "done") continue;
+    const at = Date.parse(card.createdAt);
+    if (!Number.isFinite(at) || at > cutoff) continue;
+    card.answer = { optionId: null, note: `Filed after ${days} days unread.`, answeredAt: now.toISOString(), by: "arcadia" };
+    filed += 1;
+  }
+  return filed;
 }

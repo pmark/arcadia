@@ -1,0 +1,60 @@
+agent_ask: v1
+request_id: complete-operator-steps-prepared-step-2026-12-24
+project: arcadia
+intent: complete
+target_ref: plan/operator-steps-arrive-ready-to-do-a-small-task-that-waits-on-the-operator-comes#prepared-step
+candidate_revision: af58c0a6748ca428b6c36a8938a21772dabdeb52
+desired_result: Record the completed Action prepared-step with its evidence; the
+  draft Plan stays inactive.
+evidence:
+  - criterion: "[REQ-001] Given a step part with a prepared message, when the
+      operator opens the step on a phone, then the message and who it is for
+      show in full and can be edited, and one tap opens the phone's share sheet,
+      or copies the text where sharing is unavailable. Arcadia never sends it.
+      Expected proof: component tests for both paths and phone screenshots."
+    status: met
+    note: "Met. PR 3776, merged as 6d4c8508c. apps/web/server/preparedStep.test.tsx
+      covers the whole message with its recipient, edited text shared, copying
+      where sharing is unavailable, and selecting the text when copying is
+      refused. The app calls the browser's share or clipboard only; Arcadia
+      sends nothing. Screenshots: Chromium emulating iPhone 14 size, not a real
+      phone, kept in the claude.ai project's private files under
+      operator-week/after/. The coordinator listed them and opened
+      light-1-open.png and light-3-waiting.png; the session settling this did
+      not open any. First 16 characters of each SHA-256, as the coordinator
+      reported: light-1-open.png 0bd661ffbddb667a, light-2-shared.png
+      3f5532ae0f9cc27e, light-3-waiting.png fade9dba902c4106, light-4-home.png
+      d68136366d722faf, dark-1-open.png 401c4e0ac71866f1, dark-2-shared.png
+      245b9173c2ad9f15, dark-3-waiting.png b12aeeabefd249e4, dark-4-home.png
+      cadb336f58de6c86."
+  - criterion: "[REQ-002] Given a coordinator writes or rewrites a step that asks
+      the operator to contact someone, then it can attach the message and the
+      recipient through the existing step rewrite, which keeps the earlier
+      wording, and the operator can put that wording back. Expected proof: tests
+      of attaching, rewriting and restoring."
+    status: met
+    note: "Met. preparedStep.test.tsx: the coordinator attaches a message to one
+      part and the operator puts the earlier wording back in one press.
+      tests/loop-prepared-step.test.ts: the message survives a rewrite and an
+      import on an unchanged line, and earlier wording is restored with its
+      message."
+  - criterion: "[REQ-003] Given the operator says they sent it, then the step leaves
+      the next-step list until a named check-back date, says who it now waits
+      for, and closes with one sentence saying nothing more is needed for now.
+      This wait never counts as postponing. Closing the share sheet without
+      sending changes nothing. Expected proof: tests of the list, the sentence,
+      the postponement count and a cancelled share."
+    status: met
+    note: "Met. tests/loop-prepared-step.test.ts: the step leaves the next-step list
+      until its day, never counts as put off, and comes back once with its
+      reason. preparedStep.test.tsx: a closed share sheet changes nothing and
+      asks nothing, and only the operator's yes starts the wait with its
+      sentence."
+  - criterion: "[REQ-004] Given a step without a prepared message, or the flag off,
+      then the step looks and behaves as it does today. Expected proof: existing
+      step tests pass unchanged, plus a flag-off test."
+    status: met
+    note: Met. PR 3776 added two test files and changed no existing one, and its CI
+      checks passed. preparedStep.test.tsx covers the switch off and a step with
+      no message. ARCADIA_PREPARED_STEPS is off by default. The named test files
+      pass at this candidate revision.

@@ -6,7 +6,7 @@
  * mcp__arcadia__ask). The question is written to ARCADIA_PERMIT_DIR as
  * <id>.json; the loop raises a card and writes <id>.answer.json with the
  * operator's answer. No answer within ARCADIA_PERMIT_WAIT_MINUTES (default
- * 240) is a no. See src/loop/permit.ts for the file layout.
+ * 30) is a no. See src/loop/permit.ts for the file layout.
  *
  * No dependencies on purpose: it runs from the worker's worktree, which may be
  * any repository.
@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const dir = process.env.ARCADIA_PERMIT_DIR;
-const waitMinutes = Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES ?? "", 10) > 0 ? Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES, 10) : 240;
+const waitMinutes = Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES ?? "", 10) > 0 ? Number.parseInt(process.env.ARCADIA_PERMIT_WAIT_MINUTES, 10) : 30;
 /** The run's own deadline (ISO), so a question never outlives the run backstop. */
 const runDeadline = Date.parse(process.env.ARCADIA_PERMIT_DEADLINE ?? "");
 const pollMs = Number.parseInt(process.env.ARCADIA_PERMIT_POLL_MS ?? "", 10) > 0 ? Number.parseInt(process.env.ARCADIA_PERMIT_POLL_MS, 10) : 2000;
@@ -118,7 +118,8 @@ export async function askOperator({ asksDir, tool, input, waitMinutes: wait = wa
   const id = `ask_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
   const questionFile = path.join(asksDir, `${id}.json`);
   const answerFile = path.join(asksDir, `${id}.answer.json`);
-  writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString() })}\n`, "utf8");
+  // pid: the process that waits for the answer, so the loop can tell a live waiter from one that has gone.
+  writeFileSync(questionFile, `${JSON.stringify({ id, tool, input, at: new Date().toISOString(), pid: process.pid })}\n`, "utf8");
   onQuestion?.(answerFile);
   const asked = Date.now();
   const deadline = Math.min(Date.now() + wait * 60_000, Number.isNaN(until) ? Infinity : until);

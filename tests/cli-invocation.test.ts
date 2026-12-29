@@ -170,6 +170,7 @@ describe("path options are wired to the invocation-aware resolver", () => {
       "go --repo",
       "go --source",
       "launch --repo",
+      "links --repo",
       "list --repo",
       "merge-check --repo",
       "metadata --repo-path",
@@ -181,6 +182,7 @@ describe("path options are wired to the invocation-aware resolver", () => {
       "raise --repo",
       "reconcile --repo",
       "renew --repo",
+      "run --repo",
       "select-next --repo",
       // `operator-action settle-ask --dir` writes the pinned button into the
       // caller's own checkout of the Project's library, so it must resolve

@@ -2,8 +2,6 @@ import { useEffect, useRef } from "react";
 import type { DecisionCard } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import { ZEN } from "../client/labs.ts";
-import { setZenFull } from "../client/zen.ts";
 import { useSession } from "../client/session.tsx";
 import { useHandoff } from "../client/handoff.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
@@ -196,8 +194,8 @@ export function Remote() {
           </button>
         )}
         {/* A way back to Zen on the phone while the detail stays on the big screen. Going back reads only: it answers and acknowledges nothing. */}
-        <a className="btn" href={href({ name: "board", step: null })} onClick={() => setZenFull(false)}>
-          {ZEN ? "Back to Zen" : "Back to Focus"}
+        <a className="btn" href={href({ name: "board", step: null, home: "zen" })}>
+          Back to Zen
         </a>
         <div className="remote-quick">
           <button type="button" className="btn" onClick={() => void voice.exec({ kind: "summary" })}>
@@ -270,7 +268,7 @@ export function Remote() {
             {p.projects.map((proj) => (
               <Scope key={proj.slug} kind="project" brand={proj.brand}>
                 <button type="button" className="btn remote-place" onClick={() => show(href({ name: "project", slug: proj.slug, tab: "map", sheet: null }), proj.title)}>
-                  <Mark brand={proj.brand} size="md" fallback={proj.title} />
+                  <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} />
                   <span className="grow">{proj.title}</span>
                   <StatusGlyph status={proj.health} size="sm" />
                 </button>

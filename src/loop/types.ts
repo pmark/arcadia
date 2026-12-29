@@ -13,6 +13,8 @@ import type { AgentRouter } from "./agents.js";
 import type { BoardCameBack } from "./backBurner.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
+import type { ReleaseWatch } from "./releases.js";
+import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
 
@@ -92,6 +94,8 @@ export interface LoopPlan {
    * save queued it. Absent on plans queued in the app or never queued so.
    */
   operatorWords?: { text: string; at: string } | null;
+  /** What the operator asked for that this plan doesn't deliver, in the planner's words (notBuilt.ts). Shown before Start. */
+  leavesOut?: string[];
 }
 
 export interface TaskAttempt {
@@ -137,7 +141,13 @@ export interface TaskAttempt {
   usageLimited?: boolean;
   /** An explicit reset has already decided what to do about this failure. */
   resetByOperator?: boolean;
-  /** Set on the one automatic restart after a stall; a second stall goes to the operator. */
+  /** The failure said another try wouldn't help (retryable: false). */
+  final?: boolean;
+  /** Arcadia's own fresh try at a stuck task (recovery.ts): what was wrong, and the attempt it follows. */
+  recovery?: { situation: Situation; of: string };
+  /** Arcadia closed this failure's card and starts the next worker itself; cleared once it does, or hands it back. */
+  recovering?: boolean;
+  /** Set on the one automatic restart after a stall; a second stall is Arcadia's to recover (recovery.ts). */
   afterStall?: boolean;
   /** The worker's own account of planned against actual (WorkReport); absent when it gave none. */
   report?: WorkReport;
@@ -191,8 +201,22 @@ export interface WorkReport {
   decisions?: string[];
   /** Things it saw that are worth doing but out of this step's scope. Each becomes a proposal when the plan closes. */
   deferred?: string[];
+  /** What the operator asked for that the work doesn't deliver, even when the step was written that way (notBuilt.ts). */
+  notBuilt?: NotBuiltItem[];
   /** Project skills it created or updated in its change (skills.ts). */
   skills?: SkillChange[];
+}
+
+/** Part of what the operator asked for that isn't built (notBuilt.ts). */
+export interface NotBuiltItem {
+  /** The operator's words, or a record they approved, quoted. */
+  asked: string;
+  /** Where those words are: a file and line, a message, a Decision. */
+  askedSource: string;
+  built: string;
+  missing: string;
+  /** How much is built, when it can be counted: "12 of 48". */
+  share?: string;
 }
 
 /** A project skill a worker wrote, in its own pull request (skills.ts). */
@@ -229,6 +253,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (notBuilt.ts); absent when nothing is, and on older close-outs. */
+  notBuilt?: string[];
   /** Project skills the plan's workers created or updated; absent on older close-outs. */
   skills?: SkillChange[];
   /** The exploring proposals opened for the deferred items. */
@@ -256,6 +282,15 @@ export interface StepInstruction {
   undo?: string;
   /** What to have to hand before starting it, e.g. "USB cable". */
   materials?: string[];
+  /** A message this part asks the operator to send, written for them. Arcadia never sends it. */
+  message?: StepMessage;
+}
+
+/** A message ready for the operator to read, edit and send from their own app. */
+export interface StepMessage {
+  /** Who it is for, as the operator knows them. A name, never an address. */
+  to: string;
+  body: string;
 }
 
 export interface LoopTask {
@@ -311,6 +346,12 @@ export interface LoopTask {
    * withdrawn task never runs again; a worker already on it may finish.
    */
   withdrawn?: boolean;
+  /** The operator chose to leave it for now (hold.ts): a ready task no loop start touches until they start it by hand. */
+  onHold?: { at: string; choice: string };
+  /** When the operator ended that wait, by starting or resetting the task: an older "leave it" no longer speaks for it. */
+  holdEndedAt?: string;
+  /** Why Arcadia set a stuck task aside without asking (recoverStuck.ts), in one line. */
+  clearedBecause?: string;
   /** Rough T-shirt size for velocity; absent or null means unsized (counted apart, never guessed). */
   size?: TaskSize | null;
   /**
@@ -320,6 +361,8 @@ export interface LoopTask {
   mergedAt?: string | null;
   /** Confirmed manual completion, written only when this operator task becomes done. */
   operatorCompletedAt?: string;
+  /** Set when letting its board step go is what skipped it, at that moment: undoing the let go undoes this skip and no other. */
+  letGoAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -351,6 +394,12 @@ export interface LoopProjectSettings {
    */
   reviewSkill?: string;
   /**
+   * Which of its own icons the Project shows in the Operator app: "auto"
+   * (unset; the first found in its folder), "none" (the room's drawn mark),
+   * or a repo-relative image file. Arcadia only reads the file.
+   */
+  icon?: string;
+  /**
    * Auto mode (unset means on): routine worker requests are approved without
    * a card. Claude Code workers run with its own auto mode (a classifier
    * approves low-risk steps), and Arcadia approves asks its plain-language
@@ -380,6 +429,12 @@ export interface LoopProjectSettings {
    * written by the loop when that worker finishes, never by updateSettings.
    */
   placesDetection?: PlacesDetection;
+  /**
+   * How this project's releases to customers are recognized (src/loop/releases.ts):
+   * its App Store app, its public sites, or both. Unset or empty: not tracked,
+   * which the release count shows as such, never as zero.
+   */
+  releases?: ReleaseWatch[];
 }
 
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;
@@ -458,6 +513,9 @@ export interface PortfolioSettings {
   autopilot: { enabled: boolean; killed: boolean; flag: boolean };
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Pings that can wait are held from 10 PM to 7 AM. */
+  quietNights: boolean;
+  triage: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -486,6 +544,8 @@ export interface PersonaNameRow {
 /** One portfolio Settings row's save: only the fields given change. Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
+  quietNights?: boolean;
+  triage?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -536,6 +596,18 @@ export function pushAllows(choice: RoomPush | undefined, channel: string): boole
 
 export const REVIEW_SKILL_AUTO = "auto";
 
+/** The icon setting's values besides a file (LoopProjectSettings.icon). */
+export const ICON_AUTO = "auto";
+export const ICON_NONE = "none";
+
+/** null when an icon setting is usable; otherwise why not. The app checks the file itself before saving. */
+export function iconChoiceProblem(value: string): string | null {
+  const v = value.trim().replace(/\\/g, "/");
+  if (v === ICON_AUTO || v === ICON_NONE) return null;
+  if (/\.(png|jpe?g|webp|gif|svg|ico)$/i.test(v) && !v.startsWith("/") && !/^[a-z]:/i.test(v) && !v.split("/").includes("..") && !v.includes("\0") && v.length <= 300) return null;
+  return 'icon must be "auto", "none", or a repo-relative image file like public/icon.png.';
+}
+
 /** null when a reviewSkill setting is usable; otherwise why not. */
 export function reviewSkillProblem(value: string): string | null {
   const v = value.trim();
@@ -570,10 +642,10 @@ export interface LoopProject {
  * answer "fixed" (Arcadia checks again at once) or "check-wrong" (no card for
  * that cause until the check next passes).
  */
-export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it" | "product-outage";
 
 /** The setup checks that raise fix-it cards, one open card each at most. */
-export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
 
 /**
  * A fix-it card's one action. A copyable step when only the operator may do
@@ -610,6 +682,8 @@ export interface CardOption {
   id: string;
   label: string;
   consequence: string;
+  /** Choosing it means "nothing for now": the task waits, and no worker starts, until the operator starts it (hold.ts). */
+  hold?: true;
 }
 
 /**
@@ -659,10 +733,18 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** First failed sample of a confirmed customer-facing outage. */
+  outageSince?: string;
   /** Requests raised with host wait observation available. Older cards have no such proof. */
   observeWait?: true;
   /** Host revision of the material request, independent of eligibility. */
   waitScopeRevision?: string;
+  /** When the worker began waiting on this permission card, before the next loop poll. */
+  permissionRequestedAt?: string;
+  /** Set only by the host for an eligible permission card or its standing-rule offer. */
+  standingCandidate?: import("./standing.js").StandingShape;
+  /** Order of operator answers under the cards lock, even when timestamps tie. */
+  standingAnswerOrder?: number;
   createdAt: string;
   /** Batch this card was delivered in, if delivered. */
   batchId: string | null;
@@ -694,6 +776,7 @@ export interface CardBatch {
   cardIds: string[];
   /** One short line suitable for a phone notification. */
   headline: string;
+  focusAlert?: import("./focusFirewall.js").FocusAlert;
 }
 
 /** What a worker reports back. */
@@ -791,6 +874,8 @@ export interface WorkerLauncher {
   worktreeOf?(workerId: string): string | null;
   /** Relative Bash edits can be verified when each command starts in the worker's worktree. */
   shellStartsInWorktree?(workerId: string): boolean;
+  /** The worker's test browser is its own fresh, private one (Codex workers, BROWSER_FILE): looking at it needs no card. */
+  isolatedBrowser?(workerId: string): boolean;
   /**
    * The folder this running worker takes the operator's notes from (notes.ts),
    * or null. A launcher without it has workers that can't be written to while

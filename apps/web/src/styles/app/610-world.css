@@ -1,0 +1,571 @@
+/* ---------- The rover world (views/World.tsx) ---------- */
+/* The scene fills the window over the sky; what little there is to read rests at its edges. */
+.world {
+  display: grid;
+  align-content: end;
+  gap: var(--space-gap-related);
+  min-height: calc(100dvh - 3 * var(--size-target-min));
+  /* Taps between the panels reach the scene. */
+  pointer-events: none;
+}
+/* The merge sheet and its scrim keep the places they have on every screen. */
+.world > :where(:not(.scrim, .sheet)) {
+  position: relative;
+}
+.world > * {
+  pointer-events: auto;
+}
+.world-scene {
+  position: fixed;
+  inset: 0;
+}
+.world-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* A drag turns the world instead of scrolling the page. */
+  touch-action: none;
+  cursor: grab;
+}
+/* A held or dragging finger turns the world: it never selects the scene or the words over it. What is typed, and what a sheet holds, can still be selected. */
+.shell:has(.world:not([data-flat])) {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.shell:has(.world:not([data-flat])) :is(input, textarea, .sheet, dialog) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* Out of reach, the last facts fade: never mistaken for now. */
+.world[data-lost] .world-scene {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+/* Whatever lies over the scene lets it through, and still reads over its brightest sand and its darkest sky. */
+.world-ask,
+.world-caption,
+.world-nav,
+.world-hint,
+.world-zoom,
+.world-sound,
+.world-rest .btn {
+  background: color-mix(in srgb, var(--color-surface-canvas) 66%, transparent);
+  backdrop-filter: blur(calc(var(--blur-chrome) / 2));
+  -webkit-backdrop-filter: blur(calc(var(--blur-chrome) / 2));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .world-ask,
+  .world-caption,
+  .world-nav,
+  .world-hint,
+  .world-zoom,
+  .world-sound,
+  .world-rest .btn {
+    background: var(--color-surface-canvas);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+.world-words {
+  justify-self: center;
+  margin: 0;
+  padding: var(--space-gap-related) var(--space-inset-card);
+  border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-gap-related);
+  margin: var(--space-gap-related) 0 0;
+}
+.world-counts > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+.world-counts dt {
+  color: var(--color-ink-secondary);
+}
+.world-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.world-bar-steps {
+  display: flex;
+  gap: var(--space-gap-tight);
+  height: var(--space-gap-related);
+  margin-block: var(--space-gap-tight);
+}
+.world-bar-steps > * {
+  flex: 1;
+  border-radius: var(--radius-round);
+  background: var(--color-line-subtle);
+}
+.world-bar-steps > [data-done] {
+  background: var(--color-brand-accent);
+}
+.one-back {
+  justify-self: start;
+  align-self: flex-start;
+}
+.main:has(.world) {
+  padding-bottom: 0;
+}
+
+/* One decision over the foot of the scene: never more than three things to press. */
+.world-ask,
+.world-rest {
+  display: grid;
+  gap: var(--space-gap-related);
+  width: 100%;
+  max-width: calc(9 * var(--size-target-min));
+}
+.world-foot {
+  display: grid;
+  gap: var(--space-gap-related);
+  pointer-events: none;
+}
+.world-foot > * {
+  pointer-events: auto;
+}
+.world-foot {
+  grid-template-columns: auto auto 1fr;
+}
+.world-foot > * {
+  grid-column: 1 / -1;
+}
+/* The way up to the whole portfolio, always in the same place. */
+.world-foot > .world-zoom {
+  grid-area: 1 / 1;
+  align-self: center;
+}
+/* Sound on or off, beside it: one tap silences it. */
+.world-foot > .world-sound {
+  grid-area: 1 / 2;
+  align-self: center;
+}
+/* Operator's own merge button, over whatever else is asked. */
+.world-foot > .merge-fab {
+  position: static;
+  grid-area: 1 / 3;
+  justify-self: end;
+}
+/* The same button under glass while it isn't time (components/MergeGlass.tsx). A tap turns the glass into a small lit screen. */
+.merge-glass {
+  grid-area: 1 / 3;
+  justify-self: end;
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.merge-glass[data-open] {
+  grid-area: auto / 1 / auto / -1;
+  justify-self: stretch;
+}
+.merge-glass-pane {
+  position: relative;
+  overflow: hidden;
+  min-height: calc(var(--size-target-min) + var(--space-gap-group));
+  padding: var(--space-gap-related) var(--space-inset-sheet);
+  border: var(--space-gap-tight) solid color-mix(in srgb, white 55%, transparent);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  cursor: pointer;
+}
+.merge-glass-under {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  font-family: var(--type-title-family);
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+  opacity: 0.45;
+}
+/* The sheen: a bright edge above, a band across, and one glint as it arrives. */
+.merge-glass-pane::before,
+.merge-glass-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.merge-glass-pane::before {
+  background:
+    linear-gradient(to bottom, color-mix(in srgb, white 70%, transparent), transparent 45%),
+    linear-gradient(115deg, transparent 52%, color-mix(in srgb, white 75%, transparent) 53% 61%, transparent 62% 66%, color-mix(in srgb, white 55%, transparent) 67% 70%, transparent 71%),
+    color-mix(in srgb, var(--color-status-working) 22%, transparent);
+}
+.merge-glass-pane::after {
+  background: linear-gradient(115deg, transparent 35%, white 50%, transparent 65%);
+  transform: translateX(-110%);
+  animation: merge-glint var(--motion-duration-ping) var(--motion-ease-standard) 2;
+}
+@keyframes merge-glint {
+  to {
+    transform: translateX(110%);
+  }
+}
+.merge-glass[data-open] > .merge-glass-pane {
+  padding: var(--space-inset-card);
+  text-align: start;
+  background: color-mix(in srgb, var(--color-status-done) 14%, black);
+  color: color-mix(in srgb, var(--color-status-done) 45%, white);
+}
+/* Lit from behind: faint lines instead of the sheen. */
+.merge-glass[data-open] > .merge-glass-pane::before {
+  background:
+    linear-gradient(115deg, transparent 70%, color-mix(in srgb, white 9%, transparent) 71%),
+    repeating-linear-gradient(to bottom, transparent 0 var(--space-gap-tight), color-mix(in srgb, black 22%, transparent) var(--space-gap-tight) var(--space-gap-related));
+}
+.merge-glass[data-open] > .merge-glass-pane::after {
+  content: none;
+}
+.merge-lcd {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-gap-related);
+  font-family: var(--font-mono);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+  overflow-wrap: anywhere;
+}
+.merge-lcd-now {
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line-height);
+  font-weight: var(--type-title-weight);
+}
+.merge-lcd-lights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related) var(--space-gap-group);
+}
+.merge-lcd-lights > [data-light="now"] {
+  color: white;
+}
+.merge-lcd-lights > [data-light="bad"] {
+  color: color-mix(in srgb, var(--color-status-failed) 45%, white);
+}
+.merge-lcd-title {
+  font-size: var(--type-small-size);
+}
+@media (prefers-reduced-motion: reduce) {
+  .merge-glass-pane::after {
+    animation: none;
+  }
+}
+.world:not([data-flat]) > .world-foot {
+  position: fixed;
+  width: 100%;
+  inset-block-end: max(var(--space-gap-group), env(safe-area-inset-bottom));
+  inset-inline-start: var(--space-gap-related);
+  max-width: min(calc(9 * var(--size-target-min)), calc(100% - 2 * var(--space-gap-related)));
+}
+.world-ask {
+  max-height: 60dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.world-ask :where(p, h2),
+.world-caption p,
+.world-else p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.world-care {
+  padding-inline-start: var(--space-gap-related);
+  border-inline-start: medium solid var(--color-line-strong);
+}
+.world-three {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+/* The two answers side by side, equal in reach; the third is quiet, under them. */
+.world-three > .btn-large {
+  flex: 1 1 40%;
+  justify-content: center;
+}
+.world-three > .btn-quiet {
+  flex: 1 1 100%;
+  justify-content: center;
+}
+.world-rest .btn-quiet {
+  flex: 1 1 40%;
+}
+.world-caption {
+  display: grid;
+  gap: var(--space-gap-tight);
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-card);
+}
+/* Getting around: back, the stops of this project, on, and every robot. */
+.world-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight);
+  border-radius: var(--radius-card);
+}
+.world-nav > .btn {
+  flex: none;
+}
+.world-strip {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: var(--space-gap-tight);
+  min-width: 0;
+  min-height: var(--size-target-min);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.world-stop {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-target-min);
+  height: var(--size-target-min);
+  padding: 0;
+  border: var(--space-gap-tight) solid transparent;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--color-ink-secondary);
+  cursor: pointer;
+}
+.world-stop[aria-current] {
+  border-color: var(--color-status-working);
+  color: var(--color-ink-primary);
+}
+.world-spot {
+  width: 100%;
+  max-height: 50dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.world-spot > .btn {
+  justify-self: start;
+}
+.world-bot-list {
+  display: grid;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.world-bot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: var(--space-gap-related);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.world-bot > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+/* In the list the way out stays at hand. */
+.world[data-flat] > .world-foot {
+  position: sticky;
+  inset-block-end: 0;
+  justify-self: center;
+  margin-block-end: max(var(--space-gap-tight), env(safe-area-inset-bottom));
+}
+.world[data-flat] .world-rest .btn {
+  background: var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.world-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.world-ways .catchup {
+  position: static;
+}
+.world-ways .catchup-fab {
+  min-height: var(--size-target-min);
+}
+.world-ways .btn[aria-pressed="true"] {
+  text-decoration: underline;
+}
+
+/* The scene has no header over it: every other place is behind "Something else". */
+.shell:has(.world:not([data-flat])) > .chrome {
+  visibility: hidden;
+}
+/* The operator tapped the open ground: only the scene, until they tap again. That it may be old is still said. */
+.world[data-alone] > :not(.world-scene, .scrim, .sheet, .world-show, .world-hint) {
+  visibility: hidden;
+}
+/* The merge sheet can still be opened from its link. */
+.world[data-alone] > .world-foot > :is(.scrim, .sheet) {
+  visibility: visible;
+}
+.world-foot:has(.sheet) {
+  z-index: var(--elevation-overlay-z);
+}
+.world[data-alone][data-lost] > .world-words {
+  visibility: visible;
+}
+/* For a keyboard and a screen reader, which can't tap the ground; seen only while it has the focus. */
+.world-show {
+  justify-self: center;
+}
+.world-show:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.world-hint {
+  position: fixed;
+  inset-block-end: calc(2 * var(--size-target-min));
+  inset-inline: 0;
+  width: fit-content;
+  margin: 0 auto;
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-card);
+  pointer-events: none;
+  animation: world-hint var(--motion-duration-arrival) ease-in forwards;
+}
+@keyframes world-hint {
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* The list (views/WorldList.tsx). */
+.world[data-flat] {
+  align-content: start;
+}
+.world-list {
+  display: grid;
+  gap: var(--space-gap-group);
+}
+.world-list-top,
+.world-block {
+  display: grid;
+  gap: var(--space-gap-related);
+  justify-items: start;
+  padding: var(--space-inset-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-list-top > dl,
+.world-block > :where(dl, .world-now) {
+  width: 100%;
+}
+.world-list-top .world-counts {
+  margin: 0;
+}
+.world-look {
+  display: block;
+  color: var(--color-ink-secondary);
+  font-weight: 400;
+}
+.world-facts {
+  margin: 0;
+}
+.world-facts > div {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: var(--space-gap-related);
+  padding-block: var(--space-gap-related);
+  border-block-start: 1px solid var(--color-line-subtle);
+}
+.world-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.world-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  color: inherit;
+}
+.world-block h3,
+.world-now p {
+  margin: 0;
+}
+.world-now {
+  display: grid;
+  gap: var(--space-gap-related);
+  overflow-wrap: anywhere;
+}
+.world-asks,
+.world-changes {
+  display: grid;
+  gap: var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.world-asks > li {
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.world-blocks {
+  display: grid;
+  gap: var(--space-gap-related);
+}
+.world-blocks-group,
+.world-scenery {
+  justify-self: start;
+  margin: 0;
+  padding: var(--space-gap-tight) var(--space-gap-related);
+  border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-table {
+  padding: var(--space-inset-card);
+  overflow-x: auto;
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.world-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.world-table :where(th, td) {
+  padding: var(--space-gap-related) var(--space-gap-tight);
+  border-block-end: 1px solid var(--color-line-subtle);
+  text-align: start;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+.world-table td:first-of-type {
+  min-width: calc(5 * var(--size-target-min));
+}
+.world-table .world-table-group {
+  padding-block-start: var(--space-gap-group);
+  color: var(--color-ink-secondary);
+}
+.world-line {
+  display: block;
+}
+.world-more {
+  width: 100%;
+}
+.world-more > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-target-min);
+  cursor: pointer;
+}

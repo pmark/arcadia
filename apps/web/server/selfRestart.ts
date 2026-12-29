@@ -181,12 +181,13 @@ export function createSelfRestart(opts: SelfRestartOptions): SelfRestart & {
       if (due && behind === 0) behind = 1;
     }
     const waitingOn = opts.waitingOn?.() ?? [];
+    const busy = opts.waitingOn ? waitingOn.length > 0 : opts.busy();
     const state: AppUpdateView["state"] = exiting
       ? "restarting"
       : working || pressed
         ? "preparing"
         : due
-          ? opts.busy()
+          ? busy
             ? "waiting"
             : "preparing"
           : failure

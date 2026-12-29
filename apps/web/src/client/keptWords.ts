@@ -118,6 +118,27 @@ export function keepDraft(key: string, text: string): void {
   put(PREFIX + key, text);
 }
 
+/** The words kept under `key`, as stored (nothing is moved or recovered). */
+export function keptDraft(key: string): string {
+  return get(PREFIX + key);
+}
+
+/** Read drafts from an older key family without moving or deleting them. */
+export function keptDraftsStartingWith(prefix: string): string[] {
+  try {
+    const storage = store();
+    if (!storage) return [];
+    return Object.keys(storage).filter((key) => key.startsWith(PREFIX + prefix)).sort().map(get).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** A home screen can offer to resume without opening or migrating the draft. */
+export function hasKeptDraft(key: string): boolean {
+  return !!get(PREFIX + key).trim();
+}
+
 export const RECOVERED_WORDS = "This may not have been sent: the page closed while it was sending. Check the conversation before you send it again.";
 
 export interface Kept {

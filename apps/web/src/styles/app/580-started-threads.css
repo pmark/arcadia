@@ -1,0 +1,41 @@
+/* ---------- Threads one turn handed work out to (components/StartedThreads.tsx) ---------- */
+/* Under the coordinator's reply, as Claude Projects hangs them: a curve down into each name, its state at the end.
+   Words never sit bare on the sky, so the rows ride one quiet panel. */
+.started-threads {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 var(--space-gap-related);
+  list-style: none;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-panel);
+}
+.started-thread {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  min-height: var(--size-target-min);
+  color: var(--color-ink-secondary);
+  text-decoration: none;
+}
+.started-thread:hover .started-thread-name {
+  color: var(--color-ink-primary);
+  text-decoration: underline;
+}
+/* The curve (a 16-unit glyph) turns into the name's first line, so the rows read as hanging from the reply. */
+.started-thread-curve {
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc((var(--size-target-min) - 1lh) / 2);
+  color: var(--color-line-strong);
+}
+/* A name wraps rather than being cut: it is the whole of what the row says. */
+.started-thread-name {
+  min-width: 0;
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
+}
+.started-thread .glyph[data-status] {
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc((var(--size-target-min) - 1lh) / 2);
+}

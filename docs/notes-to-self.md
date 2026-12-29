@@ -235,7 +235,7 @@ Never retry the denied write in the unchanged sandbox, disable restrictions, gue
 
 ## Lint or tests fail in an agent worktree but not in CI
 
-keys: lint, worktree, bridge, node_modules, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
+keys: lint, worktree, bridge, node_modules, checkout, older branch, .claude/skills, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
 
 Bridge dependencies with the script, never with a hand-made symlink:
 
@@ -275,11 +275,23 @@ time out at 120 s: the sandbox refuses local port binding, so the test server
 never answers. That is not a regression. Re-run those files outside the
 sandbox; on 2026-12-14 all 65 `apps/web` files passed there.
 
+Moving a loop worktree onto an older pull request's branch: the sandbox
+refuses writes under `.claude/skills`, so a sandboxed `git checkout` aborts
+half-way, leaving HEAD on the old branch and the new tree staged. A forced
+checkout then discards every uncommitted change, so first read `git status`
+and commit or copy out anything that isn't on `<branch>`; stop if you can't
+tell whose it is. Then run `git checkout -f <branch>` outside the sandbox. If `git merge origin/main` then
+refuses an untracked `.claude/skills/<name>`, compare `readlink` with
+`git show origin/main:.claude/skills/<name>`; when they match, remove the link
+and merge, which puts it back. Verified 2026-12-26 (#3799).
+
 When a CI job has failed but the workflow still runs, `gh run view <run> --job
 <job> --log-failed` may say the log is unavailable. The read-only endpoint
 `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job>/logs`
 returned a completed job log while other shards ran. Filter to the failing step
-and preserve its check URL.
+and preserve its check URL. If `gh run view` cannot write its log cache, use
+`gh api repos/<owner>/<repo>/check-runs/<job>/annotations` for GitHub's recorded
+test failures and their file locations (verified on #3901).
 
 Five Go-parity cases in `tests/session-launch.test.ts` refuse an inherited `CODEX_SANDBOX` marker before fixture assertions; ordinary host escalation still inherited it on 2026-10-14. Do not unset the marker or weaken tests. `vitest run tests/session-launch.test.ts -t '^launchGuardedHostSession'` covers the launch path; preserve the broader refusal and require clean-environment CI for the full file. Evidence: `docs/reports/launch-failure-keeps-cause-2026-10-14.md`.
 
@@ -289,6 +301,14 @@ keys: vitest, focused test, pnpm test, double dash, whole suite
 
 Use `pnpm exec vitest run tests/notes-to-self.test.ts` for this document's checks.
 Here, `pnpm test -- tests/notes-to-self.test.ts` launched unrelated tests; avoid the extra `--` on this pnpm installation.
+
+The `apps/web` config (`vitest run --root .`) includes only `*.test.ts`. Its React render tests (`apps/web/server/*.test.tsx`) run from the repository root: `npx vitest run apps/web/server/workPriority.test.tsx`. In a Claude Code sandbox, server tests that listen on a port time out after 120 s, and a default Playwright Chromium launch aborts with `MachPortRendezvousServer … Permission denied`. Rerun port-listening tests outside the sandbox. Chromium itself runs in the sandbox with `--single-process` (next paragraph). Verified 2026-12-20 (#3745).
+
+In a jsdom test that fakes `setTimeout`, `axe.run` never resolves and the test times out at 120 s. Call `vi.useRealTimers()` just before it: `await (vi.useRealTimers(), axe.run(node, …))`, as `apps/web/src/a11y/oneScreen.test.tsx` does. Verified 2026-12-28.
+
+A browser test of the operator app needs no host or port: build it with `vite build --outDir <tmp>` and serve that directory through `context.route("http://<name>.test/**", …)`, with `?source=fixtures` for data (`tests/e2e/room-display.ts`). Chromium runs inside the sandbox as one process (`--single-process`), one Chromium per context: use `pnpm run test:browser` or `launchCheckBrowser()` from `apps/web/scripts/check-browser.mjs` (docs/browser-checks.md). Verified 2026-12-27.
+
+To count listeners, intervals or frames in an `apps/web` jsdom test, spy on both `window` and `globalThis`. `apps/web/src/a11y/dom.ts` copies window's functions onto the globals as bound copies, so the sky's bare `addEventListener`, `requestAnimationFrame` and `clearInterval` never reach a `window.*` spy. Draw and unmount once before counting: React adds one `document` `selectionchange` listener for good on its first root. A test file that imports Vite must live under `apps/web`, because `vite` does not resolve from `tests/`. Pattern: `apps/web/src/a11y/themeBoundary.test.tsx`, `apps/web/src/bundle3d.test.ts`. Verified 2026-12-21.
 
 ## Do not reuse a succeeded rehearsal Grant
 

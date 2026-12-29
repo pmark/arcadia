@@ -40,7 +40,7 @@ describe("CI e2e job: Chromium system dependencies (#1697)", () => {
 
   it("still installs the browser, then builds and runs the E2E tests after the dependencies", () => {
     const browser = runs.findIndex((r) => r.trim() === "mise exec -- pnpm exec playwright install chromium");
-    const tests = runs.findIndex((r) => r.trim() === "mise exec -- pnpm test:e2e");
+    const tests = runs.findIndex((r) => r.trim().startsWith("mise exec -- pnpm exec playwright test "));
     expect(browser).toBeGreaterThan(depsIndex);
     expect(tests).toBeGreaterThan(browser);
   });

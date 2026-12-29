@@ -35,6 +35,12 @@ class FakeRecognition {
     this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: true })] });
     this.onend?.();
   }
+
+  loseConnection(text: string) {
+    this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: false })] });
+    this.onerror?.({ error: "network" });
+    this.onend?.();
+  }
 }
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,6 +85,16 @@ afterEach(() => {
 });
 
 describe("the Zen composer", () => {
+  it("keeps speech captured before network loss as unsent text, even when it sounds like a command", async () => {
+    act(() => root!.render(<Harness />));
+    await settle();
+    const talk = [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Talk")!;
+    await act(async () => talk.click());
+    act(() => made.at(-1)!.loseConnection("send it"));
+    expect(page).toBe("Send it");
+    expect(document.querySelector("[role=status]")?.textContent).toContain("Your draft is unsent.");
+    expect(sent).toEqual([]);
+  });
   it("is a named full-screen dialog with the page focused", async () => {
     act(() => root!.render(<Harness />));
     await settle();

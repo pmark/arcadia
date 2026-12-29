@@ -1,0 +1,46 @@
+.focus-period {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  color: var(--color-ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.focus-period::backdrop {
+  background: var(--color-surface-sunken);
+}
+
+.focus-tracks {
+  overflow-x: auto;
+}
+
+.focus-tracks table {
+  border-spacing: .65rem;
+  min-width: 33rem;
+  text-align: start;
+}
+
+/* The protected focus (views/ProtectedFocus.tsx) is the whole app while set: one opaque canvas, nothing behind or around it. */
+.protected-focus {
+  position: fixed;
+  inset: 0;
+  z-index: var(--elevation-overlay-z);
+  overflow: auto;
+  background: var(--color-surface-canvas);
+  color: var(--color-ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.protected-focus-body {
+  width: min(40rem, calc(100% - 2rem));
+  margin: 0 auto;
+  padding: max(1.5rem, env(safe-area-inset-top)) 0 max(2rem, env(safe-area-inset-bottom));
+}
+
+.protected-focus-body h1:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.protected-focus-links {
+  padding-inline-start: 1.1rem;
+}

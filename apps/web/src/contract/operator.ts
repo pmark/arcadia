@@ -31,6 +31,8 @@ export interface LoopSettings {
   paused: boolean;
   /** The review every PR passes before the coordinator merges it; unset means "auto". */
   reviewSkill?: string;
+  /** Which of its own icons the Project shows (ICON_AUTO, unset: the first found; ICON_NONE: the room mark; else a repo-relative image file). */
+  icon?: string;
   /**
    * Auto mode; unset means on. Routine worker steps (look, test, build inside
    * its own copy) are approved with no card; going live, deleting, keys and
@@ -61,7 +63,7 @@ export type RoomPush = "follow" | "quiet" | PushChannel[];
 export const INSTRUCTIONS_MAX = 2_000;
 
 /** What a project's Settings view may change in one save (LoopApi.updateSettings). */
-export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links"] as const;
+export const SETTINGS_KEYS = ["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes", "paused", "autoMode", "timeZone", "reviewSkill", "instructions", "push", "links", "icon"] as const;
 export type SettingsPatch = Partial<Pick<LoopSettings, (typeof SETTINGS_KEYS)[number]>>;
 
 /** A room's look, changed from its Settings (LoopApi.setTheme): one accent and one emoji mark (empty: the name's first letter). */
@@ -74,6 +76,21 @@ export interface ThemeInput {
 
 /** The mark that keeps (or puts back) the room's own drawn .svg mark (docs/design/themes/README.md). */
 export const DRAWN_MARK = "drawn";
+
+/** The Project's icon setting (LoopSettings.icon): the first icon found in its folder. Mirrors src/loop/types.ts. */
+export const ICON_AUTO = "auto";
+/** The Project's icon setting: no icon, the room's own mark. */
+export const ICON_NONE = "none";
+
+/** A Project's own icons, as its Settings offers them (apps/web/server/projectIcon.ts). */
+export interface ProjectIcons {
+  /** The setting: ICON_AUTO, ICON_NONE or a repo-relative file. */
+  choice: string;
+  /** The icon the rooms show now, or null for the room mark. */
+  current: { path: string; url: string } | null;
+  /** Icon files found in the usual places, best first, each with a preview address. */
+  found: { path: string; url: string }[];
+}
 
 /** The project's folder or memory index, changed from its Settings (LoopApi.moveProject). */
 export interface ProjectMove {
@@ -90,6 +107,9 @@ export interface ProjectMove {
 export interface PortfolioSettings {
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Pings that can wait are held from 10 PM to 7 AM. Absent from an older host. */
+  quietNights?: boolean;
+  triage?: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -181,6 +201,8 @@ export interface AgentSettingsView extends AgentSettings {
 /** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
 export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
+  quietNights?: boolean;
+  triage?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -229,6 +251,8 @@ export interface LoopPlan {
   approvedAt: string | null;
   /** Where the plan came from; "conversation" holds the work the operator asked for in the Project's conversation. */
   source?: { kind: "governed-plan"; path: string; slug: string } | { kind: "board" } | { kind: "pr-flow" } | { kind: "conversation" } | { kind: "coordinator" } | null;
+  /** What was asked for that this plan doesn't deliver (src/loop/notBuilt.ts). */
+  leavesOut?: string[];
   /** Planned against actual, written when the plan closes (src/loop/closeout.ts); absent on open and older plans. */
   closeout?: PlanCloseout;
   createdAt?: string;
@@ -286,6 +310,8 @@ export interface PlanCloseout {
   concerns: string[];
   decisions: string[];
   deferred: string[];
+  /** What was asked for and isn't built (src/loop/notBuilt.ts). */
+  notBuilt?: string[];
   skills?: SkillChange[];
   proposalIds: string[];
 }
@@ -486,6 +512,8 @@ export interface LoopTask {
   sourceId?: string | null;
   /** The Focus Board step it came from (src/loop/types.ts); a DEPLOY- step is launched by the operator, never by the loop. */
   boardCode?: string | null;
+  /** The operator chose to leave it for now (src/loop/hold.ts): no worker starts until they start it. */
+  onHold?: { at: string; choice: string };
   /** Taken out of its plan (src/loop/types.ts): it never runs again. */
   withdrawn?: boolean;
   /** Rough T-shirt size for velocity (src/loop/velocity.ts); absent or null is unsized. */
@@ -522,9 +550,9 @@ export interface LoopProject {
 }
 
 /** fix-it: a broken setup; no options. Arcadia closes it when its check passes; the operator may answer "fixed" (checked again at once) or "check-wrong" (mirror src/loop/types.ts). */
-export type CardKind = "needs-you" | "done" | "failed" | "fix-it";
+export type CardKind = "needs-you" | "done" | "failed" | "fix-it" | "product-outage";
 
-export type FixItCheckId = "claude-signin" | "github-token" | "ntfy" | "tailnet";
+export type FixItCheckId = "claude-signin" | "github-token" | "github-jobs" | "ntfy" | "tailnet";
 
 /** A fix-it card's one action (mirror src/loop/types.ts FixItAction). */
 export type FixItAction =
@@ -666,7 +694,12 @@ export interface BoardInstruction {
   undo?: string;
   /** What to have to hand before starting it. */
   materials?: string[];
+  /** A message this part asks the operator to send, written for them. Arcadia never sends it. */
+  message?: StepMessage;
 }
+
+export type { StepMessage } from "../../../../src/loop/types.ts";
+import type { StepMessage } from "../../../../src/loop/types.ts";
 
 /** A pull request as the board's last refresh read it. */
 export interface BoardPrState {
@@ -690,6 +723,8 @@ export interface BoardTaskState {
   openCardId: string | null;
   attempts: number;
   last: TaskAttempt | null;
+  /** A failure that isn't the operator's to unblock (src/loop/notYours.ts): Arcadia is trying it again, its sandbox stopped it, it was stood down, or he accepted it. */
+  notYours?: "sandbox" | "stood-down" | "accepted" | "recovering" | null;
 }
 
 export interface BoardStep {
@@ -721,7 +756,7 @@ export interface BoardStep {
   /** Pull request URLs this step is about. */
   prs?: string[];
   /** Who marked it done: the operator, a refresh that saw its pull requests merge, or the operator letting it go. */
-  doneBy?: "operator" | "merged" | "let-go" | null;
+  doneBy?: "operator" | "merged" | "deployed" | "let-go" | null;
   keepOpen?: boolean;
   /** What the last refresh read about the step's pull requests (its own and its task's). */
   live?: { prs: BoardPrState[]; readAt: string } | null;
@@ -765,9 +800,14 @@ export interface StepPatch {
   checked?: number[];
   /** One part ticked or unticked, applied to the host's latest ticks. */
   tick?: { index: number; checked: boolean };
-  /** `group` parks the step's open group mates too, all or none. */
-  park?: { wake: ParkWake; why?: string; group?: boolean } | null;
+  /**
+   * `group` parks the step's open group mates too, all or none. `sentPart` says the operator sent
+   * that part's message: the step waits for the reply until its date, which isn't putting it off.
+   */
+  park?: { wake: ParkWake; why?: string; group?: boolean; sentPart?: number } | null;
   letGo?: { why?: string };
+  /** Puts the step's previous wording back, on its own. */
+  restoreWording?: boolean;
 }
 
 /** New words for a board step (OperatorSource.reviseStep); fields left out stay as they are. */
@@ -783,6 +823,8 @@ export interface BoardProject {
   slug: string;
   title: string;
   goal: string;
+  /** One sentence when the outside world already has what the goal asks for (src/loop/appStore.ts). */
+  goalMet?: string;
   stand: string[];
   /** owner/name on GitHub. */
   repo?: string;
@@ -813,6 +855,8 @@ export interface Board {
   killed: boolean;
   /** Whether this host lets Launch start workers (ARCADIA_BOARD_LAUNCH=1), and why not. */
   launch: { on: boolean; reason: string | null };
+  /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): messages to share and wording to put back. Off or absent: neither shows. */
+  preparedSteps?: boolean;
 }
 
 /* ---------- App-owned shapes (not in the loop) ---------- */
@@ -918,6 +962,60 @@ export interface VelocityDelivery {
 export interface PortfolioVelocity extends VelocityView {
   /** One view per Project, busiest first. */
   projects: VelocityView[];
+}
+
+/**
+ * Releases that reached customers (mirror src/loop/releases.ts ReleaseWeeks)
+ * and finished work that hasn't yet (mirror src/loop/finishedWaiting.ts).
+ * One record on the host, read as it is: the room display or a future theme
+ * reads this same shape. Facts only: no streak, score, target or reminder.
+ */
+export interface ReleaseLine {
+  version: string;
+  /** "app-store:<bundle id>" or "site:<address>". */
+  channel: string;
+  /** Where a customer finds it. */
+  link: string;
+  firstUsableAt: string;
+  changes: string | null;
+  /** Added later from public evidence, not read at the time. */
+  addedLater?: true;
+}
+
+export interface ReleaseWeek {
+  /** YYYY-MM-DD in the view's time zone, both included. */
+  from: string;
+  to: string;
+  count: number;
+  /** Every tracked product, with that week's releases (an empty list is a fact). */
+  products: { slug: string; title: string; releases: ReleaseLine[]; unknown?: ReleaseLine[] }[];
+}
+
+export type WaitsOn = "operator" | "arcadia" | "outside";
+
+export interface FinishedWaiting {
+  project: string;
+  product: string;
+  title: string;
+  waitsOn: WaitsOn;
+  why: string;
+  /** When it was finished (merged or sent), or null when nothing says. */
+  since: string | null;
+  /** The Focus Board step that carries it. */
+  step: string;
+  link: string | null;
+}
+
+export interface ReleasesView {
+  timeZone: string;
+  /** This week first (the last seven days, today included), then the four before. */
+  weeks: ReleaseWeek[];
+  /** Products that say nothing about their releases: not counted, never zero. */
+  notTracked: { slug: string; title: string }[];
+  /** Tracked products a place of which wasn't read last time, so a week may be missing some. */
+  unread: { slug: string; title: string; channels: string[] }[];
+  /** Finished, not yet with customers, oldest first. */
+  waiting: FinishedWaiting[];
 }
 
 /**
@@ -1030,9 +1128,23 @@ export interface ActivityHistory {
   truncated: boolean;
 }
 
+/** Stopped work that isn't on a card of the operator's (copies src/loop/trouble.ts). */
+export interface Trouble {
+  taskId: string;
+  title: string;
+  /** `nobody`: nothing happens to it until the operator says so. */
+  who: "arcadia" | "nobody";
+  /** Arcadia's next try starts no sooner than this; absent when it may start at any pass. */
+  nextAt?: string;
+  /** A fresh worker could help, so "Try again" is worth offering. */
+  canRetry: boolean;
+}
+
 /** A task whose latest attempt ended recently, for Activity's "Recent" list. Same projection rules as ActiveTask. */
 export interface RecentTask {
   id: string;
+  /** The plan it belongs to. Absent from older hosts. */
+  planId?: string;
   title: string;
   persona: PersonaId;
   outcome: "done" | "needs-you" | "failed";
@@ -1047,14 +1159,27 @@ export interface RecentTask {
   launchedBy?: "loop" | "operator" | "help";
 }
 
+/** How much code a Project holds: the number of files in each of its separate parts, biggest first (server/projectSize.ts). */
+export interface ProjectSize {
+  parts: number[];
+}
+
 /** Derived, cheap to list. The app never computes status from raw records. */
 export interface ProjectSummary {
+  /** Null while it hasn't been measured, or can't be. Absent from older hosts. */
+  size?: ProjectSize | null;
   activeTasks?: ActiveTask[];
   /** Tasks whose latest attempt ended in the last day, newest first (design/activeTasks.ts recentTasks). Absent from older hosts. */
   recentTasks?: RecentTask[];
+  /** Work that stopped and isn't on a card, with who has it (src/loop/trouble.ts). Absent from older hosts. */
+  troubles?: Trouble[];
+  /** How often each stopped task has failed (design/activeTasks.ts triesOf). Absent from older hosts. */
+  tries?: Record<string, number>;
   slug: string;
   title: string;
   brand: Brand | null;
+  /** The address of the Project's own app icon (apps/web/server/projectIcon.ts), or null for the room mark. Absent from older hosts. */
+  icon?: string | null;
   /** The one-sentence summary DESIGN.md §5 allows a screen. */
   summary: string;
   /** A wait must stay readable in full, including on compact tiles. */
@@ -1070,9 +1195,10 @@ export interface ProjectSummary {
    * Focus's plan lines: drafts waiting for Start, how many run, and the next
    * few in the queue (started plans with nothing running, in Autopilot's order).
    */
-  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[] };
+  plans?: { toStart: { id: string; title: string }[]; running: number; next?: { id: string; title: string; paused: boolean }[]; /** Plans finished, newest first: each a goal reached. At most five are named. */ finished?: { count: number; latest: { id: string; title: string; at: string }[] } };
   /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
   lastDone?: { title: string; at: string } | null;
+  milestoneEvidence?: import("../../../../src/loop/visionTrace.ts").MilestoneEvidence;
 }
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
@@ -1095,7 +1221,14 @@ export type MessagePart =
   /** Learnings this message saved, proposed or was shaped by (contract/learned.ts); the room shows them as ✦ and ↺ marks. */
   | { kind: "learned"; marks: LearnedMark[] }
   /** What this message delivered: PRs, pictures, designs, reports (contract/outputs.ts). The room draws them under the message. */
-  | { kind: "outputs"; items: Output[] };
+  | { kind: "outputs"; items: Output[] }
+  /**
+   * Work one turn handed out to several threads at once: the tasks it
+   * started, in order. The coordinator's reply keeps the operator's words in
+   * their own thread and lists each new thread under it, as Claude Projects
+   * does. A turn that starts one task moves into that task's thread instead.
+   */
+  | { kind: "started"; tasks: string[] };
 
 /**
  * The item a message is about. The browser names it; the server reads the
@@ -1321,7 +1454,10 @@ export interface CardAnswerInput {
   expectedRevision?: string;
 }
 
-export type { RankedWork, WorkPriority } from "../../../../src/loop/workPriority.ts";
+export type { RankedWork } from "../../../../src/loop/workPriority.ts";
+export type { FocusRequest, FocusTarget, FocusView, FocusRecap } from "../../../../src/loop/focusFirewall.ts";
+export type { TriageItem, TriageView } from "../../../../src/loop/triage.ts";
+export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 
@@ -1330,13 +1466,23 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  * or to the conversation store; the host adapter must not add authority.
  */
 export interface OperatorSource {
-  workPriority?(): Promise<import("../../../../src/loop/workPriority.ts").WorkPriority | null>;
+  protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
+  beginFocus?(input: import("../../../../src/loop/focusFirewall.ts").FocusRequest): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView>;
+  endFocus?(since: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
+  workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
+  /** Every open thing with its verdict, and what Arcadia handled by itself since `since` (the last day when absent; src/loop/triage.ts). Null while triage is off. */
+  triage?(since?: string): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
   prepareVisionBrief?(slug: string): { lines: string[]; occurrences: number[] } | null;
   acknowledgeVisionBrief?(occurrences: number[]): void;
   visionReleaseReview?(): void;
   vision?(project?: string): Promise<import("./vision.ts").VisionBoard>;
+  milestoneRecap?(project: string, since: string): string[];
+  /** REQ-11: the one durable presentation claim for a win. The host adds `context` from pairing and presence; a browser never sends it. */
+  claimMoment?(input: import("./moments.ts").MomentClaimRequest, context?: import("./moments.ts").MomentClaimContext): Promise<import("./moments.ts").MomentClaimAnswer>;
   saveVision?(project: string | undefined, input: import("./vision.ts").SaveVision): Promise<import("../../../../src/loop/visions.ts").VisionReceipt>;
+  /** Records the operator's own answer; the host names the author, never the request. */
+  answerMilestone?(input: import("./vision.ts").AnswerMilestone): Promise<import("../../../../src/loop/visionTrace.ts").LedgerReceipt>;
   reviewSuggestion?(input: import("./vision.ts").ReviewSuggestion): Promise<import("../../../../src/loop/visionTrace.ts").LedgerReceipt>;
   weather(): Promise<SystemWeather>;
   portfolio(): Promise<Portfolio>;
@@ -1347,7 +1493,9 @@ export interface OperatorSource {
   watchSessions?(agent: SessionAgent, on: boolean): Promise<DirectSessionsView>;
   /** The operator links a session to a Project and, optionally, a task. Grants the session nothing. */
   linkSession?(input: SessionLink): Promise<DirectSessionsView>;
-  project(slug: string): Promise<LoopProject & { brand: Brand | null }>;
+  project(slug: string): Promise<LoopProject & { brand: Brand | null; icon?: string | null }>;
+  /** The Project's own icons found in its folder, for its Settings. Absent on older hosts. */
+  projectIcons?(slug: string): Promise<ProjectIcons>;
   personas(): Promise<Persona[]>;
 
   /** With `about` (a thread key, e.g. task:t1), only that thread's messages. */
@@ -1435,6 +1583,8 @@ export interface OperatorSource {
   velocity?(slug: string): Promise<VelocityView>;
   /** The whole portfolio's velocity, and each Project's. Absent on hosts whose loop has none. */
   portfolioVelocity?(): Promise<PortfolioVelocity>;
+  /** This week's releases by product, the four weeks before, and finished work still waiting (read-only). Absent on hosts whose loop has none. */
+  releases?(): Promise<ReleasesView>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */
@@ -1487,6 +1637,8 @@ export interface OperatorSource {
   stopTask(slug: string, taskId: string): Promise<LoopTask>;
   /** Starts a ready conversation task again (after its card was answered). Same rails as startTask. */
   restartTask(slug: string, taskId: string): Promise<LoopTask>;
+  /** Puts a fresh worker on work that stopped with nobody on it (ProjectSummary.troubles). Same rails as startTask. Absent on hosts whose loop can't. */
+  retryTask?(slug: string, taskId: string): Promise<LoopTask>;
   /**
    * Detect services in Where it runs: starts the project's Detect services
    * worker now, under the same rails as startTask. Its findings merge into the
@@ -1527,6 +1679,8 @@ export interface OperatorSource {
   artifactUrl(cardId: string, file: string): string;
   /** Server side only: the bytes behind artifactUrl, or null when the card doesn't name that file. */
   readArtifact?(cardId: string, file: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+  /** Server side only: the Project's icon bytes (its chosen or found icon, or `path` for a Settings preview), or null. */
+  readProjectIcon?(slug: string, path?: string | null): Promise<{ bytes: Uint8Array; type: string } | null>;
 }
 
 /** Every picture file an artifact names (mirror src/loop/artifacts.ts). */
@@ -1549,9 +1703,9 @@ export function artifactPath(cardId: string, file: string): string {
   return `${OPERATOR_API_PREFIX}/cards/${encodeURIComponent(cardId)}/artifacts/${encodeURIComponent(file)}`;
 }
 
-/** The loop's rule (src/loop/api.ts isOpen): unanswered and asking something, or a broken setup not yet fixed. */
+/** The loop's rule (src/loop/api.ts isOpen): unanswered requests and unresolved alerts. */
 export function isOpenCard(card: Pick<DecisionCard, "answer" | "options"> & { kind?: CardKind }): boolean {
-  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it");
+  return card.answer === null && (card.options.length > 0 || card.kind === "fix-it" || card.kind === "product-outage");
 }
 
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */

@@ -49,6 +49,7 @@ export const TOKEN_NAMES = [
   "--motion-duration-ambient",
   "--motion-duration-arrival",
   "--motion-duration-instant",
+  "--motion-duration-moment",
   "--motion-duration-ping",
   "--motion-duration-quick",
   "--motion-duration-settle",

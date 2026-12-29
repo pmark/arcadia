@@ -66,7 +66,7 @@ function watched() {
   const writes = () => calls.filter((name) => !READS.has(name));
   return { source: spied, raw: source, calls, writes };
 }
-const READS = new Set(["weather", "portfolio", "project", "personas", "conversation", "threads", "cards", "loopSwitch", "docs", "designs", "velocity", "portfolioVelocity", "doc", "board", "digest", "brief", "seen", "learned", "learnedCount", "library", "outputs", "taskSession", "threadCorrections", "markThreadSeen", "appUpdate", "coordinatorStatus", "folders", "lab", "labs", "way", "workPriority"]);
+const READS = new Set(["weather", "portfolio", "project", "personas", "conversation", "threads", "cards", "loopSwitch", "docs", "designs", "velocity", "portfolioVelocity", "releases", "doc", "board", "digest", "brief", "seen", "learned", "learnedCount", "library", "outputs", "taskSession", "threadCorrections", "markThreadSeen", "appUpdate", "coordinatorStatus", "folders", "lab", "labs", "way", "workPriority"]);
 
 const row = (id: string) => document.getElementById(rowDomId(id))!;
 const line = (id: string) => row(id).querySelector<HTMLButtonElement>(".settings-line")!;
@@ -105,7 +105,7 @@ describe("a project's Settings view", () => {
     expect(views).toContain(settingsHref(SLUG));
     await draw(source, settingsHref(SLUG));
     const project = await source.project(SLUG);
-    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look", "links"]);
+    expect(ROOM_ROWS).toEqual(["name", "instructions", "repository", "review", "push", "caps", "look", "icon", "links"]);
     for (const id of ROOM_ROWS) {
       expect(line(id).getAttribute("aria-expanded")).toBe("false");
       expect(line(id).textContent).toContain(ROW_LABEL[id]);
@@ -117,6 +117,7 @@ describe("a project's Settings view", () => {
     expect(line("push").textContent).toContain("Follows the portfolio");
     expect(line("caps").textContent).toContain(`${project.settings.maxStartsPerDay} a day`);
     expect(line("look").textContent).toContain(`${PPN_ACCENT} accent, its drawn mark`);
+    expect(line("icon").textContent).toContain("Automatic");
     expect(line("links").textContent).toContain("No links yet");
     // The accessible name carries the whole line and where the value comes from.
     expect(line("name").textContent).toBe(`Name, ${project.title}, set for this project.`);

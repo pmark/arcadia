@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
+import { permitWaitMinutes } from "./permit.js";
 import { stepBusyReason, type BoardStep } from "./board.js";
 import { questionScope } from "./cards.js";
+import { focusProjectStatus } from "./focusCommitment.js";
 import { isSettled, isVisionBoardProof, nextReadyTask, operatorStepsDue, taskHolds, verifiedVisionProofAt } from "./model.js";
-import { isMomentumCard } from "./momentum.js";
+import { isMomentumCard, momentumPlanIds } from "./momentum.js";
+import { neverAutoApproved } from "./plain.js";
 import { loopGate, projectCap, type GateState } from "./rails.js";
 import type { LoopStore } from "./store.js";
-import type { CardAnswer, DecisionCard, LoopProject, LoopTask } from "./types.js";
+import type { CardAnswer, DecisionCard, LoopPlan, LoopProject, LoopTask } from "./types.js";
 import type { WaitClock, WaitObservation, WaitTiming } from "./waitClock.js";
 import { cardTaskReady, cardWaitScope, operatorWaitScope, waitContinuity } from "./waitContinuity.js";
 import { readWorkBoard, readWorkProject } from "./workInputs.js";
@@ -17,7 +20,7 @@ const HAND_LAUNCHED: ReadonlySet<string> = new Set(["board", "pr-flow", "convers
 type ReadState = "fresh" | "cached" | "stale" | "missing" | "unverified" | "contradictory";
 type Read<T> = { source: string; revision: string | null; state: ReadState; value: T | null };
 type Evidence = Omit<Read<unknown>, "value">;
-type Move = "answer" | "check-setup" | "do-step" | "check-launch" | "review-task" | "wait" | "refresh" | "none";
+type Move = "answer" | "check-setup" | "review-outage" | "do-step" | "check-launch" | "review-task" | "wait" | "refresh" | "none";
 type ProjectState = "uncertain" | "operator-due" | "starts-paused" | "running" | "eligible-idle" | "external-wait" | "waiting" | "complete";
 
 export interface WorkItem {
@@ -39,8 +42,62 @@ export interface WorkItem {
   /** Null means that the impact was not established. Count distinct ids across items. */
   heldTaskIds: string[] | null;
   recommendable: boolean;
+  /** It may need the operator, but its records disagree or couldn't be read, so it is not offered. Nothing may say all clear over it. */
+  withheld: boolean;
   consequenceAt: string | null;
+  customerHarm?: string;
+  waitingCost?: string;
+  /** The minutes in `effort`, with zero for under a minute and null when unknown. */
   effortMinutes: number | null;
+  /** The step's stated effort or a simple yes/no choice. Null when there is no estimate. */
+  effort: { minutes: number; from: "instructions" } | { minutes: 0; from: "yes-no" } | null;
+  /**
+   * The item's own work that stands still until the operator acts, by task id: the task a question,
+   * failure or permission ask is stopping, a failed task waiting for review, or every open step of
+   * the plans a "Start it?" card would start. Not counted in heldTaskIds, which is only other work.
+   * Null with heldTaskIds; absent on older snapshots.
+   */
+  stoppedTaskIds?: string[] | null;
+  /**
+   * The names of what waits on it, sorted: its own stopped work, the held tasks' titles and a broken
+   * setup's blocks. Empty: no record names anything, which is not proof that nothing waits, so nothing
+   * is said. Null with heldTaskIds.
+   */
+  waitsOn: string[] | null;
+  /** A pull request to review: what it changes, in the words of the worker that made it. Null when it isn't one or nobody said. */
+  changes: string | null;
+  /** Customer impact described by a confirmed outage card. */
+  outage?: string;
+}
+
+/** A direct yes/no, or its equivalent on a routine permission request. */
+function isSimpleChoice(card: DecisionCard): boolean {
+  if (card.kind !== "needs-you" || card.options.length !== 2) return false;
+  if (card.plain && neverAutoApproved(card.plain.tier)) return false;
+  if (card.questionKey.startsWith("permit:")) {
+    return card.plain?.tier === "routine" &&
+      card.options.some(({ id }) => id === "allow") && card.options.some(({ id }) => id === "deny");
+  }
+  const labels = card.options.map(({ label }) => label.trim().toLowerCase());
+  return labels.includes("yes") && labels.includes("no");
+}
+
+/** The first sentence of a worker's summary, kept short enough for one line. */
+function firstSentence(text: string): string {
+  const line = text.trim().split(/\n/)[0].trim();
+  const sentence = /^(.+?[.!?])(\s|$)/.exec(line)?.[1] ?? line;
+  return sentence.length > 200 ? `${sentence.slice(0, 199).trimEnd()}…` : sentence;
+}
+
+/** A pull request this item asks the operator to review: what the worker that opened it said it changes. */
+function changesFor(tasks: readonly LoopTask[], linked: readonly LoopTask[], board: readonly BoardStep[]): string | null {
+  const urls = new Set(board.flatMap((step) => step.prs ?? []));
+  // The linked task's own open pull request, else the task that opened the one the step names.
+  const authors = [...linked.filter((task) => (task.pendingMerges ?? []).length > 0),
+    ...tasks.filter((task) => (task.pendingMerges ?? []).some((url) => urls.has(url)))];
+  if (!urls.size && !authors.length) return null;
+  const summary = authors.flatMap((task) => [...task.attempts].reverse().find((attempt) => attempt.summary?.trim())?.summary ?? []).at(0);
+  return summary ? firstSentence(summary) : null;
 }
 
 interface ProjectReads {
@@ -100,16 +157,22 @@ export function cardItemId(card: DecisionCard): string {
 }
 
 function requiresAction(card: DecisionCard): boolean {
-  return card.kind === "fix-it" || card.options.length > 0;
+  return card.kind === "fix-it" || card.kind === "product-outage" || card.options.length > 0;
 }
 
 function actionable(card: DecisionCard): boolean {
-  return card.answer === null && requiresAction(card);
+  return card.answer === null && card.kind !== "product-outage" && requiresAction(card);
 }
 
 export function stepLinks(task: LoopTask, step: BoardStep): boolean {
   const linked = step.planTask ?? step.taskId;
   return linked ? linked === task.id : task.boardCode === step.code;
+}
+
+/** When the last of these tasks was settled: its attempt ended, its pull request merged or the operator finished it, whichever came last. Null when none says. */
+function lastEnded(tasks: readonly LoopTask[]): string | null {
+  const ends = tasks.flatMap((task) => [task.attempts.at(-1)?.endedAt, task.mergedAt, task.operatorCompletedAt]).filter((at): at is string => !!at && Number.isFinite(Date.parse(at)));
+  return ends.length ? ends.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
 }
 
 function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<boolean>, now: Date, env: NodeJS.ProcessEnv) {
@@ -149,7 +212,8 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
 
   function item(id: string, title: string, owner: WorkItem["owner"], move: Move, linked: LoopTask[], board: BoardStep[], card?: DecisionCard): WorkItem {
     const orderedSteps = [...board].sort((a, b) => a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
-    const sources = [p, c, b, ...((move === "check-launch" || linked.some((t) => t.id === eligible)) ? [gate, killed] : [])].map(evidence);
+    const outage = card?.kind === "product-outage" ? card : undefined;
+    const sources = (outage ? [c] : [p, c, b, ...((move === "check-launch" || linked.some((t) => t.id === eligible)) ? [gate, killed] : [])]).map(evidence);
     const mismatch = linked.some((t) => unresolved.has(t.id)) || (card?.taskId != null && actionable(card) && !linked.some((t) => t.id === card.taskId)) || board.some((step) => {
       const ref = step.planTask ?? step.taskId;
       const task = linked.find((t) => t.id === ref);
@@ -158,13 +222,42 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     const freshness = sources.find((source) => source.state !== "fresh")?.state ?? (mismatch ? "contradictory" : "fresh");
     const prerequisites = linked.every((task) => cardTaskReady(task, plansById.get(task.planId), tasksById)) &&
       !board.some((step) => step.parked);
-    const roots = linked.filter((t) => card ? t.openCardId === card.id : holds.has(t.id) || due.has(t.id));
+    const permit = card?.questionKey.startsWith("permit:") ? card : undefined;
+    // A permission card stands in for the running task. Use the same roots
+    // as the task itself, including when it has no dependent work.
+    const taskRoot = (task: LoopTask) => task.status === "running" || holds.has(task.id) || due.has(task.id);
+    const roots = linked.filter((task) => !card ? taskRoot(task) :
+      permit ? permit.taskId === task.id && taskRoot(task) : task.openCardId === card.id);
     const effects = [...new Set(roots.flatMap((t) => [...(holds.get(t.id)?.taskIds ?? [])].filter((id) => id !== t.id)))];
     const primary = orderedSteps[0];
     const instructions = primary?.instructions ?? linked[0]?.instructions ?? [];
     const minutes = primary?.minutes ?? (instructions.length && instructions.every((line) => line.minutes && line.minutes > 0)
       ? instructions.reduce((sum, line) => sum + line.minutes!, 0) : null);
-    const consequence = primary?.consequenceAt;
+    // A linked step's instructions time the step itself, not the decision on its card.
+    const stated = !card && minutes && Number.isFinite(minutes) && minutes > 0
+      ? { minutes: Math.ceil(minutes), from: "instructions" as const } : null;
+    const effort: WorkItem["effort"] = card && isSimpleChoice(card) ? { minutes: 0, from: "yes-no" } : stated;
+    // What waits on it, from the plans' own holds. Only a disagreement inside the plans this item belongs to leaves it open;
+    // an odd record in some other plan can't change what waits here.
+    const plans = new Set(linked.map((task) => task.planId));
+    const disputed = [...unresolved].some((taskId) => plans.has(tasksById.get(taskId)?.planId ?? ""));
+    const held = freshness === "fresh" && !disputed ? effects : null;
+    // Its own work stands still too, though no other task waits behind it (Issues 3878, 3880).
+    const startsPlans = card && isMomentumCard(card) ? new Set(momentumPlanIds(card)) : null;
+    const stopped = held === null ? null : startsPlans
+      ? tasks.filter((task) => startsPlans.has(task.planId) && !task.withdrawn && !isSettled(task) && task.status !== "skipped").map((task) => task.id)
+      : card ? roots.filter((task) => permit ? task.status === "running" : task.status === "needs-you" || task.status === "failed").map((task) => task.id)
+      : move === "review-task" ? linked.filter((task) => task.status === "failed").map((task) => task.id) : [];
+    const stoppedNames = startsPlans && stopped
+      ? [...startsPlans].flatMap((planId) => {
+        const steps = stopped.filter((taskId) => tasksById.get(taskId)?.planId === planId).length;
+        const plan = plansById.get(planId);
+        return plan && steps ? [`${plan.title}, ${steps === 1 ? "its one step" : `all ${steps} steps`}`] : [];
+      })
+      : (stopped ?? []).map((taskId) => tasksById.get(taskId)?.title ?? taskId);
+    const boardDate = primary?.consequenceAt ? Date.parse(primary.consequenceAt) : NaN;
+    const permitDate = permit ? Date.parse(permit.permissionRequestedAt ?? permit.createdAt) + permitWaitMinutes(env) * 60_000 : NaN;
+    const consequence = outage ? Date.parse(outage.outageSince ?? "") : permit ? permitDate : boardDate;
     const readyForReview = linked.every((task) => {
       const plan = plansById.get(task.planId);
       // Hand-launched work (board, PR flow's fix tasks, conversation) lives in deliberately paused plans.
@@ -172,7 +265,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       const manual = plan?.status === "paused" && !!plan.source && HAND_LAUNCHED.has(plan.source.kind);
       return cardTaskReady(task, manual ? { ...plan, status: "approved" } : plan, tasksById);
     }) && !orderedSteps.some((step) => step.parked);
-    const actionableMove = move === "answer" || move === "check-setup" || move === "do-step" || move === "review-task" ||
+    const actionableMove = move === "answer" || move === "check-setup" || move === "review-outage" || move === "do-step" || move === "review-task" ||
       (move === "check-launch" && !launchRefusal && !project?.settings.paused);
     return {
       id, title, cardId: card?.id ?? null, project: slug, owner, evidence: sources, freshness,
@@ -182,17 +275,27 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       answer: c.state === "fresh" ? card?.answer ?? null : null,
       firstActionableAt: null,
       wait: null,
-      request: card ? {
+      request: card && !outage ? {
         id: requestWaitId(card, id), newRequest: card.observeWait === true,
         eligible: freshness === "fresh" && actionable(card) && prerequisites,
         continuity: waitContinuity(linked, board),
         answeredAt: c.state === "fresh" ? card.answer?.answeredAt ?? null : null
       } : null,
       consequences: card?.options.map((option) => ({ optionId: option.id, label: option.label, effect: option.consequence })) ?? [],
-      heldTaskIds: freshness === "fresh" && roots.length > 0 && unresolved.size === 0 ? effects : null,
+      heldTaskIds: held,
+      stoppedTaskIds: stopped,
+      waitsOn: held && [...new Set([...stoppedNames, ...held.map((taskId) => tasksById.get(taskId)?.title ?? taskId), ...(card?.fixIt?.blocks ?? [])])].sort(),
       recommendable: freshness === "fresh" && readyForReview && actionableMove,
-      consequenceAt: consequence && Number.isFinite(Date.parse(consequence)) ? new Date(consequence).toISOString() : null,
-      effortMinutes: minutes && Number.isFinite(minutes) && minutes > 0 ? minutes : null
+      // "missing" is a project nobody set up here yet, which is no failure.
+      withheld: freshness !== "fresh" && freshness !== "missing" &&
+        (["answer", "check-setup", "review-outage", "do-step", "review-task"].includes(move) || linked.some((task) => task.status === "needs-you")),
+      consequenceAt: Number.isFinite(consequence) ? new Date(consequence).toISOString() : null,
+      customerHarm: primary?.customerHarm,
+      waitingCost: permit ? "The worker's permission request expires without approval." : primary?.waitingCost,
+      effortMinutes: effort?.minutes ?? null,
+      effort,
+      changes: changesFor(tasks, linked, board),
+      ...(outage ? { outage: outage.body } : {})
     };
   }
 
@@ -204,11 +307,12 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     // An open or conflicting question governs the next move for its linked work.
     if (entries.some(actionable) || entries.length > 1) for (const task of linked) represented.add(task.id);
     const board = steps.filter((step) => linked.some((task) => stepLinks(task, step)));
-    const question = item(id, card.title, "operator", card.answer ? "none" : card.kind === "fix-it" ? "check-setup" : "answer", linked, board, card);
+    const move = card.kind === "product-outage" ? "review-outage" : card.kind === "fix-it" ? "check-setup" : "answer";
+    const question = item(id, card.title, "operator", card.answer ? "none" : move, linked, board, card);
     // A valid journal has one card per question key. Keep all its links and withhold any ambiguous choice.
     items.push(entries.length === 1 ? question : {
       ...question, cardId: null, freshness: "contradictory", move: "refresh", answer: null,
-      request: null, consequences: [], heldTaskIds: null, recommendable: false
+      request: null, consequences: [], heldTaskIds: null, stoppedTaskIds: null, waitsOn: null, recommendable: false, withheld: true
     });
   }
   for (const task of tasks) {
@@ -246,7 +350,7 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   });
   const uncertain = [p, c, b, gate, killed].some((source) => source.state !== "fresh") ||
     items.some((entry) => entry.move === "refresh") || activity.some((entry) => entry.execution === "unverified");
-  const needsOperator = items.some((entry) => ["answer", "check-setup", "do-step", "check-launch", "review-task"].includes(entry.move));
+  const needsOperator = items.some((entry) => ["answer", "check-setup", "review-outage", "do-step", "check-launch", "review-task"].includes(entry.move));
   const waits = tasks.flatMap((task) => (task.pendingMerges ?? []).map((url) => ({ taskId: task.id, url })));
   const parked = [
     ...(project?.plans.flatMap((plan) => plan.parked ? [{ id: plan.id, wake: plan.parked.wake }] : []) ?? []),
@@ -254,6 +358,37 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
   ];
   const unfinished = tasks.some((t) => !t.withdrawn && !isSettled(t) && t.status !== "skipped") || items.some((entry) => entry.move === "wait");
   const startsPaused = Boolean(startRefusal || project?.settings.paused);
+  // Facts for the shared status line (workStatus.ts). Bookkeeping plans (board, PR flow, conversation) are never a milestone.
+  const title = (id: string) => tasksById.get(id)?.title ?? id;
+  const open = (task: LoopTask) => !task.withdrawn && task.status !== "skipped" && !isSettled(task);
+  const inMotion = (project?.plans ?? []).filter((plan) => plan.status === "approved" && !plan.parked &&
+    !HAND_LAUNCHED.has(plan.source?.kind ?? "") && tasks.some((task) => task.planId === plan.id && open(task)))
+    .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "") || (a.id < b.id ? -1 : 1));
+  const lead = (eligible && inMotion.find((plan) => plan.id === tasksById.get(eligible)?.planId)) ||
+    inMotion.find((plan) => tasks.some((task) => task.planId === plan.id && task.status === "running")) || inMotion[0];
+  const milestone = (plan: LoopPlan) => {
+    const counted = tasks.filter((task) => task.planId === plan.id && !task.withdrawn && task.status !== "skipped");
+    return { planId: plan.id, title: plan.title, done: counted.filter(isSettled).length, total: counted.length, taskIds: counted.map((task) => task.id) };
+  };
+  const goalPlans = (project?.plans ?? []).filter((plan) => !HAND_LAUNCHED.has(plan.source?.kind ?? ""));
+  const finished = goalPlans.some((plan) => plan.status === "done") &&
+    goalPlans.every((plan) => plan.status === "done" || !tasks.some((task) => task.planId === plan.id && open(task)));
+  const status = {
+    title: project?.title ?? slug,
+    paused: project?.settings.paused === true,
+    killed: killed.state === "fresh" && killed.value === true,
+    capacity: project && !project.settings.paused && cap?.ok === false ? cap.reason : null,
+    startsOff: startRefusal ?? null,
+    /** In motion, the lead first: the eligible task's plan, else a running one, else by plan priority. */
+    milestones: lead ? [lead, ...inMotion.filter((plan) => plan !== lead)].map(milestone) : [],
+    /** Complete only when no plan, in motion or not (paused, parked, draft), still has open work, and at least one is done. */
+    finished,
+    /** When the last step of those plans ended, so a step of a bookkeeping plan finishing later is not mistaken for arriving. */
+    finishedAt: finished ? lastEnded(tasks.filter((task) => goalPlans.some((plan) => plan.id === task.planId) && isSettled(task))) : null,
+    nextTask: eligible ? { id: eligible, title: title(eligible) } : null,
+    moving: activity.map((entry) => ({ taskId: entry.taskId, title: title(entry.taskId) })),
+    failed: tasks.filter((task) => task.status === "failed" && !task.withdrawn).map((task) => ({ taskId: task.id, title: task.title }))
+  };
   const state: ProjectState = uncertain ? "uncertain" : needsOperator ? "operator-due" : startsPaused && unfinished ? "starts-paused" :
     activity.length ? "running" : eligible && !launchRefusal ? "eligible-idle" : waits.length ? "external-wait" : unfinished ? "waiting" : "complete";
   const served: ServedOutcome[] = [];
@@ -291,12 +426,18 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
     }
   }
   return {
-    slug, evidence: [p, c, b, gate, killed].map(evidence), items, activity, needsOperator, uncertain, state,
+    slug, evidence: [p, c, b, gate, killed].map(evidence), items, activity, needsOperator, uncertain, state, status,
     served, historyReadable,
     eligibleTaskId: uncertain || startsPaused || launchRefusal ? null : eligible,
     startRefusal: startRefusal ?? launchRefusal,
     launchPermission: { state: launchRefusal ? "refused" as const : "unverified" as const, reason: launchRefusal },
     waits, parked,
+    focus: focusProjectStatus({
+      project, steps, nextTask: eligible, startsOff: startRefusal ?? null, capacity: status.capacity, killed: status.killed,
+      stale: (p.state !== "fresh" && p.state !== "missing") || [b, c, gate, killed].some((read) => read.state !== "fresh") ||
+        unresolved.size > 0 || items.some((entry) => entry.freshness === "contradictory") || activity.some((entry) => entry.execution === "unverified"),
+      taskFor: (step) => tasks.find((task) => stepLinks(task, step))
+    }),
     blockedTaskCount: uncertain || items.some((entry) => entry.move === "check-setup" || (entry.move === "answer" && entry.heldTaskIds === null)) ? null :
       new Set([...holds].flatMap(([root, hold]) => [...hold.taskIds].filter((id) => id !== root))).size,
     visionProof: p.state === "fresh" ? tasks.flatMap((t) => {
@@ -352,6 +493,9 @@ function verify<T>(first: Read<T>, second: Read<T>): Read<T> {
   return { ...second, state: "contradictory" };
 }
 
+/** In-process evidence only. The work snapshot's JSON contract carries projections, not raw records. */
+export const workSnapshotReads = Symbol("workSnapshotReads");
+
 export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: Date, scope?: readonly string[]) {
   const collect = () => {
     const cards = read("cards", () => {
@@ -384,14 +528,17 @@ export function readWorkSnapshot(store: LoopStore, env: NodeJS.ProcessEnv, now: 
   };
   const before = collect();
   const after = collect();
-  return projectWorkSnapshot({
+  const reads: WorkSnapshotReads = {
     observedAt: now.toISOString(), portfolio: verify(before.portfolio, after.portfolio),
     gate: verify(before.gate, after.gate), killed: verify(before.killed, after.killed),
     projects: after.projects.map((p) => {
       const prior = before.projects.find((entry) => entry.slug === p.slug);
       return prior ? { slug: p.slug, project: verify(prior.project, p.project), cards: verify(prior.cards, p.cards), board: verify(prior.board, p.board) } : p;
     })
-  }, env);
+  };
+  const snapshot = { ...projectWorkSnapshot(reads, env), [workSnapshotReads]: reads };
+  Object.defineProperty(snapshot, workSnapshotReads, { enumerable: false });
+  return snapshot;
 }
 
 /** Host observation is explicit. All normal projections remain read-only. */

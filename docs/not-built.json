@@ -1,0 +1,65 @@
+{
+  "schema": "arcadia-not-built-v1",
+  "items": [
+    {
+      "id": "NB-live-product-response",
+      "asked": "If a website or app your customers use stops working, Arcadia notices, treats it as the most important thing, and starts finding out why.",
+      "askedSource": "Notice when a live product breaks, Plan outcome",
+      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom and first failed sample. They use the existing alerts and close on recovery.",
+      "missing": "Automatically starting an investigation after a confirmed outage.",
+      "status": "open"
+    },
+    {
+      "id": "NB-PPN-M01-BASELINE",
+      "asked": "Document the verified claims, preview, predicted effect, baseline, comparison, review window, harm threshold and rollback.",
+      "askedSource": "Prepare a PPN marketing experiment and monitoring checks, acceptance criterion 1",
+      "built": "Dated public path baseline and a defined 28-day business baseline and comparison for PPN-M01.",
+      "missing": "Measured baseline guide views, qualified consultations and new customers from authorized PPN records.",
+      "status": "open"
+    },
+    {
+      "id": "NB-lab-publish-rollback",
+      "asked": "If anything fails the old site stays up and the message says why.",
+      "askedSource": "docs/design/lab-site/README.md:71",
+      "built": "When a publish can't be confirmed, Arcadia puts the version that was live before back, checks with Cloudflare that it is live, and says whether it is. If it can't tell what is live before sending, it sends nothing.",
+      "missing": "Nothing. The restore was missing when Publish was first built (pmark/arcadia#3833).",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3834",
+        "proof": "apps/web/server/labSitePublish.test.ts, \"keeps or restores the old site, and says so\""
+      }
+    },
+    {
+      "id": "NB-lab-site-embeds-and-borrowing",
+      "asked": "Any shown piece can be embedded on another web page as a player, card, banner or button, and another Arcadia site can borrow it by address.",
+      "askedSource": "Operators' own Lab sites, Plan done-when",
+      "built": "Every own shown piece with embedding on can be put on any web page as a player, card, banner or button with one line of /embed.js or a plain iframe, and /lab-site.json lists those pieces for any site to read (tests/e2e/lab-site-embed.spec.ts). Pasting another Arcadia site's address into Add to your site lists those pieces, and a borrowed piece runs only from its maker's site, leaving the page by itself when the maker takes it down, turns embedding off or doesn't answer (tests/e2e/lab-site-borrow.spec.ts).",
+      "missing": "Nothing. Borrowing by address was missing until this step.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3864",
+        "proof": "tests/e2e/lab-site-borrow.spec.ts and apps/web/server/labSiteBorrow.test.ts"
+      }
+    },
+    {
+      "id": "NB-lab-site-play-counts",
+      "asked": "Plays and minutes per piece reach the operator without cookies or visitor identity.",
+      "askedSource": "Operators' own Lab sites, Plan done-when",
+      "built": "The Lab Worker keeps daily play and time totals by piece and host. Your site shows this week's approximate totals and sources.",
+      "missing": "Nothing. Weekly play totals and sources are implemented.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3872",
+        "proof": "tests/lab-site-plays.test.ts, apps/web/src/a11y/labSiteArrange.test.tsx and pnpm run test:browser lab-site"
+      }
+    },
+    {
+      "id": "NB-request-facts-in-rover-world",
+      "asked": "A request on any screen, and in the rover world's status reports, gives a true reason to act and the minutes it takes, in place of \"Blocking impact is unknown, effort is unknown.\"",
+      "askedSource": "Plan \"Every request says what it holds up and how long it takes\" (module: triage), outcome",
+      "built": "The shared work snapshot carries what waits on each request by name, its minutes with their source, and what a pull request to review changes; the shared order, triage and the Project, Focus, Zen and Compass screens read them.",
+      "missing": "The rover world's status reports don't read these facts yet: its files (apps/web/src/world, views/World.tsx, views/world.ts, views/One.tsx, client/oneScreen.ts) were being changed elsewhere and were out of bounds.",
+      "status": "open"
+    }
+  ]
+}

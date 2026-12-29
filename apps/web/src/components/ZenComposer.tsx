@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { installLocalRecognition, listenOnce, localRecognition, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Listening } from "../voice/speech.ts";
 import { appendWords, scratchLast, zenSpoken } from "../voice/zenDictation.ts";
+import { useHostReachable } from "../client/network.ts";
 
 export interface ZenComposerProps {
   open: boolean;
@@ -40,6 +41,7 @@ type Ear = "off" | "listening" | "hearing";
 const SPEAK_KEY = "arcadia:zen-speak";
 
 export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy }: ZenComposerProps) {
+  const connected = useHostReachable();
   const area = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [ear, setEar] = useState<Ear>("off");
@@ -55,6 +57,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   });
   const want = useRef(false);
   const current = useRef<Listening | null>(null);
+  const partial = useRef("");
   const textNow = useRef(text);
   textNow.current = text;
   /** Changes the page now, not at the next render: a "send it" right after a phrase sends that phrase too. */
@@ -84,6 +87,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   const stop = useCallback(() => {
     want.current = false;
     talking.current = false;
+    partial.current = "";
     current.current?.stop();
     current.current = null;
     setEar("off");
@@ -129,6 +133,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     const l: Listening | null = listenOnce({
       local: local === "available",
       onText: (t, final) => {
+        partial.current = final ? "" : t;
         setEar("hearing");
         setHeard(final ? "" : t);
         if (!final) return;
@@ -167,6 +172,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         // A recognizer paused or replaced since then is no longer the current one.
         if (current.current !== l) return;
         current.current = null;
+        partial.current = "";
         setHeard("");
         if (want.current) listen();
         else setEar("off");
@@ -177,7 +183,10 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         want.current = false;
         talking.current = false;
         setEar("off");
-        setLine(code === "network" ? `${message} Use offline voice, if offered, to listen without one.` : message);
+        const words = partial.current;
+        partial.current = "";
+        if (words) edit((page) => appendWords(page, words));
+        setLine(textNow.current.trim() ? `${message} Your draft is unsent.` : message);
       }
     });
     if (!l) {
@@ -356,9 +365,9 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
             </button>
           )}
         </div>
-        {line && (
+        {(line || (!connected && text.trim())) && (
           <p className="t-small" role="status" style={{ margin: 0 }}>
-            {line}
+            {line || "Unsent draft. Your words are on this device."}
           </p>
         )}
         <p className="t-small zen-composer-help" style={{ margin: 0 }}>

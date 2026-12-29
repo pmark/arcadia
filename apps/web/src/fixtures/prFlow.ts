@@ -1,5 +1,5 @@
 /** An invented PR flow for the in-browser preview and tests. Repositories and people are made up. */
-import type { FlowPr, PrActInput, PrActResult, PrFlowView } from "../contract/prFlow.ts";
+import type { FlowLanded, FlowPr, PrActInput, PrActResult, PrFlowView } from "../contract/prFlow.ts";
 
 const minutesAgo = (now: number, m: number) => new Date(now - m * 60_000).toISOString();
 
@@ -42,29 +42,47 @@ function summarize(prs: FlowPr[]): PrFlowView {
   };
 }
 
-export function createFixturePrFlow(prs = fixturePrs()) {
-  let view = summarize(prs);
-  return {
-    view: async (): Promise<PrFlowView> => view,
-    act: async (input: PrActInput): Promise<PrActResult> => {
-      await new Promise((r) => setTimeout(r, 300));
-      if (input.move === "sweep") return { ok: true, line: `Read ${view.prs.length} open pull requests.`, view };
-      const pr = view.prs.find((p) => p.repo === input.repo && p.number === input.number);
-      if (!pr) return { ok: false, line: "That pull request isn't open any more.", view };
-      let line: string;
-      let next: FlowPr[];
-      if (input.move === "merge" || input.move === "archive") {
-        next = view.prs.filter((p) => p !== pr);
-        line = input.move === "merge" ? `Merged ${pr.repo}#${pr.number} “${pr.title}”.` : `Archived ${pr.repo}#${pr.number}: closed, its branch kept.`;
-      } else if (input.move === "review") {
-        next = view.prs.map((p) => (p === pr ? { ...p, stage: "reviewing", owner: "sage", move: "wait", why: "Its independent review is running.", review: { state: "running", startedAt: new Date().toISOString() } } : p));
-        line = `Review of #${pr.number} started.`;
-      } else {
-        next = view.prs.map((p) => (p === pr ? { ...p, fixing: true, move: "wait", why: `${p.why} Ellis is on it.` } : p));
-        line = `Ellis is on #${pr.number}.`;
-      }
-      view = summarize(next);
-      return { ok: true, line, view };
-    }
+/** `projectOf` gives each repository a project of the preview's own; without it the changes belong to none. */
+export function createFixturePrFlow(prs = fixturePrs(), projectOf: (pr: FlowPr) => string | null = () => null, { mergeMs = 300, refuses = 0, readyInMs = 0, now = Date.now }: { /** How long GitHub takes to confirm a merge. */ mergeMs?: number; /** The change GitHub turns down, by number. */ refuses?: number; /** How long what waits for the operator is still being read and tested first. */ readyInMs?: number; now?: () => number } = {}) {
+  let landed: FlowLanded[] = [];
+  const began = now();
+  const summarized = (list: FlowPr[]): PrFlowView => ({ ...summarize(list), landed });
+  let view = summarized(prs.map((pr) => ({ ...pr, project: projectOf(pr) })));
+  /** As the operator sees it now: what is still being read and tested isn't ready, whoever asks. */
+  const seen = (): PrFlowView => {
+    const left = readyInMs - (now() - began);
+    if (left <= 0) return view;
+    const early = left > readyInMs / 2;
+    return summarized(view.prs.map((pr): FlowPr => (pr.stage !== "ready" || pr.owner !== "operator" ? pr : {
+      ...pr, stage: early ? "reviewing" : "checking", owner: early ? "sage" : "github", move: "wait", forOperator: true, checks: "pending", waitingMinutes: 0,
+      why: early ? "Its independent review is running." : "Checks are still running.", review: early ? { state: "running", startedAt: pr.since } : pr.review
+    })));
   };
+  const done = async (input: PrActInput): Promise<PrActResult> => {
+    await new Promise((r) => setTimeout(r, input.move === "merge" ? mergeMs : 300));
+    if (input.move === "sweep") return { ok: true, line: `Read ${view.prs.length} open pull requests.`, view };
+    const pr = view.prs.find((p) => p.repo === input.repo && p.number === input.number);
+    if (!pr) return { ok: false, line: "That pull request isn't open any more.", view };
+    if (input.move === "merge" && pr.number === refuses) {
+      const why = "It clashes with a newer change.";
+      view = summarized(view.prs.map((p): FlowPr => (p === pr ? { ...p, stage: "needs-fix", owner: "ellis", move: "wait", fixing: true, why } : p)));
+      return { ok: false, line: why, view };
+    }
+    let line: string;
+    let next: FlowPr[];
+    if (input.move === "merge" || input.move === "archive") {
+      next = view.prs.filter((p) => p !== pr);
+      if (input.move === "merge") landed = [{ repo: pr.repo, number: pr.number, title: pr.title, project: pr.project ?? null, at: new Date().toISOString() }, ...landed];
+      line = input.move === "merge" ? `Merged ${pr.repo}#${pr.number} “${pr.title}”.` : `Archived ${pr.repo}#${pr.number}: closed, its branch kept.`;
+    } else if (input.move === "review") {
+      next = view.prs.map((p) => (p === pr ? { ...p, stage: "reviewing", owner: "sage", move: "wait", why: "Its independent review is running.", review: { state: "running", startedAt: new Date().toISOString() } } : p));
+      line = `Review of #${pr.number} started.`;
+    } else {
+      next = view.prs.map((p) => (p === pr ? { ...p, fixing: true, move: "wait", why: `${p.why} Ellis is on it.` } : p));
+      line = `Ellis is on #${pr.number}.`;
+    }
+    view = summarized(next);
+    return { ok: true, line, view };
+  };
+  return { view: async () => seen(), act: async (input: PrActInput) => ({ ...(await done(input)), view: seen() }) };
 }

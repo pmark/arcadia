@@ -4,7 +4,6 @@ import { DraftPanel } from "../components/DraftPanel.tsx";
 import type { DesignEntry, DesignState, LoopPlan, LoopProposal, LoopTask, Persona, PlanMove, Status } from "../contract/operator.ts";
 import { pictureUrl } from "../contract/ask.ts";
 import { useRead, useWrite } from "../client/data.tsx";
-import { IDEAS } from "../client/labs.ts";
 import { href, type Sheet } from "../client/router.ts";
 import { canStart, GROUP_WORD, groupPlans, isHandLaunched, nextStep, PLAN_GROUPS, planLine, planQueue, STATE_WORD, startWord, type PlanState } from "../design/plans.ts";
 import { taskStatus } from "../design/status.ts";
@@ -62,7 +61,7 @@ export function PlansList({ project, people, current }: { project: FullProject; 
   // Designs with choices waiting stand with the plans that need the operator; the rest sit with the ideas.
   const choosing = (designs.data ?? []).filter((d) => d.state === "choosing");
   const otherDesigns = (designs.data ?? []).filter((d) => d.state !== "choosing");
-  const ideas = IDEAS ? project.proposals.filter((p) => p.status === "exploring") : [];
+  const ideas = project.proposals.filter((p) => p.status === "exploring");
   // "Empty" once designs are known to be none, or couldn't be read (the failure says so beside the hint); never while they load.
   const noDesigns = designs.state !== "reading" && (designs.data ?? []).length === 0;
   const empty = noDesigns && PLAN_GROUPS.every((g) => groups[g].length === 0) && ideas.length === 0;

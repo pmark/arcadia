@@ -159,7 +159,7 @@ for (const scheme of ["light", "dark"] as const) {
       expect(document.querySelectorAll("main .count")).toHaveLength(0);
       // The Needs you row goes to Focus and says the same total in words.
       const row = document.querySelector<HTMLAnchorElement>("a.needs-row")!;
-      expect(row.getAttribute("href")).toBe("#/");
+      expect(row.getAttribute("href")).toBe("#/focus");
       expect(row.querySelector(".needs-total")!.textContent).toBe(`${global} ${global === 1 ? "card" : "cards"}`);
       // Each tile's status line carries its own project's total.
       for (const p of portfolio.projects) {

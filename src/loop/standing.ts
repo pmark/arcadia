@@ -1,7 +1,7 @@
 /**
- * Standing allows: "Always allow requests like this" on a permission card.
+ * Standing rules for eligible worker permission requests.
  *
- * The operator answers one card, and every later request of the same shape, from any worker in any Project, is allowed
+ * After the operator accepts an offer, every later request of the same shape, from any worker in any Project, is answered
  * without a card. A shape keeps a command's program, its subcommand words and its flags exactly, and lets the other words
  * (files, patterns, numbers) vary, as long as each stays inside the worker's own copy. Only requests that read are offered
  * the button: nothing that deletes, writes outside the copy, runs other code, posts, goes live or touches keys or Arcadia's
@@ -11,8 +11,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { GITHUB_READ_SENTENCE, LOCAL_TOOLS, LOOK_SENTENCE, UNKNOWN_SENTENCE, insideWord, soundsDangerous, splitCommand, type PlainAsk } from "./plain.js";
-import { writeJsonAtomic } from "./store.js";
+import { BROWSER_LOOK_SENTENCE, GITHUB_READ_SENTENCE, LOCAL_TOOLS, LOOK_SENTENCE, UNKNOWN_SENTENCE, WEB_SEARCH_SENTENCE, browserLook, insideWord, soundsDangerous, splitCommand, webSearch, type PlainAsk } from "./plain.js";
+import { withFileLock, writeJsonAtomic } from "./store.js";
 
 export const STANDING_FILE = "standing-allows.json";
 export const STANDING_OPTION = "standing";
@@ -28,10 +28,14 @@ export interface StandingRule {
   ownRepo: boolean;
   /** What the operator was shown, in plain words. */
   label: string;
+  /** Older rules always allow. */
+  behavior?: "allow" | "deny";
   createdAt: string;
   /** Where the operator pressed it. */
   from: { project: string | null; cardId: string | null };
 }
+
+export type StandingShape = Pick<StandingRule, "tool" | "shape" | "ownRepo" | "label">;
 
 interface StandingFile {
   rules: StandingRule[];
@@ -68,13 +72,17 @@ const READ_TOOL = /^mcp__(codex_apps__github|github)__(get|fetch|search|list)_[a
 const ELSEWHERE = /\b(repo|org|user|owner):/i;
 
 /** The rule a card would save for this request, or null when it can't be offered one. */
-export function standingShape(tool: string, input: Record<string, unknown>, plain: Pick<PlainAsk, "sentence" | "tier"> | undefined, context: StandingContext = {}): Omit<StandingRule, "id" | "createdAt" | "from"> | null {
+export function standingShape(tool: string, input: Record<string, unknown>, plain: Pick<PlainAsk, "sentence" | "tier"> | undefined, context: StandingContext = {}): StandingShape | null {
   if (!plain || plain.tier === "always-ask") return null;
+  const browser = browserShape(tool, input, context);
+  if (browser && plain.sentence.startsWith(BROWSER_LOOK_SENTENCE)) return browser;
+  // Searching the web reads results and changes nothing: one rule covers every search, in either tool.
+  if (webSearch(tool, input) && plain.sentence === WEB_SEARCH_SENTENCE) return { tool: "WebSearch", shape: [], ownRepo: false, label: "Web: search the web" };
   if (!(plain.sentence === UNKNOWN_SENTENCE || plain.sentence.startsWith(LOOK_SENTENCE) || plain.sentence.startsWith(GITHUB_READ_SENTENCE))) return null;
   if (tool === "Bash") {
     const command = typeof input.command === "string" ? input.command : "";
     const shape = commandShape(command);
-    return shape ? { tool, shape, ownRepo: false, label: shapeLabel(shape) } : null;
+    return shape && inOwnCopy(input, context) ? { tool, shape, ownRepo: false, label: shapeLabel(shape) } : null;
   }
   if (!READ_TOOL.test(tool) || LOCAL_TOOLS.test(tool) || soundsDangerous(tool.slice(tool.lastIndexOf("__") + 2).replace(/_/g, " "))) return null;
   if (!ownRepository(input, context)) return null;
@@ -90,9 +98,22 @@ export function standingMatch(rules: readonly StandingRule[], tool: string, inpu
     if (!shape || !inOwnCopy(input, context)) return null;
     return rules.find((rule) => rule.tool === "Bash" && fits(rule.shape, shape)) ?? null;
   }
+  if (webSearch(tool, input)) return rules.find((item) => item.tool === "WebSearch") ?? null;
+  const browser = browserShape(tool, input, context);
+  if (browser) return rules.find((item) => item.tool === tool && JSON.stringify(item.shape) === JSON.stringify(browser.shape)) ?? null;
   const rule = rules.find((item) => item.tool === tool);
   if (!rule || !READ_TOOL.test(tool) || !ownRepository(input, context)) return null;
   return rule;
+}
+
+/**
+ * The test browser (Chrome DevTools): a tool that only looks at its open tabs, by tool name. Nothing that clicks, types, runs a
+ * script or opens a page ever gets one (a page on this computer's ports may be any service, in any Project); the operator's
+ * own Chrome (claude-in-chrome) never does.
+ */
+function browserShape(tool: string, input: Record<string, unknown>, context: StandingContext): Omit<StandingRule, "id" | "createdAt" | "from"> | null {
+  const name = tool.slice(tool.lastIndexOf("__") + 2).replace(/_/g, " ");
+  return browserLook(tool, input, context.workspace) ? { tool, shape: [], ownRepo: false, label: `Browser: ${name} in its test browser` } : null;
 }
 
 /** A command's shape: per piece, the program, up to two subcommand words and every flag exactly; "*" for the rest. Null when unsafe. */
@@ -196,19 +217,23 @@ export function readStanding(stateDir: string): StandingRule[] {
 
 /** Saves a rule (or returns the same one already saved). */
 export function addStanding(stateDir: string, rule: Omit<StandingRule, "id" | "createdAt">, at: Date = new Date()): StandingRule {
-  const rules = readStanding(stateDir);
-  const same = rules.find((item) => item.tool === rule.tool && JSON.stringify(item.shape) === JSON.stringify(rule.shape));
-  if (same) return same;
-  const saved: StandingRule = { id: `allow_${crypto.randomBytes(5).toString("hex")}`, createdAt: at.toISOString(), ...rule };
-  writeJsonAtomic(file(stateDir), { rules: [...rules, saved] } satisfies StandingFile);
-  return saved;
+  return withFileLock(file(stateDir), () => {
+    const rules = readStanding(stateDir);
+    const same = rules.find((item) => item.tool === rule.tool && JSON.stringify(item.shape) === JSON.stringify(rule.shape));
+    if (same) return same;
+    const saved: StandingRule = { id: `allow_${crypto.randomBytes(5).toString("hex")}`, createdAt: at.toISOString(), ...rule };
+    writeJsonAtomic(file(stateDir), { rules: [...rules, saved] } satisfies StandingFile);
+    return saved;
+  });
 }
 
 /** Removes a rule; false when there was none with that id. */
 export function removeStanding(stateDir: string, id: string): boolean {
-  const rules = readStanding(stateDir);
-  const kept = rules.filter((rule) => rule.id !== id);
-  if (kept.length === rules.length) return false;
-  writeJsonAtomic(file(stateDir), { rules: kept } satisfies StandingFile);
-  return true;
+  return withFileLock(file(stateDir), () => {
+    const rules = readStanding(stateDir);
+    const kept = rules.filter((rule) => rule.id !== id);
+    if (kept.length === rules.length) return false;
+    writeJsonAtomic(file(stateDir), { rules: kept } satisfies StandingFile);
+    return true;
+  });
 }

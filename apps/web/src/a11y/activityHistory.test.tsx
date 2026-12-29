@@ -92,6 +92,7 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
     expect(history.textContent).not.toContain("Worker step recorded");
     await act(async () => { buckets[5]?.click(); });
     expect(history.textContent).toContain("Worker step recorded");
+    expect(div.querySelector('a[href="#/releases"]')?.textContent).toContain("Releases");
     const stamp = history.querySelector("header time, .row time")?.getAttribute("datetime");
     expect(stamp).toBe("2026-12-17T07:00:00Z");
     historyError = true;

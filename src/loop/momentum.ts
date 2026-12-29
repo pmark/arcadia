@@ -23,6 +23,7 @@
  */
 import type { RaiseCardInput } from "./cards.js";
 import { nextReadyTask, nextReadyTaskIn, planQueue, setPlanStatus } from "./model.js";
+import { planGapLines } from "./notBuilt.js";
 import type { CardsFile } from "./store.js";
 import type { DecisionCard, LoopPlan, LoopProject } from "./types.js";
 
@@ -82,7 +83,11 @@ export function momentumCard(project: LoopProject, skip: ReadonlySet<string> = n
     body: [
       `Nothing is running in ${project.title} and nothing approved is left to start, so work has stopped. ${drafts.length === 1 ? "This plan is drafted and ready:" : "These plans are drafted and ready, in queue order:"}`,
       "",
-      ...lines
+      ...lines,
+      ...drafts.flatMap((plan) => {
+        const gaps = planGapLines(plan, project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn));
+        return gaps.length > 0 && drafts.length > 1 ? ["", `${plan.title}:`, ...gaps.slice(1)] : gaps;
+      })
     ].join("\n"),
     options,
     recommended: "start-all"
@@ -105,7 +110,7 @@ export function askedCard(project: LoopProject, planId: string): RaiseCardInput 
     kind: "needs-you",
     questionKey: `${ASKED_KEY}${plan.id}`,
     title: `Start "${plan.title}"?`,
-    body: `${plural(steps.length, "step")}. The first: ${first.title.replace(/[.]+$/, "")}.`,
+    body: [`${plural(steps.length, "step")}. The first: ${first.title.replace(/[.]+$/, "")}.`, ...planGapLines(plan, steps)].join("\n"),
     options: [
       { id: "start-all", label: "Start it", consequence: `"${plan.title}" is approved and its first step starts on the next tick.` },
       { id: "later", label: "Not now", consequence: "Nothing starts. The plan waits as a draft in Plans." }
@@ -134,6 +139,12 @@ export function isMomentumCard(card: DecisionCard): boolean {
   return (card.questionKey.startsWith(MOMENTUM_KEY) || card.questionKey.startsWith(ASKED_KEY)) && !card.questionKey.includes(":closed:");
 }
 
+/** The plans a "Start it?" card would start, by id, as its key names them. Empty for any other card. */
+export function momentumPlanIds(card: Pick<DecisionCard, "questionKey">): string[] {
+  const prefix = card.questionKey.startsWith(ASKED_KEY) ? ASKED_KEY : card.questionKey.startsWith(MOMENTUM_KEY) ? MOMENTUM_KEY : null;
+  return prefix ? [...new Set(card.questionKey.slice(prefix.length).split(",").filter(Boolean))] : [];
+}
+
 export interface MomentumApplied {
   approved: string[];
   /** Plans that couldn't be approved, with why (for example a step without criteria). */
@@ -149,8 +160,7 @@ export function applyMomentumAnswer(project: LoopProject, card: DecisionCard, no
   const result: MomentumApplied = { approved: [], refused: [] };
   const choice = card.answer?.optionId;
   if (choice !== "start-all" && choice !== "start-first") return result;
-  const prefix = card.questionKey.startsWith(ASKED_KEY) ? ASKED_KEY : MOMENTUM_KEY;
-  const ids = new Set(card.questionKey.slice(prefix.length).split(",").filter(Boolean));
+  const ids = new Set(momentumPlanIds(card));
   // A plan the card named that is gone can't start either; say so rather than leave the answer looking done.
   for (const id of ids) if (!project.plans.some((plan) => plan.id === id)) result.refused.push({ planId: id, reason: `Plan ${id} no longer exists.` });
   const listed = planQueue(project).filter((plan) => ids.has(plan.id) && plan.status === "draft");

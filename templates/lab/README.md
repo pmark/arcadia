@@ -12,7 +12,19 @@ experiments/
   _lab/lab.js          the Lab's little library: a key-value store every experiment can use
   <name>/index.html    one experiment; everything it needs sits in its folder
   <name>/experiment.json  its title and one line on what it is for
-worker/index.js        one Cloudflare Worker serves every experiment and keeps their data
+site/site.json         your public site: which pieces are shown, in what order
+site/posts/<id>.md     a post of only words
+site/covers/<id>.png   a piece's picture (a piece without one gets a drawn title card)
+site/FORMAT.md         what those files may hold
+scripts/build-site.mjs builds public-site/ from only the shown pieces
+scripts/site/          the site's pages and stylesheet, its two looks, its font, the
+                       shell each shown piece plays in, and the site's lab.js
+scripts/serve-site.mjs serves public-site/ on this machine as Cloudflare would
+site/app.json          a phone app made from the site: its name, its id, its pieces
+scripts/build-app.mjs  builds that app's files into app/, for Capacitor
+scripts/app/           the app's one screen
+scripts/add-games.mjs  copies built games into the Lab, each as an experiment
+worker/index.js        one Cloudflare Worker serves public-site/; it keeps no data
 wrangler.jsonc         that Worker's settings
 lab.json               marks this repository as an Arcadia Lab
 ```
@@ -30,6 +42,29 @@ from a CDN, so there is no build step. Its `game-settings.js` holds the
 emoji, speeds, colours and sounds, so it's the file to change together.
 `GAME.md` in the experiment's folder tells the agent how to grow the game.
 
+## Bringing in games made elsewhere
+
+`node scripts/add-games.mjs <folder> [name ...]` copies built games into the
+Lab. The folder holds one folder per game, each with its `index.html` and, if
+it has one, a `picture.jpg` that becomes its cover. For the
+[Web Game DSL](https://github.com/pmark/web-game-dsl) games, make it in a
+clone of that repository:
+
+```sh
+npm ci
+npm run site:build -- /tmp/games      # a folder that doesn't exist yet
+```
+
+That build takes each game's picture, so it needs Google Chrome, or
+`CHROME_PATH` set to another Chromium.
+
+Without names it takes every game. A new one stays hidden from your site; add
+`--show` to switch it on. Run it again to bring the games up to date, titles
+and pictures too, except any you changed in the Lab. One that is already
+switched on is public with your next Publish. It never touches an experiment
+it didn't add, a game whose files you changed, or a name your site already
+uses for a post, a link or a page, and it says which it left alone.
+
 ## Keeping data
 
 Add the Lab's library and use `lab.get`, `lab.set`, `lab.remove` and `lab.keys`:
@@ -42,16 +77,15 @@ Add the Lab's library and use `lab.get`, `lab.set`, `lab.remove` and `lab.keys`:
 </script>
 ```
 
-Every experiment in a deployed Lab shares one address, and its store is open
-to anyone who knows the address, with any tool, not only from the page. So
-experiments can reach each other's stores. Graduate an experiment before it
-keeps anything another shouldn't touch.
-
 Each experiment has its own store, named after its folder. Values are JSON, up
-to 64 KB each and 1,000 keys per experiment. Locally the Operator app keeps
-them on your machine; once deployed, a Durable Object keeps them at Cloudflare.
-Anyone with an experiment's link can read and change its store, so keep
-nothing private in it.
+to 64 KB each and 1,000 keys per experiment. In the Operator app they are kept
+on your machine. On your public site they stay in each visitor's own browser:
+a shown experiment plays at `/play/<name>/`, a shell that runs it in a
+sandboxed frame and keeps what it saves in that browser (IndexedDB), apart for
+each experiment. The site keeps nothing on a server. When the browser is out
+of room, or keeps no data for the site, `lab.set` says it could not save, and
+the experiment still runs. Opened on its own (not from `/play/<name>/`), an
+experiment runs but saves nothing.
 
 ## Trying an experiment
 
@@ -61,14 +95,45 @@ over the same link as the app.
 
 ## Sharing it
 
-A push to `main` deploys every experiment to Cloudflare Workers, once the
-repository has two secrets: `CLOUDFLARE_API_TOKEN` (a token with the "Edit
-Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`. Each experiment is
-then at `https://lab.<your-subdomain>.workers.dev/<name>/`. Put that address
-(without the name) in `lab.json` as `url`, and the Operator app shows a share
-link beside every experiment.
+In the Operator app, open **Lab → Your site** and switch on the experiments
+you want visitors to see. Use **Preview** to try your changes privately.
+Press **Publish** to review the changes, then **Confirm Publish** to make
+them public. A push to GitHub only runs checks.
 
-Without the secrets the deploy step is skipped and nothing else changes.
+`site/site.json` records which pieces are shown.
+`node scripts/build-site.mjs` builds the site into `public-site/` (Git ignores
+it) from only those pieces, and `wrangler.jsonc` serves that folder, never
+`experiments/`. Building publishes nothing. On the public site, each
+visitor's saves stay in their own browser on that device. A published
+experiment then plays at
+`https://lab.<your-subdomain>.workers.dev/play/<name>/`; any other site can
+frame that address unless the piece's `"embed"` is `false`. Each piece also
+has its own page at `/<name>/`, and the site's pages (front page, feed, wall,
+gallery; see `site/FORMAT.md`) are plain HTML in one of two looks, newsprint
+or night. The feed is also at `/feed.xml`. To try the built
+site first, use **Preview** in the Operator app. The Lab shows share links
+for experiments in the verified public build.
+
+## A phone app from the site
+
+The shown experiments can also be one app for iPhone and Android: an arcade
+wall, and one piece playing at a time. It works with no connection, and
+everything a piece saves stays on the phone.
+
+1. Write `site/app.json` (see `site/FORMAT.md`) and put a 1024 by 1024 picture
+   at `site/app-icon.png`.
+2. `node scripts/build-app.mjs` writes `app/`. It names every experiment it
+   left out and why. The usual reason is a library from a CDN: an app holds
+   all its own code, so keep a copy of the library in the experiment's folder.
+3. The first time, in `app/`: `npm install`, `npx cap add ios`, for Android
+   too `npx cap add android`, and then `npm run icons`.
+4. `npm run ios` opens it in Xcode, `npm run android` in Android Studio. Press
+   run there to play it on a phone.
+
+After changing an experiment, do steps 2 and 4 again. Commit `app/`, with the
+Xcode and Android Studio projects in it: they hold the app's version and
+signing. Only its `node_modules/` and `www/` are ignored. It needs Node 24, and
+Xcode 27 or Android Studio. Building sends nothing to a store.
 
 ## Graduating
 

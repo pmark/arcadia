@@ -1,0 +1,32 @@
+agent_ask: v1
+request_id: complete-operator-steps-another-way-2026-12-24
+project: arcadia
+intent: complete
+target_ref: plan/operator-steps-arrive-ready-to-do-a-small-task-that-waits-on-the-operator-comes#another-way
+candidate_revision: 4a4578ae2259b54465d666968d396047550a18a7
+desired_result: Record the completed Action another-way with its evidence; the
+  draft Plan stays inactive.
+evidence:
+  - criterion: "[REQ-005] Given a step the operator has put off twice, when they
+      open it, then beside Later it offers one different way forward: have the
+      coordinator write the words, talk it through, or ask whether it is still
+      needed. The existing return notice is unchanged and no second notice is
+      sent. Expected proof: tests at zero, one and two postponements and a count
+      of notices sent."
+    status: met
+    note: "Met. PR 3779, merged as ee2df1c0e. apps/web/server/anotherWay.test.tsx:
+      nothing offered until a step was put off twice, then one way beside Later,
+      and nothing is sent until it is pressed. anotherWayLive.test.tsx covers
+      the request and its answer. tests/loop-prepared-step.test.ts counts one
+      notice per return and no more. These files pass at this candidate
+      revision."
+  - criterion: "[REQ-006] Given an open step, when the operator chooses Not doing it
+      or Already done, then it closes with that reason in one tap, reusing the
+      existing let-go and done records, can be undone, and is not offered again.
+      Expected proof: tests for both reasons and for undo."
+    status: met
+    note: "Met. apps/web/server/anotherWay.test.tsx: Not doing it and Already done
+      each close the step in one tap and can be undone.
+      tests/loop-operator-steps.test.ts covers undoing a let go and a done mark
+      on a plan's step. tests/loop-prepared-step.test.ts: a closed step is never
+      offered again."

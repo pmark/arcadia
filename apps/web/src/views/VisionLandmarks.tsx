@@ -1,10 +1,23 @@
 import type { IntentionTrace, StageEvidence } from "../../../../src/loop/visionTrace.ts";
 import { href, type VisionPlace } from "../client/router.ts";
+import { MilestoneQuestion } from "./MilestoneQuestion.tsx";
 import { INTENTIONS, LANDMARKS, type VisionEvidence } from "../contract/vision.ts";
 
 const UNKNOWN = "Unknown";
 const achievement = (i: IntentionTrace) => i.stage === "recognized" && !i.regression && i.stale.length === 0
   && i.milestone === i.expectedMilestone && (i.next.kind === "none" || i.next.kind === "disposed");
+
+/** Who moves next, and on what, once an intention's steps are done. */
+function proofMove({ stage, owner, answer }: Extract<IntentionTrace["next"], { kind: "proof" }>): string {
+  if (answer === "did-not-help") return `You said it didn’t help. Find out why · ${owner}`;
+  if (answer === "skipped") return `You skipped the question. Look for another real use · ${owner}`;
+  switch (stage) {
+    case "built": return `Done. Show that it landed · ${owner}`;
+    case "reachable": return `Built. Show where it can be used · ${owner}`;
+    case "verified-in-use": return owner === "operator" ? "Seen in use. Yours to confirm" : `Built. See it work in real use · ${owner}`;
+    case "recognized": return "Seen in use. Yours to say whether it helped";
+  }
+}
 
 function nextMove(intention: IntentionTrace | undefined) {
   const next = intention?.next;
@@ -13,6 +26,7 @@ function nextMove(intention: IntentionTrace | undefined) {
     case "deferred": return `${next.due ? "Due" : "Deferred"} · ${next.reason} · ${next.wake.kind === "date" ? next.wake.on : next.wake.kind === "after-step" ? next.wake.task : next.wake.intention}`;
     case "gap": return `Resolve the evidence gap · ${next.owner}`;
     case "disposed": return `${next.disposition}${next.into ? ` → ${next.into}` : ""}`;
+    case "proof": return proofMove(next);
     case "none": return "No next step recorded";
     default: return UNKNOWN;
   }
@@ -58,11 +72,13 @@ export function VisionLandmarks({ place, evidence }: { place: VisionPlace; evide
           <p><strong>{waiting ? `${selected} waiting on M0` : achieved ? "Achieved" : landmark ? "Pending" : UNKNOWN}</strong></p>
           {m0?.unmet && <p>{m0.unmet}</p>}
           {selected === "M0" && m0?.provedAt && <p>M0.6 proof passed · {m0.provedAt}</p>}
+          {selected === "M0" && m0?.proof && <a href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: m0.proof.task } })}>Inspect M0.6 proof</a>}
           {landmark?.flowPromise && <p>{landmark.flowPromise}</p>}
           <dl className="vision-facts">
             <dt>Observed benefit</dt><dd>{recorded(observed ?? null)}</dd>
             <dt>Next proof</dt><dd>{landmark?.demonstration ?? UNKNOWN}</dd>
           </dl>
+          {complete && !waiting && <MilestoneQuestion key={selected} milestone={selected} intentions={trace} />}
           {landmark && <details><summary>Landmark source</summary>
             <p>{evidence?.sources.board.readFrom?.requestId ?? UNKNOWN} · criterion {landmark.boardCriterionIndex + 1}</p>
           </details>}

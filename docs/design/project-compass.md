@@ -19,8 +19,11 @@ The operator's open question comes first, then Pause. Otherwise each approved, u
 
 The compass only reads what the page already holds. Every move is an existing operation the operator taps: answer a card, resume, start a plan again, restart a step, approve a draft, promote an idea, or ask Rowan in the room. Asking Rowan grants nothing; Rowan's own limits apply to whatever it does next.
 
+## Shared next step
+
+With a host that serves the shared status, the compass shows the **Do this next** panel (docs/design/zen-work-snapshot.md, "Project and Focus show the same next step") in place of its own heading, so Focus and the Project page name the same milestone, top action and idle cause. The compass keeps its read, wondering and menu, without its own "Best next move".
+
 ## Later
 
-- Use the shared work snapshot (`LoopApi.workSnapshot`, Zen launchpad plan step 1) once the web host serves it, so Zen, Focus and the Project page say the same thing (Zen launchpad plan task "Put the same recommendation in Project and Focus").
 - Show the project's declared vision above the plan, from the Vision board, without slowing the page.
 - Explain a ready step that isn't starting from the loop's real refusal (caps, gate, host) instead of the general list.

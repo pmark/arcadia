@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { appCss } from "../../scripts/css-sources.mjs";
 
 const src = fileURLToPath(new URL("..", import.meta.url));
 const files = (dir: string): string[] =>
@@ -18,7 +19,7 @@ const files = (dir: string): string[] =>
   });
 
 // Every class a rule in app.css gives a `display` other than none.
-const css = readFileSync(join(src, "styles", "app.css"), "utf8");
+const css = appCss();
 const displayed = new Set<string>();
 for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
   if (!/(^|;|\s)display\s*:\s*(?!none)/.test(body)) continue;

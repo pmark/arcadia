@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rankReadyWork, reconstructTurns } from "../src/loop/workPriority.js";
+import { effortLine, rankReadyWork, reconstructTurns, requestExplanation, waitsOnWords } from "../src/loop/workPriority.js";
 import type { WorkItem } from "../src/loop/workSnapshot.js";
 
 const old = "2026-12-16T00:00:00.000Z";
@@ -10,6 +10,7 @@ function item(id: string, patch: Partial<WorkItem> = {}): WorkItem {
     id, project: id[0], owner: "operator", title: id, cardId: id, evidence: [], freshness: "fresh",
     move: "answer", tasks: [], steps: [], answer: null, firstActionableAt: null, wait: null,
     request: null, consequences: [], heldTaskIds: null, recommendable: true, consequenceAt: null, effortMinutes: null,
+    effort: null, changes: null, waitsOn: patch.heldTaskIds === undefined ? null : patch.heldTaskIds && [...patch.heldTaskIds].sort(),
     ...patch
   };
 }
@@ -32,7 +33,9 @@ describe("portfolio work order", () => {
     ];
     const canonical = rankReadyWork(items, []);
     expect(canonical.ranked.map(({ id }) => id)).toEqual(["old release blocker", "new release blocker", "cosmetic choice"]);
-    expect(canonical.ranked[1]).toMatchObject({ effortMinutes: null, explanation: "Unblocks 1 step, ready since 2026-12-19 UTC, effort is unknown." });
+    expect(canonical.ranked[1]).toMatchObject({ effortMinutes: null, explanation: "“release” waits on it, ready since 2026-12-19 UTC." });
+    // Nothing named waits on it, so nothing is said about what waits, never "nothing waits".
+    expect(canonical.ranked[2].explanation).toBe("Ready since 2026-12-16 UTC.");
     for (const ordered of permutations(items)) expect(rankReadyWork(ordered, [])).toEqual(canonical);
   });
 
@@ -63,5 +66,29 @@ describe("portfolio work order", () => {
     expect(rankReadyWork(items, [answers[2]]).ranked.map(({ id }) => id)).toEqual(["b1", "a1", "a2"]);
     expect(rankReadyWork(items, answers)).toMatchObject({ rotationAvailable: true, ranked: [{ id: "a1" }, { id: "a2" }, { id: "b1" }] });
     expect(rankReadyWork(items, answers, false).rotationAvailable).toBe(false);
+  });
+
+  it("says what waits by name, what a pull request changes, and minutes only with their source", () => {
+    expect(waitsOnWords([])).toBeNull();
+    expect(waitsOnWords(["Ship it"])).toBe("“Ship it” waits on it");
+    expect(waitsOnWords(["A", "B"])).toBe("“A” and “B” wait on it");
+    expect(waitsOnWords(["A", "B", "C"])).toBe("“A”, “B” and “C” wait on it");
+    expect(waitsOnWords(["A", "B", "C", "D", "E"])).toBe("“A”, “B”, “C” and 2 more wait on it");
+    expect(waitsOnWords(null)).toBeNull();
+    expect(effortLine(null)).toBeNull();
+    expect(effortLine({ minutes: 5, from: "instructions" })).toBe("about 5 min, by its instructions");
+    expect(effortLine({ minutes: 0, from: "yes-no" })).toBe("under a minute");
+    const review = rankReadyWork([item("review", {
+      heldTaskIds: ["deploy"], waitsOn: ["Deploy the site"], changes: "Adds a Save button to the intake form.",
+      effort: { minutes: 10, from: "instructions" }, effortMinutes: 10
+    })], []).ranked[0];
+    expect(review).toMatchObject({ waitsOn: ["Deploy the site"], changes: "Adds a Save button to the intake form.", effort: { minutes: 10, from: "instructions" } });
+    expect(review.explanation).toBe("“Deploy the site” waits on it, the pull request: Adds a Save button to the intake form, about 10 min, by its instructions.");
+    // Plans whose records disagree say so, never "unknown"; with nothing on effort, effort isn't mentioned.
+    const disputed = requestExplanation({ waitsOn: null, changes: null, effort: null, consequenceAt: null, actionableAt: null });
+    expect(disputed).toBe("Its plan's records disagree, so what waits on it isn't counted.");
+    // With nothing on record at all, the line is left out.
+    expect(requestExplanation({ waitsOn: [], changes: null, effort: null, consequenceAt: null, actionableAt: null })).toBe("");
+    for (const line of [disputed, review.explanation]) expect(line).not.toMatch(/unknown/i);
   });
 });

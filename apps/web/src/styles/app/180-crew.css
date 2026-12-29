@@ -1,0 +1,23 @@
+/* ---------- Crew ---------- */
+.crew {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-gap-related);
+}
+.persona {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-gap-related);
+  align-items: center;
+}
+.insignia {
+  flex: none;
+  color: var(--color-ink-primary);
+}
+.insignia-plate {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-round);
+  background: var(--color-surface-panel);
+  border: 1px solid var(--color-line-subtle);
+}

@@ -1,0 +1,94 @@
+/* ---------- The room's composer and its context (2026-12-16, issue 3631) ---------- */
+/* One backed card for the whole composer: the raised surface over the opaque canvas, so neither the noon nor the night sky shows through its words. */
+.room-composer .ask-box {
+  padding: var(--space-gap-related);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-subtle);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  /* Focus and a phone's scroll bring it up clear of the corner's floating buttons. */
+  scroll-margin-block-end: var(--corner-row);
+}
+.room-composer .ask-composer {
+  border-color: var(--color-line-strong);
+}
+.room-composer .ask-composer textarea {
+  color: var(--color-ink-primary);
+  scroll-margin-block-end: var(--corner-row);
+}
+/* The prompt ("Ask Rowan about this project") reads at full strength, not the browser's faded grey. */
+.room-composer .ask-composer textarea::placeholder {
+  color: var(--color-ink-secondary);
+  opacity: 1;
+}
+/* The room keeps its composer in place itself; the browser's own scroll anchoring (Chromium's; Safari has none)
+   would move the page a second time for the same change. */
+html:has(.room-composer) {
+  overflow-anchor: none;
+}
+/* Send with nothing to send: an outlined glyph at full contrast, not a faded fill. */
+.room-composer .ask-composer .btn-primary:disabled {
+  opacity: 1;
+  background: transparent;
+  border-color: var(--color-line-strong);
+  color: var(--color-ink-secondary);
+}
+/* The item it is about, then the way back: one context, beside the field. */
+.ask-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  min-width: 0;
+}
+.room-composer .ask-about {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "word text x"
+    ". to x";
+  align-items: center;
+  column-gap: var(--space-gap-tight);
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--color-ink-primary);
+}
+.room-composer .ask-about > .t-label:first-child {
+  grid-area: word;
+  color: var(--color-ink-secondary);
+}
+.room-composer .ask-about-text {
+  grid-area: text;
+  min-width: 0;
+  /* A long title keeps two lines, then an ellipsis; the whole title is in the field's name and the chip's title. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.room-composer .ask-about-to {
+  grid-area: to;
+  min-width: 0;
+  white-space: normal;
+  color: var(--color-ink-secondary);
+}
+.room-composer .ask-x {
+  grid-area: x;
+}
+.ask-back {
+  flex-wrap: wrap;
+}
+.ask-return,
+.ask-earlier {
+  min-height: var(--size-target-min);
+  color: var(--color-ink-primary);
+}
+@media (max-width: 700px) {
+  /* While the field is in use on a phone, the corner's floating buttons step aside: nothing covers the field, its mic or send above the keyboard. */
+  .shell:has(.room-composer textarea:focus) :is(.companion-fab, .companion-peek, .merge-fab, .jump-end-page, .catchup) {
+    display: none;
+  }
+}

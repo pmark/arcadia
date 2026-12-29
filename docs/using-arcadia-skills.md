@@ -49,6 +49,10 @@ changing global configuration.
   the long sibling of the TLDR. A detailed, plain-language account of what just
   happened, set against the past week or the time since the operator was last
   active, written to be read or listened to. Read-only.
+- [`arcadia-idea-to-mvp`](../.agents/skills/arcadia-idea-to-mvp/SKILL.md): takes
+  a raw product idea through validation against existing solutions, a
+  preliminary SWOT with a rough market size, a small design and a reviewed MVP
+  in the Lab, in one pass. It stops at a pull request and grants no authority.
 - [`arcadia-narrate`](../.agents/skills/arcadia-narrate/SKILL.md): turns any
   text into an audio file in Arcadia's own local voice
   (`arcadia intelligence narrate`, LiteLLM, oMLX) and hands the file to the

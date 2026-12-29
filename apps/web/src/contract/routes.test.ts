@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LoopApi } from "../../../../src/loop/api.js";
 import { ROUTES, fillPath, matchRoute } from "./routes.ts";
 import { createOperatorHandler } from "../../server/handler.ts";
+import { createLoopSource } from "../../server/loopSource.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { createHttpSource } from "../client/http.ts";
 import type { OperatorSource } from "./operator.ts";
@@ -18,15 +23,55 @@ describe("operator routes", () => {
   it("covers every OperatorSource verb exactly once", () => {
     // A picture's address and bytes are served outside the JSON route table (handler.ts, ARTIFACT_PATH).
     // Server-side only: picture bytes, the coordinator's step rewrite and its draft_plan save (no HTTP route on purpose).
-    const notRoutes = new Set(["artifactUrl", "readArtifact", "reviseStep", "savePlan"]);
-    const verbs = Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)).sort();
+    // A Project's icon bytes are served outside it too (handler.ts, PROJECT_ICON_PATH).
+    const notRoutes = new Set(["artifactUrl", "readArtifact", "readProjectIcon", "reviseStep", "savePlan"]);
+    const liveFocus = ["beginFocus", "endFocus", "protectedFocus"];
+    const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveFocus].sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
+  });
+
+  it("uses the live host for focus and requires a matching start time to end it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-focus-routes-"));
+    try {
+      const api = new LoopApi(dir, {});
+      api.importBoard({ title: "Focus", projects: [{ slug: "ppn", title: "PPN" }], steps: [
+        { code: "PPN-1", project: "ppn", kind: "you", title: "Check intake" }
+      ] });
+      const source = createLoopSource(api, { conversationsDir: join(dir, "conversations") });
+      const query = new URLSearchParams();
+      const target = { project: "ppn", kind: "step", id: "PPN-1", minutes: 25 };
+      expect(() => ROUTES.beginFocus.call(source, {}, query, { ...target, minutes: 0 })).toThrow(/planned return/);
+      const { period } = await ROUTES.beginFocus.call(source, {}, query, target);
+      expect(await ROUTES.protectedFocus.call(source)).toMatchObject({ period });
+      await expect(ROUTES.endFocus.call(source, {}, query, { since: "2026-12-01T00:00:00Z" })).rejects.toThrow(/changed/);
+      const recap = await ROUTES.endFocus.call(source, {}, query, { since: period.since });
+      expect(recap.held).toEqual([]);
+      await expect(ROUTES.protectedFocus.call(source)).resolves.toBeNull();
+      await expect(ROUTES.endFocus.call(source, {}, query, { since: period.since })).resolves.toEqual(recap);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("exposes shared priority as a read and supports a host without ranking evidence", async () => {
     expect(matchRoute("GET", "/work-priority")?.name).toBe("workPriority");
     expect(matchRoute("POST", "/work-priority")).toBeNull();
     await expect(ROUTES.workPriority.call(createFixtureSource())).resolves.toBeNull();
+  });
+
+  it("exposes triage as a read and supports a source without a triage projection", async () => {
+    expect(matchRoute("GET", "/triage")?.name).toBe("triage");
+    expect(matchRoute("POST", "/triage")).toBeNull();
+    await expect(ROUTES.triage.call(createFixtureSource(), {}, new URLSearchParams())).resolves.toBeNull();
+  });
+
+  it("passes the operator's last visit to triage, and refuses a since that isn't a time", async () => {
+    const asked: (string | undefined)[] = [];
+    const source = { ...createFixtureSource(), triage: (since?: string) => { asked.push(since); return Promise.resolve(null); } };
+    await ROUTES.triage.call(source, {}, new URLSearchParams("since=2026-12-24T15:00:00.000Z"));
+    await ROUTES.triage.call(source, {}, new URLSearchParams());
+    expect(asked).toEqual(["2026-12-24T15:00:00.000Z", undefined]);
+    expect(() => ROUTES.triage.call(source, {}, new URLSearchParams("since=soon"))).toThrow(/since/);
   });
 
   it("refuses unknown paths and methods", () => {
@@ -36,8 +81,8 @@ describe("operator routes", () => {
 });
 
 describe("HTTP round trip", () => {
-  async function withServer(fn: (client: OperatorSource) => Promise<void>) {
-    const handle = createOperatorHandler(createFixtureSource());
+  async function withServer(fn: (client: OperatorSource) => Promise<void>, source = createFixtureSource()) {
+    const handle = createOperatorHandler(source);
     const server = createServer((req, res) => void handle(req, res));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const { port } = server.address() as AddressInfo;
@@ -47,6 +92,25 @@ describe("HTTP round trip", () => {
       server.close();
     }
   }
+
+  it("round trips the Triage setting and rejects a non-boolean choice", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "arcadia-triage-http-"));
+    try {
+      const source = createLoopSource(new LoopApi(dir, {}), { conversationsDir: join(dir, "conversations") });
+      await withServer(async (client) => {
+        expect((await client.portfolioSettings!()).triage).toBe(true);
+        expect(await client.triage!()).toMatchObject({ items: [] });
+        expect((await client.updatePortfolioSettings!({ triage: false })).triage).toBe(false);
+        expect(await client.triage!()).toBeNull();
+        await expect(client.updatePortfolioSettings!({ triage: "on" as unknown as boolean })).rejects.toThrow(/triage/i);
+        expect((await client.portfolioSettings!()).triage).toBe(false);
+        expect((await client.updatePortfolioSettings!({ triage: true })).triage).toBe(true);
+        expect(await client.triage!()).toMatchObject({ items: [] });
+      }, source);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("serves the portfolio, answers a card and seals it", async () => {
     await withServer(async (client) => {

@@ -28,15 +28,28 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
   const projects = [...new Set(cards.map((card) => card.project))];
   const tasks = [...new Set(cards.map((card) => card.taskId).filter((id): id is string => id !== null))];
   const needsYou = cards.some((card) => card.kind !== "done" && card.answer === null);
+  const outage = cards.find((card) => card.kind === "product-outage" && card.answer === null);
   const where = projects.length === 1 ? ` in ${projects[0]}` : projects.length > 1 ? ` across ${projects.length} projects` : "";
   let link: string | null;
   const base = appUrl?.trim().replace(/\/+$/, "");
+  if (batch.focusAlert) {
+    const alert = batch.focusAlert;
+    const by = alert.dueAt ? `By ${alert.dueAt.replace("T", " ").slice(0, 16)} UTC` : "Now";
+    return { message: `${clip(alert.title)} · ${by}. ${alert.why} Cost of waiting: ${clip(alert.waitingCost)}`,
+      link: base ? `${base}/#/focus` : null, kind: "attention" };
+  }
   if (base) {
-    if (projects.length === 1 && tasks.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}/task/${encodeURIComponent(tasks[0])}`;
+    if (outage) link = `${base}/#/focus/card/${encodeURIComponent(outage.id)}`;
+    else if (projects.length === 1 && tasks.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}/task/${encodeURIComponent(tasks[0])}`;
     else if (projects.length === 1) link = `${base}/#/p/${encodeURIComponent(projects[0])}`;
     else link = `${base}/#/`;
   } else {
-    link = cards.flatMap((card) => card.links).find((url) => /^https?:\/\//.test(url)) ?? null;
+    link = (outage?.links ?? cards.flatMap((card) => card.links)).find((url) => /^https?:\/\//.test(url)) ?? null;
+  }
+  if (outage) {
+    const other = cards.length - 1;
+    const extra = other ? ` Plus ${other} other ${other === 1 ? "card" : "cards"}.` : "";
+    return { message: clip(`${outage.title}. ${outage.body}`, 140 - extra.length) + extra, link, kind: "attention" };
   }
   // One ask with everyday words (Zen Mode): the ping says that sentence, the same words as the card.
   const asking = cards.filter((card) => card.kind !== "done" && card.answer === null);
@@ -55,9 +68,9 @@ export function digestPing(batch: CardBatch, cards: readonly DecisionCard[], app
 }
 
 /** One line, at most 140 characters. */
-function clip(text: string): string {
+function clip(text: string, limit = 140): string {
   const line = text.trim().replace(/\s+/g, " ");
-  return line.length > 140 ? `${line.slice(0, 139).trimEnd()}…` : line;
+  return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 
 export function discordDigestNotifier(workspace: string, config: LoopDiscordConfig, appUrl?: string | null) {

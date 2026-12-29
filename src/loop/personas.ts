@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
 import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
+import { NOT_BUILT_FILE } from "./notBuilt.js";
 import { placesBrief } from "./places.js";
 import { detectBrief, isDetectTask } from "./detectServices.js";
 import { PERSONA_IDS, type LoopPlan, type LoopProject, type LoopTask, type PersonaId } from "./types.js";
@@ -201,7 +202,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     persona.mutates && task.sourceId?.startsWith("pr-flow:")
       ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
       : persona.mutates
-      ? "You may change code on a new branch and open one pull request. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
+      ? "You may change code on a new branch and open one pull request, ready for review rather than a draft. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
       : "Do not change code or push. Report in words only.",
     "",
     "## You are a loop worker",
@@ -220,6 +221,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     `Plan: ${plan.title}${module ? ` (module: ${module.title})` : ""}`,
     `Plan outcome: ${plan.outcome}`,
     ...((plan.acceptance ?? []).length > 0 ? [`The whole plan is done when: ${(plan.acceptance ?? []).join("; ")}`] : []),
+    ...((plan.leavesOut ?? []).length > 0 ? [`The plan leaves out, of what the operator asked for: ${(plan.leavesOut ?? []).join("; ")}. Report each under notBuilt.`] : []),
     "",
     "Acceptance criteria (prove each one):",
     ...task.acceptance.map((line, index) => `${index + 1}. ${line}`),
@@ -249,15 +251,18 @@ export function buildPersonaBrief(input: BriefInput): string {
     "## How to finish",
     "Before you say done, check your work fresh: re-read the files you changed and re-run each check now, not from memory. Compare the result with each acceptance criterion word by word: close is not met.",
     "End by writing exactly one JSON object on the last line of your output, with no code fence:",
-    `{"kind":"done","summary":"…","links":["https://…"],"report":{"checks":[{"criterion":"<each acceptance criterion, as written>","met":"yes","evidence":"<what you ran or read, and what it showed>"}],"concerns":[],"deviations":[],"decisions":[],"deferred":[]${persona.mutates ? ',"skills":[]' : ""}}}`,
+    `{"kind":"done","summary":"…","links":["https://…"],"report":{"checks":[{"criterion":"<each acceptance criterion, as written>","met":"yes","evidence":"<what you ran or read, and what it showed>"}],"concerns":[],"deviations":[],"decisions":[],"deferred":[],"notBuilt":[]${persona.mutates ? ',"skills":[]' : ""}}}`,
     "links are your outputs: the room shows them under the message that reports your work, and the Project's Library keeps them. List each pull request's URL, and each picture, recording or file you put in the workspace asset store as its asset:<project>/<key> ref.",
     "In report: met is yes, partly or no. concerns: any doubt about the finished work; never say a plain done while you have one. deviations: what you did differently from this task as written, and why. decisions: choices later work should know. deferred: things worth doing that are outside this task; each becomes a proposal. Leave a list empty when you have nothing for it. If your task bears on a line of the whole plan's done-when, check that line too, word for word as written.",
+    `In report, notBuilt: anything the operator asked for or approved that your work doesn't deliver, even when this task was written that way. Each is {"asked":"<their words, quoted>","askedSource":"<the file and line, message or Decision>","built":"<what exists now>","missing":"<what doesn't>","share":"<a count, like 12 of 48, if there is one>"}. The operator reads it before merging. It isn't for ideas (deferred).${persona.mutates ? ` Add the same item to ${NOT_BUILT_FILE} in your pull request (docs/loop.md, "What was asked for and isn't built"), and close an item there only when your change builds it.` : ""}`,
     ...(persona.mutates ? ["In report, skills: each project skill you created or updated, as {\"name\":\"<skill>\",\"action\":\"created\" or \"updated\",\"summary\":\"<what it now says, in a line>\"}."] : []),
     "or, when only the operator can decide something (including information you need that isn't in the repo or this brief: ask, don't guess):",
     "{\"kind\":\"needs-you\",\"summary\":\"…\",\"question\":\"…\",\"questionKey\":\"short-stable-key\",\"options\":[{\"id\":\"a\",\"label\":\"…\",\"consequence\":\"…\"}],\"recommended\":\"a\"}",
+    "Add \"hold\":true to an option that means leaving this for now (keep it open, not yet, park it). Choosing it starts no worker; the task waits until the operator starts it again.",
     "or, when you could not finish:",
     "{\"kind\":\"failed\",\"summary\":\"…\",\"retryable\":true,\"cause\":\"code\"}",
-    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Every failed task goes to the operator.",
+    "Before fixing or giving up, sort where the problem lives, as cause: code (the task is right and the work doesn't meet it yet), spec (the acceptance criteria are wrong or missing something), intent (the task asks for the wrong thing), or blocked (access, a missing tool or a broken service stops you; say what you tried and what would unblock it). Arcadia sends another worker after most failures and shows the rest to the operator, so say exactly what you tried and what is left.",
+    "A check you can't run from here only because it needs a real device (the operator's phone, an installed app, a Tailnet preview) or a browser or network step Arcadia turned down is not a failure when the rest of the work is built and tested: finish done, mark that criterion met partly with what you did verify, and put the exact device check in concerns as numbered steps the operator can follow. Fail as blocked only when the work itself can't be built or tested.",
     `Attempt id: ${input.attemptId}`
   );
   return lines.join("\n");

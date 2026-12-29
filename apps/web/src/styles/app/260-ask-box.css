@@ -1,0 +1,166 @@
+/* ---------- Asking about something (components/AskBox.tsx, InlineAsk.tsx, AskParts.tsx) ---------- */
+.ask-box {
+  gap: var(--space-gap-related);
+}
+/* No connection (components/OfflineBar.tsx). */
+.offline-bar {
+  margin: 0 0 var(--space-gap-related);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+}
+/* The outbox under a composer (components/Outbox.tsx): what waits on this device to send. */
+.outbox {
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px dashed var(--color-line-subtle);
+}
+.outbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-gap-tight);
+}
+.outbox-item {
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.outbox-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ask-about {
+  align-self: flex-start;
+  align-items: center;
+  padding: 0 0 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  max-width: 100%;
+}
+.ask-about-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-about-chip {
+  align-self: flex-start;
+}
+/* Who it goes to, in which Project: "To Rowan · Arcadia". */
+.ask-about-to {
+  white-space: nowrap;
+}
+.ask-x {
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
+}
+.ask-question {
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-card);
+  border-top-left-radius: var(--radius-bubble-tail);
+  background: var(--color-surface-sunken);
+}
+.ask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+.ask-tray,
+.ask-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-pic {
+  position: relative;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  overflow: hidden;
+  background: var(--color-surface-sunken);
+}
+.ask-pic img,
+.ask-strip img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ask-pic[data-state="sending"] img {
+  opacity: 0.55;
+}
+.ask-pic[data-state="failed"] {
+  border-color: var(--color-status-failed);
+}
+.ask-pic-state {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 0 var(--space-gap-tight);
+  background: var(--color-surface-raised);
+  text-align: center;
+}
+.ask-pic-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: var(--size-target-min);
+  height: var(--size-target-min);
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-primary);
+  cursor: pointer;
+}
+.ask-pic-x svg {
+  padding: var(--space-gap-tight);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  box-sizing: content-box;
+}
+.ask-strip li {
+  width: 7rem;
+  height: 5rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  overflow: hidden;
+}
+.ask-strip[data-size="sm"] li {
+  width: 4.5rem;
+  height: 3.25rem;
+}
+.ask-strip a {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ask-composer[data-dragging] {
+  border-style: dashed;
+  border-color: var(--color-brand-accent-text);
+}
+.ask-attach {
+  flex: none;
+}
+/* Push-to-talk: a long press must not select text, open the phone's callout or scroll. */
+.ask-talk {
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.ask-open {
+  align-self: flex-start;
+}
+.ask-inline {
+  gap: var(--space-gap-related);
+}

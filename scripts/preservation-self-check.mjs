@@ -100,7 +100,7 @@ for (const file of files) {
   if (!/(^|\/)src\//.test(`/${relative(file)}`) && !relative(file).startsWith("apps/")) continue;
   const contents = readFileSync(file, "utf8");
   const specifiers = [
-    ...contents.matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g),
+    ...contents.matchAll(/(?<!@)(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g),
     ...contents.matchAll(/import\s*\(\s*["'](\.[^"']+)["']\s*\)/g)
   ].map((match) => match[1]);
   for (const specifier of new Set(specifiers)) {

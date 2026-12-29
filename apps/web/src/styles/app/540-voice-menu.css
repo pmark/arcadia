@@ -1,0 +1,82 @@
+/* ---------- Voice menu, a Lab experiment (docs/design/voice-menu/README.md) ---------- */
+.voice-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  max-width: var(--space-measure);
+  margin: 0 auto;
+  padding: var(--space-inset-card);
+}
+.voice-menu-lab {
+  color: var(--color-ink-secondary);
+  font-weight: normal;
+}
+.voice-menu-listen {
+  min-height: calc(var(--size-target-min) * 2);
+  border-radius: var(--radius-card);
+  border: 2px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  cursor: pointer;
+}
+.voice-menu-listen[data-phase="listening"] {
+  border-color: var(--color-line-focus);
+}
+.voice-menu-listen:focus-visible,
+.voice-menu-item:focus-visible,
+.voice-menu-more:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+.voice-menu-how,
+.voice-menu-caption {
+  color: var(--color-ink-secondary);
+}
+.voice-menu-caption:empty {
+  display: none;
+}
+.voice-menu-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.voice-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  width: 100%;
+  min-height: calc(var(--size-target-min) + var(--space-gap-related));
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.voice-menu-item:disabled {
+  cursor: default;
+}
+.voice-menu-n {
+  min-width: var(--size-target-min);
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+  font-size: var(--type-heading-size);
+  text-align: center;
+}
+.voice-menu-more {
+  align-self: flex-start;
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-subtle);
+  background: transparent;
+  color: var(--color-ink-primary);
+  cursor: pointer;
+}

@@ -2,7 +2,7 @@
 
 **Status:** proposal for the operator's review, 2026-12-10. It grants no authority and changes no gate. Once merged, it governs the Arcadia web app (TypeScript, Vite + React, served by the host; later wrapped for iOS with Capacitor). Where a component and this file disagree, this file wins and the component is the bug.
 
-What the experience is for, and what every surface must let the operator do by sight, voice, touch or screen reader, is in [`docs/design/UX-VISION.md`](docs/design/UX-VISION.md). This file governs how it looks.
+What the operator should feel, and the signs that it works, are in [`docs/design/OPERATOR-VISION.md`](docs/design/OPERATOR-VISION.md). What the experience is for, and what every surface must let the operator do by sight, voice, touch or screen reader, is in [`docs/design/UX-VISION.md`](docs/design/UX-VISION.md). This file governs how it looks.
 
 The machine-readable source of truth is [`docs/design/tokens/base.tokens.json`](docs/design/tokens/base.tokens.json) (light) and [`base.dark.tokens.json`](docs/design/tokens/base.dark.tokens.json) (dark), in the Design Tokens Community Group format, version 2025.10.
 
@@ -183,6 +183,48 @@ How the common pieces of a screen look, so every screen reads as one app. The Ac
 - **Timestamps.** Relative under a day ("8 min ago"); beyond that a clock time under a day divider. A row shows a short time in `type.label`; the full date and time go in `title` and `datetime`. Never a full locale string in a row.
 - **Unknown.** Said in two words in `ink.muted`, upright ("Progress unknown"); the reason goes in `title` and to assistive technology. Italic is not a state.
 - **Empty.** The section's panel and heading stay, with one plain line inside in `ink.muted`. A section this host can never fill is left out.
+
+## 5b. Taste
+
+What keeps a screen from looking and reading machine-made. These rules are adapted from [taste-skill](https://github.com/Leonxlnx/taste-skill) v2.6 (MIT, read at commit `bada7b7`), kept where they fit a control surface. They apply to the Operator app and to any page an agent builds for a Project. A Project owner's stated look wins over them. The [web interface taste field guide](.agents/skills/arcadia-design/field-guides/web-interface-taste.yaml) holds the same rules as checks a design critique can run.
+
+**Review order.** Learned 2026-12-21, when a Project owner rejected most suggestions from a taste review that had started with this section. Every design review runs in this order:
+
+1. Check the screen against the Project's own written system first: its style guide, tokens, design notes and sibling screens. A suggestion that contradicts a written rule is not made. Propose changing the rule instead, as its own item.
+2. An exception without a dated owner decision is a finding. Where one page or element departs from the system (a different font, colour or layout) and no dated record backs it, report it.
+3. Start from the owner's recorded taste. Generate a ledger of the owner's dated decisions from the repository (for example, comments in the form "(Owner, date)") and read the Project's verdict log. Do not raise what a decision or verdict already settles. After the review, log one verdict per answered suggestion, and leave a dated comment in the code for each one built.
+
+Only then use the checks below. Judge motion live or from a recording, never from a still frame.
+
+**Clear in three seconds.** On first look, the screen shows what it is about and the one next step. One thing leads, and there is at most one short paragraph.
+
+**Not the default look.** These read as generated, so they are not used:
+
+- Eyebrow labels above headings, and "01 / 02" numbering of steps. The app's own `type.label` (mono, uppercase) for status words and ids is a system role, not an eyebrow: it never sits above a heading as decoration.
+- A row of three look-alike cards, badges on everything, glow, and preset purple or neon.
+- Decorative rules and arrows after every link.
+- A strip of three or four big numbers, each over a one-word label. A number goes in the sentence or row it proves.
+
+**Words.** Plain words and short sentences in the operator's language.
+
+- No filler words: seamless, robust, powerful, unlock, elevate, empower, leverage, cutting-edge, best-in-class. Each one stands in for a fact; write the fact instead.
+- No stock lines ("Say goodbye to…", "X made simple", "Ready to…?"), no "X. Y." two-fragment headings, no question answered in the next breath ("The result? …"), no "-ing" tail tacked onto a fact (", ensuring…").
+- No exclamation marks in body text, emoji as bullets or em dashes in UI copy.
+- Never invent a number, a time, a detail or a success. Use the record's facts; without them, write a plainer line.
+- Watch for one warm, wry "house voice" across every Project. Each Project speaks in its own register.
+
+**Honest controls.**
+
+- A button says its action and object in two to four words ("Merge PR", "Send reply"), and does exactly that. "Send" sends.
+- Never show success before the write is saved. Say when the cause or result is unknown. Give the smallest fix with an error, and keep what the operator typed.
+- Tell draft, preview and saved apart at a glance. Label samples and demos as such.
+- Prevent a second write from a double tap, and return focus to the control that started an action, or its nearest successor.
+
+**Edge cases before it ships.** Try a very long name, an empty result, a rejected save, the last item in a filter, a phone at 320 px with large text, and the keyboard open over a form.
+
+**Motion.** Small, short and in answer to the operator or a real change (§3 Motion). At most one big moment on a screen. No bounce or overshoot, no scroll hijacking, no loop on a heading or a whole card. The sky and `motion.duration.ambient` are the app's own sanctioned loops. A loop longer than five seconds can be paused, and reduced motion goes straight to the end state.
+
+**Look at your own work.** Before a UI PR is called ready, render the changed screens at 2x on a phone (360 to 390 px) and a laptop (1280 px), plus a 320 px overflow check, in light and dark ([design screenshots](.agents/skills/arcadia-design/references/design-screenshots.md)). Judge each changed piece cropped on its own, then the whole screen. Write what reads cheaper in measurable terms (tone, shadow, size, weight, spacing), fix only those, and look again. After five rounds, draw less: a smaller idea done fully beats a large one left rough.
 
 ## 6. Interaction principles
 

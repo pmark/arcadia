@@ -45,6 +45,30 @@ up when you need it.
   game's folder, `game-settings.js` holds the emoji, speeds, colours and
   sounds, so it's the file to change together. Describe your idea in the box
   and Rowan's crew builds it from there (details in the Lab's README).
+- **Publishing your Lab site.** In **Lab → Your site**, switch on the pieces
+  you want to share and use **Preview** to try the private build. A GitHub
+  push only runs checks. On the public site, each visitor's saves stay in
+  their own browser on that device. Press
+  **Publish** to review the address and changes, then **Confirm Publish**.
+  The first time, open **First time? Connect Cloudflare** above the address:
+  a free account, one install, one sign-in, and your address.
+  The app shows the public link once it verifies the new version. If it can't,
+  it tries to put the version that was live before back and says whether it did.
+  Reopen **Your site** to see approximate plays and minutes since Monday (UTC)
+  for each played piece, including the sites where it ran. Counts start after
+  you publish this version and use no cookies or visitor IDs. New players are
+  counted per browser: it remembers only that it has played the piece.
+  Visitors see **Hot now** and a piece's numbers once it has 20 plays in 7
+  days. **Show visitors what's hot** in Your site turns that off.
+- **Making a phone app from your Lab site.** The experiments you switched on
+  can also be one app for iPhone and Android, which works with no connection.
+  There is no button for it yet: in the Lab's folder, write `site/app.json` and
+  run `node scripts/build-app.mjs`. The Lab's README has the steps to Xcode and
+  Android Studio. Nothing is sent to a store.
+- **Bringing games made elsewhere into your Lab.** In the Lab's folder, run
+  `node scripts/add-games.mjs <folder>` with a folder of built games, such as
+  the Web Game DSL's. Each becomes an experiment, hidden from your site until
+  you switch it on. It never changes an experiment you made yourself.
 - **Adding a Project (including a client's).** In the Operator app, open
   Projects → **New project**. Browse folders on your Mac, choose **New folder**,
   or use **Paste a folder path**. Give the project a name, a colour and a mark,
@@ -71,6 +95,15 @@ up when you need it.
   are stuck, the tile, `arcadia loop status` and the tick log list what holds
   them up, starting with the blocker that holds the most tasks. A task waiting
   for two things counts once toward each.
+- **Changing triage.** In the Operator app, open Projects › Settings ›
+  Triage. It is on by default and sorts open work by importance first. Save it
+  off to sort by how many steps each item unblocks first. The next read uses
+  your choice.
+- **When a live product stops answering.** Focus puts a confirmed outage
+  first with triage on. Open the request to see what customers encountered
+  and when Arcadia first saw it. The request is read-only and
+  closes when a health check confirms recovery or you remove the watch.
+  Your existing push settings control whether you also get a ping.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by
   command or on the Production page. It halts new work and does not kill a
@@ -94,9 +127,51 @@ up when you need it.
 
 For testing Arcadia as different kinds of people, read [behavioral testing with operator personas](docs/behavioral-testing.md). The [Scout continuation guide](docs/scout/CONTINUE.md) covers its first bounded Ask/To-do Hello World probe and current gates.
 
+## Open Operator
+
+Open Operator from your Home Screen or an ordinary bookmark to see the rover world: your whole portfolio at once. Every project is a rover driving to its goal, from a base that shows how developed it is: a tent for a new one, a city for one with many systems. A gold beam means only you can help there: one question at a time comes up in plain words, with a yes that says what it does, **Not now** and **Something else**. Not now stops the asking until you press **I'm ready**. **Something else** holds the other answers, a message box, everything in a list, Catch me up and the rest of Arcadia. Tap open ground to clear everything off the scene, and again to bring it back. When finished changes wait for you, the **Launch** button opens the same list of merges as everywhere in Operator; **Launch all** is one press, and each rocket lifts off when GitHub confirms its merge. While a change you will merge is still being tested or read, the button is under glass: tap the glass and it says what is going on. On a phone or tablet, the speaker button turns sound on: each question is then read to you by itself, and one more tap silences it. **Zoom out** takes you up over the whole portfolio at any time, launches included, and you stay there until you press **Go back down** or tap a project. Left alone, the view tours short status reports, round and round: the whole plain, each project, what Arcadia finished without you, and this week's releases. Touch the scene and the tour waits half a minute; **Keep the rovers still**, behind **Something else**, stops it. The first report says how Arcadia's own work is going: whether it could read every project, and what broke down and who has it. When you come back after ten minutes or more, the rovers first drive the steps they finished while you were away.
+
+If a launch is refused, the rocket stays down and the launch report gives the reason. A launch still waiting for confirmation is shown separately.
+
+Press **Say anything** to open the message box. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.
+
+To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
+
+Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Rovers**, **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=0` link still selects Full view, and `?zen=1` leaves it. Project, card, step and pairing links open their own destinations.
+
+To use the one calm screen in place of Zen on this device, choose Zen as above, then open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
+
+On a desktop, open **More** on the calm screen and choose **Pair a phone**. A playing recap keeps going when you move to another place in Operator. During the group answer's Undo window, open any listed request to undo the whole group from its card page.
+
+When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
+
+After you answer a request on the calm screen, it says who has the work now and when to expect news. The time comes from how long the same kind of work took in that project lately; when nothing like it has finished recently, it says no time is known instead of guessing. In the list, running work shows **Late** once that time has passed, with what Arcadia is doing about it.
+
+While you type or dictate in the calm screen's box, nothing new moves in front of you. Requests that arrive wait behind a small count above the box, such as **2 new requests**; tap it to see them, and your words stay where they are. They also come forward once you send or leave the box. Only an urgent request is named there, beside your message and never over it. A request counts as urgent when Arcadia's triage says harm is happening now, or its deadline is within 12 hours. What you write stays with the thing it is about, so two open tabs about different things never swap words, and a reload, a dropped connection or an app update brings your words back.
+
+When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
+
+### The room display
+
+For a screen that stays open in a room, open **Projects → Room display** (or go to `#/display`). It shows every project over the sky in a place that never moves. Up to nine get a tile each with mark, name, state in words and shape, current milestone as exact step counts, last verified advance and a separate heartbeat. Ten or more become one mark per project (a letter and two digits, the same on every device) with an index below. The strip at the top always gives exact totals: projects, how many are moving, and how many need you with their marks. Nothing on the display answers or marks anything read, and it never changes view by itself.
+
+The controls sit at the top right. They dim after a few seconds without input and come back on touch, pointer movement, a key or focus. They never move.
+
+With Private off, the display shows the latest verified landmark alongside current step counts. Open **Vision → Arcadia landmarks** to inspect its proof. Projects without achievement evidence show **Proof unknown**. A new proof after the display's baseline can appear in the morning brief. If the proof is withdrawn or a check fails, the display updates on its next refresh.
+
+- **Full screen** enters full screen; press it again or Escape to leave. Where the browser offers no full screen or refuses it, **Edge to edge** fills the window instead.
+- **Keep awake** appears only where the browser supports it. It keeps the screen on only while you have it on and the page is showing. Hide the page and it lets go; show it again and it asks again. Press it again to turn it off.
+- **Private** hides every project name, caption and link, on screen and for screen readers. Projects then show only their marks and states. Find a mark's project from your phone on the room display or its index without Private. Private stays on for that device until you turn it off.
+- **Pause motion** stops milestone moments on that screen (the sky keeps following your system's reduced-motion setting). It stays on for that device until you turn it off.
+- **Leave** returns to your home view.
+
+When a milestone is verified, one screen may celebrate it quietly: the project brightens slowly and a soft light arcs up into the sky, for six seconds at most, once. Nothing opens, sounds, flashes or takes focus, and there is nothing to dismiss. The paired big screen goes first if it is showing the display; otherwise one other visible display does. A screen with Pause motion, Private, reduced motion, a hidden page or an answer being typed shows no motion. Every win also goes into the **Recap: verified milestones** list below the display, wins within ten minutes of each other grouped together; with Private on it names marks only. A win the display only learns about more than 30 seconds later goes into the recap without a moment.
+
+To rehearse the glance test without real projects, open `?source=fixtures&projects=100&seed=2612&urgent=97#/display`: 100 seeded projects, with the only one that needs you at place 97.
+
 ## The Focus Board: launch work from one screen
 
-When a task fails, look in **Needs you**. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to keep the task on hold and save a proposal.
+When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to have Arcadia put a fresh worker on it.
 
 For Arcadia’s shared host, open **Deploys waiting** after all the listed pull requests merge. Press **Launch**, check the revision, workspace and commands, then **Allow once**. The loop updates clean main and runs the approved broker install, service restart or supervised app update. The result lists the changes and command receipts. Declining leaves the host alone. A retry needs a fresh Allow.
 
@@ -108,9 +183,17 @@ Expand **Active work** at the top of Focus to see running tasks and tasks with p
 
 Choose **New project** to use a folder on your connected Mac. **Advanced** has the JSON import command. **Explore sample projects** opens a temporary copy in your browser. Return to Focus and choose **Exit sample projects** to leave it.
 
+On sample step `AR-1`, complete **Rehearse walking away** and confirm you’re back on the thread to open **Rehearse a shorter day**. Try a 45-minute day or a five-minute phone window and see what carries forward when you stop. The [Vision Board guide](docs/vision-board.md#rehearse-m3--my-time-belongs-to-me-f06-f09-f13) has the steps.
+
+After a day that meets its goal, **Rehearse what matters** explains the next recommendation, lets you change one assumption, and lets you capture side work or switch to it on purpose. Your creative block stays protected and your choice is kept after a reload until you release it. See the [M4 steps](docs/vision-board.md#rehearse-m4--i-am-working-on-what-matters-f03-f04-f14).
+
+In that rehearsal, change the assumption, make a choice and plan the next cycle. **Rehearse a recovery release** follows a fictional intake repair from reproduction to customer evidence. Open **Show sample trade-offs** to compare the repair with the beta. See the [M5 steps](docs/vision-board.md#rehearse-m5--my-work-improves-my-circumstances-f10-f11).
+
 Focus shows the first pending request even without board steps. **Today's brief → Show me** opens the same request. Choose another from **Needs you**, press **n** to move on or **Esc** to return to the board's pick. **Board updated** dates the board. If it fails to load, use **Retry** or open **Projects**. Requests can still arrive separately.
 
-The operator app (`apps/web`) opens on the Focus Board: every project's next steps, one "Do this next" in front, each step's live status. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.
+To give one step your full attention, choose **Planned return** and press **Protect this focus**. **Check status** shows the other projects and when they come back, where recorded. Routine updates wait. A decision can interrupt for recorded customer harm now or a consequence before your return. Read why, when and what waiting costs, then use **Review decision** if you want to answer. **End focus** shows what waited and where the worker watch has unknown coverage.
+
+The Focus Board shows every project's next steps and their live status, with **Do this next** in front. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.
 
 Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start at M0, then select a landmark and an intention to see the source, owner, current evidence and next proof. Follow **Activity**, a task or a Decision when available. **Back** restores the selected landmark and intention. Lost access and missing evidence read as **Unknown**.
 
@@ -127,7 +210,25 @@ ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve
 
 Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHub (every 15 minutes and on Refresh), marking a step done when its pull request merges. Open http://127.0.0.1:3031/. A press keeps every rail: the OFF switch, project pause, one worker per project, the daily cap and the spend guard. Setup and details: [apps/web/README.md](apps/web/README.md) ("Launch workers from the Focus Board") and [docs/loop.md](docs/loop.md) ("Focus Board").
 
+While the service runs, it checks the sites and apps in your release watches every five minutes. Run `arcadia loop releases health` on the host to see confirmed problems, when each was first seen, and when it ended.
+
 **Finding the next step.** Zen and Focus show the same suggestion from the host. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
+
+Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
+
+The Effort line says **Under a minute** for a simple yes/no request. A timed step shows the estimate from its instructions. The line is omitted when the estimate is unknown.
+
+When nothing needs you, the panel says why, and its one button is a move you may make or a check:
+
+- **Ready work isn't starting**: the loop starts it on its next pass. **See the ready step** opens it.
+- **You paused the project**: **Resume**.
+- **No plan is in motion**: **See plans**.
+- **Waiting for a pull request to merge**: **Open the pull request**. Arcadia merges nothing.
+- **At capacity** (the daily cap, or every worker slot in use): **Check again**. It starts when capacity frees.
+- **A worker failed**: the failed step is the top action. Open it to start it again or set it aside. Nothing restarts by itself.
+- **Arcadia couldn't verify the host's records**, or the last refresh failed: **Check again** only reads again. Nothing starts or restarts on old evidence. That project's work drops out of the suggestions on Zen, Focus and the Project page, while other projects keep theirs. Resume waits for a fresh read.
+
+What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts`): an import is running, and a release test is waiting on a phone check due in seven hours. The phone check comes before a store wording choice due in three days, on Focus and the Project page at 360 and 1280 pixels. **I can't do this now** › **Tomorrow** puts the phone check off, and both screens move to the wording choice. Marking that done updates the other screen within one refresh, without a reload. Neither screen moves on until the host has saved the completion.
 
 **Keeping projects on the latest Arcadia Way.** With the PR flow on, the app does this by itself: one pull request per project that has fallen behind, which you merge. Settings › Arcadia Way lists every project and any that isn't getting updates.
 
@@ -135,7 +236,7 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 **Finding Settings.** On a phone, the More menu (⋯) → **Settings**; how often you're pinged is its **Ping at most** row, and the push channels sit above it. On a desk, open `#/settings` or a project's Views › Settings. While a question is on the page, the bottom corner (the merge button and Rowan) sits on its own strip, so no choice, explanation or Undo is ever under them.
 
-**When a task is blocked.** Choose **Escalate the blocker** to save a proposal with the worker’s findings and your earlier answers. The task stays unfinished. Once the blocker clears, run `arcadia loop reset <project> <taskId> ready` with the task ID from the proposal. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
+**When a task is blocked.** Choose **Escalate the blocker** and Arcadia puts a fresh worker on the blocker, with the earlier findings and your answers. It comes back only with a step that is really yours. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
 
 **Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on the coding agents installed on this computer, Claude Code and Codex, and says whether one goes first or they take turns. Press Save and it applies from the next worker start; when one runs out of usage, the next takes over. A command run with `--harness`, `--provider` or `--worker` ignores the setting. Details: [docs/loop.md](docs/loop.md) ("Coding agents").
 
@@ -741,6 +842,12 @@ available through `arcadia advance queue`, `reorder`, `arrange`, `make-next`,
 and `undo`.
 
 > **Deprecated 2026-10-09:** the `/runs` page is deprecated, replaced by `/production`, `/actions`, `/review` and an upcoming `/todo` page; the operator-script library behind it is unchanged until a replacement is governed.
+
+Agent Asks waiting for your Accept or Reject also appear in the Operator app,
+as cards that need you, beside its own cards: each Project's 20 newest from
+the last 30 days that ask you to choose (not logs or completions). Accept or Reject there
+settles the Ask exactly as the To-do page below does. Older Asks stay on the
+To-do page. The host turns this off with `ARCADIA_OPERATOR_ASKS=0`.
 
 Open **Runs** at <http://arcadia-1.alpine-rattlesnake.ts.net:3020/runs> (on
 this Mac: <http://127.0.0.1:3020/runs>). It leads with the buttons you come for:
@@ -3354,6 +3461,33 @@ Install or repair the symlink with:
 
 ```sh
 ln -sf "$(pwd)/scripts/arcadia" ~/.local/bin/arcadia
+```
+
+### Backing up a Project's files
+
+`arcadia backup` copies files a Project keeps out of Git, such as store videos
+and screenshots, to Google Drive and prints their links. The Project lists them
+in `.arcadia/backup.json`; see `docs/project-backups.md`:
+
+```sh
+arcadia backup configure     # once: choose the Google Drive folder
+arcadia backup run           # preview this Project's backup
+arcadia backup run --apply   # make a new dated copy
+arcadia backup links         # links to the latest copy
+```
+
+### Backing up the Arcadia workspace
+
+The workspace holds what no repository has: Arcadia's database, the loop's
+records, artifacts and settings. It goes to the same Google Drive folder, and
+`docs/workspace-backup.md` says how to get it back:
+
+```sh
+arcadia backup workspace          # preview
+arcadia backup workspace --apply  # make a copy now
+arcadia backup daily on           # a copy every day, old ones removed
+arcadia backup daily              # how it is doing
+arcadia backup restore "<dated folder>" "<new folder>"
 ```
 
 ### Cleaning up worktrees and branches

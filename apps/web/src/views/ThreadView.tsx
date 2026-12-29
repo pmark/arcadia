@@ -130,7 +130,7 @@ export function ThreadView({
   const age = ageWords(t.lastAt, now);
   const glyph = threadGlyph(t);
   const line = (m: ConversationMessage): ReactNode => {
-    if (forward?.said === m.id) return <ForwardedLine key={m.id} message={m} from={forward.from} />;
+    if (forward?.said === m.id) return <ForwardedLine key={m.id} message={forward.words === undefined ? m : { ...m, parts: [{ kind: "text", text: forward.words }] }} from={forward.from} />;
     return <ThreadLine key={m.id} message={m} coordinator={coordinator} project={project} people={people} cards={rest} receipt={receipts?.get(m.id) ?? null} here={t.key} />;
   };
 
@@ -216,18 +216,28 @@ const turnAt = (turn: Pending) => turn.said?.at ?? new Date().toISOString();
  * the words the task was asked for with (task.ask, quoted verbatim). Where they came from is the
  * "Started from" line just before them, or General when there is none (a
  * turn in General leaves no line).
+ *
+ * A turn that started several tasks leaves its words where they were said;
+ * each task's thread opens with its "Started from" line, drawn as the card
+ * with the task's ask as the words (`words`; `said` is then the line itself).
  */
-export function forwardedIn(messages: ConversationMessage[], t: Pick<ThreadSummary, "about">, project: Pick<FullProject, "tasks" | "slug">): { said: string; pill: string | null; from: string } | null {
+export function forwardedIn(messages: ConversationMessage[], t: Pick<ThreadSummary, "about">, project: Pick<FullProject, "tasks" | "slug">): { said: string; pill: string | null; from: string; words?: string } | null {
   if (t.about.kind !== "task") return null;
   const taskId = t.about.id;
   const task = project.tasks.find((x) => x.id === taskId);
   if (!task?.ask) return null;
+  const textOf = (m: ConversationMessage) => m.parts.find((p) => p.kind === "text")?.text ?? "";
+  // One of several threads a turn handed out (server/coordinator.ts fanOut): the words stayed where they were said, and the thread's "Started from" line, ahead of anyone speaking, stands for them.
+  const handedOut = () => {
+    const j = messages.findIndex((m) => m.from.kind !== "system" || STARTED_FROM.test(textOf(m)));
+    const pill = j >= 0 && messages[j].from.kind === "system" ? messages[j] : null;
+    return pill ? { said: pill.id, pill: pill.id, from: textOf(pill).replace(STARTED_FROM, ""), words: task.ask } : null;
+  };
   const i = messages.findIndex((m) => m.from.kind === "operator");
-  if (i < 0 || messages.slice(0, i).some((m) => m.from.kind !== "system")) return null;
+  if (i < 0 || messages.slice(0, i).some((m) => m.from.kind !== "system")) return handedOut();
   // The task's ask is a verbatim quote of the words that asked for it: words typed here later are not forwarded.
   const said = squash(messages[i].parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" "));
-  if (!said.includes(squash(task.ask))) return null;
-  const textOf = (m: ConversationMessage) => m.parts.find((p) => p.kind === "text")?.text ?? "";
+  if (!said.includes(squash(task.ask))) return handedOut();
   const pill = [...messages.slice(0, i)].reverse().find((m) => STARTED_FROM.test(textOf(m))) ?? null;
   const from = pill ? textOf(pill).replace(STARTED_FROM, "") : `[General](#/p/${project.slug}/thread/${encodeURIComponent(GENERAL_KEY)})`;
   return { said: messages[i].id, pill: pill?.id ?? null, from };

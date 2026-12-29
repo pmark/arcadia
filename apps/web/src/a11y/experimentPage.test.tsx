@@ -123,7 +123,7 @@ describe("an experiment has its own place, #/lab/<name> (criterion 1)", () => {
 
   it("words its status line from its tasks and pull requests, and says when it isn't shared", () => {
     const x: LabExperiment = { name: "x", title: "X", about: "", href: "/lab/x/", share: null, graduated: null };
-    expect(statusLine(x, [], [])).toBe("Nothing under way. Not shared yet: the Lab isn't deployed.");
+    expect(statusLine(x, [], [])).toBe("Nothing under way. No public share link yet.");
     expect(statusLine({ ...x, share: "https://l/x/" }, [{ id: "a", title: "a", status: "needs-you" }, { id: "b", title: "b", status: "failed" }, { id: "c", title: "c", status: "ready" }], [])).toBe("1 task needs you · 1 stuck · 1 waiting to start.");
   });
 });

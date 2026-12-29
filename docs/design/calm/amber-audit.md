@@ -36,9 +36,12 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/views/Portfolio.tsx` | 2 | Sort order; "Needs you" row (its total in words; tiles carry no badge, their count is in the status line) | yes | keep; the row's cards now use the predicate |
 | `src/views/Plans.tsx` | 1 | A plan in state `needs-you` (a task holds an open card) | yes | keep |
 | `src/views/Crew.tsx` | 1 | A persona's count turns amber when one of its tasks is at `needs-you` | yes | keep |
+| `src/views/One.tsx` | 1 | The one warning beside the box while the operator writes: an urgent request that arrived meanwhile (triage level 1, or a consequence due within 12 hours) | yes: only an open request ranked urgent by the host | keep |
 | `src/views/crewGraph.ts` | 1 | Rollup order | — | keep (vocabulary) |
 | `server/loopSource.ts` | 2 | Weather and a project's health | yes: now any open card (`needsYouCount`), so a given-up failure card counts too (was `needs-you` only, L6) | keep |
 | `src/fixtures/source.ts` | 2 | The fixtures' weather and project health, same rule as the host | yes | keep |
+| `src/views/ambient.ts` | 2 | The room display's urgent projects (a project's health from the host, so `needsYouCount`) and the ▲ beside its "need you" total | yes | keep |
+| `src/fixtures/ambient.ts` | 3 | The seeded room-display portfolio: the one urgent place's health, its one open card | yes | keep (fixture) |
 
 ## 2. Where amber leaked, and what it became
 
@@ -81,6 +84,9 @@ Every rule in `apps/web/src/styles/app.css` whose body uses `--color-status-atte
 | `.thread-card-star` | Its suggested option |
 | `.threads-group-ask` | The ▲ before the "asks" group |
 | `.thread-mark-ask` | A thread mark with an open card |
+| `.ambient-cue li[data-urgent]` | The room display's "need you" total, when above zero |
+| `.ambient-place[data-urgent] > *` | A project on the room display that needs the operator |
+| `.ambient-index li[data-urgent]` | Same, in the display's index |
 
 ## 4. Not amber, listed so nothing is missed
 

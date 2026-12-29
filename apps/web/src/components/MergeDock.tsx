@@ -16,19 +16,25 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { STAGE_WORD, formatWait, mergeAllWords, nextStep, type FlowPr, type FlowStage, type PrActInput, type PrFlowView } from "../contract/prFlow.ts";
-import type { Status } from "../contract/operator.ts";
+import type { Portfolio, Status } from "../contract/operator.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useBump } from "../client/data.tsx";
 import { ExtLink } from "./ExtLink.tsx";
 import { Insignia } from "./Insignia.tsx";
+import { LaunchList } from "./LaunchList.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { useSheetFocus } from "./useSheetFocus.ts";
 
-const MERGE_HASH = "#/merge";
+export const MERGE_HASH = "#/merge";
 
-export function MergeDock() {
+/** `button={false}`: only the sheet, for a screen that says itself that something waits (views/One.tsx). */
+export function MergeDock({ button = true, onSheet, onMerge, projects = [] }: { /** Whose changes the short list names, where a merge is a launch. */ projects?: Portfolio["projects"]; /** What a press merges, where the screen shows each merge itself (views/World.tsx): the sheet then gets out of the way. */ onMerge?: (prs: FlowPr[]) => void; button?: boolean; /** The sheet opened or closed. */ onSheet?: (open: boolean) => void } = {}) {
   const { view, act } = usePrFlow();
   const [open, setOpen] = useState(() => window.location.hash === MERGE_HASH);
+  /** The full list, where the short one came first. */
+  const [full, setFull] = useState(false);
+  const showing = open && view.on;
+  useEffect(() => onSheet?.(showing), [onSheet, showing]);
   useEffect(() => {
     const on = () => {
       if (window.location.hash === MERGE_HASH) setOpen(true);
@@ -38,6 +44,7 @@ export function MergeDock() {
   }, []);
   const close = () => {
     setOpen(false);
+    setFull(false);
     // Leave the merge link's place for the Focus Board, so Back doesn't reopen it.
     if (window.location.hash === MERGE_HASH) window.history.replaceState(null, "", "#/");
   };
@@ -46,8 +53,12 @@ export function MergeDock() {
   return (
     <>
       {/* Kept mounted under the sheet, so closing it gives focus back to this same button. */}
-      {view.prs.length > 0 && <MergeFab view={view} hidden={open} onOpen={() => setOpen(true)} />}
-      {open && <MergeSheet view={view} act={act} onClose={close} />}
+      {button && view.prs.length > 0 && <MergeFab view={view} verb={onMerge ? "launch" : "merge"} hidden={open} onOpen={() => setOpen(true)} />}
+      {open && (onMerge && !full ? (
+        <LaunchList view={view} projects={projects} onLaunch={(prs) => { close(); onMerge(prs); }} onDetails={() => setFull(true)} onClose={close} />
+      ) : (
+        <MergeSheet view={view} act={act} onClose={close} onMerge={onMerge && ((prs) => { close(); onMerge(prs); })} />
+      ))}
     </>
   );
 }
@@ -66,7 +77,7 @@ function usePageTitle(view: PrFlowView) {
   }, [count]);
 }
 
-function MergeFab({ view, hidden, onOpen }: { view: PrFlowView; hidden: boolean; onOpen: () => void }) {
+function MergeFab({ view, verb, hidden, onOpen }: { view: PrFlowView; /** Where a merge is a rocket, it is called what it looks like. */ verb: "merge" | "launch"; hidden: boolean; onOpen: () => void }) {
   const [shown, setShown] = useState(false);
   const [folded, setFolded] = useState(false);
   const [pulse, setPulse] = useState(0);
@@ -105,14 +116,15 @@ function MergeFab({ view, hidden, onOpen }: { view: PrFlowView; hidden: boolean;
 
   const quiet = view.waiting === 0;
   const ready = view.prs.filter((pr) => pr.stage === "ready" && pr.owner === "operator").length;
+  // What is ready is what the button is about; anything left too long is in the list under it.
   const words = quiet
     ? `${view.prs.length} open`
-    : ready === view.waiting ? `${ready} to merge` : ready ? `${ready} to merge, ${view.waiting - ready} to archive` : `${view.waiting} to archive`;
+    : ready ? `${ready} to ${verb}` : `${view.waiting} to archive`;
   const wait = view.rung >= 2 ? formatWait(view.oldestMinutes) : null;
   // Lead with the words on the button, so a voice user can say what they see (WCAG 2.5.3).
   const label = quiet
     ? `${words}: ${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}, none waiting on you. Open to see where each one is.`
-    : `${words}${wait ? ` ${wait}` : ""}: ${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to merge.`;
+    : `${words}${wait ? ` ${wait}` : ""}: ${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to ${verb}.`;
   return (
     <button
       type="button"
@@ -171,7 +183,8 @@ function statusOf(pr: FlowPr): Status {
 
 type Act = (input: PrActInput) => Promise<{ ok: boolean; line: string }>;
 
-function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClose: () => void }) {
+function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Act; onClose: () => void; onMerge?: (prs: FlowPr[]) => void }) {
+  const verb = onMerge ? "Launch" : "Merge";
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -179,6 +192,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
   // Merge all is several merges that can't be undone here: the first tap arms it, the second merges.
+  // Where each merge is shown as it goes (`onMerge`), the operator asked for one press.
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -205,6 +219,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
     }
   };
   const mergeAll = async (prs: FlowPr[]) => {
+    if (onMerge) return onMerge(prs);
     setBusy("all");
     setSaid(null);
     const lines: string[] = [];
@@ -248,13 +263,15 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
           </button>
         </div>
         <h2 id="merge-sheet-title" className="t-title">
-          {view.waiting > 0 ? <span className="t-accent">Merge</span> : "Pull requests"}
+          {view.waiting > 0 ? <span className="t-accent">{verb}</span> : "Pull requests"}
         </h2>
         <p className="t-body" style={{ margin: 0 }}>
           {headline}
         </p>
         <p className="t-small" style={{ margin: 0 }}>
-          {view.autoMerge
+          {onMerge
+            ? "Launch merges a change for good: its rocket lifts off when GitHub says it's in."
+            : view.autoMerge
             ? "Arcadia merges each pull request once it is reviewed, green and merges cleanly. Only consequential ones wait for your Merge."
             : "Arcadia never merges on its own. It reviews, fixes and checks, then every pull request waits for your Merge."}
         </p>
@@ -275,12 +292,12 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
                 className="btn btn-primary btn-large"
                 disabled={busy !== null}
                 onClick={() => {
-                  if (!armed) return setArmed(true);
+                  if (!onMerge && !armed) return setArmed(true);
                   setArmed(false);
                   void mergeAll(ready);
                 }}
               >
-                {busy === "all" ? "Merging…" : mergeAllWords(ready.length, armed)}
+                {busy === "all" ? "Merging…" : mergeAllWords(ready.length, armed, verb)}
               </button>
             )}
             <ul className="merge-list">
@@ -291,10 +308,10 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
                       type="button"
                       className="btn btn-primary"
                       disabled={busy !== null}
-                      onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "merge", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
-                      aria-label={`Merge #${pr.number}, ${pr.title}`}
+                      onClick={() => (onMerge ? onMerge([pr]) : void press(`${pr.repo}#${pr.number}`, { move: "merge", repo: pr.repo, number: pr.number, headSha: pr.headSha }))}
+                      aria-label={`${verb} #${pr.number}, ${pr.title}`}
                     >
-                      {busy === `${pr.repo}#${pr.number}` ? "Merging…" : "Merge"}
+                      {busy === `${pr.repo}#${pr.number}` ? "Merging…" : verb}
                     </button>
                   ) : (
                     <button
@@ -311,7 +328,7 @@ function MergeSheet({ view, act, onClose }: { view: PrFlowView; act: Act; onClos
               ))}
             </ul>
             <p className="t-small" style={{ margin: 0 }}>
-              Merge goes through GitHub's own rules at the reviewed head and can't be undone here. Archive closes it and keeps its branch.
+              {verb} goes through GitHub's own rules at the reviewed head and can't be undone here. Archive closes it and keeps its branch.
             </p>
           </section>
         )}

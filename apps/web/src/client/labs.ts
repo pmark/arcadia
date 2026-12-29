@@ -71,29 +71,5 @@ export function fullScopeOn(): boolean {
   }
 }
 
-/**
- * Zen Mode (docs: Iris's Zen Mode design, PR 2): a calm layer over the same
- * data for an operator who never wants to see the machinery. Off by default.
- * `?zen=1` turns it on for this browser and remembers it; `?zen=0` turns it off.
- */
-const ZEN_KEY = "arcadia.zen";
-
-export function zenOn(): boolean {
-  try {
-    const flag = new URLSearchParams(window.location.search).get("zen");
-    if (flag === "1") localStorage.setItem(ZEN_KEY, "1");
-    if (flag === "0") localStorage.removeItem(ZEN_KEY);
-    return localStorage.getItem(ZEN_KEY) === "1";
-  } catch {
-    return new URLSearchParams(window.location.search).get("zen") === "1";
-  }
-}
-
-/** Read once per page load. */
-export const ZEN: boolean = typeof window !== "undefined" && zenOn();
-
-/** Read once per page load: the scope doesn't change while the app runs. Zen implies beta scope, so ?full=1 waits while Zen is on. */
-export const FULL_SCOPE: boolean = typeof window !== "undefined" && !ZEN && fullScopeOn();
-
-/** Ideas (proposals) show everywhere but in Zen Mode, which keeps to the work at hand. Read once per page load. */
-export const IDEAS: boolean = !ZEN;
+/** Read once per page load for the lab switch. */
+export const FULL_SCOPE: boolean = typeof window !== "undefined" && fullScopeOn();

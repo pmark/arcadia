@@ -6,7 +6,7 @@
 import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
-import type { ReviewSuggestion, SaveVision } from "./vision.ts";
+import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 
@@ -33,6 +33,8 @@ export function checkSettingsPatch(body: unknown): SettingsPatch {
       if (typeof value !== "string" || !validZone(value)) throw new OperatorError("invalid", "timeZone must be an IANA time zone, like America/Los_Angeles");
     } else if (key === "reviewSkill") {
       if (typeof value !== "string" || value.length > 200) throw new OperatorError("invalid", "reviewSkill must be text");
+    } else if (key === "icon") {
+      if (typeof value !== "string" || !value.trim() || value.length > 300) throw new OperatorError("invalid", 'icon must be "auto", "none" or a file inside the project\'s folder');
     } else if (key === "instructions") {
       if (typeof value !== "string" || value.trim().length > INSTRUCTIONS_MAX) throw new OperatorError("invalid", `Standing instructions are at most ${INSTRUCTIONS_MAX} characters`);
     } else if (key === "push") {
@@ -75,13 +77,15 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
+  only(raw, ["digestEveryMinutes", "quietNights", "triage", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
     if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > DIGEST_MAX_MINUTES) throw new OperatorError("invalid", `digestEveryMinutes must be a whole number from 0 to ${DIGEST_MAX_MINUTES}`);
     out.digestEveryMinutes = v;
   }
+  if (raw.quietNights !== undefined) out.quietNights = flag(raw.quietNights, "quietNights");
+  if (raw.triage !== undefined) out.triage = flag(raw.triage, "triage");
   if (raw.appUrl !== undefined) out.appUrl = text(raw.appUrl, "appUrl", true) ?? null;
   if (raw.ntfy !== undefined) {
     const n = object(raw.ntfy, "ntfy");
@@ -137,6 +141,7 @@ const BRIEF_OFF = "This host can't compose the morning brief yet; update the Arc
 const SESSIONS_OFF = "This host's loop can't list sessions opened in coding agents yet; update the Arcadia checkout.";
 /** The agents whose own sessions Activity can show (src/loop/directSessions.ts SESSION_AGENTS). */
 export const SESSION_AGENTS = ["claude", "codex", "opencode"] as const;
+export const RELEASES_OFF = "This host's loop can't show releases yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -213,6 +218,16 @@ function checkSuggestion(body: unknown): ReviewSuggestion {
   return { requestId: b.requestId, suggestion: b.suggestion, choice: b.choice, text: b.choice === "edit" ? b.text : undefined };
 }
 
+function checkAnswer(body: unknown): AnswerMilestone {
+  const b = body as Partial<AnswerMilestone> | null;
+  if (!b || typeof b.requestId !== "string" || typeof b.milestone !== "string"
+    || (b.answer !== "helped" && b.answer !== "did-not-help" && b.answer !== "skipped")
+    || !Array.isArray(b.observations) || !b.observations.every((id) => typeof id === "string")) {
+    throw new OperatorError("invalid", "Answer yes, no or skip for one milestone.");
+  }
+  return { requestId: b.requestId, milestone: b.milestone, answer: b.answer, observations: b.observations };
+}
+
 export const ROUTES = {
   // One verb per route: a Project's board is `?project=<slug>`; without it, the portfolio's.
   vision: { method: "GET", path: "/vision", call: (s, _pr, q) => {
@@ -226,6 +241,10 @@ export const ROUTES = {
   reviewSuggestion: { method: "POST", path: "/vision/choice", call: (s, _pr, _q, b) => {
     if (!s.reviewSuggestion) throw new OperatorError("unavailable", VISION_OFF);
     return s.reviewSuggestion(checkSuggestion(b));
+  } },
+  answerMilestone: { method: "POST", path: "/vision/answer", call: (s, _pr, _q, b) => {
+    if (!s.answerMilestone) throw new OperatorError("unavailable", VISION_OFF);
+    return s.answerMilestone(checkAnswer(b));
   } },
   weather: { method: "GET", path: "/weather", call: (s) => s.weather() },
   portfolio: { method: "GET", path: "/portfolio", call: (s) => s.portfolio() },
@@ -302,6 +321,31 @@ export const ROUTES = {
     call: (s, pr, _q, b) => s.answerCard(p(pr, "id"), { optionId: optStr(b, "optionId", 64) ?? null, note: optStr(b, "note", 2000), expectedRevision: optStr(b, "expectedRevision", 64) })
   },
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
+  protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
+  beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
+    const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
+    if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id || typeof project !== "string" || !project ||
+        typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) {
+      throw new OperatorError("invalid", "Choose a step and a planned return within 8 hours.");
+    }
+    if (!s.beginFocus) throw new OperatorError("unavailable", "This host can't protect focus yet.");
+    return s.beginFocus({ kind, id, project, minutes, title: "" });
+  } },
+  endFocus: { method: "POST", path: "/protected-focus/end", call: (s, _p, _q, b) => {
+    const { since } = (b ?? {}) as Record<string, unknown>;
+    if (typeof since !== "string" || !Number.isFinite(Date.parse(since))) throw new OperatorError("invalid", "The focus start time is required.");
+    if (!s.endFocus) throw new OperatorError("unavailable", "This host can't end focus yet.");
+    return s.endFocus(since);
+  } },
+  triage: {
+    method: "GET",
+    path: "/triage",
+    call: (s, _pr, q) => {
+      const since = q.get("since") || undefined;
+      if (since !== undefined && !Number.isFinite(Date.parse(since))) throw new OperatorError("invalid", "since must be a date and time.");
+      return s.triage?.(since) ?? Promise.resolve(null);
+    }
+  },
   addTask: { method: "POST", path: "/projects/:slug/tasks", call: (s, pr, _q, b) => s.addTask(p(pr, "slug"), str(b, "oneLine", 300)) },
   addProposal: {
     method: "POST",
@@ -402,6 +446,14 @@ export const ROUTES = {
       return s.velocity(p(pr, "slug"));
     }
   },
+  releases: {
+    method: "GET",
+    path: "/releases",
+    call: (s) => {
+      if (!s.releases) throw new OperatorError("unavailable", RELEASES_OFF);
+      return s.releases();
+    }
+  },
   portfolioVelocity: {
     method: "GET",
     path: "/velocity",
@@ -481,6 +533,14 @@ export const ROUTES = {
       }
       if (!input.repoPath && !input.memoryIndex) throw new OperatorError("invalid", "Give repoPath or memoryIndex");
       return s.moveProject(p(pr, "slug"), input);
+    }
+  },
+  projectIcons: {
+    method: "GET",
+    path: "/projects/:slug/icons",
+    call: (s, pr) => {
+      if (!s.projectIcons) throw new OperatorError("unavailable", SETTINGS_OFF);
+      return s.projectIcons(p(pr, "slug"));
     }
   },
   setTheme: {
@@ -636,7 +696,8 @@ export const ROUTES = {
           if (wrong) throw new OperatorError("invalid", wrong);
           if (park.why !== undefined && (typeof park.why !== "string" || park.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
           if (park.group !== undefined && typeof park.group !== "boolean") throw new OperatorError("invalid", "group must be true or false");
-          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}) };
+          if (park.sentPart !== undefined && (!Number.isInteger(park.sentPart) || (park.sentPart as number) < 0 || (park.sentPart as number) >= 100)) throw new OperatorError("invalid", "sentPart must be a part number");
+          patch.park = { wake: park.wake as ParkWake, ...(typeof park.why === "string" ? { why: park.why } : {}), ...(park.group === true ? { group: true } : {}), ...(park.sentPart !== undefined ? { sentPart: park.sentPart as number } : {}) };
         }
       }
       if (body.letGo !== undefined) {
@@ -663,7 +724,11 @@ export const ROUTES = {
         }
         patch.tick = { index: tick.index as number, checked: tick.checked };
       }
-      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined) throw new OperatorError("invalid", "Nothing to change");
+      if (body.restoreWording !== undefined) {
+        if (body.restoreWording !== true) throw new OperatorError("invalid", "restoreWording must be true");
+        patch.restoreWording = true;
+      }
+      if (patch.done === undefined && patch.checked === undefined && patch.tick === undefined && patch.park === undefined && patch.letGo === undefined && !patch.restoreWording) throw new OperatorError("invalid", "Nothing to change");
       return s.markStep(p(pr, "code"), patch);
     }
   },
@@ -706,6 +771,14 @@ export const ROUTES = {
   },
   stopTask: { method: "POST", path: "/projects/:slug/tasks/:id/stop", call: (s, pr) => s.stopTask(p(pr, "slug"), p(pr, "id")) },
   restartTask: { method: "POST", path: "/projects/:slug/tasks/:id/restart", call: (s, pr) => s.restartTask(p(pr, "slug"), p(pr, "id")) },
+  retryTask: {
+    method: "POST",
+    path: "/projects/:slug/tasks/:id/retry",
+    call: (s, pr) => {
+      if (!s.retryTask) throw new OperatorError("unavailable", "This host's loop can't try stopped work again from here yet; update the Arcadia checkout.");
+      return s.retryTask(p(pr, "slug"), p(pr, "id"));
+    }
+  },
   detectServices: {
     method: "POST",
     path: "/projects/:slug/places/detect",

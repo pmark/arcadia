@@ -670,6 +670,13 @@
           "unit": "ms"
         }
       },
+      "moment": {
+        "$value": {
+          "value": 6000,
+          "unit": "ms"
+        },
+        "$description": "A milestone moment on the room display: one slow brighten and one short arc, then still (REQ-11)."
+      },
       "ambient": {
         "$value": {
           "value": 12000,

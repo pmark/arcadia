@@ -6,8 +6,12 @@
 	import { FROZEN_PHASES, altitude, mix, nightAt, phaseSince, rgb, skyAt, smooth, type RGB } from './sol-phase.ts';
 	import { skyScroll } from './sky-scroll.ts';
 
-/** Drawing logic is preserved; refs, scoped CSS ownership and disposal replace Astro's document lifetime. */
-export function mountSky(surface: HTMLElement, sky: HTMLCanvasElement, starField: HTMLCanvasElement) {
+/**
+ * Drawing logic is preserved; refs, scoped CSS ownership and disposal replace Astro's document lifetime.
+ * If drawing ever throws, the sky stops for good: it tears down every listener, timer and frame and calls
+ * `onFail`, so the page keeps its static gradient (docs/design/zen/theme-boundary.md).
+ */
+export function mountSky(surface: HTMLElement, sky: HTMLCanvasElement, starField: HTMLCanvasElement, onFail?: () => void) {
 	const root = surface;
 	const canvas = sky;
 	const ctx = canvas?.getContext('2d');
@@ -248,20 +252,32 @@ export function mountSky(surface: HTMLElement, sky: HTMLCanvasElement, starField
 	// is hidden.
 	let timer = 0;
 	let raf = 0;
-	const loop = () => {
+	// Every paint goes through guard: the first throw stops the sky for good and tears it down.
+	let failed = false;
+	const guard = (paint: () => void) => () => {
+		if (failed) return;
+		try {
+			paint();
+		} catch {
+			failed = true;
+			dispose();
+			onFail?.();
+		}
+	};
+	const loop = guard(() => {
 		draw();
 		drawStars();
 		raf = requestAnimationFrame(loop);
-	};
-	const tick = () => {
+	});
+	const tick = guard(() => {
 		publish();
 		if (reduceMotion.matches) {
 			draw();
 			drawStars();
 		}
-	};
+	});
 	const start = () => {
-		if (document.hidden) return;
+		if (document.hidden || failed) return;
 		if (!timer) timer = window.setInterval(tick, 250);
 		if (!raf && !reduceMotion.matches) raf = requestAnimationFrame(loop);
 	};
@@ -274,14 +290,14 @@ export function mountSky(surface: HTMLElement, sky: HTMLCanvasElement, starField
 	let resizeTimer = 0;
 	const onResize = () => {
 		clearTimeout(resizeTimer);
-		resizeTimer = window.setTimeout(resize, 150);
+		resizeTimer = window.setTimeout(guard(resize), 150);
 	};
 	addEventListener('resize', onResize);
-	function redraw() {
+	const redraw = guard(() => {
 		publish();
 		draw();
 		drawStars();
-	}
+	});
 	addEventListener('hashchange', redraw);
 	const onVisibility = () => (document.hidden ? stop() : (redraw(), start()));
 	document.addEventListener('visibilitychange', onVisibility);
@@ -295,17 +311,18 @@ export function mountSky(surface: HTMLElement, sky: HTMLCanvasElement, starField
 	const observer = new MutationObserver(redraw);
 	observer.observe(root, { attributes: true, attributeFilter: ['data-scheme'] });
 
-	resize();
+	guard(resize)();
 	start();
 
- return () => {
-  stop();
-  clearTimeout(resizeTimer);
-  removeEventListener('resize', onResize);
-  removeEventListener('hashchange', redraw);
-  document.removeEventListener('visibilitychange', onVisibility);
-  darkQuery.removeEventListener('change', redraw);
-  reduceMotion.removeEventListener('change', onMotion);
-  observer.disconnect();
- };
+	function dispose() {
+		stop();
+		clearTimeout(resizeTimer);
+		removeEventListener('resize', onResize);
+		removeEventListener('hashchange', redraw);
+		document.removeEventListener('visibilitychange', onVisibility);
+		darkQuery.removeEventListener('change', redraw);
+		reduceMotion.removeEventListener('change', onMotion);
+		observer.disconnect();
+	}
+	return dispose;
 }

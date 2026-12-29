@@ -18,6 +18,7 @@
  */
 import { bringBackPlan, parkPlan, readPlanWake } from "./planBurner.js";
 import { draftPlan, movePlan, resolveModule, setPlanStatus, type PlanDraftInput } from "./model.js";
+import { planGapLines } from "./notBuilt.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
 /** The operator's zone: replies give every time in Pacific. */
@@ -30,7 +31,7 @@ export type Placement = (typeof PLACEMENTS)[number];
 export const MAX_OPERATOR_WORDS = 1000;
 
 export interface SavePlanInput {
-  /** The plan as JSON: {title, outcome, acceptance (or doneWhen), steps: [{title, acceptance, owner?, persona?, size?, instructions?}], inOrder?, module?}. */
+  /** The plan as JSON: {title, outcome, acceptance (or doneWhen), steps: [{title, acceptance, owner?, persona?, size?, instructions?}], inOrder?, module?, leavesOut?}. */
   plan: unknown;
   /** Where it goes: {to: draft | queued | first | back-burner, wake? (back burner), comesBackAs?: draft | queued, why?}. */
   place: unknown;
@@ -110,7 +111,7 @@ function readPlan(raw: unknown): PlanDraftInput {
   });
   if (r.inOrder !== undefined && typeof r.inOrder !== "boolean") throw new Error("inOrder is true or false.");
   if (r.module !== undefined && r.module !== null && typeof r.module !== "string") throw new Error("module is the name of a part of the project.");
-  return { title: r.title, outcome: r.outcome, acceptance: acceptance as string[], steps, inOrder: r.inOrder, module: r.module ?? null };
+  return { title: r.title, outcome: r.outcome, acceptance: acceptance as string[], steps, inOrder: r.inOrder, module: r.module ?? null, ...(r.leavesOut === undefined ? {} : { leavesOut: r.leavesOut as string[] }) };
 }
 
 /**
@@ -221,6 +222,7 @@ export function savePlanReply(project: LoopProject, result: SavePlanResult, link
     ...(result.steps.agent.length ? list(result.steps.agent) : ["  none"]),
     `Your steps (${result.steps.operator.length}):`,
     ...(result.steps.operator.length ? list(result.steps.operator) : ["  none"]),
+    ...planGapLines(plan, project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn)).filter(Boolean),
     `Saved at ${pacificTime(result.savedAt)}.`,
     ...back,
     ...(result.heldAsDraft ? [result.heldAsDraft] : [])

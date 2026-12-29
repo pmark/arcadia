@@ -1,0 +1,61 @@
+/* ---------- Base ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: linear-gradient(var(--sky-zenith), var(--sky-horizon));
+  color: var(--color-ink-primary);
+  font-family: var(--type-body-family);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+  -webkit-font-smoothing: antialiased;
+  /* A long word, URL or path breaks rather than pushing past its box. */
+  overflow-wrap: break-word;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* Text blocks may break a long word anywhere, so an unbroken URL or path can't widen a row or a card. */
+:where(p, li, dd, h1, h2, h3, h4, figcaption, blockquote, code, kbd, samp, .t-title, .t-heading, .t-small, .bubble, .option-label, .option-consequence) {
+  overflow-wrap: anywhere;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+a {
+  color: var(--color-brand-accent-text);
+}
+:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+}
+/* A heading or region that takes focus by script (to move the reader there) is not a control: no ring. */
+[tabindex="-1"]:focus {
+  outline: none;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.scene-sky,
+.scene-stars {
+  position: fixed;
+  inset: 0;
+  z-index: var(--elevation-scene-z);
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}

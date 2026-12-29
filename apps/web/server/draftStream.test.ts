@@ -48,7 +48,7 @@ function fixture() {
 }
 
 async function host(f: ReturnType<typeof fixture>): Promise<{ port: number; server: Server }> {
-  const server = createServer(operatorAppHandler({ source: f.source, distDir: "/nonexistent-dist", drafts: f.appDrafts, draftStreamIntervalMs: 25 }));
+  const server = createServer(operatorAppHandler({ source: f.source, distDir: "/nonexistent-dist", drafts: f.appDrafts, draftStreamIntervalMs: 25, authenticateActivation: () => true }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => {
     server.closeAllConnections?.();
@@ -59,7 +59,7 @@ async function host(f: ReturnType<typeof fixture>): Promise<{ port: number; serv
 
 function call(port: number, method: string, p: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, method, path: `/api/v1${p}`, headers: body ? { "content-type": "application/json" } : {} }, (res) => {
+    const req = request({ host: "127.0.0.1", port, method, path: `/api/v1${p}`, headers: body ? { "content-type": "application/json", origin: `http://127.0.0.1:${port}` } : {} }, (res) => {
       let text = "";
       res.on("data", (c: Buffer) => (text += c.toString()));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(text) as Record<string, unknown> }));

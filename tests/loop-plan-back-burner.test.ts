@@ -129,6 +129,9 @@ describe("parking a whole plan", () => {
     const three = plan(api, "Three", "draft");
     expect(() => api.parkPlan("ppn", three.plan.id, { wake: { kind: "after", plan: two.plan.id } })).toThrow(/on the back burner itself/);
     // A done plan has nothing to park.
+    api.store.updateProject("ppn", (project) => {
+      for (const task of project.tasks.filter((item) => item.planId === three.plan.id)) task.status = "done";
+    });
     api.setPlanStatus("ppn", three.plan.id, "done");
     expect(() => api.parkPlan("ppn", three.plan.id, { wake: { kind: "someday" } })).toThrow(/is done/);
   });

@@ -1,0 +1,41 @@
+/* ---------- Status glyph ---------- */
+.glyph {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  overflow: visible;
+}
+.glyph[data-status="working"] .glyph-arc {
+  transform-origin: 50% 50%;
+  animation: glyph-spin var(--motion-duration-ambient) linear infinite;
+}
+/* A past event or a key: the state it left, drawn still (DESIGN.md §5a). */
+.glyph[data-still] .glyph-arc,
+.glyph[data-still][data-status="attention"] {
+  animation: none;
+}
+.glyph[data-status="attention"] {
+  animation: glyph-arrive var(--motion-duration-arrival) var(--motion-ease-standard) 1;
+}
+@keyframes glyph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes glyph-arrive {
+  0% {
+    transform: scale(1.6);
+    filter: drop-shadow(0 0 6px var(--color-status-attention));
+  }
+  20% {
+    transform: scale(1);
+  }
+  100% {
+    filter: none;
+  }
+}
+.status-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+}

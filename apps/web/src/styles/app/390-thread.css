@@ -1,0 +1,215 @@
+/* ---------- A thread (views/ThreadView.tsx): the whole phone, or a pane at a desk's right edge ---------- */
+/* At a desk: the sheet's right-edge pane, closed by ✕, with no title bar. */
+.thread-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  overflow: hidden;
+  padding: var(--space-inset-control) var(--space-inset-card);
+}
+/* The summary line: glyph, title, who it is with, age, then ⌄ (phone) or ✕ (desk). */
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+}
+.thread-head-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--type-heading-family);
+  font-size: var(--type-heading-size);
+  font-weight: var(--type-heading-weight);
+}
+.thread-down {
+  display: none;
+}
+.thread-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* The sheet's own scroll never drags the room behind it (client/chatScroll.ts keeps it at the newest line). */
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+.thread-scroll > .stack {
+  flex: none;
+}
+.thread-end {
+  height: 0;
+  flex: none;
+}
+.jump-end-thread {
+  position: sticky;
+  bottom: var(--space-gap-related);
+  align-self: center;
+  flex: none;
+  margin-top: calc(-1 * var(--size-target-min));
+}
+.tmsg-doing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  color: var(--color-ink-secondary);
+}
+/* Work handed into a task's thread (ThreadView forwardedIn): the words that started it, quoted, and where they came from. */
+.tmsg[data-speaker="forwarded"] {
+  grid-template-columns: minmax(0, 1fr);
+  align-self: flex-end;
+  width: min(100%, var(--space-measure));
+}
+.tmsg-forward {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+.tmsg-forward-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border: 1.5px dashed var(--color-line-strong);
+  border-radius: var(--radius-card);
+  color: var(--color-ink-secondary);
+}
+.tmsg-forward-who {
+  font-weight: var(--type-heading-weight);
+  color: var(--color-ink-secondary);
+}
+.tmsg-forward-words {
+  margin: 0;
+  font-style: italic;
+  white-space: pre-line;
+}
+.tmsg-forward-from {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  padding-inline-end: var(--space-inset-card);
+  color: var(--color-ink-secondary);
+}
+.tmsg-forward-curve {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  transform: translateY(-0.35rem);
+}
+/* A line that arrives on its own rises in, calmly: a short ease-out, no overshoot (client/chatScroll.ts useArrivals). */
+@media (prefers-reduced-motion: no-preference) {
+  .tmsg-enter {
+    animation: tmsg-rise var(--motion-duration-quick) cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+@keyframes tmsg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.thread-earlier {
+  gap: var(--space-gap-tight);
+  font-variant-numeric: tabular-nums;
+}
+.tmsg-fold {
+  display: flex;
+  justify-content: center;
+}
+.thread-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-gap-related);
+}
+.thread-composer > .insignia-plate {
+  margin-bottom: var(--space-gap-related);
+}
+/* Phone: the full sheet, edge to edge, top to bottom; ⌄ folds it back into the room. */
+@media (max-width: 700px) {
+  .thread-sheet {
+    top: 0;
+    border-radius: 0;
+    padding: max(var(--space-inset-control), env(safe-area-inset-top)) var(--space-inset-control) max(var(--space-inset-control), env(safe-area-inset-bottom));
+  }
+  .thread-down {
+    display: inline-flex;
+  }
+  .thread-close {
+    display: none;
+  }
+}
+/* Speakers: the operator a solid bubble; the coordinator its plate, no name line; workers dashed under their name; Arcadia a pill. */
+.tmsgs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+}
+.tmsg {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-gap-related);
+  max-width: var(--space-measure);
+}
+.tmsg-bubble {
+  padding: var(--space-inset-control) var(--space-inset-card);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-panel);
+  color: var(--color-ink-primary);
+}
+.tmsg-bubble p {
+  margin: 0;
+  white-space: pre-line;
+}
+.tmsg[data-speaker="operator"] {
+  grid-template-columns: minmax(0, 1fr);
+  align-self: flex-end;
+}
+.tmsg[data-speaker="operator"] .tmsg-bubble {
+  background: var(--color-line-focus);
+  border-color: var(--color-line-focus);
+  color: var(--color-ink-inverse);
+  border-bottom-right-radius: var(--radius-bubble-tail);
+}
+.tmsg[data-speaker="operator"] .tmsg-time {
+  align-self: flex-end;
+}
+.tmsg[data-speaker="coordinator"] .tmsg-bubble {
+  border-top-left-radius: var(--radius-bubble-tail);
+}
+.tmsg[data-speaker="worker"] .tmsg-bubble {
+  border: 1px dashed var(--color-line-strong);
+  background: none;
+}
+.tmsg-name {
+  color: var(--color-ink-secondary);
+}
+.tmsg-time {
+  color: var(--color-ink-muted);
+}
+.tmsg[data-speaker="arcadia"] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-self: center;
+}
+.tmsg-pill {
+  margin: 0;
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-secondary);
+}

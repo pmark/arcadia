@@ -1,10 +1,20 @@
 # Operator CSS: who owns what, and what depends on what
 
 This map covers the operator web app's styles (`apps/web/src/styles/`). It
-tells an agent which part of a 7,100-line `app.css` to read for a change, what
-else that part leans on, and which rules must keep their order. It describes
-the CSS at revision `bbb00ea6126e755967936f1aa2549252465fa116`. Nothing here
-changes a rule.
+tells an agent which part of the former 7,100-line `app.css` to read for a
+change, what else that part leans on, and which rules must keep their order.
+It describes the CSS at revision `bbb00ea6126e755967936f1aa2549252465fa116`.
+
+**app.css is now split into ordered parts.** Each of its 56 banner sections is
+a file under `src/styles/app/`, and `app.css` imports them in their original
+order. The cascade (`css-inventory.mjs --compare bbb00ea6`) and the built CSS
+are unchanged. The concise current map, with each part, its former line range,
+its components, its dependencies and the checks, is
+[`apps/web/src/styles/README.md`](../../../apps/web/src/styles/README.md).
+**Line numbers below are lines of the single app.css at the pin.** To find
+one, take the part whose "Was" range holds line *N*; the rule is at line
+*N − start + 1* of that part. `css-inventory.mjs --expanded` prints the current
+`file:line` of every rule.
 
 - **The generated half:** [inventory.generated.md](inventory.generated.md). It
   lists every condition with its line numbers, every state selector, each
@@ -18,6 +28,8 @@ changes a rule.
 - **The baseline:** [baseline.md](baseline.md). It pins the revision and
   records the test, build and browser results before any change. It also holds
   the benchmark briefs and the correctness rubric for later moves.
+- **The benchmark:** [benchmark.md](benchmark.md) compares bounded reads on
+  the original, extracted and consolidated styles and records the repeat protocol.
 
 ## Entry points and import order
 
@@ -25,13 +37,17 @@ The browser applies the sheets in this order, and the order decides ties
 between rules of equal specificity:
 
 1. `src/main.tsx` imports `./styles/app.css`.
-2. `app.css` starts with `@import "./fonts.css"` and `@import "./tokens.css"`.
-   Vite inlines both ahead of app.css's own rules.
+2. `app.css` holds no rules. It imports `./fonts.css`, `./tokens.css` and
+   then `./app/010-scope.css` … `./app/570-shared-next.css`, in order. Vite inlines
+   each import where it stands. `scripts/css-sources.mjs` walks the same graph,
+   and fails on a missing import, a cycle or a sheet imported twice.
 3. `src/main.tsx` imports `./styles/vision.css`. It comes last, so it wins
    ties against app.css. It overrides `.btn` inside `.vision-page` and
    `.vision-landmarks`, and `.catchup` at 48rem.
 
-No component imports CSS, and there is no CSS module, `@layer` or CSS nesting.
+`CardPattern.tsx` imports `styles/card-pattern.css`. Its narrowly scoped rules
+own the SVG masks and loading animation, and the literal check includes that
+sheet. There is no CSS module, `@layer` or CSS nesting.
 `css-inventory.mjs` refuses `@layer` and nesting if they appear. Every class is
 global.
 
@@ -39,15 +55,17 @@ global.
 |---|---|---|
 | `fonts.css` | Type pack (DESIGN.md §3) | Three self-hosted `@font-face` rules. |
 | `tokens.css` | **Generated** by `scripts/build-tokens.mjs` from `docs/design/tokens/*.json` | Never edit it by hand. It holds light `:root`, dark `:root[data-scheme="dark"]`, `@media (prefers-color-scheme: dark) :root:not([data-scheme="light"])` and the phone type sizes in `@media (max-width: 700px)`. `build-tokens.mjs` also writes `src/design/tokens.ts` and checks AA contrast. |
-| `app.css` | Every place and component | 1,302 rules under 56 `---------- Title ----------` banners. See the next section. |
-| `vision.css` | Vision page (`views/Vision.tsx`, `views/VisionLandmarks.tsx`) | The only sheet with literal colours: the landmark gradients. `literals.test.ts` checks `.tsx` files only. |
+| `app.css` and `app/*.css` | Every place and component | `app.css` only orders the parts. The 56 parts hold 1,302 rules, one `---------- Title ----------` banner each. See the next section and the parts table. |
+| `vision.css` | Vision page (`views/Vision.tsx`, `views/VisionLandmarks.tsx`) | The only sheet with literal colours: the landmark gradients. `literals.test.ts` checks `.tsx` files. The sheets' own raw values are inventoried as scoped exceptions in [literal-exceptions.json](literal-exceptions.json), and `design/cssLiterals.test.ts` fails on a new one. |
 
 Tests that read the CSS as text, and so pin wording or rules in it:
 `design/attention.test.ts`, `design/phoneControls.test.ts`,
 `views/roomComposer.test.ts`, `views/routedPair.test.ts`, `views/room.test.ts`,
 `views/thread.test.ts`, `client/back.test.ts`, `a11y/roomComposer.test.tsx` and
-`a11y/brief.test.tsx`. Several also read `tokens.css`. If a rule moves to
-another file, these tests need the new path.
+`a11y/brief.test.tsx`, plus `design/hidden.test.ts`. Several also read
+`tokens.css`. They read app.css's rules through `appCss()` in
+`scripts/css-sources.mjs`, which returns the parts' text in import order, so a
+rule can move between parts without the tests changing.
 
 ## Layers inside app.css
 
@@ -89,7 +107,7 @@ included), and the components that render it.
 | Map | 1016–1075 | `views/ProjectMap.tsx` |
 | Crew | 1118–1141, 4174–4326 | `views/Crew.tsx`, `Insignia.tsx` |
 | Focus Board | 1467–1680; 2147–2340 (compact index, since-you-were-away); 5725–5815 (Focus line); 6850–7039 (phone pass) | `views/Focus.tsx`, `StepSheet.tsx`, `TaskRow.tsx`, `ActiveWork.tsx` |
-| Voice preview, captions, switcher, remote, pairing | 1681–2016; 3344–3364, 3414–3424 (folded captions) | `VoiceDock.tsx`, `Switcher.tsx`, `views/Remote.tsx` |
+| Voice preview, captions, switcher, remote, pairing | 1681–2016; 3344–3364, 3414–3424 (folded captions: the strip's three rules moved into part 220 on 2026-12-21, the dock's two stay in 290; see [moves/](moves/2026-12-21-captions-work-list.md)) | `VoiceDock.tsx`, `Switcher.tsx`, `views/Remote.tsx` |
 | Header activity popover | 1766–1831 | `App.tsx`, `components/Activity.tsx` |
 | PR flow (merge dock) | 2017–2146 | `MergeDock.tsx` |
 | Work started from a conversation | 2341–2379 | `Conversation.tsx` |
@@ -99,7 +117,7 @@ included), and the components that render it.
 | Learned, Plans, jump-to-newest, Closeout, design rows | 3778–4173 | `views/Learned.tsx`, `views/Plans.tsx`, `Closeout.tsx` |
 | Task session (queued notes, tool calls) | 4327–4383 | `views/TaskSession.tsx` |
 | Zen mode and Zen composer | 4384–4533 (includes `Checklist.tsx`); 6611–6672 (`.zen-composer`, a fixed overlay at overlay + 1) | `views/Zen.tsx`, `ZenComposer.tsx`, `Checklist.tsx` |
-| Work list groups | 4603–4621 | `design/work.ts` consumers |
+| Work list groups | 4603–4621; 2862–2877 (rows, moved into part 240 after `.work-list ul` on 2026-12-21) | `design/work.ts` consumers, `TaskRow.tsx` (`WorkList`, no caller today) |
 | Room | 4622–4847 | `views/Room.tsx`, `RoutedPair.tsx` |
 | Thread | 4848–5063 | `views/ThreadView.tsx`, `client/chatScroll.ts` |
 | Thread mark | 5064–5130 | `ThreadMark.tsx` |
@@ -112,6 +130,10 @@ included), and the components that render it.
 | Catch me up | 6673–6766 | `CatchUpFab.tsx` |
 | Voice menu | 6767–6849 | `views/VoiceMenu.tsx` |
 | Compass | 7040–7101 | `components/Compass.tsx` |
+| Shared next step (Project and Focus) | added after the baseline; part `570-shared-next` | `components/SharedNext.tsx` |
+| Room display (`#/display`) | added after the baseline; part `590-room-display` | `views/Ambient.tsx` |
+| One calm screen (`?one=1`) | added after the baseline; part `600-one` | `views/One.tsx` |
+| Rover world | added after the baseline; part `610-world` | `views/World.tsx` |
 | Vision page | vision.css 1–161 | `views/Vision.tsx`, `views/VisionLandmarks.tsx` |
 
 ### 3. Cross-feature passes (order-sensitive)
@@ -120,12 +142,12 @@ These dated sections override earlier rules across many features. They work
 because they come later at equal specificity. Moving one, or moving the
 feature rules it overrides past it, changes what wins. Treat each as
 interleaved with the features it touches until a movement manifest proves
-otherwise.
+otherwise. Manifests: [moves/](moves/).
 
 | Lines | Pass | What it reaches into |
 |---|---|---|
-| 2861–2999 | Polish for every width (2026-12-11) | `.btn`, `.panel`, `.card`, `.msg`, `.bubble`, `.main`, `.sheet`, `.t-*`, step rows. 19 of its 27 rules sit under `max-width: 700px`. |
-| 3237–3441 | Minimal pass | the header (`.chrome-tools`, `.places .seg`, `.place-home`, `.nav-badge`, update), captions, `.clamp` (`--clamp-lines`, set by `Clamp.tsx`) |
+| 2861–2999 | Polish for every width (2026-12-11; its first three rules, the work-list rows, moved to part 240) | `.btn`, `.panel`, `.card`, `.msg`, `.bubble`, `.main`, `.sheet`, `.t-*`, step rows. 19 of its 27 rules sit under `max-width: 700px`. |
+| 3237–3441 | Minimal pass | the header (`.chrome-tools`, `.places .seg`, `.place-home`, `.nav-badge`, update), the folded caption dock (its strip moved to part 220), `.clamp` (`--clamp-lines`, set by `Clamp.tsx`) |
 | 3442–3596 | Minimal pass 2 | Portfolio and Focus project rows, `.tile`, `.count`, evidence, project head, the dark-scheme badge ink |
 | 3597–3670 | Quinn's phone check | `.switcher`, `.more-panel`, `.mark`, `.tile`, `.taskbar`, `.md-code`, targets |
 | 5725–5815 | Phone header and Focus line | header `.places` on a phone (5773–5807), `.back-button`, `.focus-header`, `.card`, `.panel` |
@@ -214,7 +236,7 @@ block's line number.
 |---|---:|---|
 | `(max-width: 1199px)` | 1 | A narrower desk: header tool words hide, but the update word stays (6203) |
 | `(max-width: 900px)` | 2 | The project page goes to one column, its side panel goes static and the main padding narrows (902). The map pane hides the talk pane (1357). |
-| `(min-width: 901px)` | 1 | A desk: the caption dock sits bottom right (1955). It pairs with 900px; together they split at 900/901. |
+| `(min-width: 901px)` | 3 | A desk: the caption dock sits bottom right (1955). The one calm screen's list sits beside its front (`600-one`, added after the baseline). The rover world's details and its open rover show together, at the side (`610-world`, added after the baseline). It pairs with 900px; together they split at 900/901. |
 | `(max-width: 859px)` | 1 | The update button's lead word hides (6208) |
 | `(max-width: 700px)` | 30 | The phone. Type sizes in tokens.css, corner geometry, and 28 feature and pass blocks in app.css. |
 | `(max-width: 700px) and (prefers-reduced-motion: no-preference)` | 1 | The busy dot on the header's first place breathes (5802) |

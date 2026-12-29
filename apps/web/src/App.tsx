@@ -1,7 +1,7 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { LearnedPortfolio, SparkGlyph } from "./views/Learned.tsx";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
-import { useRead } from "./client/data.tsx";
+import { useOverHttp, useRead } from "./client/data.tsx";
 import { href, usePlace } from "./client/router.ts";
 import { placeLabel, setHeld, useFollowStage, useHandoff, useHeld } from "./client/handoff.ts";
 import { SessionProvider, useSession } from "./client/session.tsx";
@@ -16,7 +16,7 @@ import { Remote } from "./views/Remote.tsx";
 import { Pair } from "./views/Pair.tsx";
 import { otherSide, pairDeviceId, rememberedPairs, sideOf, usePairs } from "./client/pairing.ts";
 import { Sky } from "./sky/Sky.tsx";
-import { Mark } from "./components/Mark.tsx";
+import { Mark, ProjectIconProvider } from "./components/Mark.tsx";
 import { ArcadiaMark } from "./components/ArcadiaMark.tsx";
 import { useNetworkBusy } from "./client/network.ts";
 import { Scope } from "./components/Scope.tsx";
@@ -27,14 +27,18 @@ import { Project } from "./views/Project.tsx";
 import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
+import { LabSite } from "./views/LabSite.tsx";
 import { HealthPage } from "./views/Health.tsx";
 import { PortfolioVelocityPage } from "./views/Velocity.tsx";
+import { ReleasesPage } from "./views/Releases.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
-import { CatchUpFab } from "./components/CatchUpFab.tsx";
+import { CatchUpFab, useCatchUp, type CatchUp } from "./components/CatchUpFab.tsx";
+import { PassingIdea } from "./components/PassingIdea.tsx";
+import { catchUpProject } from "./client/catchUp.ts";
 import { VoiceMenu } from "./views/VoiceMenu.tsx";
 import { Companion, useMessageAnnouncements } from "./components/Companion.tsx";
 import { TalkProvider } from "./client/talk.tsx";
@@ -42,14 +46,20 @@ import { PersonaNamesSync, usePersonaNames } from "./client/personaNames.tsx";
 import { coordinatorName } from "./contract/personaNames.ts";
 import { OutboxRunner } from "./client/outbox.ts";
 import { OfflineBar } from "./components/OfflineBar.tsx";
-import { ZEN } from "./client/labs.ts";
-import { setZenFull, useZenFull } from "./client/zen.ts";
+import { isZenHome, useSavedHome } from "./client/zen.ts";
+import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
+import { One } from "./views/One.tsx";
+import { World } from "./views/World.tsx";
+import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { needsYouCount } from "./design/attention.ts";
 import { STATUS_WORD } from "./design/status.ts";
+import { useProtectedFocus } from "./client/protectedFocus.ts";
+import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocus.tsx";
+import type { FocusRecap } from "./contract/operator.ts";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -57,33 +67,75 @@ import { STATUS_WORD } from "./design/status.ts";
  */
 export function App({ labs = false }: { labs?: boolean }) {
   const place = usePlace();
+  const recap = useCatchUp();
   // Pairing (docs/design/two-screen/README.md §3.1 rule 6) turns the session on for this device, with no ?voice=1.
   const pairs = usePairs();
   const pairing = pairs.length > 0 || place.name === "pair";
   const device = pairing ? pairDeviceId() : undefined;
   const remote = place.name === "remote" || (!!device && pairs.some((p) => sideOf(p, device) === "remote"));
+  const localFocus = useProtectedFocus();
+  const overHttp = useOverHttp();
+  const sharedFocus = useRead("protected-focus", (source) => source.protectedFocus?.() ?? Promise.resolve(null));
+  const [ended, setEnded] = useState<{ since: string; recap: FocusRecap | null } | null>(null);
+  const shared = sharedFocus.data?.period.since !== ended?.since ? sharedFocus.data : null;
+  const focus = shared?.period ?? localFocus;
+  if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} close={() => setEnded({ ...ended, recap: null })} />;
+  // On a live reload the host may already be protecting a step on this device or another.
+  if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
+  if (focus) {
+    if (place.name === "display") return <PassiveFocus urgent={sharedFocus.state === "ready" && !!shared?.alert} />;
+    return (
+      <ProjectIcons>
+        <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
+          alert={sharedFocus.state === "ready" ? shared?.alert ?? null : undefined} held={shared?.held}
+          onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
+      </ProjectIcons>
+    );
+  }
+  // The room display is passive: the sky and the portfolio, with no header, companion, announcements or voice.
+  // A paired big screen stays in the session here too, so the host can let it go first with a milestone moment (REQ-11).
+  if (place.name === "display") {
+    return (
+      <ProjectIcons>
+        <SessionProvider enabled={pairing} role={remote ? "remote" : "stage"} device={device}>
+          <Sky />
+          <Ambient />
+        </SessionProvider>
+      </ProjectIcons>
+    );
+  }
   return (
-    <AnnouncerProvider>
-      {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
-      <PersonaNamesSync />
-      <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
-        {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
-        <VoiceProvider enabled={labs || pairing}>
-          <TalkProvider>
-            <OutboxRunner />
-            <Shell labs={labs} paired={pairing} />
-          </TalkProvider>
-        </VoiceProvider>
-      </SessionProvider>
-    </AnnouncerProvider>
+    <ProjectIcons>
+      <AnnouncerProvider>
+        {/* The operator's agent names (Settings › Agent names), read with every refresh. */}
+        <PersonaNamesSync />
+        <SessionProvider enabled={labs || pairing} role={remote ? "remote" : "stage"} device={device}>
+          {/* On through the whole pairing page too: switching it remounts the app, which would drop "Paired with …". */}
+          <VoiceProvider enabled={labs || pairing}>
+            <TalkProvider>
+              <OutboxRunner />
+              <Shell labs={labs} paired={pairing} recap={recap} />
+            </TalkProvider>
+          </VoiceProvider>
+        </SessionProvider>
+      </AnnouncerProvider>
+    </ProjectIcons>
   );
+}
+
+/** Each Project's own app icon, from the portfolio every place reads, for every Mark that names a Project. */
+function ProjectIcons({ children }: { children: ReactNode }) {
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const projects = portfolio.data?.projects;
+  const icons = useMemo(() => new Map((projects ?? []).flatMap((p) => (p.icon ? [[p.slug, p.icon] as const] : []))), [projects]);
+  return <ProjectIconProvider icons={icons}>{children}</ProjectIconProvider>;
 }
 
 /**
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
+function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap: CatchUp }) {
   const place = usePlace();
   usePersonaNames();
   const newProject = useNewProject(place.name === "new");
@@ -91,10 +143,11 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
   const projectBrand: Brand | null =
     place.name === "project" ? (portfolio.data?.projects.find((p) => p.slug === place.slug)?.brand ?? null) : null;
   const brand = place.name === "project" ? projectBrand : (portfolio.data?.brand ?? null);
-  // Zen Mode (?zen=1): the board is the calm home and nothing else draws over it, until "Full view".
-  const zenFull = useZenFull();
-  // A link to one step or card opens that place, with the way back to calm in the header.
-  const calm = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  const calm = isZenHome(place, useSavedHome());
+  // The one calm screen stands in for Zen's home while its switch is on (client/oneScreen.ts); Zen's planning draft keeps its place.
+  // The rover world opens in the same place, and opens that screen from inside it.
+  const world = worldOn();
+  const one = calm && (world || oneScreenOn()) && !(place.name === "board" && place.home === "start");
   // Each new card is heard once, on every place, in the one live region (client/announcer.tsx).
   useCardAnnouncements();
   // Each coordinator message too, on every place: not only where the companion is drawn.
@@ -111,7 +164,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
       <Scope kind="portfolio" brand={portfolio.data?.brand ?? null} className="shell">
         <Scope kind="project" brand={brand} as="header" className="chrome">
           <Places />
-          <ChromeTools labs={labs} />
+          <ChromeTools labs={labs} one={one} />
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name === "lab" && place.experiment ? `lab/${place.experiment}` : place.name}data-labs={labs ? "" : undefined}>
@@ -119,8 +172,13 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             {asRemote && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
             {holding ? (
               <Held label={holding.label} />
+            ) : one ? (
+              world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing"} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
-              <Zen />
+              <>
+                <PassingIdea project={portfolio.data?.projects.find(({ slug }) => slug === catchUpProject(null, portfolio.data?.projects ?? []))} />
+                <Zen />
+              </>
             ) : place.name === "board" ? (
               <Focus step={place.step} focus={place.focus ?? null} />
             ) : place.name === "portfolio" ? (
@@ -134,13 +192,15 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
             ) : place.name === "lab" ? (
-              place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
+              place.experiment === "site" ? <LabSite /> : place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "voice-menu" ? (
               <VoiceMenu />
             ) : place.name === "health" ? (
               <HealthPage />
             ) : place.name === "velocity" ? (
               <PortfolioVelocityPage />
+            ) : place.name === "releases" ? (
+              <ReleasesPage />
             ) : place.name === "activity" ? (
               <ActivityPage />
             ) : place.name === "vision" ? (
@@ -149,7 +209,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
               <BriefView />
             ) : place.name === "settings" ? (
               <PortfolioSettingsView row={place.row} field={place.field} />
-            ) : (
+            ) : place.name === "display" ? null : (
               <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} />
             )}
           </main>
@@ -164,7 +224,7 @@ function Shell({ labs, paired }: { labs: boolean; paired: boolean }) {
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && <CatchUpFab />}
+        {place.name !== "remote" && !one && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && <FollowStage />}
@@ -181,8 +241,7 @@ function Places() {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
   const waiting = needsYouCount(cards.data ?? []);
-  const zenFull = useZenFull();
-  const calmHome = ZEN && !zenFull && place.name === "board" && !place.step && !place.focus;
+  const calmHome = isZenHome(place, useSavedHome());
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
   // An update under way pings it too, until the page is back on the new build.
   const talking = useNetworkBusy();
@@ -192,7 +251,7 @@ function Places() {
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
       {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
       <BackButton place={place} portfolio={p ?? null} />
-      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Focus">
+      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Home">
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (
             <Mark brand={p.brand} size="lg" fallback="arcadia" />
@@ -210,17 +269,14 @@ function Places() {
         <span className="wordmark">arcadia</span>
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
-      {ZEN && !calmHome && place.name !== "remote" && (
-        <button type="button" className="btn btn-quiet zen-back" aria-label="Back to calm" onClick={() => {
-          setZenFull(false);
-          window.location.hash = href({ name: "board", step: null });
-        }}>
-          <span aria-hidden="true">‹ </span>Calm
-        </button>
+      {!calmHome && place.name !== "remote" && (
+        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to Zen">
+          <span aria-hidden="true">‹ </span>Zen
+        </a>
       )}
       {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new" || place.name === "vision") && (
         <span className="seg">
-          <a className="seg-item" href={href({ name: "board", step: null })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
+          <a className="seg-item" href={href({ name: "board", step: null, home: "full" })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
             {waiting > 0 && " "}
             {waiting > 0 && (
@@ -253,7 +309,7 @@ function Places() {
             /
           </span>
           <a className="place" href={href({ name: "project", slug: place.slug, tab: "map", sheet: null })} aria-current="page">
-            <Mark brand={project?.brand ?? null} size="lg" fallback={project?.title ?? place.slug} />
+            <Mark brand={project?.brand ?? null} size="lg" fallback={project?.title ?? place.slug} project={place.slug} />
             <span>{project?.title ?? place.slug}</span>
           </a>
           <a className="seg-item" href={href({ name: "vision", project: place.slug })}>Vision</a>
@@ -269,8 +325,10 @@ function Places() {
  * read-back, colour scheme, the remote) fold into one menu, so the places
  * never collide with them.
  */
-function ChromeTools({ labs }: { labs: boolean }) {
-  const phone = usePhone();
+function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
+  // The one calm screen keeps every tool in the one menu, on a desk too.
+  const narrow = usePhone();
+  const phone = narrow || one;
   const update = useAppUpdate();
   return (
     <div className="chrome-tools">
@@ -289,7 +347,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
       {labs && <VoiceButtons readAloud={!phone} />}
       <BringToPhoneButton phone={phone} />
       <PairChip phone={phone} />
-      {phone ? <MoreMenu labs={labs} update={update} /> : <SchemeSwitch />}
+      {phone ? <MoreMenu labs={labs} update={update} places={one} pairPhone={one && !narrow} /> : <SchemeSwitch />}
     </div>
   );
 }
@@ -300,7 +358,7 @@ function ChromeTools({ labs }: { labs: boolean }) {
  * device's name and whether it is connected, live from the session. It opens
  * #/pair, where either side can Forget the pair.
  */
-function PairChip({ phone }: { phone: boolean }) {
+function PairChip({ phone, unpairedOnly = false }: { phone: boolean; unpairedOnly?: boolean }) {
   const pairs = usePairs();
   const session = useSession();
   const pair = pairs[0];
@@ -313,6 +371,7 @@ function PairChip({ phone }: { phone: boolean }) {
       </a>
     );
   }
+  if (unpairedOnly) return null;
   const me = pairDeviceId();
   const other = otherSide(pair, me);
   const on = !!session?.connected && (session.devices ?? []).some((d) => d.id === other.device);
@@ -348,7 +407,7 @@ function Weather() {
 }
 
 /** The phone header's menu: one button, a short list behind it. */
-function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof useAppUpdate> }) {
+function MoreMenu({ labs, update, places = false, pairPhone = false }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean; pairPhone?: boolean }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -382,6 +441,20 @@ function MoreMenu({ labs, update }: { labs: boolean; update: ReturnType<typeof u
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
           <UpdateButton update={update} menu />
+          {pairPhone && <PairChip phone={false} unpairedOnly />}
+          {places && (
+            <>
+              <a className="btn btn-quiet menu-item" href={href({ name: "portfolio" })} onClick={() => close(false)}>
+                <span className="grow">Projects</span>
+              </a>
+              <a className="btn btn-quiet menu-item" href={href({ name: "board", step: null, home: "full" })} onClick={() => close(false)}>
+                <span className="grow">Focus</span>
+              </a>
+              <a className="btn btn-quiet menu-item" href={href({ name: "activity" })} onClick={() => close(false)}>
+                <span className="grow">Activity</span>
+              </a>
+            </>
+          )}
           <div className="menu-line" title={w ? w.reasons.join("\n") : undefined}>
             <StatusGlyph status={w?.health ?? "unknown"} size="md" label={w ? w.line : "Reading health"} />
             <span className="t-small grow" aria-hidden="true">

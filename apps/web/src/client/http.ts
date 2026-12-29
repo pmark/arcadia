@@ -1,6 +1,8 @@
 /** Browser OperatorSource over the host's operator API. */
 import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
+import { MOMENT_CLAIM_PATH, type MomentClaimAnswer } from "../contract/moments.ts";
+import { homeReadGeneration, recordHomeRead } from "./network.ts";
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -83,7 +85,9 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
   /** A GET: shared while in flight, conditional on the tag held, the same object when nothing changed. */
   function read<T>(url: string, signal?: AbortSignal): Promise<T> {
     const shared = !signal;
-    const key = `${writes}|${url}`;
+    const epoch = homeReadGeneration();
+    const startedAt = Date.now();
+    const key = `${writes}|${epoch}|${url}`;
     const going = shared ? reading.get(key) : undefined;
     // Only reads asked together share (one refresh drawing several views): a read asked later may follow a change
     // made outside this source (a coordinator turn), so it goes to the host itself.
@@ -92,13 +96,20 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     const run = (async () => {
       const held = cache.get(url);
       const res = await fetch(url, { method: "GET", headers: held?.tag ? { "if-none-match": held.tag } : undefined, signal, cache: "no-store" });
-      if (res.status === 304 && held) return held.value as T;
+      if (res.status === 304 && held) {
+        recordHomeRead(url, res, epoch, startedAt);
+        return held.value as T;
+      }
       const text = await res.text();
       if (!res.ok) throw failure(res, parse(text));
-      if (held && held.text !== null && held.text === text) return held.value as T;
+      if (held && held.text !== null && held.text === text) {
+        recordHomeRead(url, res, epoch, startedAt);
+        return held.value as T;
+      }
       const value = parse(text);
       // A success with an unreadable body is a failure, never an empty answer.
       if (value === undefined) throw new OperatorError("unavailable", `Unreadable reply from ${url}`);
+      recordHomeRead(url, res, epoch, startedAt);
       const tag = res.headers.get("etag");
       // With a tag the host says what changed; the text (megabytes for a Project) is kept only where there is none.
       const newest = cache.get(url);
@@ -106,7 +117,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       return value as T;
     })();
     if (shared) {
-      reading.set(key, { run, at: Date.now() });
+      reading.set(key, { run, at: startedAt });
       const done = () => {
         if (reading.get(key)?.run === run) reading.delete(key);
       };
@@ -151,9 +162,20 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
   }
 
   return {
+    // REQ-11: a claim is never cached or shared; the host adds pairing and presence itself.
+    claimMoment: async (input) => {
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${MOMENT_CLAIM_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project: input.project, win: input.win, device: input.device, eligible: input.eligible })
+      });
+      if (!res.ok) throw new OperatorError("unavailable", "The host could not answer the claim.", false);
+      return (await res.json()) as MomentClaimAnswer;
+    },
     vision: (project) => call("vision", {}, { project }),
     saveVision: (project, input) => call("saveVision", {}, { project }, input),
     reviewSuggestion: (input) => call("reviewSuggestion", {}, {}, input),
+    answerMilestone: (input) => call("answerMilestone", {}, {}, input),
     weather: () => call("weather"),
     portfolio: () => call("portfolio"),
     activity: (query) => call("activity", {}, { ...query }),
@@ -167,7 +189,12 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     say: (slug, text) => call("say", { slug }, {}, { text }),
     cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
     answerCard: (id, input) => call("answerCard", { id }, {}, input),
-    workPriority: () => call("workPriority"),
+    // Keep saved rankings made with answer delays out of the updated app's offline reads.
+    workPriority: () => call("workPriority", {}, { v: 2 }),
+    protectedFocus: () => call("protectedFocus"),
+    beginFocus: (input) => call("beginFocus", {}, {}, input),
+    endFocus: (since) => call("endFocus", {}, {}, { since }),
+    triage: (since) => call("triage", {}, { since }),
     addTask: (slug, oneLine) => call("addTask", { slug }, {}, { oneLine }),
     addProposal: (slug, draft) => call("addProposal", { slug }, {}, draft),
     promoteProposal: (slug, id) => call("promoteProposal", { slug, id }),
@@ -181,6 +208,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     linkSession: (input) => call("linkSession", {}, {}, input),
     velocity: (slug) => call("velocity", { slug }),
     portfolioVelocity: () => call("portfolioVelocity"),
+    releases: () => call("releases"),
     draftPlan: (slug, draft) => call("draftPlan", { slug }, {}, draft),
     revisePlan: (slug, id, revision) => call("revisePlan", { slug, id }, {}, revision),
     setPaused: (slug, paused) => call("setPaused", { slug }, {}, { paused }),
@@ -189,6 +217,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     updateSettings: (slug, patch) => call("updateSettings", { slug }, {}, patch),
     moveProject: (slug, input) => call("moveProject", { slug }, {}, input),
     setTheme: (slug, input) => call("setTheme", { slug }, {}, input),
+    projectIcons: (slug) => call("projectIcons", { slug }),
     standingAllows: () => call("standingAllows"),
     removeStandingAllow: (id) => call("removeStandingAllow", { id }),
     portfolioSettings: () => call("portfolioSettings"),
@@ -214,6 +243,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     stopTask: (slug, id) => call("stopTask", { slug, id }),
     raiseCard: (slug, input) => call("raiseCard", { slug }, {}, input),
     restartTask: (slug, id) => call("restartTask", { slug, id }),
+    retryTask: (slug, id) => call("retryTask", { slug, id }),
     detectServices: (slug) => call("detectServices", { slug }),
     openDevService: (slug, service) => call("openDevService", { slug, service }),
     devServiceStatus: (slug, service) => call("devServiceStatus", { slug, service }),

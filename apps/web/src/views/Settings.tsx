@@ -12,12 +12,12 @@
  * Yes; after it, Undo puts the old value back for a few seconds.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { DRAWN_MARK, INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
+import { DRAWN_MARK, ICON_AUTO, ICON_NONE, INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
 import { BRAND_SWATCHES, MARK_CHOICES, markIssue } from "../contract/newProject.ts";
 import { statusHueClash } from "../design/brand.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
-import { useSource, useWrite } from "../client/data.tsx";
+import { useRead, useSource, useWrite } from "../client/data.tsx";
 import { fieldDomId, portfolioSettingsHref, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref, type RoomRow } from "../design/settingsRows.ts";
 import type { FullProject } from "./Project.tsx";
 import { PlacesEditor, placesWords } from "../components/Places.tsx";
@@ -33,6 +33,7 @@ export const ROW_LABEL: Record<RoomRow, string> = {
   push: "Push channels",
   caps: "Autopilot caps",
   look: "Look",
+  icon: "App icon",
   links: "Where it runs"
 };
 
@@ -61,9 +62,18 @@ export function rowLine(row: RoomRow, p: FullProject): { value: string; source: 
       return { value: capsWords(s), source: "set" };
     case "look":
       return p.brand ? { value: lookWords(lookOf(p.brand)), source: "set" } : { value: "Arcadia's own look: no theme yet", source: "follows" };
+    case "icon":
+      return { value: iconWords(s.icon, p.icon ?? null), source: !s.icon || s.icon === ICON_AUTO ? "follows" : "set" };
     case "links":
       return { value: placesWords(p), source: s.links?.length ? "set" : "follows" };
   }
+}
+
+/** The icon row's closed line: automatic (and whether one was found), none, or the chosen file. */
+export function iconWords(choice: string | undefined, shown: string | null): string {
+  if (choice === ICON_NONE) return "None: the room's own mark";
+  if (!choice || choice === ICON_AUTO) return shown ? "Automatic: its own app icon, found in its folder" : "Automatic: none found in its folder, so the room's own mark";
+  return shown ? choice : `${choice} (not readable now, so the room's own mark)`;
 }
 
 /** The look a brand saves as: its accent and its one-emoji mark ("" when it shows the name's first letter, DRAWN_MARK for its drawn mark). */
@@ -232,6 +242,8 @@ function RowEditor({ row, project, onSaved }: { row: RoomRow; project: FullProje
       return <CapsEditor project={project} onSaved={onSaved} />;
     case "look":
       return <LookEditor project={project} onSaved={onSaved} />;
+    case "icon":
+      return <IconEditor project={project} onSaved={onSaved} />;
     case "links":
       return <PlacesEditor project={project} onSaved={onSaved} />;
   }
@@ -720,6 +732,70 @@ function LookEditor({ project, onSaved }: { project: FullProject; onSaved: Saved
         </Scope>
         <p className="t-small">Saved in the project's folder, docs/design/theme.json, so the look travels with the repository.</p>
         <Unsupported project={project} verb="setTheme">
+          <Confirm save={save} label="Save" />
+        </Unsupported>
+      </RowForm>
+    </>
+  );
+}
+
+/**
+ * The Project's own app icon (server/projectIcon.ts): automatic (the first
+ * found in its folder), one of the icons found, any other image file inside
+ * the folder, or none, which keeps the room's own mark. Arcadia only reads
+ * the file; nothing in the folder changes.
+ */
+function IconEditor({ project, onSaved }: { project: FullProject; onSaved: Saved }) {
+  const before = project.settings.icon?.trim() || ICON_AUTO;
+  const icons = useRead(`icons:${project.slug}`, (s) => (s.projectIcons ? s.projectIcons(project.slug) : Promise.resolve(null)));
+  const found = icons.data?.found ?? [];
+  // A file chosen before shows in the field; picking a radio clears it.
+  const custom = before !== ICON_AUTO && before !== ICON_NONE;
+  const [choice, setChoice] = useState(custom ? "" : before);
+  const [path, setPath] = useState(custom ? before : "");
+  const after = path.trim() || choice;
+  const is = (v: string) => after === v;
+  const save = useRowSave(before, onSaved);
+  const write = (s: OperatorSource, value: string) => s.updateSettings!(project.slug, { icon: value });
+  const word = (v: string) => (v === ICON_AUTO ? "automatic" : v === ICON_NONE ? "none, the room's mark" : v);
+  const pick = (v: string) => {
+    setPath("");
+    setChoice(v);
+  };
+  return (
+    <>
+      <RowForm save={save} onPropose={() => !!after && save.propose(after, readBack([{ label: "App icon", before: word(before), after: word(after) }]))} onConfirm={() => void save.confirm(write)}>
+        <fieldset id={fieldDomId("icon", "choice")} className="stack settings-choices" tabIndex={-1}>
+          <legend className="t-label">Which icon the rooms show for {project.title}</legend>
+          <label className="row">
+            <input type="radio" name="icon" checked={is(ICON_AUTO)} onChange={() => pick(ICON_AUTO)} /> Automatic: the first app icon found in its folder
+            {found[0] ? ` (${found[0].path})` : icons.state === "reading" ? "" : " (none found)"}
+          </label>
+          {found.map((f) => (
+            <label key={f.path} className="row icon-choice">
+              <input type="radio" name="icon" checked={is(f.path)} onChange={() => pick(f.path)} />
+              <Mark brand={project.brand} size="lg" fallback={project.title} icon={f.url} decorative />
+              <span className="t-small icon-path">{f.path}</span>
+            </label>
+          ))}
+          <label className="row">
+            <input type="radio" name="icon" checked={is(ICON_NONE)} onChange={() => pick(ICON_NONE)} /> None: keep the room's own mark and colour
+          </label>
+        </fieldset>
+        <label className="stack">
+          <span className="t-label">Or another image file inside the folder</span>
+          <input
+            id={fieldDomId("icon", "path")}
+            className="field"
+            value={path}
+            spellCheck={false}
+            autoCapitalize="off"
+            placeholder="public/icon.png"
+            onChange={(e) => setPath(e.target.value)}
+          />
+        </label>
+        <p className="t-small">A .png, .jpg, .webp, .gif, .svg or .ico file inside the project's folder, at most 256 KB. Arcadia only reads it. If it can't be read, the room keeps its own mark.</p>
+        <Unsupported project={project} verb="updateSettings">
           <Confirm save={save} label="Save" />
         </Unsupported>
       </RowForm>

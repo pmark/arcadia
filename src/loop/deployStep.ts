@@ -7,7 +7,11 @@
  * operator launches it (and Allows the exact command on its card) instead of
  * finding out later that nothing shipped.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { BOARD_SCHEMA, readBoard, writeBoard, type BoardDeploy, type BoardFile, type BoardStep } from "./board.js";
+import type { BoardPrState } from "./board.js";
+import { NOT_BUILT_FILE } from "./notBuilt.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
 const DEPLOY_NOTE = /merging (?:doesn['’]t|does not) deploy (?:this|it)[^:\n]*?;?\s*to ship it:\s*([^\n]+)/i;
@@ -71,6 +75,28 @@ const GENERIC_WORDS = new Set(("a an the it its this that to from of with under 
   "run rebuild build restart start pull update updated install press use merge merged main latest new " +
   "app --frozen-lockfile").split(" "));
 
+/** Set to 1 to have changes that wait only for the beta channel raise a deploy step again. */
+export const BETA_DEPLOYS_ENV = "ARCADIA_BETA_DEPLOYS";
+const BETA_WORDS = new Set([...GENERIC_WORDS, ...("arcadia beta pilot channel release promote checked checks check pass passes passed ci green " +
+  "host hosts mac macs operator checkout repository repo commit revision sha merged-main-sha same automatically pick up in on at for before").split(" ")]);
+
+/**
+ * Whether a deploy note asks only for the beta channel: promote-beta.sh, and
+ * the beta machines picking it up. That script ships everything on main in
+ * one run, by hand, whenever the next beta goes out, so a step per change
+ * says nothing the next beta doesn't already cover. As narrow as
+ * appOnlyShip: any other command, setting or word keeps the step.
+ */
+export function betaOnlyShip(ship: string, env: NodeJS.ProcessEnv): boolean {
+  if (env[BETA_DEPLOYS_ENV] === "1" || ship.length >= 500) return false;
+  const promote = /(?<![\w./-])(?:bash )?(?:\.\/)?scripts\/pilot\/promote-beta\.sh(?![\w-])/g;
+  if (!promote.test(ship)) return false;
+  const rest = ship.replace(promote, " ").replace(/\barcadia-app (?:update|restart)(?![\w-])/g, " ");
+  // Only the beta machines' own arcadia-app restarts are the beta's: any other restart or build is a step of its own.
+  if (/[$=`|&]|--|\b(?:re)?(?:start|build|install|pull|press)\b/i.test(rest)) return false;
+  return (rest.toLowerCase().match(/[a-z0-9_.'’/-]+/g) ?? []).every((word) => BETA_WORDS.has(word.replace(/['’]s$/, "").replace(/[.]$/, "")));
+}
+
 /** The app pulls merged main and restarts on its own only under the supervisor with the PR flow's pull on (apps/web/server/serve.ts). */
 export function selfUpdatingApp(env: NodeJS.ProcessEnv): boolean {
   return env.ARCADIA_APP_SELF_RESTART === "1" && env.ARCADIA_PR_FLOW === "1" && env.ARCADIA_PR_FLOW_PULL !== "0";
@@ -81,6 +107,11 @@ export function selfShipCardLine(merged: boolean): string {
   return merged
     ? "This ships itself: once it merges, the operator app pulls main, rebuilds and restarts on its own when nothing is running. No deploy step."
     : "This ships itself: the operator app runs merged main on its own when nothing is running. No deploy step.";
+}
+
+/** The card line for a change that is only waiting for the beta channel. */
+export function betaCardLine(merged: boolean): string {
+  return `${merged ? "Once this merges, your own operator app updates itself" : "Your own operator app updates itself"}. Beta testers get it with the next beta release. No deploy step.`;
 }
 
 /** The board group deploy steps sit under. */
@@ -105,6 +136,37 @@ export function stepDeploys(step: BoardStep): BoardDeploy[] {
 
 /** A deploy step's words for the changes it ships: one change reads as before; several read as one deploy of all of them. */
 export function deployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "detail" | "acceptance"> {
+  const words = plainDeployWords(deploys);
+  const leftOut = [...new Set(deploys.flatMap((deploy) => deploy.leftOut ?? []))];
+  if (leftOut.length === 0) return words;
+  const named = leftOut.map((line) => line.replace(/[.\s]+$/, "")).join("; ").slice(0, 900);
+  return {
+    title: words.title,
+    detail: `When this was added, something you asked for wasn't built: ${named}. Check it is settled before you launch this. ${words.detail}`.slice(0, 2000),
+    acceptance: [
+      `Before any deploy command: read ${NOT_BUILT_FILE} on the merged main branch. While an item is open and not waived for this release, stop and ask the operator, naming what is missing. When this was added: ${named}.`,
+      ...(words.acceptance ?? [])
+    ]
+  };
+}
+
+/** What the Project's checked-in list says isn't built. An unreadable list is a gap of its own: it can't be taken as "nothing". */
+export function openNotBuilt(repoPath: string | null | undefined): string[] {
+  if (!repoPath) return [];
+  const unreadable = [`${NOT_BUILT_FILE} couldn't be read`];
+  try {
+    const items = (JSON.parse(readFileSync(path.join(repoPath, NOT_BUILT_FILE), "utf8")) as { items?: unknown }).items;
+    if (!Array.isArray(items)) return unreadable;
+    // Built needs its pull request and proof, dropped its Decision: a bare status closes nothing, as in the release check.
+    const closed = (item: { status?: unknown; builtBy?: { pr?: unknown; proof?: unknown }; decision?: unknown }) =>
+      (item.status === "built" && Boolean(item.builtBy?.pr && item.builtBy.proof)) || (item.status === "dropped" && Boolean(item.decision));
+    return (items as (Parameters<typeof closed>[0] & { missing?: unknown })[]).filter((item) => !closed(item)).map((item) => String(item.missing ?? "an item that doesn't say what is missing"));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : unreadable;
+  }
+}
+
+function plainDeployWords(deploys: BoardDeploy[]): Pick<BoardStep, "title" | "detail" | "acceptance"> {
   if (deploys.length === 1) {
     const [only] = deploys;
     const after = only.prs.length > 0 ? `once ${only.prs.join(", ")} merges` : "when you're ready";
@@ -166,7 +228,7 @@ export function foldDeploySteps(board: BoardFile): string[] {
  * step: a new change joins it rather than adding a row. Returns the step that
  * carries it, and whether this call added it. Never launches anything.
  */
-export function addDeployStep(stateDir: string, project: LoopProject, task: LoopTask, ship: string, prs: string[], now: Date): { step: BoardStep; added: boolean } {
+export function addDeployStep(stateDir: string, project: LoopProject, task: LoopTask, ship: string, prs: string[], now: Date, missing: string[] = []): { step: BoardStep; added: boolean } {
   const at = now.toISOString();
   const board = readBoard(stateDir) ?? { schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: at };
   const code = deployStepCode(task.id);
@@ -176,7 +238,8 @@ export function addDeployStep(stateDir: string, project: LoopProject, task: Loop
     board.projects.push({ slug: project.slug, title: project.title.slice(0, 120), goal: "", stand: [] });
   }
   foldDeploySteps(board);
-  const change: BoardDeploy = { taskId: task.id, title: task.title, ship, prs };
+  const leftOut = [...new Set([...missing, ...openNotBuilt(project.repoPath)])];
+  const change: BoardDeploy = { taskId: task.id, title: task.title, ship, prs, ...(leftOut.length > 0 ? { leftOut } : {}) };
   const waiting = board.steps.find((step) => step.project === project.slug && isWaitingDeploy(step));
   let step: BoardStep;
   if (waiting) {
@@ -190,4 +253,108 @@ export function addDeployStep(stateDir: string, project: LoopProject, task: Loop
   board.updatedAt = at;
   writeBoard(stateDir, board);
   return { step, added: true };
+}
+
+// The operator app, in any of the words ship notes use for it.
+const MENTIONS_APP = /operator (?:web )?app|arcadia-web|apps\/web|loop serve|arcadia-app|\/api\/v1\/app\/update/i;
+// Anything a running app can't prove happened: another service, script, machine, channel, setting or store.
+const NOT_THE_APP = /go-broker|services\.sh|restart-arcadia-services|recover-arcadia|promote-beta|walk-install|install\.sh|migrat|publish|wrangler|vercel|cloudflare|docker|fastlane|testflight|app store|litellm|discord|settings?\b|\bbeta\b|pilot|production|staging|remote|another (?:mac|machine|host)|other (?:mac|machine|host)s?|every|each|\$\(|`/i;
+
+/**
+ * Whether a change ships by the operator app running merged main, and by
+ * nothing else: no broker install, no services restart, no beta channel, no
+ * setting, no other machine, no new environment or command-line flag. Only
+ * such a change is live once the running app contains its merge commit,
+ * which closeLiveDeploys checks; the words alone never close anything.
+ */
+export function appOnlyRelease(ship: string, env: NodeJS.ProcessEnv): boolean {
+  if (!ship.trim() || ship.length >= 500) return false;
+  if (appOnlyShip(ship, env)) return true;
+  // "Keeping its existing settings" changes none.
+  const asked = ship.replace(/\b(?:retaining|keeping|preserving|with) (?:its|the) (?:existing|current) settings\b/gi, " ");
+  if (!MENTIONS_APP.test(ship) || NOT_THE_APP.test(asked)) return false;
+  // A flag the app must be started with is a change the self-restart doesn't make.
+  if ((ship.match(/(?<![\w-])--[\w-]+/g) ?? []).some((flag) => !["--frozen-lockfile", "--ff-only", "--filter", "--dir"].includes(flag))) return false;
+  // The app restarts with the same environment: only a flag it already runs with, or one that is on by default, is no change.
+  for (const assignment of ship.matchAll(/([\w.-]+)=([^\s,;)]*)/g)) {
+    const [, name, value] = assignment;
+    const on = env[name] === "1" || (ON_BY_DEFAULT.has(name) && env[name] !== "0");
+    if (!/^ARCADIA_\w+$/.test(name) || value !== "1" || !on) return false;
+  }
+  return true;
+}
+
+/** Flags older notes still name although the app has since turned them on for everyone (apps/web/server/labSite.ts). */
+const ON_BY_DEFAULT = new Set(["ARCADIA_LAB_SITE"]);
+
+/** A change the running app is proof of: it ships by the app alone, or waits only for the beta channel after it. */
+export const shipsWithApp = (ship: string, env: NodeJS.ProcessEnv): boolean => appOnlyRelease(ship, env) || betaOnlyShip(ship, env);
+
+/** A deploy step, by its code: launched, reworded or reopened ones included. */
+export function isDeployStep(step: BoardStep): boolean {
+  return step.code.toUpperCase().startsWith("DEPLOY-");
+}
+
+export interface LiveDeployFacts {
+  /** The step's launched deploy task, if it has one. */
+  taskOf: (step: BoardStep) => LoopTask | undefined;
+  /** Whether this step's project is the one the operator app runs from. */
+  isSelf: (slug: string) => boolean;
+  /** What GitHub said about each pull request this refresh. */
+  prs: ReadonlyMap<string, BoardPrState>;
+  /** Merge commits the running operator app contains. */
+  running: ReadonlySet<string>;
+  env: NodeJS.ProcessEnv;
+}
+
+/** Whether one change is in the operator app that is running now. */
+export function changeIsLive(slug: string, change: BoardDeploy, facts: LiveDeployFacts): boolean {
+  // Only an app that pulls, builds and restarts itself onto merged main is proof: its running revision is what it built.
+  return selfUpdatingApp(facts.env) && facts.isSelf(slug) && change.prs.length > 0 && shipsWithApp(change.ship, facts.env) &&
+    change.prs.every((url) => {
+      const pr = facts.prs.get(url);
+      return pr?.state === "merged" && !!pr.mergeCommit && facts.running.has(pr.mergeCommit);
+    });
+}
+
+export interface LiveDeployReport {
+  /** Steps closed: their deploy ran, or everything they ship is live. */
+  closed: string[];
+  /** Steps that now list only the changes still waiting, with how many live ones left them. */
+  trimmed: { code: string; live: number }[];
+}
+
+/**
+ * Deploy steps that already happened leave the board by themselves: their
+ * launched deploy finished, or (for the operator app's own project) every
+ * change they ship is in the app that is running now, because the app pulls
+ * merged main and restarts itself. A step that still waits on some changes
+ * keeps only those, in fresh words, so it says what is really left. A step
+ * the operator reopened stays as it is, and so does one whose deploy is at
+ * work or waiting on a card; one the coordinator reworded keeps its words.
+ * Mutates the board.
+ */
+export function closeLiveDeploys(board: BoardFile, facts: LiveDeployFacts, now: Date): LiveDeployReport {
+  const at = now.toISOString();
+  const report: LiveDeployReport = { closed: [], trimmed: [] };
+  for (const step of board.steps) {
+    if (!isDeployStep(step) || step.doneAt || step.keepOpen) continue;
+    const task = facts.taskOf(step);
+    if (task?.status === "running" || task?.status === "needs-you") continue;
+    const ran = task?.status === "done" && (task.pendingMerges ?? []).length === 0;
+    const changes = stepDeploys(step);
+    const waiting = changes.filter((change) => !changeIsLive(step.project, change, facts));
+    if (ran || (changes.length > 0 && waiting.length === 0)) {
+      delete step.parked;
+      delete step.cameBack;
+      step.doneAt = at;
+      step.doneBy = "deployed";
+      report.closed.push(step.code);
+    } else if (waiting.length < changes.length && !step.revisions?.length && task?.status !== "done") {
+      // A launch reads the step as it reads now (board.ts prepareStepTask), so trimming a ready or failed one is safe.
+      Object.assign(step, deployWords(waiting), { deploys: waiting });
+      report.trimmed.push({ code: step.code, live: changes.length - waiting.length });
+    }
+  }
+  return report;
 }

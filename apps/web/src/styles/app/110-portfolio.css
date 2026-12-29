@@ -1,0 +1,30 @@
+/* ---------- Portfolio ---------- */
+.portfolio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-gap-group);
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-related);
+  text-decoration: none;
+  color: inherit;
+  border-top: 3px solid var(--color-brand-accent);
+  transition: transform var(--motion-duration-quick) var(--motion-ease-standard);
+}
+.tile:hover {
+  transform: translateY(-2px);
+}
+.tile[data-paused] {
+  opacity: var(--state-stale);
+}
+.tile-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+}
+.needs-you {
+  display: grid;
+  gap: var(--space-gap-related);
+}

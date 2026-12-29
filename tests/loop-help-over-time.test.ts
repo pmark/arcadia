@@ -77,7 +77,7 @@ function host(opts: { independent?: boolean; authorized?: boolean; split?: boole
   temporary.push(dir);
   const START = opts.start ?? DEFAULT_START;
   let now = START;
-  const env: NodeJS.ProcessEnv = opts.authorized ? { ARCADIA_LOOP: "1" } : {};
+  const env: NodeJS.ProcessEnv = opts.authorized ? { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" } : {};
   const open = () => new LoopApi(dir, env, () => new Date(now));
   const api = open();
   api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir });

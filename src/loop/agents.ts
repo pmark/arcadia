@@ -94,12 +94,16 @@ export class AgentRouter {
     private readonly options: { env?: NodeJS.ProcessEnv; preflight?: (agent: string) => string | null; readUsage?: ReadUsage } = {}
   ) {}
 
-  /** The agent the next worker runs on, or why none can start. `only` asks about one agent (a session resumes where it ran). */
-  choose(spendCheck: SpendCheck, at: Date, only?: string): AgentChoice {
+  /**
+   * The agent the next worker runs on, or why none can start. `only` asks about one agent (a session resumes where it
+   * ran); `avoid` goes last, so a task stuck on one agent tries another when it can.
+   */
+  choose(spendCheck: SpendCheck, at: Date, only?: string, avoid?: string): AgentChoice {
     const reasons: string[] = [];
     let candidates: string[];
     try {
       candidates = only ? [only] : this.candidates();
+      if (avoid && candidates.includes(avoid)) candidates = [...candidates.filter((id) => id !== avoid), avoid];
     } catch (error) {
       return { ok: false, reason: (error as Error).message };
     }

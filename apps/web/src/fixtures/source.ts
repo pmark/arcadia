@@ -3,7 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
-import { activeTasks, recentTasks } from "../design/activeTasks.ts";
+import { activeTasks, recentTasks, triesOf } from "../design/activeTasks.ts";
 import { activityHistory } from "../design/activityHistory.ts";
 
 /** Which coding agent each fixture worker ran on; the rest are unknown, as a custom worker command would be. */
@@ -42,14 +42,15 @@ import {
   type TaskStatus,
   type VisitMarks,
   type WayProject,
-  type WayStatus
+  type WayStatus,
+  type StepRevisionInput
 } from "../contract/operator.ts";
 import { digestFor, markSeen } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { bringBack, letGo, park, planPark, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
-import { nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
+import { bringBack, followWait, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
+import { keepMessages, nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -67,8 +68,10 @@ import {
 } from "./data.ts";
 import { fixtureBoard } from "./board.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
+import { fixtureReleases } from "./releases.ts";
 import { fixtureDirectSessions } from "./directSessions.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
+import { FIXTURE_ICONS, fixtureIconDataUrl, type FixtureIcon } from "./icons.ts";
 import { fixtureFolders, fixtureListing, fixtureResolve } from "./folders.ts";
 import { folderNameIssue, markIssue, newProjectNote } from "../contract/newProject.ts";
 
@@ -89,6 +92,8 @@ export interface FixtureSourceOptions {
   inBrowser?: boolean;
   /** The operator's last look at Focus, to start from (default: acknowledged at start, so not away), so the digest can be seen. */
   visits?: VisitMarks;
+  /** Steps arrive prepared, as with ARCADIA_PREPARED_STEPS=1 on a host. */
+  preparedSteps?: boolean;
 }
 
 /** The development services the fixture host can start from a tap (server/devServices.ts on a real host). */
@@ -120,6 +125,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   // The fixtures' shared settings: Discord on, no phone push, the default hour window.
   let shared: PortfolioSettings = {
     digestEveryMinutes: 60,
+    quietNights: true,
+    triage: true,
     appUrl: null,
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
@@ -149,6 +156,21 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   // A drawn mark an emoji replaced, kept to put back (as the host keeps drawnMark in theme.json).
   const drawnMarks = new Map<string, Brand["mark"]>();
   const brand = (slug: string): Brand | null => brands.get(slug) ?? null;
+  // As the host's projectIcon.ts does: the chosen icon, none, or the first found.
+  const iconFile = (slug: string, choice = projects.get(slug)?.settings.icon): FixtureIcon | null => {
+    const found = FIXTURE_ICONS[slug] ?? [];
+    if (choice === "none") return null;
+    if (choice && choice !== "auto") return found.find((f) => f.path === choice) ?? null;
+    return found[0] ?? null;
+  };
+  const iconUrl = (slug: string, icon: FixtureIcon, preview = false) =>
+    opts.inBrowser
+      ? fixtureIconDataUrl(icon)
+      : `/api/v1/projects/${slug}/icon?${preview ? `path=${encodeURIComponent(icon.path)}&` : ""}v=fixture-${(FIXTURE_ICONS[slug] ?? []).indexOf(icon)}`;
+  const icon = (slug: string): string | null => {
+    const file = iconFile(slug);
+    return file ? iconUrl(slug, file) : null;
+  };
   const folders = fixtureFolders();
   const titleOf = (slug: string) => projects.get(slug)?.title ?? slug;
   opts.exposeLog?.((message) => void convo(message.project).push(message));
@@ -276,7 +298,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       steps: board.steps.map(stepView),
       killed: false,
       launch: { on: true, reason: null },
-      refresh: { on: true, reason: null, everyMinutes: 15 }
+      refresh: { on: true, reason: null, everyMinutes: 15 },
+      ...(opts.preparedSteps ? { preparedSteps: true } : {})
     };
   }
 
@@ -284,6 +307,21 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     const step = board.steps.find((s) => s.code.toUpperCase() === code.toUpperCase());
     if (!step) throw new OperatorError("not_found", `No step ${code} on the Focus Board.`);
     return step;
+  }
+
+  /** New words for a step, its earlier ones kept, as the loop's reviseStep does (src/loop/board.ts). */
+  function rewrite(step: (typeof board.steps)[number], revision: StepRevisionInput, by: string) {
+    const before = { at: now(), by, why: revision.why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
+    step.revisions = [...(step.revisions ?? []), before].slice(-10);
+    if (revision.title !== undefined) step.title = revision.title;
+    if (revision.detail !== undefined) step.detail = revision.detail;
+    if (revision.instructions !== undefined) {
+      const earlier = { instructions: step.instructions ?? [], checked: step.checked ?? [] };
+      step.checked = ticksAfterRewrite(earlier.instructions, revision.instructions, step.checked ?? []);
+      step.checkedAt = nextCheckedAt(step, new Date(now()));
+      step.instructions = revision.instructions;
+      followWait(step, earlier, now());
+    }
   }
 
   function withActivity(p: LoopProject) {
@@ -302,6 +340,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       slug: p.slug,
       title: p.title,
       brand: brand(p.slug),
+      icon: icon(p.slug),
       summary: p.settings.paused ? "Paused." : active ? active.outcome : "Nothing planned.",
       health,
       openCards: open.length,
@@ -309,6 +348,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       paused: p.settings.paused,
       lastActivityAt: times.sort().at(-1) ?? null,
       activeTasks: activeTasks(withActivity(p), p.settings).map((t) => ({ ...t, agent: FIXTURE_AGENTS[t.id] ?? null })),
+      tries: triesOf(p.tasks),
       recentTasks: recentTasks(p.tasks, Date.parse(FIXTURE_NOW)).map((t) => ({ ...t, agent: FIXTURE_AGENTS[t.id] ?? null })),
       plans: planCounts(p),
       lastDone: lastFinished(p.tasks)
@@ -400,6 +440,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     saveVision: async () => {
       throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
     },
+    answerMilestone: async () => {
+      throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
+    },
     reviewSuggestion: async () => {
       throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
     },
@@ -416,12 +459,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     ...fixtureDirectSessions(),
     activity: async (query) => activityHistory([...projects.values()], cards, query, new Date(FIXTURE_NOW), (task) => FIXTURE_AGENTS[task.id] ?? null),
     workPriority: () => Promise.resolve(null),
+    triage: () => Promise.resolve(null),
     portfolio: () =>
       wait({ id: "pmark", title: "Portfolio", brand: PORTFOLIO_BRAND, projects: [...projects.values()].map(summary) }),
     // As a host does: a running worker carries when it last wrote. The fixture's run "now", unless the data says it went quiet.
     project: (slug) => {
       const p = get(slug);
-      return wait({ ...p, tasks: withActivity(p), brand: brand(slug), ...(FIXTURE_LAUNCHERS[slug] ? { launchers: FIXTURE_LAUNCHERS[slug] } : {}) });
+      return wait({ ...p, tasks: withActivity(p), brand: brand(slug), icon: icon(slug), ...(FIXTURE_LAUNCHERS[slug] ? { launchers: FIXTURE_LAUNCHERS[slug] } : {}) });
     },
     personas: () => wait(people()),
     conversation: (slug, o) => {
@@ -467,7 +511,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         project: slug,
         at: now(),
         from: { kind: "persona", persona: "rowan" },
-        parts: [{ kind: "text", text: "Noted. (Fixture reply: the coordinator isn't connected yet.)" }]
+        parts: [{ kind: "text", text: "I saved your message in this sample project." }]
       });
       return wait(message);
     },
@@ -745,6 +789,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const next = { ...patch };
       if (next.instructions !== undefined) next.instructions = next.instructions.trim();
       if (next.reviewSkill !== undefined) next.reviewSkill = next.reviewSkill.trim();
+      if (next.icon !== undefined) {
+        next.icon = next.icon.trim();
+        if (next.icon !== "auto" && next.icon !== "none" && !iconFile(slug, next.icon))
+          return Promise.reject(new OperatorError("invalid", `${next.icon} isn't an image inside the project's folder (at most 256 KB).`));
+      }
       if (next.links !== undefined) {
         try {
           next.links = checkPlaceLinks(next.links);
@@ -794,6 +843,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         if (!Number.isInteger(patch.digestEveryMinutes) || patch.digestEveryMinutes < 0 || patch.digestEveryMinutes > DIGEST_MAX_MINUTES) return Promise.reject(new OperatorError("invalid", `The digest window is a whole number of minutes from 0 to ${DIGEST_MAX_MINUTES}.`));
         next.digestEveryMinutes = patch.digestEveryMinutes;
       }
+      if (patch.quietNights !== undefined) next.quietNights = patch.quietNights;
+      if (patch.triage !== undefined) next.triage = patch.triage;
       if (patch.appUrl !== undefined) {
         const url = patch.appUrl?.trim() ?? "";
         if (url && !/^https?:\/\/[^\s/?#]+[^\s?#]*$/.test(url)) return Promise.reject(new OperatorError("invalid", "The app address must be a plain http(s) URL with no query or fragment."));
@@ -850,6 +901,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     velocity: (slug) => wait(fixtureVelocity(slug, get(slug).title, pacificDay(now()))),
     portfolioVelocity: () => wait(fixturePortfolioVelocity(pacificDay(now()))),
+    releases: () => wait(fixtureReleases(pacificDay(now()))),
     doc: (slug, path) => {
       get(slug);
       const body = fixtureDoc(slug, path);
@@ -1066,6 +1118,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
       return wait(task);
     },
+    retryTask: async (slug, taskId) => {
+      const task = get(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      if (task.status !== "failed") throw new OperatorError("conflict", `"${task.title}" changed meanwhile, so nothing was started.`);
+      task.status = "running";
+      task.attempts.push({ id: id("att"), persona: task.persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() });
+      return wait(task);
+    },
     taskSession: async (slug, taskId) => {
       const task = get(slug).tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
@@ -1126,10 +1186,18 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (patch.tick !== undefined && (!Number.isInteger(patch.tick.index) || patch.tick.index < 0 || patch.tick.index >= (step.instructions?.length ?? 0))) throw new OperatorError("invalid", `${step.code} has no part ${patch.tick.index + 1}.`);
       if (patch.letGo && parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
       if (patch.letGo && parkFacts.busy(step)) throw new OperatorError("conflict", `${step.code} is at work or waiting on you; it can't be let go now.`);
+      if (patch.restoreWording) {
+        if (!step.revisions?.length) throw new OperatorError("conflict", `${step.code} has no earlier wording to put back.`);
+        const { title, detail, instructions } = step.revisions.at(-1)!;
+        rewrite(step, { title, detail, ...(instructions?.length ? { instructions } : {}), why: "Put the earlier wording back." }, "operator");
+        return wait(stepView(step));
+      }
       if (patch.park) {
+        const waiting = patch.park.sentPart === undefined ? null : planWaiting(step, patch.park.sentPart, patch.park.wake, patch.park.group === true, patch.tick?.index === patch.park.sentPart ? patch.tick.checked : (patch.checked ?? step.checked ?? []).includes(patch.park.sentPart));
+        if (waiting && "refusal" in waiting) throw new OperatorError("conflict", waiting.refusal);
         const plan = planPark(step, patch.park.wake, patch.park.group === true, board.steps, parkFacts, stepView(step).task ?? undefined, new Date(now()));
         if ("refusal" in plan) throw new OperatorError("conflict", plan.refusal);
-        for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now());
+        for (const s of plan.steps) park(s, patch.park.wake, patch.park.why, "operator", now(), waiting?.waitingOn);
       } else if (patch.park === null) bringBack(step);
       if (patch.letGo) {
         if (parkFacts.done(step)) throw new OperatorError("conflict", `${step.code} is already done; there's nothing to let go.`);
@@ -1160,19 +1228,25 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const step = findStep(code);
       if (revision.instructions !== undefined && step.kind !== "you") throw new OperatorError("invalid", `${step.code} has no instructions.`);
       if (revision.title === undefined && revision.detail === undefined && revision.instructions === undefined) throw new OperatorError("invalid", "Nothing to change.");
-      const before = { at: now(), by: "rowan", why: revision.why, title: step.title, detail: step.detail, ...(step.instructions ? { instructions: step.instructions } : {}) };
-      step.revisions = [...(step.revisions ?? []), before].slice(-10);
-      if (revision.title !== undefined) step.title = revision.title;
-      if (revision.detail !== undefined) step.detail = revision.detail;
-      if (revision.instructions !== undefined) {
-        step.checked = ticksAfterRewrite(step.instructions ?? [], revision.instructions, step.checked ?? []);
-        step.checkedAt = nextCheckedAt(step, new Date(now()));
-        step.instructions = revision.instructions;
-      }
+      rewrite(step, revision.instructions ? { ...revision, instructions: keepMessages(step.instructions ?? [], revision.instructions) } : revision, "rowan");
       return wait(stepView(step));
     },
     // In the browser the pictures are inline; over the dev server the handler reads them below.
     artifactUrl: (cardId, file) => (opts.inBrowser ? fixtureArtifactDataUrl(file) : null) ?? artifactPath(cardId, file),
+    projectIcons: (slug) => {
+      const p = get(slug);
+      const choice = p.settings.icon?.trim() || "auto";
+      const current = iconFile(slug, choice);
+      return wait({
+        choice,
+        current: current ? { path: current.path, url: iconUrl(slug, current) } : null,
+        found: (FIXTURE_ICONS[slug] ?? []).map((f) => ({ path: f.path, url: iconUrl(slug, f, true) }))
+      });
+    },
+    readProjectIcon: (slug, path) => {
+      const file = path ? (FIXTURE_ICONS[slug] ?? []).find((f) => f.path === path) : projects.has(slug) ? iconFile(slug) : null;
+      return Promise.resolve(file ? { bytes: new TextEncoder().encode(file.body), type: file.type } : null);
+    },
     readArtifact: (cardId, file) => {
       const card = cards.find((c) => c.id === cardId);
       const named = card?.artifacts?.some((a) => artifactFiles(a).includes(file));

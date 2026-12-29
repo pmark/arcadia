@@ -1,0 +1,73 @@
+/* ---------- Quinn's phone check (2026-12-12) ---------- */
+/* Overlays the eye reads through: an opaque base under the raised surface (a blurred parent stops their own blur). */
+.more-panel,
+.switcher,
+.arrival {
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+/* Go to: the place sits under its title, so a long place never squeezes the title on a phone. */
+.switch-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-gap-related);
+}
+.switch-label {
+  flex: 1;
+  min-width: 0;
+}
+.switch-where {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .switch-text {
+    flex-direction: column;
+    gap: 0;
+    padding-block: var(--space-gap-tight);
+  }
+  .switch-where {
+    max-width: 100%;
+  }
+}
+/* Every tab and toggle is a full target. */
+.seg button,
+.seg .seg-item {
+  min-height: var(--size-target-min);
+}
+.tile-new {
+  min-height: var(--size-target-min);
+}
+/* Folds keep the browser's own disclosure triangle (list-item), padded to a full target. */
+.record > summary,
+.msg[data-from="system"] details > summary {
+  display: list-item;
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
+}
+/* A paused tile dims its marks and bar, never its words (opacity on text failed contrast). */
+.tile[data-paused] {
+  opacity: 1;
+}
+.tile[data-paused] .mark,
+.tile[data-paused] .taskbar {
+  opacity: var(--state-stale);
+}
+/* Code blocks (a worker's exact command on a permission card): wrap on a phone instead of scrolling sideways, and cap long ones. */
+.md-code {
+  max-height: 40vh;
+}
+@media (max-width: 700px) {
+  .md-code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+/* The phone menu scrolls inside itself on a short screen (landscape), so its last row is never cut off. */
+.more-panel {
+  max-height: calc(100dvh - var(--size-target-min) * 2);
+  overflow-y: auto;
+}

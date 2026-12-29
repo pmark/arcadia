@@ -42,6 +42,7 @@ Audit at `0de0ee326`.
 | Push channels | portfolio only: `config.json` `push` (ntfy, Pushover) and `discord`; keys only in the environment or `~/.config/arcadia/secrets.env` | editing `config.json` | none |
 | Autopilot caps | `settings.maxConcurrent`, `maxStartsPerDay`, `maxAttempts`, `stallMinutes`, `maxRunMinutes`, `paused`, `autoMode`, `timeZone` | `api.updateSettings`, CLI | none |
 | Look (accent, mark) | the folder's `docs/design/theme.json` | editing the file | New project only |
+| App icon | `settings.icon` ("auto", "none" or a repo-relative image path; `iconChoiceProblem` validates, the app checks the file; [themes](../themes/README.md) §7) | `api.updateSettings` | Settings › App icon |
 | Autopilot on/off | `config.json` `enabled` + the OFF file; the host's `ARCADIA_LOOP=1` | `LoopSwitch` | the switch |
 | Digest window, app link | `config.json` `digestEveryMinutes`, `appUrl` | editing `config.json` | none |
 | Operator time zone, morning brief time | designed in [calm](../calm/README.md) §3.5 and §3.6 (`operator.timeZone`, `brief.at`), not built | — | — |

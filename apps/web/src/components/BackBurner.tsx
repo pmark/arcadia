@@ -138,10 +138,10 @@ function soonWords(board: Board, now: Date): string | null {
  * The shelf at the board's foot: one row when folded (glyph, name, soonest
  * news, count), four short sections when open. Never drawn when empty.
  */
-export function Shelf({ board, brandOf, now = new Date() }: { board: Board; brandOf: (slug: string) => Brand | null; now?: Date }) {
+export function Shelf({ board, brandOf, now = new Date(), ideas }: { board: Board; brandOf: (slug: string) => Brand | null; now?: Date; ideas?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const count = board.steps.filter((s) => s.parked).length;
-  if (count === 0) return null;
+  if (count === 0 && !ideas) return null;
   const soon = soonWords(board, now);
   const titleOf = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   return (
@@ -156,17 +156,18 @@ export function Shelf({ board, brandOf, now = new Date() }: { board: Board; bran
               {soon}
             </span>
           )}
-          <span className="count" data-tone="quiet" aria-hidden="true">
+          {count > 0 && <><span className="count" data-tone="quiet" aria-hidden="true">
             {count}
           </span>
           <span className="sr-only">
             , {count} parked{soon ? `, ${soon}` : ""}
-          </span>
+          </span></>}
           <span className="chevron" aria-hidden="true" />
         </button>
       </h2>
       {open && (
         <div id="shelf-body" className="shelf-body">
+          {ideas}
           {shelfSections(board).map((section) => (
             <div key={section.kind} className="shelf-section">
               <h3 className="t-label shelf-kind">
@@ -195,7 +196,7 @@ function ShelfRow({ entry, brand, projectTitle, now }: { entry: ShelfEntry; bran
   return (
     <li data-aged={aged ? "" : undefined}>
       <a className="shelf-row" href={href({ name: "board", step: first.code })} aria-label={`${name}, ${projectTitle}, ${wakeWords(parked, now)}${aged ? ", stir" : ""}: ${wakeSentence(first, now)}${parked.why ? `. ${parked.why}` : ""}`}>
-        <Mark brand={brand} size="sm" fallback={projectTitle} decorative />
+        <Mark brand={brand} size="sm" fallback={projectTitle} project={first.project} decorative />
         {!group && <span className="t-label step-code">{first.code}</span>}
         <span className="grow shelf-row-title">
           {group ? first.group : first.title}
@@ -272,7 +273,7 @@ export function cantPark(step: BoardStep): string | null {
  * Bring back and Let go; otherwise a quiet Back burner button opens the one
  * question, "When should it come back?".
  */
-export function ParkPanel({ step, board, now = new Date(), onSaved }: { step: BoardStep; board: Board; now?: Date; onSaved?: (step: BoardStep) => void }) {
+export function ParkPanel({ step, board, now = new Date(), offer = true, onSaved }: { step: BoardStep; board: Board; now?: Date; /** False where the sheet has its own Later, so why it came back and putting it off are each in one place. */ offer?: boolean; onSaved?: (step: BoardStep) => void }) {
   const { run, busy, error } = useWrite();
   const [asking, setAsking] = useState(false);
   const back = cameBackRecently(step, now) && step.cameBack;
@@ -315,13 +316,13 @@ export function ParkPanel({ step, board, now = new Date(), onSaved }: { step: Bo
   const refusal = cantPark(step);
   return (
     <>
-      {back && (
+      {offer && back && (
         <p className="t-small row-tight came-back" style={{ margin: 0 }}>
           <BackMark step={step} now={now} />
           <span>Came back: {step.cameBack!.why}</span>
         </p>
       )}
-      {!refusal && !asking && (
+      {offer && !refusal && !asking && (
         <div className="row">
           <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>
             <BurnerGlyph />
@@ -343,7 +344,7 @@ function Problem({ error }: { error: Error }) {
 }
 
 /** The one question: "When should it come back?" Nothing parks until it is answered. */
-function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
+export function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; board: Board; now: Date; onDone: () => void }) {
   const { run, busy, error } = useWrite();
   const dates = dateChoices(now);
   const mates = groupMates(step, board);

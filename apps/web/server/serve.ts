@@ -22,12 +22,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
+import { createAskCards, liveAskSettler, livePendingAskReader, type AskCardsOptions } from "./agentAsks.ts";
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
 import { createLabIdeas } from "./labIdeas.ts";
-import { createAgentSdkIris } from "./agentSdkRuntime.ts";
+import { createAgentSdkIris, createAgentSdkSiteIris } from "./agentSdkRuntime.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
+import { liveAskCount } from "../../../src/loop/liveAsks.ts";
 import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
@@ -41,6 +43,7 @@ import { createPrFlow, type PrFlow, type PrFlowApiLike } from "./prFlow.ts";
 import { workspaceAssetReader } from "./workspaceAssets.ts";
 import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorActions.ts";
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import type { FixPrReader } from "../../../src/loop/prCustody.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
 import type { ReturnPing } from "../../../src/loop/returns.ts";
 import type { WayStatus } from "../../../src/projects/wayDrift.ts";
@@ -49,6 +52,7 @@ import { BAD_UPDATE_ENV, CHANNEL_ENV, createChannelUpdate } from "./channelUpdat
 import { createSelfRestart, RESTART_EXIT_CODE, SUPERVISED_ENV } from "./selfRestart.ts";
 import { threadsFile } from "./threads.ts";
 import { visitsPath } from "./visits.ts";
+import type { HealthCheck } from "../src/contract/health.ts";
 import { createDevServices, devServicesFile } from "./devServices.ts";
 
 /** ARCADIA_DEV_SERVICES=0 turns off starting development services from the app, whatever the host file says. */
@@ -61,16 +65,22 @@ export const OPERATOR_APP_ENV = "ARCADIA_OPERATOR_APP";
 export const NEW_PROJECT_ENV = "ARCADIA_NEW_PROJECT";
 /** Turns on reading task sessions in the app; Resume also needs launching (ARCADIA_BOARD_LAUNCH=1). */
 export const TASK_SESSIONS_ENV = "ARCADIA_TASK_SESSIONS";
+/** "1": the operator's own steps carry prepared messages and their earlier wording (off until proven on a phone). */
+export const PREPARED_STEPS_ENV = "ARCADIA_PREPARED_STEPS";
 
 /** The slice of LoopApi that refreshing the board needs. */
 export interface RefreshApiLike {
-  refreshBoard(reader: RefreshDeps["reader"]): Promise<unknown>;
+  refreshBoard(reader: RefreshDeps["reader"], app?: { contains(commit: string): Promise<boolean> }, store?: RefreshDeps["store"]): Promise<unknown>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_REFRESH=1. */
 export interface RefreshDeps {
   /** Reads one pull request (src/loop/github.ts githubPrReader). */
   reader: (url: string) => Promise<unknown>;
+  /** What the App Store has live for the app in a checkout (src/loop/appStore.ts appStoreReader). */
+  store?: (repoPath: string) => Promise<unknown>;
+  /** Reads each tracked project's public App Store listing and sites into the release record (src/loop/releases.ts), on the same timer. */
+  releases?: () => Promise<unknown>;
   everyMinutes: number;
 }
 
@@ -87,6 +97,8 @@ export interface LaunchApiLike {
   startConversationTask?(slug: string, input: ConversationTaskInput, deps: LaunchDeps): Promise<{ task: { id: string } }>;
   /** Starts a ready conversation task again. */
   restartConversationTask?(slug: string, taskId: string, deps: LaunchDeps): Promise<{ task: { id: string } }>;
+  /** Puts a fresh worker on work that stopped with nobody on it. */
+  retryStopped?(slug: string, taskId: string, deps: LaunchDeps): Promise<unknown>;
   /** Approves a plan and launches its next ready step; deps null approves only. */
   startPlan?(slug: string, planId: string, deps: LaunchDeps | null): Promise<{ plan: LoopPlan; launch: { taskId: string } | null; note: string | null }>;
   /** Stops a conversation task's worker (under the launch lock) and sets the task aside. */
@@ -101,10 +113,13 @@ export interface LaunchDeps {
   launcher: unknown;
   provider: string;
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
+  readFixPr?: FixPrReader;
   /** Digest notifier for the worker watch (phone push, Discord); absent sends nothing. */
   notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
+  /** Whether pings that can wait are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   /** One ping per plan or board step back from the back burner (src/loop/returns.ts); absent pings nothing. */
   returnPing?: (pings: ReturnPing[]) => Promise<ReturnPing[] | void> | ReturnPing[] | void;
 }
@@ -120,6 +135,8 @@ export interface PrFlowDeps {
   everyMinutes: number;
   /** Sends one escalation ping; absent means none. */
   ping?: (ping: FlowPing) => void | Promise<void>;
+  /** Whether its pings are held now (src/loop/quietNights.ts); absent means never. */
+  quietNow?: (now: Date) => boolean;
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
@@ -160,6 +177,7 @@ export interface ServeOptions {
   watchEveryMs?: number;
   /** Refreshes the board's pull requests at start, on a timer and on demand. The CLI passes it only when ARCADIA_BOARD_REFRESH=1. */
   refresh?: RefreshDeps;
+  productHealth?: { check: () => Promise<unknown>; everyMs: number };
   /** The PR flow. The CLI passes it only when ARCADIA_PR_FLOW=1. */
   prFlow?: PrFlowDeps;
   /**
@@ -167,8 +185,15 @@ export interface ServeOptions {
    * src/loop/tidySync.ts): daily, and sooner once new merges reach a checkout. Off with ARCADIA_TIDY_DAILY=0.
    */
   tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
+  /** Backs the workspace up when the daily backup is on and due (`arcadia backup workspace --if-due`). */
+  workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => HealthCheck };
   /** The workspace asset store (<workspace>/assets), served read-only at /api/v1/assets/. */
   assetsDir?: string;
+  /**
+   * Shows recent pending Agent Asks as "needs you" cards, settled by Accept or Reject (agentAsks.ts).
+   * true reads and settles the live workspace; the CLI passes it unless ARCADIA_OPERATOR_ASKS=0. Tests pass their own.
+   */
+  agentAsks?: boolean | AskCardsOptions;
 }
 
 export interface Served {
@@ -187,8 +212,8 @@ export interface Served {
   built: boolean;
 }
 
-const TIDY_FIRST_LOOK_MS = 5 * 60_000;
-const TIDY_EVERY_MS = 60 * 60_000;
+const CHORE_FIRST_LOOK_MS = 5 * 60_000;
+const CHORE_EVERY_MS = 60 * 60_000;
 const WAY_FIRST_LOOK_MS = 60_000;
 const WAY_EVERY_MS = 60 * 60_000;
 
@@ -235,6 +260,8 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     opts.launch && launchApi && typeof launchApi.restartConversationTask === "function"
       ? (slug: string, taskId: string) => launchApi.restartConversationTask!(slug, taskId, opts.launch!)
       : undefined;
+  const retry =
+    opts.launch && launchApi && typeof launchApi.retryStopped === "function" ? (slug: string, taskId: string) => launchApi.retryStopped!(slug, taskId, opts.launch!) : undefined;
   const detect =
     opts.launch && launchApi && typeof launchApi.detectServices === "function" ? (slug: string) => launchApi.detectServices!(slug, opts.launch!) : undefined;
   // Start on a plan card is the operator's own press: with launching off it still approves.
@@ -245,10 +272,19 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   // One refresh at a time: a press while the timer's is running shares it.
   let inFlight: Promise<unknown> | null = null;
+  // The commit this app runs, once known (set below): a refresh closes deploy steps whose changes it already contains.
+  let appRunning: { root: string; revision: string } | null = null;
+  const runningApp = {
+    contains: async (commit: string) => {
+      const at = appRunning;
+      if (!at || !/^[0-9a-f]{40}$/i.test(commit)) return false;
+      return (await runGit(["merge-base", "--is-ancestor", commit, at.revision], at.root)).ok;
+    }
+  };
   const refresh =
     opts.refresh && refreshApi
       ? () => {
-          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader).finally(() => {
+          inFlight ??= refreshApi.refreshBoard!(opts.refresh!.reader, runningApp, opts.refresh!.store).finally(() => {
             inFlight = null;
           });
           return inFlight;
@@ -269,7 +305,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           },
           logDir: join(opts.stateDir, "web", "dev-services")
         });
-  const source = createLoopSource(opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
+  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  askCards?.source(source);
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
@@ -318,9 +356,16 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     const reviewing = reviews?.active?.() ?? 0;
     if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
     if (flowBusy()) out.push("the PR sweep");
+    if (lab?.publishing()) out.push("your site publishing");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
+    // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
+    const asks = liveAskCount(store);
+    if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
+    // An Accept or Reject on an Agent Ask is settling in a child process: let it finish and answer.
+    const settling = askCards?.settling() ?? 0;
+    if (settling) out.push(settling === 1 ? "an Agent Ask settling" : `${settling} Agent Asks settling`);
     return out;
   };
   const selfRestart =
@@ -356,6 +401,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const channelUpdate = started?.ok
     ? createChannelUpdate({ root: appRoot, channel: env[CHANNEL_ENV]!, waitingOn, running: started.out, badUpdateFile: env[BAD_UPDATE_ENV], exit: () => closeForRestart(), log })
     : undefined;
+  // Only the supervised app that pulls, builds and restarts itself: the commit it started on is the code it built.
+  const appRevision = selfRestart?.running ?? null;
+  if (appRevision && /^[0-9a-f]{40}$/i.test(appRevision)) appRunning = { root: appRoot, revision: appRevision };
   const prFlow: PrFlow | undefined =
     opts.prFlow && flowApi && reviews
       ? createPrFlow({
@@ -367,6 +415,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           pulls: ghPullRequests,
           launch: opts.launch,
           ping: opts.prFlow.ping,
+          quietNow: opts.prFlow.quietNow,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
           autoMerge: opts.prFlow.autoMerge,
@@ -402,14 +451,14 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
-  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined }) : undefined;
-  // The Lab's idea board keeps ideas on the host; Iris reads them only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
+  const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined, siteIris: coordinator && (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() === "agent-sdk" ? createAgentSdkSiteIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined }) : undefined;
+  // The Lab's idea board and Your site reach Iris only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
   const chat = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   const labIdeas = lab
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
   void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
-  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log) }));
+  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log), backupHealth: opts.workspaceBackup?.health }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -447,7 +496,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       polls += 1;
       const withMerges = polls % MERGE_CHECK_EVERY === 1;
       void launchApi
-        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn })
+        .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, readFixPr: deps.readFixPr, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
         .finally(() => {
@@ -467,9 +516,27 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     log(`Telegram front door: off (${front.off}).`);
   }
   if (refresh) {
-    const quietly = () => void refresh().catch((error: unknown) => log(`Refreshing the board failed: ${error instanceof Error ? error.message : String(error)}`));
+    const releases = opts.refresh!.releases;
+    const quietly = () => {
+      void refresh().catch((error: unknown) => log(`Refreshing the board failed: ${error instanceof Error ? error.message : String(error)}`));
+      void releases?.().catch((error: unknown) => log(`Reading releases failed: ${error instanceof Error ? error.message : String(error)}`));
+    };
     quietly();
     const timer = setInterval(quietly, Math.max(2, opts.refresh!.everyMinutes) * 60_000);
+    timer.unref();
+    server.once("close", () => clearInterval(timer));
+  }
+  if (opts.productHealth) {
+    const { check, everyMs } = opts.productHealth;
+    let checking = false;
+    const sample = () => {
+      if (checking) return;
+      checking = true;
+      void check().catch((error: unknown) => log(`Checking live products failed: ${error instanceof Error ? error.message : String(error)}`))
+        .finally(() => { checking = false; });
+    };
+    sample();
+    const timer = setInterval(sample, everyMs);
     timer.unref();
     server.once("close", () => clearInterval(timer));
   }
@@ -502,29 +569,31 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       clearInterval(timer);
     });
   }
-  if (opts.tidySync) {
-    // Tidy every project's worktrees and branches: a first look a few minutes after start, then hourly;
-    // src/loop/tidySync.ts decides which projects are due (daily, sooner after new merges). It runs in its own process.
+  /** Run a chore in its own process: a first look a few minutes after start, then hourly, one at a time. The chore decides whether anything is due. */
+  const hourly = (chore: { run: () => Promise<void>; stop?: () => void }, failed: string) => {
     let running = false;
     const look = () => {
       if (running) return;
       running = true;
-      void opts.tidySync!.run()
-        .catch((error: unknown) => log(`Tidying projects failed: ${error instanceof Error ? error.message : String(error)}`))
+      void chore.run()
+        .catch((error: unknown) => log(`${failed}: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           running = false;
         });
     };
-    const first = setTimeout(look, TIDY_FIRST_LOOK_MS);
-    const timer = setInterval(look, TIDY_EVERY_MS);
+    const first = setTimeout(look, CHORE_FIRST_LOOK_MS);
+    const timer = setInterval(look, CHORE_EVERY_MS);
     first.unref();
     timer.unref();
     server.once("close", () => {
       clearTimeout(first);
       clearInterval(timer);
-      opts.tidySync!.stop?.();
+      chore.stop?.();
     });
-  }
+  };
+  // Every project's worktrees and branches; src/loop/tidySync.ts decides which projects are due (daily, sooner after new merges).
+  if (opts.tidySync) hourly(opts.tidySync, "Tidying projects failed");
+  if (opts.workspaceBackup) hourly(opts.workspaceBackup, "Backing up the workspace failed");
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 3031;
   return {

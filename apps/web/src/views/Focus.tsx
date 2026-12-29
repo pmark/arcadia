@@ -2,12 +2,13 @@ import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
-import { notifyWrote, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { notifyWrote, useOverHttp, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { DIGEST_ROWS, digestRows, digestSentence, sinceClock } from "../design/digest.ts";
 import { go, href, parse, type BoardFocus } from "../client/router.ts";
-import { boardStepStatus, isStepDone } from "../design/status.ts";
+import { boardStepStatus, failedForYou, isStepDone } from "../design/status.ts";
+import { notYoursLine } from "../../../../src/loop/notYours.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { queueLine } from "../design/plans.ts";
 import { needsYouNow } from "../design/attention.ts";
@@ -26,10 +27,16 @@ import { Clamp } from "../components/Clamp.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { GovernedActivations } from "./GovernedActivations.tsx";
 import { BackMark, Shelf, withoutParked } from "../components/BackBurner.tsx";
+import { PassingIdea, PassingIdeasOnShelf } from "../components/PassingIdea.tsx";
+import { catchUpProject } from "../client/catchUp.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
+import { SharedNext } from "../components/SharedNext.tsx";
 import { useStepSelection } from "../client/stepSelection.ts";
 import { markLooked } from "../client/zen.ts";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
+import { FocusPeriod } from "./FocusPeriod.tsx";
+import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
+import { WalkAway } from "./WalkAway.tsx";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -42,12 +49,15 @@ export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnp
  * puts it on the stage; nothing in the index ever expands in place.
  */
 export function Focus({ step, focus = null }: { step: string | null; focus?: BoardFocus | null }) {
+  const overHttp = useOverHttp();
   const board = useRead("board", (s) => s.board());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
   const digest = useRead("digest", (s) => (s.digest ? s.digest() : Promise.resolve(null)));
   const priority = useWorkPriority();
+  const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
+  const [walkStep, setWalkStep] = useState<BoardStep | null>(null);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
 
@@ -59,11 +69,15 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const { eligible, held } = priorityRequests(cards.data ?? [], currentPriority);
   const allOpen = priority.state === "reading" ? [] : eligible;
   const heldLine = heldRequestsLine(held.length);
-  const priorityNotice = priority.state === "reading" || currentPriority ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
+  // A host that reports project status gets the shared panel (components/SharedNext.tsx). An older host's order keeps the
+  // base recommendation. A failed refresh on the new host keeps the panel's own stale notice and clears every suggestion until a fresh read.
+  const shared = !!priority.data?.statuses;
+  const sharedStale = shared && priority.state === "error";
+  const priorityNotice = priority.state === "reading" || currentPriority || (sharedStale && !chosen) ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
-    if (board.state !== "error") return <Reading what="the Focus Board" />;
+    if (board.state !== "error") return <Reading what="the Focus Board" card="wide" />;
     const selected = chosen?.kind === "card" ? allOpen.find((c) => c.id === chosen.id) : allOpen[0];
     const remaining = allOpen.filter((c) => c !== selected);
     return (
@@ -97,16 +111,22 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
-  const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready";
+  const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready" && !currentPriority?.unread;
   const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
   const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
     stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");
+  const ideaProject = full.projects.find(({ slug }) => slug === catchUpProject(
+    stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : null,
+    full.projects,
+  ));
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
-  const stageCardId = stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
+  // On a retained stale order the unchosen stage isn't drawn, so it holds back nothing from the index.
+  const stageHidden = !chosen && sharedStale;
+  const stageCardId = stageHidden ? undefined : stage.kind === "card" ? stage.card.id : stage.kind === "step" ? stage.card?.id : undefined;
   const open = allOpen.filter((c) => c.id !== stageCardId);
-  const focusedStep = stage.kind === "step" ? stage.step.code : null;
+  const focusedStep = !stageHidden && stage.kind === "step" ? stage.step.code : null;
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
   const empty = stage.kind === "calm" && !hasFocusWork(b, portfolio.data);
@@ -128,6 +148,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <h1 className="sr-only">Focus</h1>
         <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
+        {!samples && <PassingIdea project={ideaProject} />}
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
           <span className="brief-long">Today's brief ›</span>
@@ -137,20 +158,24 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
       </header>
 
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
-      <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />
+      {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
       {heldLine && <p className="panel t-small">{heldLine}</p>}
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
-      {!chosen && priority.state === "reading" ? <Reading what="the next step" /> : !chosen && recommended ? (
+      {/* The same next step the Project page shows (components/SharedNext.tsx), or the precise reason nothing is next. */}
+      {!chosen && shared && <SharedNext />}
+      {!chosen && !shared && priority.state !== "reading" && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
           <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
-          <p className="t-small">{recommended.explanation}</p>
+          {recommended.explanation && <p className="t-small">{recommended.explanation}</p>}
           {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
+          <p className="t-small">This host doesn't report project status, so Focus shows its order without a milestone or idle cause.</p>
         </section>
-      ) : !chosen && heldLine ? null : empty ? (
+      ) : null}
+      {!chosen && (priority.state === "reading" || recommended || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
-        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" />
+        cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
       )}
@@ -158,8 +183,21 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
       )}
 
+      {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
+        <div className="row">
+          {/* The whole app becomes the protected view until the operator ends it (App.tsx, views/ProtectedFocus.tsx). */}
+          <ProtectFocusButton target={{ kind: "step", id: stage.step.code, project: stage.step.project, title: stage.step.title }} />
+          {samples && <button className="btn" onClick={() => setPeriodStep(stage.step)}>Rehearse a focus period</button>}
+        </div>
+      )}
+      {periodStep && <FocusPeriod step={periodStep} board={full} onClose={() => setPeriodStep(null)} />}
+      {samples && chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
+        <button className="btn" onClick={() => setWalkStep(stage.step)}>Rehearse walking away</button>
+      )}
+      {walkStep && <WalkAway step={walkStep} board={full} onClose={() => setWalkStep(null)} />}
+
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
-      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} />}
+      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
       <Notices board={b} />
 
       {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
@@ -168,7 +206,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
       ))}
 
-      <Shelf board={full} brandOf={brandOf} />
+      <Shelf board={full} brandOf={brandOf} ideas={overHttp && ideaProject && <PassingIdeasOnShelf key={ideaProject.slug} project={ideaProject} />} />
 
       {(!empty || b.projects.length > 0) && <div className="row">
         <a className="btn" href={href({ name: "new" })}>
@@ -237,7 +275,7 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const live = board.steps.filter((s) => !isStepDone(s));
   const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   const running = live.filter((s) => s.task?.status === "running");
-  const stuck = live.filter((s) => s.task?.status === "failed");
+  const stuck = live.filter(failedForYou);
   const parts: string[] = [];
   const counts = portfolio?.projects.map((p) => p.activeTasks?.filter((t) => t.state === "working").length ?? p.counts.running);
   const count = counts?.reduce((sum, n) => sum + n, 0) ?? running.length;
@@ -253,7 +291,7 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const pending = active.filter((t) => t.state === "review").length;
   if (pending) parts.push(`${pending} awaiting merge.`);
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
-  if (pick && pick.task?.status !== "failed") parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
+  if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };
 }
 
@@ -297,7 +335,7 @@ function FocusKeys({ board, cards, stage, chosen, ranked }: { board: Board; card
         go({ name: "board", step: null, focus: rest[0] });
       } else if (e.key === "Escape" && parse(window.location.hash).name === "board" && window.location.hash.startsWith("#/focus/")) {
         e.preventDefault();
-        go({ name: "board", step: null });
+        go({ name: "board", step: null, home: "full" });
       }
     };
     window.addEventListener("keydown", on);
@@ -559,7 +597,7 @@ function Stage({
         <kbd>n</kbd> next{chosen ? <> · <kbd>Esc</kbd> back to the board's pick</> : null}
       </span>
       {chosen && (
-        <a className="btn btn-quiet" href="#/" aria-label="Back to the board's pick">
+        <a className="btn btn-quiet" href={href({ name: "board", step: null, home: "full" })} aria-label="Back to the board's pick">
           Board's pick
         </a>
       )}
@@ -598,7 +636,7 @@ function Stage({
         <section className="panel next-up stack" aria-labelledby="stage-title">
           <div className="row-tight stage-eyebrow">
             <span className="sr-only">{label}</span>
-            {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} />}
+            {proj && <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} />}
             {proj && <span className="t-label">{proj.title}</span>}
           </div>
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="sr-only">
@@ -621,7 +659,7 @@ function Stage({
       <section className="panel next-up stack" aria-labelledby="stage-title">
         <div className="row-tight stage-eyebrow">
           <span className="sr-only">{label}</span>
-          <Mark brand={brand} size="md" fallback={project?.title ?? step.project} />
+          <Mark brand={brand} size="md" fallback={project?.title ?? step.project} project={step.project} />
           <span className="t-label">{project?.title}</span>
         </div>
         <div className="row" style={{ alignItems: "flex-start" }}>
@@ -695,7 +733,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
               <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })} aria-label={`${plan.title}, draft plan, ${proj.title}. Open it to start.`}>
                 <span className="step-line">
                   <Scope kind="project" brand={proj.brand}>
-                    <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                    <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                   </Scope>
                   <span className="step-title">{plan.title}</span>{" "}
                   <span className="t-small step-latest">Draft plan</span>
@@ -721,7 +759,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
               <a className="step-main" href={href({ name: "project", slug: proj.slug, tab: "map", sheet: { kind: "plan", id: plan.id } })}>
                 <span className="step-line">
                   <Scope kind="project" brand={proj.brand}>
-                    <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                    <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                   </Scope>
                   <span className="step-title">{plan.title}</span>
                   <span className="t-small step-latest">{plan.paused ? "Paused" : "Up next"}</span>
@@ -737,14 +775,15 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
 }
 
 /** Cards waiting for the operator, one line each; Answer puts the card on the stage. */
-function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: PortfolioT | null }) {
+/** `unverified`: the shared order couldn't refresh, so the rows only browse open requests and claim none needs the operator now. */
+function WaitingCards({ cards, portfolio, unverified = false }: { cards: DecisionCard[]; portfolio: PortfolioT | null; unverified?: boolean }) {
   const projectOf = (slug: string) => portfolio?.projects.find((x) => x.slug === slug) ?? null;
   return (
     <section className="panel stack index-section" aria-labelledby="waiting-title">
       <div className="row">
         <StatusGlyph status="attention" size="md" />
         <h2 id="waiting-title" className="t-heading grow">
-          Needs <span className="t-accent">you</span>
+          {unverified ? "Open requests, not rechecked" : <>Needs <span className="t-accent">you</span></>}
         </h2>
         <span className="count" aria-hidden="true">
           {cards.length}
@@ -760,11 +799,11 @@ function WaitingCards({ cards, portfolio }: { cards: DecisionCard[]; portfolio: 
           return (
             <li key={c.id} className="step-row compact">
               <StatusGlyph status={c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention"} size="md" />
-              <a className="step-main" href={to} aria-label={`Answer: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
+              <a className="step-main" href={to} aria-label={`${unverified ? "Open" : "Answer"}: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>
-                      <Mark brand={proj.brand} size="md" fallback={proj.title} decorative />
+                      <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                     </Scope>
                   )}
                   <span className="step-title">{withNames(c.title)}</span>{" "}
@@ -883,7 +922,7 @@ function EmptyBoard({ projects }: { projects: number }) {
 export function attentionWords(steps: BoardStep[]): string[] {
   const live = steps.filter((s) => !isStepDone(s));
   const needs = live.filter((s) => s.task?.status === "needs-you").length;
-  const failed = live.filter((s) => s.task?.status === "failed").length;
+  const failed = live.filter(failedForYou).length;
   const running = live.filter((s) => s.task?.status === "running").length;
   return [needs ? `${needs} needs you` : "", failed ? `${failed} failed` : "", running ? `${running} working` : ""].filter(Boolean);
 }
@@ -901,14 +940,14 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
   // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards), else what runs.
   // Amber only when a card needs him now (a needs-you step always holds one); failed steps alone stay quiet.
   const needsYou = live.some((s) => s.task?.status === "needs-you") || cards > 0;
-  const asking = live.filter((s) => s.task?.status === "needs-you" || s.task?.status === "failed").length + cards;
+  const asking = live.filter((s) => s.task?.status === "needs-you" || failedForYou(s)).length + cards;
   const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
   return (
     <Scope kind="project" brand={brand}>
       <section className="panel stack board-project" aria-labelledby={id} data-open={expanded ? "" : undefined}>
         <h2 className="board-project-head" style={{ margin: 0 }}>
           <button type="button" className="project-toggle" aria-expanded={expanded} aria-controls={`${id}-body`} onClick={() => setExpanded((v) => !v)}>
-            <Mark brand={brand} size="md" fallback={project.title} decorative />
+            <Mark brand={brand} size="md" fallback={project.title} project={project.slug} decorative />
             <span id={id} className="t-heading project-name">
               {project.title}
             </span>
@@ -934,7 +973,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
         <div id={`${id}-body`} className="stack" hidden={!expanded} style={{ gap: "var(--space-gap-related)", display: expanded ? undefined : "none" }}>
           {(project.goal || project.registered) && (
             <div className="row">
-              <span className="t-small grow">{project.goal}</span>
+              <span className="t-small grow">{project.goal}{project.goalMet ? ` ${project.goalMet}` : ""}</span>
               {project.registered && (
                 <a className="btn btn-quiet" href={href({ name: "project", slug: project.slug, tab: "map", sheet: null })}>
                   Open project
@@ -1001,7 +1040,7 @@ export const GROUP_SHOWN = 3;
 function StepGroup({ group, steps, board, people, focused }: { group: string; steps: BoardStep[]; board: Board; people: Persona[]; focused: string | null }) {
   const [all, setAll] = useState(false);
   // The step in focus, or one that needs the operator, is never folded away.
-  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || s.task?.status === "failed" || s.task?.status === "running";
+  const loud = (s: BoardStep) => s.code === focused || s.task?.status === "needs-you" || failedForYou(s) || s.task?.status === "running";
   const shown = all || steps.length <= GROUP_SHOWN + 1 ? steps : steps.filter((s, i) => i < GROUP_SHOWN || loud(s));
   const hidden = steps.length - shown.length;
   return (
@@ -1034,7 +1073,7 @@ function StepGroup({ group, steps, board, people, focused }: { group: string; st
 /** One step on one line: choosing the row puts it on the stage; its button still acts directly. */
 function StepRow({ step, board, people, focused }: { step: BoardStep; board: Board; people: Persona[]; focused: boolean }) {
   const { status, word } = boardStepStatus(step);
-  const loud = step.task?.status === "needs-you" || step.task?.status === "failed";
+  const loud = step.task?.status === "needs-you" || failedForYou(step);
   return (
     <li className="step-row compact" aria-current={focused ? "true" : undefined}>
       <StepGlyph step={step} size="md" />
@@ -1258,6 +1297,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
       const merged = (step.live?.prs ?? []).filter((pr) => pr.state === "merged").map((pr) => `#${pr.number}`);
       return `Done: ${merged.length > 0 ? merged.join(", ") : "its pull request"} merged ${ago(step.doneAt)}.`;
     }
+    if (step.doneBy === "deployed") return `Done: live ${ago(step.doneAt)}.`;
     return `Marked done ${ago(step.doneAt)}.`;
   }
   const task = step.task;
@@ -1269,6 +1309,7 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
     if (project && !project.registered) return "Register this project with Arcadia to launch it.";
     return step.kind === "agent-mac" ? "Runs on your Mac when you launch it." : "Ready when you are.";
   }
+  if (task.status === "failed" && task.notYours) return notYoursLine(task.notYours);
   const name = people.find((p) => p.id === task.persona)?.name ?? task.persona;
   if (task.status === "running") return `${name} started ${task.last ? ago(task.last.startedAt) : "just now"}.`;
   if (task.status === "ready") return task.last?.summary ? `Last try: ${task.last.summary}` : "Ready when you are.";

@@ -31,6 +31,8 @@ export function zenAsks(open: readonly DecisionCard[]): DecisionCard[] {
   return [...asking.filter((card) => card.kind === "needs-you"), ...asking.filter((card) => card.kind !== "needs-you")];
 }
 
+export const ZEN_UNCHECKED = "Arcadia couldn't check everything.";
+
 export interface ZenState {
   /** The page heading: "All calm." or "One thing needs you." */
   sentence: string;
@@ -39,7 +41,8 @@ export interface ZenState {
   asks: DecisionCard[];
 }
 
-export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[]): ZenState {
+/** `unread`: a record behind the order couldn't be read, so with nothing to show it says so. Not knowing isn't calm. */
+export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[], unread = false): ZenState {
   const asks = ranked ?? zenAsks(open);
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";
@@ -48,6 +51,7 @@ export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ra
     `${cap(count(unavailable))} ${unavailable === 1 ? "project is" : "projects are"} unavailable.`;
   if (asks.length === 0) {
     if (unavailableLine) return { sentence: unavailableLine, line: movingLine, asks };
+    if (unread) return { sentence: ZEN_UNCHECKED, line: [movingLine, "Something may need you."].filter(Boolean).join(" "), asks };
     const line = portfolio.projects.length === 0 ? "No projects yet." : [movingLine, "Nothing needs you."].filter(Boolean).join(" ");
     return { sentence: "All calm.", line, asks };
   }
@@ -103,6 +107,7 @@ const LEAKS: readonly RegExp[] = [
   /\$\s|\b(?:pnpm|npm|npx|git|gh|node|bash|sudo|curl|rm|arcadia)\s+[a-z-]/,
   new RegExp(`\\b(?:${PERSONA_NAMES.join("|")})\\b`),
   /\b(?:tick|ticks|rail|rails|gate|gates|worker|workers|attempt|attempts|criteria|criterion|slug|slugs|worktree|repo)\b/i,
+  /\b(?:pull requests?|head SHA|merge conflict|check run|check suite|commits?|branches|checkout|worktrees|repos|CI|SHA|CodeRabbit)\b/i,
   /\b(?:Action|Actions|Decision|Decisions|Milestone|Milestones)\b/
 ];
 
@@ -157,7 +162,7 @@ export interface ZenAskView {
   big: ZenChoice[];
   /** The rest, behind the quiet "Other choices". */
   other: ZenChoice[];
-  /** "Look closer" opens this one card in the full app: Zen couldn't explain it, so it never offers one tap on it. */
+  /** "Look closer" opens this card in the full app. */
   lookCloser: boolean;
   /** Zen asks "Yes?" before sending any pick but the safe one (an ask the full app always keeps deliberate). */
   confirm: boolean;
@@ -210,12 +215,15 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
       other: [],
       lookCloser: true,
       confirm: false,
-      exact
+      // A permission ask's exact words are its request alone; any other ask Zen can't explain shows its own text.
+      exact: exact ?? (permit ? null : [card.title, card.body, ...card.options.map(({ label, consequence }) => `${label}: ${consequence}`)].filter(Boolean).join("\n"))
     };
   }
   const line = plain ? "" : (zenWords(firstLine(card.body), projects) ?? "");
   if (card.options.length === 0) {
-    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big: [{ optionId: null, label: "Got it", consequence: "", suggested: false }], other: [], lookCloser: false, confirm: false, exact };
+    const outage = card.kind === "product-outage";
+    const big = outage ? [] : [{ optionId: null, label: "Got it", consequence: "", suggested: false }];
+    return { sentence: words.replace(/[.?!]*$/, "."), line, facts, big, other: [], lookCloser: outage, confirm: false, exact };
   }
   const suggestedId = card.recommended ?? safeId;
   const first = card.options.find((o) => o.id === suggestedId) ?? card.options[0];

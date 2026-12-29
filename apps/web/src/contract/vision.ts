@@ -1,5 +1,5 @@
 import type { VisionRecovery, RecoveredIntention, RecoveredLandmark } from "../../../../src/ask/visionRecovery.ts";
-import type { IntentionTraceView, PortfolioTraceView, SynthesisView } from "../../../../src/loop/visionTrace.ts";
+import type { BenefitAnswer, IntentionTraceView, PortfolioTraceView, SynthesisView } from "../../../../src/loop/visionTrace.ts";
 import type { VisionView } from "../../../../src/loop/visions.ts";
 import type { VisionFollowUp } from "../../../../src/loop/visionCheckpoint.ts";
 
@@ -37,6 +37,14 @@ export interface SaveVision {
   baseRevision: number;
   text: string;
   shareable?: boolean;
+}
+
+/** The answer to a milestone's optional question, about the observations it showed. */
+export interface AnswerMilestone {
+  requestId: string;
+  milestone: string;
+  answer: BenefitAnswer;
+  observations: string[];
 }
 
 export interface ReviewSuggestion {

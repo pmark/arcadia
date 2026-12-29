@@ -1,0 +1,66 @@
+/* ---------- The thread mark (components/ThreadMark.tsx): History and the room, never inside a thread ---------- */
+/* The name in 13-unit ink.secondary; a 1.5-unit arc of radius 13.5 meets the bubble 16 in and ends 3 above it. */
+.thread-mark {
+  position: relative;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  /* The stack's gap less 3: the arc ends 3 units above the bubble. */
+  margin-bottom: calc(3px - var(--space-gap-related));
+  font-family: var(--font-text);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-ink-secondary);
+  text-decoration: none;
+}
+/* The hit area: at least 44 by 44, centred on the mark, without moving the bubble. */
+.thread-mark::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  min-width: var(--size-target-min);
+  height: var(--size-target-min);
+  transform: translateY(-50%);
+}
+.thread-mark:hover .thread-mark-name {
+  text-decoration: underline;
+}
+.thread-mark:focus-visible {
+  outline: 2px solid var(--color-line-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+.thread-mark-arc {
+  flex: none;
+  width: 32px;
+  height: 16px;
+}
+/* The name's middle sits where the arc ends. */
+.thread-mark-name,
+.thread-mark-ask {
+  margin-top: -4px;
+}
+.thread-mark-name {
+  max-width: calc(var(--space-measure) * 0.75);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-mark-ask {
+  color: var(--color-status-attention);
+}
+/* On the sky: ink.inverse by day, ink.secondary at night. */
+.thread-mark[data-sky] {
+  color: var(--color-ink-inverse);
+}
+:root[data-scheme="dark"] .thread-mark[data-sky] {
+  color: var(--color-ink-secondary);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .thread-mark[data-sky] {
+    color: var(--color-ink-secondary);
+  }
+}

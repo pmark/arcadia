@@ -1,17 +1,22 @@
 /**
  * Places (DESIGN.md §6.2) as hash routes, so the app works from a file, the
  * host or a Capacitor shell with no server routing.
- *   #/                         Focus Board (home)
+ *   #/                         saved home view, Zen by default
+ *   #/zen                      Zen for this visit
+ *   #/zen/start                Zen planning draft
+ *   #/focus                    Full view (Focus Board) for this visit
  *   #/board/:code              a board step opened over the board
  *   #/focus/:code              a board step on the Focus Board's stage
  *   #/focus/card/:id           a decision card on the Focus Board's stage
  *   #/projects                 portfolio
+ *   #/display                  the room display: the whole portfolio legible across a room (views/Ambient.tsx)
  *   #/new                      New project: pick a folder, name it, theme it, make it
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation) | velocity | settings
  *   #/p/:slug/settings/:row[/:field]  one Settings row open (design/settingsRows.ts), optionally one field
  *   #/settings[/:row[/:field]] the portfolio's Settings, shared by every project (design/settingsRows.ts)
  *   #/velocity                 the portfolio's velocity, and each Project's
+ *   #/releases                 releases that reached customers by week and product, and finished work still waiting
  *   #/activity                 who is working on what now, and what moved in the last day, across Projects
  *   #/brief                    the morning brief: what needs the operator, and what happened overnight
  *   #/learned                  what Arcadia has learned, across the portfolio
@@ -40,7 +45,7 @@ export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undef
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null } | { name: "portfolio" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -58,6 +63,7 @@ export function parse(hash: string): Place {
   if (parts[0] === "lab" && parts.length === 2) return { name: "lab", experiment: parts[1] };
   if (parts[0] === "health" && parts.length === 1) return { name: "health" };
   if (parts[0] === "velocity" && parts.length === 1) return { name: "velocity" };
+  if (parts[0] === "releases" && parts.length === 1) return { name: "releases" };
   // The voice menu, a Lab experiment built into the app (docs/design/voice-menu/README.md).
   if (parts[0] === "voice-menu" && parts.length === 1) return { name: "voice-menu" };
   if (parts[0] === "activity" && parts.length === 1) return { name: "activity" };
@@ -86,10 +92,14 @@ export function parse(hash: string): Place {
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };
+  if (parts[0] === "display" && parts.length === 1) return { name: "display" };
   if (parts[0] === "new" && parts.length === 1) return { name: "new" };
   if (parts[0] === "focus" && parts[1] === "card" && parts[2]) return { name: "board", step: null, focus: { kind: "card", id: parts[2] } };
   if (parts[0] === "focus" && parts[1] && parts[1] !== "card") return { name: "board", step: null, focus: { kind: "step", id: parts[1] } };
   if (parts[0] === "board" && parts[1]) return { name: "board", step: parts[1] };
+  if (parts[0] === "focus" && parts.length === 1) return { name: "board", step: null, home: "full" };
+  if (parts[0] === "zen" && parts.length === 1) return { name: "board", step: null, home: "zen" };
+  if (parts[0] === "zen" && parts[1] === "start" && parts.length === 2) return { name: "board", step: null, home: "start" };
   return { name: "board", step: null };
 }
 
@@ -97,9 +107,11 @@ export function href(place: Place): string {
   if (place.name === "board") {
     if (place.step) return `#/board/${encodeURIComponent(place.step)}`;
     if (place.focus) return place.focus.kind === "card" ? `#/focus/card/${encodeURIComponent(place.focus.id)}` : `#/focus/${encodeURIComponent(place.focus.id)}`;
+    if (place.home) return { zen: "#/zen", start: "#/zen/start", full: "#/focus" }[place.home];
     return "#/";
   }
   if (place.name === "portfolio") return "#/projects";
+  if (place.name === "display") return "#/display";
   if (place.name === "new") return "#/new";
   if (place.name === "remote") return "#/remote";
   if (place.name === "pair") return place.code ? `#/pair/${place.code}` : "#/pair";
@@ -107,6 +119,7 @@ export function href(place: Place): string {
   if (place.name === "lab") return place.experiment ? `#/lab/${encodeURIComponent(place.experiment)}` : "#/lab";
   if (place.name === "health") return "#/health";
   if (place.name === "velocity") return "#/velocity";
+  if (place.name === "releases") return "#/releases";
   if (place.name === "voice-menu") return "#/voice-menu";
   if (place.name === "activity") return "#/activity";
   if (place.name === "vision") {

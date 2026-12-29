@@ -76,7 +76,7 @@ export function updateLabel({ view, phase }: Pick<ReturnType<typeof useAppUpdate
       ? `Update: ${n} ${n === 1 ? "change" : "changes"} merged since this version`
       : phase === "updating"
         ? view.waitingOn.length
-          ? `Updating once ${view.waitingOn.join(" and ")} ${view.waitingOn.length === 1 ? "finishes" : "finish"}`
+          ? `Updating once ${view.waitingOn.join(" and ")} ${view.waitingOn.length === 1 && !/^\d/.test(view.waitingOn[0]) ? "finishes" : "finish"}`
           : "Updating"
         : phase === "failed"
           ? `Update failed: ${view.error ?? "unknown error"}. Press to try again.`

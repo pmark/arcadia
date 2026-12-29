@@ -246,6 +246,40 @@ describe("the operator's Update press", () => {
     h.restart.stop();
   });
 
+  it("holds for a permission request that opens during the build, then restarts once without building again", async () => {
+    vi.useFakeTimers();
+    try {
+      let waiting: string[] = [];
+      let exits = 0;
+      let builds = 0;
+      const restart = createSelfRestart({
+        root: tmpdir(), running: "aaaaaaa", busy: () => waiting.length > 0, waitingOn: () => waiting,
+        sync: async () => ({ state: "updated" }), exit: () => void (exits += 1), log: () => {}, everyMs: 1_000,
+        run: async (_cmd, args) => {
+          if (args.includes("build")) {
+            builds += 1;
+            waiting = ["an open permission request", "Rowan's reply"];
+          }
+          return { ok: true, out: args[0] === "rev-list" ? "1\n" : "ddddddd\n" };
+        }
+      });
+      await restart.update();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await restart.view()).toMatchObject({ state: "waiting", waitingOn: ["an open permission request", "Rowan's reply"] });
+      waiting = ["Rowan's reply"]; // either one alone still holds it
+      await vi.advanceTimersByTimeAsync(3_000);
+      waiting = ["an open permission request"];
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(exits).toBe(0);
+      waiting = [];
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect({ exits, builds }).toEqual({ exits: 1, builds: 1 });
+      restart.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says why when the pull can't move the checkout", async () => {
     const h = pressHarness({ pulls: false });
     const v = await h.restart.update();

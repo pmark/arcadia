@@ -1,0 +1,106 @@
+/* ---------- The ask box on a step or task (2026-12-12) ---------- */
+/* One row by default: the words sit on the same centre line as the picture and send buttons. */
+.ask-composer {
+  align-items: flex-end;
+}
+.ask-composer textarea {
+  padding-block: calc((var(--size-target-min) - 1lh) / 2);
+  min-height: var(--size-target-min);
+}
+/* The "About PPN-2 · part 1 of 4" chip: the same inset all round. */
+.ask-about {
+  padding: var(--space-gap-tight) var(--space-inset-control);
+}
+.ask-about:has(.ask-x) {
+  padding-block: 0;
+  padding-inline-end: 0;
+}
+.ask-close {
+  min-width: var(--size-target-min);
+  padding-inline: 0;
+  justify-content: center;
+}
+/* Came here from "Ask about this" on a step, task or card: a slim way back, above the work. */
+/* Anchor jumps land below the sticky chrome (its height: a target plus its padding and edge). */
+html {
+  scroll-padding-top: calc(var(--size-target-min) + 3 * var(--space-gap-related));
+}
+.arrival {
+  position: sticky;
+  top: calc(var(--size-target-min) + 2 * var(--space-gap-related) + var(--space-gap-tight));
+  z-index: var(--elevation-view-z);
+  margin: 0;
+  padding-block: 0;
+  padding-inline-end: 0;
+  justify-content: space-between;
+}
+.arrival a {
+  min-height: var(--size-target-min);
+  min-width: 0;
+  color: var(--color-ink-primary);
+  text-decoration: none;
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+/* Each day's messages open with its date, so old words look old. */
+.msgs-day {
+  display: flex;
+  justify-content: center;
+}
+.msgs-day .on-sky {
+  align-self: center;
+}
+.convo:has(.arrival) .msg {
+  scroll-margin-top: calc(2 * var(--size-target-min) + 4 * var(--space-gap-related));
+}
+.convo-end {
+  scroll-margin-bottom: var(--space-gap-related);
+}
+/* Code in a message copies with one tap: a quiet button in the block's corner. */
+.md-code-wrap {
+  position: relative;
+}
+.md-code-wrap .md-code {
+  padding-inline-end: calc(var(--size-target-min) + var(--space-gap-tight));
+}
+.md-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-ink-secondary);
+}
+.md-copy:hover {
+  color: var(--color-ink-primary);
+}
+/* Inside a block, the code is the block: no inline-code chip on each wrapped line. */
+.md-code code {
+  background: none;
+  padding: 0;
+  box-shadow: none;
+}
+/* Now list: a card's line, and the request that tells it from its twins. */
+.companion-item-text.stack {
+  gap: 0;
+}
+.companion-item-line,
+.companion-item-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-item-sub {
+  font-family: var(--font-mono);
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+}
+.companion-sublist {
+  padding-inline-start: var(--space-inset-control);
+}
+/* A twin's command wraps, so two that share a long prefix still read apart on a phone. */
+.companion-sublist .companion-item-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

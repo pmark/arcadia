@@ -1,0 +1,149 @@
+/* ---------- Zen Mode (?zen=1): the calm home and its one-at-a-time asks ---------- */
+.zen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-section);
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: var(--space-gap-section) 0;
+}
+/* Text always sits on a panel or a filled button: the sky is dark at night even in the light scheme. */
+.zen-panel {
+  gap: var(--space-gap-group);
+}
+.zen-sentence {
+  margin: 0;
+}
+/* The sentence takes focus by script (back from an ask) to be heard, not to be outlined. */
+.zen-sentence:focus:not(:focus-visible) {
+  outline: none;
+}
+.zen-line {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+/* Amber means only "needs you". */
+.zen-amber {
+  color: var(--color-status-attention);
+}
+.zen-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-group);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.zen-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.zen-mark[aria-expanded="true"] {
+  border-color: var(--color-line-subtle);
+}
+.zen-mark-glyph {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  line-height: 1;
+}
+.zen-said {
+  margin: var(--space-gap-group) 0 0;
+  min-height: 1lh;
+}
+.zen-said:empty {
+  display: none;
+}
+.zen-more {
+  color: var(--color-ink-secondary);
+}
+.zen-foot {
+  display: flex;
+  justify-content: center;
+}
+/* One or two big choices, full width so each is an easy target on a phone. */
+.zen-choices > .btn-large,
+.zen-choices > [data-scope] > .btn-large {
+  width: 100%;
+  justify-content: center;
+}
+.zen-choices > .btn-quiet {
+  align-self: center;
+}
+.zen-suggests {
+  font-weight: normal;
+  opacity: 0.85;
+}
+.zen-where {
+  margin: 0;
+}
+.zen-what {
+  width: 100%;
+  min-height: calc(var(--size-target-min) * 2);
+  padding: var(--space-inset-control);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  resize: vertical;
+}
+
+/* The plan queue: up and down on Up next's rows (Reorder) and on the plan sheet, each a full target. */
+.plan-moves {
+  flex: none;
+}
+.plan-moves .btn,
+.plan-queue .btn {
+  min-width: var(--size-target-min);
+}
+.plan-queue > .row-tight {
+  flex-wrap: wrap;
+}
+/* A running worker's own steps (components/Checklist.tsx): ✓ done, ✱ on it, ○ not started. */
+.checklist-bar {
+  width: 100%;
+  max-width: 12rem;
+  height: 4px;
+}
+.checklist-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+.checklist-item {
+  display: flex;
+  gap: var(--space-gap-related);
+  align-items: baseline;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line-height);
+}
+.checklist-mark {
+  width: 1.25em;
+  flex: none;
+  text-align: center;
+  font-family: var(--type-label-family, inherit);
+}
+.checklist-item[data-state="done"] {
+  color: var(--color-ink-secondary);
+}
+.checklist-item[data-state="done"] .checklist-mark {
+  color: var(--color-status-done);
+}
+.checklist-item[data-state="doing"] {
+  font-weight: var(--type-heading-weight);
+}
+.checklist-item[data-state="doing"] .checklist-mark {
+  color: var(--color-status-working);
+}
+.checklist-item[data-state="todo"] .checklist-mark {
+  color: var(--color-ink-secondary);
+}

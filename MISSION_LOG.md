@@ -3,7 +3,7 @@ arcadia: v1
 type: log
 slug: arcadia-mission-log
 project: arcadia
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Mission Log: Arcadia
@@ -4509,3 +4509,24 @@ Pinned management route before adoption: Node /Users/pmark/.local/share/mise/ins
 - **Result:** Every declared acceptance criterion was accepted as met: "tests/pin-bootstrap-plan-slug.test.ts is a new test file that imports bootstrapPlanSlug from ../src/projects/controlDocuments.js (lines 122-124) and asserts bootstrapPlanSlug returns "arcadia-bootstrap" for "arcadia" and "my-project-bootstrap" for "my-project"."; "The same test file asserts bootstrapPlanSlug returns "-bootstrap" for "" and "Mixed Case-bootstrap" for "Mixed Case" (the slug is not normalized)."; "No src/ change is made to make the test pass; if current behaviour differs from these assertions, the Session reports the mismatch instead of changing src/."; "Apart from the settlement records Arcadia writes, the change touches only tests/pin-bootstrap-plan-slug.test.ts, a new test file of at most 50 lines that imports only vitest and src/projects/controlDocuments.ts; no src/, tests/helpers/, tests/fixtures/ or other test file changes, and the test needs no network, timer, child process, database or live service. Proof that this file passes and lints cleanly comes from the required CI jobs on the pull request's head, not from the Session, which cannot run them under headless validation.".
 - **Next:** Plan complete; every Action is done.
 - **Blockers:** None recorded by this settlement (Agent Ask auto-settle-arcadia-pin-bootstrap-plan-slug-27f609274cc3).
+
+## 2026-12-24 — Completed arcadia/prepared-step
+
+- **Did:** Completed Action arcadia/prepared-step from accepted evidence (Candidate af58c0a6748ca428b6c36a8938a21772dabdeb52).
+- **Result:** Every declared acceptance criterion was accepted as met: "[REQ-001] Given a step part with a prepared message, when the operator opens the step on a phone, then the message and who it is for show in full and can be edited, and one tap opens the phone's share sheet, or copies the text where sharing is unavailable. Arcadia never sends it. Expected proof: component tests for both paths and phone screenshots."; "[REQ-002] Given a coordinator writes or rewrites a step that asks the operator to contact someone, then it can attach the message and the recipient through the existing step rewrite, which keeps the earlier wording, and the operator can put that wording back. Expected proof: tests of attaching, rewriting and restoring."; "[REQ-003] Given the operator says they sent it, then the step leaves the next-step list until a named check-back date, says who it now waits for, and closes with one sentence saying nothing more is needed for now. This wait never counts as postponing. Closing the share sheet without sending changes nothing. Expected proof: tests of the list, the sentence, the postponement count and a cancelled share."; "[REQ-004] Given a step without a prepared message, or the flag off, then the step looks and behaves as it does today. Expected proof: existing step tests pass unchanged, plus a flag-off test.".
+- **Next:** Next ready Action in this inactive Plan: another-way.
+- **Blockers:** None recorded by this settlement (Agent Ask complete-operator-steps-prepared-step-2026-12-24).
+
+## 2026-12-24 — Completed arcadia/another-way
+
+- **Did:** Completed Action arcadia/another-way from accepted evidence (Candidate 4a4578ae2259b54465d666968d396047550a18a7).
+- **Result:** Every declared acceptance criterion was accepted as met: "[REQ-005] Given a step the operator has put off twice, when they open it, then beside Later it offers one different way forward: have the coordinator write the words, talk it through, or ask whether it is still needed. The existing return notice is unchanged and no second notice is sent. Expected proof: tests at zero, one and two postponements and a count of notices sent."; "[REQ-006] Given an open step, when the operator chooses Not doing it or Already done, then it closes with that reason in one tap, reusing the existing let-go and done records, can be undone, and is not offered again. Expected proof: tests for both reasons and for undo.".
+- **Next:** Next ready Action in this inactive Plan: prove-on-phone.
+- **Blockers:** None recorded by this settlement (Agent Ask complete-operator-steps-another-way-2026-12-24).
+
+## 2026-12-24 — Completed arcadia/prove-on-phone
+
+- **Did:** Completed Action arcadia/prove-on-phone from accepted evidence (Candidate 4ba084ca5e1fcd96be2da997218bcd15806495ed).
+- **Result:** Every declared acceptance criterion was accepted as met: "[REQ-007] The same labelled sample task is walked before and after at phone width. The new walk needs no words written by the operator and fewer taps than the old one. The sample is never presented as an observed result. Expected proof: the paired walk with tap and word counts in the pull request, and pictures kept in the private workspace."; "[REQ-008] Acting, Later, declining, and returning after someone else finished each end in the right state. An urgent decision still reaches the home screen first and keeps its notification while a prepared step waits. When records cannot be read, the home screen says it could not check and never says nothing needs the operator. Expected proof: an automated browser check for each case."; "[REQ-009] Sharing and the copy fallback work on the installed app's private network address on a real phone browser, or the pull request states exactly which part was not tested there. Expected proof: the recorded check.".
+- **Next:** Plan complete; every Action is done.
+- **Blockers:** None recorded by this settlement (Agent Ask complete-operator-steps-prove-on-phone-2026-12-24-v2).

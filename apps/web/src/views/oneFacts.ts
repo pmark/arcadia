@@ -1,0 +1,137 @@
+/**
+ * What the one calm screen and the rover world both stand on: the same reads,
+ * the same requests and the same "Not now", so the two can't disagree.
+ */
+import { useEffect, useRef, useState } from "react";
+import { dropFailedAnswers, useFailedAnswers } from "../client/answerSoon.ts";
+import { useBump, useOverHttp, useRead } from "../client/data.tsx";
+import { useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { usePrFlow } from "../client/prFlow.ts";
+import { useWorkPriority } from "../components/WorkPriority.tsx";
+import { frontsOf, withStopped } from "./one.ts";
+
+export function useOneFacts() {
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const priority = useWorkPriority();
+  const { view: flow, read: flowAnswer, act } = usePrFlow();
+  const overHttp = useOverHttp();
+  const connected = useHostReachable();
+  const fresh = useHomeReadsLive();
+  useHomeReadRetry(overHttp, useBump());
+  const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
+  const ready = !!portfolio.data && !!cards.data && priority.state !== "reading";
+  const { fronts: ranked, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
+  const fronts = ready ? withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []) : ranked;
+  // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
+  const unchecked = !!priority.data?.unread || flowAnswer === "failed";
+  return { portfolio, cards, priority, flow, flowAnswer, act, overHttp, connected, live, ready, fronts, held, unchecked };
+}
+
+const LATER_KEY = "arcadia.one.later";
+
+/**
+ * What was put off, and which of it the last full read didn't list. Kept on
+ * the device (localStorage), so closing the app forgets nothing; a tab
+ * without storage keeps it for this page.
+ */
+export interface LaterStore {
+  later: ReadonlySet<string>;
+  missed: ReadonlySet<string>;
+}
+
+let unsaved: LaterStore | null = null;
+
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : []);
+
+/** An older build kept a plain list for the tab only (sessionStorage); it is read once, then kept on the device. */
+export function loadLater(): LaterStore {
+  if (unsaved) return unsaved;
+  const parse = (storage: () => Storage): LaterStore | null => {
+    try {
+      const raw = storage().getItem(LATER_KEY);
+      if (raw === null) return null;
+      const kept = JSON.parse(raw) as unknown;
+      if (Array.isArray(kept)) return { later: new Set(strings(kept)), missed: new Set() };
+      const { later, missed } = (kept ?? {}) as { later?: unknown; missed?: unknown };
+      return { later: new Set(strings(later)), missed: new Set(strings(missed)) };
+    } catch {
+      return null;
+    }
+  };
+  const device = parse(() => localStorage);
+  if (device) return device;
+  const tab = parse(() => sessionStorage);
+  if (tab) saveLater(tab);
+  return tab ?? { later: new Set(), missed: new Set() };
+}
+
+function saveLater(store: LaterStore): void {
+  unsaved = store;
+  try {
+    localStorage.setItem(LATER_KEY, JSON.stringify({ later: [...store.later], missed: [...store.missed].filter((key) => store.later.has(key)) }));
+    sessionStorage.removeItem(LATER_KEY);
+    unsaved = null;
+  } catch {
+    // Storage off: it lasts while this page is open.
+  }
+}
+
+/**
+ * One full read's say on what was put off. A key it lists stays; a key it
+ * misses for the first time stays too, marked; only a second read in a row
+ * that misses it lets it go. So one read that comes back short brings
+ * nothing back to the front, and what is really over is still forgotten.
+ */
+export function pruneLater(store: LaterStore, listed: (key: string) => boolean): LaterStore {
+  const later = new Set<string>();
+  const missed = new Set<string>();
+  for (const key of store.later) {
+    if (listed(key)) later.add(key);
+    else if (!store.missed.has(key)) {
+      later.add(key);
+      missed.add(key);
+    }
+  }
+  const same = later.size === store.later.size && missed.size === store.missed.size && [...missed].every((key) => store.missed.has(key));
+  return same ? store : { later, missed };
+}
+
+/** What the operator put off with "Not now", kept on this device. `done` is a request just finished here, no longer in front. */
+export function useLater({ live, ready, cards, priority, fronts, flowAnswer }: ReturnType<typeof useOneFacts>, done: string | null = null): [ReadonlySet<string>, (next: ReadonlySet<string>) => void] {
+  const [store, setStore] = useState<LaterStore>(loadLater);
+  const open = cards.data;
+  // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
+  const keys = fronts.filter((item) => item.key !== done).map((item) => item.key).join("\n");
+  const failedKeys = useFailedAnswers();
+  const flowRead = flowAnswer === "ready";
+  // A record behind the order couldn't be read, so this read can't say what is over.
+  const short = !!priority.data?.unread;
+  /**
+   * What this answer says, so the same answer drawn twice (a render while the
+   * next read is still on its way) is counted once: what is in front, which
+   * requests are open, and when the host last looked at the order.
+   */
+  const answer = open ? `${keys}|${open.map((card) => card.id).sort().join(",")}|${priority.data?.observedAt ?? ""}` : null;
+  const counted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!live || !ready || !open || answer === null) return;
+    const now = new Set(keys.split("\n"));
+    const ids = new Set(open.map((card) => card.id));
+    if (failedKeys) dropFailedAnswers((key) => !now.has(key) && !ids.has(key));
+    if (short || counted.current === answer) return;
+    counted.current = answer;
+    setStore((kept) => {
+      // A request the host holds back for now is still open, so it stays put off.
+      // Finished changes are read apart from the rest: until then, not seeing them says nothing.
+      const next = pruneLater(kept, (key) => now.has(key) || ids.has(key.replace(/^card:/, "")) || (key === "merge" && !flowRead));
+      if (next !== kept) saveLater(next);
+      return next;
+    });
+  }, [live, ready, open, keys, failedKeys, flowRead, answer, short]);
+  return [store.later, (later) => {
+    const next = { later, missed: new Set([...store.missed].filter((key) => later.has(key))) };
+    setStore(next);
+    saveLater(next);
+  }];
+}

@@ -43,7 +43,7 @@ import type { LoopProject } from "./types.js";
 
 export const DRAFT_SCHEMA = "arcadia-project-draft-v1" as const;
 
-export const DRAFT_ITEM_KINDS = ["choice", "constraint", "suggestion", "artifact", "step"] as const;
+export const DRAFT_ITEM_KINDS = ["choice", "constraint", "suggestion", "artifact", "step", "idea"] as const;
 export type DraftItemKind = (typeof DRAFT_ITEM_KINDS)[number];
 
 /** Who changed the draft. The operator's surface, or a connected coding agent. */
@@ -364,6 +364,9 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">, isNewSu
     const item = state.items.get(op.id);
     result.itemIds.push(op.id);
     if (!item) throw new DraftRefusal("invalid", `No item ${op.id} in this draft.`);
+    if (isNewSubmit && item.kind === "idea" && (op.op !== "remove" || by.surface !== "operator")) {
+      throw new DraftRefusal("invalid", "A passing idea stays in your original words. Only you can remove it.");
+    }
     if (op.op === "remove") {
       if (item.removed) return;
       if (item.revision > base) throw new DraftRefusal("stale", `Item ${op.id} changed at revision ${item.revision}, after your base revision ${base}; read the draft again before removing it.`);
@@ -460,7 +463,7 @@ function checkAuthor(value: unknown): DraftAuthor {
   return author;
 }
 
-function checkOps(value: unknown, project: LoopProject): DraftOp[] {
+function checkOps(value: unknown, project: LoopProject, by: DraftAuthor): DraftOp[] {
   if (!Array.isArray(value) || value.length === 0) throw new DraftRefusal("invalid", "ops must be a non-empty list.");
   if (value.length > MAX_OPS) throw new DraftRefusal("invalid", `At most ${MAX_OPS} ops per request.`);
   return value.map((raw, index): DraftOp => {
@@ -477,6 +480,15 @@ function checkOps(value: unknown, project: LoopProject): DraftOp[] {
     };
     switch (op.op) {
       case "add": {
+        if (op.kind === "idea") {
+          extras(["op", "kind", "text"]);
+          if (by.surface !== "operator") throw new DraftRefusal("invalid", "Only the operator can keep a passing idea.");
+          if (typeof op.text !== "string" || !op.text.trim() || op.text.length > MAX_TEXT) {
+            throw new DraftRefusal("invalid", `Enter an idea of up to ${MAX_TEXT} characters.`);
+          }
+          if (redactSecrets(op.text) !== op.text) throw new DraftRefusal("invalid", "This looks like it contains a secret. Remove it before saving.");
+          return { op: "add", kind: "idea", text: op.text };
+        }
         extras(["op", "kind", "text", "ref", "refRevision", "source"]);
         if (!DRAFT_ITEM_KINDS.includes(op.kind as DraftItemKind)) throw new DraftRefusal("invalid", `${at}.kind must be one of ${DRAFT_ITEM_KINDS.join(", ")}.`);
         if (op.kind === "artifact" && op.ref === undefined) throw new DraftRefusal("invalid", `${at}: an artifact needs a ref.`);
@@ -549,12 +561,13 @@ export class ProjectDrafts {
   }
 
   /** The operator turns capture on or off for one scope of one Project. Off excludes it: nothing new is kept. */
-  setConsent(slug: string, scope: DraftScope, state: "on" | "off", via: string): DraftView {
+  setConsent(slug: string, scope: DraftScope, state: "on" | "off", via: string, first = false): DraftView {
     this.project(slug);
     if (!DRAFT_SCOPES.includes(scope)) throw new DraftRefusal("invalid", `scope must be ${DRAFT_SCOPES.join(" or ")}.`);
     if (state !== "on" && state !== "off") throw new DraftRefusal("invalid", "state must be on or off.");
     return withFileLock(this.file(slug), () => {
       const file = this.read(slug);
+      if (first && file.consent[scope]) return this.viewOf(file, null);
       file.consent[scope] = { state, at: this.clock().toISOString(), via };
       writeJsonAtomic(this.file(slug), file);
       return this.viewOf(file, null);
@@ -626,7 +639,7 @@ export class ProjectDrafts {
     const by = checkAuthor(raw?.by);
     if (typeof raw.requestId !== "string" || !REQUEST_ID.test(raw.requestId)) throw new DraftRefusal("invalid", "requestId must be 8 to 128 letters, digits, dots, dashes, colons or underscores.");
     if (!Number.isInteger(raw.baseRevision) || raw.baseRevision < 0) throw new DraftRefusal("invalid", "baseRevision must be a whole number of at least 0.");
-    const ops = checkOps(raw.ops, project);
+    const ops = checkOps(raw.ops, project, by);
     const base = raw.baseRevision;
     const fingerprint = fingerprintOf({ baseRevision: base, by, ops });
     const receipt = (outcome: DraftOutcome, revision: number | null, head: number, applied: ApplyResult, wrote: boolean): DraftReceipt => ({

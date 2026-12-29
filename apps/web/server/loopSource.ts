@@ -7,16 +7,24 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
-import { activeTasks, recentTasks } from "../src/design/activeTasks.ts";
+import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
+import { troublesOf } from "../../../src/loop/trouble.ts";
 import { rankReadyWork } from "../../../src/loop/workPriority.ts";
+import { triageLevels } from "../../../src/loop/triage.ts";
+import { withWorkStatus } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { projectSizes } from "./projectSize.ts";
+import { findProjectIcon, ICON_MAX_BYTES, iconCandidates, iconPathProblem, projectIconUrl, readProjectIcon } from "./projectIcon.ts";
 import {
+  ICON_AUTO,
+  ICON_NONE,
   OperatorError,
   artifactPath,
+  type ProjectIcons,
   type Board,
   type TaskAttempt,
   type BoardStep,
@@ -59,6 +67,7 @@ import {
   type TaskSession,
   type TaskStatus,
   type PortfolioVelocity,
+  type ReleasesView,
   type VelocityView,
   type StepRevisionInput,
   type StepPatch,
@@ -92,6 +101,9 @@ const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/w
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
+  protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
+  beginFocus?(input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["beginFocus"]>>>;
+  endFocus?(since: string): Awaited<ReturnType<NonNullable<OperatorSource["endFocus"]>>>;
   visions?: import("../../../src/loop/api.ts").LoopApi["visions"];
   visionCheckpoints?: import("../../../src/loop/api.ts").LoopApi["visionCheckpoints"];
   visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
@@ -107,7 +119,12 @@ export interface LoopApiLike {
   cardsWithWaitTiming?(query?: { project?: string; open?: boolean; limit?: number }): DecisionCard[];
   observeRequestWaits?(): void;
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard;
+  /** Brings back what is due before the order is read. */
+  refreshDue?(): void;
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
+  /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
+  triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean, since?: string | null): import("../../../src/loop/triage.ts").TriageView | null;
+  triagePass?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").Triage | null;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
@@ -170,6 +187,8 @@ export interface LoopApiLike {
   /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
   projectVelocity?(slug: string): VelocityView;
   portfolioVelocity?(): PortfolioVelocity;
+  /** Releases that reached customers, by week, and finished work still waiting (src/loop/releases.ts, finishedWaiting.ts). Optional, so an older loop still serves the rest. */
+  releaseWeeks?(): ReleasesView;
   /** Sessions opened directly in coding agents (src/loop/directSessions.ts). Optional, so an older loop still serves the rest. A record only: no verb here starts or changes work. */
   directSessions?: {
     refresh(opts?: { maxAgeMs?: number }): DirectSessionsView;
@@ -200,6 +219,8 @@ export type BoardLauncher = (code: string, expectedRevision?: string, requestKey
 export type ConversationStarter = (slug: string, input: ConversationTaskInput) => Promise<{ task: { id: string } }>;
 /** Starts a ready conversation task again (LoopApi.restartConversationTask with the host's launcher). */
 export type ConversationRestarter = (slug: string, taskId: string) => Promise<{ task: { id: string } }>;
+/** Puts a fresh worker on work that stopped with nobody on it (LoopApi.retryStopped with the host's launcher). */
+export type TaskRetrier = (slug: string, taskId: string) => Promise<unknown>;
 /** Stops a conversation task's worker and sets it aside (LoopApi.stopConversationTask with the host's launcher). */
 export type TaskStopper = (slug: string, taskId: string) => Promise<unknown>;
 /** Starts the project's Detect services worker (LoopApi.detectServices with the host's launcher). */
@@ -213,6 +234,10 @@ export interface LoopSourceOptions {
   portfolio?: { id: string; title: string; brand: Brand | null };
   /** Override per-Project brand; default reads <repo>/docs/design/theme.json. */
   brandFor?: (project: LoopProject) => Brand | null;
+  /** Override how a Project's code is measured; default the files git tracks in its folder (projectSize.ts). */
+  sizeOf?: (repoPath: string) => import("../src/contract/operator.ts").ProjectSize | null;
+  /** Override where a Project's own icon is looked for; default its folder (projectIcon.ts). */
+  iconRoot?: (project: LoopProject) => string;
   now?: () => Date;
   /** Absent (the default): Launch is refused with the reason below. */
   launch?: BoardLauncher;
@@ -220,6 +245,8 @@ export interface LoopSourceOptions {
   start?: ConversationStarter;
   stop?: TaskStopper;
   restart?: ConversationRestarter;
+  /** Present only when launching is on, on a loop that has it: "Try again" on stopped work. */
+  retry?: TaskRetrier;
   /** Present only when launching is on, on a loop that has it: Detect services in Where it runs. */
   detect?: ServicesDetector;
   /** Development services the host's own file lets a tap start (devServices.ts). Absent: no Start on any link. */
@@ -239,6 +266,8 @@ export interface LoopSourceOptions {
   refreshEveryMinutes?: number;
   /** Serve the New project flow (on unless the host sets ARCADIA_NEW_PROJECT=0). */
   newProjects?: boolean;
+  /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): messages to share and wording to put back show on the operator's own steps. */
+  preparedSteps?: boolean;
   /** Where the operator's last visit is kept (server/visits.ts). Absent: in memory, lost on restart. */
   visitsFile?: string;
   /** The workspace asset store (<workspace>/assets). Present: Docs lists and opens the Project's draft reports kept there. */
@@ -274,6 +303,25 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const threads = opts.threadsFile ? new ThreadStore(opts.threadsFile) : null;
   const visits = new VisitStore(opts.visitsFile);
   const brandFor = opts.brandFor ?? ((p: LoopProject) => readTheme(p.repoPath));
+  const iconRoot = opts.iconRoot ?? ((p: LoopProject) => p.repoPath);
+  // The Project's own app icon, by address; a fault in its folder is no icon, never a broken room.
+  const iconFor = (p: LoopProject): string | null => {
+    try {
+      const file = findProjectIcon(iconRoot(p), p.settings.icon);
+      return file ? projectIconUrl(p.slug, file) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const sizeAt = opts.sizeOf ?? projectSizes();
+  // Kept by Project too: one whose record can't be read right now has not shrunk.
+  const checkouts = new Map<string, string>();
+  const sizeOf = (slug: string, repoPath?: string) => {
+    if (repoPath) checkouts.set(slug, repoPath);
+    const at = checkouts.get(slug);
+    return at ? sizeAt(at) : null;
+  };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
   // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
@@ -366,7 +414,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       ? guard(() => api.board!())
       : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
     // An older loop's view has no refresh times.
-    return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState };
+    return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState, ...(opts.preparedSteps ? { preparedSteps: true } : {}) };
   };
   /** A Project's board steps, for naming its step threads; none when the board can't be read (a step's thread is then titled by its code). */
   const projectSteps = (slug: string): BoardStep[] => {
@@ -428,14 +476,26 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     portfolio: () =>
       Promise.resolve().then((): Portfolio => {
-        const cards = api.listCards({ open: true });
+        const needsYou = new Set<string>();
+        const failedCards = new Map<string, DecisionCard[]>();
+        for (const card of api.listCards()) {
+          if (needsYouNow(card)) needsYou.add(card.project);
+          if (card.kind !== "failed") continue;
+          const group = failedCards.get(card.project);
+          if (group) group.push(card);
+          else failedCards.set(card.project, [card]);
+        }
+        // The shared switch, not this process's own flag: the timer's process may be the one that tries again.
+        const switches = api.switches?.();
+        const loopOn = !!switches?.enabled && !switches.killed;
         const projects: ProjectSummary[] = (api.readableProjects?.() ?? api.listProjects()).map((s) => {
           if (s.unavailable) return {
-            slug: s.slug, title: s.title, brand: null, summary: s.unavailable, unavailable: s.unavailable,
-            health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null
+            slug: s.slug, title: s.title, brand: null, icon: null, summary: s.unavailable, unavailable: s.unavailable,
+            health: "unknown", openCards: s.openCards, counts: s.counts, paused: false, lastActivityAt: null,
+            size: sizeOf(s.slug),
+            milestoneEvidence: { status: "unknown" }
           };
           const p = project(s.slug);
-          const needsYou = cards.some((c) => c.project === s.slug && needsYouNow(c));
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
           const wait = !p.settings.paused && active && s.counts.ready > 0 ? s.blockedBy : null;
           const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
@@ -444,17 +504,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             slug: s.slug,
             title: s.title,
             brand: brandFor(p),
+            icon: iconFor(p),
+            size: sizeOf(s.slug, p.repoPath),
             summary: p.settings.paused ? "Paused." : (wait ?? active?.outcome ?? s.blockedBy ?? "Nothing planned."),
             summaryIsWait: !!wait,
-            health: needsYou ? "attention" : projectHealth(p),
+            health: needsYou.has(s.slug) ? "attention" : projectHealth(p),
             openCards: s.openCards,
             counts: s.counts,
             paused: p.settings.paused,
             lastActivityAt: times.at(-1) ?? null,
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
             recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
+            tries: triesOf(p.tasks),
+            troubles: troublesOf(p as Parameters<typeof troublesOf>[0], failedCards.get(p.slug) ?? [], loopOn),
             plans: planCounts(p),
-            lastDone: lastFinished(p.tasks)
+            lastDone: lastFinished(p.tasks),
+            milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -477,7 +542,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         const p = api.readableProject ? guard(() => api.readableProject!(slug)) : project(slug);
         const launchers = opts.devServices?.list(slug) ?? [];
-        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
+        return { ...p, tasks: p.tasks.map(withProgress), brand: brandFor(p), icon: iconFor(p), found: foundLinks(p.repoPath, p.title), ...(launchers.length ? { launchers } : {}) };
       }),
 
     personas: () =>
@@ -533,13 +598,28 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
+    ...(api.protectedFocus && api.beginFocus && api.endFocus ? {
+      protectedFocus: () => Promise.resolve().then(() => guard(() => api.protectedFocus!())),
+      beginFocus: (input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]) => Promise.resolve().then(() => guard(() => api.beginFocus!(input))),
+      endFocus: (since: string) => Promise.resolve().then(() => guard(() => api.endFocus!(since)))
+    } : {}),
     workPriority: () => Promise.resolve().then(() => {
+      // The first look on the day a step comes back must already offer it: "nothing needs you" can't wait for the next board read.
+      try {
+        api.refreshDue?.();
+      } catch {
+        // Another write holds the board: the order still answers from what is there, and the next read brings it back.
+      }
       const snapshot = api.workSnapshot?.();
       if (!snapshot) return null;
       const { projects, historyReadable } = snapshot;
       const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-      return rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable);
+      // With triage on, its importance leads the order; off, the order is as it was.
+      const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
+      return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined), snapshot);
     }),
+
+    triage: (since) => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch, since) ?? null),
 
     cards: (o) => Promise.resolve().then(() => {
       const query = { project: o?.project, open: o?.open === true ? true : undefined };
@@ -690,7 +770,39 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         })
       ),
     // The Settings view: every row writes through the loop's own verbs and checks.
-    updateSettings: (slug, patch) => Promise.resolve().then(() => guard(() => api.updateSettings(slug, patch))),
+    updateSettings: (slug, patch) =>
+      Promise.resolve().then(() => {
+        // A chosen icon file must be an icon inside the Project's own folder before it is kept.
+        const icon = patch.icon?.trim().replace(/\\/g, "/");
+        if (icon && icon !== ICON_AUTO && icon !== ICON_NONE) {
+          const problem = iconPathProblem(icon);
+          if (problem) throw new OperatorError("invalid", problem);
+          if (!findProjectIcon(iconRoot(project(slug)), icon))
+            throw new OperatorError("invalid", `${icon} isn't an image inside the project's folder (at most ${ICON_MAX_BYTES / 1024} KB).`);
+        }
+        return guard(() => api.updateSettings(slug, icon ? { ...patch, icon } : patch));
+      }),
+    projectIcons: (slug) =>
+      Promise.resolve().then((): ProjectIcons => {
+        const p = project(slug);
+        const root = iconRoot(p);
+        const choice = p.settings.icon?.trim() || ICON_AUTO;
+        const current = findProjectIcon(root, choice);
+        return {
+          choice,
+          current: current ? { path: current.path, url: projectIconUrl(p.slug, current) } : null,
+          found: iconCandidates(root, { fresh: true }).map((f) => ({ path: f.path, url: projectIconUrl(p.slug, f, true) }))
+        };
+      }),
+    readProjectIcon: async (slug, path) => {
+      let p: LoopProject;
+      try {
+        p = api.getProject(slug);
+      } catch {
+        return null;
+      }
+      return readProjectIcon(iconRoot(p), p.settings.icon, path ?? null);
+    },
     moveProject: (slug, input) =>
       guardAsync(async () => {
         if (!api.moveProject) throw new OperatorError("unavailable", "This loop can't move a project's folder yet; update the Arcadia checkout.");
@@ -896,6 +1008,18 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       return task;
     },
 
+    retryTask: async (slug, taskId) => {
+      if (!opts.retry) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
+      const task = project(slug).tasks.find((t) => t.id === taskId);
+      if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      try {
+        await opts.retry(slug, taskId);
+      } catch (error) {
+        throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+      }
+      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
+    },
+
     ...(opts.devServices
       ? {
           openDevService: async (slug: string, service: string) => {
@@ -980,11 +1104,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const at = now();
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
         const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
-        const judgments = api.visionCheckpoints?.judgmentLines() ?? [];
+        const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
         if (judgments.length === 0) return brief;
         return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
       }),
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true, input?.through))),
+
+    milestoneRecap: (slug, since) => api.visionCheckpoints?.milestoneRecap(slug, since) ?? [],
+    claimMoment: async (input, context) => api.visionCheckpoints?.claimMoment(input, context ?? { preferred: false, preferredPresent: false })
+      ?? { status: "recap-only", win: input.win, reason: "unavailable" },
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions
@@ -1009,6 +1137,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }
       : {}),
 
+    ...(api.releaseWeeks ? { releases: () => Promise.resolve().then(() => guard(() => api.releaseWeeks!())) } : {}),
+
     doc: (slug, path) =>
       Promise.resolve().then(() => {
         const p = project(slug);
@@ -1028,8 +1158,11 @@ const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia
 const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
 
 function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
-  const { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
-  return { digestEveryMinutes, appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {}) };
+  const { digestEveryMinutes, quietNights, triage, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
+  return {
+    digestEveryMinutes, ...(quietNights === undefined ? {} : { quietNights }), ...(triage === undefined ? {} : { triage }),
+    appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {})
+  };
 }
 
 function switchView(s: { enabled: boolean; killed: boolean; flag: boolean }): LoopSwitch {

@@ -20,6 +20,7 @@ import path from "node:path";
 import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings, type PersonaId } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
+import type { FocusRecap, FocusRecord } from "./focusFirewall.js";
 import { cardWaitScopes, trackCardWaitScopes, trackTaskWaitContinuity } from "./waitContinuity.js";
 
 export const DEFAULT_SETTINGS: LoopProjectSettings = {
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: LoopProjectSettings = {
 
 /** A longer gap between two watches of the workers is a sleep (or nobody watching), not a quiet worker. */
 export const WATCH_GAP_MINUTES = 20;
+export const WATCH_PROCESS_STARTED_AT = Date.now() - process.uptime() * 1000;
 
 /** True while a process with this id exists on this host. */
 export function processAlive(pid: number): boolean {
@@ -50,6 +52,8 @@ export interface CardsFile {
   schema: typeof LOOP_SCHEMA;
   cards: DecisionCard[];
   batches: CardBatch[];
+  focus?: FocusRecord;
+  lastFocusRecap?: { since: string; recap: FocusRecap };
 }
 
 export interface LoopDiscordConfig {
@@ -64,6 +68,10 @@ export interface LoopConfig {
   enabled: boolean;
   /** New cards wait for one digest per window; 0 sends one per tick. */
   digestEveryMinutes: number;
+  /** Hold pings that can wait from 10 PM to 7 AM (quietNights.ts). Absent means on. */
+  quietNights?: boolean;
+  /** Prioritize open work with triage. Absent means on. */
+  triage?: boolean;
   discord: LoopDiscordConfig;
   /** Phone push (ntfy, Pushover), beside or instead of Discord. All off by default. */
   push: LoopPushConfig;
@@ -277,7 +285,7 @@ export class LoopStore {
    * watching), and a sleeping host suspends its workers too, so the quiet
    * clock restarts at this watch instead of counting the sleep.
    */
-  observeWatch(now: Date = new Date(), watchGapMinutes = WATCH_GAP_MINUTES): Date {
+  observeWatch(now: Date = new Date(), watchGapMinutes = WATCH_GAP_MINUTES, processStartedAt = WATCH_PROCESS_STARTED_AT): Date {
     const file = path.join(this.stateDir, "watch.json");
     let stored: { lastWatchAt?: string; watchingSince?: string } = {};
     try {
@@ -290,6 +298,16 @@ export class LoopStore {
     const gap = now.getTime() - last;
     const watchingSince = Number.isNaN(last) || Number.isNaN(since) || gap > watchGapMinutes * 60_000 || gap < 0 ? now : new Date(since);
     writeJsonAtomic(file, { lastWatchAt: now.toISOString(), watchingSince: watchingSince.toISOString() });
+    if (this.readCards().focus) this.updateCards(({ focus }) => {
+      if (!focus) return;
+      const at = now.toISOString();
+      const from = focus.lastWatch ?? focus.since;
+      if (at <= from) return;
+      const previous = focus.lastWatch ? Date.parse(focus.lastWatch) : last;
+      const restarted = previous < processStartedAt && processStartedAt <= now.getTime();
+      if (!Number.isFinite(previous) || restarted || now.getTime() - Date.parse(from) > watchGapMinutes * 60_000) focus.gaps.push({ from, to: at });
+      focus.lastWatch = at;
+    });
     return watchingSince;
   }
 
