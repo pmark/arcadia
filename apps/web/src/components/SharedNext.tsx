@@ -106,7 +106,7 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
             {available === null && <p className="t-small">Recorded customer harm comes first. The host's order uses triage when enabled, then what work waits, consequence date, time ready, effort, readiness and project turns.</p>}
             <label>
               Time available for this block
-              <select value={available ?? ""} onChange={(event) => setAvailable(event.target.value ? Number(event.target.value) : null)}>
+              <select className="select" value={available ?? ""} onChange={(event) => setAvailable(event.target.value ? Number(event.target.value) : null)}>
                 <option value="">No time limit</option>
                 {[5, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
               </select>
@@ -120,7 +120,7 @@ export function SharedNext({ project = null, pause = true }: { project?: string 
               }}>
                 <label>
                   Your first step
-                  <select value={selected} onChange={(event) => setSelection(event.target.value)}>
+                  <select className="select" value={selected} onChange={(event) => setSelection(event.target.value)}>
                     <option value="">Choose work</option>
                     {data.ranked.map((work) => <option key={work.id} value={work.id}>{work.title} · {data.statuses?.find(({ project }) => project === work.project)?.title ?? work.project}</option>)}
                   </select>
