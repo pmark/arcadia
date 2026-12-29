@@ -1681,8 +1681,8 @@ function lookPiece(name: string, args: string[], where: Where): Piece {
     // Any word may be the filter once --arg and --argjson take theirs, so every word is read for it.
     if (plain.some((word) => /\benv\b|\$ENV|\$__loc__|input_filename/.test(word))) return { kind: "keys" };
     files = plain.slice(1);
-    // "… | jq -r '.name'": sorts out what comes in, and reads no file.
-    if (plain.length === 1 && flags.every((flag) => /^-[rceS]{1,4}$|^--(raw-output|compact-output)$/.test(flag)) && GH_JQ.test(plain[0]) && !/\b(import|include|inputs?|debug)\b/.test(plain[0])) return { kind: "look", routine: true };
+    // "… | jq -r '.name'": sorts out what comes in, and reads no file. "jq -r '.name' package.json" reads its own.
+    if (plain.length >= 1 && flags.every((flag) => /^-[rceS]{1,4}$|^--(raw-output|compact-output)$/.test(flag)) && GH_JQ.test(plain[0]) && !/\b(import|include|inputs?|debug)\b/.test(plain[0])) return files.length > 0 ? routineRead(files, where) : { kind: "look", routine: true };
   }
   return readPaths(files, where);
 }
@@ -1706,7 +1706,7 @@ const KEY_SEARCH_MAX = 20_000;
  * a key with one of those endings ("credentials.ts", ".env.ts"): ignored or
  * hidden, the pattern would still open it. Skips the folders rg skips.
  */
-function keyWithin(place: string): boolean {
+function keyWithin(place: string, anyEnding = false): boolean {
   const waiting = [place];
   let seen = 0;
   while (waiting.length > 0) {
@@ -1722,7 +1722,7 @@ function keyWithin(place: string): boolean {
       if ((seen += 1) > KEY_SEARCH_MAX) return true;
       if (entry.isDirectory()) {
         if (!entry.name.startsWith(".") && entry.name !== "node_modules") waiting.push(path.join(folder, entry.name));
-      } else if (RG_ONLY_ENDING.test(entry.name) && secretFile(entry.name)) return true;
+      } else if ((anyEnding || RG_ONLY_ENDING.test(entry.name)) && secretFile(entry.name)) return true;
     }
   }
   return false;
@@ -1734,6 +1734,7 @@ function rgPiece(args: string[], where: Where): Piece {
   let listing = false;
   let explicitPattern = false;
   let only = false;
+  let anyEnding = false;
   let options = true;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -1756,6 +1757,12 @@ function rgPiece(args: string[], where: Where): Piece {
       if (RG_NUMBER.test(flag) && DIGITS.test(value)) continue;
       if (RG_TYPE.test(flag) && /^\w{1,20}$/.test(value)) continue;
       // Any other positive glob can override ignore rules and expose ignored or hidden files.
+      // "*.ts*" also matches what comes after ("a.ts.pem"), so every file named like a key counts, whatever its ending.
+      if (RG_GLOB.test(flag) && /^\*\.(ts|js|md)\*$/.test(value)) {
+        only = true;
+        anyEnding = true;
+        continue;
+      }
       if (RG_GLOB.test(flag) && value.length <= 120 && !value.includes("..") && (expandBraceWord(value) ?? [""]).every((name) => RG_ONLY.test(name) && RG_ONLY_ENDING.test(name) && !secretFile(name))) {
         only = true;
         continue;
@@ -1771,7 +1778,7 @@ function rgPiece(args: string[], where: Where): Piece {
   if (!listing && !explicitPattern && positional.length === 0) return { kind: "unknown" };
   const named = listing || explicitPattern ? positional : positional.slice(1);
   const files = named.length ? named : ["."];
-  if (only && files.some((file) => routinePlaces(file, where)?.some((place) => keyWithin(path.join(where.root!, place))) ?? true)) return lookPiece("rg", args, where);
+  if (only && files.some((file) => routinePlaces(file, where)?.some((place) => keyWithin(path.join(where.root!, place), anyEnding)) ?? true)) return lookPiece("rg", args, where);
   return routineRead(files, where);
 }
 
@@ -1784,6 +1791,7 @@ function arcadiaRead(args: string[], where: Where): boolean {
   if (args.length >= 1 && (args.at(-1) === "--help" || args.at(-1) === "-h") && args.slice(0, -1).every((arg) => /^[a-z][a-z0-9-]{0,40}$/.test(arg))) return true;
   if (args.length === 3 && args[0] === "work" && args[1] === "monitor") return args[2] === "--no-pull-requests";
   // Read-only views, with no flag that points them at another workspace or Project.
+  if (args[0] === "workspace" && args[1] === "resolve") return args.slice(2).every((arg) => arg === "--json");
   if (args[0] === "loop" && args[1] === "status") return args.slice(2).every((arg) => arg === "--json");
   if (args[0] === "agent-ask" && args[1] === "vision") return args.slice(2).every((arg) => arg === "--json");
   if (args[0] === "design" && args[1] === "check") {
@@ -2768,7 +2776,7 @@ const GIT_TEMPLATES: Record<string, Template> = {
   status: { flags: /^(-s|--short|-b|--branch|-sb|-bs|--long|--porcelain(=v[12])?|-uno|--untracked-files=(no|normal|all))$/ },
   diff: { flags: /^(--stat|--shortstat|--numstat|--name-only|--name-status|--cached|--staged|--check|--no-color|--color(=(always|never|auto))?|-w|--ignore-all-space|--quiet|--exit-code|--diff-filter=[ACDMRTUXBacdmrtuxb]{1,9}|-U\d{1,3}|--unified=\d{1,3}|--no-ext-diff)$/ },
   log: {
-    flags: /^(--oneline|-\d{1,4}|-n\d{1,4}|--max-count=\d{1,4}|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--no-decorate|--all|--reverse|--no-merges|--merges|--first-parent|--abbrev-commit|--no-color|--grep=[\w #.:-]{1,80}|--date=(short|iso|relative|local)|--(format|pretty)=[\w%:()<>|.,\- ]{0,80}|--(since|until)=[\w.:-]{1,40})$/,
+    flags: /^(--oneline|-\d{1,4}|-n\d{1,4}|--max-count=\d{1,4}|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--no-decorate|--all|--reverse|--no-merges|--merges|--first-parent|--full-history|-m|--abbrev-commit|--no-color|--grep=[\w #.:-]{1,80}|--date=(short|iso|relative|local)|--(format|pretty)=[\w%:()<>|.,\- ]{0,80}|--(since|until)=[\w.:-]{1,40})$/,
     valued: { "-n": DIGITS }
   },
   show: { flags: /^(--stat|--shortstat|--name-only|--name-status|--oneline|--no-patch|-s|--quiet|--abbrev-commit|--no-color|--(format|pretty)=[\w%:()<>|.,\- ]{0,80})$/ },

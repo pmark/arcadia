@@ -1116,6 +1116,7 @@ describe("plain-language asks", () => {
         "env npm_config_cache=/private/tmp/npm-cache npm test", "env npm_config_cache=/tmp/npm-cache npm test -- --runInBand src/a.test.ts -t 'the npm package has everything'", "npm test -- --testNamePattern 'saves a game' src/a.test.ts",
         "env npm_config_cache=/tmp/npm-cache npm pack --dry-run --json --ignore-scripts", "uname -s", "arch", "gh api /repos/pmark/arcadia/actions/jobs/161409262283/logs",
         // Look-ups and notes that raised cards or were turned down on December 28.
+        "git log --full-history -m --oneline HEAD..origin/main -- src", "rg -n x src -g '*.ts*' | cut -c1-210", "jq -r '.scripts' package.json", "arcadia workspace resolve",
         "rg -n 'a|b' src/ma* | tail -65", "rg -l x src/*.ts notes.t*", "ls src/m*", "wc -l src/*.ts", "git ls-remote --heads origin main", "test -x src/main.ts", "mise which node; mise which pnpm", "ls src | cut -c 1,5-9",
         "git remote get-url origin", "rg -n x src --glob '*.{ts,tsx}'", "rg -n x src/main.ts | cut -c 1-190 | head -24", "gh issue list --repo pmark/arcadia --state all --search 'Chromium system dependencies' --limit 10",
         "test -d src && test -s src/main.ts", "test -s /tmp/pr-body.md", "ps -axo pid,ppid,state,etime,%cpu,comm | rg 'node|pnpm' | tail -9", "git diff --name-only --diff-filter=U", "git log --oneline --all --grep='#3882' -4",
@@ -1151,6 +1152,7 @@ describe("plain-language asks", () => {
         "arcadia loop releases check", "arcadia loop releases watch arcadia --clear", "arcadia loop releases import arcadia", "arcadia loop releases --state-dir /x",
         "env npm_config_cache=/Users/op/x npm test", "npm_config_cache=/tmp/../etc npm test", "npm_config_registry=http://x npm test", "env npm test", "date -Iseconds 01010101",
         // A pattern the shell fills in: with a key, a link out, a hidden file or an option among its names, or from a folder that isn't known.
+        "jq . star/credentials.json", "jq . /etc/hosts", "jq env package.json", "jq -f src/main.ts package.json", "rg x star -g '*.ts*'", "rg x star -g '*.p*'", "arcadia workspace resolve /x", "arcadia workspace use x",
         "rg x star/*", "cat star/c*", "cat star/l*", "cat dots/*", "cat dash/*", "ls *", "cd src && rg x ma*", "cat src/../ma*", "cat /etc/ho*", "cat ~/x*", "cat src/nothing*", "cat 'src/'ma*", "cat */main.ts", "cp src/ma* src/copied", "node src/ma*", "rm src/ma*",
         "git ls-remote https://github.com/x/y", "git ls-remote", "git ls-remote --upload-pack=x origin", "mise install node", "ps -axo pid,", "test -x /usr/bin/x",
         "git remote get-url --all origin", "git remote get-url ../x", "rg -n x src --glob '*.{ts,env}'", "rg -n x src --glob '{.env,a.ts}'", "gh issue list --repo pmark/arcadia --search 'x repo:someone/else'",
