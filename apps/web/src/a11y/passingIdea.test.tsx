@@ -110,7 +110,7 @@ it("keeps typed and spoken ideas on the project's shelf while the focus stays op
 
     handler = makeHandler(new LoopApi(dir));
     await render(<PassingIdeasOnShelf project={project} />);
-    expect(Array.from(host.querySelectorAll("li"), (item) => item.textContent)).toEqual([spoken, original]);
+    expect(Array.from(host.querySelectorAll("[data-idea-text]"), (item) => item.textContent)).toEqual([spoken, original]);
 
     const other = { slug: "other", title: "Other" };
     api.registerProject({ ...other, repoPath: path.join(dir, other.slug) });

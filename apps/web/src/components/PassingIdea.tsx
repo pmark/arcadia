@@ -2,44 +2,61 @@ import { useEffect, useId, useRef, useState } from "react";
 import { draftClient, draftRequestId, DraftWriteError } from "../client/drafts.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { listenOnce, localRecognition, recognitionAvailable, type Listening } from "../voice/speech.ts";
-import type { DraftItem, DraftView } from "../contract/drafts.ts";
+import type { DraftView } from "../contract/drafts.ts";
 
 /** `beside`: the step it was kept beside (its task id or pull request URL), so the step's working record finds it (views/workingRecord.ts). */
 type Project = { slug: string; title: string; beside?: string };
 const RETURN = "It comes back when you open the back burner.";
 
-function terms(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
-}
-
-/** Match only records on this project's shelf, without calling a model. */
-function relatedIdeas(item: DraftItem, shelf: DraftItem[]): DraftItem[] {
-  const words = terms(item.text);
-  return shelf
-    .filter((other) => other.id !== item.id)
-    .map((other) => ({ other, shared: [...terms(other.text)].filter((word) => words.has(word)).length }))
-    .filter(({ shared }) => shared >= 2)
-    .sort((a, b) => b.shared - a.shared)
-    .slice(0, 3)
-    .map(({ other }) => other);
-}
-
-function Ideas({ view, saved }: { view: DraftView; saved?: string | null }) {
+/**
+ * The shelf's ideas, newest first, each with the ideas the host recorded as
+ * related (src/loop/drafts.ts relatedIdeaIds). The links come from the host's
+ * records, so they read the same after closing, a reload or on another
+ * device. Drop takes one idea off the shelf; Bring back returns it with its
+ * links. Nothing else changes.
+ */
+function Ideas({ project, view, onView }: { project: Project; view: DraftView; onView: (view: DraftView | null) => void }) {
   const prefix = useId();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
   const ideas = view.design.items.filter((item) => item.kind === "idea").reverse();
-  if (!ideas.length) return <p className="t-small">No passing ideas saved here.</p>;
-  const current = ideas.find((item) => item.id === saved);
+  const byId = new Map(ideas.map((item) => [item.id, item]));
+  const dropped = view.design.droppedIdeas ?? [];
+
+  async function change(op: "remove" | "restore", id: string) {
+    setBusy(true);
+    setNote("");
+    try {
+      await draftClient.submit(project.slug, view.revision, [{ op, id }]);
+      onView(await draftClient.read(project.slug).catch(() => null));
+    } catch (error) {
+      setNote(error instanceof DraftWriteError ? error.message : "Couldn’t change the back burner. Nothing was changed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <>
-    {current && relatedIdeas(current, ideas).map((item) =>
-      <p key={item.id}><a href={`#${prefix}-${item.id}`} onClick={(event) => {
-        event.preventDefault();
-        const target = document.getElementById(`${prefix}-${item.id}`);
-        target?.focus();
-      }}>Related idea · {item.text}</a></p>
-    )}
-    <ul className="stack">
-      {ideas.map((item) => <li key={item.id} id={`${prefix}-${item.id}`} tabIndex={-1} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.text}</li>)}
-    </ul>
+    {ideas.length === 0 && <p className="t-small">No passing ideas saved here.</p>}
+    {ideas.length > 0 && <ul className="stack">
+      {ideas.map((item) => <li key={item.id} data-idea className="stack">
+        <span id={`${prefix}-${item.id}`} data-idea-text tabIndex={-1} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.text}</span>
+        {(item.related ?? []).map((id) => byId.get(id)).filter((other) => other !== undefined).map((other) =>
+          <a key={other.id} className="t-small" href={`#${prefix}-${other.id}`} onClick={(event) => {
+            event.preventDefault();
+            document.getElementById(`${prefix}-${other.id}`)?.focus();
+          }}>Related idea · {other.text}</a>
+        )}
+        <span><button type="button" className="btn btn-quiet" disabled={busy} aria-label={`Drop idea: ${item.text}`} onClick={() => void change("remove", item.id)}>Drop</button></span>
+      </li>)}
+    </ul>}
+    {dropped.length > 0 && <ul className="stack" aria-label="Dropped ideas">
+      {dropped.map((item) => <li key={item.id}>
+        <span className="t-small" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>Dropped · {item.text}</span>{" "}
+        <button type="button" className="btn btn-quiet" disabled={busy} aria-label={`Bring back idea: ${item.text}`} onClick={() => void change("restore", item.id)}>Bring back</button>
+      </li>)}
+    </ul>}
+    {note && <p role="status">{note}</p>}
   </>;
 }
 
@@ -56,7 +73,7 @@ export function PassingIdeasOnShelf({ project }: { project: Project }) {
   }, [project.slug]);
   return <div className="stack">
     <h3>Passing ideas · {project.title}</h3>
-    {view ? <Ideas view={view} /> : <p role="status">{view === null ? "Could not read saved ideas." : "Reading saved ideas…"}</p>}
+    {view ? <Ideas project={project} view={view} onView={setView} /> : <p role="status">{view === null ? "Could not read saved ideas." : "Reading saved ideas…"}</p>}
   </div>;
 }
 
@@ -81,7 +98,6 @@ function IdeaBox({ project, close }: { project: Project; close: () => void }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
-  const [saved, setSaved] = useState<string | null>(null);
   const [view, setView] = useState<DraftView | null>(null);
   const [shelf, setShelf] = useState(false);
   const attempt = useRef<{ words: string; id: string } | null>(null);
@@ -104,12 +120,10 @@ function IdeaBox({ project, close }: { project: Project; close: () => void }) {
     if (attempt.current?.words !== text) attempt.current = { words: text, id: draftRequestId() };
     setBusy(true);
     setNote("");
-    setSaved(null);
     try {
       // An add has no dependency on the current draft revision. An id is reused if its reply was lost.
-      const receipt = await draftClient.submit(project.slug, 0, [{ op: "add", kind: "idea", text, ...(project.beside ? { ref: project.beside } : {}) }], attempt.current.id);
+      await draftClient.submit(project.slug, 0, [{ op: "add", kind: "idea", text, ...(project.beside ? { ref: project.beside } : {}) }], attempt.current.id);
       attempt.current = null;
-      setSaved(receipt.itemIds[0] ?? null);
       setWords("");
       setAsking(false);
       setNote(`Saved to ${project.title}’s back burner. ${RETURN}`);
@@ -188,7 +202,7 @@ function IdeaBox({ project, close }: { project: Project; close: () => void }) {
         <button type="button" className="btn" onClick={() => void answer(true)}>Allow capture</button>
         <button type="button" className="btn" onClick={() => void answer(false)}>Don't allow</button>
       </fieldset>}
-      {shelf && view ? <Ideas view={view} saved={saved} /> : <button type="button" className="btn btn-quiet" disabled={busy || hearing} onClick={() => {
+      {shelf && view ? <Ideas project={project} view={view} onView={setView} /> : <button type="button" className="btn btn-quiet" disabled={busy || hearing} onClick={() => {
         setShelf(true);
         void draftClient.read(project.slug).then(setView, () => setView(null));
       }}>Open {project.title}’s back burner</button>}
