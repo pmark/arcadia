@@ -89,7 +89,7 @@ export function OffDuty({ view, close, onBackToWork, stale, passive }: {
                 <label><input type="checkbox" checked={setup} onChange={(event) => setSetup(event.target.checked)} /> Broken Arcadia setup, including overnight</label>
               </fieldset>
               <p>Quiet nights still follow the host's 10 PM to 7 AM schedule when enabled. Exceptions use the notification channels already set up.</p>
-              <div className="row">
+              <div className="row row-wrap">
                 <button className="btn" type="submit" disabled={busy || stale}>Go off duty</button>
                 <button className="btn" type="button" disabled={busy} onClick={close}>Cancel</button>
               </div>

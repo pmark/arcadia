@@ -54,6 +54,7 @@ export interface CardsFile {
   batches: CardBatch[];
   focus?: FocusRecord;
   resumeStep?: { code: string; project: string };
+  focusChoice?: import("./focusCommitment.js").FocusChoice;
   dailyGoal?: import("./dailyGoal.js").DailyGoal;
   dayFit?: import("./dayFit.js").DayFitRecord;
   offDuty?: import("./offDuty.js").OffDutyRecord;

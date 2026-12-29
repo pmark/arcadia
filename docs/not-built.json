@@ -2,6 +2,14 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-vision-m4-live-check",
+      "asked": "The check passes on real projects.",
+      "askedSource": "Vision M4: I am working on what matters, in the real app (vision-focus), Plan done-when",
+      "built": "Live Focus reads host project records, explains the recommendation, compares time budgets, and keeps the operator's choice. An integration test exercises the installed app's path with isolated host project records.",
+      "missing": "An observed M4 walkthrough on the operator's own installed app and projects.",
+      "status": "open"
+    },
+    {
       "id": "NB-live-product-response",
       "asked": "If a website or app your customers use stops working, Arcadia notices, treats it as the most important thing, and starts finding out why.",
       "askedSource": "Notice when a live product breaks, Plan outcome",

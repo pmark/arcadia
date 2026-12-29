@@ -130,4 +130,6 @@ export function withWorkStatus(rank: WorkPriority, snapshot: Pick<ReturnType<typ
 }
 
 /** What a host answers: older hosts send the order alone. */
-export type HostWorkPriority = WorkPriority & Partial<Pick<SharedWorkPriority, "observedAt" | "uncertain" | "unread" | "statuses">>;
+export type HostWorkPriority = WorkPriority & Partial<Pick<SharedWorkPriority, "observedAt" | "uncertain" | "unread" | "statuses">> & {
+  focusChoice?: import("./focusCommitment.js").FocusChoice | null;
+};

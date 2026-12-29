@@ -93,7 +93,7 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
         <Facts decision={decision} />
         {card ? <DecisionCardView card={card} project={summary} ask={false} compact />
           : openCards ? <p role="status">No longer open: answered or closed.</p> : <p>Reading the request…</p>}
-        {card && <div className="row">
+        {card && <div className="row row-wrap">
           {returnTimes().map(({ label, until }) => <button key={label} type="button" className="btn btn-quiet" disabled={busy}
             onClick={() => putOff(decision.cardId, until)}>{label}</button>)}
         </div>}

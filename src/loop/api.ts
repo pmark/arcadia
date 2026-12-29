@@ -362,6 +362,18 @@ export class LoopApi {
     return dailyGoal(this.store.readCards(), this.clock());
   }
 
+  focusChoice(): import("./focusCommitment.js").FocusChoice | null {
+    return this.store.readCards().focusChoice ?? null;
+  }
+
+  setFocusChoice(choice: import("./focusCommitment.js").FocusChoice | null) {
+    return this.store.updateCards((file) => {
+      if (choice) file.focusChoice = choice;
+      else delete file.focusChoice;
+      return choice;
+    });
+  }
+
   offDuty() {
     return offDutyView(this.store.readCards(), this.clock());
   }

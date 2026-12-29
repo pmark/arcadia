@@ -47,6 +47,9 @@ export interface WorkItem {
   consequenceAt: string | null;
   customerHarm?: string;
   waitingCost?: string;
+  impactAt?: string;
+  commitments?: string[];
+  humanOnly?: boolean;
   /** The minutes in `effort`, with zero for under a minute and null when unknown. */
   effortMinutes: number | null;
   /** The step's stated effort or a simple yes/no choice. Null when there is no estimate. */
@@ -292,6 +295,12 @@ function projectItems(input: ProjectReads, gate: Read<GateState>, killed: Read<b
       consequenceAt: Number.isFinite(consequence) ? new Date(consequence).toISOString() : null,
       customerHarm: primary?.customerHarm,
       waitingCost: permit ? "The worker's permission request expires without approval." : primary?.waitingCost,
+      impactAt: primary?.impactAt,
+      commitments: [...plans].flatMap((id) => {
+        const plan = plansById.get(id);
+        return plan?.approvedAt ? [plan.title] : [];
+      }),
+      humanOnly: outage ? undefined : card || move === "review-task" ? true : move === "do-step" ? owner === "operator" : undefined,
       effortMinutes: effort?.minutes ?? null,
       effort,
       changes: changesFor(tasks, linked, board),

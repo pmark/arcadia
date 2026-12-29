@@ -85,6 +85,8 @@ export interface BoardStep {
   completedProject?: string;
   /** Explicit time of a known consequence for delaying this step. */
   consequenceAt?: string;
+  /** Recorded time this work is expected to reach its intended outcome. */
+  impactAt?: string;
   /** Recorded harm already reaching customers while the linked decision waits. */
   customerHarm?: string;
   /** What happens if the operator waits past consequenceAt. */
@@ -417,6 +419,9 @@ export function parseBoard(input: unknown, now: Date = new Date()): BoardFile {
     if (typeof item.minutes === "number" && Number.isFinite(item.minutes) && item.minutes > 0) step.minutes = Math.round(item.minutes);
     if (typeof item.consequenceAt === "string" && Number.isFinite(Date.parse(item.consequenceAt))) {
       step.consequenceAt = new Date(item.consequenceAt).toISOString();
+    }
+    if (typeof item.impactAt === "string" && Number.isFinite(Date.parse(item.impactAt))) {
+      step.impactAt = new Date(item.impactAt).toISOString();
     }
     const customerHarm = optText(item.customerHarm, `Step ${code} customer harm`, 200);
     const waitingCost = optText(item.waitingCost, `Step ${code} cost of waiting`, 200);

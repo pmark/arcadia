@@ -26,6 +26,10 @@
   gap: var(--space-gap-related);
   min-width: 0;
 }
+/* A row of buttons or choices that may not all fit across a phone: the rest go on the next line. */
+.row.row-wrap {
+  flex-wrap: wrap;
+}
 .row-tight {
   display: flex;
   align-items: center;
