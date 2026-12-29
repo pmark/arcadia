@@ -42,4 +42,15 @@ describe("PlanJourneyList", () => {
     expect(html).toContain("1 of 3 Actions done");
     expect(html.indexOf("for Title a")).toBeLessThan(html.indexOf("for Title c"));
   });
+
+  it("uses runtime detail as blocker evidence only for a blocked runtime phase", () => {
+    const actions = [
+      action("a", "waiting", "Waiting to launch", { status: "blocked", detail: "The worker launches it on a coming tick." }),
+      action("b", "blocked", "Launch refused", { detail: "A required decision is open." })
+    ];
+    const html = renderToStaticMarkup(<PlanJourneyList journey={{ ...journey, actions }} formatTime={(iso) => iso} />);
+    expect(html).toContain("Blocker details unavailable.");
+    expect(html).toContain("A required decision is open.");
+    expect(html).not.toContain("The worker launches it on a coming tick.");
+  });
 });

@@ -634,6 +634,7 @@ export function QueueSection({
   onLaunched,
   launchKey = null,
   queueFresh = false,
+  refreshError = null,
   onRequestFresh,
   production = null
 }: {
@@ -647,6 +648,7 @@ export function QueueSection({
   launchKey?: string | null;
   /** True when `part` came from a fresh read, not the server's short-cached copy. */
   queueFresh?: boolean;
+  refreshError?: string | null;
   /** Asks the page for one fresh queue read. */
   onRequestFresh?: () => void;
 }) {
@@ -665,7 +667,7 @@ export function QueueSection({
     const decision = decideLaunchLink({
       key: launchKey,
       handledKey: handledLink.current,
-      actions: part?.queue && assembled ? assembled.actions : null,
+      actions: !refreshError && part?.queue && assembled ? assembled.actions : null,
       queueFresh,
       askedFresh: askedFresh.current === launchKey
     });
@@ -680,9 +682,10 @@ export function QueueSection({
       askedFresh.current = launchKey;
       onRequestFresh?.();
     }
-  }, [launchKey, assembled, part, queueFresh, onRequestFresh]);
+  }, [launchKey, assembled, part, queueFresh, refreshError, onRequestFresh]);
 
   const launchable = assembled?.actions.filter((action) => action.launch.allowed).length ?? 0;
+  const onLaunch = refreshError ? undefined : setLaunching;
   return (
     <section aria-label="Queue" className="min-w-0">
       <SectionHeading
@@ -710,6 +713,7 @@ export function QueueSection({
         <PartError title="Queue unavailable" message={part.queueError ?? "The work queue could not be read."} />
       ) : (
         <>
+          {refreshError && <PartError title="Queue refresh failed. Showing the last successful update." message={refreshError} />}
           {!part.queue.orderValid ? (
             <p className="mb-3 rounded-md border border-gold/50 bg-gold/10 p-3 text-sm text-ink">
               {part.queue.unpositionedCount} approved Action(s) are unpositioned, so Arcadia will not pick a next priority. Arrange them on{" "}
@@ -745,15 +749,15 @@ export function QueueSection({
             ) : null}
           </div>
           {view === "projects" ? (
-            <ProjectsView assembled={assembled} production={production} onLaunch={setLaunching} />
+            <ProjectsView assembled={assembled} production={production} onLaunch={onLaunch} />
           ) : view === "batches" ? (
-            <BatchesView part={part} assembled={assembled} onLaunch={setLaunching} />
+            <BatchesView part={part} assembled={assembled} onLaunch={onLaunch} />
           ) : (
-            <OrderView actions={assembled.actions.filter((action) => matches(action, filter))} onLaunch={setLaunching} />
+            <OrderView actions={assembled.actions.filter((action) => matches(action, filter))} onLaunch={onLaunch} />
           )}
         </>
       )}
-      {launching && part?.queue ? (
+      {launching && part?.queue && !refreshError ? (
         <LaunchDialog
           action={launching}
           revision={part.queue.revision}
@@ -776,7 +780,7 @@ function ProjectsView({
 }: {
   assembled: AssembledQueue;
   production: ConsoleProduction | null;
-  onLaunch: (action: ConsoleAction) => void;
+  onLaunch?: (action: ConsoleAction) => void;
 }) {
   const [showOut, setShowOut] = useState(false);
   const cards = assembleProjects(assembled, production);
@@ -835,7 +839,7 @@ function humanizeSlug(slug: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function ProjectCardRow({ card, onLaunch }: { card: ProjectCard; onLaunch: (action: ConsoleAction) => void }) {
+function ProjectCardRow({ card, onLaunch }: { card: ProjectCard; onLaunch?: (action: ConsoleAction) => void }) {
   const next = card.next;
   return (
     <li className="grid min-w-0 gap-1.5 rounded-md border border-line bg-panel p-3">
@@ -881,7 +885,7 @@ function ProjectCardRow({ card, onLaunch }: { card: ProjectCard; onLaunch: (acti
           ))}
         </p>
       ) : null}
-      {next?.launch.allowed ? (
+      {next?.launch.allowed && onLaunch ? (
         <div>
           <button type="button" className={secondaryButton} onClick={() => onLaunch(next)}>
             <Rocket className="h-4 w-4" aria-hidden="true" /> Launch…
@@ -931,7 +935,7 @@ function BatchesView({
 }: {
   part: ConsoleQueuePart;
   assembled: AssembledQueue;
-  onLaunch: (action: ConsoleAction) => void;
+  onLaunch?: (action: ConsoleAction) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   if (part.batchError) return <PartError title="Batches unavailable" message={part.batchError} />;
@@ -992,7 +996,7 @@ function BatchesView({
   );
 }
 
-function OrderView({ actions, onLaunch }: { actions: ConsoleAction[]; onLaunch: (action: ConsoleAction) => void }) {
+function OrderView({ actions, onLaunch }: { actions: ConsoleAction[]; onLaunch?: (action: ConsoleAction) => void }) {
   if (actions.length === 0) {
     return <p className="rounded-md border border-dashed border-line bg-panel px-4 py-6 text-center text-sm text-muted">No Action matches this filter. The order itself is unchanged.</p>;
   }
@@ -1012,7 +1016,7 @@ function ActionRow({
   showLane = false
 }: {
   action: ConsoleAction;
-  onLaunch: (action: ConsoleAction) => void;
+  onLaunch?: (action: ConsoleAction) => void;
   showPosition?: boolean;
   showLane?: boolean;
 }) {
@@ -1032,7 +1036,7 @@ function ActionRow({
         </p>
         {action.why ? <p className="mt-1 break-words text-xs text-muted">{action.why}</p> : null}
       </div>
-      {action.launch.allowed ? (
+      {action.launch.allowed && onLaunch ? (
         <button type="button" className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md border border-moss/50 bg-moss/10 px-3 text-sm font-semibold text-moss" onClick={() => onLaunch(action)}>
           <Rocket className="h-4 w-4" aria-hidden="true" /> Launch…
         </button>

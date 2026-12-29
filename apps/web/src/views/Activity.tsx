@@ -404,7 +404,7 @@ function History({ read, projects, now, hours }: {
                 </button>
               )}
             </>
-          ) : <p className="t-small muted">No recorded changes match the selected time and filters.</p>}
+          ) : <p className="t-small muted">{data.truncated ? "No returned events match the selected time and filters." : "No recorded changes match the selected time and filters."}</p>}
         </>
       ) : read.state === "error" ? <Failed error={read.error} /> : read.state === "ready" ? (
         <p className="t-small muted">This host doesn't report Activity history.</p>

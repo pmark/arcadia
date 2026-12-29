@@ -44,7 +44,7 @@ export function ActivityHistoryChart({ buckets, hours, truncated, selected, onSe
   onSelect: (index: number | null) => void;
 }) {
   const peak = Math.max(1, ...buckets.map(({ events }) => events.length));
-  const format = new Intl.DateTimeFormat(undefined, hours === 168 ? { weekday: "short" } : { hour: "numeric", minute: "2-digit" });
+  const format = new Intl.DateTimeFormat(undefined, { weekday: hours === 168 ? "short" : undefined, hour: "numeric", minute: "2-digit" });
   return (
     <div className="stack">
       <div className="row">

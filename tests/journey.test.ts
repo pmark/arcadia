@@ -586,6 +586,7 @@ describe("derivePlanJourney", () => {
     withRepo((documents) => {
       const shipped = derivePlanJourney(db, documents, "demo-plan", NOW).actions[0];
       expect(shipped.journey.activity).toMatchObject({ phase: "arrived", headline: "Done", yourMove: null });
+      expect(shipped.detail).toBeUndefined();
       expect(shipped.journey.destination.reached).toBe(true);
       const later = derivePlanJourney(db, documents, "demo-plan", NOW).actions[2];
       expect(later.journey.activity.phase).not.toBe("arrived");

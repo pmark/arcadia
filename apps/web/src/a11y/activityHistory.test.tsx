@@ -26,6 +26,7 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
   let open: DecisionCard[] = [];
   let historyReads = 0;
   let historyError = false;
+  let historyTruncated = false;
   let stalled = false;
   let moved = false;
   source.portfolio = async () => {
@@ -38,7 +39,7 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
     if (historyError) throw new Error("History temporarily unavailable");
     const at = "2026-12-17T07:00:00Z";
     const match = query.hours > 1 && (!query.project || query.project === project.slug) && (!query.agent || query.agent === "Codex");
-    return { asOf: at, truncated: false, agents: ["Codex"], events: moved && match ? [{ id: "step", at, kind: "progress", project: project.slug, taskId: task.id, title: task.title, agent: "Codex" }] : [] };
+    return { asOf: at, truncated: historyTruncated, agents: ["Codex"], events: moved && match ? [{ id: "step", at, kind: "progress", project: project.slug, taskId: task.id, title: task.title, agent: "Codex" }] : [] };
   };
   function Notices() {
     useCardAnnouncements();
@@ -103,6 +104,14 @@ it("refreshes when a phone reconnects, filters history, and alerts once until re
     historyError = false;
     await reconnect();
     expect(history.textContent).not.toContain("Not refreshed");
+
+    historyTruncated = true;
+    await change("History period", "168");
+    const firstWeekBucket = div.querySelector<HTMLButtonElement>(".activity-history-bucket")!;
+    const weekLabel = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+    expect(firstWeekBucket.querySelector(".t-label")?.textContent).toBe(weekLabel.format(new Date("2026-12-10T07:00:00Z")));
+    await act(async () => { firstWeekBucket.click(); });
+    expect(div.textContent).toContain("No returned events match the selected time and filters.");
 
     open = [card];
     stalled = true;

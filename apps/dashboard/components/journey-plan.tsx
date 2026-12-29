@@ -67,7 +67,7 @@ export function PlanJourneyList({ journey, path = null, formatTime }: { journey:
                     <span aria-hidden="true" className="shrink-0 text-lg leading-none text-muted group-open:rotate-90">›</span>
                   </summary>
                   <div className="ml-9 space-y-1 border-l border-line py-2 pl-3 text-sm">
-                    {blocked && <p className="break-words">{action.detail || (activity.phase === "blocked" ? activity.headline : "Blocker details unavailable.")}</p>}
+                    {!complete && blocked && <p className="break-words">{activity.phase === "blocked" ? action.detail || activity.headline : "Blocker details unavailable."}</p>}
                     {activity.since && <p className="text-xs text-muted">{activity.headline} · since <time dateTime={activity.since}>{formatTime(activity.since)}</time></p>}
                     {activity.yourMove && <p className="break-words text-clay"><span className="font-semibold">Your move: </span>{activity.yourMove}</p>}
                     <Link href={`/journey/${encodeURIComponent(journey.project)}/${encodeURIComponent(action.id)}#now`} className="inline-flex min-h-11 items-center text-steel underline">
