@@ -206,6 +206,16 @@ describe("PR flow sweep", () => {
     expect(h.started).toHaveLength(1);
   });
 
+  it("never reviews or merges a fork's pull request by itself, whatever its labels", async () => {
+    const fork = { headRepo: "someone/storefront", author: "someone", labels: ["arcadia:auto-merge"] };
+    const unread = harness({ prs: [open(fork)], verdicts: {}, autoMerge: true });
+    expect((await unread.flow.sweep()).prs[0]).toMatchObject({ stage: "needs-review", owner: "operator", move: "review" });
+    expect(unread.started).toEqual([]);
+    expect(unread.queued).toEqual([]);
+    const passed = harness({ prs: [open(fork)], autoMerge: true });
+    expect((await passed.flow.sweep()).prs[0]).toMatchObject({ stage: "ready", owner: "operator", why: expect.stringContaining("it comes from a fork") });
+    expect(passed.calls.filter((call) => call.startsWith("merge"))).toEqual([]);
+  });
   it("brings a branch that is only behind up to date itself, once per head, never a fork's", async () => {
     const h = harness({ prs: [open({ mergeableState: "behind" }), open({ number: 13, mergeableState: "behind", headRepo: "someone/storefront" })] });
     const view = await h.flow.sweep();

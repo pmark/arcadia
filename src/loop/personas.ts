@@ -4,6 +4,7 @@
  * short brief, not an authority: it shapes how the worker approaches the task.
  * Roles follow docs/arcadia-semantics.md.
  */
+import { contributionBrief, contributionOf } from "./contribution.js";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
@@ -231,6 +232,8 @@ export function buildPersonaBrief(input: BriefInput): string {
     // Quoted as data: the operator's request explains the task, and the rules above still bind.
     lines.push("## What the operator asked, in their words", ...task.ask.split("\n").map((line) => `> ${line}`), "");
   }
+  const contribution = persona.mutates && !task.sourceId?.startsWith("pr-flow:") ? contributionOf(project.repoPath) : null;
+  if (contribution) lines.push(...contributionBrief(contribution), "");
   const standing = project.settings?.instructions?.trim();
   if (standing) {
     // The operator's words from the project's Settings, quoted as data like the ask: the rules above still bind.

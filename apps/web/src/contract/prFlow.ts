@@ -145,6 +145,7 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
   if (pr.stage === "draft") return `Next: its author marks it ready. Then review. ${then}`;
   if (pr.stage === "checking") return `Next: GitHub finishes its checks. ${then}`;
   if (pr.stage === "reviewing") return `Next: Sage finishes the review. ${then}`;
+  if (pr.stage === "needs-review" && pr.owner === "operator") return "Next: read it, then press Review, or Archive it. Its merge stays yours.";
   if (pr.stage === "needs-review") return `Next: an independent review starts. ${then}`;
   if (pr.fixing) return `Next: Ellis finishes the fix. Then review again. ${then}`;
   if (pr.owner === "author") return `Next: its author fixes it. Then review. ${then}`;
