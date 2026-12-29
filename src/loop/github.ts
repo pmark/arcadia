@@ -206,7 +206,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     draft?: boolean;
     user?: { login?: string } | null;
     head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
-    base?: { ref?: string };
+    base?: { ref?: string; repo?: { full_name?: string } | null };
     created_at: string;
     updated_at: string;
     labels?: { name?: string }[];
@@ -222,6 +222,9 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
     list,
     4,
     async (item) => {
+      const headRepo = item.head?.repo?.full_name?.toLowerCase() ?? null;
+      // GitHub answers a renamed repository's old name with its new one: the same repository, not a fork.
+      const own = headRepo !== null && headRepo === item.base?.repo?.full_name?.toLowerCase();
       const details = await githubPrReader(item.html_url);
       const partial = prHints(String(item.title ?? ""), String(item.body ?? ""));
       const hold = item.draft ? draftHold(String(item.title ?? ""), String(item.body ?? "")) : null;
@@ -243,7 +246,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         draft: !!item.draft,
         headSha: item.head?.sha ?? "",
         headRef: item.head?.ref ?? "",
-        headRepo: item.head?.repo?.full_name?.toLowerCase() ?? null,
+        headRepo: own ? repo.toLowerCase() : headRepo,
         baseRef: item.base?.ref ?? "",
         createdAt: item.created_at,
         updatedAt: item.updated_at,

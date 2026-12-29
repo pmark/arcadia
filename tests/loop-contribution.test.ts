@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { contributionBrief, contributionOf } from "../src/loop/contribution.js";
+import { buildPersonaBrief } from "../src/loop/personas.js";
 import { freshBase } from "../src/loop/syncMain.js";
 import { recoverDeliveredWork } from "../src/loop/workers.js";
 import { runWayPropagation } from "../src/projects/wayPropagate.js";
@@ -62,6 +63,23 @@ describe("contributing from a fork", () => {
     expect(text).toContain("gh pr create --repo them/plans --head me:<your branch>");
     expect(text).toContain("Push your branch to origin only");
     expect(text).toContain("is public");
+  });
+
+  it("asks for none of Arcadia's own records in someone else's repository, and still does in the operator's", () => {
+    const { work, asGithub } = forked();
+    asGithub();
+    const brief = () => buildPersonaBrief({
+      project: { slug: "plans", title: "Plans", repoPath: work, memoryIndex: "docs/INDEX.md", modules: [], plans: [], tasks: [] },
+      plan: { id: "p", title: "Evidence", outcome: "Evidence is there.", acceptance: [] },
+      task: { id: "t", title: "Add evidence", persona: "ellis", acceptance: ["It is there"], attempts: [] },
+      attemptId: "a", skills: []
+    } as unknown as Parameters<typeof buildPersonaBrief>[0]);
+    const records = [/not-built\.json/, /\.agents\/skills\/<name>\/SKILL\.md with front matter/, /Commit it in your pull request/, /create it and add one line per note/, /"skills":\[\]/];
+    const there = brief();
+    expect(there).toContain("You are contributing to someone else's repository");
+    for (const line of records) expect(there).not.toMatch(line);
+    git(work, "config", "--unset", "remote.upstream.gh-resolved");
+    for (const line of records) expect(brief()).toMatch(line);
   });
 
   it("starts from the upstream's newest code, not the fork's old copy or its own commits", async () => {

@@ -136,7 +136,9 @@ export const STAGE_WORD: Record<FlowStage, string> = {
  * without it, every road ends at the operator's Merge.
  */
 export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
-  const then = autoMerge ? "Then Arcadia merges it, unless it's consequential." : "Then your Merge.";
+  // A fork's pull request is never merged for the operator (src/loop/prFlow.ts FORK_HOLD).
+  const fork = pr.headRepo !== null && pr.headRepo.toLowerCase() !== pr.repo.toLowerCase();
+  const then = autoMerge && !fork ? "Then Arcadia merges it, unless it's consequential." : "Then your Merge.";
   if (pr.stage === "ready") return pr.owner === "arcadia" ? "Next: Arcadia merges it at the next sweep." : "Next: your Merge.";
   if (pr.owner === "arcadia" && pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
   if (pr.stage === "stale") return staleStep(pr, canFix);
