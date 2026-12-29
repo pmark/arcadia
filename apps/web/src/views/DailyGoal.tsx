@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { DailyGoal, DailyGoalChange } from "../../../../src/loop/dailyGoal.ts";
 import { useWrite } from "../client/data.tsx";
 import { Scope } from "../components/Scope.tsx";
+import { DecisionBreak } from "./DecisionBreak.tsx";
 
 function useGoalChange() {
   const { run, busy, error } = useWrite();
@@ -55,6 +56,7 @@ export function DailyGoalRest({ goal, passive, onOffDuty }: { goal: DailyGoal & 
         <p>Requests will wait. Agents can keep working.</p>
         <button type="button" className="btn" disabled={busy} onClick={() => change({ day: goal.day, action: "continue" })}>See more work today</button>
         {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
+        <DecisionBreak reason="goal-met" breakKey={`goal-met:${goal.day}`} folded />
         {error && <p role="alert">{error.message}</p>}
       </>}
     </main>

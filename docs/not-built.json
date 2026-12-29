@@ -76,6 +76,14 @@
       "built": "A protected focus (F01) keeps a working record of its step on this device as it goes and reopens on its next action and what changed since.",
       "missing": "A step the operator only had open, without protecting it, keeps no record; the record isn't shared across the operator's devices.",
       "status": "open"
+    },
+    {
+      "id": "NB-f06-every-return",
+      "asked": "Decisions that can wait are gathered across projects and offered together when a focus ends, today's goal is met or the operator returns",
+      "askedSource": "F06 · Bring real decisions together at natural breaks, acceptance criterion 2",
+      "built": "The installed app offers them together at End focus, at today's goal met (folded until the operator looks) and in the catch-up back from off duty; offering or putting one off marks it delivered, so no later digest asks it again.",
+      "missing": "Coming back to a protected focus after 15 minutes away isn't treated as a break, and the off-duty return still sends its usual digest when the host's watch reaches the return time before the operator opens the app.",
+      "status": "open"
     }
   ],
   "reviewed": [
@@ -83,6 +91,11 @@
       "file": "docs/vision-board.md",
       "quote": "Not built yet: a step merely opened, without protecting it, keeps no record; the record isn't shared with the operator's other devices; and an idea kept from the Zen or world box carries no step.",
       "why": "Covered by item NB-f07-unprotected-step."
+    },
+    {
+      "file": "docs/vision-board.md",
+      "quote": "Not built yet: a return to a protected focus after 15 minutes away isn't treated as a break.",
+      "why": "Covered by item NB-f06-every-return."
     }
   ]
 }

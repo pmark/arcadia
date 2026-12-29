@@ -344,6 +344,50 @@ client and Focus view are covered with isolated host records in
 `apps/web/server/dailyGoal.test.tsx`. Use on the operator's phone still needs
 an observed check.
 
+## Decisions at natural breaks in the live app (F06)
+
+The installed app now gathers open decisions that can wait, from every one
+of the operator's Projects, and offers them together at three natural
+breaks:
+
+- **End focus.** **Back from focus** lists them under "N decisions for this
+  break", below the held updates.
+- **Mark goal met.** The quiet screen says how many waited and keeps them
+  folded. **Look at them now** opens them, and nothing is offered until
+  then. Meeting the goal still ends the day's asks.
+- **Back from off duty.** The catch-up shows them first.
+
+Each decision shows its Project, the recommendation and what happens with
+it, why it is asked, its deadline and its cost of waiting. A missing record
+says so: "No deadline recorded", "No cost of waiting recorded", or
+"Unknown" when the work order couldn't be read. Each one is answered on its
+own card, through the card's usual answer. **Put off two hours** and **Put
+off until tomorrow at 9:00** move it to **Put off** with its return time
+(and say so if its deadline comes first). It comes back at the first break
+after that, marked **Back as you asked**. A decision left open answers
+nothing. A later break lists it as "still open, asked before, not asked
+again", as it does a decision already pinged (a focus alert, or a digest
+before the focus). Answering one, putting off another and leaving a third open
+changes only the first, and no other decision is approved.
+
+Opening a break pings nobody. A decision it offers, or one that is put off,
+counts as delivered, so no later digest asks it again on the phone or
+Discord. Decisions with customer harm now are never batched. They follow
+the protected-focus firewall above and are counted beside the break. No ping
+is added. The record lives in the existing Cards journal
+(`decisionBreak`), beside the focus, today's goal and the off-duty window.
+The answers are the cards' own. Code: `src/loop/decisionBreak.ts`,
+`apps/web/src/views/DecisionBreak.tsx`. Tests: `tests/loop-decision-break.test.ts`
+replays a focus across two Projects through the real loop and notifier, with
+one urgent ping and none after. `apps/web/server/decisionBreak.test.tsx` takes
+the installed app's handler and HTTP client with isolated host records
+through End focus, goal met and the off-duty return.
+
+Not built yet: a return to a protected focus after 15 minutes away isn't
+treated as a break. The off-duty return still sends its usual digest if the
+host's watch reaches the return time before the operator opens the app. Use
+on the operator's phone with real decisions still needs an observed check.
+
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 
 1. Run M2 on sample step `AR-1`. After **I’m back on the thread** and the

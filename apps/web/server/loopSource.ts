@@ -103,6 +103,8 @@ const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 export interface LoopApiLike {
   offDuty?: import("../../../src/loop/api.ts").LoopApi["offDuty"];
   changeOffDuty?: import("../../../src/loop/api.ts").LoopApi["changeOffDuty"];
+  decisionBreak?: import("../../../src/loop/api.ts").LoopApi["decisionBreak"];
+  changeDecisionBreak?: import("../../../src/loop/api.ts").LoopApi["changeDecisionBreak"];
   dailyGoal?(): NonNullable<Awaited<ReturnType<NonNullable<OperatorSource["dailyGoal"]>>>>;
   changeDailyGoal?(change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["changeDailyGoal"]>>>;
   protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
@@ -606,6 +608,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       offDuty: () => Promise.resolve().then(() => guard(() => api.offDuty!())),
       changeOffDuty: (change: Parameters<NonNullable<OperatorSource["changeOffDuty"]>>[0]) =>
         Promise.resolve().then(() => guard(() => api.changeOffDuty!(change)))
+    } : {}),
+    ...(api.decisionBreak && api.changeDecisionBreak ? {
+      decisionBreak: () => Promise.resolve().then(() => guard(() => api.decisionBreak!())),
+      changeDecisionBreak: (change: Parameters<NonNullable<OperatorSource["changeDecisionBreak"]>>[0]) =>
+        Promise.resolve().then(() => guard(() => api.changeDecisionBreak!(change)))
     } : {}),
     ...(api.dailyGoal && api.changeDailyGoal ? {
       dailyGoal: () => Promise.resolve().then(() => guard(() => api.dailyGoal!())),
