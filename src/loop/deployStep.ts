@@ -271,7 +271,7 @@ export function appOnlyRelease(ship: string, env: NodeJS.ProcessEnv): boolean {
   if (!ship.trim() || ship.length >= 500) return false;
   if (appOnlyShip(ship, env)) return true;
   // "Keeping its existing settings" changes none.
-  const asked = ship.replace(/\b(?:retaining|keeping|preserving|with) (?:its|the) (?:existing|current) settings\b/gi, " ");
+  const asked = ship.replace(/\b(?:retaining|keeping|preserving) (?:its|the) (?:existing|current) settings(?=\s*(?:[.,;]|$))/gi, " ");
   if (!MENTIONS_APP.test(ship) || NOT_THE_APP.test(asked)) return false;
   // A flag the app must be started with is a change the self-restart doesn't make.
   if ((ship.match(/(?<![\w-])--[\w-]+/g) ?? []).some((flag) => !["--frozen-lockfile", "--ff-only", "--filter", "--dir"].includes(flag))) return false;
