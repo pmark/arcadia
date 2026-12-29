@@ -83,7 +83,9 @@ describe("which ship notes the running app proves", () => {
     expect(appOnlyRelease("run git pull --ff-only origin main && pnpm --filter arcadia-web build && arcadia-app restart from the Arcadia Mac\u2019s dev Operator checkout", {})).toBe(true);
     expect(appOnlyRelease(restart, on)).toBe(true);
     expect(appOnlyRelease(restart, {})).toBe(false);
-    expect(appOnlyRelease("restart the operator app, then change its existing settings", on)).toBe(false);
+    for (const ship of ["restart the operator app, then change its existing settings", "restart the operator app with the current settings page set to Relay", "restart the operator app, keeping its existing settings but the name"]) {
+      expect(appOnlyRelease(ship, on), ship).toBe(false);
+    }
   });
 });
 
