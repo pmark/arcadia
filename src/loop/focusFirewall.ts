@@ -71,13 +71,27 @@ function dueBeforeReturn(focus: FocusPeriod, work: RankedWork): boolean {
 }
 
 /**
+ * A confirmed outage of a live product is customer harm now, though its request
+ * has nothing to answer: it closes when the product recovers. It is read from
+ * the cards, so an unreadable order can't hide it.
+ */
+function outageAlerts(cards: readonly DecisionCard[]) {
+  return cards.filter((card) => card.kind === "product-outage" && card.answer === null)
+    .map((card) => ({ card, alert: { cardId: card.id, title: card.title, dueAt: null, why: "Customers are being harmed now.", waitingCost: card.body } }));
+}
+
+/**
  * The horizon is a promise to stay quiet, never an answer or automatic end.
  * Only customer harm now, or a recorded cost of waiting that lands before the
- * return, interrupts. A date alone is held (focusHeldDates).
+ * return, interrupts. A date alone is held (focusHeldDates). An outage the
+ * operator had already heard of before this focus comes last: it is still
+ * shown, but never hides anything newer.
  */
 export function focusAlerts(focus: FocusPeriod, order: readonly RankedWork[], cards: readonly DecisionCard[]): FocusAlert[] {
   const open = openDecisions(cards);
-  return order.flatMap((work) => {
+  const outages = outageAlerts(cards);
+  const known = (card: DecisionCard) => card.createdAt < focus.since && card.batchId !== null;
+  const decisions = order.flatMap((work): FocusAlert[] => {
     if (work.target.kind !== "card" || !open.has(work.target.id)) return [];
     if (work.customerHarm) {
       return [{ cardId: work.target.id, title: work.title, dueAt: null, why: "Customers are being harmed now.", waitingCost: work.customerHarm }];
@@ -88,6 +102,11 @@ export function focusAlerts(focus: FocusPeriod, order: readonly RankedWork[], ca
       why: "Its cost of waiting lands before your planned return.", waitingCost: work.waitingCost
     }];
   });
+  return [
+    ...outages.filter(({ card }) => !known(card)).map(({ alert }) => alert),
+    ...decisions,
+    ...outages.filter(({ card }) => known(card)).map(({ alert }) => alert)
+  ];
 }
 
 /** Open decisions with only a date before the return: held, and shown as held with that date. */

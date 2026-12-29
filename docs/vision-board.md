@@ -143,7 +143,7 @@ and their recorded returns and the open decisions, and names no Project or
 item. When the host keeps the focus it ends with the host firewall's own
 verdict: nothing records customer harm now or a cost of waiting before the
 return; or so many decisions are dated before the return with no recorded
-cost, so they are held; or only the decision shown above can't wait (harm now or a cost before
+cost, so they are held; or only what is shown above can't wait (harm now or a cost before
 the return). A browser-kept focus gives the earliest recorded deadline
 instead. Ask for status to see the other open steps and their back-burner
 wake, the open decisions and the host's work order (`consequenceAt`). Where
@@ -166,7 +166,10 @@ while the focus stays protected.
 the existing cards journal, shared across browsers and restarts. A verified
 open decision interrupts only for recorded customer harm now, or for a
 recorded cost of waiting (`waitingCost`, or the existing permission expiry)
-whose `consequenceAt` lands strictly before the planned return. A date alone
+whose `consequenceAt` lands strictly before the planned return. A confirmed
+outage of a live product is customer harm now, though it has nothing to answer:
+a new one interrupts once, and one already known when the focus began stays in
+view without another ping and never hides something newer. A date alone
 never interrupts: the host keeps such a decision in the view's `held` list,
 and the view and the return summary show it as held, with its date. The
 alert and the corresponding phone or Discord digest name the decision, why

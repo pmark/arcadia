@@ -63,10 +63,10 @@ export function finishFocus(store: LoopStore, since: string, env: NodeJS.Process
     const unanswered = focusAlerts(focus, order, file.cards);
     const urgent = new Set(unanswered.map(({ cardId }) => cardId));
     holdFocusCards(file);
-    focus.held = focus.held.filter((id) => !urgent.has(id));
-    const recap = focusRecap(file, focus, now.toISOString(), WATCH_GAP_MINUTES * 60_000, WATCH_PROCESS_STARTED_AT);
-    // A date-only decision comes back held, with its date.
+    // A date-only decision was shown as held, so it comes back held, with its date, even if it was asked before this focus.
     const dated = new Map(focusHeldDates(focus, order, file.cards).map(({ cardId, dueAt }) => [cardId, dueAt]));
+    focus.held = [...new Set([...focus.held, ...dated.keys()])].filter((id) => !urgent.has(id));
+    const recap = focusRecap(file, focus, now.toISOString(), WATCH_GAP_MINUTES * 60_000, WATCH_PROCESS_STARTED_AT);
     for (const entry of recap.held) if (dated.has(entry.id)) entry.dueAt = dated.get(entry.id);
     recap.unanswered = unanswered;
     recap.held.push(...returns.held);

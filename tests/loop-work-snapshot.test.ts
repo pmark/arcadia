@@ -126,6 +126,25 @@ describe("the live focus firewall", () => {
     expect(api.listCards().every((card) => card.answer === null)).toBe(true);
   });
 
+  it("returns a date-only decision as held even when it was asked and delivered before the focus", async () => {
+    const { api, add, advance } = setup();
+    const dated = add("midi");
+    api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [
+      { code: "MO-1", project: "midi", kind: "you", title: "Protected step" },
+      { code: "MO-2", project: "midi", kind: "agent", title: "Dated only", consequenceAt: "2026-12-18T18:30:00Z" }
+    ] });
+    const card = api.store.updateCards((file) => {
+      const raised = raiseCard(file, { project: "midi", taskId: dated.id, kind: "needs-you", title: "Dated decision", questionKey: "dated", body: "", links: [], options, recommended: null }, time).card;
+      batchPending(file, time);
+      return raised;
+    });
+    patchTask(api, dated.id, { status: "needs-you", boardCode: "MO-2", openCardId: card.id });
+    advance(later);
+    const { period } = api.beginFocus({ kind: "step", id: "MO-1", project: "midi", title: "", minutes: 60 });
+    expect(api.protectedFocus()?.held).toMatchObject([{ cardId: card.id }]);
+    expect(api.endFocus(period.since).held).toEqual([{ id: card.id, title: "Dated decision", project: "midi", dueAt: "2026-12-18T18:30:00.000Z" }]);
+  });
+
   it("replays a routine update, a blocker that can wait and an expiring decision through the host and notifier", async () => {
     const { api, add, restart, advance } = setup();
     const wait = add("midi");

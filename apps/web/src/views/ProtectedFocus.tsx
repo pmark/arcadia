@@ -66,15 +66,15 @@ export function ProtectedFocus({ focus, returnAt, alert, held, onEnd }: {
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
         {alert && <>
-          <section role="alert" className="stack" aria-label="Urgent decision">
-            <h2>Decision before you return</h2>
+          <section role="alert" className="stack" aria-label="Urgent">
+            <h2>{alert.dueAt ? "Decision before you return" : "Needs you now"}</h2>
             <p><strong>{alert.title}</strong></p>
             <p>{alert.why} {alert.dueAt ? <>By <time dateTime={alert.dueAt}>{whenWords(alert.dueAt)}</time>.</> : "Action is needed now."}</p>
             <p>Cost of waiting · {alert.waitingCost}</p>
           </section>
           {urgent && <button type="button" className="btn" aria-expanded={reviewing === urgent.id}
             onClick={() => setReviewing(reviewing === urgent.id ? null : urgent.id)}>
-            {reviewing === urgent.id ? "Hide decision" : "Review decision"}
+            {reviewing === urgent.id ? "Hide" : "Review"} {urgent.kind === "product-outage" ? "problem" : "decision"}
           </button>}
           {urgent && reviewing === urgent.id && <DecisionCardView card={urgent} people={people.data} ask={false} />}
         </>}
@@ -159,8 +159,8 @@ export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => 
       <h2>{recap.held.length} held {recap.held.length === 1 ? "update" : "updates"}</h2>
       {recap.recordsUnknown && <p>Some project records couldn't be verified. More updates may have waited.</p>}
       {recap.held.length > 0 && <ul>{recap.held.map(({ id, title, project, dueAt }) => <li key={id}>{title} · {project}{dueAt && <> · held, dated <time dateTime={dueAt}>{whenWords(dueAt)}</time></>}</li>)}</ul>}
-      {!!recap.unanswered?.length && <section className="stack" aria-label="Urgent decisions still open">
-        <h2>Urgent decisions still open</h2>
+      {!!recap.unanswered?.length && <section className="stack" aria-label="Urgent, still open">
+        <h2>Urgent, still open</h2>
         <ul>{recap.unanswered.map(({ cardId, title, dueAt, waitingCost }) => <li key={cardId}>
           {title} · {dueAt ? <time dateTime={dueAt}>{whenWords(dueAt)}</time> : "Now"} · {waitingCost}
         </li>)}</ul>
