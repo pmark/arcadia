@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { raiseCard } from "./cards.js";
-import { channelOf, findVersion, readReleaseRecord, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
+import { channelOf, findVersion, readReleaseRecord, recordFile as releaseFile, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 
 export const PRODUCT_HEALTH_INTERVAL_MS = 5 * 60_000;
@@ -63,13 +63,14 @@ async function problemWith(watch: ReleaseWatch, readers: ReleaseReaders): Promis
 
 /**
  * App Store channels the release record has seen live, for any Project: a
- * bundle id that shipped once has customers. Null when there is no record to
- * go by, which is not proof that an app never launched.
+ * bundle id that shipped once has customers. Null when there is no record, or
+ * a line of it can't be read: that is not proof that an app never launched.
  */
 function releasedApps(stateDir: string): Set<string> | null {
   try {
     const record = readReleaseRecord(stateDir);
-    return record.length ? new Set(record.map((entry) => entry.channel)) : null;
+    const lines = readFileSync(releaseFile(stateDir), "utf8").split("\n").filter((line) => line.trim());
+    return record.length && record.length === lines.length ? new Set(record.map((entry) => entry.channel)) : null;
   } catch {
     return null;
   }
@@ -123,7 +124,9 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         changed = true;
       }
       // An app that never launched has nothing to break and no customer to affect.
-      const neverLive = app && found !== null && released !== null && !released.has(channel) && !record.appsSeen?.includes(channel);
+      // A problem that ended by recovery is a check that found the app listed.
+      const seen = record.appsSeen?.includes(channel) || record.problems.some((entry) => entry.channel === channel && entry.endedAt && !entry.endedReason);
+      const neverLive = app && found !== null && released !== null && !released.has(channel) && !seen;
       const reason = neverLive ? null : found;
       const key = watchKey(project, channel);
       const previous = record.checks[key];

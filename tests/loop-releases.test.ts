@@ -3,7 +3,7 @@
  * host, fed only by the App Store's public lookup and sites' public
  * addresses, counting each release once, by product.
  */
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -170,6 +170,24 @@ describe("live product health using release watches", () => {
     expect((await sample(15)).problems[0]).toMatchObject({ endedAt: "2026-12-21T18:15:00.000Z", endedReason: "never-live" });
     expect(api.listCards({ open: true })).toEqual([]);
     expect(api.listCards().find((card) => card.id === wrong.id)?.answer?.note).toBe("Arcadia has never seen this app on the App Store, so this isn't an outage.");
+  });
+
+  it("raises a delisting when a line of the release record can't be read, or an older recovery shows the app was listed", async () => {
+    for (const evidence of ["damaged record", "older recovery"]) {
+      const { api, store, sample, recorded } = healthFixture();
+      if (evidence === "older recovery") {
+        store.app = null;
+        for (const minute of [0, 1, 10]) await sample(minute);
+        store.app = { version: "2.0", releasedAt: null, notes: null, url: null };
+        const { appsSeen: _none, ...older } = await sample(11);
+        writeFileSync(path.join(api.store.stateDir, "product-health.json"), JSON.stringify(older));
+      }
+      recorded("midi", "com.example.midi");
+      if (evidence === "damaged record") appendFileSync(path.join(api.store.stateDir, "releases.jsonl"), '{"channel":"app-store:com.example.trek","ver\n');
+      store.app = null;
+      for (const minute of [15, 20, 25]) await sample(minute);
+      expect((await sample(30)).problems.at(-1), evidence).toMatchObject({ project: "trek", endedAt: null, reason: "Missing from the App Store." });
+    }
   });
 
   it("needs three samples even when two are ten minutes apart", async () => {
