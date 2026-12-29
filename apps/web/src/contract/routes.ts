@@ -322,6 +322,17 @@ export const ROUTES = {
   },
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
   protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
+  dailyGoal: { method: "GET", path: "/daily-goal", call: (s) => s.dailyGoal?.() ?? Promise.resolve(null) },
+  changeDailyGoal: { method: "POST", path: "/daily-goal", call: (s, _p, _q, b) => {
+    const { day, action, title, stopTime } = (b ?? {}) as Record<string, unknown>;
+    if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new OperatorError("invalid", "The goal's day is required.");
+    if (!s.changeDailyGoal) throw new OperatorError("unavailable", "This host can't keep today's goal yet.");
+    if (action === "skip" || action === "meet" || action === "continue") return s.changeDailyGoal({ day, action });
+    if (action !== "set" || typeof title !== "string" || (stopTime !== undefined && typeof stopTime !== "string")) {
+      throw new OperatorError("invalid", "Choose a goal or skip it for today.");
+    }
+    return s.changeDailyGoal({ day, action, title, stopTime });
+  } },
   beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
     const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
     if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id || typeof project !== "string" || !project ||

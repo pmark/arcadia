@@ -6,6 +6,7 @@ import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
 import { finishFocus, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
+import { changeDailyGoal, dailyGoal, type DailyGoalChange } from "./dailyGoal.js";
 import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
@@ -320,6 +321,14 @@ export class LoopApi {
     return readFocus(this.store, this.env, this.clock());
   }
 
+  dailyGoal() {
+    return dailyGoal(this.store.readCards(), this.clock());
+  }
+
+  changeDailyGoal(change: DailyGoalChange) {
+    return changeDailyGoal(this.store, change, this.clock());
+  }
+
   beginFocus(input: FocusRequest) {
     const entry = input.kind === "step"
       ? this.board().steps.find((step) => step.code === input.id && step.project === input.project)
@@ -333,7 +342,7 @@ export class LoopApi {
   }
 
   holdFocusNotices(notices: FocusRecap["held"]) {
-    return holdFocusNotices(this.store, notices);
+    return holdFocusNotices(this.store, notices, this.clock());
   }
 
   workSnapshot(scope?: readonly string[]): ReturnType<typeof readWorkSnapshot> {

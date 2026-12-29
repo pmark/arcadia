@@ -37,6 +37,8 @@ import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
 import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import { WalkAway } from "./WalkAway.tsx";
+import { DailyGoalPanel } from "./DailyGoal.tsx";
+import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -48,7 +50,7 @@ export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnp
  * cards waiting, then each project folded to a single line. Choosing a row
  * puts it on the stage; nothing in the index ever expands in place.
  */
-export function Focus({ step, focus = null }: { step: string | null; focus?: BoardFocus | null }) {
+export function Focus({ step, focus = null, goal = null }: { step: string | null; focus?: BoardFocus | null; goal?: DailyGoal | null }) {
   const overHttp = useOverHttp();
   const board = useRead("board", (s) => s.board());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -157,6 +159,7 @@ export function Focus({ step, focus = null }: { step: string | null; focus?: Boa
         <AsOf board={b} />
       </header>
 
+      {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
       {heldLine && <p className="panel t-small">{heldLine}</p>}

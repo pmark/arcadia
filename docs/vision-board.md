@@ -301,31 +301,52 @@ The walk-away rehearsal still uses sample data for its specific PR trigger
 and off-duty routing. M2 isn't achieved until an observed return on real work
 is recorded and the operator recognizes it.
 
+## Today's goal on the live Focus Board (F13)
+
+The installed app uses the host's current work suggestion from the operator's
+own projects. **Use suggested goal** saves it in one press. You can write
+your own goal, add a stopping time in host time, or **Skip today**. The host
+keeps today's choice in the same journal as protected focus. Midnight on the
+host starts a fresh day.
+
+**Mark goal met** records the operator's confirmation and opens a quiet
+screen across the app. Open decisions and work stay in their own records.
+Agent work carries on and the host holds the next requests until you choose
+**See more work today** or the next day begins. The stopping time is a
+reminder. No day scores or comparisons are kept. The installed HTTP handler,
+client and Focus view are covered with isolated host records in
+`apps/web/server/dailyGoal.test.tsx`. Use on the operator's phone still needs
+an observed check.
+
 ## Rehearse M3 · My time belongs to me (F06 F09 F13)
 
 1. Run M2 on sample step `AR-1`. After **I’m back on the thread** and the
    replay checks pass, choose **Rehearse a shorter day**.
-2. Turn the planned four-project day into 45 minutes. Agree to confirm the
-   next step on Arcadia’s PR #12 and stop by 09:45. Work to the next break.
+2. Accept the suggested result in one press, with no stop time or with a stop
+   at 09:45 or 09:05.
+   **Write my own goal** takes the result in your words and an optional stop
+   time. **Skip today’s goal** starts the same sample day and offers no goal
+   again in that run. Work to the next break.
    Two decisions appear together with their reasons, deadlines and choices.
    Keep the review slot and defer the puzzle scope. The deferral shows when
    it comes back. Returning to the goal leaves any unanswered decision open.
-3. Confirm the next step and stop. Check the work carried forward and its
-   return conditions. M1 and M2 are checked again, and the replay shows one
-   goal met by the chosen stop over one observed sample day.
-4. Choose **Rehearse another day** and try the five-minute phone window.
-   Complete the goal with both decisions unanswered, then try an early stop.
-   The count is two of three observed sample days. The early stop keeps the
-   Arcadia goal open as well as the displaced work.
+3. Choose **Mark goal met and stop**. One confirmation ends the asks. Check
+   the work carried forward and its return conditions, including unanswered
+   decisions. Ellis keeps working from the PR #12 record in the sample.
+   **Continue for today** is your choice and opens the next rehearsal.
+4. Choose **Rehearse another day** to try a different window or stop early.
+   An early stop keeps an unfinished goal for the next focus block. Each run
+   stands alone, with no scoring or comparison across days.
 
-The count covers the sample days stopped in this dialog. Reachability on a
-real phone, benefit on a real day and operator recognition need their own
-evidence in Vision. Run the M2 and M3 built-app checks with
-`node apps/web/scripts/check-walk-away.mjs` after `pnpm --filter arcadia-web build`.
+The sample uses the existing focus replay, passing-idea capture and working
+record. The goal and decision answers live in the open rehearsal. The checks
+use sample data. A walkthrough on real projects and operator recognition need
+their own evidence in Vision. Run `pnpm run test:browser walk-away` to check
+the built app at phone size.
 
 ## Rehearse M4 · I am working on what matters (F03 F04 F14)
 
-1. Finish M3 with a met goal, then choose **Rehearse what matters**. M1, M2
+1. Finish M3 with a met goal, then choose **Continue for today**. M1, M2
    and M3 are rechecked first; if one fails, Rowan owns it and nothing else
    shows.
 2. The recommendation for the next block is Private Practice Now · Approve the
@@ -364,10 +385,10 @@ recognition still need their own evidence in Vision.
 
 ## Rehearse M5 · My work improves my circumstances (F10 F11)
 
-1. In sample `AR-1`, complete M2 and a met M3 goal. In **Rehearse what matters**,
+1. In sample `AR-1`, complete M2 and a met M3 goal. Choose **Continue for today**,
    compare the clinic fallback assumption, return to **As recorded**, capture
-   or switch to the beta, and
-   choose **Plan the next cycle**. Open **Rehearse a recovery release**. M1–M4
+   or switch to the beta, and choose **Plan the next cycle**.
+   Open **Rehearse a recovery release**. M1–M4
    are rechecked. If a recheck fails, the milestone stays open with Rowan.
 2. Read the three reproductions, the regression tests, and the sample release
    approval and release record in order. **Check the customer evidence** shows

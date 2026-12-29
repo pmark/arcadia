@@ -45,11 +45,27 @@ try {
   const click = (name) => dialog.getByRole("button", { name }).click();
   const decisions = dialog.getByRole("region", { name: "Decisions at this break" });
   const outcomes = dialog.getByRole("region", { name: "Decision outcomes" });
+  const carry = dialog.getByRole("region", { name: "What carries forward" });
+  const enough = async () => {
+    assert.deepEqual(await dialog.getByRole("status").allTextContents(), ["Goal met. That’s enough for today."]);
+    assert.equal(await decisions.count(), 0);
+    assert.deepEqual(await dialog.getByRole("button").allTextContents(), [
+      "Rehearse another day", "Continue for today", "Return to Focus Board",
+    ]);
+    assert.equal(await dialog.getByText("Ellis is working on PR #12", { exact: true }).isVisible(), true);
+    assert.doesNotMatch(await dialog.innerText(), /observed sample days|streak|Approve the intake repair release/);
+  };
   const recheck = async () => {
     assert.match(await dialog.innerText(), /M1 rechecked · one replay alert and zero missed urgent decisions/);
     assert.match(await dialog.innerText(), /M2 rechecked · the thread, capture and off-duty checks held/);
   };
   await recheck();
+
+  await dialog.getByRole("button", { name: "Set this goal", exact: true }).click();
+  assert.match(await dialog.innerText(), /Goal · Confirm the next step on Arcadia’s PR #12/);
+  assert.doesNotMatch(await dialog.innerText(), /Stop by/);
+  await click("Stop with the goal still open");
+  await click("Rehearse another day");
 
   await click(/Set this goal and stop by 09:45/);
   assert.equal(await decisions.count(), 0);
@@ -65,11 +81,12 @@ try {
   assert.equal(await decisions.getByRole("button").count(), 0);
   await click("Return to the goal");
   assert.equal(await decisions.count(), 0);
-  assert.match(await dialog.innerText(), /Rebase PR #12 on main and rerun its checks/);
-  await click("Confirm the next step and stop");
+  await dialog.getByText("Ellis is working on PR #12", { exact: true }).click();
+  assert.equal(await dialog.getByText("Rebase PR #12 on main and rerun its checks.", { exact: true }).isVisible(), true);
+  await click("Mark goal met and stop");
   assert.match(await outcomes.innerText(), /Keep the slot\. The reviewer prepares the current build/);
   assert.match(await outcomes.innerText(), /Deferred\. Returns when the revised outline arrives/);
-  assert.match(await dialog.innerText(), /1 of 1 observed sample days/);
+  await enough();
   await recheck();
 
   await click("Rehearse another day");
@@ -77,26 +94,54 @@ try {
   assert.equal(await decisions.count(), 0);
   await click("Work until the next break (minute 3)");
   await click("Return to the goal");
-  await click("Confirm the next step and stop");
+  await click("Mark goal met and stop");
   assert.equal(await outcomes.getByText(/Unanswered\. Returns /).count(), 2);
-  const carry = dialog.getByRole("region", { name: "What carries forward" });
   for (const trigger of ["When the revised draft is ready", "At the next desktop work block", "At tomorrow’s planning check-in"]) {
     assert.ok((await carry.innerText()).includes(trigger));
   }
-  assert.match(await dialog.innerText(), /2 of 2 observed sample days/);
-  assert.equal(await dialog.getByRole("button", { name: "Confirm the next step and stop" }).count(), 0);
+  await enough();
   assert.equal(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
   await recheck();
 
   await click("Rehearse another day");
-  await click(/Set this goal and stop by 09:05/);
+  await dialog.getByText("Write my own goal", { exact: true }).click();
+  const result = dialog.getByLabel("What will be done?");
+  await result.fill(" ");
+  await click("Set my goal");
+  assert.equal(await result.isVisible(), true);
+  await result.fill("Send the revised wording");
+  await dialog.getByLabel("Stop by (optional)").fill("10:00");
+  await click("Set my goal");
+  assert.match(await dialog.innerText(), /Goal · Send the revised wording · Stop by 10:00/);
   await click("Stop with the goal still open");
-  assert.match(await dialog.innerText(), /goal stays open for your next Arcadia focus block/);
-  assert.match(await dialog.innerText(), /2 of 3 observed sample days/);
+  assert.match(await carry.innerText(), /Send the revised wording · Returns at your next focus block/);
+
+  await click("Rehearse another day");
+  await click("Skip today’s goal");
+  await click("Work until the next break (minute 25)");
+  assert.equal(await decisions.getByRole("heading", { level: 4 }).count(), 2);
+  await click(/^Keep the slot/);
+  await click("End the break");
+  assert.doesNotMatch(await dialog.innerText(), /What will be done|Skip today’s goal|Mark goal met|Continue for today|observed sample days|streak/);
+  await click("Stop for today");
+  assert.equal(await dialog.getByRole("status").innerText(), "Stopped for today.");
+  assert.match(await outcomes.innerText(), /Keep the slot\. The reviewer prepares the current build/);
+  assert.doesNotMatch(await dialog.innerText(), /Goal met|Skip today’s goal|observed sample days|streak/);
   assert.equal(await dialog.getByRole("link", { name: "M3 milestone proof" }).getAttribute("href"), "#/vision/milestone/M3");
 
+  await click("Rehearse another day");
+  await dialog.getByText("Write my own goal", { exact: true }).click();
+  await result.fill("Send the revised wording");
+  await click("Set my goal");
+  assert.match(await dialog.innerText(), /Goal · Send the revised wording/);
+  assert.doesNotMatch(await dialog.innerText(), /Stop by/);
+  await click("Work until the next break (minute 25)");
+  await click("Return to the goal");
+  await click("Mark goal met and stop");
+  await enough();
+
   // M4 · I am working on what matters.
-  await click("Rehearse what matters");
+  await click("Continue for today");
   const text = () => dialog.innerText();
   const region = (name) => dialog.getByRole("region", { name }).innerText();
   const protectedBlock = "14:00–15:00 · NumberTrek · Creative exploration: sketch puzzle ideas · Protected · creative block";
@@ -127,7 +172,7 @@ try {
   await page.getByRole("button", { name: "Rehearse walking away" }).click();
   for (const name of ["Say a passing idea", "Say an idea for another project", "Close the session abruptly", "Go off duty for the evening", "Come back the next morning", "I’m back on the thread", "Rehearse a shorter day"]) await click(name);
   await click(/Set this goal and stop by 09:45/);
-  for (const name of ["Work until the next break (minute 25)", "Return to the goal", "Confirm the next step and stop", "Rehearse what matters"]) await click(name);
+  for (const name of ["Work until the next break (minute 25)", "Return to the goal", "Mark goal met and stop", "Continue for today"]) await click(name);
   assert.match(await text(), /Kept from before the restart · you switched to MIDI Opener/);
   await click("Plan the next cycle");
   assert.match(await text(), /Sample planning · cycle 2/i);
