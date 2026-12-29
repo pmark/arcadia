@@ -49,11 +49,13 @@ function Pair({ view, onCompare, busy }: { view: Extract<TradeOffView, { on: tru
   const id = `trade-off-${view.project}`;
   if (view.choices.length < 2) return <p>This Project needs two pieces of open work to compare.</p>;
   const options = view.choices.map((work) => <option key={work.id} value={work.id}>{work.kind === "plan" ? "Plan" : "Task"} · {work.title}</option>);
-  return <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (a && b && a !== b) onCompare(a, b); }}>
-    <label htmlFor={`${id}-a`}>First piece of work</label>
-    <select id={`${id}-a`} value={a} onChange={(e) => setA(e.target.value)}><option value="">Choose…</option>{options}</select>
-    <label htmlFor={`${id}-b`}>Second piece of work</label>
-    <select id={`${id}-b`} value={b} onChange={(e) => setB(e.target.value)}><option value="">Choose…</option>{options}</select>
+  return <form className="stack" style={{ maxWidth: "var(--space-measure)" }} onSubmit={(e: FormEvent) => { e.preventDefault(); if (a && b && a !== b) onCompare(a, b); }}>
+    <label className="stack" htmlFor={`${id}-a`}>First piece of work
+      <select className="field" id={`${id}-a`} value={a} onChange={(e) => setA(e.target.value)}><option value="">Choose…</option>{options}</select>
+    </label>
+    <label className="stack" htmlFor={`${id}-b`}>Second piece of work
+      <select className="field" id={`${id}-b`} value={b} onChange={(e) => setB(e.target.value)}><option value="">Choose…</option>{options}</select>
+    </label>
     <button className="btn" disabled={busy || !a || !b || a === b}>Compare these two</button>
   </form>;
 }
@@ -84,24 +86,30 @@ function FigureForm({ view, busy, onSave }: { view: Extract<TradeOffView, { on: 
     e.preventDefault();
     if (await onSave({ kind: "figure", ...draft })) setDraft({ ...empty, work: draft.work });
   };
-  return <form onSubmit={(e) => void save(e)}>
+  return <form className="stack" style={{ maxWidth: "var(--space-measure)" }} onSubmit={(e) => void save(e)}>
     <h3>Enter a figure</h3>
-    <label htmlFor={`${id}-work`}>Work</label>
-    <select id={`${id}-work`} value={draft.work} onChange={set("work")}>
-      {view.compare!.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-    </select>
-    <label htmlFor={`${id}-factor`}>Factor</label>
-    <select id={`${id}-factor`} value={draft.factor} onChange={set("factor")}>
-      {TRADE_OFF_FACTORS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-    </select>
-    <label htmlFor={`${id}-figure`}>Figure, as you’d say it</label>
-    <input id={`${id}-figure`} required maxLength={200} value={draft.figure} onChange={set("figure")} />
-    <label htmlFor={`${id}-source`}>Source</label>
-    <input id={`${id}-source`} required maxLength={200} value={draft.source} onChange={set("source")} />
-    <label htmlFor={`${id}-date`}>Date</label>
-    <input id={`${id}-date`} type="date" required value={draft.asOf} onChange={set("asOf")} />
-    <label htmlFor={`${id}-uncertainty`}>Uncertainty</label>
-    <input id={`${id}-uncertainty`} required maxLength={200} value={draft.uncertainty} onChange={set("uncertainty")} />
+    <label className="stack" htmlFor={`${id}-work`}>Work
+      <select className="field" id={`${id}-work`} value={draft.work} onChange={set("work")}>
+        {view.compare!.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+      </select>
+    </label>
+    <label className="stack" htmlFor={`${id}-factor`}>Factor
+      <select className="field" id={`${id}-factor`} value={draft.factor} onChange={set("factor")}>
+        {TRADE_OFF_FACTORS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+      </select>
+    </label>
+    <label className="stack" htmlFor={`${id}-figure`}>Figure, as you’d say it
+      <input className="field" id={`${id}-figure`} required maxLength={200} value={draft.figure} onChange={set("figure")} />
+    </label>
+    <label className="stack" htmlFor={`${id}-source`}>Source
+      <input className="field" id={`${id}-source`} required maxLength={200} value={draft.source} onChange={set("source")} />
+    </label>
+    <label className="stack" htmlFor={`${id}-date`}>Date
+      <input className="field" id={`${id}-date`} type="date" required value={draft.asOf} onChange={set("asOf")} />
+    </label>
+    <label className="stack" htmlFor={`${id}-uncertainty`}>Uncertainty
+      <input className="field" id={`${id}-uncertainty`} required maxLength={200} value={draft.uncertainty} onChange={set("uncertainty")} />
+    </label>
     <button className="btn" disabled={busy}>Save figure</button>
   </form>;
 }
