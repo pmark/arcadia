@@ -650,6 +650,29 @@
     "- › .activity-gaps › padding-inline-start": [
       "1.1em"
     ],
+    "- › .activity-history-bucket › border-radius": [
+      "8px"
+    ],
+    "- › .activity-history-bucket › min-block-size": [
+      "8rem"
+    ],
+    "- › .activity-history-bucket › padding": [
+      "2px",
+      "6px"
+    ],
+    "- › .activity-history-column › border-radius": [
+      "4px",
+      "4px"
+    ],
+    "- › .activity-history-column › max-block-size": [
+      "4.5rem"
+    ],
+    "- › .activity-history-column › min-block-size": [
+      "2px"
+    ],
+    "- › .activity-history-legend .activity-history-series › border-radius": [
+      "2px"
+    ],
     "- › .idea-setting › max-width": [
       "22rem"
     ],

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GlobalStrip, QueueSection, SessionsSection } from "../../components/production-console";
+import { QueueOrientation } from "../../components/queue-orientation";
 import { Sidebar } from "../../components/sidebar";
 import { parseLaunchParam } from "../../lib/launch-link";
 import { assembleQueue, type ConsoleCoreData, type ConsoleQueuePart } from "../../lib/production-console";
@@ -79,11 +80,19 @@ function ProductionPageBody() {
       const body = (await response.json()) as ConsoleQueuePart & { error?: string };
       if (sequence !== queueSeq.current) return;
       if (!response.ok) throw new Error(body.error ?? "Could not read the queue.");
-      setQueuePart(body);
-      setQueueFresh(fresh);
-      setQueueFetchError(null);
+      if (body.queue && !body.queueError) {
+        setQueuePart(body);
+        setQueueFresh(fresh);
+        setQueueFetchError(null);
+      } else {
+        setQueueFresh(false);
+        setQueueFetchError(body.queueError || "The queue could not be read.");
+      }
     } catch (cause) {
-      if (sequence === queueSeq.current) setQueueFetchError(cause instanceof Error ? cause.message : String(cause));
+      if (sequence === queueSeq.current) {
+        setQueueFresh(false);
+        setQueueFetchError((cause instanceof Error ? cause.message : String(cause)) || "The queue could not be read.");
+      }
     }
   }, []);
 
@@ -135,6 +144,7 @@ function ProductionPageBody() {
     [queuePart, core]
   );
   const queueView: ConsoleQueuePart | null = queuePart ?? (queueFetchError ? { generatedAt: "", queue: null, queueError: queueFetchError, batch: null, batchError: null } : null);
+  const queueSnapshot = queuePart?.queue ? { queue: queuePart.queue, generatedAt: queuePart.queueGeneratedAt ?? queuePart.generatedAt } : null;
 
   return (
     <div data-theme-scope="auto" className="min-h-dvh w-full min-w-0 bg-canvas text-ink">
@@ -160,10 +170,11 @@ function ProductionPageBody() {
         </div>
       </header>
       <main className="mx-auto grid w-full min-w-0 max-w-6xl gap-6 px-4 pb-16 pt-4">
+        <QueueOrientation snapshot={queueSnapshot} error={queueFetchError} />
         <GlobalStrip core={core} error={coreError} now={now} onChanged={() => void loadCore(true)} />
         <div className="grid min-w-0 content-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <SessionsSection core={core} now={now} />
-          <QueueSection part={queueView} assembled={assembled} now={now} onLaunched={() => void refreshAll()} launchKey={launchKey} queueFresh={queueFresh} onRequestFresh={requestFreshQueue} production={core?.production ?? null} />
+          <QueueSection part={queueView} assembled={assembled} now={now} onLaunched={() => void refreshAll()} launchKey={launchKey} queueFresh={queueFresh} refreshError={queueFetchError} onRequestFresh={requestFreshQueue} production={core?.production ?? null} />
         </div>
         <nav aria-label="Related pages" className="border-t border-line pt-4 text-xs text-muted">
           Older partial views, kept while this page settles in:{" "}

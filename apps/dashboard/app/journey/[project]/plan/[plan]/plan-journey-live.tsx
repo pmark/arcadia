@@ -47,7 +47,7 @@ export function PlanJourneyLive({ initial, path, follow, refreshSeconds }: { ini
   }, [initial.project, follow, refreshSeconds]);
 
   const formatTime = (iso: string) =>
-    local ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : `${iso.slice(0, 16).replace("T", " ")} UTC`;
+    local ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : `${iso.slice(0, 16).replace("T", " ")} UTC`;
   return (
     <>
       <h1 className="text-[15px] font-semibold tracking-[.01em]">
@@ -56,8 +56,13 @@ export function PlanJourneyLive({ initial, path, follow, refreshSeconds }: { ini
       </h1>
       <p className="mb-4 mt-0.5 text-[13px] text-muted">
         {journey.project}{journey.plan.active ? " · active Plan" : ""}
-        <span className="ml-2">· updated {local ? new Date(journey.generatedAt).toLocaleTimeString() : `${journey.generatedAt.slice(11, 19)} UTC`}{stale ? ` · refresh failed: ${stale}` : ""}</span>
+        <span className="block">Last updated <time dateTime={journey.generatedAt}>{formatTime(journey.generatedAt)}</time></span>
       </p>
+      {stale && (
+        <p role="status" title={stale} className="mb-3 rounded-md border border-gold/40 bg-gold/10 p-2 text-sm">
+          Journey refresh failed. Showing the last successful update.
+        </p>
+      )}
       <PlanJourneyList journey={journey} path={path} formatTime={formatTime} />
     </>
   );
