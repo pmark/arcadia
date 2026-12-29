@@ -3,9 +3,13 @@ import { draftClient, draftRequestId, DraftWriteError } from "../client/drafts.t
 import { useOverHttp } from "../client/data.tsx";
 import { listenOnce, localRecognition, recognitionAvailable, type Listening } from "../voice/speech.ts";
 import type { DraftView } from "../contract/drafts.ts";
+import "../styles/focus-period.css";
 
-/** `beside`: the step it was kept beside (its task id or pull request URL), so the step's working record finds it (views/workingRecord.ts). */
-type Project = { slug: string; title: string; beside?: string };
+/**
+ * `beside`: what the open step's working record finds the idea by (its task id, pull request URL or board step;
+ * views/workingRecord.ts). Null on a step that can't be named now, which the box says. Absent away from a step.
+ */
+type Project = { slug: string; title: string; beside?: string | null };
 const RETURN = "It comes back when you open the back burner.";
 
 /**
@@ -190,6 +194,7 @@ function IdeaBox({ project, close }: { project: Project; close: () => void }) {
       <label className="stack">Your idea
         <textarea autoFocus className="field" rows={2} value={words} disabled={busy || hearing} onChange={(event) => setWords(event.target.value)} />
       </label>
+      {project.beside === null && <p className="t-small">This step couldn’t be read, so an idea kept now goes to {project.title}’s back burner without a link to the step.</p>}
       <div className="row">
         <button type="submit" className="btn" disabled={busy || hearing || !words.trim()}>Save idea</button>
         {recognitionAvailable() && <button type="button" className="btn" disabled={busy || (!!words && !hearing)} onClick={speakIdea}>{hearing ? "Finish speaking" : "Say it"}</button>}

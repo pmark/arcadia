@@ -27,6 +27,7 @@ import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
 import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris, createAgentSdkSiteIris } from "./agentSdkRuntime.ts";
+import { boardStepKnown } from "../../../src/loop/workInputs.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
 import { liveAskCount } from "../../../src/loop/liveAsks.ts";
@@ -330,7 +331,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const library = opts.assetsDir ? createOutputLedger(opts.assetsDir) : undefined;
   // Each Project's shared draft: one service for the app's views, the coordinator's draft verbs and the coding agents' CLI.
   const store = new LoopStore(opts.stateDir);
-  const drafts = new ProjectDrafts(store);
+  const drafts = new ProjectDrafts(store, undefined, boardStepKnown(store.stateDir));
   // Plan approval cards on Focus; Rowan and the TLDR read the same list the card shows.
   const governedActivations = createGovernedActivations();
   // Each read checks every card file with git, so chat turns share one read for half a minute.

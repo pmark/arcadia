@@ -66,6 +66,12 @@ describe("the working record (F07)", () => {
     expect(JSON.stringify(record)).not.toContain("docs build");
   });
 
+  it("takes a “Next:” kept beside a board step that has no task or pull request", () => {
+    const step = { ...input({}).step!, prs: [], instructions: [{ text: "Open the settings" }] };
+    const record = workingRecord(input({ step, task: null, drafts: [draft("d1", "Next: compare both icons", `step:${step.code}`)] }));
+    expect(record.nextAction?.text).toBe("compare both icons");
+  });
+
   it("takes the operator's own kept “Next:” beside the step over anything inferred", () => {
     const record = workingRecord(input({ drafts: [draft("d1", "Next: pin the clock in the check and rerun it", task.id, 2), draft("d2", "Next: an older one", PR, 1), draft("d3", "Next: not beside it")] }));
     expect(record.nextAction).toEqual({ text: "pin the clock in the check and rerun it", basis: "fact", source: "your own words, kept beside the step" });

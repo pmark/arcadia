@@ -116,6 +116,17 @@ describe("the passing idea back burner", () => {
     expect(refusal(() => api.drafts.submit("number-trek", { by: operator, requestId: "beside-4", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", source: "msg:1" }] })).code).toBe("invalid");
   });
 
+  it("keeps an idea beside a board step that has no task or pull request, and only this Project's", () => {
+    const { api } = consented();
+    api.importBoard({ title: "Focus Board", projects: [{ slug: "number-trek", title: "Number Trek" }], steps: [
+      { code: "NT-9", project: "number-trek", kind: "you", title: "Pick icons" }
+    ] });
+    const keep = (requestId: string, ref: string) => api.drafts.submit("number-trek", { by: operator, requestId, baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "Next: compare both icons", ref }] });
+    keep("beside-step-1", "step:NT-9");
+    expect(api.drafts.context("number-trek").design.items).toMatchObject([{ text: "Next: compare both icons", ref: "step:NT-9" }]);
+    expect(refusal(() => keep("beside-step-2", "step:NT-10")).code).toBe("invalid");
+  });
+
   it("records related ideas as host links that survive a restart, a drop and a bring-back", () => {
     const { api, stateDir } = consented();
     const slug = "number-trek";

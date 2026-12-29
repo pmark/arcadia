@@ -32,7 +32,7 @@ export interface Working {
   settled: boolean;
   /** The operator has the picture again: the return part folds away. */
   back: () => void;
-  /** What an idea kept now is kept beside (a task id or pull request URL a draft may name), or null when nothing can be. */
+  /** What an idea kept now is kept beside (a task id, pull request URL or board step a draft may name), or null when nothing can be. */
   beside: string | null;
 }
 
@@ -165,10 +165,11 @@ export function OpenStepRecord({ step }: { step: BoardStep }) {
   </>;
 }
 
-/** A draft ref the host accepts (src/loop/drafts.ts checkRef): this Project's task id, else an https pull request URL. */
+/** A draft ref the host accepts (src/loop/drafts.ts checkRef): this Project's task id, else an https pull request URL, else the board step itself. */
 function besideRef(input: RecordInput): string | null {
   if (input.task && /^task_[0-9a-f]{6,}$/.test(input.task.id)) return input.task.id;
-  return [...(input.step?.prs ?? []), ...(input.task?.pendingMerges ?? [])].find((url) => /^https:\/\//.test(url)) ?? null;
+  return [...(input.step?.prs ?? []), ...(input.task?.pendingMerges ?? [])].find((url) => /^https:\/\//.test(url))
+    ?? (input.step ? `step:${input.step.code}` : null);
 }
 
 function Source({ line }: { line: RecordLine }) {

@@ -61,6 +61,9 @@ it("starts in one press from the live closing summary and shows one catch-up aft
     expect(host.textContent).toContain("The release waits for your approval.");
     expect(host.textContent).toContain("Running workers can continue while the Mac is awake.");
     expect(host.textContent).toContain("Arcadia can't check products or send exceptions from this Mac while it sleeps.");
+    expect(host.textContent).toContain("Exceptions can't reach you right now.");
+    expect(host.textContent).toContain("Arcadia's watch isn't running, and no earlier run is recorded.");
+    expect(host.textContent).toContain("No notification channel can take a ping.");
     expect(host.querySelector("input[type=datetime-local]")).toBeTruthy();
     expect([...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")].map(({ checked }) => checked)).toEqual([false, false]);
     await press("Go off duty");

@@ -112,7 +112,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         {goal?.state === "set" && <DailyGoalPanel key={goal.day} goal={goal} />}
         <div className="row row-wrap">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
-          <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
+          <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside }} />
           {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
           <button type="button" className="btn" disabled={busy} onClick={() => {
             if (!onEnd) return endProtectedFocus();

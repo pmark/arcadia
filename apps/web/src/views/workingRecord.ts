@@ -83,9 +83,9 @@ export function speakerName(message: ConversationMessage, people: Persona[]): st
 
 const personName = (id: string, people: Persona[]) => people.find((person) => person.id === id)?.name ?? id;
 
-/** The kept drafts that sit beside this step: an idea or note whose ref is its task or one of its pull requests. */
+/** The kept drafts that sit beside this step: an idea or note whose ref is the board step, its task or one of its pull requests. */
 export function draftsBeside(drafts: DraftItem[], step: BoardStep | null, task: LoopTask | null): DraftItem[] {
-  const refs = new Set<string>([...(task ? [task.id] : []), ...(step?.prs ?? []), ...(task?.pendingMerges ?? [])]);
+  const refs = new Set<string>([...(step ? [`step:${step.code}`] : []), ...(task ? [task.id] : []), ...(step?.prs ?? []), ...(task?.pendingMerges ?? [])]);
   return drafts.filter((item) => !item.removed && item.ref !== undefined && refs.has(item.ref));
 }
 

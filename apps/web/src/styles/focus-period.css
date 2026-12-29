@@ -1,3 +1,8 @@
+/* One solid surface: a panel is part see-through, and page text behind a box can't be told from its own. */
+.panel.focus-period {
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+
 .focus-period {
   width: min(36rem, calc(100% - 2rem));
   max-height: calc(100dvh - 2rem);
@@ -7,7 +12,7 @@
 }
 
 .focus-period::backdrop {
-  background: var(--color-surface-sunken);
+  background: var(--color-surface-scrim);
 }
 
 .focus-tracks {

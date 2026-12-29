@@ -496,7 +496,7 @@ function cleanText(value: unknown, label: string, max: number): string {
 }
 
 /** A ref this Project may hold: never an absolute path, a parent path or another Project's asset or record. */
-function checkRef(value: unknown, project: LoopProject): string {
+function checkRef(value: unknown, project: LoopProject, hasStep: (code: string) => boolean): string {
   const ref = cleanText(value, "ref", MAX_REF);
   if (/^https?:\/\/[^\s]+$/i.test(ref)) return ref;
   const asset = /^asset:([a-z0-9][a-z0-9-]*)\/(\S+)$/.exec(ref);
@@ -510,8 +510,13 @@ function checkRef(value: unknown, project: LoopProject): string {
     if (!known.some((x) => x.id === ref)) throw new DraftRefusal("invalid", `ref ${ref} is not a record of ${project.slug}.`);
     return ref;
   }
+  const step = /^step:(\S+)$/.exec(ref);
+  if (step) {
+    if (!hasStep(step[1])) throw new DraftRefusal("invalid", `ref ${ref} is not a Focus Board step of ${project.slug}.`);
+    return ref;
+  }
   if (path.isAbsolute(ref) || ref.startsWith("~") || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.split(/[/\\]/).includes("..")) {
-    throw new DraftRefusal("invalid", `ref ${ref} must be a repo-relative path, an https URL, asset:${project.slug}/<key> or a record id of this Project.`);
+    throw new DraftRefusal("invalid", `ref ${ref} must be a repo-relative path, an https URL, asset:${project.slug}/<key>, step:<code> or a record id of this Project.`);
   }
   return ref;
 }
@@ -526,7 +531,7 @@ function checkAuthor(value: unknown): DraftAuthor {
   return author;
 }
 
-function checkOps(value: unknown, project: LoopProject, by: DraftAuthor): DraftOp[] {
+function checkOps(value: unknown, project: LoopProject, by: DraftAuthor, hasStep: (code: string) => boolean): DraftOp[] {
   if (!Array.isArray(value) || value.length === 0) throw new DraftRefusal("invalid", "ops must be a non-empty list.");
   if (value.length > MAX_OPS) throw new DraftRefusal("invalid", `At most ${MAX_OPS} ops per request.`);
   return value.map((raw, index): DraftOp => {
@@ -539,12 +544,12 @@ function checkOps(value: unknown, project: LoopProject, by: DraftAuthor): DraftO
     };
     const optional = (key: "ref" | "refRevision") => {
       if (op[key] === undefined) return {};
-      return { [key]: key === "ref" ? checkRef(op[key], project) : cleanText(op[key], `${at}.refRevision`, MAX_REF_REVISION) };
+      return { [key]: key === "ref" ? checkRef(op[key], project, hasStep) : cleanText(op[key], `${at}.refRevision`, MAX_REF_REVISION) };
     };
     switch (op.op) {
       case "add": {
         if (op.kind === "idea") {
-          // ref: the step it was kept beside (its task or pull request), so that step's working record finds it. The words stay verbatim.
+          // ref: the step it was kept beside (its task, pull request or board step), so that step's working record finds it. The words stay verbatim.
           extras(["op", "kind", "text", "ref"]);
           if (by.surface !== "operator") throw new DraftRefusal("invalid", "Only the operator can keep a passing idea.");
           if (typeof op.text !== "string" || !op.text.trim() || op.text.length > MAX_TEXT) {
@@ -600,7 +605,9 @@ function designIdOf(slug: string): string {
 export class ProjectDrafts {
   constructor(
     private readonly store: Pick<LoopStore, "stateDir" | "listProjectSlugs" | "readProject">,
-    private readonly clock: () => Date = () => new Date()
+    private readonly clock: () => Date = () => new Date(),
+    /** Whether the Project's Focus Board has this step; handed in, so capture reads no board itself. */
+    private readonly hasStep: (slug: string, code: string) => boolean = () => false
   ) {}
 
   private file(slug: string): string {
@@ -711,7 +718,7 @@ export class ProjectDrafts {
     const by = checkAuthor(raw?.by);
     if (typeof raw.requestId !== "string" || !REQUEST_ID.test(raw.requestId)) throw new DraftRefusal("invalid", "requestId must be 8 to 128 letters, digits, dots, dashes, colons or underscores.");
     if (!Number.isInteger(raw.baseRevision) || raw.baseRevision < 0) throw new DraftRefusal("invalid", "baseRevision must be a whole number of at least 0.");
-    const ops = checkOps(raw.ops, project, by);
+    const ops = checkOps(raw.ops, project, by, (code) => this.hasStep(slug, code));
     const base = raw.baseRevision;
     const fingerprint = fingerprintOf({ baseRevision: base, by, ops });
     const receipt = (outcome: DraftOutcome, revision: number | null, head: number, applied: ApplyResult, wrote: boolean): DraftReceipt => ({
