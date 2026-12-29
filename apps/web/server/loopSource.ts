@@ -107,6 +107,8 @@ export interface LoopApiLike {
   changeOffDuty?: import("../../../src/loop/api.ts").LoopApi["changeOffDuty"];
   decisionBreak?: import("../../../src/loop/api.ts").LoopApi["decisionBreak"];
   changeDecisionBreak?: import("../../../src/loop/api.ts").LoopApi["changeDecisionBreak"];
+  dayFit?: import("../../../src/loop/api.ts").LoopApi["dayFit"];
+  changeDayFit?: import("../../../src/loop/api.ts").LoopApi["changeDayFit"];
   dailyGoal?(): NonNullable<Awaited<ReturnType<NonNullable<OperatorSource["dailyGoal"]>>>>;
   changeDailyGoal?(change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["changeDailyGoal"]>>>;
   protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
@@ -619,6 +621,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       decisionBreak: () => Promise.resolve().then(() => guard(() => api.decisionBreak!())),
       changeDecisionBreak: (change: Parameters<NonNullable<OperatorSource["changeDecisionBreak"]>>[0]) =>
         Promise.resolve().then(() => guard(() => api.changeDecisionBreak!(change)))
+    } : {}),
+    ...(api.dayFit && api.changeDayFit ? {
+      dayFit: (asked?: Parameters<NonNullable<OperatorSource["dayFit"]>>[0]) => Promise.resolve().then(() => guard(() => api.dayFit!(asked))),
+      changeDayFit: (change: Parameters<NonNullable<OperatorSource["changeDayFit"]>>[0]) =>
+        Promise.resolve().then(() => guard(() => api.changeDayFit!(change)))
     } : {}),
     ...(api.dailyGoal && api.changeDailyGoal ? {
       dailyGoal: () => Promise.resolve().then(() => guard(() => api.dailyGoal!())),

@@ -55,6 +55,7 @@ export interface CardsFile {
   focus?: FocusRecord;
   resumeStep?: { code: string; project: string };
   dailyGoal?: import("./dailyGoal.js").DailyGoal;
+  dayFit?: import("./dayFit.js").DayFitRecord;
   offDuty?: import("./offDuty.js").OffDutyRecord;
   lastFocusRecap?: { since: string; recap: FocusRecap };
   decisionBreak?: import("./decisionBreak.js").DecisionBreakRecord;

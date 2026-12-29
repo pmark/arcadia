@@ -7,7 +7,8 @@ import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
 import { finishFocus, focusOrder, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
 import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from "./decisionBreak.js";
-import { changeDailyGoal, dailyGoal, type DailyGoalChange } from "./dailyGoal.js";
+import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from "./dailyGoal.js";
+import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitDevice } from "./dayFit.js";
 import { changeOffDuty, offDutyView, type OffDutyChange } from "./offDuty.js";
 import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
@@ -15,6 +16,7 @@ import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { answerCard as answerCardInFile, answersForTask, fileOldReports, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
 import { reopenStrandedPlan } from "./strandedPlan.js";
 import { artifactFileFor, artifactFiles, importArtifacts, MAX_CARD_ARTIFACTS, type ImportedArtifacts } from "./artifacts.js";
@@ -339,8 +341,7 @@ export class LoopApi {
   }
 
   private resumableStep(code: string, project: string) {
-    return this.board().steps.find((step) => step.code === code && step.project === project && !step.parked && !step.doneAt &&
-      !(step.kind === "agent" && step.task?.status === "done" && step.task.pendingMerges.length === 0));
+    return this.board().steps.find((step) => step.code === code && step.project === project && !step.parked && !this.boardStepDone(step));
   }
 
   dailyGoal() {
@@ -375,6 +376,125 @@ export class LoopApi {
 
   changeDailyGoal(change: DailyGoalChange) {
     return changeDailyGoal(this.store, change, this.clock());
+  }
+
+  /** The one step of the operator's that fits the time and device they have, and today's shortening (dayFit.ts). */
+  dayFit(asked?: { minutes: number; device: FitDevice }): DayFitView {
+    const { projects, damaged } = this.focusProjects();
+    this.bringBoardUpToDate(projects, damaged);
+    const steps = (readWorkBoard(this.store.stateDir).board?.steps ?? []).filter((step) => !damaged.has(step.project));
+    const now = this.clock();
+    const file = this.store.readCards();
+    const goal = dailyGoal(file, now);
+    const goalTitle = "title" in goal ? goal.title : null;
+    const fit = asked
+      ? fitDay(steps.filter((step) => this.fitsToday(step)).map(fitStepOf), asked.minutes, asked.device, goalTitle)
+      : { step: null, others: { tooLong: 0, needsDesk: 0, unknownMinutes: 0 } };
+    return {
+      day: goal.day, asked: asked ?? null, ...fit, goal,
+      smallerGoal: fit.step && fit.step.title !== goalTitle ? fit.step.title : null,
+      shortened: file.dayFit?.day === goal.day ? file.dayFit : null,
+    };
+  }
+
+  /**
+   * Shortens today, or undoes today's shortening. Every other open step of the operator's moves to the back burner
+   * until the start of tomorrow, with the reason; one that can't move stays and says why. Undo brings back only
+   * steps still parked by this shortening, and the goal only while it is as the shortening left it.
+   */
+  changeDayFit(change: DayFitChange): DayFitView {
+    const now = this.clock();
+    const at = now.toISOString();
+    const before = dailyGoal(this.store.readCards(), now);
+    if (change.day !== before.day) throw new Error("The day changed. Refresh Focus to see today.");
+    const { projects, damaged } = this.focusProjects();
+    this.bringBoardUpToDate(projects, damaged);
+    const busy = (step: BoardStep) => this.boardStepBusy(step);
+    if ("undo" in change) {
+      const record = this.store.readCards().dayFit;
+      if (record?.day !== before.day) throw new Error("Today hasn't been shortened, so there's nothing to undo.");
+      const restored: string[] = [];
+      const left: { code: string; why: string }[] = [];
+      updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
+        for (const moved of record.moved) {
+          const step = board.steps.find((entry) => entry.code === moved.code && entry.project === moved.project);
+          if (!step) left.push({ code: moved.code, why: "It is no longer on the Focus Board." });
+          else if (step.parked?.at !== moved.parkedAt) left.push({ code: moved.code, why: "It changed after it was moved, so it stays as it is now." });
+          else {
+            bringBack(step);
+            step.parkedTimes = Math.max(0, (step.parkedTimes ?? 1) - 1);
+            if (step.parkedTimes === 0) delete step.parkedTimes;
+            if (moved.cameBack) step.cameBack = moved.cameBack;
+            restored.push(step.code);
+          }
+        }
+        return { changed: restored.length > 0, result: null };
+      });
+      let goalRestored = false;
+      this.store.updateCards((file) => {
+        if (record.goalBefore && isDeepStrictEqual(dailyGoal(file, now), record.goalAfter)) {
+          file.dailyGoal = record.goalBefore;
+          goalRestored = true;
+        }
+        if (file.dayFit?.at === record.at) delete file.dayFit;
+      });
+      return { ...this.dayFit(), undone: { restored, left, goalRestored } };
+    }
+    const { minutes, device, goal: goalChoice } = change.shorten;
+    const goalTitle = "title" in before ? before.title : null;
+    const wake = { kind: "date" as const, on: tomorrowStart(now).toISOString() };
+    const outcome = updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
+      const open = board.steps.filter((step) => step.kind === "you" && !step.parked && !this.boardStepDone(step));
+      const fit = fitDay(open.filter((step) => !busy(step)).map(fitStepOf), minutes, device, goalTitle);
+      const moved: DayFitRecord["moved"] = [];
+      const stayed: DayFitRecord["stayed"] = [];
+      for (const step of open) {
+        if (step.code === fit.step?.code) continue;
+        const said = { code: step.code, project: step.project, title: step.title };
+        const status = this.boardTaskOf(step)?.status;
+        if (busy(step)) {
+          stayed.push({ ...said, why: status === "running" ? "A worker is on it now." : "It waits on your answer to its card." });
+          continue;
+        }
+        const plan = planPark(step, wake, false, board.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), now);
+        if ("refusal" in plan) {
+          stayed.push({ ...said, why: plan.refusal });
+          continue;
+        }
+        const cameBack = step.cameBack ?? undefined;
+        park(step, wake, movedWhy(minutes), "operator", at);
+        moved.push({ ...said, returnsAt: wake.on, parkedAt: at, ...(cameBack ? { cameBack } : {}) });
+      }
+      return { changed: moved.length > 0, result: { fit, moved, stayed } };
+    });
+    this.store.updateCards((file) => {
+      const current = dailyGoal(file, now);
+      const prior = file.dayFit?.day === current.day ? file.dayFit : undefined;
+      const smaller = goalChoice === "smaller" && outcome.fit.step && outcome.fit.step.title !== ("title" in current ? current.title : null)
+        ? outcome.fit.step.title : null;
+      let after: DailyGoal = current;
+      if (smaller && current.state === "set") after = { ...current, title: smaller };
+      else if (smaller && current.state === "unset") after = { day: current.day, state: "set", title: smaller, stopTime: null };
+      if (after !== current) file.dailyGoal = after;
+      const goalBefore = prior?.goalBefore ?? (after !== current ? current : undefined);
+      file.dayFit = {
+        day: current.day, at, minutes, device, step: outcome.fit.step?.code ?? null,
+        moved: [...(prior?.moved ?? []), ...outcome.moved],
+        stayed: outcome.stayed,
+        ...(goalBefore ? { goalBefore, goalAfter: after } : {}),
+      };
+    });
+    return this.dayFit({ minutes, device });
+  }
+
+  /** An open step of the operator's that is free to do now: not parked, done, or busy with a worker or a card. */
+  private fitsToday(step: BoardStep): boolean {
+    return step.kind === "you" && !step.parked && !this.boardStepDone(step) && !this.boardStepBusy(step);
+  }
+
+  private boardStepBusy(step: BoardStep): boolean {
+    const status = this.boardTaskOf(step)?.status;
+    return status === "running" || status === "needs-you";
   }
 
   beginFocus(input: FocusRequest) {

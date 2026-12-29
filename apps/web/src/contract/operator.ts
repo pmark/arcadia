@@ -1475,6 +1475,9 @@ export interface OperatorSource {
   offDuty?(): Promise<import("../../../../src/loop/offDuty.ts").OffDutyView | null>;
   changeOffDuty?(change: import("../../../../src/loop/offDuty.ts").OffDutyChange): Promise<import("../../../../src/loop/offDuty.ts").OffDutyView>;
   changeDailyGoal?(change: import("../../../../src/loop/dailyGoal.ts").DailyGoalChange): Promise<import("../../../../src/loop/dailyGoal.ts").DailyGoal>;
+  /** The one step of the operator's that fits the minutes and device they have, and today's shortening (src/loop/dayFit.ts). */
+  dayFit?(asked?: { minutes: number; device: import("../../../../src/loop/dayFit.ts").FitDevice }): Promise<import("../../../../src/loop/dayFit.ts").DayFitView | null>;
+  changeDayFit?(change: import("../../../../src/loop/dayFit.ts").DayFitChange): Promise<import("../../../../src/loop/dayFit.ts").DayFitView>;
   beginFocus?(input: import("../../../../src/loop/focusFirewall.ts").FocusRequest): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView>;
   endFocus?(since: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
