@@ -104,6 +104,17 @@ describe("the passing idea back burner", () => {
     expect(new LoopStore(stateDir).readProject(project)).toEqual(before);
     expect(refusal(() => reopened.submit(project, { ...input, by: claude })).code).toBe("invalid");
   });
+
+  it("keeps an idea beside a step by a checked ref, words verbatim, and refuses any other field", () => {
+    const { api } = consented();
+    const words = " Next: pin the clock and rerun the check. ";
+    const pr = "https://github.com/example/number-trek/pull/21";
+    const receipt = api.drafts.submit("number-trek", { by: operator, requestId: "beside-1", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: words, ref: pr }] });
+    expect(api.drafts.context("number-trek").design.items).toMatchObject([{ id: receipt.itemIds[0], kind: "idea", text: words, ref: pr }]);
+    expect(refusal(() => api.drafts.submit("number-trek", { by: operator, requestId: "beside-2", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", ref: "/etc/passwd" }] })).code).toBe("invalid");
+    expect(refusal(() => api.drafts.submit("number-trek", { by: operator, requestId: "beside-3", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", ref: "task_0123456789" }] })).code).toBe("invalid");
+    expect(refusal(() => api.drafts.submit("number-trek", { by: operator, requestId: "beside-4", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", source: "msg:1" }] })).code).toBe("invalid");
+  });
 });
 
 describe("resolving the Project", () => {

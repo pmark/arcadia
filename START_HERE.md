@@ -101,8 +101,10 @@ up when you need it.
   your choice.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
-  and when Arcadia first saw it. The request is read-only and
-  closes when a health check confirms recovery or you remove the watch.
+  and when Arcadia first saw it. It includes the last recorded change when
+  available, says the cause is unknown and recommends investigating now.
+  Any deploy or rollback requires your approval. The request closes when a
+  health check confirms recovery or you remove the watch.
   Your existing push settings control whether you also get a ping.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by

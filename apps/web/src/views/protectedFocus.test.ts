@@ -45,9 +45,9 @@ describe("why the rest can wait", () => {
   it("uses the host's firewall verdict when the host keeps the focus", () => {
     const facts = (alert: boolean, held: number) => restFacts(focus, board(steps), [{ id: "c" }] as never, [],
       { alert: alert ? { cardId: "c", title: "T", why: "", dueAt: null, waitingCost: "" } : null, held: Array.from({ length: held }, (_, i) => ({ cardId: `h${i}`, title: "H", dueAt: "2026-12-29T18:00:00.000Z" })) });
-    expect(restLine(facts(false, 0))).toBe("2 other open steps wait, 1 with a recorded return; 1 decision is open; no open decision records customer harm now or a cost of waiting before your return.");
+    expect(restLine(facts(false, 0))).toBe("2 other open steps wait, 1 with a recorded return; 1 decision is open; nothing open records customer harm now or a cost of waiting before your return.");
     expect(restLine(facts(false, 2))).toMatch(/2 decisions are dated before your return with no cost of waiting recorded, so they are held\.$/);
-    expect(restLine(facts(true, 1))).toMatch(/only the decision above can't wait; the rest is held\.$/);
+    expect(restLine(facts(true, 1))).toMatch(/only what's shown above can't wait; the rest is held\.$/);
   });
 
   it("says what isn't known instead of calling it calm", () => {

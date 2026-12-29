@@ -110,7 +110,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
   // Everyday words only with the exact request beside them: an older card without it reads as it always did.
   const plain = card.plain?.request ? card.plain : undefined;
   const safe = plain?.safe.optionId ?? null;
-  const recordOnly = !sealed && !permit && !plain && (artifacts.length > 0 || card.body.length > SHORT_BODY);
+  const recordOnly = !outage && !sealed && !permit && !plain && (artifacts.length > 0 || card.body.length > SHORT_BODY);
   // A link the evidence already shows isn't repeated in the footer.
   const shownLinks = new Set(artifacts.flatMap((a) => (a.kind === "link" ? [a.url] : [])));
   const deliberate = isDeliberate(card);
@@ -138,7 +138,9 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
       {!sealed && <DecisionScope card={card} />}
       {!sealed && !compact && <HelpOverTime help={card.help} />}
       {artifacts.length > 0 && !sealed && <CardEvidence cardId={card.id} artifacts={artifacts} />}
-      {card.body && !recordOnly && !plain && (permit ? sealed : !compact || outage) && <Markdown text={card.body} compact className="t-small" />}
+      {card.body && (outage
+        ? <p className="t-small">{card.body}</p>
+        : !recordOnly && !plain && (permit ? sealed : !compact) && <Markdown text={card.body} compact className="t-small" />)}
 
       {sealed ? (
         <>

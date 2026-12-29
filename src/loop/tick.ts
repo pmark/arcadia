@@ -16,8 +16,8 @@ import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
-import { focusAlerts, holdFocusCards } from "./focusFirewall.js";
 import { dailyGoalHolds } from "./dailyGoal.js";
+import { focusAlerts, holdFocusCards, type FocusAlert, type FocusRecord } from "./focusFirewall.js";
 import { focusOrder } from "./focusPeriod.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
 import { addDeployStep, appOnlyShip, betaCardLine, betaOnlyShip, deployCardLine, deployNote, selfShipCardLine, selfUpdatingApp } from "./deployStep.js";
@@ -1583,16 +1583,12 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     if (dailyGoalHolds(file, at)) return null;
     if (file.focus) {
       const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];
-      const alert = alerts.find(({ cardId }) => file.cards.some((card) => card.id === cardId && card.batchId === null));
+      // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
+      const outages = new Set(quiet ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
+      const alert = alerts.find((entry) => !outages.has(entry.cardId) && undelivered(file)(entry));
       holdFocusCards(file, alert?.cardId);
       if (!alert || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
-      const batch = batchPending(file, at, (card) => card.id === alert.cardId);
-      if (batch) {
-        file.focus.interrupted.push(alert.cardId);
-        file.focus.held = file.focus.held.filter((id) => id !== alert.cardId);
-        batch.focusAlert = alert;
-      }
-      return batch;
+      return claimFocusAlert(file, file.focus, alert, at);
     }
     // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
     if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
@@ -1602,6 +1598,19 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     if (!asks && last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
     return batchPending(file, now());
   });
+}
+
+const undelivered = (file: CardsFile) => ({ cardId }: FocusAlert) => file.cards.some((card) => card.id === cardId && card.batchId === null);
+
+/** One alert, one ping: the batch that may interrupt a protected focus. */
+function claimFocusAlert(file: CardsFile, focus: FocusRecord, alert: FocusAlert, at: Date): CardBatch | null {
+  const batch = batchPending(file, at, (card) => card.id === alert.cardId);
+  if (batch) {
+    focus.interrupted.push(alert.cardId);
+    focus.held = focus.held.filter((id) => id !== alert.cardId);
+    batch.focusAlert = alert;
+  }
+  return batch;
 }
 
 /**
@@ -1648,7 +1657,12 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
   const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
-  const batch = deps.store.updateCards((file) => dailyGoalHolds(file, now) ? null : batchPending(file, now, isOutage));
+  const batch = deps.store.updateCards((file) => {
+    if (dailyGoalHolds(file, now)) return null;
+    if (!file.focus) return batchPending(file, now, isOutage);
+    const alert = focusAlerts(file.focus, [], file.cards).find(undelivered(file));
+    return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
+  });
   await deliverDigest(deps, batch, () => now);
 }
 

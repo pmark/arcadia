@@ -143,7 +143,7 @@ and their recorded returns and the open decisions, and names no Project or
 item. When the host keeps the focus it ends with the host firewall's own
 verdict: nothing records customer harm now or a cost of waiting before the
 return; or so many decisions are dated before the return with no recorded
-cost, so they are held; or only the decision shown above can't wait (harm now or a cost before
+cost, so they are held; or only what is shown above can't wait (harm now or a cost before
 the return). A browser-kept focus gives the earliest recorded deadline
 instead. Ask for status to see the other open steps and their back-burner
 wake, the open decisions and the host's work order (`consequenceAt`). Where
@@ -166,7 +166,10 @@ while the focus stays protected.
 the existing cards journal, shared across browsers and restarts. A verified
 open decision interrupts only for recorded customer harm now, or for a
 recorded cost of waiting (`waitingCost`, or the existing permission expiry)
-whose `consequenceAt` lands strictly before the planned return. A date alone
+whose `consequenceAt` lands strictly before the planned return. A confirmed
+outage of a live product is customer harm now, though it has nothing to answer:
+it pings once, outside quiet nights, and stays in view until the product
+recovers. The view shows everything that can't wait. A date alone
 never interrupts: the host keeps such a decision in the view's `held` list,
 and the view and the return summary show it as held, with its date. The
 alert and the corresponding phone or Discord digest name the decision, why
@@ -252,9 +255,51 @@ the shelf to bring it back, including after an app restart. A save links
 earlier ideas on the same shelf with shared wording. Ideas stay parked until
 you look at them.
 
-The walk-away rehearsal still uses sample data for its specific PR trigger,
-working record and off-duty routing. M2 isn't achieved until an observed
-return on real work is recorded and the operator recognizes it.
+### Live now in Operator (F07)
+
+The protected focus (F01) now keeps a **working record** of its step as you
+go. It is derived on every read from records the host already keeps: the
+step (title, plan outcome, "Done when", checked instructions, pull requests as
+last read), its thread (`step:<CODE>`, its task's and its open card's
+messages), the task's worker reports (summaries, checks, concerns, failed
+attempts) and kept ideas whose ref is the step's task or pull request. It has
+six parts: what it is for, evidence so far, paths ruled out, open question,
+the exact next action and what is going on without you. Each line says
+**Recorded** or **Arcadia's guess** and where it came from; a sentence in the
+thread that says a path was ruled out is a guess ("said, not checked"). A part
+with no line says it is unknown. The next action is, in order: your own kept
+idea beside the step starting "Next:", an open decision to answer, the first
+unchecked instruction, "nothing of yours yet" while a worker runs, and only
+then a labelled guess from the pull request or a failed attempt; otherwise it
+is unknown.
+
+Ideas kept from the protected view now carry the step's task id or pull
+request as their ref (the host checks it; the words stay verbatim), so a
+"Next: …" said there becomes the record's next action.
+
+Nothing is written at exit. The app keeps the last derived record on this
+device (`arcadia.focus.record`, beside the focus) whenever it changes and once
+a minute while on screen, so an abrupt close loses nothing. Opening the
+protected view 15 minutes or more after it was last on screen is a return: it
+opens on **Pick up here** with the exact next action, then **What changed
+since**: messages in the project's conversation, worker attempts that ended,
+steps done or back from the back burner, pull request changes, new decisions,
+new kept ideas and a changed next action, oldest first, with those touching
+this step marked **Touches this step**. A source that can't be read is named
+as unknown; if none can, it opens on the record as kept on this device. The
+chat stays closed. **Back on it** folds the return part away; **End focus**
+lets the kept record go.
+
+Not built yet: a step merely opened, without protecting it, keeps no record;
+the record isn't shared with the operator's other devices; and an idea kept
+from the Zen or world box carries no step. Code: `views/workingRecord.ts`,
+`views/WorkingRecord.tsx`, `client/workingRecord.ts`. Tests:
+`views/workingRecord.test.ts` and `a11y/stopResume.test.tsx` (an abrupt close
+at 16:52, resumed at 09:00 next day, also with the host unreachable).
+
+The walk-away rehearsal still uses sample data for its specific PR trigger
+and off-duty routing. M2 isn't achieved until an observed return on real work
+is recorded and the operator recognizes it.
 
 ## Today's goal on the live Focus Board (F13)
 

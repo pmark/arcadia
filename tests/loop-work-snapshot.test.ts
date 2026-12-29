@@ -158,10 +158,33 @@ describe("the live focus firewall", () => {
     await api.pollWorkers(deps);
     expect(pings).toEqual(["Costly decision · By 2026-12-18 18:40 UTC. Its cost of waiting lands before your planned return. Cost of waiting: The store review slot is lost."]);
 
+    // An outage can't be answered out of the way, so the decision stays in view beside it.
+    const outage = api.store.updateCards((file) => raiseCard(file, { project: "second", taskId: null, kind: "product-outage", title: "Site is having a problem", questionKey: "outage", body: "Customers are affected." }, later)).card;
+    expect(restart().protectedFocus()).toMatchObject({ alert: { cardId: outage.id }, more: [{ cardId: expiring.id }] });
+
     const recap = restart().endFocus(focus.period.since);
     expect(recap.held).toEqual([{ id: dateOnly.id, title: "Dated decision", project: "midi", dueAt: "2026-12-18T18:30:00.000Z" }]);
-    expect(recap.unanswered).toMatchObject([{ cardId: expiring.id }]);
+    expect(recap.unanswered).toMatchObject([{ cardId: outage.id }, { cardId: expiring.id }]);
     expect(api.listCards().every((card) => card.answer === null)).toBe(true);
+  });
+
+  it("returns a date-only decision as held even when it was asked and delivered before the focus", async () => {
+    const { api, add, advance } = setup();
+    const dated = add("midi");
+    api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [
+      { code: "MO-1", project: "midi", kind: "you", title: "Protected step" },
+      { code: "MO-2", project: "midi", kind: "agent", title: "Dated only", consequenceAt: "2026-12-18T18:30:00Z" }
+    ] });
+    const card = api.store.updateCards((file) => {
+      const raised = raiseCard(file, { project: "midi", taskId: dated.id, kind: "needs-you", title: "Dated decision", questionKey: "dated", body: "", links: [], options, recommended: null }, time).card;
+      batchPending(file, time);
+      return raised;
+    });
+    patchTask(api, dated.id, { status: "needs-you", boardCode: "MO-2", openCardId: card.id });
+    advance(later);
+    const { period } = api.beginFocus({ kind: "step", id: "MO-1", project: "midi", title: "", minutes: 60 });
+    expect(api.protectedFocus()?.held).toMatchObject([{ cardId: card.id }]);
+    expect(api.endFocus(period.since).held).toEqual([{ id: card.id, title: "Dated decision", project: "midi", dueAt: "2026-12-18T18:30:00.000Z" }]);
   });
 
   it("replays a routine update, a blocker that can wait and an expiring decision through the host and notifier", async () => {
