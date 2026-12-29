@@ -216,7 +216,7 @@ To give one step your full attention, choose **Planned return** and press **Prot
 
 When something else pulls at you during a protected focus, press **Turn to something else**. Choose another of your steps or write the idea. One line says what it would set aside. Choose when the one that waits comes back, then **Keep it for later** or **Switch now**. A kept idea goes word for word to the project's back burner. If you change focus, the step you were on waits with its working record and says when it returns. **Back as you asked** shows it again at the end of the focus or on the Focus Board. **Pick it up** resumes it at the saved next action.
 
-Press **Keep an idea** during a protected focus and start it with "Next:" to set the step's exact next action. If the step can't be read, the box says the idea won't be linked to it.
+Press **Keep an idea** on an open step or during a protected focus and start it with "Next:" to set the step's exact next action. If the step can't be read, the box says the idea won't be linked to it.
 
 Choose **Off duty** inside a protected step to leave it ready for your return. After the catch-up, **Back to work** opens **Pick up here** with the exact next action. If you close the app with an ordinary step open, use **Resume** on the Focus Board to return to that step and its working record.
 

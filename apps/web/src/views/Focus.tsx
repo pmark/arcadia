@@ -127,6 +127,8 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
     stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : null,
     full.projects,
   ));
+  // The step on the stage was opened by the operator: it shows its working record.
+  const recordOpen = overHttp && !step && chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step);
   // A chosen card can't be called answered until the cards have been read.
   const cardsUnknown = chosen?.kind === "card" && !cards.data;
   // What the stage shows is not repeated in the index below it.
@@ -156,7 +158,8 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
         <h1 className="sr-only">Focus</h1>
         <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
-        {!samples && <PassingIdea project={ideaProject} />}
+        {/* An open step keeps its own Keep an idea, beside its next action, so the idea is linked to the step (OpenStepRecord). */}
+        {!samples && !recordOpen && <PassingIdea project={ideaProject} />}
         <span className="grow" />
         <a className="t-small brief-link" href={href({ name: "brief" })}>
           <span className="brief-long">Today's brief ›</span>
@@ -189,7 +192,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick}
-          recordOpen={overHttp && !step && chosen?.kind === "step"} />
+          recordOpen={recordOpen} />
       )}
       {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
         <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>

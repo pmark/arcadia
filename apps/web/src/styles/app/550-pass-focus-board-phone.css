@@ -98,9 +98,9 @@
     background: transparent;
     border-color: transparent;
   }
-  /* Focus line: one row. Switch, then the brief, then how old the board is with its Refresh. */
+  /* Focus line: the switch, Keep an idea, the brief, then how old the board is with its Refresh. What doesn't fit goes on a second row; one forced row pushed the page wider than the phone. */
   .focus .panel.focus-header {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     border-radius: var(--radius-card);
     padding-inline: var(--space-gap-tight);
