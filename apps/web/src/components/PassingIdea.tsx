@@ -81,18 +81,20 @@ export function PassingIdeasOnShelf({ project }: { project: Project }) {
   </div>;
 }
 
-export function PassingIdea({ project }: { project: Project | undefined }) {
+export function PassingIdea({ project, onKept }: { project: Project | undefined; onKept?: () => void }) {
   const overHttp = useOverHttp();
   // The destination belongs to the moment the box was opened, even if the view behind it changes.
   const [destination, setDestination] = useState<Project | null>(null);
   if (!overHttp) return null;
+  // Opened before the step was read: its link is filled in once it is.
+  const shown = destination?.beside === null && project?.slug === destination.slug && project.beside ? { ...destination, beside: project.beside } : destination;
   return <>
     {project && <button type="button" className="btn" onClick={() => setDestination(project)}>Keep an idea</button>}
-    {destination && <IdeaBox project={destination} close={() => setDestination(null)} />}
+    {shown && <IdeaBox project={shown} onKept={onKept} close={() => setDestination(null)} />}
   </>;
 }
 
-function IdeaBox({ project, close }: { project: Project; close: () => void }) {
+function IdeaBox({ project, onKept, close }: { project: Project; onKept?: () => void; close: () => void }) {
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const listening = useRef<Listening | null>(null);
@@ -128,6 +130,7 @@ function IdeaBox({ project, close }: { project: Project; close: () => void }) {
       // An add has no dependency on the current draft revision. An id is reused if its reply was lost.
       await draftClient.submit(project.slug, 0, [{ op: "add", kind: "idea", text, ...(project.beside ? { ref: project.beside } : {}) }], attempt.current.id);
       attempt.current = null;
+      onKept?.();
       setWords("");
       setAsking(false);
       setNote(`Saved to ${project.title}’s back burner. ${RETURN}`);

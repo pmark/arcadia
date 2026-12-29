@@ -34,6 +34,8 @@ export interface Working {
   back: () => void;
   /** What an idea kept now is kept beside (a task id, pull request URL or board step a draft may name), or null when nothing can be. */
   beside: string | null;
+  /** Read the kept ideas again, after one was kept here. */
+  readIdeas: () => void;
 }
 
 /**
@@ -49,6 +51,7 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
   const { board, project, cards, people } = reads;
   const conversation = useRead(`conversation:${focus.project}:record`, (s) => s.conversation(focus.project, { limit: CONVERSATION_LIMIT }));
   const [drafts, setDrafts] = useState<DraftItem[] | null | undefined>(undefined);
+  const [ideasRead, setIdeasRead] = useState(0);
   // What was kept the last time the view was on screen, read once before this opening keeps a new one.
   const [left, setLeft] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
   const [returning, setReturning] = useState(() => !!returnedAt || isReturn(left, Date.now()));
@@ -60,7 +63,8 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
       () => { if (live) setDrafts(null); }
     );
     return () => { live = false; };
-  }, [focus.project]);
+    // Again after one is kept here, and on a return: another device may have kept one meanwhile.
+  }, [focus.project, ideasRead, returning]);
 
   const has = <T,>(r: Read<T>): T | null => (r.data !== undefined && r.data !== null ? r.data : null);
   const firstRead = (r: Read<unknown>) => r.state === "reading" && r.data === undefined;
@@ -140,7 +144,8 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
     unknown: since.unknown,
     settled,
     back: () => setReturning(false),
-    beside: input ? besideRef(input) : null
+    beside: input ? besideRef(input) : null,
+    readIdeas: () => setIdeasRead((n) => n + 1)
   };
 }
 

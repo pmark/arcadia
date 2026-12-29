@@ -386,13 +386,13 @@ export class LoopApi {
   }
 
   /** Read again each time: whether the worker watch is running and a channel could take an exception now. */
-  private offDutyCoverage(): OffDutyCoverage | undefined {
+  private offDutyCoverage(): OffDutyCoverage {
     let config: LoopConfig;
     try {
       config = this.store.readConfig();
     } catch {
-      // Unreadable settings can't stop the operator leaving; the view then claims nothing about channels.
-      return undefined;
+      // Unreadable settings can't stop the operator leaving; the view says the channels can't be checked.
+      return offDutyCoverage(this.store.lastWatchAt(), null, this.clock());
     }
     let workspace: string | null = null;
     if (config.discord.enabled) {
@@ -411,7 +411,8 @@ export class LoopApi {
         return undefined;
       }
     });
-    const channel = backends.some((backend) => choices.some((choice) => pushAllows(choice, backend.name)));
+    // With no project yet, a ping about the setup itself still follows the portfolio's channels.
+    const channel = backends.some((backend) => !choices.length || choices.some((choice) => pushAllows(choice, backend.name)));
     return offDutyCoverage(this.store.lastWatchAt(), channel, this.clock());
   }
 

@@ -21,13 +21,13 @@ export interface OffDutyCoverage {
   watching: boolean;
   /** When it last ran, or null when that isn't recorded. */
   lastWatchAt: string | null;
-  /** At least one notification channel is set up and a project may use it. */
-  channel: boolean;
+  /** At least one notification channel is set up and a project may use it; null when the settings can't be read. */
+  channel: boolean | null;
 }
 
-export function offDutyCoverage(lastWatchAt: string | null, channel: boolean, now: Date): OffDutyCoverage {
+export function offDutyCoverage(lastWatchAt: string | null, channel: boolean | null, now: Date): OffDutyCoverage {
   const age = lastWatchAt ? now.getTime() - Date.parse(lastWatchAt) : NaN;
-  return { watching: Math.abs(age) <= WATCH_GAP_MINUTES * 60_000, lastWatchAt, channel };
+  return { watching: age >= 0 && age <= WATCH_GAP_MINUTES * 60_000, lastWatchAt, channel };
 }
 
 export interface OffDutyView {

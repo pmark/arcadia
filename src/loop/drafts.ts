@@ -495,8 +495,10 @@ function cleanText(value: unknown, label: string, max: number): string {
   return text;
 }
 
+const STEP_REF = /^step:(\S+)$/;
+
 /** A ref this Project may hold: never an absolute path, a parent path or another Project's asset or record. */
-function checkRef(value: unknown, project: LoopProject, hasStep: (code: string) => boolean): string {
+function checkRef(value: unknown, project: LoopProject): string {
   const ref = cleanText(value, "ref", MAX_REF);
   if (/^https?:\/\/[^\s]+$/i.test(ref)) return ref;
   const asset = /^asset:([a-z0-9][a-z0-9-]*)\/(\S+)$/.exec(ref);
@@ -510,11 +512,8 @@ function checkRef(value: unknown, project: LoopProject, hasStep: (code: string) 
     if (!known.some((x) => x.id === ref)) throw new DraftRefusal("invalid", `ref ${ref} is not a record of ${project.slug}.`);
     return ref;
   }
-  const step = /^step:(\S+)$/.exec(ref);
-  if (step) {
-    if (!hasStep(step[1])) throw new DraftRefusal("invalid", `ref ${ref} is not a Focus Board step of ${project.slug}.`);
-    return ref;
-  }
+  // Whether the board has the step is checked once a replay has been ruled out (submit).
+  if (STEP_REF.test(ref)) return ref;
   if (path.isAbsolute(ref) || ref.startsWith("~") || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.split(/[/\\]/).includes("..")) {
     throw new DraftRefusal("invalid", `ref ${ref} must be a repo-relative path, an https URL, asset:${project.slug}/<key>, step:<code> or a record id of this Project.`);
   }
@@ -531,7 +530,7 @@ function checkAuthor(value: unknown): DraftAuthor {
   return author;
 }
 
-function checkOps(value: unknown, project: LoopProject, by: DraftAuthor, hasStep: (code: string) => boolean): DraftOp[] {
+function checkOps(value: unknown, project: LoopProject, by: DraftAuthor): DraftOp[] {
   if (!Array.isArray(value) || value.length === 0) throw new DraftRefusal("invalid", "ops must be a non-empty list.");
   if (value.length > MAX_OPS) throw new DraftRefusal("invalid", `At most ${MAX_OPS} ops per request.`);
   return value.map((raw, index): DraftOp => {
@@ -544,7 +543,7 @@ function checkOps(value: unknown, project: LoopProject, by: DraftAuthor, hasStep
     };
     const optional = (key: "ref" | "refRevision") => {
       if (op[key] === undefined) return {};
-      return { [key]: key === "ref" ? checkRef(op[key], project, hasStep) : cleanText(op[key], `${at}.refRevision`, MAX_REF_REVISION) };
+      return { [key]: key === "ref" ? checkRef(op[key], project) : cleanText(op[key], `${at}.refRevision`, MAX_REF_REVISION) };
     };
     switch (op.op) {
       case "add": {
@@ -718,7 +717,13 @@ export class ProjectDrafts {
     const by = checkAuthor(raw?.by);
     if (typeof raw.requestId !== "string" || !REQUEST_ID.test(raw.requestId)) throw new DraftRefusal("invalid", "requestId must be 8 to 128 letters, digits, dots, dashes, colons or underscores.");
     if (!Number.isInteger(raw.baseRevision) || raw.baseRevision < 0) throw new DraftRefusal("invalid", "baseRevision must be a whole number of at least 0.");
-    const ops = checkOps(raw.ops, project, by, (code) => this.hasStep(slug, code));
+    const ops = checkOps(raw.ops, project, by);
+    const checkSteps = () => {
+      for (const op of ops) {
+        const step = "ref" in op && op.ref ? STEP_REF.exec(op.ref) : null;
+        if (step && !this.hasStep(slug, step[1])) throw new DraftRefusal("invalid", `ref ${step[0]} is not a Focus Board step of ${slug}.`);
+      }
+    };
     const base = raw.baseRevision;
     const fingerprint = fingerprintOf({ baseRevision: base, by, ops });
     const receipt = (outcome: DraftOutcome, revision: number | null, head: number, applied: ApplyResult, wrote: boolean): DraftReceipt => ({
@@ -728,6 +733,7 @@ export class ProjectDrafts {
       nonActions: outcome === "not-persisted" ? ["This private turn was not stored.", ...NON_ACTIONS] : NON_ACTIONS
     });
     if (raw.private === true) {
+      checkSteps();
       // Read only to answer; nothing about the turn is written, not even its request id.
       const head = existsSync(this.file(slug)) ? fold(this.read(slug).changes).revision : 0;
       return receipt("not-persisted", null, head, { itemIds: ops.map(() => null), conflicts: [], changed: false }, false);
@@ -753,6 +759,7 @@ export class ProjectDrafts {
         if (known.fingerprint !== fingerprint) throw new DraftRefusal("request-reused", `Request id ${raw.requestId} was already used with different content; use a new request id.`);
         return { ...known, replayed: true };
       }
+      checkSteps();
       const state = fold(file.changes);
       if (base > state.revision) throw new DraftRefusal("stale", `baseRevision ${base} is ahead of the draft's head ${state.revision}; read the draft again.`);
       const revision = state.revision + 1;

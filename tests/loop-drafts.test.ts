@@ -125,6 +125,9 @@ describe("the passing idea back burner", () => {
     keep("beside-step-1", "step:NT-9");
     expect(api.drafts.context("number-trek").design.items).toMatchObject([{ text: "Next: compare both icons", ref: "step:NT-9" }]);
     expect(refusal(() => keep("beside-step-2", "step:NT-10")).code).toBe("invalid");
+    // A retry whose first answer was lost is still answered after the step leaves the board.
+    writeFileSync(path.join(api.store.stateDir, "board.json"), "{");
+    expect(keep("beside-step-1", "step:NT-9").replayed).toBe(true);
   });
 
   it("records related ideas as host links that survive a restart, a drop and a bring-back", () => {

@@ -21,7 +21,9 @@ function coverageProblems(coverage: OffDutyView["coverage"]): string[] {
     ...(coverage.watching ? [] : [coverage.lastWatchAt
       ? `Arcadia's watch isn't running. It last ran ${when(coverage.lastWatchAt)}.`
       : "Arcadia's watch isn't running, and no earlier run is recorded."]),
-    ...(coverage.channel ? [] : ["No notification channel can take a ping. Set one up in Settings."])
+    ...(coverage.channel ? [] : [coverage.channel === null
+      ? "Arcadia's settings couldn't be read, so its notification channels can't be checked."
+      : "No notification channel can take a ping. Set one up in Settings."])
   ];
 }
 
