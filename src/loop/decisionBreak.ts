@@ -1,7 +1,7 @@
 /**
  * Decisions at a natural break (F06). Open decisions that can wait, from every
  * Project, are offered together when a protected focus ends, today's goal is
- * met or the operator comes back from off duty. It keeps no store of its own:
+ * met or the operator comes back, from off duty or to a protected step. It keeps no store of its own:
  * the record lives in the existing Cards journal beside the focus, goal and
  * off-duty window, and every answer goes through the card's own answer
  * (cards.ts), so one answer approves nothing else.
@@ -43,7 +43,7 @@ export interface BreakDecision {
   deadlineKnown: boolean;
   /** Put off earlier and back now. */
   backFrom?: string;
-  /** When a still-open one was first offered or pinged. */
+  /** When it was offered or pinged; absent on one no break has asked yet. */
   offeredAt?: string;
   /** While put off: when it returns. */
   returnsAt?: string;
@@ -109,7 +109,7 @@ export function decisionBreakView(file: CardsFile, order: readonly RankedWork[] 
       view.putOff.push({ ...item, returnsAt: off.until });
     } else if (offer && (!off || offer.at >= off.until)) {
       // Offered at this break: still asked here. Offered at an earlier one and left open: never asked twice.
-      if (offer.key === current?.key) view.decisions.push(off ? { ...item, backFrom: off.at } : item);
+      if (offer.key === current?.key) view.decisions.push({ ...item, offeredAt: offer.at, ...(off ? { backFrom: off.at } : {}) });
       else view.stillOpen.push({ ...item, offeredAt: offer.at });
     } else if (!off && card.batchId !== null && card.batchId !== BREAK_DELIVERY) {
       // Already asked by a ping (a focus alert, or a digest before the focus): listed, never asked twice.

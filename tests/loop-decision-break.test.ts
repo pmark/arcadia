@@ -80,7 +80,8 @@ describe("decisions at a natural break", () => {
       cardId: slot.id, project: "midi", title: "Keep the review slot?",
       recommendation: "Keep the review slot", happens: "The release goes to review on Monday.",
       why: "The beta build is ready for the store's Monday review.",
-      dueAt: "2026-12-19T17:00:00.000Z", waitingCost: "The Monday review slot goes to another app.", deadlineKnown: true
+      dueAt: "2026-12-19T17:00:00.000Z", waitingCost: "The Monday review slot goes to another app.", deadlineKnown: true,
+      offeredAt: view.current!.at
     });
     expect(view.decisions[1]).toMatchObject({ project: "trek", dueAt: null, waitingCost: null });
     expect(view.decisions[2]).toMatchObject({ dueAt: "2026-12-20T17:00:00.000Z", waitingCost: null });

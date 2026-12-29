@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { DayFitView, FitDevice } from "../../../../src/loop/dayFit.ts";
+import type { DayFitView, FitDevice, FitEnergy } from "../../../../src/loop/dayFit.ts";
 import { MAX_FIT_MINUTES } from "../../../../src/loop/dayFit.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
@@ -15,16 +15,17 @@ export function returnWords(at: string): string {
   return `Comes back ${on.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} at ${on.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} (host time)`;
 }
 
-/** F09 on the live Focus Board: say how long there is, get one step that fits, and shorten today without losing anything. */
+/** F09 on the live Focus Board: say how long there is and how much energy, get one step that fits, and shorten today without losing anything. */
 export function DayFitPanel() {
   const phone = usePhone();
   const [device, setDevice] = useState<FitDevice | null>(null);
+  const [energy, setEnergy] = useState<FitEnergy>("usual");
   const [minutes, setMinutes] = useState<number | null>(null);
   const [other, setOther] = useState("");
   const [undone, setUndone] = useState<DayFitView["undone"] | null>(null);
   const on = device ?? (phone ? "phone" : "desk");
-  const asked = minutes ? { minutes, device: on } : undefined;
-  const fit = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}` : ""}`, (s) => s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
+  const asked = minutes ? { minutes, device: on, ...(energy === "low" ? { energy } : {}) } : undefined;
+  const fit = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}:${energy}` : ""}`, (s) => s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
   const { run, busy, error } = useWrite();
   const heading = useId();
   const view = fit.data;
@@ -42,8 +43,11 @@ export function DayFitPanel() {
     });
   };
   const goalTitle = "title" in view.goal && (view.goal.state === "set") ? view.goal.title : null;
+  const first = view.shortened?.goalBefore;
+  const backToFirst = !!first && "title" in first && first.title === view.smallerGoal;
   const shorten = (goal: "keep" | "smaller") => asked && change({ day: view.day, shorten: { ...asked, goal } });
-  const { step, others } = view;
+  const { step, others, usualStep } = view;
+  const low = view.asked?.energy === "low";
   const notOffered = [
     others.tooLong && `${others.tooLong} take longer`,
     others.needsDesk && `${others.needsDesk} need the Mac`,
@@ -55,6 +59,11 @@ export function DayFitPanel() {
       <legend>On</legend>
       <label><input type="radio" name={`${heading}-device`} checked={on === "phone"} onChange={() => setDevice("phone")} /> A phone</label>
       <label><input type="radio" name={`${heading}-device`} checked={on === "desk"} onChange={() => setDevice("desk")} /> The desk (Mac)</label>
+    </fieldset>
+    <fieldset className="row">
+      <legend>Energy</legend>
+      <label><input type="radio" name={`${heading}-energy`} checked={energy === "usual"} onChange={() => setEnergy("usual")} /> Usual</label>
+      <label><input type="radio" name={`${heading}-energy`} checked={energy === "low"} onChange={() => setEnergy("low")} /> Low</label>
     </fieldset>
     <div className="row">
       {CHOICES.map((choice) => <button key={choice} type="button" className="btn" aria-pressed={minutes === choice} onClick={() => setMinutes(choice)}>{minutesWords(choice)}</button>)}
@@ -72,6 +81,9 @@ export function DayFitPanel() {
         <p>{step.known ? `Fits ${minutesWords(view.asked.minutes)} ${deviceWords(view.asked.device)}` : `Nothing of yours is known to fit ${minutesWords(view.asked.minutes)}. This one's minutes are unknown`} ·{" "}
           <a href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}><strong>{step.title}</strong></a></p>
         <p className="t-small">{step.minutes === null ? "Minutes unknown" : `About ${minutesWords(step.minutes)}`}{step.needsDesk ? " · needs the Mac" : ""}</p>
+        {low && <p className="t-small">{usualStep
+          ? <>Your energy is low, so this comes first because {step.known ? "it's the lightest" : "it has the fewest parts left; its minutes are unknown"}. With your usual energy it would be {usualStep.title}{usualStep.minutes === null ? "" : `, about ${minutesWords(usualStep.minutes)}`}.</>
+          : step.known ? "This stays with low energy: it's already the lightest of yours that fits." : "This stays with low energy: nothing of yours that fits has its minutes recorded, so there's no lighter one to offer."}</p>}
       </> : <p>Nothing of yours fits {minutesWords(view.asked.minutes)} {deviceWords(view.asked.device)}.</p>}
       {notOffered.length > 0 && <p className="t-small">Not offered: {notOffered.join(", ")}.</p>}
       <p className="t-small">Shortening moves your other open steps to the back burner until tomorrow. Agents keep working.</p>
@@ -80,11 +92,11 @@ export function DayFitPanel() {
           {goalTitle ? `Shorten today and keep my goal: ${goalTitle}` : "Shorten today"}</button>
         {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
           <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("smaller")}>
-            {goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
+            {backToFirst ? `Shorten today with your first goal: ${view.smallerGoal}` : goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
       </div>
     </div>}
     {view.shortened && <section className="stack" aria-label="Today, shortened">
-      <h3>Today is shortened to {minutesWords(view.shortened.minutes)}</h3>
+      <h3>Today is shortened to {minutesWords(view.shortened.minutes)}{view.shortened.energy === "low" ? ", with low energy" : ""}</h3>
       {view.shortened.goalAfter && view.shortened.goalBefore && "title" in view.shortened.goalAfter &&
         <p>Goal: {view.shortened.goalAfter.title}{"title" in view.shortened.goalBefore ? ` (was: ${view.shortened.goalBefore.title})` : " (there was no goal before)"}</p>}
       {view.shortened.moved.length > 0 ? <>

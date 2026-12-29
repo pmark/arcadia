@@ -8,7 +8,7 @@ import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./w
 import { finishFocus, focusOrder, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
 import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from "./decisionBreak.js";
 import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from "./dailyGoal.js";
-import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitDevice } from "./dayFit.js";
+import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
 import { changeOffDuty, offDutyView, type OffDutyChange } from "./offDuty.js";
 import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
@@ -239,6 +239,20 @@ function ticksPart(step: BoardStep, patch: { checked?: number[]; tick?: { index:
   return patch.tick?.index === part ? patch.tick.checked : (patch.checked ?? step.checked ?? []).includes(part);
 }
 
+/** The goal whose step comes first: the one from before the shortening swapped in a smaller one, while that swap stands. */
+function firstGoalTitle(goal: DailyGoal, shortened: DayFitRecord | null): string | null {
+  const first = shortened?.goalBefore && isDeepStrictEqual(goal, shortened.goalAfter) ? shortened.goalBefore : goal;
+  return "title" in first ? first.title : null;
+}
+
+/** Takes back one move of today's shortening, leaving the step as it was before it. Mutates the step. */
+function takeBack(step: BoardStep, moved: DayFitRecord["moved"][number]): void {
+  bringBack(step);
+  step.parkedTimes = Math.max(0, (step.parkedTimes ?? 1) - 1);
+  if (step.parkedTimes === 0) delete step.parkedTimes;
+  if (moved.cameBack) step.cameBack = moved.cameBack;
+}
+
 export class LoopApi {
   readonly store: LoopStore;
   private readonly waits: WaitClock;
@@ -359,8 +373,8 @@ export class LoopApi {
     return changeDailyGoal(this.store, change, this.clock());
   }
 
-  /** The one step of the operator's that fits the time and device they have, and today's shortening (dayFit.ts). */
-  dayFit(asked?: { minutes: number; device: FitDevice }): DayFitView {
+  /** The one step of the operator's that fits the time, device and energy they have, and today's shortening (dayFit.ts). */
+  dayFit(asked?: FitAsk): DayFitView {
     const { projects, damaged } = this.focusProjects();
     this.bringBoardUpToDate(projects, damaged);
     const steps = (readWorkBoard(this.store.stateDir).board?.steps ?? []).filter((step) => !damaged.has(step.project));
@@ -368,19 +382,21 @@ export class LoopApi {
     const file = this.store.readCards();
     const goal = dailyGoal(file, now);
     const goalTitle = "title" in goal ? goal.title : null;
+    const shortened = file.dayFit?.day === goal.day ? file.dayFit : null;
     const fit = asked
-      ? fitDay(steps.filter((step) => this.fitsToday(step)).map(fitStepOf), asked.minutes, asked.device, goalTitle)
-      : { step: null, others: { tooLong: 0, needsDesk: 0, unknownMinutes: 0 } };
+      ? fitDay(steps.filter((step) => this.fitsToday(step, shortened)).map(fitStepOf), asked.minutes, asked.device, firstGoalTitle(goal, shortened), asked.energy)
+      : { step: null, usualStep: null, others: { tooLong: 0, needsDesk: 0, unknownMinutes: 0 } };
     return {
       day: goal.day, asked: asked ?? null, ...fit, goal,
       smallerGoal: fit.step && fit.step.title !== goalTitle ? fit.step.title : null,
-      shortened: file.dayFit?.day === goal.day ? file.dayFit : null,
+      shortened,
     };
   }
 
   /**
    * Shortens today, or undoes today's shortening. Every other open step of the operator's moves to the back burner
-   * until the start of tomorrow, with the reason; one that can't move stays and says why. Undo brings back only
+   * until the start of tomorrow, with the reason; one that can't move stays and says why. Shortening again first takes
+   * back what the last one moved, so the new time or energy chooses from the whole day. Undo brings back only
    * steps still parked by this shortening, and the goal only while it is as the shortening left it.
    */
   changeDayFit(change: DayFitChange): DayFitView {
@@ -402,10 +418,7 @@ export class LoopApi {
           if (!step) left.push({ code: moved.code, why: "It is no longer on the Focus Board." });
           else if (step.parked?.at !== moved.parkedAt) left.push({ code: moved.code, why: "It changed after it was moved, so it stays as it is now." });
           else {
-            bringBack(step);
-            step.parkedTimes = Math.max(0, (step.parkedTimes ?? 1) - 1);
-            if (step.parkedTimes === 0) delete step.parkedTimes;
-            if (moved.cameBack) step.cameBack = moved.cameBack;
+            takeBack(step, moved);
             restored.push(step.code);
           }
         }
@@ -421,12 +434,27 @@ export class LoopApi {
       });
       return { ...this.dayFit(), undone: { restored, left, goalRestored } };
     }
-    const { minutes, device, goal: goalChoice } = change.shorten;
-    const goalTitle = "title" in before ? before.title : null;
+    const { minutes, device, energy, goal: goalChoice } = change.shorten;
     const wake = { kind: "date" as const, on: tomorrowStart(now).toISOString() };
+    const last = this.store.readCards().dayFit;
+    const prior = last?.day === before.day ? last : null;
+    const goalTitle = firstGoalTitle(before, prior);
     const outcome = updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
+      const kept: DayFitRecord["moved"] = [];
+      let tookBack = false;
+      for (const entry of prior?.moved ?? []) {
+        const step = board.steps.find((candidate) => candidate.code === entry.code && candidate.project === entry.project);
+        // A step changed since it was moved is the operator's own again, so this shortening no longer claims it.
+        if (step && step.parked?.at !== entry.parkedAt) continue;
+        // One that can't be read now (its project's file is damaged) keeps its entry, so undo can still find it.
+        if (!step || this.boardStepDone(step) || busy(step)) kept.push(entry);
+        else {
+          takeBack(step, entry);
+          tookBack = true;
+        }
+      }
       const open = board.steps.filter((step) => step.kind === "you" && !step.parked && !this.boardStepDone(step));
-      const fit = fitDay(open.filter((step) => !busy(step)).map(fitStepOf), minutes, device, goalTitle);
+      const fit = fitDay(open.filter((step) => !busy(step)).map(fitStepOf), minutes, device, goalTitle, energy);
       const moved: DayFitRecord["moved"] = [];
       const stayed: DayFitRecord["stayed"] = [];
       for (const step of open) {
@@ -446,7 +474,7 @@ export class LoopApi {
         park(step, wake, movedWhy(minutes), "operator", at);
         moved.push({ ...said, returnsAt: wake.on, parkedAt: at, ...(cameBack ? { cameBack } : {}) });
       }
-      return { changed: moved.length > 0, result: { fit, moved, stayed } };
+      return { changed: tookBack || moved.length > 0, result: { fit, moved: [...kept, ...moved], stayed } };
     });
     this.store.updateCards((file) => {
       const current = dailyGoal(file, now);
@@ -459,18 +487,19 @@ export class LoopApi {
       if (after !== current) file.dailyGoal = after;
       const goalBefore = prior?.goalBefore ?? (after !== current ? current : undefined);
       file.dayFit = {
-        day: current.day, at, minutes, device, step: outcome.fit.step?.code ?? null,
-        moved: [...(prior?.moved ?? []), ...outcome.moved],
+        day: current.day, at, minutes, device, ...(energy === "low" ? { energy } : {}), step: outcome.fit.step?.code ?? null,
+        moved: outcome.moved,
         stayed: outcome.stayed,
         ...(goalBefore ? { goalBefore, goalAfter: after } : {}),
       };
     });
-    return this.dayFit({ minutes, device });
+    return this.dayFit({ minutes, device, ...(energy ? { energy } : {}) });
   }
 
-  /** An open step of the operator's that is free to do now: not parked, done, or busy with a worker or a card. */
-  private fitsToday(step: BoardStep): boolean {
-    return step.kind === "you" && !step.parked && !this.boardStepDone(step) && !this.boardStepBusy(step);
+  /** An open step of the operator's that is free to do now: not done, or busy with a worker or a card, and not parked, except by today's shortening. */
+  private fitsToday(step: BoardStep, shortened: DayFitRecord | null): boolean {
+    const free = !step.parked || !!shortened?.moved.some((moved) => moved.code === step.code && moved.project === step.project && moved.parkedAt === step.parked?.at);
+    return step.kind === "you" && free && !this.boardStepDone(step) && !this.boardStepBusy(step);
   }
 
   private boardStepBusy(step: BoardStep): boolean {

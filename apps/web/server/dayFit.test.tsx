@@ -133,3 +133,30 @@ it("shows unknown minutes as unknown when nothing is known to fit", async () => 
   expect(focus.node.textContent).toContain("Minutes unknown");
   await expect(focus.source.dayFit!({ minutes: 0, device: "phone" })).rejects.toThrow(/how many minutes/);
 });
+
+it("replans on the installed app path when only the energy changes, and keeps what moved with its return time", async () => {
+  const h = host();
+  const { day } = h.api.dailyGoal();
+  h.api.changeDailyGoal({ day, action: "set", title: "Write the release note" });
+  const focus = await openFocus(h);
+  const panel = () => focus.node.querySelector<HTMLElement>("section[aria-labelledby] h2 + fieldset")!.parentElement!;
+  await act(async () => radio(panel(), "The desk (Mac)").click());
+  await focus.click("1 hour");
+  expect(panel().textContent).toContain("Fits 1 hour at the desk · Write the release note");
+  await focus.click("Shorten today and keep my goal: Write the release note");
+
+  await act(async () => radio(panel(), "Low").click());
+  expect(panel().textContent).toContain("Fits 1 hour at the desk · Rotate the signing key");
+  expect(panel().textContent).toContain("Your energy is low, so this comes first because it's the lightest. With your usual energy it would be Write the release note, about 40 minutes.");
+  await focus.click("Shorten today with a smaller goal: Rotate the signing key");
+  expect(panel().textContent).toContain("Today is shortened to 1 hour, with low energy");
+  const moved = [...focus.node.querySelectorAll('[aria-label="Today, shortened"] li')].map((li) => li.textContent);
+  expect(moved).toContain("NT-1 · Write the release note. Comes back Tuesday, December 29 at 12:00 AM (host time).");
+  expect(h.restart().board().steps.filter((step) => step.parked).map((step) => step.code)).toEqual(["ST-2", "NT-1", "NT-2"]);
+
+  await focus.click("15 minutes");
+  expect(panel().textContent).toContain("This stays with low energy: it's already the lightest of yours that fits.");
+  await focus.click("Undo shortening");
+  expect(h.restart().board().steps.some((step) => step.parked)).toBe(false);
+  await expect(focus.source.dayFit!({ minutes: 5, device: "phone", energy: "high" as "low" })).rejects.toThrow(/usual or low/);
+});

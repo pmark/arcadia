@@ -348,7 +348,7 @@ an observed check.
 ## Decisions at natural breaks in the live app (F06)
 
 The installed app now gathers open decisions that can wait, from every one
-of the operator's Projects, and offers them together at three natural
+of the operator's Projects, and offers them together at four natural
 breaks:
 
 - **End focus.** **Back from focus** lists them under "N decisions for this
@@ -357,6 +357,11 @@ breaks:
   folded. **Look at them now** opens them, and nothing is offered until
   then. Meeting the goal still ends the day's asks.
 - **Back from off duty.** The catch-up shows them first.
+- **Back to a protected step.** After 15 minutes away, **Pick up here** keeps
+  the step in front. Below it, one folded line says how many decisions
+  waited, and **Look at them now** opens them. With none, nothing shows.
+  **Back on it** puts the line away. A decision another break already offered
+  isn't counted again.
 
 Each decision shows its Project, the recommendation and what happens with
 it, why it is asked, its deadline and its cost of waiting. A missing record
@@ -382,10 +387,10 @@ The answers are the cards' own. Code: `src/loop/decisionBreak.ts`,
 replays a focus across two Projects through the real loop and notifier, with
 one urgent ping and none after. `apps/web/server/decisionBreak.test.tsx` takes
 the installed app's handler and HTTP client with isolated host records
-through End focus, goal met and the off-duty return.
+through End focus, goal met, the off-duty return and the return to a
+protected step.
 
-Not built yet: a return to a protected focus after 15 minutes away isn't
-treated as a break. The off-duty return still sends its usual digest if the
+Not built yet: the off-duty return still sends its usual digest if the
 host's watch reaches the return time before the operator opens the app. Use
 on the operator's phone with real decisions still needs an observed check.
 
@@ -405,6 +410,12 @@ on a phone. When no step is known to fit, a step with no recorded minutes is
 offered as "Minutes unknown", never as fitting. Under it, Operator counts what
 wasn't offered: longer, needs the Mac, or minutes unknown.
 
+**Energy** is **Usual** or **Low**. Choosing **Low** with the same minutes and
+device offers the lightest step that fits: the fewest minutes left, then the
+fewest parts left. No step records the energy it takes, so Operator goes by
+those. It names the step your usual energy would get, or says why the
+recommendation stays.
+
 **Shorten today and keep my goal**, or **Shorten today with a smaller goal**,
 which replaces today's goal with the step that fits. Without a goal, the
 button sets that step as today's goal. Every other open step of yours goes on
@@ -413,6 +424,10 @@ says "Moved off today when the day was shortened to N minutes" and when it
 comes back. A step that can't move, such as one a worker is on, stays with
 its reason. Agent steps keep going. Nothing is let go or marked done, and the
 steps return at midnight without anyone remembering them.
+
+Shortening again, after your time or energy changed, chooses from the whole
+day again, including what the last shortening moved. What isn't chosen keeps
+its return time, and one undo still restores the day as it was at first.
 
 **Undo shortening** brings back each step this shortening moved and puts the
 goal back, from any device. A step changed after it was moved, such as being
