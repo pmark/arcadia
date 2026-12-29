@@ -210,3 +210,76 @@ it("offers the ordinary step's working record on a fresh app after closing witho
     .toBe("Instruction 1: Compare the release notes with the signed build");
   expect(h.restart().protectedFocus()).toBeNull();
 });
+
+it("offers what waited, folded, on the return to a protected step, and doesn't ask it again when the focus ends", async () => {
+  const h = host();
+  h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 120, title: "" });
+  const first = await openApp(h);
+  expect(first.node.querySelector("h1")?.textContent).toBe("Write the release notes");
+  first.close();
+  h.advance(20);
+  const slot = h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+
+  const back = await openApp(h);
+  expect(back.node.textContent).toContain("Pick up here");
+  expect(back.node.querySelector("h1")?.textContent).toBe("Write the release notes");
+  expect(back.node.textContent).toContain("1 decision waited for this break");
+  expect(back.node.textContent).toContain("They can wait until you end this focus.");
+  expect(back.section("Keep the review slot?")).toBeNull();
+  // Nothing is offered or marked until the operator chooses to look.
+  expect(h.restart().listCards().find(({ id }) => id === slot.id)?.batchId).toBeNull();
+  await back.click("Look at them now");
+  expect(back.section("Keep the review slot?")?.textContent).toContain("Cost of waitingThe Monday review slot goes to another app.");
+  back.close();
+
+  // Reopening the same return is the same break, and leaving the decision open answered nothing.
+  h.advance(1);
+  const again = await openApp(h);
+  await again.click("Look at them now");
+  expect(h.restart().store.readCards().decisionBreak?.offered).toHaveLength(1);
+  expect(h.restart().listCards().find(({ id }) => id === slot.id)).toMatchObject({ answer: null, batchId: "decision-break" });
+  await again.click("Back on it");
+  expect(again.node.textContent).not.toContain("for this break");
+  await again.click("End focus");
+  expect(again.node.textContent).toContain("No decisions for this break");
+  expect(again.node.textContent).toContain("1 still open, asked before, not asked again");
+});
+
+it("shows nothing about decisions on a return to a protected step when another break already offered them", async () => {
+  const h = host();
+  h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+  h.restart().changeDecisionBreak({ offer: "focus-ended", key: "focus-ended:earlier" });
+  h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 120, title: "" });
+  (await openApp(h)).close();
+  h.advance(20);
+  const back = await openApp(h);
+  expect(back.node.textContent).toContain("Pick up here");
+  expect(back.node.textContent).not.toContain("for this break");
+});
+
+it("counts coming back to a page left open as a return, and offers only what no break has asked yet", async () => {
+  const h = host();
+  h.ask("trek", "NT-1", "Cut the puzzle scope?", "Two packs would fit.");
+  h.restart().changeDecisionBreak({ offer: "focus-ended", key: "focus-ended:earlier" });
+  h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 120, title: "" });
+  const app = await openApp(h);
+  const show = async (state: "hidden" | "visible") => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  };
+  cleanups.push(() => { delete (document as { visibilityState?: string }).visibilityState; });
+  await show("hidden");
+  h.advance(5);
+  await show("visible");
+  expect(app.node.textContent).not.toContain("Pick up here");
+  await show("hidden");
+  h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+  h.advance(20);
+  await show("visible");
+  expect(app.node.textContent).toContain("Pick up here");
+  expect(app.node.textContent).toContain("1 decision waited for this break");
+  await app.click("Look at them now");
+  expect(app.section("Keep the review slot?")).not.toBeNull();
+  expect(app.section("Cut the puzzle scope?")).toBeNull();
+});

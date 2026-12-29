@@ -162,7 +162,8 @@ worker-watch gaps. **Back to work** closes that catch-up on your devices.
 
 Decisions that waited are offered together at a natural break. That means
 **Back from focus** after **End focus**, the goal-met screen (folded until
-you choose **Look at them now**) and the off-duty catch-up. Each shows its
+you choose **Look at them now**), the off-duty catch-up, and a return to a
+protected step after 15 minutes away (folded under the step). Each shows its
 Project, the recommendation and what happens, why it is asked, any deadline
 and the cost of waiting. Answer each on its own card, put it off for two
 hours or until tomorrow at 9:00 (it says when it comes back), or leave it
@@ -214,7 +215,7 @@ Choose **Off duty** inside a protected step to leave it ready for your return. A
 
 On the live Focus Board, **Today's goal** lets you use the suggested step, write your own goal, or **Skip today**. You can add a stopping time using the host's clock. Press **Mark goal met** when you've done enough. Requests wait and agents keep working. **See more work today** opens the app again on your terms.
 
-Under it, **How long do you have?** takes the minutes you have (5, 15, an hour or your own number) and whether you're on a phone or at the desk. It offers one of your open steps that fits, from the minutes recorded on the step. A step with no recorded minutes says "Minutes unknown". **Shorten today** keeps your goal, or swaps it for the smaller step that fits. It moves your other open steps to the back burner until tomorrow, each saying when it comes back. **Undo shortening** brings them back and restores the goal.
+Under it, **How long do you have?** takes the minutes you have (5, 15, an hour or your own number) and whether you're on a phone or at the desk. It offers one of your open steps that fits, from the minutes recorded on the step. A step with no recorded minutes says "Minutes unknown". **Shorten today** keeps your goal, or swaps it for the smaller step that fits. It moves your other open steps to the back burner until tomorrow, each saying when it comes back. Under **Energy**, choose **Low** when you're tired: Operator offers your lightest step that fits, and says what it would have offered otherwise. **Undo shortening** brings them back and restores the goal.
 
 The Focus Board shows every project's next steps and their live status, with **Do this next** in front. Agent steps have a **Launch agent** button that starts one loop worker now; your own steps have **Do it myself**, which opens numbered instructions you tick off (Copy buttons, links, read-aloud). After a press the step shows Requested, Accepted, Running and Finished, each only once the host shows it. If the answer is lost, it says "Checking start" and reads the board again, even after a reload in the same browser tab. It never sends a second launch by itself; **Ask the host again** resends the same request, and the host starts nothing new if it already has it.
 

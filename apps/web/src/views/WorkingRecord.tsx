@@ -50,7 +50,7 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
   const conversation = useRead(`conversation:${focus.project}:record`, (s) => s.conversation(focus.project, { limit: CONVERSATION_LIMIT }));
   const [drafts, setDrafts] = useState<DraftItem[] | null | undefined>(undefined);
   // What was kept the last time the view was on screen, read once before this opening keeps a new one.
-  const [left] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
+  const [left, setLeft] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
   const [returning, setReturning] = useState(() => !!returnedAt || isReturn(left, Date.now()));
 
   useEffect(() => {
@@ -107,6 +107,23 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
     const timer = setInterval(keep, KEEP_EVERY_MS);
     return () => clearInterval(timer);
   }, [returning, record, seen, focus.kind, focus.id, focus.project, ordinary]);
+
+  // The page can stay open while the operator is away (a phone app in the background), so coming back to it is a return too.
+  useEffect(() => {
+    let away: KeptRecord | null = null;
+    const change = () => {
+      if (document.visibilityState === "hidden") {
+        away = keptRecord(focus, ordinary);
+      } else if (!returning && isReturn(away, Date.now())) {
+        // A timer may have kept a newer one while waking; the one from before leaving stands until Back on it.
+        keepRecord(away!, ordinary);
+        setLeft(away);
+        setReturning(true);
+      }
+    };
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, [returning, focus, ordinary]);
 
   const since = useMemo(() => {
     if (!returning || !left || !input) return { changes: [] as Change[], unknown: [] as string[] };
@@ -176,7 +193,8 @@ export function PickUp({ working }: { working: Working }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef(false);
   useEffect(() => {
-    if (working.returning && !opened.current) {
+    if (!working.returning) opened.current = false;
+    else if (!opened.current) {
       opened.current = true;
       heading.current?.focus();
     }
