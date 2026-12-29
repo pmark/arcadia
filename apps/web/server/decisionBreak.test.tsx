@@ -208,3 +208,30 @@ it("shows nothing about decisions on a return to a protected step when another b
   expect(back.node.textContent).toContain("Pick up here");
   expect(back.node.textContent).not.toContain("for this break");
 });
+
+it("counts coming back to a page left open as a return, and offers only what no break has asked yet", async () => {
+  const h = host();
+  h.ask("trek", "NT-1", "Cut the puzzle scope?", "Two packs would fit.");
+  h.restart().changeDecisionBreak({ offer: "focus-ended", key: "focus-ended:earlier" });
+  h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 120, title: "" });
+  const app = await openApp(h);
+  const show = async (state: "hidden" | "visible") => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  };
+  cleanups.push(() => { delete (document as { visibilityState?: string }).visibilityState; });
+  await show("hidden");
+  h.advance(5);
+  await show("visible");
+  expect(app.node.textContent).not.toContain("Pick up here");
+  await show("hidden");
+  h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+  h.advance(20);
+  await show("visible");
+  expect(app.node.textContent).toContain("Pick up here");
+  expect(app.node.textContent).toContain("1 decision waited for this break");
+  await app.click("Look at them now");
+  expect(app.section("Keep the review slot?")).not.toBeNull();
+  expect(app.section("Cut the puzzle scope?")).toBeNull();
+});

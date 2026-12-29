@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -88,10 +88,25 @@ describe("a change of energy at the same time and device (F09)", () => {
     expect(low.shortened?.moved.map(({ code, returnsAt }) => [code, returnsAt])).toEqual([["ST-1", tomorrow], ["NT-1", tomorrow], ["NT-2", tomorrow]]);
     expect(restart().board().steps.filter((s) => s.parked).map((s) => [s.code, s.parkedTimes])).toEqual([["ST-1", 1], ["NT-1", 1], ["NT-2", 1]]);
 
+    // Energy back to usual: the first goal's step leads again, though a smaller goal was swapped in.
+    expect(restart().dayFit({ minutes: 60, device: "desk" })).toMatchObject({ step: { code: "NT-1" }, smallerGoal: "Write the release note" });
+
     const undone = restart().changeDayFit({ day, undo: true });
     expect(undone.undone).toEqual({ restored: ["ST-1", "NT-1", "NT-2"], left: [], goalRestored: true });
     expect(undone.goal).toMatchObject({ title: "Write the release note" });
     expect(parks()).toEqual(before);
+  });
+
+  it("keeps a move whose project can't be read when shortening again, so one undo still finds it", () => {
+    const { api, restart } = setup();
+    const { day } = api.dailyGoal();
+    api.changeDayFit({ day, shorten: { minutes: 5, device: "phone", goal: "keep" } });
+    const file = path.join(api.store.stateDir, "projects", "trek.json");
+    const saved = readFileSync(file, "utf8");
+    writeFileSync(file, "{");
+    restart().changeDayFit({ day, shorten: { minutes: 5, device: "phone", energy: "low", goal: "keep" } });
+    writeFileSync(file, saved);
+    expect(restart().changeDayFit({ day, undo: true }).undone?.restored.sort()).toEqual(["NT-1", "NT-2", "ST-2"]);
   });
 
   it("leaves a step the operator brought back by hand out of the next shortening's record until it moves again", () => {

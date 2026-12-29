@@ -43,6 +43,8 @@ export function DayFitPanel() {
     });
   };
   const goalTitle = "title" in view.goal && (view.goal.state === "set") ? view.goal.title : null;
+  const first = view.shortened?.goalBefore;
+  const backToFirst = !!first && "title" in first && first.title === view.smallerGoal;
   const shorten = (goal: "keep" | "smaller") => asked && change({ day: view.day, shorten: { ...asked, goal } });
   const { step, others, usualStep } = view;
   const low = view.asked?.energy === "low";
@@ -80,7 +82,7 @@ export function DayFitPanel() {
           <a href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}><strong>{step.title}</strong></a></p>
         <p className="t-small">{step.minutes === null ? "Minutes unknown" : `About ${minutesWords(step.minutes)}`}{step.needsDesk ? " · needs the Mac" : ""}</p>
         {low && <p className="t-small">{usualStep
-          ? <>Your energy is low, so this comes first because it's the lightest. With your usual energy it would be {usualStep.title}{usualStep.minutes === null ? "" : `, about ${minutesWords(usualStep.minutes)}`}.</>
+          ? <>Your energy is low, so this comes first because {step.known ? "it's the lightest" : "it has the fewest parts left; its minutes are unknown"}. With your usual energy it would be {usualStep.title}{usualStep.minutes === null ? "" : `, about ${minutesWords(usualStep.minutes)}`}.</>
           : step.known ? "This stays with low energy: it's already the lightest of yours that fits." : "This stays with low energy: nothing of yours that fits has its minutes recorded, so there's no lighter one to offer."}</p>}
       </> : <p>Nothing of yours fits {minutesWords(view.asked.minutes)} {deviceWords(view.asked.device)}.</p>}
       {notOffered.length > 0 && <p className="t-small">Not offered: {notOffered.join(", ")}.</p>}
@@ -90,7 +92,7 @@ export function DayFitPanel() {
           {goalTitle ? `Shorten today and keep my goal: ${goalTitle}` : "Shorten today"}</button>
         {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
           <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("smaller")}>
-            {goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
+            {backToFirst ? `Shorten today with your first goal: ${view.smallerGoal}` : goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
       </div>
     </div>}
     {view.shortened && <section className="stack" aria-label="Today, shortened">

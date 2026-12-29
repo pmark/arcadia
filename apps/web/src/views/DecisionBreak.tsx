@@ -59,9 +59,9 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
 
   const shown = view ?? preview.data ?? null;
   if (preview.state !== "reading" && !preview.data && !view) return null;
-  // Folded, a decision another break already offered isn't announced again.
-  const count = !shown ? null
-    : open || shown.current?.key === breakKey ? shown.decisions.length : shown.decisions.filter(({ offeredAt }) => !offeredAt).length;
+  // Until this break's own offer lands, leave out what another break already offered.
+  const decisions = shown?.current?.key === breakKey ? shown.decisions : shown?.decisions.filter(({ offeredAt }) => !offeredAt) ?? [];
+  const count = shown ? decisions.length : null;
   const project = (slug: string) => portfolio.data?.projects.find((entry) => entry.slug === slug) ?? null;
   const openCards = cards.data ?? null;
   const putOff = (cardId: string, until: string) => void run(async (source) => {
@@ -83,8 +83,8 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
 
   return <section className="stack" aria-labelledby={heading}>
     <h2 id={heading}>{!shown ? "Gathering decisions…" : count === 0 ? "No decisions for this break" : `${count} ${count === 1 ? "decision" : "decisions"} for this break`}</h2>
-    {shown && shown.decisions.length > 0 && <p>Answer each one on its own, put it off, or leave it open. Leaving one open answers nothing and it isn't asked again.</p>}
-    {shown?.decisions.map((decision) => {
+    {decisions.length > 0 && <p>Answer each one on its own, put it off, or leave it open. Leaving one open answers nothing and it isn't asked again.</p>}
+    {decisions.map((decision) => {
       const card = openCards?.find(({ id }) => id === decision.cardId);
       const summary = project(decision.project);
       return <section key={decision.cardId} className="panel stack" aria-label={decision.title}>

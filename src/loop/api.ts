@@ -239,6 +239,12 @@ function ticksPart(step: BoardStep, patch: { checked?: number[]; tick?: { index:
   return patch.tick?.index === part ? patch.tick.checked : (patch.checked ?? step.checked ?? []).includes(part);
 }
 
+/** The goal whose step comes first: the one from before the shortening swapped in a smaller one, while that swap stands. */
+function firstGoalTitle(goal: DailyGoal, shortened: DayFitRecord | null): string | null {
+  const first = shortened?.goalBefore && isDeepStrictEqual(goal, shortened.goalAfter) ? shortened.goalBefore : goal;
+  return "title" in first ? first.title : null;
+}
+
 /** Takes back one move of today's shortening, leaving the step as it was before it. Mutates the step. */
 function takeBack(step: BoardStep, moved: DayFitRecord["moved"][number]): void {
   bringBack(step);
@@ -378,7 +384,7 @@ export class LoopApi {
     const goalTitle = "title" in goal ? goal.title : null;
     const shortened = file.dayFit?.day === goal.day ? file.dayFit : null;
     const fit = asked
-      ? fitDay(steps.filter((step) => this.fitsToday(step, shortened)).map(fitStepOf), asked.minutes, asked.device, goalTitle, asked.energy)
+      ? fitDay(steps.filter((step) => this.fitsToday(step, shortened)).map(fitStepOf), asked.minutes, asked.device, firstGoalTitle(goal, shortened), asked.energy)
       : { step: null, usualStep: null, others: { tooLong: 0, needsDesk: 0, unknownMinutes: 0 } };
     return {
       day: goal.day, asked: asked ?? null, ...fit, goal,
@@ -429,18 +435,19 @@ export class LoopApi {
       return { ...this.dayFit(), undone: { restored, left, goalRestored } };
     }
     const { minutes, device, energy, goal: goalChoice } = change.shorten;
-    const goalTitle = "title" in before ? before.title : null;
     const wake = { kind: "date" as const, on: tomorrowStart(now).toISOString() };
     const last = this.store.readCards().dayFit;
-    const earlier = last?.day === before.day ? last.moved : [];
+    const prior = last?.day === before.day ? last : null;
+    const goalTitle = firstGoalTitle(before, prior);
     const outcome = updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
       const kept: DayFitRecord["moved"] = [];
       let tookBack = false;
-      for (const entry of earlier) {
+      for (const entry of prior?.moved ?? []) {
         const step = board.steps.find((candidate) => candidate.code === entry.code && candidate.project === entry.project);
         // A step changed since it was moved is the operator's own again, so this shortening no longer claims it.
-        if (step?.parked?.at !== entry.parkedAt) continue;
-        if (this.boardStepDone(step) || busy(step)) kept.push(entry);
+        if (step && step.parked?.at !== entry.parkedAt) continue;
+        // One that can't be read now (its project's file is damaged) keeps its entry, so undo can still find it.
+        if (!step || this.boardStepDone(step) || busy(step)) kept.push(entry);
         else {
           takeBack(step, entry);
           tookBack = true;
