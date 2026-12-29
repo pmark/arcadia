@@ -4,12 +4,15 @@ import { withReadOnlyDatabase } from "../../../src/db/connection.ts";
 import type { LoopApi } from "../../../src/loop/api.ts";
 import { portfolioTrace, suggestSynthesis, TraceRefusal } from "../../../src/loop/visionTrace.ts";
 import { VisionRefusal, type VisionScope } from "../../../src/loop/visions.ts";
+import { TradeOffRefusal } from "../../../src/loop/tradeOffShape.ts";
 import { OperatorError, type LoopProject, type OperatorSource } from "../src/contract/operator.ts";
 import type { LinkedMilestone } from "../src/contract/vision.ts";
 
 type VisionApi = Pick<LoopApi, "visions" | "visionLedger" | "visionTrace" | "recordVision"> & {
   visionCheckpoints?: LoopApi["visionCheckpoints"];
   productRecoveries?: LoopApi["productRecoveries"];
+  tradeOffs?: LoopApi["tradeOffs"];
+  changeTradeOffs?: LoopApi["changeTradeOffs"];
   getProject(slug: string): Pick<LoopProject, "tasks" | "plans">;
 };
 const operator = { surface: "operator" } as const;
@@ -49,7 +52,7 @@ function projectRecords(api: VisionApi, slug: string) {
 
 /** The trusted Operator surface; request bodies cannot supply an author or ledger verb. */
 export function createVisionSource(api: VisionApi, recover?: () => VisionRecovery | undefined): Pick<OperatorSource,
-  "vision" | "saveVision" | "answerMilestone" | "reviewSuggestion" | "prepareVisionBrief" | "acknowledgeVisionBrief" | "visionReleaseReview"> {
+  "vision" | "saveVision" | "changeTradeOffs" | "answerMilestone" | "reviewSuggestion" | "prepareVisionBrief" | "acknowledgeVisionBrief" | "visionReleaseReview"> {
   return {
     prepareVisionBrief(slug) {
       const check = slug === VISION_PROJECT ? api.visionCheckpoints?.observe("handoff", { kind: "coordinator" }) : null;
@@ -114,6 +117,7 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
           },
           milestones,
           productRecoveries: api.productRecoveries?.(project),
+          tradeOffs: api.tradeOffs?.(project),
           followUps: refreshed?.followUps.filter((row) => project === undefined || row.project === project)
         };
       });
@@ -125,6 +129,14 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
         if (input.baseRevision === 0) return api.visions.declare(scope, write);
         return api.visions.revise(scope, { ...write, baseRevision: input.baseRevision });
       });
+    },
+    async changeTradeOffs(project, change) {
+      if (!api.changeTradeOffs) throw new OperatorError("unavailable", "This host can't keep money trade-offs yet.");
+      try { return api.changeTradeOffs(project, change); }
+      catch (error) {
+        if (error instanceof TradeOffRefusal) throw new OperatorError(error.code === "unknown-project" ? "not_found" : error.code === "off" ? "conflict" : "invalid", error.message);
+        throw error;
+      }
     },
     async answerMilestone({ requestId, milestone, answer, observations }) {
       return checked(() => api.recordVision({ kind: "answer", milestone, answer, observations }, { requestId, by: operator }));

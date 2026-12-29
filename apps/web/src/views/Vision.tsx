@@ -8,6 +8,7 @@ import { href, type VisionPlace } from "../client/router.ts";
 import { LANDMARKS, type LinkedMilestone, type ReviewSuggestion, type VisionBoard } from "../contract/vision.ts";
 import { VisionLandmarks } from "./VisionLandmarks.tsx";
 import { ProductRecoveries } from "./ProductRecoveries.tsx";
+import { TradeOffs } from "./TradeOffs.tsx";
 
 export function Vision({ place }: { place: VisionPlace }) {
   const { project } = place;
@@ -50,6 +51,8 @@ export function Vision({ place }: { place: VisionPlace }) {
         <LinkedMilestoneDetails board={board} project={project ?? "arcadia"} milestone={place.landmark} />}
       {board && (!place.landmark || (place.landmark === "M5" && (!place.intention || place.intention === "F10"))) &&
         <ProductRecoveries rows={board.productRecoveries} />}
+      {board && (!place.landmark || (place.landmark === "M5" && (!place.intention || place.intention === "F11"))) &&
+        <TradeOffs views={board.tradeOffs} project={project} />}
       {board && <Declaration key={project ?? "portfolio"} project={project} vision={board.declaration} />}
       {board && <Contributions board={board} project={project} />}
       {!!board?.followUps?.length && <section aria-labelledby="vision-follow-ups">

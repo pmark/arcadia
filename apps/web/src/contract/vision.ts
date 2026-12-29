@@ -3,6 +3,7 @@ import type { BenefitAnswer, IntentionTraceView, PortfolioTraceView, SynthesisVi
 import type { VisionView } from "../../../../src/loop/visions.ts";
 import type { VisionFollowUp } from "../../../../src/loop/visionCheckpoint.ts";
 import type { ProductRecovery } from "../../../../src/loop/productRecovery.ts";
+import type { TradeOffView } from "../../../../src/loop/tradeOffShape.ts";
 
 export const LANDMARKS = ["M0", "M1", "M2", "M3", "M4", "M5"] as const;
 export const INTENTIONS = Array.from({ length: 14 }, (_, i) => `F${String(i + 1).padStart(2, "0")}`);
@@ -25,6 +26,8 @@ export interface VisionBoard {
   milestones: LinkedMilestone[];
   followUps?: VisionFollowUp[];
   productRecoveries?: ProductRecovery[] | null;
+  /** F11: with a Project, its one view (on or off); without, the Projects turned on. Absent on older hosts. */
+  tradeOffs?: TradeOffView[];
 }
 
 export interface LinkedMilestone {

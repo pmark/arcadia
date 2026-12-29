@@ -234,6 +234,8 @@ While M0 is pending, select M1 through M5 to see which M0.6 check still needs pr
 
 Use **Declare vision** or **Edit vision** for your portfolio statement. Open **Vision** in a Project to keep a separate statement. Project saves use the Project’s operator capture consent. Select **Share with portfolio** to include that vision in portfolio synthesis. Open a suggestion to see its citations or record your choice. Each aspiration counts distinct linked Project milestones in its own denominator.
 
+Money trade-offs are off for every Project until you choose **Turn on money trade-offs** in that Project’s Vision; **Turn off money trade-offs** hides them again. Pick two pieces of work and type any figures you want compared (income at risk, time to market, ongoing cost, future value), each with its source, date and uncertainty. Anything you don’t type reads **Unknown**. The figures stay on your Mac, and Arcadia doesn’t rank, total or reorder anything from them. See the [Vision Board guide](docs/vision-board.md#money-trade-offs-in-operator-only-when-asked-f11).
+
 Launching is off by default:
 
 ```sh
