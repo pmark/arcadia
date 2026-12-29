@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceDay, answerDecision, breakDecisions, decisionSummary, replayWindows, startDay, stopDay } from "./timeReplay.ts";
+import { advanceDay, answerDecision, breakDecisions, decisionSummary, startDay, stopDay, suggestedResult } from "./timeReplay.ts";
 
 describe("sample day decisions and stops", () => {
   it("accepts each explicit answer only once and only at the break", () => {
@@ -26,7 +26,7 @@ describe("sample day decisions and stops", () => {
     const [slot] = breakDecisions;
     const focus = startDay(window);
     const atBreak = advanceDay(focus);
-    expect(replayWindows[window].naturalBreak).toBeLessThan(replayWindows[window].minutes);
+    expect(focus.goal).toEqual({ result: suggestedResult, stopAt: window === "shortened" ? "09:45" : "09:05" });
     expect(stopDay(atBreak, true).metGoal).toBe(false);
     const checked = advanceDay(answerDecision(atBreak, slot.id, 1));
     const stopped = stopDay(checked, true);
@@ -35,5 +35,22 @@ describe("sample day decisions and stops", () => {
     expect(stopDay(stopped, false)).toBe(stopped);
     expect(answerDecision(stopped, slot.id, 0)).toBe(stopped);
     expect(stopDay(checked, false).metGoal).toBe(false);
+  });
+
+  it("keeps the operator’s own result and honors a stop before the usual break", () => {
+    const goal = { result: "Send the revised wording", stopAt: "09:04" };
+    const day = startDay("shortened", goal);
+    expect(day.naturalBreak).toBe(3);
+    expect(day.goal).toEqual(goal);
+    const oneMinute = startDay("shortened", { ...goal, stopAt: "09:01" });
+    expect(advanceDay(oneMinute)).toMatchObject({ phase: "check", answers: {} });
+  });
+
+  it("runs the normal break without a goal and cannot mark it met", () => {
+    const focus = startDay("shortened", null);
+    const atBreak = advanceDay(focus);
+    expect(atBreak).toMatchObject({ phase: "break", goal: null });
+    const checked = advanceDay(answerDecision(atBreak, "review-slot", 0));
+    expect(stopDay(checked, true)).toMatchObject({ phase: "stopped", goal: null, metGoal: false, answers: { "review-slot": 0 } });
   });
 });

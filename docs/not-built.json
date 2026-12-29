@@ -62,6 +62,14 @@
       "status": "open"
     },
     {
+      "id": "NB-vision-focus-real-projects",
+      "asked": "The check passes on real projects.",
+      "askedSource": "Vision M3: My time belongs to me, on real projects (vision-focus), Plan done-when",
+      "built": "The Operator sample rehearsal exercises break decisions, shorter windows, optional goals, and a quiet stop after a met goal.",
+      "missing": "The M3 check on real projects, including live goal and ask handling.",
+      "status": "open"
+    },
+    {
       "id": "NB-f07-unprotected-step",
       "asked": "For the step the operator was on, keep a working record as it goes, so an abrupt close loses nothing",
       "askedSource": "F07 · Pick up exactly where the operator stopped, acceptance criterion 1",
