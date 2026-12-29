@@ -171,6 +171,26 @@ describe("live product health using release watches", () => {
     expect(api.listCards({ open: true })).toEqual([]);
   });
 
+  // Found 2026-12-29: one release check that failed brought back a false "customers are affected" ping.
+  it("keeps what it knows of an app that never launched when a later release check fails, until the app is seen", async () => {
+    const { api, state, store, sample, recorded } = healthFixture();
+    recorded("midi", "com.example.midi");
+    store.app = null;
+    await sample(0);
+    const checks = path.join(state, "release-checks.json");
+    const failed = JSON.parse(readFileSync(checks, "utf8")) as Record<string, { ok: boolean; note: string | null; version: string | null }>;
+    for (const check of Object.values(failed)) Object.assign(check, { ok: false, note: "Timed out.", version: null });
+    writeFileSync(checks, JSON.stringify(failed));
+    for (const minute of [5, 10, 15, 20]) expect((await sample(minute)).problems).toEqual([]);
+    expect(api.listCards()).toEqual([]);
+    // Once it has been listed, going missing is an outage again.
+    store.app = { version: "1.0", releasedAt: null, notes: null, url: null };
+    await sample(25);
+    store.app = null;
+    for (const minute of [30, 35, 40]) await sample(minute);
+    expect((await sample(45)).problems.at(-1)).toMatchObject({ endedAt: null, reason: "Missing from the App Store." });
+  });
+
   it("raises a delisting that only a health check, or another Project's record, had seen live", async () => {
     for (const seenBy of ["health", "record"]) {
       const { store, sample, recorded } = healthFixture();

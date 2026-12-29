@@ -26,7 +26,7 @@ describe("operator routes", () => {
     // A Project's icon bytes are served outside it too (handler.ts, PROJECT_ICON_PATH).
     const notRoutes = new Set(["artifactUrl", "readArtifact", "readProjectIcon", "reviseStep", "savePlan"]);
     const liveFocus = [
-      "beginFocus", "endFocus", "protectedFocus", "dailyGoal", "changeDailyGoal", "offDuty",
+      "beginFocus", "endFocus", "protectedFocus", "resumeStep", "rememberStep", "dailyGoal", "changeDailyGoal", "offDuty",
       "changeOffDuty", "decisionBreak", "changeDecisionBreak", "dayFit", "changeDayFit", "setFocusChoice",
       "sideWork", "changeSideWork",
     ];

@@ -23,6 +23,8 @@ export interface HealthRecord {
   problems: ProductProblem[];
   /** App Store channels a health check itself has found listed. */
   appsSeen?: string[];
+  /** App Store channels a release check looked for and found no listing, so one later look-up that fails doesn't undo it. */
+  appsAbsent?: string[];
 }
 
 const recordFile = (stateDir: string) => path.join(stateDir, "product-health.json");
@@ -140,7 +142,12 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       const seen = appsSeen.includes(channel) || record.problems.some((entry) => entry.channel === channel && entry.endedAt && !entry.endedReason);
       const key = watchKey(project, channel);
       const looked = releaseChecks[key];
-      const neverLive = app && found !== null && !seen && released !== null && !released.has(channel) && looked?.ok === true && looked.version === null;
+      const absent = looked?.ok === true ? looked.version === null : looked?.ok === false && (record.appsAbsent ?? []).includes(channel);
+      const neverLive = app && found !== null && !seen && released !== null && !released.has(channel) && absent;
+      if (neverLive && !record.appsAbsent?.includes(channel)) {
+        record.appsAbsent = [...(record.appsAbsent ?? []), channel];
+        changed = true;
+      }
       const reason = neverLive ? null : found;
       const previous = record.checks[key];
       // Concurrent runs can finish out of order. Ignore replays and older samples.

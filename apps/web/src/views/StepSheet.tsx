@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "../components/HelpOverTime.tsx";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
-import { useWrite } from "../client/data.tsx";
+import { useOverHttp, useWrite } from "../client/data.tsx";
 import { backTarget, useTrail } from "../client/back.ts";
 import { go, href } from "../client/router.ts";
-import { boardStepStatus } from "../design/status.ts";
+import { boardStepStatus, isStepDone } from "../design/status.ts";
 import { prLine, prStatus } from "../design/prs.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
@@ -35,6 +35,7 @@ import { useStepSelection } from "../client/stepSelection.ts";
 import { useHandoff } from "../client/handoff.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { cantDoNow, deferralPatch, keepsSentence } from "../design/cantDoNow.ts";
+import { OpenStepRecord } from "./WorkingRecord.tsx";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -63,6 +64,7 @@ function SelectedStepSheet({
   cards,
   portfolio
 }: StepSheetProps) {
+  const overHttp = useOverHttp();
   const { step, stale, review, adopt } = useStepSelection(code, board.steps.find((s) => s.code === code));
   const mark: MarkStep = async (source, patch) => {
     const saved = await source.markStep(code, { ...patch, expectedRevision: step?.selectionRevision });
@@ -156,6 +158,7 @@ function SelectedStepSheet({
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
+          {overHttp && step && !stale && !closing && !step.parked && !isStepDone(step) && <OpenStepRecord step={step} />}
           {step && !stale && !closing && <ParkPanel key={`park-${step.code}`} step={step} board={board} offer={!board.preparedSteps || step.kind !== "you"} onSaved={adopt} />}
         </div>
       </Scope>

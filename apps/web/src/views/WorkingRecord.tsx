@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRead, type Read } from "../client/data.tsx";
+import { useRead, useSource, useWrite, type Read } from "../client/data.tsx";
 import { draftClient } from "../client/drafts.ts";
-import type { ProtectedFocus } from "../client/protectedFocus.ts";
+import type { FocusTarget } from "../../../../src/loop/focusFirewall.ts";
 import { keepRecord, keptRecord } from "../client/workingRecord.ts";
 import type { DraftItem } from "../contract/drafts.ts";
-import type { Board, DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
+import type { Board, BoardStep, DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
 import { servesOutcome, whenWords } from "./protectedFocus.ts";
 import {
   changesSince, isReturn, PART_TITLE, RECORD_PARTS, seenKeys, workingRecord,
@@ -24,6 +24,8 @@ export interface Working {
   returning: boolean;
   /** When the operator was last on the step, on a return. */
   lastHere: string | null;
+  /** This device has a snapshot to compare against. */
+  hasBaseline: boolean;
   changes: Change[];
   unknown: string[];
   /** The first reads have landed (or failed). */
@@ -35,21 +37,21 @@ export interface Working {
 }
 
 /**
- * The working record of the protected step (F07), derived from the host's
+ * The working record of the open step (F07), derived from the host's
  * records and kept on this device as it goes (client/workingRecord.ts).
  */
-export function useWorkingRecord(focus: ProtectedFocus, reads: {
+export function useWorkingRecord(focus: FocusTarget, reads: {
   board: Read<Board>;
   project: Read<LoopProject>;
   cards: Read<DecisionCard[]>;
   people: Read<Persona[]>;
-}): Working {
+}, { returnedAt, ordinary = false }: { returnedAt?: string; ordinary?: boolean } = {}): Working {
   const { board, project, cards, people } = reads;
   const conversation = useRead(`conversation:${focus.project}:record`, (s) => s.conversation(focus.project, { limit: CONVERSATION_LIMIT }));
   const [drafts, setDrafts] = useState<DraftItem[] | null | undefined>(undefined);
   // What was kept the last time the view was on screen, read once before this opening keeps a new one.
-  const [left, setLeft] = useState<KeptRecord | null>(() => keptRecord(focus));
-  const [returning, setReturning] = useState(() => isReturn(left, Date.now()));
+  const [left, setLeft] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
+  const [returning, setReturning] = useState(() => !!returnedAt || isReturn(left, Date.now()));
 
   useEffect(() => {
     let live = true;
@@ -99,29 +101,29 @@ export function useWorkingRecord(focus: ProtectedFocus, reads: {
     const keep = () => {
       if (!latest.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      keepRecord({ focus: { kind: focus.kind, id: focus.id, project: focus.project }, at: new Date().toISOString(), ...latest.current });
+      keepRecord({ focus: { kind: focus.kind, id: focus.id, project: focus.project }, at: new Date().toISOString(), ...latest.current }, ordinary);
     };
     keep();
     const timer = setInterval(keep, KEEP_EVERY_MS);
     return () => clearInterval(timer);
-  }, [returning, record, seen, focus.kind, focus.id, focus.project]);
+  }, [returning, record, seen, focus.kind, focus.id, focus.project, ordinary]);
 
   // The page can stay open while the operator is away (a phone app in the background), so coming back to it is a return too.
   useEffect(() => {
     let away: KeptRecord | null = null;
     const change = () => {
       if (document.visibilityState === "hidden") {
-        away = keptRecord(focus);
+        away = keptRecord(focus, ordinary);
       } else if (!returning && isReturn(away, Date.now())) {
         // A timer may have kept a newer one while waking; the one from before leaving stands until Back on it.
-        keepRecord(away!);
+        keepRecord(away!, ordinary);
         setLeft(away);
         setReturning(true);
       }
     };
     document.addEventListener("visibilitychange", change);
     return () => document.removeEventListener("visibilitychange", change);
-  }, [returning, focus]);
+  }, [returning, focus, ordinary]);
 
   const since = useMemo(() => {
     if (!returning || !left || !input) return { changes: [] as Change[], unknown: [] as string[] };
@@ -132,13 +134,35 @@ export function useWorkingRecord(focus: ProtectedFocus, reads: {
     record: record ?? (settled ? left?.record ?? null : null),
     keptOnly: !record && settled && left ? left.at : null,
     returning,
-    lastHere: returning && left ? left.at : null,
+    lastHere: returning ? left?.at ?? returnedAt ?? null : null,
+    hasBaseline: !!left,
     changes: since.changes,
     unknown: since.unknown,
     settled,
     back: () => setReturning(false),
     beside: input ? besideRef(input) : null
   };
+}
+
+/** Remember an explicitly opened step before the slower working-record reads finish. */
+export function OpenStepRecord({ step }: { step: BoardStep }) {
+  const { code, project, title } = step;
+  const source = useSource();
+  const { run, error } = useWrite();
+  useEffect(() => {
+    if (source.rememberStep) void run(() => source.rememberStep!(code, project));
+  }, [run, source, code, project]);
+  const focus = useMemo<FocusTarget>(() => ({ kind: "step", id: code, project, title }), [code, project, title]);
+  const board = useRead("board", (s) => s.board());
+  const projectRead = useRead(`project:${project}`, (s) => s.project(project));
+  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  const people = useRead("personas", (s) => s.personas());
+  const working = useWorkingRecord(focus, { board, project: projectRead, cards, people }, { ordinary: true });
+  return <>
+    {error && <p role="status">This host couldn't keep the step to resume. {error.message}</p>}
+    <PickUp working={working} />
+    <WorkingRecordView working={working} />
+  </>;
 }
 
 /** A draft ref the host accepts (src/loop/drafts.ts checkRef): this Project's task id, else an https pull request URL. */
@@ -183,7 +207,7 @@ export function PickUp({ working }: { working: Working }) {
       <h2 id="pick-up-title" ref={heading} tabIndex={-1} className="t-title">Pick up here</h2>
       <NextAction working={working} />
       {working.keptOnly && <p className="t-small">The records couldn't be read, so this is the record as kept on this device at {whenWords(working.keptOnly)}.</p>}
-      <h3 className="t-label">What changed since · {!working.settled ? "reading…" : working.changes.length === 0 ? "nothing recorded" : `${working.changes.length}, ${touching} touching this step`}</h3>
+      <h3 className="t-label">What changed since · {!working.hasBaseline ? "no earlier snapshot on this device" : !working.settled ? "reading…" : working.changes.length === 0 ? "nothing recorded" : `${working.changes.length}, ${touching} touching this step`}</h3>
       {working.changes.length > 0 && <ul aria-label="What changed since">
         {working.changes.map((change, index) => <li key={index} data-touches={change.touches || undefined}>
           {change.touches && <strong>Touches this step · </strong>}{change.at ? `${whenWords(change.at)} · ` : ""}{change.text}

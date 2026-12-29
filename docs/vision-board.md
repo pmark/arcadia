@@ -257,8 +257,8 @@ you look at them.
 
 ### Live now in Operator (F07)
 
-The protected focus (F01) now keeps a **working record** of its step as you
-go. It is derived on every read from records the host already keeps: the
+An opened step, including a protected focus (F01), keeps a **working record**
+as you go. It is derived on every read from records the host already keeps: the
 step (title, plan outcome, "Done when", checked instructions, pull requests as
 last read), its thread (`step:<CODE>`, its task's and its open card's
 messages), the task's worker reports (summaries, checks, concerns, failed
@@ -277,10 +277,12 @@ Ideas kept from the protected view now carry the step's task id or pull
 request as their ref (the host checks it; the words stay verbatim), so a
 "Next: …" said there becomes the record's next action.
 
-Nothing is written at exit. The app keeps the last derived record on this
-device (`arcadia.focus.record`, beside the focus) whenever it changes and once
-a minute while on screen, so an abrupt close loses nothing. Opening the
-protected view 15 minutes or more after it was last on screen is a return: it
+The host remembers the last ordinary step you open in the existing Cards
+journal. After a reload, **Resume** on the Focus Board takes you to that step
+and its exact next action, including from a fresh browser. The app also keeps
+the last derived record on this device whenever it changes and once a minute
+while on screen. There is no save at exit. Opening
+the same step on this device after 15 minutes away is a return: it
 opens on **Pick up here** with the exact next action, then **What changed
 since**: messages in the project's conversation, worker attempts that ended,
 steps done or back from the back burner, pull request changes, new decisions,
@@ -290,17 +292,17 @@ as unknown; if none can, it opens on the record as kept on this device. The
 chat stays closed. **Back on it** folds the return part away; **End focus**
 lets the kept record go.
 
-Not built yet: a step merely opened, without protecting it, keeps no record;
-the record isn't shared with the operator's other devices; and an idea kept
-from the Zen or world box carries no step. Code: `views/workingRecord.ts`,
-`views/WorkingRecord.tsx`, `client/workingRecord.ts`. Tests:
-`views/workingRecord.test.ts` and `a11y/stopResume.test.tsx` (an abrupt close
-at 16:52, resumed at 09:00 next day, also with the host unreachable).
+The point of return and its source records are shared. The comparison against
+what was last seen, and the fallback when the host can't be read, use the
+snapshot saved on this device. An idea kept from the Zen or world box still
+carries no step. Tests include `a11y/stopResume.test.tsx` for abrupt close and
+offline recovery and `server/decisionBreak.test.tsx` for both live resume paths.
 
 ### Live now in Operator (F12)
 
 Open **Off duty** in the header or in **More** on the rover world. After
-marking today's goal met, the same control is on the resting screen. The
+marking today's goal met, the same control is on the resting screen. Use
+**Off duty** right from a protected step to keep its working record. The
 closing summary shows open loop Cards, what can continue and the limits of
 watching from a Mac. Choose a return time and press **Go off duty** once.
 The host keeps the window in the existing Cards journal across restarts and
@@ -319,7 +321,8 @@ whether a channel accepted them, and worker-watch gaps. A channel receipt
 doesn't verify that your phone displayed the ping. The watch can miss short
 gaps and doesn't prove that every product check ran. **Return now** brings the
 return time forward if plans change. **Back to work** clears
-the catch-up across devices. The replay tests cover an evening with no
+the catch-up across devices and opens **Pick up here** on the protected step
+you left, with its exact next action. The replay tests cover an evening with no
 exceptions and one with an agreed outage exception, including the quiet-night
 boundary. See `tests/loop-off-duty.test.ts` and `apps/web/src/a11y/offDuty.test.tsx`.
 

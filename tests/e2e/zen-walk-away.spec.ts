@@ -12,7 +12,13 @@ import "./rehearsal-checks.ts";
 const run = promisify(execFile);
 const readout = (page: Page) => page.getByRole("complementary", { name: "Walk-away fixture" });
 const sheet = (page: Page) => page.getByRole("dialog");
+const part = (page: Page, text: string) => sheet(page).getByRole("list", { name: "Parts" }).getByText(text);
 const hour = 60 * 60_000;
+
+// A successful resume save is metadata from opening the sheet, not a checklist press.
+function actionWrites(writes: { path: string; status: number }[]) {
+  return writes.filter(({ path, status }) => path !== `${OPERATOR_API_PREFIX}/resume-step` || status !== 200);
+}
 
 function confirmed(host: Awaited<ReturnType<typeof walkAwayHost>>) {
   const task = host.api.getProject("midi").tasks.find(({ id }) => id === host.listeningTask.id);
@@ -24,7 +30,7 @@ function confirmed(host: Awaited<ReturnType<typeof walkAwayHost>>) {
 async function checklist(page: Page, actions: readonly string[], last = false) {
   const visited: string[] = [];
   for (const [index, action] of actions.entries()) {
-    await expect(sheet(page).getByText(action)).toBeVisible();
+    await expect(part(page, action)).toBeVisible();
     await sheet(page).getByRole("button", { name: last && index === actions.length - 1 ? /^Done\s*:/ : /^Done, next part\s*:/ }).click();
     visited.push(action);
   }
@@ -114,14 +120,15 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     const setupStart = performance.now();
     await phone.getByRole("link", { name: "Show me", exact: true }).click();
     const firstSetup = await checklist(phone, SETUP.prepared.slice(0, 1));
-    await expect(sheet(phone).getByText(SETUP.prepared[1])).toBeVisible();
+    await expect(part(phone, SETUP.prepared[1])).toBeVisible();
+    await expect.poll(() => host.api.resumeStep()).toEqual({ code: host.step.code, title: LISTEN });
     const firstSetupMs = performance.now() - setupStart;
     await phoneContext.setOffline(true);
     await expect(phone.getByText(/No connection to Arcadia/)).toBeVisible();
     expect(host.api.board().steps.find(({ code }) => code === host.step.code)?.checked).toEqual([0]);
     await phoneContext.setOffline(false);
     await phone.reload();
-    await expect(sheet(phone).getByText(SETUP.prepared[1])).toBeVisible();
+    await expect(part(phone, SETUP.prepared[1])).toBeVisible();
     const resumeStart = performance.now();
     const newSetup = [...firstSetup, ...await checklist(phone, SETUP.prepared.slice(1))];
     const setupMs = firstSetupMs + performance.now() - resumeStart;
@@ -155,7 +162,7 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
 
     const newPromptCount = nativePrompts.length - oldPromptCount;
     expect(newPromptCount).toBe(0);
-    const newJourneyWrites = host.writes.length;
+    const newJourneyWrites = actionWrites(host.writes).length;
     expect(host.api.workSnapshot().projects.flatMap(({ items }) => items).filter(({ request }) => request?.eligible)).toEqual([]);
     await desk.getByRole("region", { name: "Do this next" }).getByRole("link", { name: NEXT }).click();
     await expect(sheet(desk).getByRole("heading", { name: NEXT })).toBeVisible();
@@ -170,7 +177,8 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     await sheet(desk).getByRole("button", { name: "Launch agent", exact: true }).click();
     await expect(sheet(desk).getByRole("alert")).toContainText(/can't submit until you review it again/i);
     await expect(readout(desk).getByRole("link", { name: ALTERNATIVE })).toBeVisible();
-    expect(host.writes.at(-1)).toEqual({ path: `${OPERATOR_API_PREFIX}/board/NOTES/launch`, status: 409 });
+    const refusal = actionWrites(host.writes).at(-1);
+    expect(refusal).toEqual({ path: `${OPERATOR_API_PREFIX}/board/NOTES/launch`, status: 409 });
     expect(host.attempts()).toEqual([]);
     expect(host.workerStarts()).toBe(0);
     expect(host.turns()).toHaveLength(1);
@@ -193,13 +201,13 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
 
     const evidence = {
       clip: CLIP,
-      old: measure(oldSetup, oldVerification, old.writes.length, oldPromptCount, oldConfirmed, oldActiveMs),
+      old: measure(oldSetup, oldVerification, actionWrites(old.writes).length, oldPromptCount, oldConfirmed, oldActiveMs),
       prepared: measure(newSetup, newVerification, newJourneyWrites, newPromptCount, newConfirmed, newActiveMs),
       setupActionsSaved: oldSetup.length - newSetup.length,
       idleHour: idle,
       reconnect: { sameNext: NEXT, confirmedTurns: host.turns().length },
       interruptedHandoff: { checkedBeforeReconnect: [0], resumedAt: SETUP.prepared[1] },
-      refusal: { response: host.writes.at(-1), ownerBefore: nextTask.owner ?? "agent", ownerAfter: "operator", alternative: ALTERNATIVE, attempts: host.attempts().length, starts: host.workerStarts() },
+      refusal: { response: refusal, ownerBefore: nextTask.owner ?? "agent", ownerAfter: "operator", alternative: ALTERNATIVE, attempts: host.attempts().length, starts: host.workerStarts() },
       limits: [
         "Checklist ticks represent simulated physical actions. No playback, live device result or worker launch.",
         "The fixture clock holds during scripted actions and advances only for the prepared journey's idle hour. Active milliseconds measure automation. Human minutes are unmeasured.",

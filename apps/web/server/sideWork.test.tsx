@@ -103,8 +103,14 @@ async function openApp(h: ReturnType<typeof host>) {
 it("switches to another step on the installed app path, keeps the displaced step's working record and brings it back when the focus ends", async () => {
   const h = host();
   const { period } = h.api.beginFocus({ kind: "step", project: "studio", id: "ST-1", minutes: 90, title: "" });
+  const returnAt = new Date(new Date(period.since).getTime() + 5 * 60_000).toISOString();
+  h.api.changeOffDuty({ returnAt, exceptions: [] });
+  h.advance(5);
   const app = await openApp(h);
+  await app.click("Back to work");
   expect(app.node.querySelector("h1")?.textContent).toBe("Approve the store listing");
+  expect(app.node.textContent).toContain("Pick up here");
+  await app.click("Back on it");
   // The protected view has kept this step's working record on the device.
   const kept = JSON.parse(localStorage.getItem("arcadia.focus.record")!);
   expect(kept.focus).toEqual({ kind: "step", id: "ST-1", project: "studio" });
@@ -123,6 +129,9 @@ it("switches to another step on the installed app path, keeps the displaced step
 
   expect(h.restart().protectedFocus()?.period).toMatchObject({ kind: "step", id: "NT-1", project: "trek", since: period.since });
   expect(app.node.querySelector("h1")?.textContent).toBe("Sketch the comet level");
+  expect(app.node.textContent).not.toContain("Pick up here");
+  expect(app.button("Turn to something else")).toBeDefined();
+  expect(app.button("Off duty")).toBeDefined();
   const waiting = app.node.querySelector('[aria-label="Waiting with its return"]')!.textContent;
   expect(waiting).toContain("Approve the store listing · comes back when this focus ends · set aside for “Sketch the comet level”. Its working record is kept: next action “Instruction 1: Press approve on the listing”.");
   const parked = h.restart().board().steps.find((step) => step.code === "ST-1")!.parked;
