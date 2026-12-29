@@ -13,6 +13,7 @@ import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from 
 import { DailyGoalPanel } from "./DailyGoal.tsx";
 import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 import { PickUp, WorkingRecordView, useWorkingRecord } from "./WorkingRecord.tsx";
+import { DecisionBreak } from "./DecisionBreak.tsx";
 import "../styles/focus-period.css";
 
 /**
@@ -166,7 +167,7 @@ export function PassiveFocus({ urgent, stale }: { urgent: boolean; stale?: boole
   </Scope>;
 }
 
-export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => void }) {
+export function FocusReturn({ recap, close, since }: { recap: FocusRecap; close: () => void; since?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return <Scope kind="portfolio" brand={null} className="protected-focus">
@@ -186,6 +187,7 @@ export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => 
         <p>Arcadia has no worker watch recorded for these intervals. The list of updates may be incomplete.</p>
         <ul>{recap.gaps.map(({ from, to }) => <li key={from}><time dateTime={from}>{whenWords(from)}</time> to <time dateTime={to}>{whenWords(to)}</time></li>)}</ul>
       </section>}
+      {since && <DecisionBreak reason="focus-ended" breakKey={`focus-ended:${since}`} />}
       <button type="button" className="btn" onClick={close}>Done</button>
     </main>
   </Scope>;

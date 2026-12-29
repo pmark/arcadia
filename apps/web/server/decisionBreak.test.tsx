@@ -1,0 +1,163 @@
+import "../src/a11y/dom.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { LoopApi } from "../../../src/loop/api.ts";
+import { raiseCard } from "../../../src/loop/cards.ts";
+import { App } from "../src/App.tsx";
+import { SourceProvider } from "../src/client/data.tsx";
+import { createHttpSource } from "../src/client/http.ts";
+import { operatorAppHandler } from "./host.ts";
+import { createLoopSource } from "./loopSource.ts";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const options = [
+  { id: "keep", label: "Keep the review slot", consequence: "The release goes to review on Monday." },
+  { id: "drop", label: "Give up the slot", consequence: "The release waits a week." }
+];
+
+/** Isolated host records for two of the operator's own kind of Projects, read through the real loop. */
+function host() {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-decision-break-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  let now = new Date(2026, 11, 28, 14);
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  const restart = () => new LoopApi(dir, { ARCADIA_LOOP: "1" }, () => now);
+  const api = restart();
+  api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir, settings: { maxConcurrent: 4 } });
+  api.registerProject({ slug: "trek", title: "Number Trek", repoPath: dir, settings: { maxConcurrent: 4 } });
+  api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }, { slug: "trek", title: "Number Trek" }], steps: [
+    { code: "MO-1", project: "midi", kind: "you", title: "Write the release notes" },
+    { code: "MO-2", project: "midi", kind: "agent", title: "Review slot", consequenceAt: new Date(2026, 11, 29, 17).toISOString(), waitingCost: "The Monday review slot goes to another app." },
+    { code: "NT-1", project: "trek", kind: "agent", title: "Puzzle scope" },
+    { code: "NT-2", project: "trek", kind: "agent", title: "Hint wording" }
+  ] });
+  const ask = (slug: string, code: string, title: string, body: string) => {
+    const plan = api.addPlan(slug, { title: `Plan ${code}`, outcome: "Verified" });
+    const task = api.addTask(slug, { planId: plan.id, title, acceptance: ["Verified"] });
+    api.setPlanStatus(slug, plan.id, "approved");
+    const card = api.store.updateCards((file) => raiseCard(file, { project: slug, taskId: task.id, kind: "needs-you", title,
+      questionKey: code, body, links: [], options, recommended: "keep" }, now)).card;
+    api.store.updateProject(slug, (project) => Object.assign(project.tasks.find((t) => t.id === task.id)!,
+      { status: "needs-you" as const, boardCode: code, openCardId: card.id }), now);
+    return card;
+  };
+  return { api, restart, dir, ask, advance: (minutes: number) => { now = new Date(now.getTime() + minutes * 60_000); vi.setSystemTime(now); } };
+}
+
+// The installed app's handler and HTTP client, with an in-process transport (as in dailyGoal.test.tsx).
+function connect(h: ReturnType<typeof host>) {
+  const handle = operatorAppHandler({ source: createLoopSource(h.restart(), { conversationsDir: join(h.dir, "conversations") }) });
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => new Promise<Response>((resolve) => {
+    const url = new URL(input, window.location.href);
+    const headers = Object.fromEntries(new Headers(init?.headers));
+    const body = typeof init?.body === "string" ? [Buffer.from(init.body)] : [];
+    const req = Object.assign(Readable.from(body), {
+      method: init?.method ?? "GET", url: url.pathname + url.search,
+      headers: { ...headers, host: url.host, origin: url.origin },
+    }) as unknown as IncomingMessage;
+    const responseHeaders = new Headers();
+    const res = {
+      req,
+      statusCode: 200,
+      setHeader: (key: string, value: string) => responseHeaders.set(key, value),
+      removeHeader: (key: string) => responseHeaders.delete(key),
+      end(text?: string) { resolve(new Response(text ?? null, { status: this.statusCode, headers: responseHeaders })); },
+    };
+    handle(req, res as unknown as ServerResponse);
+  }));
+  return createHttpSource();
+}
+
+async function openApp(h: ReturnType<typeof host>, path = "#/focus") {
+  window.history.replaceState(null, "", "/" + path);
+  const source = connect(h);
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => root.render(<SourceProvider source={source} overHttp><App /></SourceProvider>));
+  const settle = async () => { for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+  await settle();
+  const button = (label: string, within: ParentNode = node) => [...within.querySelectorAll("button")].find((entry) => entry.textContent === label);
+  const click = async (label: string, within?: ParentNode) => {
+    expect(button(label, within), label).toBeDefined();
+    await act(async () => button(label, within)!.click());
+    await settle();
+  };
+  const section = (title: string) => node.querySelector<HTMLElement>(`section[aria-label="${title}"]`);
+  return { node, button, click, section, source };
+}
+
+it("offers the decisions that waited, across projects, when the operator ends a focus in the installed app", async () => {
+  const h = host();
+  const { period } = h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 45, title: "" });
+  h.advance(5);
+  const slot = h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready for the store's Monday review.");
+  const scope = h.ask("trek", "NT-1", "Cut the puzzle scope?", "Two puzzle packs would fit before the holiday.");
+  const hint = h.ask("trek", "NT-2", "Change the hint wording?", "Players stall on level 4.");
+  h.advance(30);
+
+  const app = await openApp(h);
+  await app.click("End focus");
+  expect(app.node.querySelector("h1")?.textContent).toBe("Back from focus");
+  expect(app.node.textContent).toContain("3 decisions for this break");
+  const first = app.section("Keep the review slot?")!;
+  expect(first.textContent).toContain("MIDI Opener");
+  expect(first.textContent).toContain("RecommendedKeep the review slot · The release goes to review on Monday.");
+  expect(first.textContent).toContain("WhyThe beta build is ready for the store's Monday review.");
+  expect(first.querySelector("dd time")?.getAttribute("dateTime")).toBe(new Date(2026, 11, 29, 17).toISOString());
+  expect(first.textContent).toContain("Cost of waitingThe Monday review slot goes to another app.");
+  const second = app.section("Cut the puzzle scope?")!;
+  expect(second.textContent).toContain("Number Trek");
+  expect(second.textContent).toContain("DeadlineNo deadline recorded.");
+  expect(second.textContent).toContain("Cost of waitingNo cost of waiting recorded.");
+
+  // One answered on its own card, one put off, one left open.
+  await app.source.answerCard(slot.id, { optionId: "keep" });
+  await app.click("Put off two hours", second);
+  expect(app.section("Put off")?.textContent).toContain("Cut the puzzle scope? · Number Trek · Returns");
+  const cards = new Map(h.restart().listCards().map((card) => [card.id, card]));
+  expect(cards.get(slot.id)?.answer).toMatchObject({ optionId: "keep", by: "operator" });
+  expect(cards.get(scope.id)?.answer).toBeNull();
+  expect(cards.get(hint.id)?.answer).toBeNull();
+  // Shown at the break means delivered: no digest pings them later.
+  for (const id of [slot.id, scope.id, hint.id]) expect(cards.get(id)?.batchId).toBe("decision-break");
+  expect(h.restart().decisionBreak()).toMatchObject({ current: { key: `focus-ended:${period.since}` }, putOff: [{ cardId: scope.id }], decisions: [{ cardId: hint.id }] });
+});
+
+it("folds the decisions behind today's goal met and offers them at the return from off duty without asking twice", async () => {
+  const h = host();
+  const slot = h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+  const { day } = h.api.dailyGoal();
+  h.api.changeDailyGoal({ day, action: "set", title: "Ship the beta" });
+  h.api.changeDailyGoal({ day, action: "meet" });
+
+  const rest = await openApp(h);
+  expect(rest.node.querySelector("h1")?.textContent).toBe("Today's goal is met");
+  expect(rest.node.textContent).toContain("1 decision waited for this break");
+  // Nothing is offered or marked until the operator chooses to look.
+  expect(h.restart().listCards().find(({ id }) => id === slot.id)?.batchId).toBeNull();
+  await rest.click("Look at them now");
+  expect(rest.section("Keep the review slot?")?.textContent).toContain("Cost of waitingThe Monday review slot goes to another app.");
+  expect(h.restart().decisionBreak().current).toMatchObject({ key: `goal-met:${day}`, reason: "goal-met" });
+  await rest.click("See more work today");
+
+  h.restart().changeOffDuty({ returnAt: new Date(2026, 11, 28, 16).toISOString(), exceptions: [] });
+  h.advance(150);
+  const back = await openApp(h);
+  expect(back.node.querySelector("h1")?.textContent).toBe("While you were off duty");
+  expect(back.node.textContent).toContain("No decisions for this break");
+  expect(back.node.textContent).toContain("1 still open, asked before, not asked again");
+});

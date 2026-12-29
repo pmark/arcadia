@@ -193,6 +193,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     workPriority: () => call("workPriority", {}, { v: 2 }),
     protectedFocus: () => call("protectedFocus"),
     dailyGoal: () => call("dailyGoal"),
+    decisionBreak: () => call("decisionBreak"),
+    changeDecisionBreak: (change) => call("changeDecisionBreak", {}, {}, change),
     offDuty: () => call("offDuty"),
     changeOffDuty: (change) => call("changeOffDuty", {}, {}, change),
     changeDailyGoal: (change) => call("changeDailyGoal", {}, {}, change),
