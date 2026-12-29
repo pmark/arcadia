@@ -73,9 +73,15 @@ export type SideTarget =
   | { kind: "step"; code: string; project: string }
   | { kind: "idea"; project: string; text: string };
 
+interface TurnAsideRequest {
+  focus: Pick<SideWork, "id" | "project"> & { kind: "step" | "task"; since: string };
+  target: SideTarget;
+  returns: SideReturn;
+}
+
 export type SideWorkChange =
-  | { keep: { since: string; target: SideTarget; returns: SideReturn } }
-  | { switch: { since: string; target: SideTarget; returns: SideReturn; record?: unknown } }
+  | { keep: TurnAsideRequest }
+  | { switch: TurnAsideRequest & { record?: unknown } }
   | { dismiss: string };
 
 /** The longest a return may be set ahead. */

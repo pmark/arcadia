@@ -88,10 +88,13 @@ export function TurnAside({ focus, title, projectTitle, returnAt, onEnd }: {
   }
 
   const act = (switching: boolean) => void run(async (s) => {
-    if (!target || !returns) return null;
+    if (!target) return null;
     setNote("");
     if (!(await captureAllowed())) return null;
-    const input = { since: focus.since, target, returns };
+    const returns = returnOf(choice, custom);
+    if (!returns) return null;
+    const { since, kind, id, project } = focus;
+    const input = { focus: { since, kind, id, project }, target, returns };
     if (!switching) {
       await s.changeSideWork!({ keep: input });
       setNote(`Kept for later: ${sideTitle}. It comes back ${returnSentence(returns)}. “${title}” is still protected.`);
@@ -188,7 +191,7 @@ export function BackAsYouAsked({ view: given }: { view?: SideWorkView | null }) 
         {work.kind === "idea" && <p className="t-small">It is on its project's back burner, word for word.</p>}
         <div className="row row-wrap">
           {work.kind !== "idea" && <ProtectFocusButton target={{ kind: work.kind, id: work.id, project: work.project, title: work.title }}
-            label="Pick it up" before={() => { if (entry.record) keepRecord(entry.record as KeptRecord); }} />}
+            label="Pick it up" onStarted={() => { if (entry.record) keepRecord(entry.record as KeptRecord); }} />}
           <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run(async (s) => s.changeSideWork?.({ dismiss: entry.id }))}>Put it away</button>
         </div>
       </li>;

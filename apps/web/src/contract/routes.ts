@@ -389,10 +389,12 @@ export const ROUTES = {
     const { keep, switch: change, dismiss } = (b ?? {}) as Record<string, unknown>;
     if (typeof dismiss === "string" && dismiss) return s.changeSideWork({ dismiss });
     const body = (keep ?? change) as Record<string, unknown> | undefined;
-    if (!body || typeof body.since !== "string" || !Number.isFinite(Date.parse(body.since)) || typeof body.target !== "object" || typeof body.returns !== "object") {
+    const { since, kind, id, project } = (body?.focus ?? {}) as Record<string, unknown>;
+    if (!body || typeof since !== "string" || !Number.isFinite(Date.parse(since)) || (kind !== "step" && kind !== "task") ||
+        typeof id !== "string" || !id || typeof project !== "string" || !project || typeof body.target !== "object" || typeof body.returns !== "object") {
       throw new OperatorError("invalid", "Say what you're turning to, whether to keep it or switch, and what brings the other back.");
     }
-    const input = { since: body.since, target: body.target as never, returns: body.returns as never };
+    const input = { focus: { since, kind, id, project } as const, target: body.target as never, returns: body.returns as never };
     return keep ? s.changeSideWork({ keep: input }) : s.changeSideWork({ switch: { ...input, record: body.record } });
   } },
   beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {

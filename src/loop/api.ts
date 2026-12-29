@@ -106,7 +106,7 @@ import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from
 import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
-import { LoopStore, withFileLock } from "./store.js";
+import { LoopStore, withFileLock, type CardsFile } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { DeclaredVisions } from "./visions.js";
 import { portfolioTrace, suggestSynthesis, traceIntentions, VisionLedger, type IntentionTraceView, type LedgerInput, type LedgerReceipt, type PortfolioTraceView, type SynthesisView } from "./visionTrace.js";
@@ -545,9 +545,10 @@ export class LoopApi {
       ? this.board().steps.find((step) => step.code === input.id && step.project === input.project)
       : this.getProject(input.project).tasks.find((task) => task.id === input.id && !task.withdrawn);
     if (!entry) throw new Error("The selected step could not be found.");
-    const view = startFocus(this.store, { ...input, title: entry.title }, this.clock());
-    this.pickUpSideWork(input);
-    return view;
+    const now = this.clock();
+    return startFocus(this.store, { ...input, title: entry.title }, now, (file) => {
+      this.releaseSideParks(this.takeSideEntries(file, input), now);
+    });
   }
 
   endFocus(since: string) {
@@ -571,7 +572,9 @@ export class LoopApi {
     const now = this.clock();
     const at = now.toISOString();
     if ("dismiss" in change) {
-      this.store.updateCards((file) => { removeEntries(file, (entry) => entry.id !== change.dismiss); });
+      this.store.updateCards((file) => {
+        this.releaseSideParks(removeEntries(file, (entry) => entry.id !== change.dismiss), now);
+      });
       return this.sideWork();
     }
     const switching = "switch" in change;
@@ -579,61 +582,75 @@ export class LoopApi {
     const returns = checkReturn(input.returns, now);
     const target = checkTarget(input.target);
     const record = switching ? checkRecord(change.switch.record) : undefined;
-    const focus = this.store.readCards().focus;
-    if (!focus || focus.since !== input.since) throw new Error("This focus already ended or changed on another device.");
-    if (switching && target.kind === "idea" && returns.kind === "focus-ends") {
-      throw new Error(`Switching to an idea ends this focus, so choose a time for “${focus.title}” to come back.`);
-    }
-    let side: SideWork;
-    if (target.kind === "step") {
-      const step = this.board().steps.find((entry) => entry.code === target.code && entry.project === target.project);
-      if (!step) throw new Error("That step could not be found.");
-      if (focus.kind === "step" && focus.id === step.code && focus.project === step.project) throw new Error("That is already the protected step.");
-      if (this.boardStepDone(step)) throw new Error(`${step.code} is already done.`);
-      side = { kind: "step", id: step.code, project: step.project, title: step.title };
-    } else {
-      // Kept word for word on its project's back burner, as Keep an idea does; a refusal (no capture consent) keeps nothing.
-      const receipt = this.drafts.submit(target.project, {
-        requestId: `side-${randomUUID()}`, baseRevision: 0, by: { surface: "operator" },
-        ops: [{ op: "add", kind: "idea", text: target.text }],
-      });
-      side = { kind: "idea", id: receipt.itemIds[0] ?? "", project: target.project, title: target.text };
-    }
-    const displaced: SideWork = { kind: focus.kind, id: focus.id, project: focus.project, title: focus.title };
-    const entry: SideEntry = {
-      id: `side_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
-      role: switching ? "displaced" : "kept",
-      work: switching ? displaced : side,
-      beside: switching ? side.title : displaced.title,
-      at, since: focus.since, returns,
-      ...(record ? { record } : {}),
-    };
-    if (entry.work.kind === "step") this.parkSideStep(entry, now);
-    else if (entry.work.kind === "task") entry.stayed = "It stays in its plan; this record brings it back.";
-    this.store.updateCards((file) => {
-      if (!file.focus || file.focus.since !== input.since) throw new Error("This focus already ended or changed on another device.");
+    const { since, kind, id, project } = input.focus;
+    const apply = (file: CardsFile) => {
+      // Keep the focus fixed through the draft and board writes. A step switch keeps the same start time.
+      const focus = file.focus;
+      if (!focus || focus.since !== since || focus.kind !== kind || focus.id !== id || focus.project !== project) {
+        throw new Error("This focus already ended or changed on another device.");
+      }
+      let side: SideWork;
+      if (target.kind === "step") {
+        const step = this.board().steps.find((entry) => entry.code === target.code && entry.project === target.project);
+        if (!step) throw new Error("That step could not be found.");
+        if (focus.kind === "step" && focus.id === step.code && focus.project === step.project) throw new Error("That is already the protected step.");
+        if (this.boardStepDone(step)) throw new Error(`${step.code} is already done.`);
+        side = { kind: "step", id: step.code, project: step.project, title: step.title };
+      } else {
+        if (switching && returns.kind === "focus-ends") {
+          throw new Error(`Switching to an idea ends this focus, so choose a time for “${focus.title}” to come back.`);
+        }
+        const receipt = this.drafts.submit(target.project, {
+          requestId: `side-${randomUUID()}`, baseRevision: 0, by: { surface: "operator" },
+          ops: [{ op: "add", kind: "idea", text: target.text }],
+        });
+        const ideaId = receipt.itemIds[0];
+        if (!ideaId) throw new Error("The idea could not be kept.");
+        side = { kind: "idea", id: ideaId, project: target.project, title: target.text };
+      }
+      const displaced: SideWork = { kind: focus.kind, id: focus.id, project: focus.project, title: focus.title };
+      const entry: SideEntry = {
+        id: `side_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        role: switching ? "displaced" : "kept",
+        work: switching ? displaced : side,
+        beside: switching ? side.title : displaced.title,
+        at, since, returns,
+        ...(record ? { record } : {}),
+      };
+      const picked = switching && side.kind === "step" ? this.takeSideEntries(file, side) : [];
+      if (entry.work.kind === "step") this.parkSideStep(entry, now, picked);
+      else {
+        this.releaseSideParks(picked, now);
+        if (entry.work.kind === "task") entry.stayed = "It stays in its plan; this record brings it back.";
+      }
       addEntry(file, entry, now);
-      if (switching && side.kind === "step") Object.assign(file.focus, { kind: "step", id: side.id, project: side.project, title: side.title });
-    });
-    const recap = switching && side.kind === "idea" ? this.endFocus(input.since) : undefined;
-    return { ...this.sideWork(), ...(recap ? { recap } : {}) };
+      if (switching && side.kind === "step") Object.assign(focus, side);
+    };
+    if (switching && target.kind === "idea") {
+      const recap = finishFocus(this.store, since, this.env, now, apply);
+      this.returnSideSteps(since);
+      return { ...this.sideWork(), recap };
+    }
+    this.store.updateCards(apply);
+    return this.sideWork();
   }
 
   /** Puts a set-aside step on the Focus Board's back burner, or says why it stays. Mutates the entry. */
-  private parkSideStep(entry: SideEntry, now: Date): void {
+  private parkSideStep(entry: SideEntry, now: Date, picked: SideEntry[]): void {
     const at = now.toISOString();
     const { projects, damaged } = this.focusProjects();
     this.bringBoardUpToDate(projects, damaged);
     const busy = (step: BoardStep) => this.boardStepBusy(step);
     const wake: ParkWake = entry.returns.kind === "at" ? { kind: "date", on: entry.returns.at } : { kind: "someday" };
     const outcome = updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
+      const changed = this.releaseSideParksOnBoard(board, picked);
       const step = board.steps.find((candidate) => candidate.code === entry.work.id && candidate.project === entry.work.project);
-      if (!step) return { changed: false, result: "It is no longer on the Focus Board." };
-      if (step.parked) return { changed: false, result: "It was already on the back burner, so it keeps its own way back." };
+      if (!step) return { changed, result: "It is no longer on the Focus Board." };
+      if (step.parked) return { changed, result: "It was already on the back burner, so it keeps its own way back." };
       const status = this.boardTaskOf(step)?.status;
-      if (busy(step)) return { changed: false, result: status === "running" ? "A worker is on it now, so it stays on the board." : "It waits on your answer to its card, so it stays on the board." };
+      if (busy(step)) return { changed, result: status === "running" ? "A worker is on it now, so it stays on the board." : "It waits on your answer to its card, so it stays on the board." };
       const plan = planPark(step, wake, false, board.steps, { done: (s) => this.boardStepDone(s), busy }, this.boardTaskOf(step), now);
-      if ("refusal" in plan) return { changed: false, result: plan.refusal };
+      if ("refusal" in plan) return { changed, result: plan.refusal };
       park(step, wake, parkWhy(entry), "operator", at);
       return { changed: true, result: null };
     });
@@ -666,23 +683,28 @@ export class LoopApi {
     }
   }
 
-  /** Protecting set-aside work again picks it up: its entry is put away and, if it still waits on the back burner for it, it comes back. */
-  private pickUpSideWork(target: { kind: "step" | "task"; id: string; project: string }): void {
+  private takeSideEntries(file: CardsFile, target: Pick<SideWork, "kind" | "id" | "project">): SideEntry[] {
     const same = (entry: SideEntry) => entry.work.kind === target.kind && entry.work.id === target.id && entry.work.project === target.project;
-    let picked: SideEntry[] = [];
-    this.store.updateCards((file) => { picked = removeEntries(file, (entry) => !same(entry)); });
-    const parked = picked.filter((entry) => entry.parkedAt);
-    if (!parked.length) return;
-    try {
-      updateWorkBoard(this.store.stateDir, this.clock(), () => new Set<string>(), (board) => {
-        const step = board.steps.find((candidate) => candidate.code === target.id && candidate.project === target.project);
-        if (!step?.parked || !parked.some((entry) => entry.parkedAt === step.parked!.at)) return { changed: false, result: undefined };
-        bringBack(step);
-        return { changed: true, result: undefined };
-      });
-    } catch {
-      // An unreadable board stays as it is.
+    return removeEntries(file, (entry) => !same(entry));
+  }
+
+  private releaseSideParks(entries: SideEntry[], now: Date): void {
+    if (!entries.some((entry) => entry.parkedAt)) return;
+    updateWorkBoard(this.store.stateDir, now, () => new Set<string>(), (board) => ({
+      changed: this.releaseSideParksOnBoard(board, entries), result: undefined,
+    }));
+  }
+
+  private releaseSideParksOnBoard(board: BoardFile, entries: SideEntry[]): boolean {
+    let changed = false;
+    for (const { work, parkedAt } of entries) {
+      if (!parkedAt || work.kind !== "step") continue;
+      const step = board.steps.find((candidate) => candidate.code === work.id && candidate.project === work.project);
+      if (step?.parked?.at !== parkedAt) continue;
+      bringBack(step);
+      changed = true;
     }
+    return changed;
   }
 
   holdFocusNotices(notices: FocusRecap["held"]) {
