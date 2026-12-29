@@ -51,6 +51,44 @@ function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>, slug 
 }
 
 describe("the live focus firewall", () => {
+  it("keeps decisions available after the daily goal while the worker watch finishes agent work", async () => {
+    const { api, add, restart, advance } = setup();
+    const task = add("midi");
+    patchTask(api, task.id, { status: "running", attempts: [{
+      id: "att_WORK", persona: "ellis", workerId: "worker", startedAt: time.toISOString(),
+      endedAt: null, outcome: null, summary: null, links: [],
+    }] });
+    const { day } = api.dailyGoal();
+    api.changeDailyGoal({ day, action: "set", title: "Check MIDI input" });
+    api.changeDailyGoal({ day, action: "meet" });
+    const decision = api.store.updateCards((file) => raiseCard(file, {
+      project: "second", taskId: null, kind: "needs-you", title: "Choose the wording", questionKey: "wording",
+      body: "", links: [], options, recommended: null,
+    }, later)).card;
+    const notify = vi.fn();
+    const deps: Parameters<LoopApi["pollWorkers"]>[0] = {
+      launcher: {
+        name: "test", start: async () => { throw new Error("No launch expected"); },
+        poll: async () => ({ kind: "done", summary: "Build verified", links: [] }),
+      },
+      provider: "test", notify,
+    };
+    advance(later);
+    await restart().pollWorkers(deps);
+    expect(api.getProject("midi").tasks[0].status).toBe("done");
+    expect(api.listCards().find(({ id }) => id === decision.id)).toMatchObject({ answer: null, batchId: null });
+    expect(restart().holdFocusNotices([{ id: "pr:12", title: "Review PR", project: "midi" }])).toBe(true);
+    expect(notify).not.toHaveBeenCalled();
+    expect(restart().dailyGoal().state).toBe("met");
+
+    restart().changeDailyGoal({ day, action: "continue" });
+    await restart().pollWorkers(deps);
+    await restart().pollWorkers(deps);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(api.listCards().find(({ id }) => id === decision.id)?.batchId).toBeTruthy();
+    expect(restart().holdFocusNotices([])).toBe(false);
+  });
+
   it("shows an observed restart even when the watch gap is shorter than twenty minutes", () => {
     const { api, advance } = setup();
     api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [

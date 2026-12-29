@@ -101,6 +101,8 @@ const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/w
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
+  dailyGoal?(): NonNullable<Awaited<ReturnType<NonNullable<OperatorSource["dailyGoal"]>>>>;
+  changeDailyGoal?(change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["changeDailyGoal"]>>>;
   protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
   beginFocus?(input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["beginFocus"]>>>;
   endFocus?(since: string): Awaited<ReturnType<NonNullable<OperatorSource["endFocus"]>>>;
@@ -598,6 +600,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
+    ...(api.dailyGoal && api.changeDailyGoal ? {
+      dailyGoal: () => Promise.resolve().then(() => guard(() => api.dailyGoal!())),
+      changeDailyGoal: (change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]) =>
+        Promise.resolve().then(() => guard(() => api.changeDailyGoal!(change)))
+    } : {}),
     ...(api.protectedFocus && api.beginFocus && api.endFocus ? {
       protectedFocus: () => Promise.resolve().then(() => guard(() => api.protectedFocus!())),
       beginFocus: (input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]) => Promise.resolve().then(() => guard(() => api.beginFocus!(input))),

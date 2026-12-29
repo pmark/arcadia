@@ -16,6 +16,7 @@ import { blockedOptions, causeWords, concernLines, skillLines } from "./closeout
 import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
+import { dailyGoalHolds } from "./dailyGoal.js";
 import { focusAlerts, holdFocusCards, type FocusAlert, type FocusRecord } from "./focusFirewall.js";
 import { focusOrder } from "./focusPeriod.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
@@ -199,7 +200,7 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
   }
 
   await deliverReturns(deps, returns, now);
-  await deliverDigest(deps, batch);
+  await deliverDigest(deps, batch, now);
   try {
     if (triageOn(deps.store)) {
       recordTriagePass(deps.store, deps.env ?? process.env, now());
@@ -1536,7 +1537,7 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
     release();
   }
   await deliverReturns(deps, returns, now);
-  await deliverDigest(deps, batch);
+  await deliverDigest(deps, batch, now);
   return reports;
 }
 
@@ -1579,6 +1580,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     }
   }
   return deps.store.updateCards((file) => {
+    if (dailyGoalHolds(file, at)) return null;
     if (file.focus) {
       const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];
       // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
@@ -1620,7 +1622,9 @@ function claimFocusAlert(file: CardsFile, focus: FocusRecord, alert: FocusAlert,
 function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
   try {
     wakeBoardSteps(deps.store, now());
-    if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.store.readCards().focus || deps.quietNow?.(now())) return [];
+    if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.quietNow?.(now())) return [];
+    const file = deps.store.readCards();
+    if (file.focus || dailyGoalHolds(file, now())) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
@@ -1634,7 +1638,8 @@ async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Da
   if (!pings.length || !deps.returnPing) return;
   let unsent: ReturnPing[];
   try {
-    unsent = deps.store.readCards().focus ? pings : (await deps.returnPing(pings)) ?? [];
+    const file = deps.store.readCards();
+    unsent = file.focus || dailyGoalHolds(file, now()) ? pings : (await deps.returnPing(pings)) ?? [];
   } catch (error) {
     process.stderr.write(`Return ping failed, to be tried again: ${(error as Error).message}\n`);
     unsent = pings;
@@ -1653,23 +1658,25 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
   const batch = deps.store.updateCards((file) => {
+    if (dailyGoalHolds(file, now)) return null;
     if (!file.focus) return batchPending(file, now, isOutage);
     const alert = focusAlerts(file.focus, [], file.cards).find(undelivered(file));
     return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
   });
-  await deliverDigest(deps, batch);
+  await deliverDigest(deps, batch, () => now);
 }
 
-async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: CardBatch | null): Promise<void> {
+async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: CardBatch | null, now: () => Date): Promise<void> {
   if (!batch || !deps.notify) return;
   try {
     // A focus can start after the tick claims an ordinary batch but before the sender runs.
     const file = deps.store.readCards();
-    if (file.focus && !batch.focusAlert) {
+    if (dailyGoalHolds(file, now()) || (file.focus && !batch.focusAlert)) {
       const held = deps.store.updateCards((fresh) => {
-        if (!fresh.focus) return false;
+        if (!dailyGoalHolds(fresh, now()) && (!fresh.focus || batch.focusAlert)) return false;
         for (const card of fresh.cards) if (card.batchId === batch.id) card.batchId = null;
         fresh.batches = fresh.batches.filter(({ id }) => id !== batch.id);
+        if (batch.focusAlert && fresh.focus) fresh.focus.interrupted = fresh.focus.interrupted.filter((id) => id !== batch.focusAlert?.cardId);
         holdFocusCards(fresh);
         return true;
       });

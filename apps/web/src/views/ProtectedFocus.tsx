@@ -10,6 +10,8 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import type { FocusRecap, FocusView } from "../contract/operator.ts";
 import { isStepDone } from "../design/status.ts";
 import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from "./protectedFocus.ts";
+import { DailyGoalPanel } from "./DailyGoal.tsx";
+import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 import { PickUp, WorkingRecordView, useWorkingRecord } from "./WorkingRecord.tsx";
 import "../styles/focus-period.css";
 
@@ -20,7 +22,7 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
+export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd, goal }: {
   focus: Focus;
   returnAt?: string;
   alert?: FocusView["alert"];
@@ -29,6 +31,7 @@ export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
   /** The date-only decisions the host held (FocusView.held). */
   held?: FocusView["held"];
   onEnd?: (recap: FocusRecap) => void;
+  goal?: DailyGoal | null;
 }) {
   const board = useRead("board", (s) => s.board());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
@@ -98,6 +101,7 @@ export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
           <p>{rest ?? "Reading the rest of the work…"}</p>
         </section>
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
+        {goal?.state === "set" && <DailyGoalPanel key={goal.day} goal={goal} />}
         <div className="row">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
