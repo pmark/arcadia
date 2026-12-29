@@ -23,7 +23,9 @@ function Items({ title, items, empty }: { title: string; items: OffDutyView["nee
   </section>;
 }
 
-export function OffDuty({ view, close, stale, passive }: { view: OffDutyView; close: () => void; stale: boolean; passive: boolean }) {
+export function OffDuty({ view, close, onBackToWork, stale, passive }: {
+  view: OffDutyView; close: () => void; onBackToWork?: (since: string) => void; stale: boolean; passive: boolean;
+}) {
   const [returnTime, setReturnTime] = useState(nextMorning);
   const [outages, setOutages] = useState(false);
   const [setup, setSetup] = useState(false);
@@ -56,7 +58,12 @@ export function OffDuty({ view, close, stale, passive }: { view: OffDutyView; cl
             <p>The worker watch can miss interruptions of 20 minutes or less. Its record doesn't verify individual product checks.</p>
           </section>
           <button type="button" className="btn" disabled={busy || stale} onClick={() => {
-            void save({ seen: period.since }).then((saved) => { if (saved) close(); });
+            void save({ seen: period.since }).then((saved) => {
+              if (saved && !saved.period) {
+                onBackToWork?.(period.since);
+                close();
+              }
+            });
           }}>Back to work</button>
         </> : <>
           <section>

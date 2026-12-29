@@ -23,7 +23,7 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEnd, goal }: {
+export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEnd, goal, onOffDuty, returnedAt }: {
   focus: Focus;
   returnAt?: string;
   alert?: FocusView["alert"];
@@ -35,6 +35,8 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
   held?: FocusView["held"];
   onEnd?: (recap: FocusRecap) => void;
   goal?: DailyGoal | null;
+  onOffDuty?: () => void;
+  returnedAt?: string;
 }) {
   const board = useRead("board", (s) => s.board());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
@@ -47,7 +49,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
   const { run, busy, error } = useWrite();
   const bump = useBump();
   const heading = useRef<HTMLHeadingElement>(null);
-  const working = useWorkingRecord(focus, { board, project, cards, people });
+  const working = useWorkingRecord(focus, { board, project, cards, people }, returnedAt);
   // Coming back after a while opens on the exact next action (views/WorkingRecord.tsx); otherwise on the step.
   useEffect(() => { if (!working.returning) heading.current?.focus(); }, []);
 
@@ -109,6 +111,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         <div className="row">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
+          {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
           <button type="button" className="btn" disabled={busy} onClick={() => {
             if (!onEnd) return endProtectedFocus();
             void run(async (source) => {

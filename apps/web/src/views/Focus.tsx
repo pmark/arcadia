@@ -21,6 +21,7 @@ import { Route } from "../components/Route.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
+import { OpenStepRecord } from "./WorkingRecord.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Clamp } from "../components/Clamp.tsx";
@@ -180,7 +181,8 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
-        <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick} />
+        <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick}
+          recordOpen={overHttp && !step && chosen?.kind === "step"} />
       )}
       {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
         <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
@@ -566,7 +568,8 @@ function Stage({
   brandOf,
   people,
   portfolio,
-  pick
+  pick,
+  recordOpen
 }: {
   stage: StageState;
   chosen: BoardFocus | null;
@@ -575,6 +578,7 @@ function Stage({
   people: Persona[];
   portfolio: PortfolioT | null;
   pick: BoardStep | null;
+  recordOpen: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
@@ -699,6 +703,7 @@ function Stage({
             <StepAction step={step} board={board} large onSaved={selection.adopt} />
           </div>
         )}
+        {recordOpen && !done && <OpenStepRecord key={step.code} step={step} />}
         {foot}
       </section>
     </Scope>

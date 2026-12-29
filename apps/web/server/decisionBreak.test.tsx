@@ -20,6 +20,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  localStorage.clear();
 });
 
 const options = [
@@ -38,7 +39,8 @@ function host() {
   api.registerProject({ slug: "midi", title: "MIDI Opener", repoPath: dir, settings: { maxConcurrent: 4 } });
   api.registerProject({ slug: "trek", title: "Number Trek", repoPath: dir, settings: { maxConcurrent: 4 } });
   api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }, { slug: "trek", title: "Number Trek" }], steps: [
-    { code: "MO-1", project: "midi", kind: "you", title: "Write the release notes" },
+    { code: "MO-1", project: "midi", kind: "you", title: "Write the release notes",
+      instructions: ["Compare the release notes with the signed build"] },
     { code: "MO-2", project: "midi", kind: "agent", title: "Review slot", consequenceAt: new Date(2026, 11, 29, 17).toISOString(), waitingCost: "The Monday review slot goes to another app." },
     { code: "NT-1", project: "trek", kind: "agent", title: "Puzzle scope" },
     { code: "NT-2", project: "trek", kind: "agent", title: "Hint wording" }
@@ -86,7 +88,8 @@ async function openApp(h: ReturnType<typeof host>, path = "#/focus") {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
-  cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+  const close = () => { act(() => root.unmount()); node.remove(); };
+  cleanups.push(close);
   await act(async () => root.render(<SourceProvider source={source} overHttp><App /></SourceProvider>));
   const settle = async () => { for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
   await settle();
@@ -97,7 +100,7 @@ async function openApp(h: ReturnType<typeof host>, path = "#/focus") {
     await settle();
   };
   const section = (title: string) => node.querySelector<HTMLElement>(`section[aria-label="${title}"]`);
-  return { node, button, click, section, source };
+  return { node, button, click, section, source, close };
 }
 
 it("offers the decisions that waited, across projects, when the operator ends a focus in the installed app", async () => {
@@ -160,4 +163,45 @@ it("folds the decisions behind today's goal met and offers them at the return fr
   expect(back.node.querySelector("h1")?.textContent).toBe("While you were off duty");
   expect(back.node.textContent).toContain("No decisions for this break");
   expect(back.node.textContent).toContain("1 still open, asked before, not asked again");
+});
+
+it("keeps a protected step through off duty and returns to its exact next action from the host", async () => {
+  const h = host();
+  const { period } = h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 45, title: "" });
+  const evening = await openApp(h);
+  await evening.click("Off duty");
+  await evening.click("Go off duty");
+  expect(evening.node.querySelector("h1")?.textContent).toBe("You're off duty");
+  expect(h.restart().protectedFocus()?.period).toEqual(period);
+  evening.close();
+  localStorage.clear();
+
+  h.advance(19 * 60);
+  const morning = await openApp(h);
+  expect(morning.node.querySelector("h1")?.textContent).toBe("While you were off duty");
+  await morning.click("Back to work");
+  expect(morning.node.querySelector("h1")?.textContent).toBe("Write the release notes");
+  expect(morning.node.querySelector("[aria-labelledby='pick-up-title'] strong")?.textContent)
+    .toBe("Instruction 1: Compare the release notes with the signed build");
+  expect(morning.node.querySelector("[aria-labelledby='pick-up-title']")?.textContent)
+    .toContain("no earlier snapshot on this device");
+});
+
+it("offers the ordinary step's working record on a fresh app after closing without an end press", async () => {
+  const h = host();
+  const evening = await openApp(h, "#/board/MO-1");
+  expect(evening.node.querySelector("#step-title")?.textContent).toBe("Write the release notes");
+  expect(h.restart().protectedFocus()).toBeNull();
+  evening.close();
+  localStorage.clear();
+
+  h.advance(19 * 60);
+  const morning = await openApp(h);
+  const resume = [...morning.node.querySelectorAll("a")].find((link) => link.textContent === "Resume Write the release notes");
+  expect(resume?.getAttribute("href")).toBe("#/focus/MO-1");
+  morning.close();
+  const step = await openApp(h, resume!.hash);
+  expect(step.section("Working record")?.querySelector("strong")?.textContent)
+    .toBe("Instruction 1: Compare the release notes with the signed build");
+  expect(h.restart().protectedFocus()).toBeNull();
 });

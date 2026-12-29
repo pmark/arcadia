@@ -69,7 +69,7 @@ export function changeOffDuty(store: LoopStore, change: OffDutyChange, now: Date
       const end = Date.parse(change.returnAt);
       if (!Number.isFinite(end) || end <= now.getTime()) throw new Error("Choose a return time in the future.");
       if (change.exceptions.some((kind) => !OFF_DUTY_EXCEPTIONS.includes(kind))) throw new Error("Choose a listed exception.");
-      if (file.focus) throw new Error("End protected focus before going off duty.");
+      // Off duty takes precedence over focus. Keep the protected step for the return.
       // Repeated or late presses can't replace another device's window or its unread catch-up.
       file.offDuty ??= { since: now.toISOString(), returnAt: new Date(end).toISOString(), exceptions: [...new Set(change.exceptions)],
         lastWatch: null, gaps: [], attempted: [] };

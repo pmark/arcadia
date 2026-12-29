@@ -323,6 +323,26 @@ export class LoopApi {
     return readFocus(this.store, this.env, this.clock());
   }
 
+  resumeStep() {
+    const saved = this.store.readCards().resumeStep;
+    if (!saved) return null;
+    const step = this.resumableStep(saved.code, saved.project);
+    return step ? { code: step.code, title: step.title } : null;
+  }
+
+  rememberStep(code: string, project: string) {
+    if (!this.resumableStep(code, project)) throw new Error("This step is no longer available to resume.");
+    return this.store.updateCards((file) => {
+      file.resumeStep = { code, project };
+      return { code };
+    });
+  }
+
+  private resumableStep(code: string, project: string) {
+    return this.board().steps.find((step) => step.code === code && step.project === project && !step.parked && !step.doneAt &&
+      !(step.kind === "agent" && step.task?.status === "done" && step.task.pendingMerges.length === 0));
+  }
+
   dailyGoal() {
     return dailyGoal(this.store.readCards(), this.clock());
   }
