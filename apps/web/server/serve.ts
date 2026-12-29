@@ -315,6 +315,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       visions: opts.api.visions, visionLedger: opts.api.visionLedger,
       visionCheckpoints: opts.api.visionCheckpoints,
       visionTrace: opts.api.visionTrace.bind(opts.api), recordVision: opts.api.recordVision.bind(opts.api),
+      productRecoveries: opts.api.productRecoveries?.bind(opts.api),
       getProject: opts.api.getProject.bind(opts.api)
     }, opts.api.visionCheckpoints ? undefined : recoverOperatorVision));
   }

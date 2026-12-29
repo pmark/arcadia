@@ -9,6 +9,7 @@ import type { LinkedMilestone } from "../src/contract/vision.ts";
 
 type VisionApi = Pick<LoopApi, "visions" | "visionLedger" | "visionTrace" | "recordVision"> & {
   visionCheckpoints?: LoopApi["visionCheckpoints"];
+  productRecoveries?: LoopApi["productRecoveries"];
   getProject(slug: string): Pick<LoopProject, "tasks" | "plans">;
 };
 const operator = { surface: "operator" } as const;
@@ -112,6 +113,7 @@ export function createVisionSource(api: VisionApi, recover?: () => VisionRecover
             suggested: synthesis.suggested, heldChoices: synthesis.heldChoices, authority: synthesis.authority
           },
           milestones,
+          productRecoveries: api.productRecoveries?.(project),
           followUps: refreshed?.followUps.filter((row) => project === undefined || row.project === project)
         };
       });
