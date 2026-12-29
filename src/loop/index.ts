@@ -20,7 +20,7 @@ export * from "./directSessions.js";
 export { inferPersona } from "./personas.js";
 export { type MergeCheck, type MergeState } from "./tick.js";
 export { claudeConfigDir, findTranscript, parseChecklist, parseTranscript, progressOf, readTaskSession, taskActiveAt, taskProgress, type ChecklistItem, type SessionEntry, type TaskProgress, type TaskSession } from "./session.js";
-export { githubOpenPrs, githubPrFiles } from "./github.js";
+export { githubBranchFiles, githubOpenPrs, githubPrFiles } from "./github.js";
 export * from "./prFlow.js";
 export * from "./conversation.js";
 export { syncDefaultBranch, type SyncResult } from "./syncMain.js";

@@ -11,7 +11,8 @@
  *   checking      checks are still running or GitHub is still deciding      → wait
  *   draft         still being written                                       → its author
  *   ready         reviewed, green, merges cleanly                           → the operator: merge
- *   stale         untouched for `staleDays`                                 → the operator: archive (close, branch kept)
+ *   stale         untouched for `staleDays`                                 → the operator: get it moving again, or archive it
+ *                                                                             (close, branch kept) once its base is proven to have all of it
  *
  * When the operator is the blocker (ready, stale), the flow escalates: the
  * app's floating button counts them, and Discord pings climb a ladder as the
@@ -29,7 +30,7 @@ import type { LoopProject } from "./types.js";
 
 export type FlowStage = "needs-fix" | "needs-review" | "reviewing" | "checking" | "draft" | "ready" | "stale";
 export type FlowOwner = "ellis" | "sage" | "author" | "operator" | "github" | "arcadia";
-export type FlowMove = "fix" | "review" | "wait" | "merge" | "archive";
+export type FlowMove = "fix" | "review" | "ready" | "wait" | "merge" | "archive";
 
 /** One open pull request as GitHub reports it. */
 export interface OpenPr {
@@ -78,10 +79,38 @@ export interface FlowPr extends OpenPr {
   fixing?: boolean;
   /** Not ready yet, and its merge will be the operator's once it is. */
   forOperator?: boolean;
+  /** Stale only: what archiving it would set aside. */
+  archive?: ArchiveCase;
+}
+
+/** Whether archiving loses anything, and the one plain sentence that says so. Safe only when it is proven. */
+export interface ArchiveCase {
+  safe: boolean;
+  why: string;
+}
+
+/**
+ * Compares what a pull request changes with its base as it is now. `base` maps each path to its content id (null: it
+ * couldn't be read whole). Age proves nothing: only a base that already ends up with every one of its files does.
+ */
+export function archiveCase(files: readonly PrFile[] | null, base: ReadonlyMap<string, string> | null, baseRef: string): ArchiveCase {
+  if (!files || !base) return { safe: false, why: "Arcadia couldn't check what archiving it would set aside." };
+  if (files.length === 0) return { safe: true, why: `Safe to archive: it changes nothing that ${baseRef} doesn't already have.` };
+  const missing = files.filter((file) => !baseHas(file, base)).length;
+  if (missing === 0) return { safe: true, why: `Safe to archive: ${baseRef} already has everything in it.` };
+  return { safe: false, why: `Not safe to archive yet: ${missing} of its ${files.length} changed file${files.length === 1 ? "" : "s"} ${missing === 1 ? "differs" : "differ"} from ${baseRef}.` };
+}
+
+function baseHas(file: PrFile, base: ReadonlyMap<string, string>): boolean {
+  if (file.status === "removed") return !base.has(file.filename);
+  // A change of permissions alone leaves the content the same, so the content can't prove it arrived.
+  if (file.status === "changed" || (file.status === "modified" && file.additions + file.deletions === 0)) return false;
+  if (file.status === "renamed" && (!file.previousFilename || base.has(file.previousFilename))) return false;
+  return !!file.sha && base.get(file.filename) === file.sha;
 }
 
 export interface FlowSettings {
-  /** Untouched this long (days) proposes archiving. */
+  /** Untouched this long (days) is stale. */
   staleDays: number;
 }
 
@@ -94,13 +123,17 @@ export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: 
   const sorted = sortPr(pr, review);
   // Ready beats stale: a reviewed, green pull request is offered for merge however old it is.
   if (sorted.stage === "ready") return sorted;
-  const idle = now.getTime() - Date.parse(pr.updatedAt);
-  if (Number.isFinite(idle) && idle >= settings.staleDays * DAY) {
-    return { stage: "stale", owner: "operator", move: "archive", why: `Untouched for ${Math.floor(idle / DAY)} days. Archive it (closed, branch kept) or say what it needs.` };
-  }
   // Ellis fixes only a branch in the same repository that isn't the base: never a fork's, never main.
-  if (sorted.move === "fix" && !fixable(pr)) return { ...sorted, owner: "author", move: "wait", why: `${sorted.why} Its branch is ${pr.headRepo && pr.headRepo.toLowerCase() !== pr.repo.toLowerCase() ? "in a fork" : "not one a worker may push to"}, so its author must fix it.` };
-  return sorted;
+  const next: typeof sorted = sorted.move === "fix" && !fixable(pr)
+    ? { ...sorted, owner: "author", move: "wait", why: `${sorted.why} Its branch is ${pr.headRepo && pr.headRepo.toLowerCase() !== pr.repo.toLowerCase() ? "in a fork" : "not one a worker may push to"}, so its author must fix it.` }
+    : sorted;
+  const idle = now.getTime() - Date.parse(pr.updatedAt);
+  if (Number.isFinite(idle) && idle >= settings.staleDays * DAY && next.stage !== "reviewing") {
+    // Its move is what would get it going again; only the host, with proof that nothing is lost, makes it "archive".
+    const held = pr.draft && HOLD_WORDS.test(pr.title);
+    return { stage: "stale", owner: "operator", move: pr.draft ? (held ? "wait" : "ready") : next.move, why: `Untouched for ${Math.floor(idle / DAY)} days. ${held ? "Its title says to wait." : next.why}` };
+  }
+  return next;
 }
 
 /** A branch name a worker may be told to push to: same repository, not the base, plain characters only. */
@@ -119,11 +152,11 @@ export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "base
 export type DraftAuthor = "working" | "finished" | null;
 
 /** Words in a title that say to wait. A draft that carries them is on hold: nothing here marks it ready or merges it. */
-export const HOLD_WORDS = /\b(?:wip|do not merge|don't merge|not ready|on hold)\b/i;
+export const HOLD_WORDS = /\b(?:wip|do not merge|don't merge|not ready|on hold|preview only)\b/i;
 
 /** How long after its worker finished a draft counts as left behind: its last push and its task settle minutes apart. */
 export const DRAFT_LEFT_MS = 2 * 60 * 60_000;
-/** A draft nobody has touched for this long is mentioned in its Project's conversation. */
+/** A draft nobody has touched for this long is marked ready, or mentioned in its Project's conversation when it can't be. */
 export const DRAFT_QUIET_MS = DAY;
 
 /**
@@ -132,12 +165,23 @@ export const DRAFT_QUIET_MS = DAY;
  * ever, and everything that depends on it waits too. Ready isn't merged: it
  * still needs its fix, its review, green checks and the operator where those
  * rules ask for one. A title that says it isn't ready is believed.
+ *
+ * Nothing says when a session outside the loop is done with its draft, and a
+ * draft gets no review, so waiting for one left finished work to go stale
+ * (#3750). A day without a touch counts as left; `FlowLedger.leftDrafts` keeps its merge
+ * with the operator, because nobody said it was finished.
  */
-export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview): string | null {
+export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview, now: Date): string | null {
   if (!pr.draft || !fixable(pr) || author === "working" || HOLD_WORDS.test(pr.title)) return null;
   if (author === "finished") return "the worker that wrote it has finished";
-  return review.state === "pass" ? "it passed its review" : null;
+  if (review.state === "pass") return "it passed its review";
+  return now.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS ? LEFT_DRAFT : null;
 }
+
+/** Why a quiet draft is marked ready when nothing says it was finished. */
+export const LEFT_DRAFT = "nobody has touched it for a day";
+/** The hold on its merge. */
+export const LEFT_DRAFT_HOLD = "it was left as a draft and nobody said it was finished";
 
 /** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
 export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
@@ -194,6 +238,10 @@ export interface PrFile {
   previousFilename?: string;
   additions: number;
   deletions: number;
+  /** GitHub's word for the change: added, modified, removed, renamed, changed (permissions only)… */
+  status?: string;
+  /** The content id (git blob) it has in the pull request. */
+  sha?: string;
 }
 
 /** A label that always leaves the merge to the operator. */
@@ -294,6 +342,8 @@ export interface FlowLedger {
   checksRefused?: string[];
   /** What merged in the last week, newest first. */
   landed?: FlowLanded[];
+  /** Quiet drafts Arcadia marked ready without anyone saying they were finished, by key: their merge stays the operator's. */
+  leftDrafts?: string[];
 }
 
 const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
@@ -305,7 +355,7 @@ export function readLedger(stateDir: string): FlowLedger {
   if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
-    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}), ...(Array.isArray(raw.landed) && raw.landed.length ? { landed: raw.landed } : {}) };
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}), ...(Array.isArray(raw.landed) && raw.landed.length ? { landed: raw.landed } : {}), ...(Array.isArray(raw.leftDrafts) && raw.leftDrafts.length ? { leftDrafts: raw.leftDrafts } : {}) };
   } catch {
     // A torn file starts the clocks again; it never stops the sweep.
     return structuredClone(EMPTY_LEDGER);
@@ -341,7 +391,7 @@ export function placePrs(
     const key = prKey(pr);
     seen.add(key);
     let sorted = classifyPr(pr, review, now, settings);
-    if (sorted.stage === "needs-fix" && fixing) sorted = { ...sorted, owner: "ellis", move: "wait", why: `${sorted.why} Ellis is on it.` };
+    if (fixing && (sorted.stage === "needs-fix" || (sorted.stage === "stale" && sorted.move === "fix"))) sorted = { stage: "needs-fix", owner: "ellis", move: "wait", why: `${sorted.why} Ellis is on it.` };
     const before = ledger.prs[key];
     const same = before && before.stage === sorted.stage && (sorted.stage !== "ready" || before.headSha === pr.headSha);
     const since = same ? before.since : stamp;
@@ -425,8 +475,9 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
   if (rung === 0 || !(climbed || joined)) return null;
   ledger.escalation.at = now.toISOString();
   const ready = waiting.filter((pr) => pr.stage === "ready").length;
-  const stale = waiting.length - ready;
-  const what = [ready ? `${ready} PR${ready === 1 ? "" : "s"} ready to merge` : null, stale ? `${stale} to archive` : null].filter(Boolean).join(", ");
+  const archive = waiting.filter((pr) => pr.move === "archive").length;
+  const stuck = waiting.length - ready - archive;
+  const what = [ready ? `${ready} PR${ready === 1 ? "" : "s"} ready to merge` : null, archive ? `${archive} safe to archive` : null, stuck ? `${stuck} stuck, needing your call` : null].filter(Boolean).join(", ");
   const loud = rung >= 4 ? "Still waiting on you: " : rung === 3 ? "Waiting on you: " : "";
   const tail = rung >= 2 ? ` Oldest waiting ${formatWait(oldest)}.` : "";
   const base = appUrl?.trim().replace(/\/+$/, "");
