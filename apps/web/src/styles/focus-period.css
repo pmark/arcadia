@@ -37,10 +37,26 @@
   padding: max(1.5rem, env(safe-area-inset-top)) 0 max(2rem, env(safe-area-inset-bottom));
 }
 
-.protected-focus-body h1:focus:not(:focus-visible) {
+.protected-focus-body h1:focus:not(:focus-visible),
+.protected-focus-body h2:focus:not(:focus-visible) {
   outline: none;
 }
 
 .protected-focus-links {
+  padding-inline-start: 1.1rem;
+}
+
+/* The working record (views/WorkingRecord.tsx): each part's name above its lines. */
+.protected-focus-body dt {
+  font-weight: 600;
+  margin-block-start: .75rem;
+}
+
+.protected-focus-body dd {
+  margin-inline-start: 0;
+}
+
+.protected-focus-body dd ul,
+.protected-focus-body [aria-label="What changed since"] {
   padding-inline-start: 1.1rem;
 }

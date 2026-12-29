@@ -4,7 +4,8 @@ import { useOverHttp } from "../client/data.tsx";
 import { listenOnce, localRecognition, recognitionAvailable, type Listening } from "../voice/speech.ts";
 import type { DraftItem, DraftView } from "../contract/drafts.ts";
 
-type Project = { slug: string; title: string };
+/** `beside`: the step it was kept beside (its task id or pull request URL), so the step's working record finds it (views/workingRecord.ts). */
+type Project = { slug: string; title: string; beside?: string };
 const RETURN = "It comes back when you open the back burner.";
 
 function terms(text: string): Set<string> {
@@ -106,7 +107,7 @@ function IdeaBox({ project, close }: { project: Project; close: () => void }) {
     setSaved(null);
     try {
       // An add has no dependency on the current draft revision. An id is reused if its reply was lost.
-      const receipt = await draftClient.submit(project.slug, 0, [{ op: "add", kind: "idea", text }], attempt.current.id);
+      const receipt = await draftClient.submit(project.slug, 0, [{ op: "add", kind: "idea", text, ...(project.beside ? { ref: project.beside } : {}) }], attempt.current.id);
       attempt.current = null;
       setSaved(receipt.itemIds[0] ?? null);
       setWords("");
