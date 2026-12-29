@@ -14,6 +14,7 @@ import { DailyGoalPanel } from "./DailyGoal.tsx";
 import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 import { PickUp, WorkingRecordView, useWorkingRecord } from "./WorkingRecord.tsx";
 import { DecisionBreak } from "./DecisionBreak.tsx";
+import { BackAsYouAsked, SetAside, TurnAside } from "./SideWork.tsx";
 import "../styles/focus-period.css";
 
 /**
@@ -109,10 +110,12 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
           <p>{rest ?? "Reading the rest of the work…"}</p>
         </section>
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
+        {onEnd && !stale && <SetAside since={focus.since} />}
         {goal?.state === "set" && <DailyGoalPanel key={goal.day} goal={goal} />}
         <div className="row row-wrap">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside }} />
+          {onEnd && !stale && <TurnAside focus={focus} title={step?.title ?? task?.title ?? focus.title} projectTitle={projectTitle} returnAt={returnAt} onEnd={onEnd} />}
           {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
           <button type="button" className="btn" disabled={busy} onClick={() => {
             if (!onEnd) return endProtectedFocus();
@@ -192,6 +195,7 @@ export function FocusReturn({ recap, close, since }: { recap: FocusRecap; close:
         <p>Arcadia has no worker watch recorded for these intervals. The list of updates may be incomplete.</p>
         <ul>{recap.gaps.map(({ from, to }) => <li key={from}><time dateTime={from}>{whenWords(from)}</time> to <time dateTime={to}>{whenWords(to)}</time></li>)}</ul>
       </section>}
+      <BackAsYouAsked />
       {since && <DecisionBreak reason="focus-ended" breakKey={`focus-ended:${since}`} />}
       <button type="button" className="btn" onClick={close}>Done</button>
     </main>

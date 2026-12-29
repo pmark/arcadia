@@ -41,6 +41,7 @@ import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import { WalkAway } from "./WalkAway.tsx";
 import { DailyGoalPanel } from "./DailyGoal.tsx";
 import { DayFitPanel } from "./DayFit.tsx";
+import { BackAsYouAsked } from "./SideWork.tsx";
 import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 
 /** The command that turns launching on, shown where launching is off. */
@@ -166,6 +167,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
 
       {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
       {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} />}
+      {!samples && <BackAsYouAsked />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
       {heldLine && <p className="panel t-small">{heldLine}</p>}

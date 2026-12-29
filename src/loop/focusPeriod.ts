@@ -1,5 +1,5 @@
 import { focusAlerts, focusHeldDates, focusRecap, holdFocusCards, type FocusRecap, type FocusRequest, type FocusView } from "./focusFirewall.js";
-import { WATCH_GAP_MINUTES, WATCH_PROCESS_STARTED_AT, type LoopStore } from "./store.js";
+import { WATCH_GAP_MINUTES, WATCH_PROCESS_STARTED_AT, type CardsFile, type LoopStore } from "./store.js";
 import { triage, triageFacts, triageLevels, triageOn } from "./triage.js";
 import { rankReadyWork } from "./workPriority.js";
 import { readWorkSnapshot, workSnapshotReads } from "./workSnapshot.js";
@@ -30,11 +30,12 @@ export function readFocus(store: LoopStore, env: NodeJS.ProcessEnv, now: Date): 
   };
 }
 
-export function startFocus(store: LoopStore, { minutes, ...target }: FocusRequest, now: Date): FocusView {
+export function startFocus(store: LoopStore, { minutes, ...target }: FocusRequest, now: Date, beforeStart?: (file: CardsFile) => void): FocusView {
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw new Error("Choose a return within 8 hours.");
   return store.updateCards((file) => {
     if (file.focus) throw new Error("End the current focus before protecting another step.");
     if (activeOffDuty(file, now)) throw new Error("Protected focus can start after your off-duty return time.");
+    beforeStart?.(file);
     const period = { ...target, since: now.toISOString(), returnAt: new Date(now.getTime() + minutes * 60_000).toISOString() };
     file.focus = { ...period, lastWatch: null, gaps: [], interrupted: [], held: [] };
     return { period, alert: null, held: [] };
@@ -58,18 +59,19 @@ export function holdFocusNotices(store: LoopStore, notices: FocusRecap["held"], 
   });
 }
 
-export function finishFocus(store: LoopStore, since: string, env: NodeJS.ProcessEnv, now: Date) {
+export function finishFocus(store: LoopStore, since: string, env: NodeJS.ProcessEnv, now: Date, beforeEnd?: (file: CardsFile) => void) {
   // The projection reads the cards journal, so compute it outside its write lock.
   const { focus: current, lastFocusRecap } = store.readCards();
-  if (lastFocusRecap?.since === since) return lastFocusRecap.recap;
+  if (!beforeEnd && lastFocusRecap?.since === since) return lastFocusRecap.recap;
   if (!current || current.since !== since) throw new Error("This focus already ended or changed on another device.");
   const snapshot = readWorkSnapshot(store, env, now);
   const order = focusOrder(store, env, now, snapshot);
   const returns = focusReturns(snapshot, since);
   return store.updateCards((file) => {
-    if (file.lastFocusRecap?.since === since) return file.lastFocusRecap.recap;
+    if (!beforeEnd && file.lastFocusRecap?.since === since) return file.lastFocusRecap.recap;
     const focus = file.focus;
     if (!focus || focus.since !== since) throw new Error("This focus already ended or changed on another device.");
+    beforeEnd?.(file);
     const unanswered = focusAlerts(focus, order, file.cards);
     const urgent = new Set(unanswered.map(({ cardId }) => cardId));
     holdFocusCards(file);

@@ -84,16 +84,17 @@ export function App({ labs = false }: { labs?: boolean }) {
   const [closing, setClosing] = useState(false);
   const offDutySince = offDuty.data?.period?.since;
   useEffect(() => { if (offDutySince) setClosing(false); }, [offDutySince]);
-  const [resumedAt, setResumedAt] = useState<string | null>(null);
+  const [resumed, setResumed] = useState<{ focusKey: string; at: string } | null>(null);
   const [ended, setEnded] = useState<{ since: string; recap: FocusRecap | null } | null>(null);
   const shared = sharedFocus.data?.period.since !== ended?.since ? sharedFocus.data : null;
   const focus = shared?.period ?? localFocus;
-  const returnedAt = focus && resumedAt && focus.since <= resumedAt ? resumedAt : undefined;
+  const focusKey = focus ? `${focus.since}:${focus.kind}:${focus.project}:${focus.id}` : "";
+  const returnedAt = resumed?.focusKey === focusKey ? resumed.at : undefined;
   const goal = dailyGoal.data ?? null;
   if (overHttp && offDuty.state === "reading" && !offDuty.data) return <main aria-busy="true">Checking off-duty time…</main>;
   const openOffDuty = offDuty.state === "ready" && offDuty.data ? () => setClosing(true) : undefined;
   if (offDuty.data && (offDuty.data.period || closing)) return <OffDuty view={offDuty.data} close={() => setClosing(false)}
-    onBackToWork={setResumedAt}
+    onBackToWork={(at) => setResumed(focus && focus.since <= at ? { focusKey, at } : null)}
     stale={offDuty.state === "error"} passive={place.name === "display"} />;
   if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
   if (goal?.state === "met" && "title" in goal) return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
@@ -104,7 +105,7 @@ export function App({ labs = false }: { labs?: boolean }) {
     if (place.name === "display") return <PassiveFocus urgent={!!shared?.alert} stale={sharedFocus.state === "error"} />;
     return (
       <ProjectIcons>
-        <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
+        <ProtectedFocus key={focusKey} focus={focus} returnAt={shared?.period.returnAt}
           goal={goal} onOffDuty={openOffDuty} returnedAt={returnedAt}
           alert={sharedFocus.state === "ready" ? shared?.alert ?? null : shared?.alert ?? undefined} stale={sharedFocus.state === "error"} more={shared?.more} held={shared?.held}
           onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
