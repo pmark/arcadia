@@ -122,6 +122,7 @@ export interface LoopApiLike {
   visionCheckpoints?: import("../../../src/loop/api.ts").LoopApi["visionCheckpoints"];
   visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
   visionTrace?: import("../../../src/loop/api.ts").LoopApi["visionTrace"];
+  productRecoveries?: import("../../../src/loop/api.ts").LoopApi["productRecoveries"];
   recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null; unavailable?: string }[];

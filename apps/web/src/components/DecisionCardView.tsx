@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "./HelpOverTime.tsx";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
+import { href } from "../client/router.ts";
 import { isDeliberate } from "../design/deliberate.ts";
 import { answerSoon, answerStateOf, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
@@ -41,6 +42,8 @@ type DecisionCardProps = {
   compact?: boolean;
   /** Show "Ask about this" (the card goes on its room composer's chip). Off inside a sheet, which has its own. */
   ask?: boolean;
+  /** The protected focus screen keeps navigation in the current task. */
+  showRecoveryLink?: boolean;
 };
 
 export function DecisionCardView(props: DecisionCardProps) {
@@ -62,7 +65,7 @@ function ReviewedCard(props: DecisionCardProps) {
   return <DecisionCardBody key={revision} {...props} />;
 }
 
-function DecisionCardBody({ card, project, compact = false, ask = true }: DecisionCardProps) {
+function DecisionCardBody({ card, project, compact = false, ask = true, showRecoveryLink = true }: DecisionCardProps) {
   const { run, busy, error } = useWrite();
   const source = useSource();
   const bump = useBump();
@@ -141,6 +144,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true }: Decisi
       {card.body && (outage
         ? <p className="t-small">{card.body}</p>
         : !recordOnly && !plain && (permit ? sealed : !compact) && <Markdown text={card.body} compact className="t-small" />)}
+      {outage && showRecoveryLink && <a className="btn" href={href({ name: "vision", project: card.project })}>Follow customer recovery</a>}
 
       {sealed ? (
         <>

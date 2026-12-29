@@ -93,7 +93,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
               onClick={() => setReviewing(reviewing === card.id ? null : card.id)}>
               {reviewing === card.id ? "Hide" : "Review"} {card.kind === "product-outage" ? "problem" : "decision"}
             </button>}
-            {card && reviewing === card.id && <DecisionCardView card={card} people={people.data} ask={false} />}
+            {card && reviewing === card.id && <DecisionCardView card={card} people={people.data} ask={false} showRecoveryLink={false} />}
           </Fragment>;
         })}
         {gone && <p>This {focus.kind === "step" ? "step" : "task"} is no longer in the records. Its focus holds until you end it.</p>}

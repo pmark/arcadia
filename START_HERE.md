@@ -104,7 +104,9 @@ up when you need it.
   and when Arcadia first saw it. It includes the last recorded change when
   available, says the cause is unknown and recommends investigating now.
   Any deploy or rollback requires your approval. The request closes when a
-  health check confirms recovery or you remove the watch.
+  health check confirms recovery or you remove the watch. Open **Follow
+  customer recovery** for the timeline in Vision. If the watch was removed,
+  the recovery there stays open until there is evidence for the customer path.
   Your existing push settings control whether you also get a ping.
 - **Stopping work.** See "To stop everything" under "Managed production: the
   standing authorization". The always-available stop is production Off, by

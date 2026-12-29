@@ -8,7 +8,7 @@ export const PRODUCT_HEALTH_INTERVAL_MS = 5 * 60_000;
 const MIN_FAILURE_MS = 10 * 60_000;
 const CONTROL_SITES = ["https://example.com/", "https://example.org/"];
 
-interface ProductProblem {
+export interface ProductProblem {
   project: string;
   channel: string;
   firstSeenAt: string;
@@ -29,7 +29,7 @@ export interface HealthRecord {
 
 const recordFile = (stateDir: string) => path.join(stateDir, "product-health.json");
 const watchKey = (project: string, channel: string) => `${project} ${channel}`;
-const outageKey = (problem: ProductProblem) => `product-outage:${problem.project}:${problem.channel}:${problem.confirmedAt}`;
+export const outageKey = (problem: ProductProblem) => `product-outage:${problem.project}:${problem.channel}:${problem.confirmedAt}`;
 
 export function readProductHealth(stateDir: string): HealthRecord {
   try {

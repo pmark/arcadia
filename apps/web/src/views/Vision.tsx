@@ -7,6 +7,7 @@ import { useKeptText } from "../client/keptWords.ts";
 import { href, type VisionPlace } from "../client/router.ts";
 import { LANDMARKS, type LinkedMilestone, type ReviewSuggestion, type VisionBoard } from "../contract/vision.ts";
 import { VisionLandmarks } from "./VisionLandmarks.tsx";
+import { ProductRecoveries } from "./ProductRecoveries.tsx";
 
 export function Vision({ place }: { place: VisionPlace }) {
   const { project } = place;
@@ -47,6 +48,8 @@ export function Vision({ place }: { place: VisionPlace }) {
       {isArcadia && <VisionLandmarks evidence={board?.evidence ?? null} place={place} />}
       {place.landmark && (!isArcadia || board?.milestones.some((m) => m.project === (project ?? "arcadia") && m.milestone === place.landmark)) &&
         <LinkedMilestoneDetails board={board} project={project ?? "arcadia"} milestone={place.landmark} />}
+      {board && (!place.landmark || (place.landmark === "M5" && (!place.intention || place.intention === "F10"))) &&
+        <ProductRecoveries rows={board.productRecoveries} />}
       {board && <Declaration key={project ?? "portfolio"} project={project} vision={board.declaration} />}
       {board && <Contributions board={board} project={project} />}
       {!!board?.followUps?.length && <section aria-labelledby="vision-follow-ups">

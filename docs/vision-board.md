@@ -604,6 +604,33 @@ real app is described under "Side work during a protected focus (F04)" above. Co
 including a reload. Real benefit on a real planning day and operator
 recognition still need their own evidence in Vision.
 
+## Live customer recoveries in Operator (F10)
+
+From an outage card outside protected focus, open **Follow customer recovery**.
+Project Vision shows that Project's recoveries. Portfolio Vision and **M5 → F10**
+show the same timeline across Projects. Open **Recovery records** to see where the first
+failed check was recorded, when repeat samples confirmed it, any linked tests
+and release approval, the version observed on that channel during the outage,
+and what customers could reach afterward. Each row names its record and time.
+An observed release on the same channel establishes timing. The cause of the
+outage or the effect of that particular release still needs evidence.
+
+To connect work to an outage, include the reference shown under its timeline
+in the title of a recovery task in the same Project. Use an acceptance
+criterion starting with `Tests:` for regression evidence and `Customers:` for
+any customer path that needs verification beyond what the public watch can
+see. The task's attempt report supplies the result and evidence for that exact
+criterion. Existing release permission cards attached to those tasks supply
+the dated approval. Existing records without a link show the missing step.
+
+A healthy recheck proves that the monitored page or listing recovered. An
+explicit `Customers:` criterion also needs positive evidence from the affected
+path at or after the recorded release, when there is one. A removed watch or
+missing health record leaves recovery open with an investigation and owner.
+An alert closed because the app had never been listed shows as a false alarm.
+Tests, approval and release observations alone leave the recovery open. The
+view reads the host's existing records and writes nothing.
+
 ## Rehearse M5 · My work improves my circumstances (F10 F11)
 
 1. In sample `AR-1`, complete M2 and a met M3 goal. Choose **Continue for today**,

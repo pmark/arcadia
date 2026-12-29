@@ -98,6 +98,7 @@ import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease }
 import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { checkProductHealth, readProductHealth } from "./productHealth.js";
+import { productRecoveries } from "./productRecovery.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
@@ -1129,6 +1130,10 @@ export class LoopApi {
 
   productHealth() {
     return readProductHealth(this.store.stateDir);
+  }
+
+  productRecoveries(project?: string) {
+    return productRecoveries(this.store, project);
   }
 
   /**
