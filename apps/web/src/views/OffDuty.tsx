@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { OffDutyChange, OffDutyView } from "../../../../src/loop/offDuty.ts";
 import { useWrite } from "../client/data.tsx";
 import { Scope } from "../components/Scope.tsx";
+import { DecisionBreak } from "./DecisionBreak.tsx";
 
 function nextMorning() {
   const now = new Date();
@@ -44,6 +45,7 @@ export function OffDuty({ view, close, stale, passive }: { view: OffDutyView; cl
         {period && <p>{catchUp ? "Return was set for" : "Back at"} <time dateTime={period.returnAt}>{when(period.returnAt)}</time>.</p>}
         <Items title={catchUp ? "Needs you now" : "Unresolved risks and requests"} items={needsYou} empty="No open requests in the loop's Cards." />
         {catchUp && period ? <>
+          {!stale && <DecisionBreak reason="returned" breakKey={`returned:${period.since}`} />}
           <Items title="Finished" items={catchUp.finished} empty="No completion reports were recorded during this window." />
           <Items title="Exception pings" items={catchUp.exceptions} empty="No exception pings were recorded." />
           <Items title="Expired requests" items={catchUp.expired} empty="No request expirations were recorded." />

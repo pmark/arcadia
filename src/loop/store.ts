@@ -57,6 +57,7 @@ export interface CardsFile {
   dailyGoal?: import("./dailyGoal.js").DailyGoal;
   offDuty?: import("./offDuty.js").OffDutyRecord;
   lastFocusRecap?: { since: string; recap: FocusRecap };
+  decisionBreak?: import("./decisionBreak.js").DecisionBreakRecord;
 }
 
 export interface LoopDiscordConfig {

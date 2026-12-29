@@ -94,7 +94,7 @@ export function App({ labs = false }: { labs?: boolean }) {
     stale={offDuty.state === "error"} passive={place.name === "display"} />;
   if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
   if (goal?.state === "met" && "title" in goal) return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
-  if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} close={() => setEnded({ ...ended, recap: null })} />;
+  if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} since={ended.since} close={() => setEnded({ ...ended, recap: null })} />;
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
   if (focus) {

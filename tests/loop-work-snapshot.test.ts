@@ -239,7 +239,11 @@ describe("the live focus firewall", () => {
     expect(api.protectedFocus()).toBeNull();
     expect(pings).toHaveLength(1);
     await api.pollWorkers(deps);
-    expect(pings.at(-1)).toBe("Arcadia: 1 needs you, 1 done in midi. First: Blocker that can wait");
+    // The blocker that waited is offered at the break (decisionBreak.ts), not pinged.
+    // The expiring one already interrupted the focus, so the break lists it without asking it again.
+    expect(restart().decisionBreak()).toMatchObject({ decisions: [{ cardId: laterCard.id }], stillOpen: [{ cardId: expiring.id }] });
+    // No new ask, so the routine news waits for the next digest window: nothing pings now.
+    expect(pings).toHaveLength(1);
   });
 });
 

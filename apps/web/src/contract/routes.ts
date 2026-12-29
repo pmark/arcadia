@@ -330,6 +330,16 @@ export const ROUTES = {
   } },
   protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
   dailyGoal: { method: "GET", path: "/daily-goal", call: (s) => s.dailyGoal?.() ?? Promise.resolve(null) },
+  decisionBreak: { method: "GET", path: "/decision-break", call: (s) => s.decisionBreak?.() ?? Promise.resolve(null) },
+  changeDecisionBreak: { method: "POST", path: "/decision-break", call: (s, _p, _q, b) => {
+    if (!s.changeDecisionBreak) throw new OperatorError("unavailable", "This host can't gather decisions at a break yet.");
+    const { offer, key, putOff, until } = (b ?? {}) as Record<string, unknown>;
+    if ((offer === "focus-ended" || offer === "goal-met" || offer === "returned") && typeof key === "string" && key.length > 0 && key.length <= 200) {
+      return s.changeDecisionBreak({ offer, key });
+    }
+    if (typeof putOff === "string" && putOff && typeof until === "string" && Number.isFinite(Date.parse(until))) return s.changeDecisionBreak({ putOff, until });
+    throw new OperatorError("invalid", "Choose a break to open or a decision to put off and when it returns.");
+  } },
   offDuty: { method: "GET", path: "/off-duty", call: (s) => s.offDuty?.() ?? Promise.resolve(null) },
   changeOffDuty: { method: "POST", path: "/off-duty", call: (s, _p, _q, b) => {
     if (!s.changeOffDuty) throw new OperatorError("unavailable", "This host can't go off duty yet.");

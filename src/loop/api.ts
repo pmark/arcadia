@@ -5,7 +5,8 @@
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
-import { finishFocus, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
+import { finishFocus, focusOrder, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
+import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from "./decisionBreak.js";
 import { changeDailyGoal, dailyGoal, type DailyGoalChange } from "./dailyGoal.js";
 import { changeOffDuty, offDutyView, type OffDutyChange } from "./offDuty.js";
 import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
@@ -344,6 +345,24 @@ export class LoopApi {
 
   changeOffDuty(change: OffDutyChange) {
     return changeOffDuty(this.store, change, this.clock());
+  }
+
+  /** Decisions that can wait, offered together at a natural break (decisionBreak.ts). */
+  decisionBreak() {
+    return decisionBreakView(this.store.readCards(), this.breakOrder(), this.clock());
+  }
+
+  changeDecisionBreak(change: DecisionBreakChange) {
+    return changeDecisionBreak(this.store, change, this.breakOrder(), this.clock());
+  }
+
+  private breakOrder() {
+    try {
+      return focusOrder(this.store, this.env, this.clock());
+    } catch {
+      // An unreadable order hides no decision: each says its deadline is unknown.
+      return null;
+    }
   }
 
   changeDailyGoal(change: DailyGoalChange) {

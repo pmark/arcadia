@@ -5,6 +5,7 @@ import { rankReadyWork } from "./workPriority.js";
 import { readWorkSnapshot, workSnapshotReads } from "./workSnapshot.js";
 import { dailyGoalHolds } from "./dailyGoal.js";
 import { activeOffDuty } from "./offDuty.js";
+import { offerDecisionBreak } from "./decisionBreak.js";
 
 type Snapshot = ReturnType<typeof readWorkSnapshot>;
 
@@ -82,6 +83,8 @@ export function finishFocus(store: LoopStore, since: string, env: NodeJS.Process
     recap.recordsUnknown = returns.recordsUnknown;
     file.lastFocusRecap = { since, recap };
     delete file.focus;
+    // The end of a focus is a natural break: what can wait is offered together in the app, with no ping of its own.
+    offerDecisionBreak(file, "focus-ended", `focus-ended:${since}`, order, now);
     return recap;
   });
 }

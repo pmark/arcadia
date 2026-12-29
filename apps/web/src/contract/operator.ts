@@ -1468,6 +1468,8 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
 export interface OperatorSource {
   protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   dailyGoal?(): Promise<import("../../../../src/loop/dailyGoal.ts").DailyGoal | null>;
+  decisionBreak?(): Promise<import("../../../../src/loop/decisionBreak.ts").DecisionBreakView | null>;
+  changeDecisionBreak?(change: import("../../../../src/loop/decisionBreak.ts").DecisionBreakChange): Promise<import("../../../../src/loop/decisionBreak.ts").DecisionBreakView>;
   offDuty?(): Promise<import("../../../../src/loop/offDuty.ts").OffDutyView | null>;
   changeOffDuty?(change: import("../../../../src/loop/offDuty.ts").OffDutyChange): Promise<import("../../../../src/loop/offDuty.ts").OffDutyView>;
   changeDailyGoal?(change: import("../../../../src/loop/dailyGoal.ts").DailyGoalChange): Promise<import("../../../../src/loop/dailyGoal.ts").DailyGoal>;
