@@ -169,10 +169,13 @@ it("keeps a protected step through off duty and returns to its exact next action
   const h = host();
   const { period } = h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 45, title: "" });
   const evening = await openApp(h);
+  const kept = localStorage.getItem("arcadia.focus.record");
+  expect(kept).toContain("Compare the release notes with the signed build");
   await evening.click("Off duty");
   await evening.click("Go off duty");
   expect(evening.node.querySelector("h1")?.textContent).toBe("You're off duty");
   expect(h.restart().protectedFocus()?.period).toEqual(period);
+  expect(localStorage.getItem("arcadia.focus.record")).toBe(kept);
   evening.close();
   localStorage.clear();
 
@@ -191,6 +194,8 @@ it("offers the ordinary step's working record on a fresh app after closing witho
   const h = host();
   const evening = await openApp(h, "#/board/MO-1");
   expect(evening.node.querySelector("#step-title")?.textContent).toBe("Write the release notes");
+  expect(localStorage.getItem("arcadia.focus.record.ordinary")).toContain("Compare the release notes with the signed build");
+  expect(localStorage.getItem("arcadia.focus.record")).toBeNull();
   expect(h.restart().protectedFocus()).toBeNull();
   evening.close();
   localStorage.clear();

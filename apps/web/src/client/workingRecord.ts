@@ -10,20 +10,21 @@ import type { KeptRecord } from "../views/workingRecord.ts";
  * record itself is derived from the host's records on every read. Sample data
  * keeps its own key, like the focus.
  */
-function key(): string {
+function key(ordinary: boolean): string {
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
-  return samples ? "arcadia.focus.record.fixtures" : "arcadia.focus.record";
+  return `arcadia.focus.record${ordinary ? ".ordinary" : ""}${samples ? ".fixtures" : ""}`;
 }
 
-let fallback: string | null = null;
+const fallback = new Map<string, string>();
 
 /** The kept record for this focus, or null when there is none or it was for another. */
-export function keptRecord(focus: Pick<ProtectedFocus, "kind" | "id" | "project">): KeptRecord | null {
+export function keptRecord(focus: Pick<ProtectedFocus, "kind" | "id" | "project">, ordinary = false): KeptRecord | null {
+  const storageKey = key(ordinary);
   let raw: string | null;
   try {
-    raw = localStorage.getItem(key());
+    raw = localStorage.getItem(storageKey);
   } catch {
-    raw = fallback;
+    raw = fallback.get(storageKey) ?? null;
   }
   if (!raw) return null;
   try {
@@ -36,11 +37,12 @@ export function keptRecord(focus: Pick<ProtectedFocus, "kind" | "id" | "project"
   }
 }
 
-export function keepRecord(kept: KeptRecord): void {
+export function keepRecord(kept: KeptRecord, ordinary = false): void {
+  const storageKey = key(ordinary);
   const raw = JSON.stringify(kept);
-  fallback = raw;
+  fallback.set(storageKey, raw);
   try {
-    localStorage.setItem(key(), raw);
+    localStorage.setItem(storageKey, raw);
   } catch {
     // It still holds while this page is open.
   }
@@ -48,9 +50,10 @@ export function keepRecord(kept: KeptRecord): void {
 
 /** Ending the focus lets its record go. */
 export function forgetRecord(): void {
-  fallback = null;
+  const storageKey = key(false);
+  fallback.delete(storageKey);
   try {
-    localStorage.removeItem(key());
+    localStorage.removeItem(storageKey);
   } catch {
     // Nothing kept.
   }

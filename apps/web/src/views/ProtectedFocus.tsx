@@ -49,7 +49,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
   const { run, busy, error } = useWrite();
   const bump = useBump();
   const heading = useRef<HTMLHeadingElement>(null);
-  const working = useWorkingRecord(focus, { board, project, cards, people }, returnedAt);
+  const working = useWorkingRecord(focus, { board, project, cards, people }, { returnedAt });
   // Coming back after a while opens on the exact next action (views/WorkingRecord.tsx); otherwise on the step.
   useEffect(() => { if (!working.returning) heading.current?.focus(); }, []);
 

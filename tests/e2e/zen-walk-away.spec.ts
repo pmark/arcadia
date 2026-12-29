@@ -24,7 +24,7 @@ function confirmed(host: Awaited<ReturnType<typeof walkAwayHost>>) {
 async function checklist(page: Page, actions: readonly string[], last = false) {
   const visited: string[] = [];
   for (const [index, action] of actions.entries()) {
-    await expect(sheet(page).getByText(action)).toBeVisible();
+    await expect(sheet(page).getByText(action, { exact: true })).toBeVisible();
     await sheet(page).getByRole("button", { name: last && index === actions.length - 1 ? /^Done\s*:/ : /^Done, next part\s*:/ }).click();
     visited.push(action);
   }
@@ -114,14 +114,14 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     const setupStart = performance.now();
     await phone.getByRole("link", { name: "Show me", exact: true }).click();
     const firstSetup = await checklist(phone, SETUP.prepared.slice(0, 1));
-    await expect(sheet(phone).getByText(SETUP.prepared[1])).toBeVisible();
+    await expect(sheet(phone).getByText(SETUP.prepared[1], { exact: true })).toBeVisible();
     const firstSetupMs = performance.now() - setupStart;
     await phoneContext.setOffline(true);
     await expect(phone.getByText(/No connection to Arcadia/)).toBeVisible();
     expect(host.api.board().steps.find(({ code }) => code === host.step.code)?.checked).toEqual([0]);
     await phoneContext.setOffline(false);
     await phone.reload();
-    await expect(sheet(phone).getByText(SETUP.prepared[1])).toBeVisible();
+    await expect(sheet(phone).getByText(SETUP.prepared[1], { exact: true })).toBeVisible();
     const resumeStart = performance.now();
     const newSetup = [...firstSetup, ...await checklist(phone, SETUP.prepared.slice(1))];
     const setupMs = firstSetupMs + performance.now() - resumeStart;

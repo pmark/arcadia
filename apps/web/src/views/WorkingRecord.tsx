@@ -45,12 +45,12 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
   project: Read<LoopProject>;
   cards: Read<DecisionCard[]>;
   people: Read<Persona[]>;
-}, returnedAt?: string): Working {
+}, { returnedAt, ordinary = false }: { returnedAt?: string; ordinary?: boolean } = {}): Working {
   const { board, project, cards, people } = reads;
   const conversation = useRead(`conversation:${focus.project}:record`, (s) => s.conversation(focus.project, { limit: CONVERSATION_LIMIT }));
   const [drafts, setDrafts] = useState<DraftItem[] | null | undefined>(undefined);
   // What was kept the last time the view was on screen, read once before this opening keeps a new one.
-  const [left] = useState<KeptRecord | null>(() => keptRecord(focus));
+  const [left] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
   const [returning, setReturning] = useState(() => !!returnedAt || isReturn(left, Date.now()));
 
   useEffect(() => {
@@ -101,12 +101,12 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
     const keep = () => {
       if (!latest.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      keepRecord({ focus: { kind: focus.kind, id: focus.id, project: focus.project }, at: new Date().toISOString(), ...latest.current });
+      keepRecord({ focus: { kind: focus.kind, id: focus.id, project: focus.project }, at: new Date().toISOString(), ...latest.current }, ordinary);
     };
     keep();
     const timer = setInterval(keep, KEEP_EVERY_MS);
     return () => clearInterval(timer);
-  }, [returning, record, seen, focus.kind, focus.id, focus.project]);
+  }, [returning, record, seen, focus.kind, focus.id, focus.project, ordinary]);
 
   const since = useMemo(() => {
     if (!returning || !left || !input) return { changes: [] as Change[], unknown: [] as string[] };
@@ -140,7 +140,7 @@ export function OpenStepRecord({ step }: { step: BoardStep }) {
   const projectRead = useRead(`project:${project}`, (s) => s.project(project));
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
-  const working = useWorkingRecord(focus, { board, project: projectRead, cards, people });
+  const working = useWorkingRecord(focus, { board, project: projectRead, cards, people }, { ordinary: true });
   return <>
     {error && <p role="status">This host couldn't keep the step to resume. {error.message}</p>}
     <PickUp working={working} />
