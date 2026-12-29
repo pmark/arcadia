@@ -242,7 +242,8 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
   const yours = view.prs.filter((pr) => pr.owner === "operator");
   const ready = yours.filter((pr) => pr.stage === "ready");
   const moving = view.prs.filter((pr) => pr.owner !== "operator" && pr.stage !== "draft");
-  const drafts = view.prs.filter((pr) => pr.stage === "draft");
+  const quiet = view.prs.filter((pr) => pr.stage === "draft" && pr.move === "ready");
+  const drafts = view.prs.filter((pr) => pr.stage === "draft" && pr.move !== "ready");
   const headline =
     view.waiting === 0
       ? view.prs.length === 0
@@ -358,6 +359,29 @@ function MergeSheet({ view, act, onClose, onMerge }: { view: PrFlowView; act: Ac
                   ) : pr.owner === "ellis" || pr.owner === "sage" ? (
                     <Insignia persona={pr.owner} size="lg" />
                   ) : null}
+                </PrRow>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {quiet.length > 0 && (
+          <section className="stack" aria-labelledby="merge-quiet">
+            <h3 id="merge-quiet" className="t-label" style={{ margin: 0 }}>
+              Quiet drafts, whenever you like
+            </h3>
+            <ul className="merge-list">
+              {quiet.map((pr) => (
+                <PrRow key={`${pr.repo}#${pr.number}`} pr={pr} autoMerge={view.autoMerge} canFix={view.canFix}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy !== null}
+                    onClick={() => void press(`${pr.repo}#${pr.number}`, { move: "ready", repo: pr.repo, number: pr.number, headSha: pr.headSha })}
+                    aria-label={`Get it moving: #${pr.number}, ${pr.title}`}
+                  >
+                    Get it moving
+                  </button>
                 </PrRow>
               ))}
             </ul>

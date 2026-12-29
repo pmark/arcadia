@@ -40,6 +40,8 @@ export interface FlowPr {
   headRef: string;
   headRepo: string | null;
   labels?: string[];
+  /** A draft's own sentence saying why it waits; absent when it gives none, and from older hosts. */
+  hold?: string;
   baseRef: string;
   createdAt: string;
   updatedAt: string;
@@ -138,6 +140,8 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
   if (pr.stage === "ready") return pr.owner === "arcadia" ? "Next: Arcadia merges it at the next sweep." : "Next: your Merge.";
   if (pr.owner === "arcadia" && pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
   if (pr.stage === "stale") return staleStep(pr, canFix);
+  if (pr.stage === "draft" && pr.move === "ready") return "Get it moving marks it ready. Its merge stays yours.";
+  if (pr.stage === "draft" && pr.hold) return "Next: nothing, until whoever holds it takes it off hold. Its merge stays yours.";
   if (pr.stage === "draft") return `Next: its author marks it ready. Then review. ${then}`;
   if (pr.stage === "checking") return `Next: GitHub finishes its checks. ${then}`;
   if (pr.stage === "reviewing") return `Next: Sage finishes the review. ${then}`;

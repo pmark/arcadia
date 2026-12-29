@@ -566,29 +566,45 @@ describe("what landed", () => {
 describe("pull requests nobody is moving", () => {
   const draft = (over: Partial<OpenPr> = {}) => open({ draft: true, mergeableState: "dirty", headRef: "loop/task_1-att_1", ...over });
 
-  it("marks a draft nobody has touched for a day ready, and keeps its merge with the operator across restarts", async () => {
-    const mine = { headRef: "codex/charts", updatedAt: "2026-12-10T11:00:00Z" };
+  const mine = { headRef: "codex/charts", updatedAt: "2026-12-10T11:00:00Z" };
+
+  it("never marks a quiet draft ready by itself: it reviews it, offers it without a ping, and keeps its merge with the operator", async () => {
     const prs = [draft(mine)];
     const h = harness({ prs, verdicts: {}, autoMerge: true });
+    const view = await h.flow.sweep();
+    expect(view).toMatchObject({ waiting: 0, prs: [{ stage: "draft", move: "ready", owner: "author" }] });
+    expect(h.started).toHaveLength(1);
     await h.flow.sweep();
-    expect(h.calls).toContain("ready acme/storefront#12");
+    expect(h.started).toHaveLength(1);
+    expect(h.calls).toEqual([]);
+    expect(h.pings).toEqual([]);
+    expect(h.notes).toEqual([]);
     expect(h.getLedger().leftDrafts).toEqual(["acme/storefront#12"]);
-    // On record before GitHub is asked, so also when it refuses.
-    const cut = harness({ prs: [draft(mine)], verdicts: {}, refuseReady: 99 });
-    await cut.flow.sweep();
-    expect(cut.getLedger().leftDrafts).toEqual(["acme/storefront#12"]);
-    // Reviewed and green later, by an app started afresh.
+    // Whoever marks it ready, and in an app started afresh, the merge is the operator's.
     const later = harness({ prs, autoMerge: true });
     prs[0] = open({ ...mine, updatedAt: "2026-12-11T11:00:00Z" });
     later.getLedger().leftDrafts = ["acme/storefront#12"];
     const [pr] = (await later.restart().sweep()).prs;
-    expect(pr).toMatchObject({ stage: "ready", owner: "operator", why: expect.stringContaining("nobody said it was finished") });
+    expect(pr).toMatchObject({ stage: "ready", owner: "operator", why: expect.stringContaining("it waited as a draft first") });
     expect(later.calls.some((c) => c.startsWith("merge"))).toBe(false);
-    const working = harness({ prs: [draft(mine)], verdicts: {}, author: "working" });
-    await working.flow.sweep();
-    const held = harness({ prs: [draft({ ...mine, title: "On hold: charts" }), draft({ ...mine, number: 13, title: "Charts (preview only)" })], verdicts: {} });
-    await held.flow.sweep();
-    expect([...working.calls, ...held.calls]).toEqual([]);
+  });
+
+  it("leaves a draft that says why it waits alone, and never merges it by itself once it is ready", async () => {
+    const prs = [draft({ ...mine, hold: "No lawyer has read it." }), draft({ ...mine, number: 13, title: "On hold: charts" })];
+    const h = harness({ prs, author: "finished", autoMerge: true });
+    expect((await h.flow.sweep()).prs.map((pr) => pr.move)).toEqual(["wait", "wait"]);
+    expect([...h.calls, ...h.started]).toEqual([]);
+    expect(await h.flow.act({ move: "ready", repo: "acme/storefront", number: 12, headSha: "abc1234" })).toMatchObject({ ok: false });
+    prs.splice(0, 2, open(mine));
+    expect((await h.flow.sweep()).prs[0]).toMatchObject({ stage: "ready", owner: "operator" });
+    expect(h.calls.some((c) => c.startsWith("merge") || c.startsWith("ready"))).toBe(false);
+  });
+
+  it("doesn't mark a worker's draft ready again after someone put it back", async () => {
+    const h = harness({ prs: [draft()], author: "finished" });
+    await h.flow.sweep();
+    await h.restart().sweep();
+    expect(h.calls.filter((c) => c.startsWith("ready"))).toHaveLength(1);
   });
 
   it("marks a finished worker's draft ready, once, and leaves one that is being written or says it isn't ready", async () => {
@@ -600,9 +616,10 @@ describe("pull requests nobody is moving", () => {
       await quiet.flow.sweep();
       expect(quiet.calls).toEqual([]);
     }
+    // A pass doesn't say it's finished: one marked ready, reviewed and put back to draft stays a draft.
     const reviewed = harness({ prs: [draft({ headRef: "claude/header" })] });
     await reviewed.flow.sweep();
-    expect(reviewed.calls).toEqual(["ready acme/storefront#12"]);
+    expect(reviewed.calls).toEqual([]);
     // GitHub being down once doesn't leave the draft behind for good.
     const flaky = harness({ prs: [draft()], author: "finished", refuseReady: 1 });
     for (let i = 0; i < 3; i += 1) await flaky.flow.sweep();

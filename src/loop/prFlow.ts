@@ -56,6 +56,8 @@ export interface OpenPr {
   labels?: string[];
   /** Sentences in its title or description that say it may be part of something bigger (notBuilt.ts); absent when none do. */
   partial?: string[];
+  /** A draft's own sentence saying why it waits (notBuilt.ts draftHold); absent when it gives none. */
+  hold?: string;
 }
 
 /** The latest independent review of exactly this head. */
@@ -119,8 +121,11 @@ export const DEFAULT_FLOW_SETTINGS: FlowSettings = { staleDays: 7 };
 const DAY = 24 * 60 * 60 * 1000;
 
 /** Sorts one pull request into its stage. */
-export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: FlowSettings = DEFAULT_FLOW_SETTINGS): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
-  const sorted = sortPr(pr, review);
+export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: FlowSettings = DEFAULT_FLOW_SETTINGS, known: DraftKnown = {}): Pick<FlowPr, "stage" | "owner" | "move" | "why"> {
+  // A hold has no age: it stays a draft, with its reason shown, and never pings.
+  if (heldDraft(pr)) return { stage: "draft", owner: "author", move: "wait", why: pr.hold ? `Held on purpose: “${pr.hold}”` : "Its title says to wait." };
+  const quiet = quietDraft(pr, now, known);
+  const sorted: Pick<FlowPr, "stage" | "owner" | "move" | "why"> = quiet ? { stage: "draft", owner: "author", move: "ready", why: draftWhy(pr, review) } : sortPr(pr, review);
   // Ready beats stale: a reviewed, green pull request is offered for merge however old it is.
   if (sorted.stage === "ready") return sorted;
   // Ellis fixes only a branch in the same repository that isn't the base: never a fork's, never main.
@@ -130,8 +135,7 @@ export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: 
   const idle = now.getTime() - Date.parse(pr.updatedAt);
   if (Number.isFinite(idle) && idle >= settings.staleDays * DAY && next.stage !== "reviewing") {
     // Its move is what would get it going again; only the host, with proof that nothing is lost, makes it "archive".
-    const held = pr.draft && HOLD_WORDS.test(pr.title);
-    return { stage: "stale", owner: "operator", move: pr.draft ? (held || !fixable(pr) ? "wait" : "ready") : next.move, why: `Untouched for ${Math.floor(idle / DAY)} days. ${held ? "Its title says to wait." : next.why}` };
+    return { stage: "stale", owner: "operator", move: next.move, why: `Untouched for ${Math.floor(idle / DAY)} days. ${next.why}` };
   }
   return next;
 }
@@ -156,32 +160,44 @@ export const HOLD_WORDS = /\b(?:wip|do not merge|don't merge|not ready|on hold|p
 
 /** How long after its worker finished a draft counts as left behind: its last push and its task settle minutes apart. */
 export const DRAFT_LEFT_MS = 2 * 60 * 60_000;
-/** A draft nobody has touched for this long is marked ready, or mentioned in its Project's conversation when it can't be. */
+/** A draft nobody has touched for this long, and that doesn't say why it waits, is reviewed and shown to the operator. */
 export const DRAFT_QUIET_MS = DAY;
 
 /**
- * Why Arcadia should mark a draft ready itself, or null to leave it alone. A
- * draft is skipped by review and merge, so one whose author is gone waits for
- * ever, and everything that depends on it waits too. Ready isn't merged: it
- * still needs its fix, its review, green checks and the operator where those
- * rules ask for one. A title that says it isn't ready is believed.
- *
- * Nothing says when a session outside the loop is done with its draft, and a
- * draft gets no review, so waiting for one left finished work to go stale
- * (#3750). A day without a touch counts as left; `FlowLedger.leftDrafts` keeps its merge
- * with the operator, because nobody said it was finished.
+ * Why Arcadia should mark a draft ready itself, or null to leave it alone. Only
+ * a draft its own worker left behind when it finished: any other draft is
+ * somebody's statement that it waits, whether or not it says why, so quiet
+ * ones go to the operator instead (quietDraft). On 2026-12-29 marking them
+ * ready by age took two off a deliberate hold.
  */
-export function readyDraftReason(pr: OpenPr, author: DraftAuthor, review: FlowReview, now: Date): string | null {
-  if (!pr.draft || !fixable(pr) || author === "working" || HOLD_WORDS.test(pr.title)) return null;
-  if (author === "finished") return "the worker that wrote it has finished";
-  if (review.state === "pass") return "it passed its review";
-  return now.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS ? LEFT_DRAFT : null;
+export function readyDraftReason(pr: OpenPr, author: DraftAuthor): string | null {
+  if (!pr.draft || !fixable(pr) || author !== "finished" || heldDraft(pr)) return null;
+  return "the worker that wrote it has finished";
 }
 
-/** Why a quiet draft is marked ready when nothing says it was finished. */
-export const LEFT_DRAFT = "nobody has touched it for a day";
-/** The hold on its merge. */
-export const LEFT_DRAFT_HOLD = "it was left as a draft and nobody said it was finished";
+/** A draft that says it waits, in its title or its description. */
+export const heldDraft = (pr: Pick<OpenPr, "draft" | "title" | "hold">): boolean => pr.draft && (!!pr.hold || HOLD_WORDS.test(pr.title));
+
+/** A draft nobody is working on that gives no reason to wait: reviewed as it is, and the operator says whether it is finished. */
+const quietDraft = (pr: OpenPr, now: Date, known: DraftKnown): boolean =>
+  pr.draft && !known.working && !heldDraft(pr) && fixable(pr) && (!!known.left || now.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS);
+
+/** What the sweep knows about a draft beyond GitHub: its worker is still on it, or it already went quiet at this head (a review's comment touches it again). */
+export interface DraftKnown {
+  working?: boolean;
+  left?: boolean;
+}
+
+/** The hold on the merge of one that waited as a draft: whoever marks it ready, the operator merges it, because merging may publish it. */
+export const LEFT_DRAFT_HOLD = "it waited as a draft first";
+
+function draftWhy(pr: OpenPr, review: FlowReview): string {
+  const quiet = "Nobody is working on this draft, and it doesn't say why it waits.";
+  if (review.state === "pass") return `${quiet} It passed its review. Recommended: get it moving.`;
+  if (review.state === "blocking") return `${quiet} Its review found a blocker: ${review.summary} Recommended: get it moving only if you still want it; that gets fixed first.`;
+  if (review.state === "failed") return `${quiet} Its review didn't finish. Recommended: get it moving if you still want it.`;
+  return `${quiet} Arcadia reviews it first, so it's ready when you look.`;
+}
 
 /** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
 export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
@@ -342,8 +358,10 @@ export interface FlowLedger {
   checksRefused?: string[];
   /** What merged in the last week, newest first. */
   landed?: FlowLanded[];
-  /** Quiet drafts Arcadia marked ready without anyone saying they were finished, by key: their merge stays the operator's. */
+  /** Drafts that went quiet or said why they wait, by key. Whoever marks one ready, its merge stays the operator's. */
   leftDrafts?: string[];
+  /** Drafts Arcadia has marked ready, by key: one that is a draft again was put back on purpose. */
+  readied?: string[];
 }
 
 const EMPTY_LEDGER: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
@@ -355,7 +373,7 @@ export function readLedger(stateDir: string): FlowLedger {
   if (!existsSync(file)) return structuredClone(EMPTY_LEDGER);
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<FlowLedger>;
-    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}), ...(Array.isArray(raw.landed) && raw.landed.length ? { landed: raw.landed } : {}), ...(Array.isArray(raw.leftDrafts) && raw.leftDrafts.length ? { leftDrafts: raw.leftDrafts } : {}) };
+    return { prs: raw.prs ?? {}, escalation: raw.escalation ?? { rung: 0, at: null, keys: [] }, sweptAt: raw.sweptAt ?? null, ...(raw.checksRefused?.length ? { checksRefused: raw.checksRefused } : {}), ...(Array.isArray(raw.landed) && raw.landed.length ? { landed: raw.landed } : {}), ...(Array.isArray(raw.leftDrafts) && raw.leftDrafts.length ? { leftDrafts: raw.leftDrafts } : {}), ...(Array.isArray(raw.readied) && raw.readied.length ? { readied: raw.readied } : {}) };
   } catch {
     // A torn file starts the clocks again; it never stops the sweep.
     return structuredClone(EMPTY_LEDGER);
@@ -379,7 +397,7 @@ export const prKey = (pr: { repo: string; number: number }) => `${pr.repo.toLowe
  */
 export function placePrs(
   ledger: FlowLedger,
-  open: readonly { pr: OpenPr; review: FlowReview; fixing?: boolean }[],
+  open: readonly { pr: OpenPr; review: FlowReview; fixing?: boolean; working?: boolean }[],
   now: Date,
   settings: FlowSettings = DEFAULT_FLOW_SETTINGS,
   /** Repositories this sweep couldn't read: their entries stay, so their clocks don't restart. */
@@ -387,10 +405,13 @@ export function placePrs(
 ): FlowPr[] {
   const seen = new Set<string>();
   const stamp = now.toISOString();
-  const placed = open.map(({ pr, review, fixing }) => {
+  const placed = open.map(({ pr, review, fixing, working }) => {
     const key = prKey(pr);
     seen.add(key);
-    let sorted = classifyPr(pr, review, now, settings);
+    const left = !!ledger.leftDrafts?.includes(key) && ledger.prs[key]?.headSha === pr.headSha;
+    let sorted = classifyPr(pr, review, now, settings, { working, left });
+    // On record while it is still a draft, so it holds whoever marks it ready.
+    if (pr.draft && (heldDraft(pr) || sorted.move === "ready") && !ledger.leftDrafts?.includes(key)) ledger.leftDrafts = [...(ledger.leftDrafts ?? []), key];
     if (fixing && (sorted.stage === "needs-fix" || (sorted.stage === "stale" && sorted.move === "fix"))) sorted = { stage: "needs-fix", owner: "ellis", move: "wait", why: `${sorted.why} Ellis is on it.` };
     const before = ledger.prs[key];
     const same = before && before.stage === sorted.stage && (sorted.stage !== "ready" || before.headSha === pr.headSha);

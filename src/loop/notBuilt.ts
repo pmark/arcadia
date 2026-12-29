@@ -82,6 +82,33 @@ export function prHints(title: string, body: string): string[] {
   return NOTHING_LEFT_OUT.test(body) ? [] : partialHints(title, body);
 }
 
+/**
+ * How a draft says it waits on purpose, in its own words rather than a set phrase: held or a draft on purpose or until
+ * something, don't merge, not a release, merging would publish it, nobody qualified has read it, a question still open.
+ */
+const HOLD_SENTENCE = new RegExp(
+  [
+    String.raw`\bdrafts?\b.{0,80}\b(?:on purpose|deliberate(?:ly)?|until|because)\b`,
+    String.raw`\b(?:on hold|held (?:back|until|for|as)|hold (?:this|it|off)|preview only|on purpose)\b`,
+    String.raw`\b(?:do not|don['’]t|never|not to|shouldn['’]t|should not) (?:be )?merged?\b`,
+    String.raw`\bnot (?:a release|(?:yet )?(?:ready|finished|approved))\b`,
+    String.raw`\bmerging\b.{0,100}\b(?:publish(?:es)?|deploys?|public|live|release[sd]?|reachable)\b`,
+    String.raw`\b(?:until|before|once) (?:the )?\w+ (?:has|have|says?|approves?|decides?|agrees?|confirms?|plays?|reads?|reviews?)\b|\b(?:the operator|the owner) (?:wants? to|must|has to|needs to|decides)\b`,
+    String.raw`\b(?:has|have|was|were|is|are) (?:not|never) (?:yet )?(?:been )?(?:reviewed|read|approved|tested|played|checked) by\b`,
+    String.raw`\b(?:test|review|approval|question|decision)s?\b.{0,30}\b(?:remains?|is|are|still) (?:still )?open\b`
+  ].join("|"),
+  "i"
+);
+
+/** The sentence in which a draft's title or description says why it waits, or null when it gives no reason. */
+export function draftHold(title: string, body: string): string | null {
+  const said = matching([title, body], HOLD_SENTENCE, 10);
+  // A bare "On hold" heading says less than the sentence under it.
+  if (said.length > 0) return said.find((line) => line.split(/\s+/).length > 4) ?? said[0];
+  const gate = /^\s*operator_gate:\s*(?!none\b)([\w-]+)/im.exec(body);
+  return gate ? `operator_gate: ${gate[1]}` : null;
+}
+
 const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[.;:,\s]+$/, "").trim();
 
 const planTexts = (plan: LoopPlan) => [plan.title, plan.outcome, ...(plan.acceptance ?? [])];
