@@ -9,13 +9,31 @@ export interface FocusTarget {
   title: string;
 }
 
-export interface FocusRequest extends FocusTarget {
-  minutes: number;
+export interface CreativeFocusRequest {
+  kind: "creative";
+  project: string;
+  title: string;
+  startsAt?: string;
 }
 
-export interface FocusPeriod extends FocusTarget {
+export type FocusRequest = (FocusTarget | CreativeFocusRequest) & { minutes: number };
+
+export type FocusSubject = FocusTarget | (Omit<CreativeFocusRequest, "startsAt"> & {
+  id: string;
+  vision?: { scope: "project" | "portfolio"; revision: number };
+});
+
+export type FocusPeriod = FocusSubject & {
   since: string;
   returnAt: string;
+};
+
+export interface FocusInterruptionChange {
+  since: string;
+  id: string;
+  cardId: string;
+  /** null holds the interruption. Text corrects the recorded explanation for this block. */
+  reason: string | null;
 }
 
 export interface FocusAlert {
@@ -31,13 +49,14 @@ export interface CoverageGap {
   to: string;
 }
 
-export interface FocusRecord extends FocusPeriod {
+export type FocusRecord = FocusPeriod & {
   lastWatch: string | null;
   gaps: CoverageGap[];
   interrupted: string[];
   held: string[];
   notices?: FocusRecap["held"];
-}
+  interruptionChoices?: Record<string, { reason: string | null }>;
+};
 
 /** An open decision dated before the return with no recorded cost or harm: a date alone never interrupts. */
 export interface FocusHeldDate {
@@ -48,11 +67,18 @@ export interface FocusHeldDate {
 
 export interface FocusView {
   period: FocusPeriod;
+  scheduled?: true;
+  vision?: string;
   alert: FocusAlert | null;
   /** The other alerts that can't wait either, when there is more than one. */
   more?: FocusAlert[];
   /** Date-only decisions due before the return, kept back with their dates. */
   held?: FocusHeldDate[];
+  dismissed?: string[];
+}
+
+export function activeFocus(focus: FocusRecord | undefined, at: Date): FocusRecord | undefined {
+  return focus && Date.parse(focus.since) <= at.getTime() ? focus : undefined;
 }
 
 export interface FocusRecap {
@@ -91,7 +117,7 @@ function outageAlerts(cards: readonly DecisionCard[]): FocusAlert[] {
  * return, interrupts. A date alone is held (focusHeldDates). The view
  * shows every alert, because an outage can't be answered out of the way.
  */
-export function focusAlerts(focus: FocusPeriod, order: readonly RankedWork[], cards: readonly DecisionCard[]): FocusAlert[] {
+export function focusAlerts(focus: FocusPeriod & Pick<FocusRecord, "interruptionChoices">, order: readonly RankedWork[], cards: readonly DecisionCard[]): FocusAlert[] {
   const open = openDecisions(cards);
   const decisions = order.flatMap((work): FocusAlert[] => {
     if (work.target.kind !== "card" || !open.has(work.target.id)) return [];
@@ -104,7 +130,15 @@ export function focusAlerts(focus: FocusPeriod, order: readonly RankedWork[], ca
       why: "Its cost of waiting lands before your planned return.", waitingCost: work.waitingCost
     }];
   });
-  return [...outageAlerts(cards), ...decisions];
+  return [...outageAlerts(cards), ...decisions].flatMap((alert) => {
+    const reason = interruptionChoice(focus, alert.cardId)?.reason;
+    if (reason === null) return [];
+    return [reason === undefined ? alert : { ...alert, waitingCost: reason }];
+  });
+}
+
+export function interruptionChoice(focus: Pick<FocusRecord, "interruptionChoices">, cardId: string) {
+  return focus.interruptionChoices?.[cardId];
 }
 
 /** Open decisions with only a date before the return: held, and shown as held with that date. */
@@ -115,8 +149,8 @@ export function focusHeldDates(focus: FocusPeriod, order: readonly RankedWork[],
 }
 
 /** Count the cards kept back, even if one closed quietly before the operator returned. */
-export function holdFocusCards(file: CardsFile, excluded: string | null = null): void {
-  const focus = file.focus;
+export function holdFocusCards(file: CardsFile, at: Date, excluded: string | null = null): void {
+  const focus = activeFocus(file.focus, at);
   if (!focus) return;
   const known = new Set([...focus.held, ...focus.interrupted]);
   for (const card of file.cards) {

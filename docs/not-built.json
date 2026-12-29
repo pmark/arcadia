@@ -5,7 +5,7 @@
       "id": "NB-vision-m4-live-check",
       "asked": "The check passes on real projects.",
       "askedSource": "Vision M4: I am working on what matters, in the real app (vision-focus), Plan done-when",
-      "built": "Live Focus reads host project records, explains the recommendation, compares time budgets, and keeps the operator's choice. A protected focus can turn to side work: keep it with a return, or switch with the displaced step keeping its working record and return (F04). Integration tests exercise the installed app's path with isolated host project records.",
+      "built": "Live Focus reads host project records, explains the recommendation, compares time budgets, and keeps the operator's choice. A protected focus can turn to side work and keep the displaced step's working record and return (F04). Live Focus reserves a creative block with an optional declared vision, holds routine interruptions, and lets the operator correct or hold an interruption (F14). Integration tests exercise the installed app's path with isolated host project records.",
       "missing": "An observed M4 walkthrough on the operator's own installed app and projects.",
       "status": "open"
     },

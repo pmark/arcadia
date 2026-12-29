@@ -116,8 +116,9 @@ export interface LoopApiLike {
   setFocusChoice?(choice: Awaited<ReturnType<NonNullable<OperatorSource["setFocusChoice"]>>>): Awaited<ReturnType<NonNullable<OperatorSource["setFocusChoice"]>>>;
   changeDailyGoal?(change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["changeDailyGoal"]>>>;
   protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
+  changeFocusInterruption?: import("../../../src/loop/api.ts").LoopApi["changeFocusInterruption"];
   beginFocus?(input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["beginFocus"]>>>;
-  endFocus?(since: string): Awaited<ReturnType<NonNullable<OperatorSource["endFocus"]>>>;
+  endFocus?(since: string, id?: string): Awaited<ReturnType<NonNullable<OperatorSource["endFocus"]>>>;
   visions?: import("../../../src/loop/api.ts").LoopApi["visions"];
   visionCheckpoints?: import("../../../src/loop/api.ts").LoopApi["visionCheckpoints"];
   visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
@@ -661,7 +662,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     ...(api.protectedFocus && api.beginFocus && api.endFocus ? {
       protectedFocus: () => Promise.resolve().then(() => guard(() => api.protectedFocus!())),
       beginFocus: (input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]) => Promise.resolve().then(() => guard(() => api.beginFocus!(input))),
-      endFocus: (since: string) => Promise.resolve().then(() => guard(() => api.endFocus!(since)))
+      endFocus: (since: string, id?: string) => Promise.resolve().then(() => guard(() => api.endFocus!(since, id)))
+    } : {}),
+    ...(api.changeFocusInterruption ? {
+      changeFocusInterruption: (change: Parameters<NonNullable<OperatorSource["changeFocusInterruption"]>>[0]) =>
+        Promise.resolve().then(() => guard(() => api.changeFocusInterruption!(change))),
     } : {}),
     workPriority: () => Promise.resolve().then(readPriority),
     ...(api.focusChoice && api.setFocusChoice ? {

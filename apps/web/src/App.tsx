@@ -62,7 +62,7 @@ import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocu
 import { DailyGoalRest } from "./views/DailyGoal.tsx";
 import { OffDuty } from "./views/OffDuty.tsx";
 import type { DailyGoal } from "../../../src/loop/dailyGoal.ts";
-import type { FocusRecap } from "./contract/operator.ts";
+import type { FocusRecap, FocusView } from "./contract/operator.ts";
 
 /**
  * `labs` is the voice preview (src/client/labs.ts), off by default. With it
@@ -85,9 +85,11 @@ export function App({ labs = false }: { labs?: boolean }) {
   const offDutySince = offDuty.data?.period?.since;
   useEffect(() => { if (offDutySince) setClosing(false); }, [offDutySince]);
   const [resumed, setResumed] = useState<{ focusKey: string; at: string } | null>(null);
-  const [ended, setEnded] = useState<{ since: string; recap: FocusRecap | null } | null>(null);
-  const shared = sharedFocus.data?.period.since !== ended?.since ? sharedFocus.data : null;
-  const focus = shared?.period ?? localFocus;
+  const [ended, setEnded] = useState<{ since: string; id: string; recap: FocusRecap | null } | null>(null);
+  const lastPeriod = sharedFocus.data?.period;
+  const shared = lastPeriod?.since === ended?.since && lastPeriod?.id === ended?.id ? null : sharedFocus.data;
+  const reservation = shared?.scheduled ? shared : undefined;
+  const focus = (reservation ? undefined : shared?.period) ?? localFocus;
   const focusKey = focus ? `${focus.since}:${focus.kind}:${focus.project}:${focus.id}` : "";
   const returnedAt = resumed?.focusKey === focusKey ? resumed.at : undefined;
   const goal = dailyGoal.data ?? null;
@@ -97,7 +99,7 @@ export function App({ labs = false }: { labs?: boolean }) {
     onBackToWork={(at) => setResumed(focus && focus.since <= at ? { focusKey, at } : null)}
     stale={offDuty.state === "error"} passive={place.name === "display"} />;
   if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
-  if (goal?.state === "met" && "title" in goal) return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
+  if (goal?.state === "met" && "title" in goal && focus?.kind !== "creative") return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
   if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} since={ended.since} close={() => setEnded({ ...ended, recap: null })} />;
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
@@ -106,9 +108,10 @@ export function App({ labs = false }: { labs?: boolean }) {
     return (
       <ProjectIcons>
         <ProtectedFocus key={focusKey} focus={focus} returnAt={shared?.period.returnAt}
+          vision={shared?.vision} dismissed={shared?.dismissed}
           goal={goal} onOffDuty={openOffDuty} returnedAt={returnedAt}
           alert={sharedFocus.state === "ready" ? shared?.alert ?? null : shared?.alert ?? undefined} stale={sharedFocus.state === "error"} more={shared?.more} held={shared?.held}
-          onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
+          onEnd={shared ? (recap) => setEnded({ since: shared.period.since, id: shared.period.id, recap }) : undefined} />
       </ProjectIcons>
     );
   }
@@ -134,7 +137,7 @@ export function App({ labs = false }: { labs?: boolean }) {
           <VoiceProvider enabled={labs || pairing}>
             <TalkProvider>
               <OutboxRunner />
-              <Shell labs={labs} paired={pairing} recap={recap} goal={goal} onOffDuty={openOffDuty} />
+            <Shell labs={labs} paired={pairing} recap={recap} goal={goal} onOffDuty={openOffDuty} reservation={reservation} />
             </TalkProvider>
           </VoiceProvider>
         </SessionProvider>
@@ -155,7 +158,7 @@ function ProjectIcons({ children }: { children: ReactNode }) {
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-function Shell({ labs, paired, recap, goal, onOffDuty }: { labs: boolean; paired: boolean; recap: CatchUp; goal: DailyGoal | null; onOffDuty?: () => void }) {
+function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: boolean; paired: boolean; recap: CatchUp; goal: DailyGoal | null; onOffDuty?: () => void; reservation?: FocusView }) {
   const place = usePlace();
   usePersonaNames();
   const newProject = useNewProject(place.name === "new");
@@ -201,7 +204,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty }: { labs: boolean; paired
                 <Zen />
               </>
             ) : place.name === "board" ? (
-              <Focus step={place.step} focus={place.focus ?? null} goal={goal} />
+              <Focus step={place.step} focus={place.focus ?? null} goal={goal} reservation={reservation} />
             ) : place.name === "portfolio" ? (
               <Portfolio />
             ) : place.name === "new" ? (

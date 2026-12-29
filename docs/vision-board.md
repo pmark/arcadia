@@ -515,8 +515,6 @@ or press **Release my choice**.
 The installed HTTP handler, client and Focus view are exercised together
 against isolated host project records in `apps/web/server/dailyGoal.test.tsx`.
 A walkthrough on the operator's live projects still needs evidence.
-Protecting scheduled creative blocks is still proved only in the rehearsal
-below.
 
 ## Side work during a protected focus (F04)
 
@@ -563,6 +561,36 @@ Not built yet: turning aside is offered only inside a host-kept protected
 focus, not from the Focus Board or the calm screen. A switch can't start work
 that isn't a board step: an idea is kept, not started. Use on the operator's own
 projects and phone still needs an observed check.
+
+## Creative time on the live Focus Board (F14)
+
+Open **Reserve creative time**, choose one of your projects and name what
+you want to explore or press **Use suggestion** for a starting point you can
+edit. Start now or choose a time, then set how many minutes to protect.
+One reservation or protected focus is kept at a time. A future reservation
+shows its start and return on the board and can be cancelled there. Regular
+work remains available until it starts.
+
+The host keeps the block in the same journal as **Protect this focus**. It
+links to the revision of the declared Project vision, or the portfolio
+vision if available. A block can be kept without a vision. The protected
+view shows the linked declaration while it is available and uses the same
+working record, **Keep an idea** capture and **End focus** recap as other
+protected focus. As with a protected step, crossing the planned return
+leaves the view open until **End focus**.
+
+Only recorded customer harm now or a recorded cost that lands strictly
+before the planned return can interrupt. A routine request with an urgent
+title or a date alone waits. **Change reason** corrects the explanation for
+this block, using the existing evidence and deadline to decide eligibility.
+**Hold for this block** puts the interruption into the held list and leaves
+its decision open.
+
+`apps/web/server/sideWork.test.tsx` takes the installed app's handler,
+HTTP client and Focus view through isolated host project records.
+`tests/loop-work-snapshot.test.ts` exercises the same journal and notifier
+at the reservation start and the cost deadline boundary. The operator's
+installed app walkthrough on their own projects still needs evidence.
 
 ## Rehearse M4 · I am working on what matters (F03 F04 F14)
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRead, useSource, useWrite, type Read } from "../client/data.tsx";
 import { draftClient } from "../client/drafts.ts";
-import type { FocusTarget } from "../../../../src/loop/focusFirewall.ts";
+import type { FocusSubject, FocusTarget } from "../../../../src/loop/focusFirewall.ts";
 import { keepRecord, keptRecord } from "../client/workingRecord.ts";
 import type { DraftItem } from "../contract/drafts.ts";
 import type { Board, BoardStep, DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
@@ -42,7 +42,7 @@ export interface Working {
  * The working record of the open step (F07), derived from the host's
  * records and kept on this device as it goes (client/workingRecord.ts).
  */
-export function useWorkingRecord(focus: FocusTarget, reads: {
+export function useWorkingRecord(focus: FocusSubject, reads: {
   board: Read<Board>;
   project: Read<LoopProject>;
   cards: Read<DecisionCard[]>;
@@ -77,7 +77,7 @@ export function useWorkingRecord(focus: FocusTarget, reads: {
     const step = focus.kind === "step" ? boardData?.steps.find((entry) => entry.code === focus.id) ?? null : null;
     const tasks = projectData?.tasks ?? null;
     const taskId = focus.kind === "task" ? focus.id : step?.planTask ?? step?.taskId ?? step?.task?.id ?? null;
-    const task = tasks?.find((entry) => (taskId ? entry.id === taskId : entry.boardCode === focus.id)) ?? null;
+    const task = focus.kind === "creative" ? null : tasks?.find((entry) => (taskId ? entry.id === taskId : entry.boardCode === focus.id)) ?? null;
     const serves = servesOutcome(focus, step, projectData);
     return {
       focus, step, task, tasks,

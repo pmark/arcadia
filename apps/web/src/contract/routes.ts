@@ -398,19 +398,33 @@ export const ROUTES = {
     return keep ? s.changeSideWork({ keep: input }) : s.changeSideWork({ switch: { ...input, record: body.record } });
   } },
   beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
-    const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
-    if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id || typeof project !== "string" || !project ||
+    const { kind, id, project, minutes, title, startsAt } = (b ?? {}) as Record<string, unknown>;
+    if (typeof project !== "string" || !project ||
         typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) {
-      throw new OperatorError("invalid", "Choose a step and a planned return within 8 hours.");
+      throw new OperatorError("invalid", "Choose a project and a focus of up to 8 hours.");
     }
     if (!s.beginFocus) throw new OperatorError("unavailable", "This host can't protect focus yet.");
+    if (kind === "creative" && typeof title === "string" && (startsAt === undefined || typeof startsAt === "string")) {
+      return s.beginFocus({ kind, project, minutes, title, startsAt });
+    }
+    if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id) {
+      throw new OperatorError("invalid", "Choose a step or name a creative block.");
+    }
     return s.beginFocus({ kind, id, project, minutes, title: "" });
   } },
+  changeFocusInterruption: { method: "POST", path: "/protected-focus/interruption", call: (s, _p, _q, b) => {
+    const { reason } = (b ?? {}) as Record<string, unknown>;
+    if (reason !== null && typeof reason !== "string") throw new OperatorError("invalid", "Correct the reason or hold the interruption.");
+    if (!s.changeFocusInterruption) throw new OperatorError("unavailable", "This host can't change interruption reasons yet.");
+    return s.changeFocusInterruption({ since: str(b, "since", 40), id: str(b, "id", 40), cardId: str(b, "cardId", 200), reason });
+  } },
   endFocus: { method: "POST", path: "/protected-focus/end", call: (s, _p, _q, b) => {
-    const { since } = (b ?? {}) as Record<string, unknown>;
-    if (typeof since !== "string" || !Number.isFinite(Date.parse(since))) throw new OperatorError("invalid", "The focus start time is required.");
+    const { since, id } = (b ?? {}) as Record<string, unknown>;
+    if (typeof since !== "string" || !Number.isFinite(Date.parse(since)) || (id !== undefined && typeof id !== "string")) {
+      throw new OperatorError("invalid", "The focus start time is required.");
+    }
     if (!s.endFocus) throw new OperatorError("unavailable", "This host can't end focus yet.");
-    return s.endFocus(since);
+    return id === undefined ? s.endFocus(since) : s.endFocus(since, id);
   } },
   triage: {
     method: "GET",

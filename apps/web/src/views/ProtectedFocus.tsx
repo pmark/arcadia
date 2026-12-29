@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useBump, useRead, useWrite } from "../client/data.tsx";
-import { endProtectedFocus, type ProtectedFocus as Focus } from "../client/protectedFocus.ts";
+import { endProtectedFocus } from "../client/protectedFocus.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { PassingIdea } from "../components/PassingIdea.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
-import type { FocusRecap, FocusView } from "../contract/operator.ts";
+import type { FocusRecap, FocusSubject, FocusView } from "../contract/operator.ts";
 import { isStepDone } from "../design/status.ts";
 import { otherCommitments, restFacts, restLine, servesOutcome, whenWords } from "./protectedFocus.ts";
 import { DailyGoalPanel } from "./DailyGoal.tsx";
@@ -15,6 +15,7 @@ import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 import { PickUp, WorkingRecordView, useWorkingRecord } from "./WorkingRecord.tsx";
 import { DecisionBreak } from "./DecisionBreak.tsx";
 import { BackAsYouAsked, SetAside, TurnAside } from "./SideWork.tsx";
+import { CreativeInterruption } from "./CreativeBlock.tsx";
 import "../styles/focus-period.css";
 
 /**
@@ -24,9 +25,11 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEnd, goal, onOffDuty, returnedAt }: {
-  focus: Focus;
+export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, vision, dismissed, onEnd, goal, onOffDuty, returnedAt }: {
+  focus: FocusSubject & { since: string };
   returnAt?: string;
+  vision?: string;
+  dismissed?: string[];
   alert?: FocusView["alert"];
   /** The last refresh failed: the alerts shown are the last ones read. */
   stale?: boolean;
@@ -60,7 +63,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
   const projectTitle = summary?.title ?? board.data?.projects.find((entry) => entry.slug === focus.project)?.title ?? focus.project;
   const read = (r: { state: string; data?: unknown }) => r.data !== undefined && r.data !== null;
   const boardRead = read(board);
-  const gone = focus.kind === "step" ? boardRead && !step : read(project) && !task;
+  const gone = focus.kind === "step" ? boardRead && !step : focus.kind === "task" && read(project) && !task;
   const done = step ? isStepDone(step) : task ? task.status === "done" : false;
   const serves = servesOutcome(focus, step, project.data ?? null);
   const cardsRead = cards.state !== "error" && read(cards) ? cards.data! : null;
@@ -76,7 +79,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
     <Scope kind="project" brand={summary?.brand ?? null} className="protected-focus">
       <main className="protected-focus-body stack" aria-labelledby="protected-focus-title">
         <PickUp working={working} />
-        <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
+        <p className="t-label">{focus.kind === "creative" ? "Protected creative block" : "Protected focus"} · {projectTitle} · since {whenWords(focus.since)}</p>
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
         {alert && stale && <p role="status">This couldn't be refreshed, so it may have changed.</p>}
@@ -89,6 +92,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
               <p>{entry.why} {entry.dueAt ? <>By <time dateTime={entry.dueAt}>{whenWords(entry.dueAt)}</time>.</> : "Action is needed now."}</p>
               <p>Cost of waiting · {entry.waitingCost}</p>
             </section>
+            {focus.kind === "creative" && !stale && <CreativeInterruption since={focus.since} id={focus.id} alert={entry} />}
             {card && <button type="button" className="btn" aria-expanded={reviewing === card.id}
               onClick={() => setReviewing(reviewing === card.id ? null : card.id)}>
               {reviewing === card.id ? "Hide" : "Review"} {card.kind === "product-outage" ? "problem" : "decision"}
@@ -103,9 +107,14 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         {/* A return is a natural break (F06): what waited is offered folded, under the step. */}
         {working.returning && onEnd && !stale && <DecisionBreak reason="returned" breakKey={`returned-focus:${focus.since}:${working.lastHere}`} focused />}
         <section className="stack" aria-label="Why this one">
-          <h2 className="t-label">The outcome it serves</h2>
-          {project.state === "reading" && !project.data ? <p>Reading the plan…</p>
-            : serves.kind === "plan" ? <p><strong>{serves.plan}</strong>: {serves.outcome}</p> : <p>{serves.why}</p>}
+          {focus.kind === "creative" ? <>
+            <h2 className="t-label">Declared vision</h2>
+            <p>{vision ?? (focus.vision ? "The linked vision isn't available." : "No vision was declared for this block.")}</p>
+          </> : <>
+            <h2 className="t-label">The outcome it serves</h2>
+            {project.state === "reading" && !project.data ? <p>Reading the plan…</p>
+              : serves.kind === "plan" ? <p><strong>{serves.plan}</strong>: {serves.outcome}</p> : <p>{serves.why}</p>}
+          </>}
           <h2 className="t-label">Why the rest can wait</h2>
           <p>{rest ?? "Reading the rest of the work…"}</p>
         </section>
@@ -115,16 +124,17 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         <div className="row row-wrap">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside }} onKept={working.readIdeas} />
-          {onEnd && !stale && <TurnAside focus={focus} title={step?.title ?? task?.title ?? focus.title} projectTitle={projectTitle} returnAt={returnAt} onEnd={onEnd} />}
+          {onEnd && !stale && focus.kind !== "creative" && <TurnAside focus={focus} title={step?.title ?? task?.title ?? focus.title} projectTitle={projectTitle} returnAt={returnAt} onEnd={onEnd} />}
           {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
           <button type="button" className="btn" disabled={busy} onClick={() => {
             if (!onEnd) return endProtectedFocus();
             void run(async (source) => {
               const end = source.endFocus?.bind(source);
               if (!end) throw new Error("The host couldn't end focus.");
-              const recap = await end(focus.since).catch((error: unknown) => {
+              const endCurrent = () => focus.kind === "creative" ? end(focus.since, focus.id) : end(focus.since);
+              const recap = await endCurrent().catch((error: unknown) => {
                 // A lost HTTP response can follow a successful End focus.
-                if (error instanceof TypeError) return end(focus.since);
+                if (error instanceof TypeError) return endCurrent();
                 throw error;
               });
               endProtectedFocus();
@@ -154,7 +164,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
               const work = ranked?.find((entry) => entry.target.kind === "card" && entry.target.id === card.id);
               const heldAt = heldDates.get(card.id);
               const due = heldAt ?? work?.consequenceAt;
-              return <li key={card.id}>{card.plain?.sentence ?? card.title} · {heldAt ? <>Held · dated <time dateTime={heldAt}>{whenWords(heldAt)}</time>, no cost of waiting recorded</>
+              return <li key={card.id}>{card.plain?.sentence ?? card.title} · {dismissed?.includes(card.id) ? "Held for this block by your choice" : heldAt ? <>Held · dated <time dateTime={heldAt}>{whenWords(heldAt)}</time>, no cost of waiting recorded</>
                 : due ? (work?.waitingCost || work?.customerHarm ? `cost of waiting from ${whenWords(due)}` : `dated ${whenWords(due)}, no cost of waiting recorded`)
                 : ranked ? "no deadline recorded" : "deadline unknown"}</li>;
             })}</ul>}
