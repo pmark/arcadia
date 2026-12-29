@@ -163,7 +163,7 @@ function SelectedStepSheet({
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
           {overHttp && step && recordable && !stale && <OpenStepRecord step={step} ideasKept={ideasKept} />}
           {/* Outside the record's own conditions: words being typed outlast a step that changes or finishes meanwhile. */}
-          <div className="row"><PassingIdea project={step && recordable ? { slug: step.project, title: project?.title ?? step.project, beside: `step:${code}` } : undefined} onKept={() => setIdeasKept((n) => n + 1)} /></div>
+          {overHttp && <div className="row"><PassingIdea project={step && recordable ? { slug: step.project, title: project?.title ?? step.project, beside: `step:${code}` } : undefined} onKept={() => setIdeasKept((n) => n + 1)} /></div>}
           {step && !stale && !closing && <ParkPanel key={`park-${step.code}`} step={step} board={board} offer={!board.preparedSteps || step.kind !== "you"} onSaved={adopt} />}
         </div>
       </Scope>
