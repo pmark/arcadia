@@ -116,15 +116,18 @@ describe("protecting a focus", () => {
       unanswered: [alert],
       gaps: [{ from: CHANGED, to: DUE }]
     })).mockRejectedValueOnce(new TypeError("Connection interrupted"));
-    await draw({ protectedFocus: async () => ({ period, alert }), endFocus });
+    const outage = { cardId: "outage", title: "Example website is having a problem", why: "Customers are being harmed now.", dueAt: null, waitingCost: "HTTP 503." };
+    await draw({ protectedFocus: async () => ({ period, alert, more: [outage] }), endFocus });
     expect(document.querySelector(".protected-focus")).not.toBeNull();
+    expect(document.querySelectorAll("[role='alert']")).toHaveLength(2);
+    expect(document.querySelectorAll("[role='alert']")[1].textContent).toMatch(/Needs you now.*Example website is having a problem.*HTTP 503/);
     expect(document.querySelector(".chrome")).toBeNull();
     expect(document.querySelector("[role='alert']")?.textContent).toContain("Confirmation emails miss the launch.");
     expect(document.querySelector("[role='alert'] time")?.getAttribute("datetime")).toBe(alert.dueAt);
     expect(document.body.textContent).not.toMatch(/Routine update|Blocker that can wait|Private Practice Now/);
     // Why the rest can wait, from the host's own firewall, before Check status.
     expect(document.querySelector("[aria-label='Why this one']")?.textContent)
-      .toMatch(/Why the rest can wait.*1 decision is open; only the decision above can't wait; the rest is held\./);
+      .toMatch(/Why the rest can wait.*1 decision is open; only what's shown above can't wait; the rest is held\./);
     expect(endFocus).not.toHaveBeenCalled();
     await press("Review decision");
     expect(document.body.textContent).toContain("Short");
@@ -135,7 +138,7 @@ describe("protecting a focus", () => {
     expect(document.body.textContent).toContain("2 held updates");
     expect(document.body.textContent).toContain("Routine update");
     expect(document.body.textContent).toContain("Blocker that can wait");
-    expect(document.querySelector("[aria-label='Urgent decisions still open']")?.textContent).toContain(card.title);
+    expect(document.querySelector("[aria-label='Urgent, still open']")?.textContent).toContain(card.title);
     expect(document.querySelector("[aria-label='Unknown coverage'] time")?.getAttribute("datetime")).toBe(CHANGED);
   });
 

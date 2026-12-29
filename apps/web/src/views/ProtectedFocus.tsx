@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useBump, useRead, useWrite } from "../client/data.tsx";
 import { endProtectedFocus, type ProtectedFocus as Focus } from "../client/protectedFocus.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
@@ -20,10 +20,12 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus, returnAt, alert, held, onEnd }: {
+export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
   focus: Focus;
   returnAt?: string;
   alert?: FocusView["alert"];
+  /** Anything else that can't wait, shown below the first. */
+  more?: FocusView["more"];
   /** The date-only decisions the host held (FocusView.held). */
   held?: FocusView["held"];
   onEnd?: (recap: FocusRecap) => void;
@@ -53,7 +55,6 @@ export function ProtectedFocus({ focus, returnAt, alert, held, onEnd }: {
   const done = step ? isStepDone(step) : task ? task.status === "done" : false;
   const serves = servesOutcome(focus, step, project.data ?? null);
   const cardsRead = cards.state !== "error" && read(cards) ? cards.data! : null;
-  const urgent = cardsRead?.find((card) => card.id === alert?.cardId);
   const ranked = priority.data ? priority.data.ranked : null;
   const commitments = asked ? otherCommitments(focus, board.data ?? null, portfolio.data ?? null, priority.data?.statuses ?? [], people.data ?? [], priority.state === "error") : [];
   // The host keeps this focus: once its view is read, its own firewall says why the rest waits.
@@ -69,19 +70,22 @@ export function ProtectedFocus({ focus, returnAt, alert, held, onEnd }: {
         <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
-        {alert && <>
-          <section role="alert" className="stack" aria-label="Urgent decision">
-            <h2>Decision before you return</h2>
-            <p><strong>{alert.title}</strong></p>
-            <p>{alert.why} {alert.dueAt ? <>By <time dateTime={alert.dueAt}>{whenWords(alert.dueAt)}</time>.</> : "Action is needed now."}</p>
-            <p>Cost of waiting · {alert.waitingCost}</p>
-          </section>
-          {urgent && <button type="button" className="btn" aria-expanded={reviewing === urgent.id}
-            onClick={() => setReviewing(reviewing === urgent.id ? null : urgent.id)}>
-            {reviewing === urgent.id ? "Hide decision" : "Review decision"}
-          </button>}
-          {urgent && reviewing === urgent.id && <DecisionCardView card={urgent} people={people.data} ask={false} />}
-        </>}
+        {alert && [alert, ...(more ?? [])].map((entry) => {
+          const card = cardsRead?.find(({ id }) => id === entry.cardId);
+          return <Fragment key={entry.cardId}>
+            <section role="alert" className="stack" aria-label="Urgent">
+              <h2>{entry.dueAt ? "Decision before you return" : "Needs you now"}</h2>
+              <p><strong>{entry.title}</strong></p>
+              <p>{entry.why} {entry.dueAt ? <>By <time dateTime={entry.dueAt}>{whenWords(entry.dueAt)}</time>.</> : "Action is needed now."}</p>
+              <p>Cost of waiting · {entry.waitingCost}</p>
+            </section>
+            {card && <button type="button" className="btn" aria-expanded={reviewing === card.id}
+              onClick={() => setReviewing(reviewing === card.id ? null : card.id)}>
+              {reviewing === card.id ? "Hide" : "Review"} {card.kind === "product-outage" ? "problem" : "decision"}
+            </button>}
+            {card && reviewing === card.id && <DecisionCardView card={card} people={people.data} ask={false} />}
+          </Fragment>;
+        })}
         {gone && <p>This {focus.kind === "step" ? "step" : "task"} is no longer in the records. Its focus holds until you end it.</p>}
         {done && <p>It is marked done. Its focus holds until you end it.</p>}
         {step?.detail && <Markdown text={step.detail} compact />}
@@ -150,7 +154,7 @@ export function PassiveFocus({ urgent }: { urgent: boolean }) {
   return <Scope kind="portfolio" brand={null} className="protected-focus">
     <main className="protected-focus-body stack">
       <h1>Protected focus</h1>
-      {urgent && <p>Check Operator for an urgent decision.</p>}
+      {urgent && <p>Check Operator. Something needs you now.</p>}
     </main>
   </Scope>;
 }
@@ -164,8 +168,8 @@ export function FocusReturn({ recap, close }: { recap: FocusRecap; close: () => 
       <h2>{recap.held.length} held {recap.held.length === 1 ? "update" : "updates"}</h2>
       {recap.recordsUnknown && <p>Some project records couldn't be verified. More updates may have waited.</p>}
       {recap.held.length > 0 && <ul>{recap.held.map(({ id, title, project, dueAt }) => <li key={id}>{title} · {project}{dueAt && <> · held, dated <time dateTime={dueAt}>{whenWords(dueAt)}</time></>}</li>)}</ul>}
-      {!!recap.unanswered?.length && <section className="stack" aria-label="Urgent decisions still open">
-        <h2>Urgent decisions still open</h2>
+      {!!recap.unanswered?.length && <section className="stack" aria-label="Urgent, still open">
+        <h2>Urgent, still open</h2>
         <ul>{recap.unanswered.map(({ cardId, title, dueAt, waitingCost }) => <li key={cardId}>
           {title} · {dueAt ? <time dateTime={dueAt}>{whenWords(dueAt)}</time> : "Now"} · {waitingCost}
         </li>)}</ul>
