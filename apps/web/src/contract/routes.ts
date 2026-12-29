@@ -9,6 +9,7 @@ import { checkPlaceLinks } from "./places.ts";
 import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
+import { MAX_FIT_MINUTES, validFitRequest } from "../../../../src/loop/dayFit.ts";
 import type { OffDutyException } from "../../../../src/loop/offDuty.ts";
 
 type Params = Record<string, string>;
@@ -354,6 +355,22 @@ export const ROUTES = {
       throw new OperatorError("invalid", "Choose a goal or skip it for today.");
     }
     return s.changeDailyGoal({ day, action, title, stopTime });
+  } },
+  dayFit: { method: "GET", path: "/day-fit", call: (s, _p, q) => {
+    if (!q.has("minutes") && !q.has("device")) return s.dayFit?.() ?? Promise.resolve(null);
+    const asked = validFitRequest(Number(q.get("minutes")), q.get("device"));
+    if (!asked) throw new OperatorError("invalid", `Say how many minutes you have (1 to ${MAX_FIT_MINUTES}) and whether you're on a phone or at the desk.`);
+    return s.dayFit?.(asked) ?? Promise.resolve(null);
+  } },
+  changeDayFit: { method: "POST", path: "/day-fit", call: (s, _p, _q, b) => {
+    const { day, shorten, undo } = (b ?? {}) as Record<string, unknown>;
+    if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new OperatorError("invalid", "The day is required.");
+    if (!s.changeDayFit) throw new OperatorError("unavailable", "This host can't shorten the day yet.");
+    if (undo === true) return s.changeDayFit({ day, undo: true });
+    const { minutes, device, goal } = (shorten ?? {}) as Record<string, unknown>;
+    const asked = validFitRequest(minutes, device);
+    if (!asked || (goal !== "keep" && goal !== "smaller")) throw new OperatorError("invalid", "Say how long you have, on what, and whether to keep the goal.");
+    return s.changeDayFit({ day, shorten: { ...asked, goal } });
   } },
   beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
     const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
