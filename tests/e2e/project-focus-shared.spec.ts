@@ -62,6 +62,18 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
         await showsPhoneCheck(page);
         // Pause is reachable: in the panel on Focus, in the Project header on the Project page.
         await expect(route.includes("/p/") ? page.locator(".pause-button") : panel(page).getByRole("button", { name: "Pause MIDI Opener" })).toBeVisible();
+        if (name === "phone" && !route.includes("/p/")) {
+          // Fitting the day keeps every control on the screen, even with long step titles on the buttons.
+          const fit = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "How long do you have?" }) });
+          await fit.getByRole("button", { name: "1 hour" }).click();
+          await fit.getByRole("radio", { name: "Low" }).check();
+          await expect(fit.getByRole("button", { name: /^Shorten today/ }).first()).toBeVisible();
+          for (const control of await fit.getByRole("button").all()) {
+            const box = (await control.boundingBox())!;
+            expect(box.x >= 0 && box.x + box.width <= 360, await control.innerText()).toBe(true);
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        }
         await page.screenshot({ path: testInfo.outputPath(`${name}-${route.includes("/p/") ? "project" : "focus"}.png`), fullPage: true });
       }
     }
