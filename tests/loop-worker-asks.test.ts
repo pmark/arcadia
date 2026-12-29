@@ -515,7 +515,7 @@ describe("the loop and a worker's questions", () => {
     now = new Date(Date.now() + 31 * 60_000);
     await api.pollWorkers(deps);
     expect(answer()).toMatchObject({ behavior: "deny", by: "timeout", message: expect.stringContaining("finish everything that doesn't need it") });
-    expect(card()?.answer).toMatchObject({ by: "arcadia", optionId: "deny", note: expect.stringContaining("Nobody answered in time") });
+    expect(card()?.answer).toMatchObject({ by: "arcadia", optionId: "deny", expired: true, note: expect.stringContaining("Nobody answered in time") });
   });
 
   it("lets a worker look up and save lessons under the name its Project's own record uses", async () => {

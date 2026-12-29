@@ -9,6 +9,7 @@ import { checkPlaceLinks } from "./places.ts";
 import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
+import type { OffDutyException } from "../../../../src/loop/offDuty.ts";
 
 type Params = Record<string, string>;
 
@@ -323,6 +324,17 @@ export const ROUTES = {
   workPriority: { method: "GET", path: "/work-priority", call: (s) => s.workPriority?.() ?? Promise.resolve(null) },
   protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
   dailyGoal: { method: "GET", path: "/daily-goal", call: (s) => s.dailyGoal?.() ?? Promise.resolve(null) },
+  offDuty: { method: "GET", path: "/off-duty", call: (s) => s.offDuty?.() ?? Promise.resolve(null) },
+  changeOffDuty: { method: "POST", path: "/off-duty", call: (s, _p, _q, b) => {
+    if (!s.changeOffDuty) throw new OperatorError("unavailable", "This host can't go off duty yet.");
+    const { seen, returnNow, returnAt, exceptions } = (b ?? {}) as Record<string, unknown>;
+    if (typeof seen === "string") return s.changeOffDuty({ seen });
+    if (typeof returnNow === "string") return s.changeOffDuty({ returnNow });
+    if (typeof returnAt !== "string" || !Array.isArray(exceptions) || !exceptions.every((kind): kind is OffDutyException => kind === "fix-it" || kind === "product-outage")) {
+      throw new OperatorError("invalid", "Choose a return time and any exceptions you want to allow.");
+    }
+    return s.changeOffDuty({ returnAt, exceptions });
+  } },
   changeDailyGoal: { method: "POST", path: "/daily-goal", call: (s, _p, _q, b) => {
     const { day, action, title, stopTime } = (b ?? {}) as Record<string, unknown>;
     if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new OperatorError("invalid", "The goal's day is required.");
