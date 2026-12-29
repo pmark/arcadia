@@ -207,13 +207,14 @@ function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: 
       const product = titles.get(problem.project);
       if (!product) continue;
       const since = `${problem.firstSeenAt.slice(0, 10)} ${problem.firstSeenAt.slice(11, 16)} UTC`;
-      const body = `Customers are affected. ${problem.reason} First seen ${since}. ${lastChange(problem, releases)} The cause is unknown. Investigate now. Any deploy or rollback requires your approval.`;
+      const website = problem.channel.startsWith("site:");
+      const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
+      // An app has no link, so its ID keeps two apps of one Project apart, in pings too.
+      const body = `Customers are affected. ${problem.reason} ${website ? "" : `App ID: ${endpoint}. `}First seen ${since}. ${lastChange(problem, releases)} The cause is unknown. Investigate now. Any deploy or rollback requires your approval.`;
       if (card) {
         if (!card.answer) card.body = body;
         continue;
       }
-      const website = problem.channel.startsWith("site:");
-      const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
       raiseCard(file, {
         kind: "product-outage", project: problem.project, taskId: null, questionKey,
         title: `${product} ${website ? "website" : "App Store listing"} is having a problem`,

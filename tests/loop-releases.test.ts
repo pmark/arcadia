@@ -347,6 +347,21 @@ describe("live product health using release watches", () => {
       expect(recap.unanswered?.map(({ cardId }) => cardId).sort()).toEqual([known.id, newer.id].sort());
       expect(recap.held).toEqual([]);
     });
+
+    it("pings for two outages together in one check, each naming what is down", async () => {
+      const { api, store, sample, pings, notify, begin } = focused();
+      await sample(0);
+      begin();
+      store.site = down;
+      store.app = null;
+      for (const minute of [5, 10, 15]) await sample(minute);
+      const send = () => notifyProductOutages({ store: api.store, notify }, new Date("2026-12-21T18:15:00Z"));
+      await send();
+      await send();
+      expect(pings).toHaveLength(2);
+      expect(pings.filter((ping) => /https:\/\//.test(ping))).toHaveLength(1);
+      expect(pings.filter((ping) => /App ID: /.test(ping))).toHaveLength(1);
+    });
   });
 
   it("closes an orphaned outage card with a missing-record receipt", async () => {

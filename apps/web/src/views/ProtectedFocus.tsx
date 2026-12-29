@@ -20,10 +20,12 @@ import "../styles/focus-period.css";
  * serves and why the rest can wait, from the records; the rest shows only when
  * the operator asks. Only "End focus" ends it.
  */
-export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
+export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEnd }: {
   focus: Focus;
   returnAt?: string;
   alert?: FocusView["alert"];
+  /** The last refresh failed: the alerts shown are the last ones read. */
+  stale?: boolean;
   /** Anything else that can't wait, shown below the first. */
   more?: FocusView["more"];
   /** The date-only decisions the host held (FocusView.held). */
@@ -58,7 +60,7 @@ export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
   const ranked = priority.data ? priority.data.ranked : null;
   const commitments = asked ? otherCommitments(focus, board.data ?? null, portfolio.data ?? null, priority.data?.statuses ?? [], people.data ?? [], priority.state === "error") : [];
   // The host keeps this focus: once its view is read, its own firewall says why the rest waits.
-  const host = onEnd && alert !== undefined ? { alert, held: held ?? [] } : undefined;
+  const host = onEnd && !stale && alert !== undefined ? { alert, held: held ?? [] } : undefined;
   const heldDates = new Map((held ?? []).map((entry) => [entry.cardId, entry.dueAt]));
   // Only the first read is waited for; a refresh keeps the last line.
   const rest = (board.state === "reading" && !boardRead) || (cards.state === "reading" && !read(cards)) ? null : restLine(restFacts(focus, board.data ?? null, cardsRead, ranked, host), boardRead);
@@ -70,6 +72,7 @@ export function ProtectedFocus({ focus, returnAt, alert, more, held, onEnd }: {
         <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
+        {alert && stale && <p>This couldn't be refreshed, so it may have changed.</p>}
         {alert && [alert, ...(more ?? [])].map((entry) => {
           const card = cardsRead?.find(({ id }) => id === entry.cardId);
           return <Fragment key={entry.cardId}>

@@ -83,11 +83,11 @@ export function App({ labs = false }: { labs?: boolean }) {
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
   if (focus) {
-    if (place.name === "display") return <PassiveFocus urgent={sharedFocus.state === "ready" && !!shared?.alert} />;
+    if (place.name === "display") return <PassiveFocus urgent={!!shared?.alert} />;
     return (
       <ProjectIcons>
         <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
-          alert={sharedFocus.state === "ready" ? shared?.alert ?? null : undefined} more={shared?.more} held={shared?.held}
+          alert={sharedFocus.state === "ready" ? shared?.alert ?? null : shared?.alert ?? undefined} stale={sharedFocus.state === "error"} more={shared?.more} held={shared?.held}
           onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
       </ProjectIcons>
     );

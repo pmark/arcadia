@@ -1652,12 +1652,12 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
   const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
-  const batch = deps.store.updateCards((file) => {
-    if (!file.focus) return batchPending(file, now, isOutage);
-    const alert = focusAlerts(file.focus, [], file.cards).find(undelivered(file));
-    return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
+  const batches = deps.store.updateCards((file) => {
+    const focus = file.focus;
+    if (!focus) return [batchPending(file, now, isOutage)];
+    return focusAlerts(focus, [], file.cards).filter(undelivered(file)).map((alert) => claimFocusAlert(file, focus, alert, now));
   });
-  await deliverDigest(deps, batch);
+  for (const batch of batches) await deliverDigest(deps, batch);
 }
 
 async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: CardBatch | null): Promise<void> {
