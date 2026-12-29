@@ -18,7 +18,7 @@ const sheet = (page: Page) => page.getByRole("dialog");
 const fact = (page: Page, term: string) => panel(page).locator(".shared-top dl > div").filter({ has: page.locator("dt", { hasText: term }) }).locator("dd");
 const POLL = 15_000;
 
-async function showsPhoneCheck(page: Page) {
+async function showsPhoneCheck(page: Page, focus: boolean) {
   const p = panel(page);
   await expect(p.locator(".btn-primary")).toHaveCount(1);
   await expect(p.locator(".btn-primary")).toHaveText(PHONE);
@@ -29,7 +29,17 @@ async function showsPhoneCheck(page: Page) {
   await expect(fact(page, "Consequence")).toHaveText("Consequence in 7 hours");
   await p.getByText("Why first?").click();
   await expect(p.locator(".shared-why")).toContainText(`“${RELEASE_TEST}” waits on it`);
-  await expect(p.locator(".shared-why")).toContainText(`It comes before “${WORDING}” because its consequence is due sooner than “${WORDING}”'s.`);
+  if (focus) {
+    await expect(p.locator(".shared-why")).toContainText(`Its consequence is due sooner than “${WORDING}”’s.`);
+    const time = p.getByRole("combobox", { name: "Time available for this block" });
+    await time.selectOption("5");
+    await expect(p.locator(".btn-primary")).toHaveText(WORDING);
+    await expect(p.getByRole("status")).toContainText(`The recommendation changes to “${WORDING}”`);
+    await time.selectOption("");
+    await expect(p.locator(".btn-primary")).toHaveText(PHONE);
+  } else {
+    await expect(p.locator(".shared-why")).toContainText(`It comes before “${WORDING}” because its consequence is due sooner than “${WORDING}”'s.`);
+  }
   await expect(p.getByRole("list", { name: "Next steps" }).getByRole("link", { name: WORDING })).toBeVisible();
   expect(await p.getByRole("list", { name: "Next steps" }).getByRole("listitem").count()).toBeLessThanOrEqual(3);
   const also = p.getByRole("navigation", { name: "Also here" });
@@ -59,7 +69,7 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
       pages[name] = page;
       for (const route of ["?zen=0#/board", "?zen=0#/p/midi"]) {
         await page.goto(`${host.url}${route}`);
-        await showsPhoneCheck(page);
+        await showsPhoneCheck(page, !route.includes("/p/"));
         // Pause is reachable: in the panel on Focus, in the Project header on the Project page.
         await expect(route.includes("/p/") ? page.locator(".pause-button") : panel(page).getByRole("button", { name: "Pause MIDI Opener" })).toBeVisible();
         if (name === "phone" && !route.includes("/p/")) {
@@ -81,8 +91,8 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
     // Phone on Focus, desk on the Project page; both read the same host revision.
     await phone.goto(`${host.url}?zen=0#/board`);
     await desk.goto(`${host.url}?zen=0#/p/midi`);
-    await showsPhoneCheck(phone);
-    await showsPhoneCheck(desk);
+    await showsPhoneCheck(phone, true);
+    await showsPhoneCheck(desk, false);
     await expect(panel(desk)).toHaveAttribute("data-work-revision", (await panel(phone).getAttribute("data-work-revision"))!);
     expect(host.writes).toEqual([]);
     const releaseTest = host.api.getProject("midi").tasks.find(({ title }) => title === RELEASE_TEST)!;

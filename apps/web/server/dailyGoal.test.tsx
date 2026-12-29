@@ -9,9 +9,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
+import { operatorStepCode } from "../../../src/loop/operatorSteps.ts";
 import { App } from "../src/App.tsx";
 import { SourceProvider } from "../src/client/data.tsx";
 import { createHttpSource } from "../src/client/http.ts";
+import { href } from "../src/client/router.ts";
 import { operatorAppHandler } from "./host.ts";
 import { createLoopSource } from "./loopSource.ts";
 
@@ -73,6 +75,16 @@ async function openFocus(h: ReturnType<typeof host>, path = "#/focus") {
     expect(button(label), label).toBeDefined();
     await act(async () => button(label)!.click());
   };
+  const choose = async (label: string, value: string) => {
+    const select = [...node.querySelectorAll("label")].find((entry) => entry.textContent?.startsWith(label))?.querySelector("select");
+    expect(select, label).toBeDefined();
+    const details = select!.closest("details");
+    if (details && !details.open) details.querySelector("summary")!.click();
+    await act(async () => {
+      select!.value = value;
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
   const type = async (kind: string, value: string) => {
     const input = node.querySelector<HTMLInputElement>(`input[type="${kind}"]`)!;
     await act(async () => {
@@ -80,8 +92,99 @@ async function openFocus(h: ReturnType<typeof host>, path = "#/focus") {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
-  return { node, button, click, type, source, close };
+  return { node, button, click, choose, type, source, close };
 }
+
+it("opens live Focus with recorded reasons and keeps a changed choice through a host and client restart", async () => {
+  const h = host();
+  h.api.registerProject({ slug: "workshop", title: "Workshop", repoPath: h.dir });
+  const plan = h.api.addPlan("studio", { title: "Winter release", outcome: "Customers receive the release" });
+  const review = h.api.addTask("studio", {
+    planId: plan.id, title: "Check the release notes", acceptance: ["Release notes approved"],
+    owner: "operator", instructions: [{ text: "Check the notes", minutes: 30 }],
+  });
+  h.api.addTask("studio", {
+    planId: plan.id, title: "Ship the winter release", acceptance: ["Customers receive the release"], dependsOn: [review.id],
+  });
+  h.api.setPlanStatus("studio", plan.id, "approved");
+  h.api.syncOperatorSteps();
+  const code = operatorStepCode(review.id);
+  const reviewStep = {
+    code, project: "studio", title: "Check the release notes", kind: "you", minutes: 30,
+    waitingCost: "Delay misses the customer review window.", impactAt: "2026-12-30T16:00:00Z",
+  };
+  const quickStep = { code: "WS-1", project: "workshop", title: "Check the footer", kind: "you", minutes: 5 };
+  const projects = [{ slug: "studio", title: "Studio" }, { slug: "workshop", title: "Workshop" }];
+  const setBoard = (steps: object[]) => h.api.importBoard({ title: "Focus", projects, steps });
+  setBoard([reviewStep, quickStep]);
+  const focus = await openFocus(h);
+  const section = () => focus.node.querySelector('[aria-label="Do this next"]')!;
+  const fact = (label: string) => [...section().querySelectorAll("dt")].find((dt) => dt.textContent === label)?.nextElementSibling?.textContent;
+  expect(section().querySelector(".shared-top a")?.textContent).toBe(reviewStep.title);
+  expect(fact("Customer harm")).toBe("Unknown");
+  expect(fact("Commitments")).toBe("Winter release");
+  expect(fact("Cost of waiting")).toBe(reviewStep.waitingCost);
+  expect(fact("When it lands")).toBe(new Date(reviewStep.impactAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }));
+  expect(fact("What it unlocks")).toContain("Ship the winter release");
+  expect(fact("Only you can do it")).toBe("Yes");
+  await focus.choose("Time available", "60");
+  expect(section().textContent).toContain("stays first");
+  await focus.choose("Time available", "15");
+  expect(section().textContent).toContain("The recommendation changes to “Check the footer”");
+  expect(section().textContent).toContain("needs more than 15 minutes");
+  expect(fact("When it lands")).toBe("Unknown");
+  expect(fact("Commitments")).toBe("Unknown");
+  expect(h.restart().focusChoice()).toBeNull();
+  const quickId = "step:workshop:WS-1";
+  await expect(focus.source.setFocusChoice!("removed")).rejects.toThrow(/no longer available/);
+  await focus.choose("Your first step", `task:studio:${review.id}`);
+  await focus.click("Keep my choice first");
+  expect(section().querySelector(".shared-top a")?.textContent).toBe(reviewStep.title);
+  expect(section().textContent).toContain("Your choice's recorded estimate exceeds this time budget.");
+  await focus.choose("Your first step", quickId);
+  await focus.click("Keep my choice first");
+  expect(h.restart().focusChoice()).toEqual({ id: quickId, title: quickStep.title });
+  const { period } = await focus.source.beginFocus!({ kind: "step", project: "workshop", id: "WS-1", minutes: 15, title: "" });
+  focus.close();
+  const protectedFocus = await openFocus(h);
+  expect(protectedFocus.node.querySelector('[aria-label="Working record"]')).not.toBeNull();
+  expect(h.restart().focusChoice()?.id).toBe(quickId);
+  await protectedFocus.source.endFocus!(period.since);
+  protectedFocus.close();
+
+  setBoard([{ ...reviewStep, customerHarm: "Customers are receiving misleading release notes." }, quickStep]);
+  const reopened = await openFocus(h);
+  expect(reopened.node.querySelector(".shared-top a")?.textContent).toBe(quickStep.title);
+  expect(reopened.node.textContent).toContain("Customers are receiving misleading release notes.");
+  await reopened.choose("Time available", "5");
+  expect(reopened.node.textContent).toContain("Its record shows harm reaching customers now");
+  expect(reopened.node.querySelector(".shared-top a")?.textContent).toBe(quickStep.title);
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", cancelable: true })));
+  expect(window.location.hash).toBe(href({ name: "board", step: quickStep.code }));
+  reopened.close();
+
+  setBoard([reviewStep]);
+  const unavailable = await openFocus(h);
+  expect(unavailable.node.textContent).toContain("is still saved. It isn't available in Focus right now.");
+  expect(h.restart().focusChoice()?.id).toBe(quickId);
+  await unavailable.click("Release my choice");
+  expect(h.restart().focusChoice()).toBeNull();
+  expect(unavailable.node.querySelector(".shared-top a")?.textContent).toBe(reviewStep.title);
+  await unavailable.choose("Time available", "15");
+  expect(unavailable.node.textContent).toContain("Every recorded estimate exceeds 15 minutes");
+  expect(unavailable.node.querySelector(".shared-top a")).toBeNull();
+  unavailable.close();
+
+  h.api.store.updateCards((file) => raiseCard(file, {
+    kind: "product-outage", project: "studio", taskId: null, title: "Live studio outage",
+    questionKey: "outage", body: "The live site is returning errors.", links: [], options: [], recommended: null,
+  }, new Date(2026, 11, 28, 18)));
+  const outage = await openFocus(h);
+  const first = (await outage.source.workPriority!())!.ranked.find((entry) => entry.title === "Live studio outage");
+  expect(first?.customerHarm).toBeUndefined();
+  expect(outage.node.querySelector(".shared-top a")?.textContent).toBe("Live studio outage");
+  expect(outage.node.textContent).toContain("The live site is returning errors.");
+});
 
 it("uses the installed app path to accept the host's real-work suggestion in one press and hold the app after completion", async () => {
   const h = host();

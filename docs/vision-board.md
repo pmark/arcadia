@@ -475,6 +475,29 @@ use sample data. A walkthrough on real projects and operator recognition need
 their own evidence in Vision. Run `pnpm run test:browser walk-away` to check
 the built app at phone size.
 
+## Why first on the live Focus Board (F03)
+
+**Why first?** reads the host's verified work for your projects. It shows
+recorded customer harm, approved Plan commitments, the cost of waiting, when
+the work is expected to land, what it unlocks and whether only you can do it.
+Missing facts say **Unknown**. A consequence date tells you when waiting has
+a cost. An optional `impactAt` in a Focus Board import records when the work
+is expected to reach its outcome.
+
+Change **Time available for this block** to compare the recommendation
+against the recorded effort. Work with recorded customer harm stays eligible
+even when its estimate is longer than the time you have. Unknown effort stays
+eligible. **Keep my choice first** puts your chosen step at the top of Focus
+and the host remembers it between visits, devices and restarts. If the step
+becomes unavailable, Focus says so and keeps the choice until you replace it
+or press **Release my choice**.
+
+The installed HTTP handler, client and Focus view are exercised together
+against isolated host project records in `apps/web/server/dailyGoal.test.tsx`.
+A walkthrough on the operator's live projects still needs evidence. Switching
+with a return plan and protecting scheduled creative blocks are still proved
+in the rehearsal below.
+
 ## Rehearse M4 · I am working on what matters (F03 F04 F14)
 
 1. Finish M3 with a met goal, then choose **Continue for today**. M1, M2

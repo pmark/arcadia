@@ -108,6 +108,8 @@ export interface LoopApiLike {
   dayFit?: import("../../../src/loop/api.ts").LoopApi["dayFit"];
   changeDayFit?: import("../../../src/loop/api.ts").LoopApi["changeDayFit"];
   dailyGoal?(): NonNullable<Awaited<ReturnType<NonNullable<OperatorSource["dailyGoal"]>>>>;
+  focusChoice?(): Awaited<ReturnType<NonNullable<OperatorSource["setFocusChoice"]>>>;
+  setFocusChoice?(choice: Awaited<ReturnType<NonNullable<OperatorSource["setFocusChoice"]>>>): Awaited<ReturnType<NonNullable<OperatorSource["setFocusChoice"]>>>;
   changeDailyGoal?(change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["changeDailyGoal"]>>>;
   protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
   beginFocus?(input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["beginFocus"]>>>;
@@ -463,6 +465,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     return report;
   };
 
+  const readPriority = () => {
+    // The first look on the day a step comes back already offers it.
+    try {
+      api.refreshDue?.();
+    } catch {
+      // Another write holds the board. The next read brings the step back.
+    }
+    const snapshot = api.workSnapshot?.();
+    if (!snapshot) return null;
+    const { projects, historyReadable } = snapshot;
+    const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
+    const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
+    const priority = rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined);
+    return { ...withWorkStatus(priority, snapshot), ...(api.focusChoice && api.setFocusChoice ? { focusChoice: api.focusChoice() } : {}) };
+  };
+
   return {
     weather: () =>
       Promise.resolve().then(() => {
@@ -631,21 +649,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       beginFocus: (input: Parameters<NonNullable<OperatorSource["beginFocus"]>>[0]) => Promise.resolve().then(() => guard(() => api.beginFocus!(input))),
       endFocus: (since: string) => Promise.resolve().then(() => guard(() => api.endFocus!(since)))
     } : {}),
-    workPriority: () => Promise.resolve().then(() => {
-      // The first look on the day a step comes back must already offer it: "nothing needs you" can't wait for the next board read.
-      try {
-        api.refreshDue?.();
-      } catch {
-        // Another write holds the board: the order still answers from what is there, and the next read brings it back.
-      }
-      const snapshot = api.workSnapshot?.();
-      if (!snapshot) return null;
-      const { projects, historyReadable } = snapshot;
-      const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-      // With triage on, its importance leads the order; off, the order is as it was.
-      const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
-      return withWorkStatus(rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined), snapshot);
-    }),
+    workPriority: () => Promise.resolve().then(readPriority),
+    ...(api.focusChoice && api.setFocusChoice ? {
+      setFocusChoice: (id: string | null) => Promise.resolve().then(() => {
+        if (id === null) return guard(() => api.setFocusChoice!(null));
+        const entry = readPriority()?.ranked.find((work) => work.id === id);
+        if (!entry) throw new OperatorError("conflict", "This work is no longer available in Focus. Check again.");
+        return guard(() => api.setFocusChoice!({ id: entry.id, title: entry.title }));
+      })
+    } : {}),
 
     triage: (since) => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch, since) ?? null),
 

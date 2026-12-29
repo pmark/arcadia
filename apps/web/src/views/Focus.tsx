@@ -12,6 +12,7 @@ import { notYoursLine } from "../../../../src/loop/notYours.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { queueLine } from "../design/plans.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { focusOrder as advisedOrder } from "../design/focusAdvice.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
@@ -61,6 +62,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
   const priority = useWorkPriority();
   const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
   const [walkStep, setWalkStep] = useState<BoardStep | null>(null);
+  const [available, setAvailable] = useState<number | null>(null);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
 
@@ -109,7 +111,8 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const live = b.steps.filter((s) => !isStepDone(s));
   const ranked = currentPriority?.ranked;
-  const recommended = ranked?.[0];
+  const focusRanked = currentPriority && shared ? advisedOrder(currentPriority, available)?.ranked ?? ranked : ranked;
+  const recommended = focusRanked?.[0];
   const pick = priority.state !== "reading" && !currentPriority ? boardPick(b) : null;
   const yours = live.filter((s) => s.kind === "you").length;
   const working = live.filter((s) => s.task?.status === "running").length;
@@ -168,7 +171,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
       {/* The same next step the Project page shows (components/SharedNext.tsx), or the precise reason nothing is next. */}
-      {!chosen && shared && <SharedNext />}
+      {!chosen && shared && <SharedNext budget={{ available, setAvailable }} />}
       {!chosen && !shared && priority.state !== "reading" && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
           <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
@@ -177,7 +180,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
           <p className="t-small">This host doesn't report project status, so Focus shows its order without a milestone or idle cause.</p>
         </section>
       ) : null}
-      {!chosen && (priority.state === "reading" || recommended || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
+      {!chosen && (priority.state === "reading" || ranked?.length || sharedStale) ? null : !chosen && heldLine ? null : empty ? (
         <EmptyBoard projects={b.projects.length} />
       ) : cardsUnknown ? (
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
@@ -219,7 +222,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
         </a>
       </div>}
 
-      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} ranked={ranked} />
+      <FocusKeys board={b} cards={allOpen} stage={stage} chosen={chosen !== null} ranked={focusRanked} />
 
       {step && <StepSheet code={step} board={full} brand={brandOf(full.steps.find((s) => s.code === step)?.project ?? "")} people={people.data ?? []} cards={(cards.data ?? []).filter((card) => !held.includes(card))} portfolio={portfolio.data ?? null} />}
     </div>
