@@ -791,7 +791,8 @@ const ALSO_ANY: Partial<Record<Kind, string>> = {
 const PWD_PROGRAMS = new Set(["pwd", "/bin/pwd"]);
 
 function bashRow(command: string, context: PlainContext, directory?: string): PlainAsk {
-  const read = readCommand(command);
+  // The shell fills in "tests/loop*" from the folder it stands in, so only a shell known to start at the top of its own copy is read.
+  const read = readCommand(command, context.workspace && context.shellStartsInWorktree === true && directory === undefined ? path.resolve(context.workspace) : null);
   if (!read?.pieces?.length) return unknown();
   const { pieces } = read;
   const [program, ...args] = pieces[0];
@@ -1143,7 +1144,7 @@ const NOTE = /^\s*cat[ \t]*>[ \t]*(\/[\w./-]+\.(?:md|txt))[ \t]*<<[ \t]*(['"])([
  * here-document whose end word isn't quoted lets the shell expand $ and `
  * inside it, so one with either is left in place (and so unreadable).
  */
-function readCommand(command: string): { pieces: string[][] | null; joins: string[]; scripts: InlineScript[] } | null {
+function readCommand(command: string, root: string | null = null): { pieces: string[][] | null; joins: string[]; scripts: InlineScript[] } | null {
   const note = command.includes("\u0000") || command.includes("\r") ? null : NOTE.exec(command);
   // The end word alone on an earlier line would end the note there, and the rest would run.
   if (note && !note[4].split("\n").includes(note[3])) return { pieces: [[NOTE_MARK, note[1]]], joins: [], scripts: [] };
@@ -1162,7 +1163,7 @@ function readCommand(command: string): { pieces: string[][] | null; joins: strin
   // "$(git merge-base HEAD origin/main)" only looks up a commit, so it reads as one. It must be a whole word, or the start of a
   // range: beside anything else (":branch"), an empty answer would change what the command means.
   const plain = lifted.replace(/(^|[ \t])\$\(git merge-base (?!-)[\w./-]+ (?!-)[\w./-]+\)(?=\.\.|[ \t\n]|$)/g, `$1${"0".repeat(40)}`);
-  return { pieces: splitCommand(plain, joins), joins, scripts };
+  return { pieces: splitCommand(plain, joins, root), joins, scripts };
 }
 
 /** True when a place in a command is outside any quotes and any comment, read from the start. Any backslash fails closed. */
@@ -1287,11 +1288,34 @@ function expandBraceWord(item: string): string[] | null {
   return words.length > BRACE_WORDS ? null : words;
 }
 
+/** Programs that only read the files they are given, so a pattern may stand for them. */
+const STAR_READERS = new Set(["rg", "ls", "wc", "head", "tail", "cat"]);
+/** More names than this are not worth reading one by one: the pattern is left unread. */
+const STAR_NAMES = 200;
+
+/** The names a plain pattern stands for, below the folder the shell is in: stars in the last part only. Null when it can't be told for sure. */
+function starNames(word: string, root: string): string[] | null {
+  const parts = /^((?:[\w@][\w.@-]*\/)*)([\w.@-]*\*[\w.@*-]*)$/.exec(word);
+  if (!parts || parts[2].startsWith(".") || (parts[1] !== "" && !insideWord(parts[1]))) return null;
+  const match = new RegExp(`^${parts[2].replace(/[.]/g, "\\.").replace(/\*+/g, ".*")}$`);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(path.join(root, parts[1])).filter((name) => match.test(name));
+  } catch {
+    return null;
+  }
+  // A leading dot is hidden from the pattern unless the shell is set otherwise; a leading dash would be read as an option.
+  if (entries.length === 0 || entries.length > STAR_NAMES || entries.some((name) => name.startsWith("-") || name.startsWith("."))) return null;
+  return entries.sort().map((name) => parts[1] + name);
+}
+
 /**
  * `joins`, when given, gets what joins each piece to the next: "|", ";", "&&",
- * "||" or a newline, and "?" when more than one stands between them.
+ * "||" or a newline, and "?" when more than one stands between them. `root`,
+ * when given, is the folder the shell starts in: a plain pattern ("tests/loop*")
+ * handed to a program that only reads becomes the names it stands for there.
  */
-export function splitCommand(command: string, joins?: string[]): string[][] | null {
+export function splitCommand(command: string, joins?: string[], root: string | null = null): string[][] | null {
   const pieces: string[][] = [];
   const marks: string[] = [];
   let words: string[] = [];
@@ -1300,8 +1324,16 @@ export function splitCommand(command: string, joins?: string[]): string[][] | nu
   let quote: "'" | '"' | null = null;
   // What a plain brace list ("docs/{a,b}.md") has made of the word so far: the shell expands it into one word for each.
   let heads: string[] | null = null;
+  let starred = false;
+  let moved = false;
+  let unread = false;
   const endWord = () => {
-    if (heads) words.push(...heads.map((head) => head + word));
+    if (starred) {
+      const names = root && !moved && !heads && !quoted && words.length > 0 && STAR_READERS.has(words[0]) ? starNames(word, root) : null;
+      if (names) words.push(...names);
+      else unread = true;
+      starred = false;
+    } else if (heads) words.push(...heads.map((head) => head + word));
     else if (word !== "" || quoted) words.push(word);
     word = "";
     quoted = false;
@@ -1310,6 +1342,7 @@ export function splitCommand(command: string, joins?: string[]): string[][] | nu
   const endPiece = (join = "") => {
     endWord();
     if (words.length > 0) {
+      moved ||= /^(cd|pushd|popd|env|command|builtin)$/.test(words[0]);
       pieces.push(words);
       marks.push(join);
     } else if (join && marks.length > 0) marks[marks.length - 1] = "?";
@@ -1339,6 +1372,11 @@ export function splitCommand(command: string, joins?: string[]): string[][] | nu
       heads = next;
       word = "";
       index = end;
+      continue;
+    }
+    if (char === "*" && root) {
+      starred = true;
+      word += char;
       continue;
     }
     if (/[$`\\(){}*?[\]]/.test(char)) return null;
@@ -1379,6 +1417,7 @@ export function splitCommand(command: string, joins?: string[]): string[][] | nu
   }
   if (quote) return null;
   endPiece();
+  if (unread) return null;
   joins?.push(...marks);
   return pieces;
 }
@@ -1520,10 +1559,12 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "set" && args.length > 0 && args.every((arg) => /^[-+][euxo]{1,4}$/.test(arg) || arg === "pipefail")) return { kind: "look", routine: true };
   if (name === "date" && args.every((arg) => /^-[uRI]{1,3}$|^-I(date|hours|minutes|seconds|ns)$|^--(utc|iso-8601(=(date|hours|minutes|seconds|ns))?|rfc-3339=(date|seconds|ns))$|^\+[%\w:.,/\- ]{1,60}$/.test(arg))) return { kind: "look", routine: true };
   // "test -d node_modules": whether something is there, never what it holds.
-  if (name === "test" && args.length === 2 && /^-[defs]$/.test(args[0]) && !secretFile(args[1]) && (insideWord(args[1]) && ownPath(args[1], where) || scratchPlace(args[1], where))) return { kind: "look", routine: true };
+  if (name === "test" && args.length === 2 && /^-[defsx]$/.test(args[0]) && !secretFile(args[1]) && (insideWord(args[1]) && ownPath(args[1], where) || scratchPlace(args[1], where))) return { kind: "look", routine: true };
   // Which programs run, by name only: a full command line (args, command, or -f) can carry a key.
-  if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|comm)(,|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
+  if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
   if (name === "arcadia-app" && args.length === 1 && args[0] === "status") return { kind: "look", routine: true };
+  // "mise which node": where a program is installed.
+  if (name === "mise" && args.length === 2 && args[0] === "which" && /^[a-z][\w-]{0,40}$/.test(args[1])) return { kind: "look", routine: true };
   // What kind of computer this is, never its name.
   if ((name === "uname" && args.every((arg) => /^-[smrpv]{1,5}$/.test(arg))) || (name === "arch" && args.length === 0)) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
@@ -2052,6 +2093,9 @@ function gitPiece(args: string[], where: Where): Piece {
       if (rest.length === 0) return { kind: "look", routine: true };
       if ((rest.length === 1 && rest[0] === "-v") || (rest.length === 2 && rest[0] === "get-url" && REMOTE_NAME.test(rest[1]))) return { kind: "look", routine: remotesArePlain(where) };
       return rest.length === 2 && (rest[0] === "show" || rest[0] === "get-url") && /^[\w.-]+$/.test(rest[1]) ? { kind: "look" } : { kind: "unknown" };
+    case "ls-remote":
+      // What the named remote has right now, by name: the same reach as catching up, and nothing is saved.
+      return rest.length > 0 && rest.filter((arg) => !arg.startsWith("-"))[0] === "origin" && rest.every((arg) => /^(--heads|--tags|--refs|-q|--exit-code)$/.test(arg) || /^[\w][\w./-]*$/.test(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
     case "fetch":
       // Only from a named remote ("origin"): a URL or a path fetches from anywhere.
       return remoteNamed(rest) ? { kind: "catchup", routine: ownFetch(rest) } : { kind: "unknown" };
@@ -2741,7 +2785,7 @@ const READ_TEMPLATES: Record<string, Template> = {
   tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
   // -c counts bytes in wc and picks characters in cut; it runs nothing in either.
   wc: { flags: /^-[lwmcL]{1,5}$|^--(lines|words|chars|bytes)$/, unbanned: /^-[lwmcL]{1,5}$/ },
-  cut: { flags: /^-[cbf]\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$|^-d[^\w\s]$/, valued: { "-c": /^\d{1,6}(-\d{0,6})?$/ }, unbanned: /^-c$|^-c\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ },
+  cut: { flags: /^-[cbf]\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$|^-d[^\w\s]$/, valued: { "-c": /^\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ }, unbanned: /^-c$|^-c\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ },
   grep: {
     flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
     valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },

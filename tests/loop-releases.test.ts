@@ -254,6 +254,65 @@ describe("live product health using release watches", () => {
     expect(api.listCards({ open: true })).toEqual([expect.objectContaining({ kind: "product-outage", outageSince: "2026-12-21T18:20:00.000Z" })]);
   });
 
+  describe("during a protected focus", () => {
+    const focused = () => {
+      const h = healthFixture();
+      h.api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: [
+        { code: "MO-1", project: "midi", kind: "you", title: "Protected step" }
+      ] });
+      const pings: string[] = [];
+      const notify = (batch: Parameters<typeof digestPing>[0], cards: Parameters<typeof digestPing>[1]) => { pings.push(digestPing(batch, cards).message); };
+      const poll = (quiet = false) => h.api.pollWorkers({
+        launcher: { name: "test", start: async () => { throw new Error("No launch expected"); }, poll: async () => null }, provider: "test", notify, quietNow: () => quiet
+      });
+      const begin = () => h.api.beginFocus({ kind: "step", id: "MO-1", project: "midi", title: "", minutes: 60 }).period.since;
+      return { ...h, pings, notify, poll, begin };
+    };
+    const down = { status: 503, body: "" };
+
+    it.each(["the worker watch", "the outage notifier"])("interrupts once for a new outage through %s, and shows it until recovery", async (through) => {
+      const { api, store, sample, pings, notify, poll, begin } = focused();
+      await sample(0);
+      begin();
+      store.site = down;
+      for (const minute of [5, 10, 15]) await sample(minute);
+      const [outage] = api.listCards({ open: true });
+      expect(api.protectedFocus()?.alert).toMatchObject({ cardId: outage.id, dueAt: null, why: "Customers are being harmed now.", waitingCost: `${outage.links[0]} · ${outage.body}` });
+      const send = through === "the worker watch" ? () => poll() : () => notifyProductOutages({ store: api.store, notify }, new Date("2026-12-21T18:15:00Z"));
+      await send();
+      await send();
+      expect(pings).toEqual([expect.stringMatching(/^PPN website is having a problem · Now\. Customers are being harmed now\./)]);
+      store.site = page("a1");
+      await sample(20);
+      expect(api.protectedFocus()?.alert).toBeNull();
+    });
+
+    it("keeps a known outage in view without a second ping, shows a newer one beside it, and waits out a quiet night", async () => {
+      const { api, store, sample, pings, poll, begin } = focused();
+      store.site = down;
+      for (const minute of [0, 5, 10]) await sample(minute);
+      await poll();
+      expect(pings).toHaveLength(1);
+      const [known] = api.listCards({ open: true });
+      await sample(15);
+      const since = begin();
+      await poll();
+      expect(pings).toHaveLength(1);
+      expect(api.protectedFocus()?.alert?.cardId).toBe(known.id);
+      store.app = null;
+      for (const minute of [20, 25, 30]) await sample(minute);
+      const newer = api.listCards({ open: true }).find((card) => card.id !== known.id)!;
+      expect(api.protectedFocus()).toMatchObject({ alert: { cardId: known.id }, more: [{ cardId: newer.id }] });
+      await poll(true);
+      expect(pings).toHaveLength(1);
+      await poll();
+      expect(pings).toHaveLength(2);
+      const recap = api.endFocus(since);
+      expect(recap.unanswered?.map(({ cardId }) => cardId).sort()).toEqual([known.id, newer.id].sort());
+      expect(recap.held).toEqual([]);
+    });
+  });
+
   it("closes an orphaned outage card with a missing-record receipt", async () => {
     const { api, store, sample, state } = healthFixture();
     store.site = { status: 503, body: "" };

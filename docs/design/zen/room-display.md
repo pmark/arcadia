@@ -45,7 +45,7 @@ itself and never takes over scrolling. Its words refresh with each portfolio
 read and each minute.
 
 During a shared protected focus, the room display shows a quiet placeholder.
-An urgent decision adds a cue to check Operator. Project names, the protected
+An urgent decision or a live product outage adds a cue to check Operator. Project names, the protected
 step and decision details stay off the room display, and it has no focus controls.
 
 With Private off, the tiles and index show the latest verified achievement or

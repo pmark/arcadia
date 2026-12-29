@@ -87,7 +87,7 @@ export function App({ labs = false }: { labs?: boolean }) {
     return (
       <ProjectIcons>
         <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
-          alert={sharedFocus.state === "ready" ? shared?.alert ?? null : undefined} held={shared?.held}
+          alert={sharedFocus.state === "ready" ? shared?.alert ?? null : undefined} more={shared?.more} held={shared?.held}
           onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
       </ProjectIcons>
     );

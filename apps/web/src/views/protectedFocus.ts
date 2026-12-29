@@ -80,9 +80,9 @@ export function restLine(facts: RestFacts, boardRead = true): string {
     : `${plural(facts.steps, "other open step", "other open steps")} ${facts.steps === 1 ? "waits" : "wait"}, ${facts.returns === facts.steps ? (facts.steps === 1 ? "with its" : "all with a") : `${facts.returns} with a`} recorded return`;
   const decisions = facts.decisions === null ? "open decisions couldn't be read" : facts.decisions === 0 ? "no decision is open" : `${plural(facts.decisions, "decision is", "decisions are")} open`;
   const wall = facts.firewall;
-  const when = wall?.alert ? "only the decision above can't wait; the rest is held"
+  const when = wall?.alert ? "only what's shown above can't wait; the rest is held"
     : wall && wall.held > 0 ? `${plural(wall.held, "decision is", "decisions are")} dated before your return with no cost of waiting recorded, so ${wall.held === 1 ? "it is" : "they are"} held`
-    : wall ? "no open decision records customer harm now or a cost of waiting before your return"
+    : wall ? "nothing open records customer harm now or a cost of waiting before your return"
     : facts.earliestAt ? `the earliest recorded deadline is ${whenWords(facts.earliestAt)}`
     : facts.deadlinesUnknown || facts.decisions === null ? "whether any of it is due before you're back is unknown"
     : "nothing records a deadline, so none is known to land before you're back";
