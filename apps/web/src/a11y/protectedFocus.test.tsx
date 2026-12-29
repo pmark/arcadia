@@ -142,6 +142,17 @@ describe("protecting a focus", () => {
     expect(document.querySelector("[aria-label='Unknown coverage'] time")?.getAttribute("datetime")).toBe(CHANGED);
   });
 
+  it("keeps every alert in view when a refresh fails, and says it may have changed", async () => {
+    const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
+    const outage = (cardId: string) => ({ cardId, title: `${cardId} is having a problem`, why: "Customers are being harmed now.", dueAt: null, waitingCost: "HTTP 503." });
+    const protectedFocus = vi.fn(async () => ({ period, alert: outage("First"), more: [outage("Second")] }));
+    await draw({ protectedFocus, endFocus: async () => { throw new Error("The host can't be reached."); } });
+    expect(document.body.textContent).not.toContain("couldn't be refreshed");
+    protectedFocus.mockRejectedValue(new Error("The host can't be reached."));
+    await press("End focus");
+    expect(document.body.textContent).toMatch(/couldn't be refreshed, so it may have changed.*First is having a problem.*Second is having a problem/);
+  });
+
   it("says why the rest can wait for a host-kept focus before Check status, and shows a date-only decision as held with its date", async () => {
     const period = { kind: "step" as const, id: "NT-2", project: "numbertrek", title: "Protected step", since: CHANGED, returnAt: DUE };
     const HELD_AT = "2026-12-29T17:00:00.000Z";

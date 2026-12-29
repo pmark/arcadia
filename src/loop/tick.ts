@@ -1672,15 +1672,25 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
   const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
-  const batch = deps.store.updateCards((file) => {
-    const offDuty = activeOffDuty(file, now);
-    if (offDuty) return claimOffDutyException(file, offDuty, now, (card) => isOutage(card) && offDutyAllows(offDuty, card, false));
-    if (dailyGoalHolds(file, now)) return null;
-    if (!file.focus) return batchPending(file, now, isOutage);
-    const alert = focusAlerts(file.focus, [], file.cards).find(undelivered(file));
-    return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
-  });
-  await deliverDigest(deps, batch, () => now);
+  // Each is claimed just before its own send, so a stop part-way leaves the rest to a later check.
+  const tried = new Set<string>();
+  const started = Date.now();
+  for (;;) {
+    // A slow send can run into the night, or past the operator turning pings off.
+    const at = new Date(now.getTime() + Date.now() - started);
+    if (deps.notifyOn?.() === false || deps.quietNow?.(at)) return;
+    const batch = deps.store.updateCards((file) => {
+      const offDuty = activeOffDuty(file, now);
+      if (offDuty) return claimOffDutyException(file, offDuty, now, (card) => isOutage(card) && !tried.has(card.id) && offDutyAllows(offDuty, card, false));
+      if (dailyGoalHolds(file, now)) return null;
+      if (!file.focus) return batchPending(file, now, (card) => isOutage(card) && !tried.has(card.id));
+      const alert = focusAlerts(file.focus, [], file.cards).filter(undelivered(file)).find(({ cardId }) => !tried.has(cardId));
+      return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
+    });
+    if (!batch) return;
+    for (const id of batch.cardIds) tried.add(id);
+    await deliverDigest(deps, batch, () => now);
+  }
 }
 
 async function deliverDigest(deps: Pick<TickDeps, "store" | "notify" | "quietNow">, batch: CardBatch | null, now: () => Date): Promise<void> {
