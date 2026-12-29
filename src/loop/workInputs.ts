@@ -114,6 +114,11 @@ export function readWorkBoard(stateDir: string): Omit<ReturnType<typeof workBoar
   return { board, unknown, damagedProjects };
 }
 
+/** Whether a Project has this Focus Board step, for a draft kept beside it (drafts.ts). An unreadable board has none. */
+export function boardStepKnown(stateDir: string): (slug: string, code: string) => boolean {
+  return (slug, code) => readWorkBoard(stateDir).board?.steps.some((step) => step.code === code && step.project === slug) ?? false;
+}
+
 /** Mutate verified rows under the board lock. Existing rows in the projection
  * refer to their stored counterparts. Only verified rows can be removed.
  */

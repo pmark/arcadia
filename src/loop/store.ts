@@ -322,6 +322,16 @@ export class LoopStore {
     return watchingSince;
   }
 
+  /** When workers were last watched (observeWatch), or null when that was never recorded or can't be read. */
+  lastWatchAt(): string | null {
+    try {
+      const at = readJson<{ lastWatchAt?: unknown }>(path.join(this.stateDir, "watch.json"))?.lastWatchAt;
+      return typeof at === "string" && Number.isFinite(Date.parse(at)) ? at : null;
+    } catch {
+      return null;
+    }
+  }
+
   readConfig(): LoopConfig {
     const stored = readJson<Partial<LoopConfig>>(this.configFile) ?? {};
     return {

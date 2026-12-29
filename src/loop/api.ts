@@ -9,11 +9,12 @@ import { finishFocus, focusOrder, holdFocusNotices, readFocus, startFocus } from
 import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from "./decisionBreak.js";
 import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from "./dailyGoal.js";
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
-import { changeOffDuty, offDutyView, type OffDutyChange } from "./offDuty.js";
+import { digestBackends } from "./notify.js";
+import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
 import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
-import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
+import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -106,7 +107,7 @@ import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from
 import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
-import { LoopStore, withFileLock, type CardsFile } from "./store.js";
+import { LoopStore, withFileLock, type CardsFile, type LoopConfig } from "./store.js";
 import { ProjectDrafts } from "./drafts.js";
 import { DeclaredVisions } from "./visions.js";
 import { portfolioTrace, suggestSynthesis, traceIntentions, VisionLedger, type IntentionTraceView, type LedgerInput, type LedgerReceipt, type PortfolioTraceView, type SynthesisView } from "./visionTrace.js";
@@ -137,7 +138,7 @@ import type {
   TaskStatus,
   WorkerLauncher
 } from "./types.js";
-import { DIGEST_MAX_MINUTES, iconChoiceProblem, INSTRUCTIONS_MAX, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
+import { DIGEST_MAX_MINUTES, iconChoiceProblem, INSTRUCTIONS_MAX, pushAllows, reviewSkillProblem, roomPushProblem, type PortfolioSettings, type PortfolioSettingsPatch } from "./types.js";
 import { assertHttpUrl, assertNtfyTopic, newNtfyTopic, pushSecrets, secretsFilePath, withPushSecrets } from "./push.js";
 import { createProjectFromFolder, listFolders, projectsRoot, resolveFolder, writeProjectLook, type FolderListing, type NewProjectReport, type NewProjectRequest, type ProjectLook } from "./newProject.js";
 import { setUpBoardProject, type SetUpResult } from "./setUpBoard.js";
@@ -269,7 +270,7 @@ export class LoopApi {
     setPersonaNameSource(() => this.store.readConfig().personaNames ?? {});
     this.waits = new WaitClock(stateDir);
     this.helpClaims = new HelpClaims(stateDir);
-    this.drafts = new ProjectDrafts(this.store, clock);
+    this.drafts = new ProjectDrafts(this.store, clock, boardStepKnown(this.store.stateDir));
     this.visions = new DeclaredVisions(this.store, (slug) => this.drafts.context(slug).consent.operator, clock);
     this.visionLedger = new VisionLedger(this.store.stateDir, () => this.visions.portfolio(), (slug) => this.store.readProject(slug) !== null, clock);
     this.visionCheckpoints = new VisionCheckpoints(this.store, this.visions, this.visionLedger, ARCADIA_VISION_SOURCES.project, recoverVision, clock);
@@ -376,12 +377,43 @@ export class LoopApi {
     });
   }
 
-  offDuty() {
-    return offDutyView(this.store.readCards(), this.clock());
+  offDuty(): OffDutyView {
+    return { ...offDutyView(this.store.readCards(), this.clock()), coverage: this.offDutyCoverage() };
   }
 
-  changeOffDuty(change: OffDutyChange) {
-    return changeOffDuty(this.store, change, this.clock());
+  changeOffDuty(change: OffDutyChange): OffDutyView {
+    return { ...changeOffDuty(this.store, change, this.clock()), coverage: this.offDutyCoverage() };
+  }
+
+  /** Read again each time: whether the worker watch is running and a channel could take an exception now. */
+  private offDutyCoverage(): OffDutyCoverage {
+    let config: LoopConfig;
+    try {
+      config = this.store.readConfig();
+    } catch {
+      // Unreadable settings can't stop the operator leaving; the view says the channels can't be checked.
+      return offDutyCoverage(this.store.lastWatchAt(), null, this.clock());
+    }
+    let workspace: string | null = null;
+    if (config.discord.enabled) {
+      try {
+        workspace = resolveWorkspace({ env: this.env }).workspacePath ?? null;
+      } catch {
+        // No workspace: Discord has no outbox, so it can't take a ping.
+      }
+    }
+    const backends = digestBackends(config, { stateDir: this.store.stateDir, workspace, report: () => undefined });
+    const choices = this.store.listProjectSlugs().map((slug) => {
+      try {
+        return this.store.readProject(slug)?.settings.push;
+      } catch {
+        // A damaged project file says nothing about its pings.
+        return undefined;
+      }
+    });
+    // With no project yet, a ping about the setup itself still follows the portfolio's channels.
+    const channel = backends.some((backend) => !choices.length || choices.some((choice) => pushAllows(choice, backend.name)));
+    return offDutyCoverage(this.store.lastWatchAt(), channel, this.clock());
   }
 
   /** Decisions that can wait, offered together at a natural break (decisionBreak.ts). */

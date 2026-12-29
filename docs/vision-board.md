@@ -287,8 +287,8 @@ unchecked instruction, "nothing of yours yet" while a worker runs, and only
 then a labelled guess from the pull request or a failed attempt; otherwise it
 is unknown.
 
-Ideas kept from the protected view now carry the step's task id or pull
-request as their ref (the host checks it; the words stay verbatim), so a
+Ideas kept from the protected view now carry the step's task id, pull
+request or board code as their ref (the host checks it; the words stay verbatim), so a
 "Next: …" said there becomes the record's next action.
 
 The host remembers the last ordinary step you open in the existing Cards
@@ -327,7 +327,10 @@ Both exceptions start unchecked for each window. **Confirmed product outages**
 can reach enabled channels outside quiet hours. **Broken Arcadia setup** can
 also reach them overnight. Outside off-duty windows the existing 10 PM to
 7 AM quiet-night policy applies as before. Exceptions need a running host,
-an enabled watch and a notification channel that can accept the ping.
+an enabled watch and a notification channel that can accept the ping. When
+the worker watch hasn't run for 20 minutes, or no channel is set up that a
+project may use, the closing summary and the off-duty screen say exceptions
+can't reach you right now, and why (`offDutyCoverage`).
 
 When you return, Operator opens one catch-up with recorded completions,
 current open loop requests, expired worker requests, exception attempts and

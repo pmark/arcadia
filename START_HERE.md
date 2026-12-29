@@ -156,7 +156,8 @@ When you return to an open tab or reload, Operator keeps its address and restore
 Choose **Off duty** in the header or under **More** to review what is still
 open, set a return time and choose any exceptions. Both exceptions start off.
 Arcadia holds ordinary loop pings until you return. A sleeping Mac cannot
-watch or send exceptions. When you return, **While you were off duty** shows
+watch or send exceptions, and the screen says so when exceptions can't reach
+you right now, with the reason. When you return, **While you were off duty** shows
 what finished, what still needs you, expired requests, exception pings and
 worker-watch gaps. **Back to work** closes that catch-up on your devices.
 
@@ -212,6 +213,8 @@ Focus shows the first pending request even without board steps. **Today's brief 
 To give one step your full attention, choose **Planned return** and press **Protect this focus**. **Check status** shows the other projects and when they come back, where recorded. Routine updates wait. A decision can interrupt for recorded customer harm now or a consequence before your return. Read why, when and what waiting costs, then use **Review decision** if you want to answer. **End focus** shows what waited and where the worker watch has unknown coverage.
 
 When something else pulls at you during a protected focus, press **Turn to something else**. Choose another of your steps or write the idea. One line says what it would set aside. Choose when the one that waits comes back, then **Keep it for later** or **Switch now**. A kept idea goes word for word to the project's back burner. If you change focus, the step you were on waits with its working record and says when it returns. **Back as you asked** shows it again at the end of the focus or on the Focus Board. **Pick it up** resumes it at the saved next action.
+
+Press **Keep an idea** during a protected focus and start it with "Next:" to set the step's exact next action. If the step can't be read, the box says the idea won't be linked to it.
 
 Choose **Off duty** inside a protected step to leave it ready for your return. After the catch-up, **Back to work** opens **Pick up here** with the exact next action. If you close the app with an ordinary step open, use **Resume** on the Focus Board to return to that step and its working record.
 

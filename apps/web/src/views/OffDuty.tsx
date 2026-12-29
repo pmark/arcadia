@@ -14,6 +14,19 @@ function nextMorning() {
 
 const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+/** What stops an exception reaching the operator right now, in plain words; empty when nothing recorded does. */
+function coverageProblems(coverage: OffDutyView["coverage"]): string[] {
+  if (!coverage) return [];
+  return [
+    ...(coverage.watching ? [] : [coverage.lastWatchAt
+      ? `Arcadia's watch isn't running. It last ran ${when(coverage.lastWatchAt)}.`
+      : "Arcadia's watch isn't running, and no earlier run is recorded."]),
+    ...(coverage.channel ? [] : [coverage.channel === null
+      ? "Arcadia's settings couldn't be read, so its notification channels can't be checked."
+      : "No notification channel can take a ping. Set one up in Settings."])
+  ];
+}
+
 function Items({ title, items, empty }: { title: string; items: OffDutyView["needsYou"]; empty: string }) {
   return <section>
     <h2>{title}</h2>
@@ -31,7 +44,8 @@ export function OffDuty({ view, close, onBackToWork, stale, passive }: {
   const [setup, setSetup] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const { run, busy, error } = useWrite();
-  const { period, needsYou, catchUp } = view;
+  const { period, needsYou, catchUp, coverage } = view;
+  const problems = coverageProblems(coverage);
   const title = catchUp ? "While you were off duty" : period ? "You're off duty" : "Go off duty";
   useEffect(() => { if (!passive) heading.current?.focus(); }, [title, passive]);
   const save = (change: OffDutyChange) => run((source) => {
@@ -70,10 +84,14 @@ export function OffDuty({ view, close, onBackToWork, stale, passive }: {
             <h2>What keeps going</h2>
             <p>Running workers can continue while the Mac is awake. Enabled checks and eligible automatic work keep their existing schedule and rules. Requests that need approval can still wait or expire.</p>
             <h2>What Arcadia can watch</h2>
+            {problems.length > 0 && <div role="status">
+              <p><strong>Exceptions can't reach you right now.</strong></p>
+              <ul>{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
+            </div>}
             <p>Coverage depends on the Mac staying awake, online and running Arcadia's watches. Arcadia can't check products or send exceptions from this Mac while it sleeps. It only watches products with checks set up.</p>
           </section>
           {period ? <>
-            <p>New loop pings wait until your return.{period.exceptions.length > 0 && ` You allowed pings for ${period.exceptions.map((kind) => kind === "fix-it" ? "broken setup" : "confirmed product outages outside quiet hours").join(" and ")}.`}</p>
+            <p>New loop pings wait until your return.{period.exceptions.length > 0 && ` You allowed pings for ${period.exceptions.map((kind) => kind === "fix-it" ? "broken setup" : "confirmed product outages outside quiet hours").join(" and ")}${problems.length ? ", but they can't reach you until the problem above is fixed" : ""}.`}</p>
             <button type="button" className="btn" disabled={busy || stale} onClick={() => void save({ returnNow: period.since })}>Return now</button>
           </> :
             <form className="stack" onSubmit={(event) => {

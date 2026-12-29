@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -134,4 +134,22 @@ it("lets the operator move the return time to now without losing the catch-up", 
   expect(api.changeOffDuty({ returnNow: period!.since })).toMatchObject({
     period: { returnAt: at(20).toISOString() }, catchUp: { finished: [{ title: "Checked the release" }] }
   });
+});
+
+it("says whether an exception could reach the operator now, from the watch and the channels", async () => {
+  const { api, deps, advance } = evening();
+  expect(api.offDuty().coverage).toEqual({ watching: false, lastWatchAt: null, channel: false });
+  await api.pollWorkers(deps);
+  api.store.updateConfig((config) => ({ ...config, push: { ...config.push, ntfy: { ...config.push.ntfy, enabled: true, topic: "arcadia-test" } } }));
+  expect(api.offDuty().coverage).toEqual({ watching: true, lastWatchAt: at(18).toISOString(), channel: true });
+  // The only project's pings are off, so no exception of its could be sent.
+  api.updateSettings("arcadia", { push: "quiet" });
+  expect(api.offDuty().coverage?.channel).toBe(false);
+  advance(at(17, 50));
+  expect(api.offDuty().coverage?.watching).toBe(false);
+  advance(at(18, 21));
+  const started = api.changeOffDuty({ returnAt: at(8, 0, 29).toISOString(), exceptions: ["fix-it"] });
+  expect(started.coverage).toEqual({ watching: false, lastWatchAt: at(18).toISOString(), channel: false });
+  writeFileSync(join(api.store.stateDir, "config.json"), "{");
+  expect(api.offDuty().coverage).toEqual({ watching: false, lastWatchAt: at(18).toISOString(), channel: null });
 });

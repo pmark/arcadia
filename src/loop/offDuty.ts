@@ -15,7 +15,24 @@ export interface OffDutyRecord {
 }
 
 interface Item { id: string; title: string; project: string; detail?: string }
+/** Whether an exception could reach the operator now: read from the host's records on every read, never promised. */
+export interface OffDutyCoverage {
+  /** The worker watch ran within its gap limit. */
+  watching: boolean;
+  /** When it last ran, or null when that isn't recorded. */
+  lastWatchAt: string | null;
+  /** At least one notification channel is set up and a project may use it; null when the settings can't be read. */
+  channel: boolean | null;
+}
+
+export function offDutyCoverage(lastWatchAt: string | null, channel: boolean | null, now: Date): OffDutyCoverage {
+  const age = lastWatchAt ? now.getTime() - Date.parse(lastWatchAt) : NaN;
+  return { watching: age >= 0 && age <= WATCH_GAP_MINUTES * 60_000, lastWatchAt, channel };
+}
+
 export interface OffDutyView {
+  /** Absent from an older host, which can't say. */
+  coverage?: OffDutyCoverage;
   period: Pick<OffDutyRecord, "since" | "returnAt" | "exceptions"> | null;
   needsYou: Item[];
   catchUp: { finished: Item[]; expired: Item[]; exceptions: Item[]; gaps: CoverageGap[] } | null;
