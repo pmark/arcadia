@@ -28,12 +28,16 @@ function Facts({ decision }: { decision: BreakDecision }) {
 
 /**
  * The decisions that waited, offered together at a natural break (F06): the
- * end of a focus, today's goal met, or the return from off duty. Each is
+ * end of a focus, today's goal met, or a return, from off duty or to a protected step. Each is
  * answered on its own card. Putting one off or leaving it open answers
  * nothing. Opening the break pings nobody.
  */
-export function DecisionBreak({ reason, breakKey, folded = false }: { reason: BreakReason; breakKey: string; folded?: boolean }) {
-  const [open, setOpen] = useState(!folded);
+export function DecisionBreak({ reason, breakKey, folded = false, focused = false }: {
+  reason: BreakReason; breakKey: string; folded?: boolean;
+  /** Beside a protected step: folded, and absent when nothing waited. */
+  focused?: boolean;
+}) {
+  const [open, setOpen] = useState(!folded && !focused);
   const [view, setView] = useState<DecisionBreakView | null>(null);
   const preview = useRead(`decision-break:${breakKey}`, (s) => s.decisionBreak?.() ?? Promise.resolve(null));
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
@@ -55,7 +59,9 @@ export function DecisionBreak({ reason, breakKey, folded = false }: { reason: Br
 
   const shown = view ?? preview.data ?? null;
   if (preview.state !== "reading" && !preview.data && !view) return null;
-  const count = shown ? shown.decisions.length : null;
+  // Folded, a decision another break already offered isn't announced again.
+  const count = !shown ? null
+    : open || shown.current?.key === breakKey ? shown.decisions.length : shown.decisions.filter(({ offeredAt }) => !offeredAt).length;
   const project = (slug: string) => portfolio.data?.projects.find((entry) => entry.slug === slug) ?? null;
   const openCards = cards.data ?? null;
   const putOff = (cardId: string, until: string) => void run(async (source) => {
@@ -65,10 +71,11 @@ export function DecisionBreak({ reason, breakKey, folded = false }: { reason: Br
   });
 
   if (!open) {
+    if (focused && !count) return null;
     return <section className="stack" aria-labelledby={heading}>
       <h2 id={heading}>{count === null ? "Decisions that can wait" : count === 0 ? "No decisions waited for this break" : `${count} ${count === 1 ? "decision waited" : "decisions waited"} for this break`}</h2>
       {!!count && <>
-        <p>They can wait until you choose more work. Nothing asks you about them meanwhile.</p>
+        <p>They can wait until you {focused ? "end this focus" : "choose more work"}. Nothing asks you about them meanwhile.</p>
         <button type="button" className="btn" onClick={() => setOpen(true)}>Look at them now</button>
       </>}
     </section>;

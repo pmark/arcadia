@@ -162,7 +162,8 @@ worker-watch gaps. **Back to work** closes that catch-up on your devices.
 
 Decisions that waited are offered together at a natural break. That means
 **Back from focus** after **End focus**, the goal-met screen (folded until
-you choose **Look at them now**) and the off-duty catch-up. Each shows its
+you choose **Look at them now**), the off-duty catch-up, and a return to a
+protected step after 15 minutes away (folded under the step). Each shows its
 Project, the recommendation and what happens, why it is asked, any deadline
 and the cost of waiting. Answer each on its own card, put it off for two
 hours or until tomorrow at 9:00 (it says when it comes back), or leave it

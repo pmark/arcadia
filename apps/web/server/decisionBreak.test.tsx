@@ -97,7 +97,8 @@ async function openApp(h: ReturnType<typeof host>, path = "#/focus") {
     await settle();
   };
   const section = (title: string) => node.querySelector<HTMLElement>(`section[aria-label="${title}"]`);
-  return { node, button, click, section, source };
+  const close = () => { act(() => root.unmount()); node.remove(); };
+  return { node, button, click, section, source, close };
 }
 
 it("offers the decisions that waited, across projects, when the operator ends a focus in the installed app", async () => {
@@ -160,4 +161,50 @@ it("folds the decisions behind today's goal met and offers them at the return fr
   expect(back.node.querySelector("h1")?.textContent).toBe("While you were off duty");
   expect(back.node.textContent).toContain("No decisions for this break");
   expect(back.node.textContent).toContain("1 still open, asked before, not asked again");
+});
+
+it("offers what waited, folded, on the return to a protected step, and doesn't ask it again when the focus ends", async () => {
+  const h = host();
+  h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 120, title: "" });
+  const first = await openApp(h);
+  expect(first.node.querySelector("h1")?.textContent).toBe("Write the release notes");
+  first.close();
+  h.advance(20);
+  const slot = h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+
+  const back = await openApp(h);
+  expect(back.node.textContent).toContain("Pick up here");
+  expect(back.node.querySelector("h1")?.textContent).toBe("Write the release notes");
+  expect(back.node.textContent).toContain("1 decision waited for this break");
+  expect(back.node.textContent).toContain("They can wait until you end this focus.");
+  expect(back.section("Keep the review slot?")).toBeNull();
+  // Nothing is offered or marked until the operator chooses to look.
+  expect(h.restart().listCards().find(({ id }) => id === slot.id)?.batchId).toBeNull();
+  await back.click("Look at them now");
+  expect(back.section("Keep the review slot?")?.textContent).toContain("Cost of waitingThe Monday review slot goes to another app.");
+  back.close();
+
+  // Reopening the same return is the same break, and leaving the decision open answered nothing.
+  h.advance(1);
+  const again = await openApp(h);
+  await again.click("Look at them now");
+  expect(h.restart().store.readCards().decisionBreak?.offered).toHaveLength(1);
+  expect(h.restart().listCards().find(({ id }) => id === slot.id)).toMatchObject({ answer: null, batchId: "decision-break" });
+  await again.click("Back on it");
+  expect(again.node.textContent).not.toContain("for this break");
+  await again.click("End focus");
+  expect(again.node.textContent).toContain("No decisions for this break");
+  expect(again.node.textContent).toContain("1 still open, asked before, not asked again");
+});
+
+it("shows nothing about decisions on a return to a protected step when another break already offered them", async () => {
+  const h = host();
+  h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+  h.restart().changeDecisionBreak({ offer: "focus-ended", key: "focus-ended:earlier" });
+  h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 120, title: "" });
+  (await openApp(h)).close();
+  h.advance(20);
+  const back = await openApp(h);
+  expect(back.node.textContent).toContain("Pick up here");
+  expect(back.node.textContent).not.toContain("for this break");
 });

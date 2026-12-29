@@ -348,7 +348,7 @@ an observed check.
 ## Decisions at natural breaks in the live app (F06)
 
 The installed app now gathers open decisions that can wait, from every one
-of the operator's Projects, and offers them together at three natural
+of the operator's Projects, and offers them together at four natural
 breaks:
 
 - **End focus.** **Back from focus** lists them under "N decisions for this
@@ -357,6 +357,11 @@ breaks:
   folded. **Look at them now** opens them, and nothing is offered until
   then. Meeting the goal still ends the day's asks.
 - **Back from off duty.** The catch-up shows them first.
+- **Back to a protected step.** After 15 minutes away, **Pick up here** keeps
+  the step in front. Below it, one folded line says how many decisions
+  waited, and **Look at them now** opens them. With none, nothing shows.
+  **Back on it** puts the line away. A decision another break already offered
+  isn't counted again.
 
 Each decision shows its Project, the recommendation and what happens with
 it, why it is asked, its deadline and its cost of waiting. A missing record
@@ -382,10 +387,10 @@ The answers are the cards' own. Code: `src/loop/decisionBreak.ts`,
 replays a focus across two Projects through the real loop and notifier, with
 one urgent ping and none after. `apps/web/server/decisionBreak.test.tsx` takes
 the installed app's handler and HTTP client with isolated host records
-through End focus, goal met and the off-duty return.
+through End focus, goal met, the off-duty return and the return to a
+protected step.
 
-Not built yet: a return to a protected focus after 15 minutes away isn't
-treated as a break. The off-duty return still sends its usual digest if the
+Not built yet: the off-duty return still sends its usual digest if the
 host's watch reaches the return time before the operator opens the app. Use
 on the operator's phone with real decisions still needs an observed check.
 

@@ -97,6 +97,8 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         {done && <p>It is marked done. Its focus holds until you end it.</p>}
         {step?.detail && <Markdown text={step.detail} compact />}
         <WorkingRecordView working={working} />
+        {/* A return is a natural break (F06): what waited is offered folded, under the step. */}
+        {working.returning && onEnd && !stale && <DecisionBreak reason="returned" breakKey={`returned-focus:${focus.since}:${working.lastHere}`} focused />}
         <section className="stack" aria-label="Why this one">
           <h2 className="t-label">The outcome it serves</h2>
           {project.state === "reading" && !project.data ? <p>Reading the plan…</p>
