@@ -74,6 +74,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await page.goto(home);
       await show.click();
       await expect(page.getByRole("dialog").getByRole("heading", { name: LISTEN })).toBeVisible();
+      await expect.poll(() => host.api.resumeStep()).toEqual({ code: host.step.code, title: LISTEN });
       await page.reload();
       await expect(page.getByRole("dialog").getByRole("heading", { name: LISTEN })).toBeVisible();
 
@@ -116,7 +117,8 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await zen.getByRole("link", { name: "Resume draft" }).click();
       await expect(field).toHaveValue(draft);
       await expect(zen.getByRole("button", { name: "Next" })).toBeEnabled();
-      expect(host.writes.every(({ path, status }) => path === "/api/v1/pair/accept" && status === 503)).toBe(true);
+      const expectedWrites = [{ path: "/api/v1/pair/accept", status: 503 }, { path: "/api/v1/resume-step", status: 200 }];
+      expect(host.writes.filter((write) => !expectedWrites.some(({ path, status }) => write.path === path && write.status === status))).toEqual([]);
       expect(host.workerStarts()).toBe(0);
     } finally {
       await phone.close();

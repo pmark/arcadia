@@ -330,6 +330,11 @@ export const ROUTES = {
     return s.setFocusChoice(str(b, "id", 512));
   } },
   protectedFocus: { method: "GET", path: "/protected-focus", call: (s) => s.protectedFocus?.() ?? Promise.resolve(null) },
+  resumeStep: { method: "GET", path: "/resume-step", call: (s) => s.resumeStep?.() ?? Promise.resolve(null) },
+  rememberStep: { method: "POST", path: "/resume-step", call: (s, _p, _q, b) => {
+    if (!s.rememberStep) throw new OperatorError("unavailable", "This host can't keep a step to resume.");
+    return s.rememberStep(str(b, "code", 200), str(b, "project", 200));
+  } },
   dailyGoal: { method: "GET", path: "/daily-goal", call: (s) => s.dailyGoal?.() ?? Promise.resolve(null) },
   decisionBreak: { method: "GET", path: "/decision-break", call: (s) => s.decisionBreak?.() ?? Promise.resolve(null) },
   changeDecisionBreak: { method: "POST", path: "/decision-break", call: (s, _p, _q, b) => {

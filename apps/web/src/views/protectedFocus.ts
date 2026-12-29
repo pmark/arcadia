@@ -1,5 +1,6 @@
 import type { Board, BoardStep, DecisionCard, FocusView, LoopProject, Persona, Portfolio, ProjectWorkStatus, RankedWork } from "../contract/operator.ts";
 import type { ProtectedFocus } from "../client/protectedFocus.ts";
+import type { FocusTarget } from "../../../../src/loop/focusFirewall.ts";
 import { isStepDone } from "../design/status.ts";
 import { wakeSentence } from "../components/BackBurner.tsx";
 
@@ -9,7 +10,7 @@ import { wakeSentence } from "../components/BackBurner.tsx";
  */
 
 /** The loop task behind a protected step or task (the same match src/loop/board.ts uses). */
-function taskFor(focus: ProtectedFocus, step: BoardStep | null, project: LoopProject | null) {
+function taskFor(focus: FocusTarget, step: BoardStep | null, project: LoopProject | null) {
   if (!project) return null;
   if (focus.kind === "task") return project.tasks.find((task) => task.id === focus.id) ?? null;
   const id = step?.planTask ?? step?.taskId ?? step?.task?.id ?? null;
@@ -19,7 +20,7 @@ function taskFor(focus: ProtectedFocus, step: BoardStep | null, project: LoopPro
 export type Serves = { kind: "plan"; plan: string; outcome: string } | { kind: "unknown"; why: string };
 
 /** The outcome the plan holding this work serves. The Focus Board's own holding plan is not a plan the operator wrote. */
-export function servesOutcome(focus: ProtectedFocus, step: BoardStep | null, project: LoopProject | null): Serves {
+export function servesOutcome(focus: FocusTarget, step: BoardStep | null, project: LoopProject | null): Serves {
   if (!project) return { kind: "unknown", why: "The project's plans couldn't be read, so the outcome this serves is unknown." };
   const task = taskFor(focus, step, project);
   const plan = task ? project.plans.find((entry) => entry.id === task.planId) : undefined;

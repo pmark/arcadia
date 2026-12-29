@@ -1467,6 +1467,8 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
+  resumeStep?(): Promise<{ code: string; title: string } | null>;
+  rememberStep?(code: string, project: string): Promise<{ code: string }>;
   dailyGoal?(): Promise<import("../../../../src/loop/dailyGoal.ts").DailyGoal | null>;
   decisionBreak?(): Promise<import("../../../../src/loop/decisionBreak.ts").DecisionBreakView | null>;
   changeDecisionBreak?(change: import("../../../../src/loop/decisionBreak.ts").DecisionBreakChange): Promise<import("../../../../src/loop/decisionBreak.ts").DecisionBreakView>;

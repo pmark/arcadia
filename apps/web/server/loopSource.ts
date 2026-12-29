@@ -101,6 +101,8 @@ const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/w
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
+  resumeStep?: import("../../../src/loop/api.ts").LoopApi["resumeStep"];
+  rememberStep?: import("../../../src/loop/api.ts").LoopApi["rememberStep"];
   offDuty?: import("../../../src/loop/api.ts").LoopApi["offDuty"];
   changeOffDuty?: import("../../../src/loop/api.ts").LoopApi["changeOffDuty"];
   decisionBreak?: import("../../../src/loop/api.ts").LoopApi["decisionBreak"];
@@ -628,6 +630,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       offDuty: () => Promise.resolve().then(() => guard(() => api.offDuty!())),
       changeOffDuty: (change: Parameters<NonNullable<OperatorSource["changeOffDuty"]>>[0]) =>
         Promise.resolve().then(() => guard(() => api.changeOffDuty!(change)))
+    } : {}),
+    ...(api.resumeStep && api.rememberStep ? {
+      resumeStep: () => Promise.resolve().then(() => guard(() => api.resumeStep!())),
+      rememberStep: (code: string, project: string) => Promise.resolve().then(() => guard(() => api.rememberStep!(code, project)))
     } : {}),
     ...(api.decisionBreak && api.changeDecisionBreak ? {
       decisionBreak: () => Promise.resolve().then(() => guard(() => api.decisionBreak!())),
