@@ -27,10 +27,8 @@ import { dirname } from "node:path";
 import {
   DEFAULT_FLOW_SETTINGS,
   archiveCase,
-  DRAFT_QUIET_MS,
   escalate,
   holdEscalation,
-  LEFT_DRAFT,
   LEFT_DRAFT_HOLD,
   dropOldLanded,
   noteLanded,
@@ -264,7 +262,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       problems.push(`Checking Arcadia Way updates failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     const unread: string[] = [];
-    const found: { pr: OpenPr; review: FlowReview; fixing: boolean; slug: string | null }[] = [];
+    const found: { pr: OpenPr; review: FlowReview; fixing: boolean; working: boolean; slug: string | null }[] = [];
     for (const repo of repos) {
       let open: OpenPr[];
       try {
@@ -278,7 +276,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       for (const pr of open) {
         const review = toFlowReview(opts.reviews.status(requestFor(slug ?? "", pr)));
         const fixing = slug ? opts.api.prFixing(slug, pr) : false;
-        found.push({ pr, review, fixing, slug });
+        found.push({ pr, review, fixing, working: !!slug && pr.draft && opts.api.prDraftAuthor?.(slug, pr) === "working", slug });
       }
     }
     // What left the list was merged or closed somewhere else, such as on GitHub: only a merge read back counts as one.
@@ -324,38 +322,33 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         await opts.pulls.rerunChecks(pr.repo, pr.headSha).catch((error: unknown) => opts.onLog?.(`PR flow: couldn't re-run checks on ${pr.repo}#${pr.number}: ${error instanceof Error ? error.message : String(error)}`));
       }
       if (!pr.draft || !slug || drafted.has(once)) continue;
-      const why = readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null, pr.review, at);
-      if (why) {
-        try {
-          if (why === LEFT_DRAFT) {
-            ledger.leftDrafts = [...new Set([...(ledger.leftDrafts ?? []), prKey(pr)])];
-            // On record before it is ready, so a sweep cut short here can't leave one that Arcadia merges by itself.
-            opts.api.savePrFlowLedger({ ...opts.api.prFlowLedger(), leftDrafts: ledger.leftDrafts });
-          }
-          await opts.pulls.markReady(pr.repo, pr.number);
-          drafted.add(once);
-          resweepSoon = true;
-          record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
-          await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.${why === LEFT_DRAFT ? " Its merge stays yours." : ""}`);
-        } catch (error) {
-          opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
-          const refusals = (draftRefusals.get(once) ?? 0) + 1;
-          draftRefusals.set(once, refusals);
-          if (refusals >= 3) {
-            drafted.add(once);
-            await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
-          }
-        }
-      } else if (at.getTime() - Date.parse(pr.updatedAt) >= DRAFT_QUIET_MS && opts.api.prDraftAuthor?.(slug, pr) !== "working") {
+      // One Arcadia marked ready before and that is a draft again was put back on purpose.
+      const why = ledger.readied?.includes(prKey(pr)) ? null : readyDraftReason(pr, opts.api.prDraftAuthor?.(slug, pr) ?? null);
+      if (!why) continue;
+      try {
+        await opts.pulls.markReady(pr.repo, pr.number);
         drafted.add(once);
-        await note(slug, `${pr.repo}#${pr.number} “${pr.title}” has been a draft for over a day with nobody working on it, so review and merge skip it. Mark it ready, or close it if you no longer want it.`);
+        ledger.readied = [...(ledger.readied ?? []), prKey(pr)];
+        resweepSoon = true;
+        record({ move: "ready", by: "arcadia", repo: pr.repo, number: pr.number, headSha: pr.headSha, outcome: "done" });
+        await note(slug, `Marked ${pr.repo}#${pr.number} “${pr.title}” ready for review, because ${why}. It now gets its fixes, review and checks like any other.`);
+      } catch (error) {
+        opts.onLog?.(`PR flow: couldn't mark ${pr.repo}#${pr.number} ready: ${error instanceof Error ? error.message : String(error)}`);
+        const refusals = (draftRefusals.get(once) ?? 0) + 1;
+        draftRefusals.set(once, refusals);
+        if (refusals >= 3) {
+          drafted.add(once);
+          await note(slug, `${pr.repo}#${pr.number} “${pr.title}” is still a draft: ${why}, but GitHub refused three times to mark it ready. Mark it ready there, or close it.`);
+        }
       }
     }
 
     // Keep review moving: start one per head that needs it, a few at a time.
-    let reviewing = prs.filter((pr) => pr.stage === "reviewing").length;
+    let reviewing = prs.filter((pr) => pr.review.state === "running").length;
     for (const pr of prs) {
-      if (pr.stage !== "needs-review" || reviewing >= maxReviews) continue;
+      // A quiet draft is reviewed as it is, so the operator decides on it with the review in hand.
+      const quiet = pr.draft && pr.move === "ready" && pr.review.state === "none";
+      if ((pr.stage !== "needs-review" && !quiet) || reviewing >= maxReviews) continue;
       const slug = slugOf.get(prKey(pr));
       const once = `${prKey(pr)}@${pr.headSha}`;
       if (!slug || autoReviewed.has(once)) continue;
@@ -549,6 +542,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     const left = ledger.leftDrafts?.filter((key) => key in ledger.prs);
     if (left?.length) ledger.leftDrafts = left;
     else delete ledger.leftDrafts;
+    const readied = ledger.readied?.filter((key) => key in ledger.prs);
+    if (readied?.length) ledger.readied = readied;
+    else delete ledger.readied;
     opts.api.savePrFlowLedger(ledger);
     if (ping && !quiet && opts.ping) {
       try {

@@ -181,7 +181,7 @@ Done means merged, so nothing ready may sit unmerged. The operator app's host pr
 | needs-fix | failing checks, conflicts, behind, a blocking review, or GitHub blocks it | Ellis: fix, on the pull request's own branch (a task in the project's paused "PR flow" plan) |
 | needs-review | no passing independent review of the current head | Sage: the sweep starts one, once per head, two at a time |
 | reviewing / checking | a review or the checks are running | wait |
-| draft | still a draft | its author. After a day untouched, Arcadia marks it ready so fixes, review and checks move it (not one whose title says to wait, whose worker is still on it, or from a fork). Nobody said it was finished, so its merge stays the operator's |
+| draft | still a draft | its author. One that says why it waits, in its title or its description (`draftHold` in `src/loop/notBuilt.ts`), stays a draft with that sentence shown. One nobody has touched for a day that gives no reason is reviewed as it is and listed with a recommendation under "Quiet drafts" in the merge sheet, without a card or a ping; the operator's Get it moving marks it ready. Arcadia marks ready only what its own finished worker left, and never one that was put back to draft. Whoever marks a held or quiet draft ready, its merge stays the operator's |
 | ready | reviewed at this head, green, merges cleanly | **the operator: merge** |
 | stale | untouched for 7 days | **the operator**: get it moving (mark the draft ready, fix or review). Archive (close, branch kept) is recommended only when the base branch already has the content of every file it changes (`archiveCase`), with that reason shown; otherwise the sheet says how much would be set aside and offers a quiet Archive anyway |
 
@@ -236,7 +236,7 @@ The operator hears about a stuck task only when Arcadia can't clear it, or when 
 | The operator had accepted it, or it was stood down | It is set aside | Never |
 | The operator chose to leave it for now ("Keep it open for now", or an option a worker marked `hold`) | Nothing starts. The task waits, off every list of things to do, until the operator starts it (`src/loop/hold.ts`) | Never |
 | A finished worker left its pull request a draft | The PR flow marks it ready two hours later, so conflicts, review and checks move it like any other | Never |
-| A session outside the loop left its pull request a draft | The PR flow marks it ready after a day untouched | To merge it |
+| A session outside the loop left its pull request a draft | After a day untouched the PR flow reviews it and lists it under "Quiet drafts" in the merge sheet, unless it says why it waits | To say it is finished, then to merge it |
 | GitHub refuses to start checks (the account's billing) | No fix worker. One setup card for every pull request it holds, and Arcadia asks GitHub to run the checks again every hour | Once: the payment is the operator's |
 | A deploy was refused before it began (`Deployment did not start`) | Whoever pressed Launch is told why at once, and the step goes back to the deploys waiting. No card | Never |
 | Money, a sign-in, a missing key, a wrong or changed step | Nothing | At once |

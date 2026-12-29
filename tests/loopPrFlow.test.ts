@@ -85,11 +85,23 @@ describe("classifyPr", () => {
     expect(classifyPr(pr({ checks: "pending", mergeableState: "unstable" }), pass, NOW).stage).toBe("checking");
     expect(classifyPr(pr({ draft: true }), pass, NOW).owner).toBe("author");
   });
+  it("offers a quiet draft with its review, and leaves one that says why it waits alone at any age", () => {
+    const day = { draft: true, updatedAt: minutesBefore(25 * 60) };
+    expect(classifyPr(pr(day), { state: "none" }, NOW)).toMatchObject({ stage: "draft", owner: "author", move: "ready", why: expect.stringContaining("reviews it first") });
+    expect(classifyPr(pr(day), pass, NOW).why).toContain("passed its review. Recommended: get it moving.");
+    expect(classifyPr(pr({ ...day, updatedAt: minutesBefore(60) }), pass, NOW).move).toBe("wait");
+    // The review's own comment touches it: at the same head it stays offered.
+    expect(classifyPr(pr({ ...day, updatedAt: minutesBefore(1) }), pass, NOW, undefined, { left: true }).move).toBe("ready");
+    expect(classifyPr(pr(day), pass, NOW, undefined, { working: true }).move).toBe("wait");
+    for (const age of [1, 25 * 60, 40 * 24 * 60]) {
+      expect(classifyPr(pr({ draft: true, updatedAt: minutesBefore(age), hold: "Draft until Dana has played it." }), pass, NOW, undefined, { left: true })).toMatchObject({ stage: "draft", owner: "author", move: "wait", why: "Held on purpose: “Draft until Dana has played it.”" });
+    }
+  });
   it("never proposes archiving for age alone: an old one says what would get it moving", () => {
     const old = { updatedAt: minutesBefore(8 * 24 * 60) };
     const none: FlowReview = { state: "none" };
-    expect(classifyPr(pr({ ...old, draft: true }), pass, NOW)).toMatchObject({ stage: "stale", move: "ready", owner: "operator", why: "Untouched for 8 days. Still a draft." });
-    expect(classifyPr(pr({ ...old, draft: true, title: "WIP: export" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
+    expect(classifyPr(pr({ ...old, draft: true }), pass, NOW)).toMatchObject({ stage: "stale", move: "ready", owner: "operator", why: expect.stringContaining("Untouched for 8 days. Nobody is working on this draft") });
+    expect(classifyPr(pr({ ...old, draft: true, title: "WIP: export" }), pass, NOW)).toMatchObject({ stage: "draft", owner: "author", move: "wait" });
     expect(classifyPr(pr({ ...old, draft: true, headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
     expect(classifyPr(pr({ ...old, mergeableState: "dirty" }), pass, NOW)).toMatchObject({ stage: "stale", move: "fix" });
     expect(classifyPr(pr({ ...old, mergeableState: "dirty", headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ stage: "stale", move: "wait" });
