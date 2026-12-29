@@ -173,12 +173,16 @@ describe("live product health using release watches", () => {
   });
 
   it("raises a delisting when a line of the release record can't be read, or an older recovery shows the app was listed", async () => {
-    for (const evidence of ["damaged record", "older recovery"]) {
+    for (const evidence of ["damaged record", "older recovery", "older healthy check"]) {
       const { api, store, sample, recorded } = healthFixture();
       if (evidence === "older recovery") {
         store.app = null;
         for (const minute of [0, 1, 10]) await sample(minute);
         store.app = { version: "2.0", releasedAt: null, notes: null, url: null };
+        const { appsSeen: _none, ...older } = await sample(11);
+        writeFileSync(path.join(api.store.stateDir, "product-health.json"), JSON.stringify(older));
+      }
+      if (evidence === "older healthy check") {
         const { appsSeen: _none, ...older } = await sample(11);
         writeFileSync(path.join(api.store.stateDir, "product-health.json"), JSON.stringify(older));
       }
@@ -374,6 +378,9 @@ describe("live product health using release watches", () => {
       store.app = null;
       for (const minute of [5, 10, 15]) await sample(minute);
       const send = () => notifyProductOutages({ store: api.store, notify }, new Date("2026-12-21T18:15:00Z"));
+      // A send that never settles leaves the other outage unclaimed, for the next check.
+      void notifyProductOutages({ store: api.store, notify: (batch, cards) => { notify(batch, cards); return new Promise(() => {}); } }, new Date("2026-12-21T18:15:00Z"));
+      expect(api.listCards({ open: true }).filter((card) => card.batchId === null)).toHaveLength(1);
       await send();
       await send();
       expect(pings).toHaveLength(2);

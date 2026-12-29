@@ -89,7 +89,6 @@ async function connected(url: string, read: ReleaseReaders["site"]): Promise<boo
 export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<HealthRecord> {
   const { stateDir } = store;
   const watches = projects.flatMap((project) => (project.releases ?? []).map((watch) => ({ project: project.slug, watch })));
-  const released = releasedApps(stateDir);
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
     const found = await problemWith(watch, readers);
     const control = CONTROL_SITES.find((url) => watch.kind !== "site" || new URL(watch.url).hostname !== new URL(url).hostname)!;
@@ -104,6 +103,19 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
   return withFileLock(file, () => {
     const record = readProductHealth(stateDir);
     let changed = false;
+    // Read after the slow public reads, so a release recorded meanwhile counts.
+    const released = releasedApps(stateDir);
+    // Every listing found this round counts before any missing one is judged.
+    const listed = samples.filter(({ app, found }) => app && found === null).map(({ channel }) => channel);
+    // A record from before appsSeen kept only "no failure" for an app it had found listed.
+    const legacy = record.appsSeen ? [] : samples.filter(({ project, channel, app }) => app
+      && record.checks[watchKey(project, channel)]?.failure === null
+      && !record.problems.some((entry) => entry.channel === channel && !entry.endedAt)).map(({ channel }) => channel);
+    const appsSeen = [...new Set([...(record.appsSeen ?? []), ...listed, ...legacy])];
+    if (!record.appsSeen || appsSeen.length !== record.appsSeen.length) {
+      record.appsSeen = appsSeen;
+      changed = true;
+    }
     for (const [key, check] of Object.entries(record.checks)) {
       if (check.failure && check.at < at && titles.has(key.split(" ", 1)[0]) && !sampled.has(key)) {
         record.checks[key] = { at, failure: null };
@@ -119,13 +131,9 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       }
     }
     for (const { project, channel, app, found, control } of samples) {
-      if (app && found === null && !record.appsSeen?.includes(channel)) {
-        record.appsSeen = [...(record.appsSeen ?? []), channel];
-        changed = true;
-      }
       // An app that never launched has nothing to break and no customer to affect.
       // A problem that ended by recovery is a check that found the app listed.
-      const seen = record.appsSeen?.includes(channel) || record.problems.some((entry) => entry.channel === channel && entry.endedAt && !entry.endedReason);
+      const seen = appsSeen.includes(channel) || record.problems.some((entry) => entry.channel === channel && entry.endedAt && !entry.endedReason);
       const neverLive = app && found !== null && released !== null && !released.has(channel) && !seen;
       const reason = neverLive ? null : found;
       const key = watchKey(project, channel);

@@ -75,7 +75,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         <p className="t-label">Protected focus · {projectTitle} · since {whenWords(focus.since)}</p>
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
         <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
-        {alert && stale && <p>This couldn't be refreshed, so it may have changed.</p>}
+        {alert && stale && <p role="status">This couldn't be refreshed, so it may have changed.</p>}
         {alert && [alert, ...(more ?? [])].map((entry) => {
           const card = cardsRead?.find(({ id }) => id === entry.cardId);
           return <Fragment key={entry.cardId}>
@@ -157,11 +157,11 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
 }
 
 /** Keep a shared room screen quiet without revealing the focus or the decision. */
-export function PassiveFocus({ urgent }: { urgent: boolean }) {
+export function PassiveFocus({ urgent, stale }: { urgent: boolean; stale?: boolean }) {
   return <Scope kind="portfolio" brand={null} className="protected-focus">
     <main className="protected-focus-body stack">
       <h1>Protected focus</h1>
-      {urgent && <p>Check Operator. Something needs you now.</p>}
+      {urgent && <p>Check Operator. Something needs you now.{stale && " This couldn't be refreshed, so it may have changed."}</p>}
     </main>
   </Scope>;
 }

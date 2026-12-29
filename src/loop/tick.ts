@@ -1657,13 +1657,19 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
   const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
-  const batches = deps.store.updateCards((file) => {
-    if (dailyGoalHolds(file, now)) return [];
-    const focus = file.focus;
-    if (!focus) return [batchPending(file, now, isOutage)];
-    return focusAlerts(focus, [], file.cards).filter(undelivered(file)).map((alert) => claimFocusAlert(file, focus, alert, now));
-  });
-  for (const batch of batches) await deliverDigest(deps, batch, () => now);
+  // Each is claimed just before its own send, so a stop part-way leaves the rest to a later check.
+  const tried = new Set<string>();
+  for (;;) {
+    const batch = deps.store.updateCards((file) => {
+      if (dailyGoalHolds(file, now)) return null;
+      if (!file.focus) return batchPending(file, now, (card) => isOutage(card) && !tried.has(card.id));
+      const alert = focusAlerts(file.focus, [], file.cards).filter(undelivered(file)).find(({ cardId }) => !tried.has(cardId));
+      return alert ? claimFocusAlert(file, file.focus, alert, now) : null;
+    });
+    if (!batch) return;
+    for (const id of batch.cardIds) tried.add(id);
+    await deliverDigest(deps, batch, () => now);
+  }
 }
 
 async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: CardBatch | null, now: () => Date): Promise<void> {
