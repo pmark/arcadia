@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { raiseCard } from "./cards.js";
-import { channelOf, findVersion, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
+import { channelOf, findVersion, readReleaseRecord, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 
 export const PRODUCT_HEALTH_INTERVAL_MS = 5 * 60_000;
@@ -122,9 +122,48 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
   });
 }
 
+function readOutageReleases(stateDir: string): ReleaseEntry[] | null {
+  try {
+    return readReleaseRecord(stateDir);
+  } catch {
+    // A release record read failure must never suppress a confirmed alarm.
+    return null;
+  }
+}
+
+function lastChange(problem: ProductProblem, releases: ReleaseEntry[] | null): string {
+  if (!releases) return "The release record could not be read.";
+  const firstFailure = Date.parse(problem.firstSeenAt);
+  let latest: ReleaseEntry | undefined;
+  let latestAt = -Infinity;
+  for (const entry of releases) {
+    if (entry.project !== problem.project || entry.channel !== problem.channel) continue;
+    if (entry.kind !== "release" && entry.kind !== "rollback") continue;
+    const date = entry.firstUsableAt ?? entry.recordedAt;
+    if (typeof date !== "string") continue;
+    const time = Date.parse(date);
+    if (time >= latestAt && time <= firstFailure) {
+      latest = entry;
+      latestAt = time;
+    }
+  }
+  if (!latest) return "The release record has no known change for this product before the outage.";
+
+  const when = new Date(latestAt).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const previous = typeof latest.previous === "string" ? latest.previous : null;
+  const change = latest.kind === "rollback"
+    ? `a rollback to version ${latest.version}${previous ? ` from ${previous}` : ""}`
+    : `version ${latest.version}${previous ? ` replacing ${previous}` : ""}`;
+  const notes = typeof latest.changes === "string" ? latest.changes.replace(/\s+/g, " ").trim() : "";
+  const detail = notes && notes !== `${previous} → ${latest.version}`
+    ? ` (${notes.length > 240 ? `${notes.slice(0, 239)}…` : notes})` : "";
+  return `The last recorded change before the outage was ${change}${detail} at ${when}.`;
+}
+
 /** Project the saved episodes into the existing request journal under the health lock. */
 function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: HealthRecord, at: string): void {
   if (!record.problems.length && !store.readCards().cards.some((card) => card.kind === "product-outage" && !card.answer)) return;
+  const releases = record.problems.some((problem) => !problem.endedAt && titles.has(problem.project)) ? readOutageReleases(store.stateDir) : [];
   store.updateCards((file) => {
     const existing = new Map(file.cards.filter((card) => card.kind === "product-outage").map((card) => [card.questionKey, card]));
     for (const problem of record.problems) {
@@ -137,14 +176,19 @@ function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: 
         continue;
       }
       const product = titles.get(problem.project);
-      if (card || !product) continue;
+      if (!product) continue;
+      const since = `${problem.firstSeenAt.slice(0, 10)} ${problem.firstSeenAt.slice(11, 16)} UTC`;
+      const body = `Customers are affected. ${problem.reason} First seen ${since}. ${lastChange(problem, releases)} The cause is unknown. Investigate now. Any deploy or rollback requires your approval.`;
+      if (card) {
+        if (!card.answer) card.body = body;
+        continue;
+      }
       const website = problem.channel.startsWith("site:");
       const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
-      const since = `${problem.firstSeenAt.slice(0, 10)} ${problem.firstSeenAt.slice(11, 16)} UTC`;
       raiseCard(file, {
         kind: "product-outage", project: problem.project, taskId: null, questionKey,
         title: `${product} ${website ? "website" : "App Store listing"} is having a problem`,
-        body: `Customers are affected. ${problem.reason} First seen ${since}.`,
+        body,
         links: website ? [endpoint] : [],
         outageSince: problem.firstSeenAt
       }, new Date(problem.confirmedAt));

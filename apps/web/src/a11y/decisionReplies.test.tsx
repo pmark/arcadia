@@ -26,21 +26,26 @@ function button(surface: Element, label: string) {
 }
 
 describe("one Decision reply in Focus and the room", () => {
-  it("shows a live outage in the room without a Seen button", () => {
+  it("shows the full outage request in Focus and the room without answer controls", () => {
     const source = createFixtureSource();
     const outage = {
       ...card, kind: "product-outage" as const, title: "Example website is having a problem",
-      body: "Customers are affected. HTTP 503.", questionKey: "product-outage:example", options: [], plain: undefined
+      body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:00 UTC. The last recorded change before the outage was version a2 replacing a1 at 2026-12-21 17:50 UTC. The cause is unknown. Investigate now. Any deploy or rollback requires your approval.",
+      questionKey: "product-outage:example", options: [], plain: undefined
     };
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() => root!.render(
       <SourceProvider source={source} pollMs={0}>
+        <DecisionCardView card={outage} compact />
         <ThreadCard card={outage} asker="ellis" people={[]} />
       </SourceProvider>
     ));
-    const thread = document.querySelector(".thread-card")!;
-    expect(thread.textContent).toContain(outage.body);
-    expect(thread.querySelector('[aria-label="Seen"]')).toBeNull();
+    const surfaces = document.querySelectorAll("article.card-surface, article.thread-card");
+    expect(surfaces).toHaveLength(2);
+    for (const surface of surfaces) {
+      expect(surface.textContent).toContain(outage.body);
+      expect(surface.querySelector('[aria-label="Seen"], .options, .btn-answer')).toBeNull();
+    }
   });
 
   it("requires a fresh choice when another permission card replaces the current card", () => {

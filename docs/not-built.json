@@ -5,7 +5,7 @@
       "id": "NB-live-product-response",
       "asked": "If a website or app your customers use stops working, Arcadia notices, treats it as the most important thing, and starts finding out why.",
       "askedSource": "Notice when a live product breaks, Plan outcome",
-      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom and first failed sample. They use the existing alerts and close on recovery.",
+      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom, first failed sample and last recorded change when available. They say the cause is unknown, recommend investigating now, use the existing alerts and close on recovery.",
       "missing": "Automatically starting an investigation after a confirmed outage.",
       "status": "open"
     },
