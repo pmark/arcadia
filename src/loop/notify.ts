@@ -193,14 +193,14 @@ export function loopReturnPinger(config: LoopConfig, options: LoopNotifierOption
 }
 
 /** The digest notifier for ticks and the app's worker watch, or undefined when nothing is switched on. */
-export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOptions): ((batch: CardBatch, cards: DecisionCard[]) => Promise<void>) | undefined {
+export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOptions): ((batch: CardBatch, cards: DecisionCard[]) => Promise<boolean>) | undefined {
   const backends = digestBackends(config, options);
   if (!backends.length) return undefined;
   return async (batch, cards) => {
     const routes = digestRoutes(backends, cards, options.roomPush);
     if (!routes.length) {
       options.log?.(`Digest ${batch.id}: every card's project has its pings off; nothing sent`);
-      return;
+      return false;
     }
     // Backends that carry the same cards send one ping together; a project's own channel choice can split the digest.
     const groups = new Map<string, { cards: DecisionCard[]; backends: PushBackend[] }>();
@@ -211,11 +211,13 @@ export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOpti
       groups.set(key, group);
     }
     const failures: unknown[] = [];
+    let accepted = false;
     for (const group of groups.values()) {
       const ping = digestPing(batch, group.cards, config.appUrl);
       const what = `Digest ${batch.id} (${group.cards.length} card${group.cards.length === 1 ? "" : "s"}): "${ping.message}"`;
       try {
         const sent = await sendToAll(group.backends, ping);
+        accepted ||= group.backends.some(({ name }) => sent.includes(name));
         options.log?.(`${what} sent through ${sent.join(", ") || "nothing"}`);
       } catch (error) {
         // A partly sent digest is still logged, naming what went and what didn't.
@@ -224,5 +226,6 @@ export function loopDigestNotifier(config: LoopConfig, options: LoopNotifierOpti
       }
     }
     if (failures.length) throw failures[0];
+    return accepted;
   };
 }

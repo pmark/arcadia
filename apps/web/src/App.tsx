@@ -60,6 +60,7 @@ import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
 import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocus.tsx";
 import { DailyGoalRest } from "./views/DailyGoal.tsx";
+import { OffDuty } from "./views/OffDuty.tsx";
 import type { DailyGoal } from "../../../src/loop/dailyGoal.ts";
 import type { FocusRecap } from "./contract/operator.ts";
 
@@ -79,12 +80,20 @@ export function App({ labs = false }: { labs?: boolean }) {
   const overHttp = useOverHttp();
   const sharedFocus = useRead("protected-focus", (source) => source.protectedFocus?.() ?? Promise.resolve(null));
   const dailyGoal = useRead("daily-goal", (source) => source.dailyGoal?.() ?? Promise.resolve(null));
+  const offDuty = useRead("off-duty", (source) => source.offDuty?.() ?? Promise.resolve(null));
+  const [closing, setClosing] = useState(false);
+  const offDutySince = offDuty.data?.period?.since;
+  useEffect(() => { if (offDutySince) setClosing(false); }, [offDutySince]);
   const [ended, setEnded] = useState<{ since: string; recap: FocusRecap | null } | null>(null);
   const shared = sharedFocus.data?.period.since !== ended?.since ? sharedFocus.data : null;
   const focus = shared?.period ?? localFocus;
   const goal = dailyGoal.data ?? null;
+  if (overHttp && offDuty.state === "reading" && !offDuty.data) return <main aria-busy="true">Checking off-duty time…</main>;
+  const openOffDuty = offDuty.state === "ready" && offDuty.data ? () => setClosing(true) : undefined;
+  if (offDuty.data && (offDuty.data.period || closing)) return <OffDuty view={offDuty.data} close={() => setClosing(false)}
+    stale={offDuty.state === "error"} passive={place.name === "display"} />;
   if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
-  if (goal?.state === "met" && "title" in goal) return <DailyGoalRest goal={goal} passive={place.name === "display"} />;
+  if (goal?.state === "met" && "title" in goal) return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
   if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} close={() => setEnded({ ...ended, recap: null })} />;
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
@@ -121,7 +130,7 @@ export function App({ labs = false }: { labs?: boolean }) {
           <VoiceProvider enabled={labs || pairing}>
             <TalkProvider>
               <OutboxRunner />
-              <Shell labs={labs} paired={pairing} recap={recap} goal={goal} />
+              <Shell labs={labs} paired={pairing} recap={recap} goal={goal} onOffDuty={openOffDuty} />
             </TalkProvider>
           </VoiceProvider>
         </SessionProvider>
@@ -142,7 +151,7 @@ function ProjectIcons({ children }: { children: ReactNode }) {
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-function Shell({ labs, paired, recap, goal }: { labs: boolean; paired: boolean; recap: CatchUp; goal: DailyGoal | null }) {
+function Shell({ labs, paired, recap, goal, onOffDuty }: { labs: boolean; paired: boolean; recap: CatchUp; goal: DailyGoal | null; onOffDuty?: () => void }) {
   const place = usePlace();
   usePersonaNames();
   const newProject = useNewProject(place.name === "new");
@@ -171,7 +180,7 @@ function Shell({ labs, paired, recap, goal }: { labs: boolean; paired: boolean; 
       <Scope kind="portfolio" brand={portfolio.data?.brand ?? null} className="shell">
         <Scope kind="project" brand={brand} as="header" className="chrome">
           <Places />
-          <ChromeTools labs={labs} one={one} />
+          <ChromeTools labs={labs} one={one} onOffDuty={onOffDuty} />
         </Scope>
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name === "lab" && place.experiment ? `lab/${place.experiment}` : place.name}data-labs={labs ? "" : undefined}>
@@ -332,7 +341,7 @@ function Places() {
  * read-back, colour scheme, the remote) fold into one menu, so the places
  * never collide with them.
  */
-function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
+function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: boolean; onOffDuty?: () => void }) {
   // The one calm screen keeps every tool in the one menu, on a desk too.
   const narrow = usePhone();
   const phone = narrow || one;
@@ -354,7 +363,10 @@ function ChromeTools({ labs, one = false }: { labs: boolean; one?: boolean }) {
       {labs && <VoiceButtons readAloud={!phone} />}
       <BringToPhoneButton phone={phone} />
       <PairChip phone={phone} />
-      {phone ? <MoreMenu labs={labs} update={update} places={one} pairPhone={one && !narrow} /> : <SchemeSwitch />}
+      {phone ? <MoreMenu labs={labs} update={update} places={one} pairPhone={one && !narrow} onOffDuty={onOffDuty} /> : <>
+        {onOffDuty && <button type="button" className="btn btn-quiet" onClick={onOffDuty}>Off duty</button>}
+        <SchemeSwitch />
+      </>}
     </div>
   );
 }
@@ -414,7 +426,7 @@ function Weather() {
 }
 
 /** The phone header's menu: one button, a short list behind it. */
-function MoreMenu({ labs, update, places = false, pairPhone = false }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean; pairPhone?: boolean }) {
+function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean; pairPhone?: boolean; onOffDuty?: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -448,6 +460,7 @@ function MoreMenu({ labs, update, places = false, pairPhone = false }: { labs: b
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
           <UpdateButton update={update} menu />
+          {onOffDuty && <button type="button" className="btn btn-quiet menu-item" onClick={onOffDuty}>Off duty</button>}
           {pairPhone && <PairChip phone={false} unpairedOnly />}
           {places && (
             <>

@@ -752,6 +752,8 @@ export interface DecisionCard {
 }
 
 export interface CardAnswer {
+  /** The worker's request expired before an operator answer could reach it. */
+  expired?: true;
   optionId: string | null;
   note: string | null;
   answeredAt: string;
@@ -777,6 +779,7 @@ export interface CardBatch {
   /** One short line suitable for a phone notification. */
   headline: string;
   focusAlert?: import("./focusFirewall.js").FocusAlert;
+  offDutySince?: string;
 }
 
 /** What a worker reports back. */

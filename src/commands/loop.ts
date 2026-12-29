@@ -1060,7 +1060,7 @@ function digestNotifier(loopApi: LoopApi): NonNullable<TickDeps["notify"]> {
       log: (line) => process.stderr.write(`${line}\n`),
       roomPush: (slug) => loopApi.store.readProject(slug)?.settings.push
     });
-    if (notify) await notify(batch, cards);
+    return notify ? notify(batch, cards) : false;
   };
 }
 

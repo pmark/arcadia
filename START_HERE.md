@@ -153,6 +153,13 @@ While you type or dictate in the calm screen's box, nothing new moves in front o
 
 When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
+Choose **Off duty** in the header or under **More** to review what is still
+open, set a return time and choose any exceptions. Both exceptions start off.
+Arcadia holds ordinary loop pings until you return. A sleeping Mac cannot
+watch or send exceptions. When you return, **While you were off duty** shows
+what finished, what still needs you, expired requests, exception pings and
+worker-watch gaps. **Back to work** closes that catch-up on your devices.
+
 ### The room display
 
 For a screen that stays open in a room, open **Projects → Room display** (or go to `#/display`). It shows every project over the sky in a place that never moves. Up to nine get a tile each with mark, name, state in words and shape, current milestone as exact step counts, last verified advance and a separate heartbeat. Ten or more become one mark per project (a letter and two digits, the same on every device) with an index below. The strip at the top always gives exact totals: projects, how many are moving, and how many need you with their marks. Nothing on the display answers or marks anything read, and it never changes view by itself.

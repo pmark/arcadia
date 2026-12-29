@@ -45,7 +45,7 @@ export function DailyGoalPanel({ goal, suggestion }: { goal: DailyGoal; suggesti
   </section>;
 }
 
-export function DailyGoalRest({ goal, passive }: { goal: DailyGoal & { title: string }; passive: boolean }) {
+export function DailyGoalRest({ goal, passive, onOffDuty }: { goal: DailyGoal & { title: string }; passive: boolean; onOffDuty?: () => void }) {
   const { change, busy, error } = useGoalChange();
   return <Scope kind="portfolio" brand={null} className="protected-focus">
     <main className="protected-focus-body stack" aria-labelledby="goal-met">
@@ -54,6 +54,7 @@ export function DailyGoalRest({ goal, passive }: { goal: DailyGoal & { title: st
         <p>{goal.title}</p>
         <p>Requests will wait. Agents can keep working.</p>
         <button type="button" className="btn" disabled={busy} onClick={() => change({ day: goal.day, action: "continue" })}>See more work today</button>
+        {onOffDuty && <button type="button" className="btn" onClick={onOffDuty}>Off duty</button>}
         {error && <p role="alert">{error.message}</p>}
       </>}
     </main>
