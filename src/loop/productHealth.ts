@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { raiseCard } from "./cards.js";
-import { channelOf, findVersion, readReleaseRecord, recordFile as releaseFile, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
+import { channelOf, findVersion, readReleaseChecks, readReleaseRecord, recordFile as releaseFile, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 
 export const PRODUCT_HEALTH_INTERVAL_MS = 5 * 60_000;
@@ -42,10 +42,12 @@ export function readProductHealth(stateDir: string): HealthRecord {
 // Look at page headings, not incidental mentions in articles or scripts.
 const ERROR_HEADING = /^(?:[45]\d{2}\b|(?:error|page not found|not found|site not found|bad gateway|service unavailable|internal server error|access denied|just a moment|under maintenance|site under maintenance|coming soon|default web site page)\b)/i;
 
+const MISSING = "Missing from the App Store.";
+
 async function problemWith(watch: ReleaseWatch, readers: ReleaseReaders): Promise<string | null> {
   try {
     if (watch.kind === "app-store") {
-      return await readers.app(watch.bundleId, watch.country ?? "us") ? null : "Missing from the App Store.";
+      return await readers.app(watch.bundleId, watch.country ?? "us") ? null : MISSING;
     }
     const { status, body } = await readers.site(watch.url);
     if (status !== 200) return `HTTP ${status}.`;
@@ -105,6 +107,7 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
     let changed = false;
     // Read after the slow public reads, so a release recorded meanwhile counts.
     const released = releasedApps(stateDir);
+    const releaseChecks = readReleaseChecks(stateDir);
     // Every listing found this round counts before any missing one is judged.
     const listed = samples.filter(({ app, found }) => app && found === null).map(({ channel }) => channel);
     // A record from before appsSeen kept only "no failure" for an app it had found listed.
@@ -131,12 +134,14 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       }
     }
     for (const { project, channel, app, found, control } of samples) {
-      // An app that never launched has nothing to break and no customer to affect.
+      // An app that never launched has nothing to break and no customer to affect. That needs proof: the release
+      // check looked and found no listing, a readable record without the app, and no health check that found it.
       // A problem that ended by recovery is a check that found the app listed.
       const seen = appsSeen.includes(channel) || record.problems.some((entry) => entry.channel === channel && entry.endedAt && !entry.endedReason);
-      const neverLive = app && found !== null && released !== null && !released.has(channel) && !seen;
-      const reason = neverLive ? null : found;
       const key = watchKey(project, channel);
+      const looked = releaseChecks[key];
+      const neverLive = app && found !== null && !seen && released !== null && !released.has(channel) && looked?.ok === true && looked.version === null;
+      const reason = neverLive ? null : found;
       const previous = record.checks[key];
       // Concurrent runs can finish out of order. Ignore replays and older samples.
       if (previous && previous.at >= at) continue;
@@ -146,7 +151,8 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         : null;
       record.checks[key] = { at, failure: streak };
       changed = true;
-      if (active && reason === null) {
+      // A lookup that failed says nothing about the listing, so it closes nothing.
+      if (active && reason === null && !(neverLive && found !== MISSING)) {
         active.endedAt = at;
         if (neverLive) active.endedReason = "never-live";
       }

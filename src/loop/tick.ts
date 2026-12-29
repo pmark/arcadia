@@ -1674,7 +1674,11 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
   // Each is claimed just before its own send, so a stop part-way leaves the rest to a later check.
   const tried = new Set<string>();
+  const started = Date.now();
   for (;;) {
+    // A slow send can run into the night, or past the operator turning pings off.
+    const at = new Date(now.getTime() + Date.now() - started);
+    if (deps.notifyOn?.() === false || deps.quietNow?.(at)) return;
     const batch = deps.store.updateCards((file) => {
       const offDuty = activeOffDuty(file, now);
       if (offDuty) return claimOffDutyException(file, offDuty, now, (card) => isOutage(card) && !tried.has(card.id) && offDutyAllows(offDuty, card, false));

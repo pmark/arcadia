@@ -78,11 +78,14 @@ describe("live product health using release watches", () => {
       at(new Date(Date.UTC(2026, 11, 21, 18, minute)).toISOString());
       return api.checkProductHealth(healthReaders);
     }
-    /** A line of the release record: an app seen live. */
-    const recorded = (project: string, bundleId: string) => appendFileSync(recordFile(state), `${JSON.stringify({
+    /** What the release check keeps: a line for an app seen live, and its note that Trek's app has no listing. */
+    const notListed = () => writeFileSync(path.join(state, "release-checks.json"), JSON.stringify({
+      "trek app-store:com.example.trek": { at: "2026-12-21T17:00:00Z", ok: true, note: "Not on the App Store.", version: null }
+    }));
+    const recorded = (project: string, bundleId: string) => (notListed(), appendFileSync(recordFile(state), `${JSON.stringify({
       kind: "baseline", project, product: project, channel: `app-store:${bundleId}`, version: "1.0", previous: null, changes: null,
       firstUsableAt: null, recordedAt: "2026-12-21T08:00:00Z", evidence: { read: "test", at: "2026-12-21T08:00:00Z", saw: "1.0" }
-    })}\n`);
+    })}\n`));
     return { api, state, store, sample, asked, recorded, offline: () => { online = false; } };
   }
 
@@ -147,6 +150,25 @@ describe("live product health using release watches", () => {
     store.app = null;
     for (const minute of [0, 5, 10, 15]) expect((await sample(minute)).problems).toEqual([]);
     expect(api.listCards()).toEqual([]);
+  });
+
+  it("raises a missing app until the release check has looked for it, and never judges from a failed lookup", async () => {
+    const { api, state, store, sample, recorded } = healthFixture();
+    recorded("midi", "com.example.midi");
+    const checks = path.join(state, "release-checks.json");
+    const looked = readFileSync(checks, "utf8");
+    rmSync(checks);
+    store.app = null;
+    for (const minute of [0, 5, 10]) await sample(minute);
+    expect(api.listCards({ open: true })).toHaveLength(1);
+    writeFileSync(checks, looked);
+    store.app = new Error("Timed out.");
+    expect((await sample(15)).problems[0].endedAt).toBeNull();
+    store.app = null;
+    expect((await sample(20)).problems[0].endedReason).toBe("never-live");
+    store.app = new Error("Timed out.");
+    for (const minute of [25, 30, 35, 40]) await sample(minute);
+    expect(api.listCards({ open: true })).toEqual([]);
   });
 
   it("raises a delisting that only a health check, or another Project's record, had seen live", async () => {
@@ -381,6 +403,11 @@ describe("live product health using release watches", () => {
       // A send that never settles leaves the other outage unclaimed, for the next check.
       void notifyProductOutages({ store: api.store, notify: (batch, cards) => { notify(batch, cards); return new Promise(() => {}); } }, new Date("2026-12-21T18:15:00Z"));
       expect(api.listCards({ open: true }).filter((card) => card.batchId === null)).toHaveLength(1);
+      // Pings turned off just after a check starts stay off.
+      let on = true;
+      const before = pings.length;
+      await notifyProductOutages({ store: api.store, notify, notifyOn: () => on && !(on = false) }, new Date("2026-12-21T18:15:00Z"));
+      expect(pings).toHaveLength(before);
       await send();
       await send();
       expect(pings).toHaveLength(2);
