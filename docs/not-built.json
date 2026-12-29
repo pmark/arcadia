@@ -5,7 +5,7 @@
       "id": "NB-live-product-response",
       "asked": "If a website or app your customers use stops working, Arcadia notices, treats it as the most important thing, and starts finding out why.",
       "askedSource": "Notice when a live product breaks, Plan outcome",
-      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom and first failed sample. They use the existing alerts and close on recovery.",
+      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom, first failed sample and last recorded change when available. They say the cause is unknown, recommend investigating now, use the existing alerts and close on recovery.",
       "missing": "Automatically starting an investigation after a confirmed outage.",
       "status": "open"
     },
@@ -60,6 +60,21 @@
       "built": "The shared work snapshot carries what waits on each request by name, its minutes with their source, and what a pull request to review changes; the shared order, triage and the Project, Focus, Zen and Compass screens read them.",
       "missing": "The rover world's status reports don't read these facts yet: its files (apps/web/src/world, views/World.tsx, views/world.ts, views/One.tsx, client/oneScreen.ts) were being changed elsewhere and were out of bounds.",
       "status": "open"
+    },
+    {
+      "id": "NB-f07-unprotected-step",
+      "asked": "For the step the operator was on, keep a working record as it goes, so an abrupt close loses nothing",
+      "askedSource": "F07 · Pick up exactly where the operator stopped, acceptance criterion 1",
+      "built": "A protected focus (F01) keeps a working record of its step on this device as it goes and reopens on its next action and what changed since.",
+      "missing": "A step the operator only had open, without protecting it, keeps no record; the record isn't shared across the operator's devices.",
+      "status": "open"
+    }
+  ],
+  "reviewed": [
+    {
+      "file": "docs/vision-board.md",
+      "quote": "Not built yet: a step merely opened, without protecting it, keeps no record; the record isn't shared with the operator's other devices; and an idea kept from the Zen or world box carries no step.",
+      "why": "Covered by item NB-f07-unprotected-step."
     }
   ]
 }

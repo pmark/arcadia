@@ -12,7 +12,7 @@ import { LoopApi } from "../src/loop/api.js";
 import { batchPending, raiseCard } from "../src/loop/cards.js";
 import { digestPing, loopDigestNotifier } from "../src/loop/notify.js";
 import { quietNow } from "../src/loop/quietNights.js";
-import { findVersion, pageFingerprint, siteWatch, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseReaders } from "../src/loop/releases.js";
+import { appendReleaseEntry, findVersion, pageFingerprint, siteWatch, privateAddress, publicSiteProblem, readReleaseRecord, recordFile, refusePrivateName, releaseWatchesProblem, type AppReading, type ReleaseEntry, type ReleaseReaders } from "../src/loop/releases.js";
 import { notifyProductOutages } from "../src/loop/tick.js";
 
 const dirs: string[] = [];
@@ -163,6 +163,7 @@ describe("live product health using release watches", () => {
     const outage = cards.find((card) => card.kind === "product-outage")!;
     expect(outage).toMatchObject({ project: "ppn", title: "PPN website is having a problem", options: [], taskId: null });
     expect(outage.body).toContain("Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC.");
+    expect(outage.body).toContain("The release record has no known change for this product before the outage. The cause is unknown. Investigate now. Any deploy or rollback requires your approval.");
     expect((await source.triage!())?.items[0]).toMatchObject({
       level: 1, verdict: "tell-now", urgency: { kind: "now", since: "2026-12-21T18:05:00.000Z" },
       why: expect.stringContaining(`${outage.title}. ${outage.body}`), source: { cardIds: [outage.id] }
@@ -176,6 +177,58 @@ describe("live product health using release watches", () => {
     expect(api.listCards().find((card) => card.id === outage.id)?.answer).toMatchObject({ by: "arcadia", answeredAt: "2026-12-21T18:20:00.000Z" });
     expect(api.store.readProject("ppn")).toEqual(projectBefore);
     expect(readReleaseRecord(state)).toEqual([]);
+  });
+
+  it("brings the latest change for the affected watch into Operator and keeps approval with the operator", async () => {
+    const { api, state, store, sample } = healthFixture();
+    const source = createLoopSource(api, { conversationsDir: path.join(state, "conversations") });
+    const release: ReleaseEntry = {
+      kind: "release", project: "ppn", product: "PPN", channel: "site:https://ppn.example.com/",
+      version: "a2", previous: "a1", changes: "Updated the booking page.",
+      firstUsableAt: "2026-12-21T17:50:00Z", recordedAt: "2026-12-21T17:55:00Z",
+      evidence: { read: "https://ppn.example.com/", at: "2026-12-21T17:55:00Z", saw: "a2" }
+    };
+    for (const entry of [
+      release,
+      { ...release, project: "midi", version: "other-project", firstUsableAt: "2026-12-21T17:55:00Z" },
+      { ...release, channel: "site:https://other.example.com/", version: "other-channel", firstUsableAt: "2026-12-21T17:55:00Z" },
+      { ...release, version: "after-outage", firstUsableAt: "2026-12-21T18:05:00Z" },
+      { ...release, kind: "unknown", version: "unverified", firstUsableAt: "2026-12-21T17:58:00Z" },
+      { ...release, version: "older-import", firstUsableAt: "2026-12-20T12:00:00Z", addedLater: true }
+    ] satisfies ReleaseEntry[]) appendReleaseEntry(state, entry);
+    const releaseRecordBefore = readReleaseRecord(state);
+    const projectBefore = api.store.readProject("ppn");
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+
+    const [outage] = await source.cards({ open: true });
+    expect(outage).toMatchObject({
+      kind: "product-outage", options: [], taskId: null,
+      body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:00 UTC. The last recorded change before the outage was version a2 replacing a1 (Updated the booking page.) at 2026-12-21 17:50 UTC. The cause is unknown. Investigate now. Any deploy or rollback requires your approval."
+    });
+    expect((await source.triage!())?.items[0].why).toContain(outage.body);
+    await expect(source.answerCard(outage.id, { optionId: "rollback" })).rejects.toThrow("closes when the product recovers");
+    expect(api.store.readProject("ppn")).toEqual(projectBefore);
+    expect(readReleaseRecord(state)).toEqual(releaseRecordBefore);
+
+    appendReleaseEntry(state, {
+      ...release, kind: "rollback", version: "a1", previous: "a2", changes: null,
+      firstUsableAt: null, recordedAt: "2026-12-21T17:58:00Z"
+    });
+    await sample(15);
+    expect(await source.cards({ open: true })).toEqual([expect.objectContaining({
+      id: outage.id,
+      body: expect.stringContaining("The last recorded change before the outage was a rollback to version a1 from a2 at 2026-12-21 17:58 UTC. The cause is unknown.")
+    })]);
+  });
+
+  it("still raises an alarm with the unknown-cause fallback when the release record cannot be read", async () => {
+    const { api, state, store, sample } = healthFixture();
+    mkdirSync(recordFile(state), { recursive: true });
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+    const [outage] = api.listCards({ open: true });
+    expect(outage.body).toContain("The release record could not be read. The cause is unknown. Investigate now.");
   });
 
   it("ends the alert without claiming recovery when its watch is removed and starts fresh if restored", async () => {
