@@ -168,7 +168,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
 
       {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
       {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} />}
-      {!samples && portfolio.data && <CreativeBlock projects={portfolio.data.projects} reservation={reservation} />}
+      {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}

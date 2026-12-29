@@ -78,7 +78,7 @@ export interface FocusView {
 }
 
 export function activeFocus(focus: FocusRecord | undefined, at: Date): FocusRecord | undefined {
-  return focus && Date.parse(focus.since) <= at.getTime() ? focus : undefined;
+  return focus?.kind === "creative" && at.getTime() < Date.parse(focus.since) ? undefined : focus;
 }
 
 export interface FocusRecap {

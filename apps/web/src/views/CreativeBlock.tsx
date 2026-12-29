@@ -18,6 +18,7 @@ export function CreativeBlock({ projects, reservation }: { projects: Portfolio["
       <h2 className="t-label">Creative block reserved</h2>
       <p>{period.title} · {projects.find((entry) => entry.slug === period.project)?.title ?? period.project}</p>
       <p><time dateTime={period.since}>{whenWords(period.since)}</time> to <time dateTime={period.returnAt}>{whenWords(period.returnAt)}</time></p>
+      {reservation.vision && <p>{reservation.vision}</p>}
       <button type="button" className="btn" disabled={busy} onClick={() => void run((s) => s.endFocus!(period.since, period.id))}>Cancel reservation</button>
       {error && <p role="alert">{error.message}</p>}
     </section>;

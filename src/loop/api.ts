@@ -343,10 +343,14 @@ export class LoopApi {
     return readFocus(this.store, this.env, this.clock(), (focus) => {
       if (focus.kind !== "creative" || !focus.vision) return;
       const scope = focus.vision.scope === "portfolio" ? { kind: "portfolio" as const } : { kind: "project" as const, slug: focus.project };
-      if (scope.kind === "project" && !this.store.readProject(scope.slug)) return;
-      const view = this.visions.view(scope);
-      if (scope.kind === "project" && view.consent !== "on") return;
-      return view.revisions.find(({ revision }) => revision === focus.vision?.revision)?.text;
+      try {
+        const view = this.visions.view(scope);
+        if (scope.kind === "project" && view.consent !== "on") return;
+        return view.revisions.find(({ revision }) => revision === focus.vision?.revision)?.text;
+      } catch {
+        // The optional vision must not take the block or its firewall off screen.
+        return;
+      }
     });
   }
 
@@ -588,10 +592,13 @@ export class LoopApi {
       const starts = input.startsAt === undefined ? now : new Date(input.startsAt);
       if (!Number.isFinite(starts.getTime()) || starts < now) throw new Error("Choose a future start or start now.");
       const projectVision = this.visions.view({ kind: "project", slug: input.project });
-      const portfolio = this.visions.view({ kind: "portfolio" });
-      const vision: Extract<FocusSubject, { kind: "creative" }>["vision"] = projectVision.consent === "on" && projectVision.current
-        ? { scope: "project", revision: projectVision.revision }
-        : portfolio.current ? { scope: "portfolio", revision: portfolio.revision } : undefined;
+      let vision: Extract<FocusSubject, { kind: "creative" }>["vision"];
+      if (projectVision.consent === "on" && projectVision.current) {
+        vision = { scope: "project", revision: projectVision.revision };
+      } else {
+        const portfolio = this.visions.view({ kind: "portfolio" });
+        if (portfolio.current) vision = { scope: "portfolio", revision: portfolio.revision };
+      }
       return startFocus(this.store, {
         kind: "creative", id: randomUUID(), project: input.project, title, minutes: input.minutes, ...(vision ? { vision } : {})
       }, now, undefined, starts);

@@ -99,8 +99,8 @@ export function App({ labs = false }: { labs?: boolean }) {
     onBackToWork={(at) => setResumed(focus && focus.since <= at ? { focusKey, at } : null)}
     stale={offDuty.state === "error"} passive={place.name === "display"} />;
   if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
-  if (goal?.state === "met" && "title" in goal && focus?.kind !== "creative") return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
   if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} since={ended.since} close={() => setEnded({ ...ended, recap: null })} />;
+  if (goal?.state === "met" && "title" in goal && focus?.kind !== "creative") return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
   if (focus) {
@@ -137,7 +137,7 @@ export function App({ labs = false }: { labs?: boolean }) {
           <VoiceProvider enabled={labs || pairing}>
             <TalkProvider>
               <OutboxRunner />
-            <Shell labs={labs} paired={pairing} recap={recap} goal={goal} onOffDuty={openOffDuty} reservation={reservation} />
+              <Shell labs={labs} paired={pairing} recap={recap} goal={goal} onOffDuty={openOffDuty} reservation={reservation} />
             </TalkProvider>
           </VoiceProvider>
         </SessionProvider>
