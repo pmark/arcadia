@@ -108,7 +108,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, onEn
         </section>
         {step?.prs && step.prs.length > 0 && <ul className="protected-focus-links">{step.prs.map((url) => <li key={url}><ExtLink url={url} /></li>)}</ul>}
         {goal?.state === "set" && <DailyGoalPanel key={goal.day} goal={goal} />}
-        <div className="row">
+        <div className="row row-wrap">
           <button type="button" className="btn" aria-expanded={asked} onClick={() => setAsked(!asked)}>{asked ? "Hide status" : "Check status"}</button>
           <PassingIdea project={{ slug: focus.project, title: projectTitle, beside: working.beside ?? undefined }} />
           <button type="button" className="btn" disabled={busy} onClick={() => {

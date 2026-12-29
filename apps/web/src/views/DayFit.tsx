@@ -55,19 +55,19 @@ export function DayFitPanel() {
   ].filter(Boolean);
   return <section className="panel stack" aria-labelledby={heading}>
     <h2 id={heading}>How long do you have?</h2>
-    <fieldset className="row">
+    <fieldset className="row row-wrap">
       <legend>On</legend>
       <label><input type="radio" name={`${heading}-device`} checked={on === "phone"} onChange={() => setDevice("phone")} /> A phone</label>
       <label><input type="radio" name={`${heading}-device`} checked={on === "desk"} onChange={() => setDevice("desk")} /> The desk (Mac)</label>
     </fieldset>
-    <fieldset className="row">
+    <fieldset className="row row-wrap">
       <legend>Energy</legend>
       <label><input type="radio" name={`${heading}-energy`} checked={energy === "usual"} onChange={() => setEnergy("usual")} /> Usual</label>
       <label><input type="radio" name={`${heading}-energy`} checked={energy === "low"} onChange={() => setEnergy("low")} /> Low</label>
     </fieldset>
-    <div className="row">
+    <div className="row row-wrap">
       {CHOICES.map((choice) => <button key={choice} type="button" className="btn" aria-pressed={minutes === choice} onClick={() => setMinutes(choice)}>{minutesWords(choice)}</button>)}
-      <form className="row" onSubmit={(event) => {
+      <form className="row row-wrap" onSubmit={(event) => {
         event.preventDefault();
         const value = Number(other);
         if (Number.isInteger(value) && value >= 1 && value <= MAX_FIT_MINUTES) setMinutes(value);
@@ -87,7 +87,7 @@ export function DayFitPanel() {
       </> : <p>Nothing of yours fits {minutesWords(view.asked.minutes)} {deviceWords(view.asked.device)}.</p>}
       {notOffered.length > 0 && <p className="t-small">Not offered: {notOffered.join(", ")}.</p>}
       <p className="t-small">Shortening moves your other open steps to the back burner until tomorrow. Agents keep working.</p>
-      <div className="row">
+      <div className="row row-wrap">
         <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("keep")}>
           {goalTitle ? `Shorten today and keep my goal: ${goalTitle}` : "Shorten today"}</button>
         {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
