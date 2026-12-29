@@ -218,7 +218,7 @@ On the live Focus Board, open **Reserve creative time**. Choose a project, name 
 
 When something else pulls at you during a protected focus, press **Turn to something else**. Choose another of your steps or write the idea. One line says what it would set aside. Choose when the one that waits comes back, then **Keep it for later** or **Switch now**. A kept idea goes word for word to the project's back burner. If you change focus, the step you were on waits with its working record and says when it returns. **Back as you asked** shows it again at the end of the focus or on the Focus Board. **Pick it up** resumes it at the saved next action.
 
-Press **Keep an idea** during a protected focus and start it with "Next:" to set the step's exact next action. If the step can't be read, the box says the idea won't be linked to it.
+Press **Keep an idea** on an open step or during a protected focus and start it with "Next:" to set the step's exact next action. If the step can't be read, the box says the idea won't be linked to it.
 
 Choose **Off duty** inside a protected step to leave it ready for your return. After the catch-up, **Back to work** opens **Pick up here** with the exact next action. If you close the app with an ordinary step open, use **Resume** on the Focus Board to return to that step and its working record.
 
@@ -235,6 +235,8 @@ Open **Projects → Portfolio Vision** to see Arcadia’s six landmarks. Start a
 While M0 is pending, select M1 through M5 to see which M0.6 check still needs proof. Once the proof passes, the morning brief gives its date. Arcadia’s agents receive the recovered vision, source records and all 14 intention names in their briefs.
 
 Use **Declare vision** or **Edit vision** for your portfolio statement. Open **Vision** in a Project to keep a separate statement. Project saves use the Project’s operator capture consent. Select **Share with portfolio** to include that vision in portfolio synthesis. Open a suggestion to see its citations or record your choice. Each aspiration counts distinct linked Project milestones in its own denominator.
+
+Money trade-offs are off for every Project until you choose **Turn on money trade-offs** in that Project’s Vision; **Turn off money trade-offs** hides them again. Pick two pieces of work and type any figures you want compared (income at risk, time to market, ongoing cost, future value), each with its source, date and uncertainty. Anything you don’t type reads **Unknown**. The figures stay on your Mac, and Arcadia doesn’t rank, total or reorder anything from them. See the [Vision Board guide](docs/vision-board.md#money-trade-offs-in-operator-only-when-asked-f11).
 
 Launching is off by default:
 

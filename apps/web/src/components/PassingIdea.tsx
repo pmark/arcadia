@@ -187,7 +187,10 @@ function IdeaBox({ project, onKept, close }: { project: Project; onKept?: () => 
     setHearing(!!ear);
   }
 
-  return <dialog ref={dialog} className="panel focus-period" aria-labelledby={heading} onCancel={(event) => {
+  return <dialog ref={dialog} className="panel focus-period" aria-labelledby={heading} onKeyDown={(event) => {
+    // Escape closes this box only, not the step's sheet it was opened from.
+    if (event.key === "Escape") event.stopPropagation();
+  }} onCancel={(event) => {
     event.preventDefault();
     event.stopPropagation();
     if (!busy && !hearing) close();

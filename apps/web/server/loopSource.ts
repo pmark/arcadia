@@ -124,6 +124,8 @@ export interface LoopApiLike {
   visionLedger?: import("../../../src/loop/api.ts").LoopApi["visionLedger"];
   visionTrace?: import("../../../src/loop/api.ts").LoopApi["visionTrace"];
   productRecoveries?: import("../../../src/loop/api.ts").LoopApi["productRecoveries"];
+  tradeOffs?: import("../../../src/loop/api.ts").LoopApi["tradeOffs"];
+  changeTradeOffs?: import("../../../src/loop/api.ts").LoopApi["changeTradeOffs"];
   recordVision?: import("../../../src/loop/api.ts").LoopApi["recordVision"];
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null; unavailable?: string }[];

@@ -12,6 +12,7 @@ import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, Operato
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 import { MAX_FIT_MINUTES, validFitRequest } from "../../../../src/loop/dayFit.ts";
 import type { OffDutyException } from "../../../../src/loop/offDuty.ts";
+import { checkTradeOffChange, TradeOffRefusal } from "../../../../src/loop/tradeOffShape.ts";
 
 type Params = Record<string, string>;
 
@@ -240,6 +241,13 @@ export const ROUTES = {
   saveVision: { method: "POST", path: "/vision", call: (s, _pr, q, b) => {
     if (!s.saveVision) throw new OperatorError("unavailable", VISION_OFF);
     return s.saveVision(visionProject(q), checkSaveVision(b));
+  } },
+  changeTradeOffs: { method: "POST", path: "/vision/trade-offs", call: (s, _pr, q, b) => {
+    if (!s.changeTradeOffs) throw new OperatorError("unavailable", "This host can't keep money trade-offs yet; update the Arcadia checkout.");
+    const project = visionProject(q);
+    if (project === undefined) throw new OperatorError("invalid", "Money trade-offs are turned on per Project.");
+    try { return s.changeTradeOffs(project, checkTradeOffChange(b)); }
+    catch (error) { throw error instanceof TradeOffRefusal ? new OperatorError("invalid", error.message) : error; }
   } },
   reviewSuggestion: { method: "POST", path: "/vision/choice", call: (s, _pr, _q, b) => {
     if (!s.reviewSuggestion) throw new OperatorError("unavailable", VISION_OFF);

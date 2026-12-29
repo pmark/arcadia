@@ -1496,6 +1496,8 @@ export interface OperatorSource {
   milestoneRecap?(project: string, since: string): string[];
   /** REQ-11: the one durable presentation claim for a win. The host adds `context` from pairing and presence; a browser never sends it. */
   claimMoment?(input: import("./moments.ts").MomentClaimRequest, context?: import("./moments.ts").MomentClaimContext): Promise<import("./moments.ts").MomentClaimAnswer>;
+  /** F11: the operator's own money trade-off switch and figures for one Project. Kept on the host only. */
+  changeTradeOffs?(project: string, change: import("../../../../src/loop/tradeOffShape.ts").TradeOffChange): Promise<import("../../../../src/loop/tradeOffShape.ts").TradeOffView>;
   saveVision?(project: string | undefined, input: import("./vision.ts").SaveVision): Promise<import("../../../../src/loop/visions.ts").VisionReceipt>;
   /** Records the operator's own answer; the host names the author, never the request. */
   answerMilestone?(input: import("./vision.ts").AnswerMilestone): Promise<import("../../../../src/loop/visionTrace.ts").LedgerReceipt>;

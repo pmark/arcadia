@@ -128,6 +128,8 @@ it("reserves a suggested creative block on the installed path and opens it with 
   localStorage.clear();
   const reopened = await openApp(h);
   expect(reopened.node.querySelector("h1")?.textContent).toBe("Explore ideas for Studio");
+  const record = reopened.node.querySelector('[aria-label="Working record"]');
+  expect(record?.querySelector("p strong")?.textContent).toBe("Explore ideas for Studio");
   expect(reopened.node.textContent).toContain("Make room for playful sketches.");
   expect(reopened.button("Keep an idea")).toBeDefined();
   await reopened.click("End focus");

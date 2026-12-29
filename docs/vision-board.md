@@ -287,7 +287,8 @@ unchecked instruction, "nothing of yours yet" while a worker runs, and only
 then a labelled guess from the pull request or a failed attempt; otherwise it
 is unknown.
 
-Ideas kept from the protected view now carry the step's task id, pull
+Ideas kept from an open step (its own **Keep an idea**, under the next action,
+on the Focus Board or in its sheet) or from the protected view carry the step's task id, pull
 request or board code as their ref (the host checks it; the words stay verbatim), so a
 "Next: …" said there becomes the record's next action.
 
@@ -658,6 +659,33 @@ missing health record leaves recovery open with an investigation and owner.
 An alert closed because the app had never been listed shows as a false alarm.
 Tests, approval and release observations alone leave the recovery open. The
 view reads the host's existing records and writes nothing.
+
+## Money trade-offs in Operator, only when asked (F11)
+
+Each Project's Vision has a **Money trade-offs** section, off until the
+operator chooses **Turn on money trade-offs** for that Project. One press of
+**Turn off money trade-offs** hides it again. Portfolio Vision and **M5 → F11**
+list only the Projects turned on, each with its own off button.
+
+When on, choose two pieces of the Project's work (its Plans or open tasks, read
+from the Project record) and **Compare these two**. Each is shown on income at
+risk, time to market, ongoing cost and future value. A figure appears only once
+the operator types it, with its source, date and uncertainty, exactly as typed.
+A missing figure reads **Unknown · no figure given**, never zero; a blank
+figure is refused, and **Make unknown** removes one. Arcadia doesn't add the
+figures up, rank the two or say a release caused income. An open customer
+outage whose reference (F10) is in the work's task title is shown beside it
+as a record, not as a money figure.
+
+The figures are kept only on the host in `<loop state>/trade-offs.json` (mode
+0600), outside every repository, and never go into a worker's brief. Off hides
+them and the view doesn't send them; **Forget kept figures** deletes them. The
+feature calls no network, opens no account, reads no payment data, spends
+nothing and changes no Plan, task, card or order of work. Code:
+`src/loop/tradeOffs.ts` (host store) and `src/loop/tradeOffShape.ts` (shared
+checks), `apps/web/src/views/TradeOffs.tsx`. Test:
+`apps/web/server/tradeOffs.test.tsx`, through the installed Operator host.
+Use on the operator's own projects and phone still needs an observed check.
 
 ## Rehearse M5 · My work improves my circumstances (F10 F11)
 

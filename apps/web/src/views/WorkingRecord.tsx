@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRead, useSource, useWrite, type Read } from "../client/data.tsx";
 import { draftClient } from "../client/drafts.ts";
+import { PassingIdea } from "../components/PassingIdea.tsx";
 import type { FocusSubject, FocusTarget } from "../../../../src/loop/focusFirewall.ts";
 import { keepRecord, keptRecord } from "../client/workingRecord.ts";
 import type { DraftItem } from "../contract/drafts.ts";
@@ -163,10 +164,13 @@ export function OpenStepRecord({ step }: { step: BoardStep }) {
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const people = useRead("personas", (s) => s.personas());
   const working = useWorkingRecord(focus, { board, project: projectRead, cards, people }, { ordinary: true });
+  const projectTitle = board.data?.projects.find((entry) => entry.slug === project)?.title ?? project;
   return <>
     {error && <p role="status">This host couldn't keep the step to resume. {error.message}</p>}
     <PickUp working={working} />
     <WorkingRecordView working={working} />
+    {/* The step is on the board, so an idea can name it even before its records are read. */}
+    <div className="row"><PassingIdea project={{ slug: project, title: projectTitle, beside: working.beside ?? `step:${code}` }} onKept={working.readIdeas} /></div>
   </>;
 }
 

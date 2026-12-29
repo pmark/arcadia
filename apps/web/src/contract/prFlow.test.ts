@@ -22,6 +22,12 @@ describe("nextStep", () => {
   it("asks only for the operator's Merge when ready", () => {
     expect(nextStep(pr({}))).toBe("Next: your Merge.");
   });
+  it("never says Arcadia merges one from a fork", () => {
+    const at = { repo: "acme/shop", stage: "checking", owner: "github" };
+    expect(nextStep(pr({ ...at, headRepo: "acme/shop" }), true)).toContain("Then Arcadia merges it");
+    expect(nextStep(pr({ ...at, headRepo: "someone/shop" }), true)).toContain("Then your Merge.");
+    expect(nextStep(pr({ ...at, headRepo: "someone/shop", stage: "needs-review", owner: "operator" }), true)).toContain("press Review");
+  });
   it("recommends archiving only with the reason it is safe", () => {
     const why = "Safe to archive: main already has everything in it.";
     expect(nextStep(pr({ stage: "stale", move: "archive", archive: { safe: true, why } }))).toBe(why);

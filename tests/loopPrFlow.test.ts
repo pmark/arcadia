@@ -119,6 +119,13 @@ describe("classifyPr", () => {
   it("offers an old pull request that is ready for merge, not archive", () => {
     expect(classifyPr(pr({ updatedAt: minutesBefore(30 * 24 * 60) }), pass, NOW).stage).toBe("ready");
   });
+  it("reviews one from a fork only when the operator asks", () => {
+    const fork = pr({ headRepo: "someone/storefront", author: "someone" });
+    expect(classifyPr(fork, { state: "none" }, NOW)).toMatchObject({ stage: "needs-review", owner: "operator", move: "review", why: "@someone sent it from a fork. Arcadia reviews it only when you ask." });
+    expect(classifyPr(pr({ headRepo: null }), { state: "none" }, NOW).owner).toBe("operator");
+    expect(classifyPr(fork, pass, NOW)).toMatchObject({ stage: "ready", owner: "operator", move: "merge" });
+    expect(classifyPr(pr({ headRepo: "Acme/Storefront" }), { state: "none" }, NOW).owner).toBe("sage");
+  });
   it("never sends Ellis to a fork's branch, the base branch or an odd branch name", () => {
     expect(classifyPr(pr({ checks: "failing", headRepo: "someone/fork" }), pass, NOW)).toMatchObject({ owner: "author", move: "wait" });
     expect(classifyPr(pr({ checks: "failing", headRef: "main" }), pass, NOW).move).toBe("wait");

@@ -38,6 +38,8 @@ import {
   prKey,
   readyDraftReason,
   waitsOnOperator,
+  FORK_HOLD,
+  fromFork,
   type DraftAuthor,
   type FlowLedger,
   type FlowPing,
@@ -348,7 +350,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     for (const pr of prs) {
       // A quiet draft is reviewed as it is, so the operator decides on it with the review in hand.
       const quiet = pr.draft && pr.move === "ready" && pr.review.state === "none";
-      if ((pr.stage !== "needs-review" && !quiet) || reviewing >= maxReviews) continue;
+      if ((pr.stage !== "needs-review" && !quiet) || fromFork(pr) || reviewing >= maxReviews) continue;
       const slug = slugOf.get(prKey(pr));
       const once = `${prKey(pr)}@${pr.headSha}`;
       if (!slug || autoReviewed.has(once)) continue;
@@ -361,7 +363,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     for (const pr of prs) {
       const slug = slugOf.get(prKey(pr));
       const once = `${prKey(pr)}@${pr.headSha}`;
-      if (pr.stage !== "needs-review" || !slug || autoReviewed.has(once) || announced.has(once) || !opts.reviews.queued) continue;
+      if (pr.stage !== "needs-review" || fromFork(pr) || !slug || autoReviewed.has(once) || announced.has(once) || !opts.reviews.queued) continue;
       announced.add(once);
       const why = pr.review.state === "failed" ? "The last review didn't finish; another starts when a reviewer is free." : `${maxReviews} reviews are already running; this one starts when a reviewer is free.`;
       void opts.reviews.queued(requestFor(slug, pr), why).catch(() => announced.delete(once));
@@ -385,6 +387,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     }
 
     const holdsOf = (slug: string | null | undefined, pr: FlowPr) => [
+      ...(fromFork(pr) ? [FORK_HOLD] : []),
       ...((slug && opts.api.prGapHolds?.(slug, pr)) || []),
       ...(ledger.leftDrafts?.includes(prKey(pr)) ? [LEFT_DRAFT_HOLD] : []),
       ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)

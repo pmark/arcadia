@@ -443,6 +443,9 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     answerMilestone: async () => {
       throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
     },
+    changeTradeOffs: async () => {
+      throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
+    },
     reviewSuggestion: async () => {
       throw new OperatorError("unavailable", "Vision is unavailable in the fixtures.");
     },

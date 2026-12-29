@@ -99,6 +99,7 @@ import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type 
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { checkProductHealth, readProductHealth } from "./productHealth.js";
 import { productRecoveries } from "./productRecovery.js";
+import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
 import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
@@ -1167,6 +1168,15 @@ export class LoopApi {
 
   productRecoveries(project?: string) {
     return productRecoveries(this.store, project);
+  }
+
+  /** Money trade-offs the operator turned on, per Project, from figures they typed (tradeOffs.ts). */
+  tradeOffs(project?: string) {
+    return tradeOffViews(this.store, project);
+  }
+
+  changeTradeOffs(project: string, change: TradeOffChange) {
+    return changeTradeOffs(this.store, project, change, this.clock());
   }
 
   /**

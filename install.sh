@@ -352,16 +352,18 @@ offer_practice_repo() {
 
 # A first Focus Board, only when there is none: one step per project that a
 # worker can do at once, so the first Launch press does something useful.
+# Not for a fork used to contribute to someone else's repository
+# (src/loop/contribution.ts): that step would send them notes nobody asked for.
 seed_board() {
   local board="$WORKSPACE/loop/board.json" file
   [ ! -f "$board" ] || return 0
   file="$(mktemp)"
-  arcadia loop status --json 2>/dev/null | node_json "JSON.stringify({title:'Focus Board',asOf:null,
+  arcadia loop status --json 2>/dev/null | ARCADIA_SEED_FROM="$WORKSPACE/loop/projects" node_json "(contributes=>JSON.stringify({title:'Focus Board',asOf:null,
     projects:d.projects.map(p=>({slug:p.slug,title:p.title||p.slug,goal:'',stand:[]})),
-    steps:d.projects.map((p,i,all)=>({code:(()=>{const c=s=>(s.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-\$/g,'').slice(0,20).replace(/-\$/,'')||'P');const base=c(p.slug);return (all.slice(0,i).some(q=>c(q.slug)===base)?base+'-'+(i+1):base)+'-1'})(),project:p.slug,group:'Start here',kind:'agent',persona:'clara',
+    steps:d.projects.filter(p=>!contributes(p.slug)).map((p,i,all)=>({code:(()=>{const c=s=>(s.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-\$/g,'').slice(0,20).replace(/-\$/,'')||'P');const base=c(p.slug);return (all.slice(0,i).some(q=>c(q.slug)===base)?base+'-'+(i+1):base)+'-1'})(),project:p.slug,group:'Start here',kind:'agent',persona:'clara',
       title:'Get to know this project and suggest what to do next',
       detail:'Read the repository and write docs/INDEX.md: what the project is, how it is built and tested, and the three most valuable next steps with why. Arcadia reads this file first on every later task.',
-      acceptance:['A pull request adds or updates docs/INDEX.md','It says what the project is and how to build and test it','It lists three next steps, each with why and roughly how big']}))})" >"$file" || true
+      acceptance:['A pull request adds or updates docs/INDEX.md','It says what the project is and how to build and test it','It lists three next steps, each with why and roughly how big']}))}))(slug=>{try{const {repoPath}=JSON.parse(require('fs').readFileSync(process.env.ARCADIA_SEED_FROM+'/'+slug+'.json','utf8'));const said=require('child_process').spawnSync('git',['-C',repoPath,'config','--local','--get-regexp','gh-resolved'],{encoding:'utf8'}).stdout||'';return /^remote\.(?!origin\.).+\.gh-resolved base\$/m.test(said)}catch{return false}})" >"$file" || true
   local out
   if [ -s "$file" ] && grep -q '"steps":\[{' "$file"; then
     if out="$(arcadia loop board import "$file" 2>&1)"; then

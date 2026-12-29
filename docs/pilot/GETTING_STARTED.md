@@ -67,6 +67,20 @@ arcadia loop notify test            # send a test ping
 
 More steps go on the board from a file: `arcadia loop board import <file.json>` (the format is in `docs/loop.md`, "Focus Board"). Ask pmark for a template if you'd like one.
 
+## Contribute to someone else's project
+
+You can point Arcadia at a public repository you don't own. In Terminal:
+
+```sh
+cd ~/Arcadia
+gh repo fork OWNER/REPO --clone
+arcadia loop register REPO ~/Arcadia/REPO --title "REPO"
+```
+
+Then ask its coordinator in the app for one task from the project's own list. The worker reads the project's contributing guide, does the task in your fork, and opens the pull request on the original repository. Read the pull request yourself: it is public and carries your name. The project's maintainers decide whether to merge it.
+
+The work runs on this computer, on your own Claude plan. Nobody else gets your sign-in. A worker can run the project's code here, so only do this with projects you trust.
+
 ## Every day
 
 ```sh
