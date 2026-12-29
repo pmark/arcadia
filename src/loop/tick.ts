@@ -17,6 +17,7 @@ import { artifactsEnabled, importArtifacts } from "./artifacts.js";
 import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js";
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { dailyGoalHolds } from "./dailyGoal.js";
+import { activeOffDuty, offDutyAllows, type OffDutyRecord } from "./offDuty.js";
 import { focusAlerts, holdFocusCards, type FocusAlert, type FocusRecord } from "./focusFirewall.js";
 import { focusOrder } from "./focusPeriod.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
@@ -55,7 +56,7 @@ export interface TickDeps {
   model?: string;
   spendCheck?: SpendCheck;
   /** Called with each digest of new cards. Keep it short: a line and links. */
-  notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<boolean | void> | boolean | void;
   /** For the app's worker watch: whether a digest would go anywhere now. Absent means yes. */
   notifyOn?: () => boolean;
   /** Whether pings that can wait are held now (quietNights.ts). Absent means never. */
@@ -455,7 +456,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         ask.answer = { behavior: "deny", message: "The worker stopped waiting.", by: "arcadia" };
         // A twin that shares this card and is still waiting keeps it open: the operator's answer still reaches that one.
         const waiting = asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !waiterGone(dir, other));
-        if (!waiting) closeAskCard(deps.store, card.id, "The worker stopped waiting for this answer and carried on without it, so nothing was allowed.", at);
+        if (!waiting) closeAskCard(deps.store, card.id, "The worker stopped waiting for this answer and carried on without it, so nothing was allowed.", at, true);
         continue;
       }
       if (ask.answer === null) {
@@ -484,7 +485,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           const none = { behavior: "deny" as const, message: NOBODY_ANSWERED, by: "timeout" as const };
           if (writeAskAnswer(dir, ask.id, none)) ask.answer = none;
           const waiting = asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !waiterGone(dir, other));
-          if (!waiting) closeAskCard(deps.store, card.id, "Nobody answered in time, so the worker was told no and carried on without it.", at);
+          if (!waiting) closeAskCard(deps.store, card.id, "Nobody answered in time, so the worker was told no and carried on without it.", at, true);
           continue;
         }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
@@ -502,7 +503,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           if (!delivered && answer.behavior === "allow") noteOnCard(deps.store, card.id, "The worker had already been told no before this answer arrived, so it had no effect.");
         } else if (ended) {
           writeAskAnswer(dir, ask.id, { behavior: "deny", message: "The worker ended before the operator answered.", by: "arcadia" });
-          closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at);
+          closeAskCard(deps.store, card.id, "The worker finished before you answered, so nothing was allowed.", at, true);
         }
       } else if (!card.answer && !asks.some((other) => other !== ask && other.cardId === card.id && other.answer === null && !ended && !waiterGone(dir, other))) {
         const why = ask.answer.by === "timeout"
@@ -510,7 +511,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           : ask.answer.message === "The worker stopped waiting."
             ? "The worker stopped waiting for this answer, so nothing was allowed."
             : "The worker finished before you answered, so nothing was allowed.";
-        closeAskCard(deps.store, card.id, why, at);
+        closeAskCard(deps.store, card.id, why, at, true);
       }
     } catch {
       // One bad question never stops the poll; the next poll tries again.
@@ -632,7 +633,7 @@ function closeOrphanAsks(deps: TickDeps, slug: string, at: Date): void {
   const orphans = store.readCards().cards.filter((card) => card.project === slug && card.answer === null && card.questionKey.startsWith("permit:")
     && !live.has(card.questionKey.split(":")[1] ?? ""));
   for (const card of orphans) {
-    closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at);
+    closeAskCard(store, card.id, "The worker that asked has stopped, so nothing was allowed.", at, true);
     // If that worker is somehow still waiting, tell it no now rather than at its deadline.
     const [, workerId, askId] = card.questionKey.split(":");
     const dir = workerId ? deps.launcher.asksDir?.({ id: workerId }) ?? null : null;
@@ -668,10 +669,10 @@ function closeAskCardWithAnswer(store: LoopStore, cardId: string, optionId: stri
   });
 }
 
-function closeAskCard(store: LoopStore, cardId: string, note: string, at: Date): void {
+function closeAskCard(store: LoopStore, cardId: string, note: string, at: Date, expired?: true): void {
   store.updateCards((file) => {
     const card = file.cards.find((item) => item.id === cardId);
-    if (card && !card.answer) card.answer = { optionId: card.options.some((option) => option.id === "deny") ? "deny" : null, note, answeredAt: at.toISOString(), by: "arcadia" };
+    if (card && !card.answer) card.answer = { optionId: card.options.some((option) => option.id === "deny") ? "deny" : null, note, answeredAt: at.toISOString(), by: "arcadia", ...(expired && { expired }) };
   });
 }
 
@@ -1580,6 +1581,8 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     }
   }
   return deps.store.updateCards((file) => {
+    const offDuty = activeOffDuty(file, at);
+    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
     if (dailyGoalHolds(file, at)) return null;
     if (file.focus) {
       const alerts = file.focus.since === focus?.since ? focusAlerts(file.focus, order, file.cards) : [];
@@ -1601,6 +1604,18 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
 }
 
 const undelivered = (file: CardsFile) => ({ cardId }: FocusAlert) => file.cards.some((card) => card.id === cardId && card.batchId === null);
+
+function claimOffDutyException(file: CardsFile, period: OffDutyRecord, at: Date, eligible: (card: DecisionCard) => boolean): CardBatch | null {
+  const first = file.cards.find((card) => card.batchId === null && eligible(card));
+  if (!first) return null;
+  const batch = batchPending(file, at, (card) => card.id === first.id);
+  if (batch) {
+    batch.offDutySince = period.since;
+    // A restart between claim and confirmation should show an unconfirmed ping.
+    period.attempted.push({ id: first.id, accepted: false });
+  }
+  return batch;
+}
 
 /** One alert, one ping: the batch that may interrupt a protected focus. */
 function claimFocusAlert(file: CardsFile, focus: FocusRecord, alert: FocusAlert, at: Date): CardBatch | null {
@@ -1624,7 +1639,7 @@ function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
     wakeBoardSteps(deps.store, now());
     if (!deps.returnPing || !(deps.notifyOn?.() ?? true) || deps.quietNow?.(now())) return [];
     const file = deps.store.readCards();
-    if (file.focus || dailyGoalHolds(file, now())) return [];
+    if (activeOffDuty(file, now()) || file.focus || dailyGoalHolds(file, now())) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
@@ -1639,7 +1654,7 @@ async function deliverReturns(deps: TickDeps, pings: ReturnPing[], now: () => Da
   let unsent: ReturnPing[];
   try {
     const file = deps.store.readCards();
-    unsent = file.focus || dailyGoalHolds(file, now()) ? pings : (await deps.returnPing(pings)) ?? [];
+    unsent = activeOffDuty(file, now()) || file.focus || dailyGoalHolds(file, now()) ? pings : (await deps.returnPing(pings)) ?? [];
   } catch (error) {
     process.stderr.write(`Return ping failed, to be tried again: ${(error as Error).message}\n`);
     unsent = pings;
@@ -1658,6 +1673,8 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   const isOutage = (card: DecisionCard) => card.kind === "product-outage";
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
   const batch = deps.store.updateCards((file) => {
+    const offDuty = activeOffDuty(file, now);
+    if (offDuty) return claimOffDutyException(file, offDuty, now, (card) => isOutage(card) && offDutyAllows(offDuty, card, false));
     if (dailyGoalHolds(file, now)) return null;
     if (!file.focus) return batchPending(file, now, isOutage);
     const alert = focusAlerts(file.focus, [], file.cards).find(undelivered(file));
@@ -1666,16 +1683,26 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
   await deliverDigest(deps, batch, () => now);
 }
 
-async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: CardBatch | null, now: () => Date): Promise<void> {
+async function deliverDigest(deps: Pick<TickDeps, "store" | "notify" | "quietNow">, batch: CardBatch | null, now: () => Date): Promise<void> {
   if (!batch || !deps.notify) return;
   try {
     // A focus can start after the tick claims an ordinary batch but before the sender runs.
+    const at = now();
+    const shouldHold = (file: CardsFile) => {
+      const offDuty = activeOffDuty(file, at);
+      if (offDuty) return batch.offDutySince !== offDuty.since || !file.cards.some((card) =>
+        card.batchId === batch.id && offDutyAllows(offDuty, card, deps.quietNow?.(at) === true));
+      return !!batch.offDutySince || dailyGoalHolds(file, at) || (!!file.focus && !batch.focusAlert);
+    };
     const file = deps.store.readCards();
-    if (dailyGoalHolds(file, now()) || (file.focus && !batch.focusAlert)) {
+    if (shouldHold(file)) {
       const held = deps.store.updateCards((fresh) => {
-        if (!dailyGoalHolds(fresh, now()) && (!fresh.focus || batch.focusAlert)) return false;
+        if (!shouldHold(fresh)) return false;
         for (const card of fresh.cards) if (card.batchId === batch.id) card.batchId = null;
         fresh.batches = fresh.batches.filter(({ id }) => id !== batch.id);
+        if (fresh.offDuty && fresh.offDuty.since === batch.offDutySince) {
+          fresh.offDuty.attempted = fresh.offDuty.attempted.filter(({ id }) => id !== batch.cardIds[0]);
+        }
         if (batch.focusAlert && fresh.focus) fresh.focus.interrupted = fresh.focus.interrupted.filter((id) => id !== batch.focusAlert?.cardId);
         holdFocusCards(fresh);
         return true;
@@ -1683,7 +1710,14 @@ async function deliverDigest(deps: Pick<TickDeps, "store" | "notify">, batch: Ca
       if (held) return;
     }
     const cards = file.cards.filter((card) => batch.cardIds.includes(card.id));
-    await deps.notify(batch, cards);
+    const accepted = await deps.notify(batch, cards);
+    if (batch.offDutySince && accepted === true) {
+      deps.store.updateCards(({ offDuty }) => {
+        if (!offDuty || offDuty.since !== batch.offDutySince) return;
+        const attempt = offDuty.attempted.find(({ id }) => id === batch.cardIds[0]);
+        if (attempt) attempt.accepted = true;
+      });
+    }
   } catch (error) {
     // The batch is already committed; a failed ping must not fail the tick.
     process.stderr.write(`Digest notification failed: ${(error as Error).message}\n`);

@@ -54,6 +54,7 @@ export interface CardsFile {
   batches: CardBatch[];
   focus?: FocusRecord;
   dailyGoal?: import("./dailyGoal.js").DailyGoal;
+  offDuty?: import("./offDuty.js").OffDutyRecord;
   lastFocusRecap?: { since: string; recap: FocusRecap };
 }
 
@@ -299,15 +300,18 @@ export class LoopStore {
     const gap = now.getTime() - last;
     const watchingSince = Number.isNaN(last) || Number.isNaN(since) || gap > watchGapMinutes * 60_000 || gap < 0 ? now : new Date(since);
     writeJsonAtomic(file, { lastWatchAt: now.toISOString(), watchingSince: watchingSince.toISOString() });
-    if (this.readCards().focus) this.updateCards(({ focus }) => {
-      if (!focus) return;
-      const at = now.toISOString();
-      const from = focus.lastWatch ?? focus.since;
-      if (at <= from) return;
-      const previous = focus.lastWatch ? Date.parse(focus.lastWatch) : last;
-      const restarted = previous < processStartedAt && processStartedAt <= now.getTime();
-      if (!Number.isFinite(previous) || restarted || now.getTime() - Date.parse(from) > watchGapMinutes * 60_000) focus.gaps.push({ from, to: at });
-      focus.lastWatch = at;
+    const at = now.toISOString();
+    const cards = this.readCards();
+    if (cards.focus || (cards.offDuty && at < cards.offDuty.returnAt)) this.updateCards(({ focus, offDuty }) => {
+      for (const period of [focus, offDuty && at < offDuty.returnAt ? offDuty : undefined]) {
+        if (!period) continue;
+        const from = period.lastWatch ?? period.since;
+        if (at <= from) continue;
+        const previous = period.lastWatch ? Date.parse(period.lastWatch) : last;
+        const restarted = previous < processStartedAt && processStartedAt <= now.getTime();
+        if (!Number.isFinite(previous) || restarted || now.getTime() - Date.parse(from) > watchGapMinutes * 60_000) period.gaps.push({ from, to: at });
+        period.lastWatch = at;
+      }
     });
     return watchingSince;
   }

@@ -297,9 +297,35 @@ from the Zen or world box carries no step. Code: `views/workingRecord.ts`,
 `views/workingRecord.test.ts` and `a11y/stopResume.test.tsx` (an abrupt close
 at 16:52, resumed at 09:00 next day, also with the host unreachable).
 
-The walk-away rehearsal still uses sample data for its specific PR trigger
-and off-duty routing. M2 isn't achieved until an observed return on real work
-is recorded and the operator recognizes it.
+### Live now in Operator (F12)
+
+Open **Off duty** in the header or in **More** on the rover world. After
+marking today's goal met, the same control is on the resting screen. The
+closing summary shows open loop Cards, what can continue and the limits of
+watching from a Mac. Choose a return time and press **Go off duty** once.
+The host keeps the window in the existing Cards journal across restarts and
+devices. Ordinary loop digests, back-burner, merge and workspace-backup pings
+wait until the return time. Cards and work records can still change.
+
+Both exceptions start unchecked for each window. **Confirmed product outages**
+can reach enabled channels outside quiet hours. **Broken Arcadia setup** can
+also reach them overnight. Outside off-duty windows the existing 10 PM to
+7 AM quiet-night policy applies as before. Exceptions need a running host,
+an enabled watch and a notification channel that can accept the ping.
+
+When you return, Operator opens one catch-up with recorded completions,
+current open loop requests, expired worker requests, exception attempts and
+whether a channel accepted them, and worker-watch gaps. A channel receipt
+doesn't verify that your phone displayed the ping. The watch can miss short
+gaps and doesn't prove that every product check ran. **Return now** brings the
+return time forward if plans change. **Back to work** clears
+the catch-up across devices. The replay tests cover an evening with no
+exceptions and one with an agreed outage exception, including the quiet-night
+boundary. See `tests/loop-off-duty.test.ts` and `apps/web/src/a11y/offDuty.test.tsx`.
+
+The walk-away rehearsal still uses sample data. The live off-duty flow reads
+the host's own projects. M2 still needs an observed return on real work that
+the operator recognizes.
 
 ## Today's goal on the live Focus Board (F13)
 

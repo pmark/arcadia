@@ -4,6 +4,7 @@ import { triage, triageFacts, triageLevels, triageOn } from "./triage.js";
 import { rankReadyWork } from "./workPriority.js";
 import { readWorkSnapshot, workSnapshotReads } from "./workSnapshot.js";
 import { dailyGoalHolds } from "./dailyGoal.js";
+import { activeOffDuty } from "./offDuty.js";
 
 type Snapshot = ReturnType<typeof readWorkSnapshot>;
 
@@ -32,6 +33,7 @@ export function startFocus(store: LoopStore, { minutes, ...target }: FocusReques
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw new Error("Choose a return within 8 hours.");
   return store.updateCards((file) => {
     if (file.focus) throw new Error("End the current focus before protecting another step.");
+    if (activeOffDuty(file, now)) throw new Error("Protected focus can start after your off-duty return time.");
     const period = { ...target, since: now.toISOString(), returnAt: new Date(now.getTime() + minutes * 60_000).toISOString() };
     file.focus = { ...period, lastWatch: null, gaps: [], interrupted: [], held: [] };
     return { period, alert: null, held: [] };
@@ -41,11 +43,11 @@ export function startFocus(store: LoopStore, { minutes, ...target }: FocusReques
 /** Park a notice that has its own source record (for example a PR sweep). */
 export function holdFocusNotices(store: LoopStore, notices: FocusRecap["held"], now: Date): boolean {
   const current = store.readCards();
-  if (dailyGoalHolds(current, now)) return true;
+  if (activeOffDuty(current, now) || dailyGoalHolds(current, now)) return true;
   if (!current.focus) return false;
   if (!notices.length) return true;
   return store.updateCards((file) => {
-    if (dailyGoalHolds(file, now)) return true;
+    if (activeOffDuty(file, now) || dailyGoalHolds(file, now)) return true;
     const { focus } = file;
     if (!focus) return false;
     const held = new Map((focus.notices ?? []).map((notice) => [notice.id, notice]));

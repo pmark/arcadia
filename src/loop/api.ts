@@ -7,6 +7,7 @@ import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
 import { finishFocus, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
 import { changeDailyGoal, dailyGoal, type DailyGoalChange } from "./dailyGoal.js";
+import { changeOffDuty, offDutyView, type OffDutyChange } from "./offDuty.js";
 import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
 import { FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
@@ -323,6 +324,14 @@ export class LoopApi {
 
   dailyGoal() {
     return dailyGoal(this.store.readCards(), this.clock());
+  }
+
+  offDuty() {
+    return offDutyView(this.store.readCards(), this.clock());
+  }
+
+  changeOffDuty(change: OffDutyChange) {
+    return changeOffDuty(this.store, change, this.clock());
   }
 
   changeDailyGoal(change: DailyGoalChange) {

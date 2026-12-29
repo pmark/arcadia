@@ -101,6 +101,8 @@ const ARTIFACT_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/w
 const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 
 export interface LoopApiLike {
+  offDuty?: import("../../../src/loop/api.ts").LoopApi["offDuty"];
+  changeOffDuty?: import("../../../src/loop/api.ts").LoopApi["changeOffDuty"];
   dailyGoal?(): NonNullable<Awaited<ReturnType<NonNullable<OperatorSource["dailyGoal"]>>>>;
   changeDailyGoal?(change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]): Awaited<ReturnType<NonNullable<OperatorSource["changeDailyGoal"]>>>;
   protectedFocus?(): Awaited<ReturnType<NonNullable<OperatorSource["protectedFocus"]>>>;
@@ -600,6 +602,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return message;
       }),
 
+    ...(api.offDuty && api.changeOffDuty ? {
+      offDuty: () => Promise.resolve().then(() => guard(() => api.offDuty!())),
+      changeOffDuty: (change: Parameters<NonNullable<OperatorSource["changeOffDuty"]>>[0]) =>
+        Promise.resolve().then(() => guard(() => api.changeOffDuty!(change)))
+    } : {}),
     ...(api.dailyGoal && api.changeDailyGoal ? {
       dailyGoal: () => Promise.resolve().then(() => guard(() => api.dailyGoal!())),
       changeDailyGoal: (change: Parameters<NonNullable<OperatorSource["changeDailyGoal"]>>[0]) =>

@@ -115,7 +115,7 @@ export interface LaunchDeps {
   mergeCheck?: (url: string) => Promise<"merged" | "open" | "closed" | "unknown">;
   readFixPr?: FixPrReader;
   /** Digest notifier for the worker watch (phone push, Discord); absent sends nothing. */
-  notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<void> | void;
+  notify?: (batch: CardBatch, cards: DecisionCard[]) => Promise<boolean | void> | boolean | void;
   /** Whether a digest would go anywhere now; without it, cards stay unbatched for a later tick. */
   notifyOn?: () => boolean;
   /** Whether pings that can wait are held now (src/loop/quietNights.ts); absent means never. */
