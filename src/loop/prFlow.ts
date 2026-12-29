@@ -6,7 +6,7 @@
  * into one stage, with the one move that advances it and who owns that move:
  *
  *   needs-fix     checks fail, it conflicts, or its review found a blocker  → Ellis (a fix worker)
- *   needs-review  no passing independent review of its current head         → Sage (the review gate)
+ *   needs-review  no passing independent review of its current head         → Sage (the review gate); from a fork, the operator asks first
  *   reviewing     its review is running                                     → wait
  *   checking      checks are still running or GitHub is still deciding      → wait
  *   draft         still being written                                       → its author
@@ -140,6 +140,12 @@ export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: 
   return next;
 }
 
+/** Written outside the repository: only people who can push to it have branches in it. A deleted fork counts too. */
+export const fromFork = (pr: Pick<OpenPr, "repo" | "headRepo">): boolean => pr.headRepo?.toLowerCase() !== pr.repo.toLowerCase();
+
+/** The hold on merging one from a fork: anyone on the internet can open it, so a person always decides. No label clears it. */
+export const FORK_HOLD = "it comes from a fork, so someone outside the project wrote it";
+
 /** A branch name a worker may be told to push to: same repository, not the base, plain characters only. */
 export function fixable(pr: Pick<OpenPr, "repo" | "headRepo" | "headRef" | "baseRef">): boolean {
   return (
@@ -230,6 +236,10 @@ function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" 
   if (review.state === "blocking") return { stage: "needs-fix", owner: "ellis", move: "fix", why: `Its review found a blocker: ${review.summary}` };
   if (review.state === "running") return { stage: "reviewing", owner: "sage", move: "wait", why: "Its independent review is running." };
   if (review.state === "none" || review.state === "failed") {
+    // Reviewing runs an agent on this computer, on the operator's plan: not for whoever opens a pull request, unasked.
+    if (fromFork(pr)) {
+      return { stage: "needs-review", owner: "operator", move: "review", why: `${pr.author ? `@${pr.author}` : "Someone"} sent it from a fork. ${review.state === "failed" ? "Its last review didn't finish." : "Arcadia reviews it only when you ask."}` };
+    }
     return { stage: "needs-review", owner: "sage", move: "review", why: review.state === "failed" ? "Its last review didn't finish; it needs another." : "No independent review of its current head yet." };
   }
   // Ready only once CI has finished green: still running, not yet started, or unreadable all wait.

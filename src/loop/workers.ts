@@ -20,6 +20,7 @@ import { billingUnsetArgs } from "../spend/spendGuard.js";
 import { lastBusy, readProcesses, type ReadProcesses } from "./busy.js";
 import { artifactsEnabled, WORKER_ARTIFACTS_DIR_ENV } from "./artifacts.js";
 import { repoFromRemote } from "./bug.js";
+import { contributionOf } from "./contribution.js";
 import { newId } from "./model.js";
 import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
 import { BROWSER_FILE } from "./harness/codex.js";
@@ -526,7 +527,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
 }
 
 /** Only a PR carrying this branch's current commit can stand in for its missing outcome. */
-async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promise<WorkerOutcome> {
+export async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promise<WorkerOutcome> {
   const failed = (reason: string): WorkerOutcome => ({
     kind: "failed", summary: `Worker exited with code 0 and no outcome line. ${reason}`, retryable: true
   });
@@ -537,7 +538,8 @@ async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promis
     git("rev-parse", "--verify", "HEAD"),
     git("remote", "get-url", "origin")
   ]);
-  const repo = repoFromRemote(remote);
+  const contribution = contributionOf(cwd);
+  const repo = contribution?.upstream ?? repoFromRemote(remote);
   if (!branch || !commit) return failed("The worker's branch or commit could not be read.");
   if (!repo) return failed(`Branch ${branch} has no GitHub origin for pull request lookup.`);
 
@@ -545,12 +547,16 @@ async function recoverDeliveredWork(cwd: string, env: NodeJS.ProcessEnv): Promis
   try {
     const { stdout } = await execFileAsync("gh", [
       "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
-      "--json", "headRefOid,isCrossRepository,isDraft,state,title,url"
+      "--json", "headRefOid,headRepositoryOwner,isCrossRepository,isDraft,state,title,url"
     ], { cwd, env, timeout: 30_000 });
     const prs = JSON.parse(stdout) as Array<{
-      headRefOid: string; isCrossRepository: boolean; isDraft: boolean; state: string; title: string; url: string;
+      headRefOid: string; headRepositoryOwner?: { login?: string } | null; isCrossRepository: boolean; isDraft: boolean; state: string; title: string; url: string;
     }>;
-    const matching = prs.filter((pr) => pr.headRefOid === commit && !pr.isCrossRepository && !pr.isDraft &&
+    // Contributing from a fork, the pull request is cross-repository, and its head must be that fork's.
+    const ours = (pr: (typeof prs)[number]) => contribution
+      ? pr.isCrossRepository && pr.headRepositoryOwner?.login?.toLowerCase() === contribution.fork.split("/")[0].toLowerCase()
+      : !pr.isCrossRepository;
+    const matching = prs.filter((pr) => pr.headRefOid === commit && ours(pr) && !pr.isDraft &&
       (pr.state === "OPEN" || pr.state === "MERGED") && pr.url.startsWith(`https://github.com/${repo}/pull/`));
     if (matching.length === 1) {
       const pr = matching[0];

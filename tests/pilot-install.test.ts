@@ -123,3 +123,29 @@ describe("install.sh: a practice repository when there is no project", () => {
     expect(calls().some((line) => line.startsWith("arcadia loop register proj "))).toBe(true);
   });
 });
+
+describe("install.sh: the first Focus Board", () => {
+  it("has a first step per project, but none for a fork used to contribute upstream", () => {
+    const result = run(`
+      eval "$(sed -n '/^seed_board() {/,/^}/p' "$INSTALLER")"
+      mkdir -p "$REPO" "$WORKSPACE/loop/projects"
+      for p in own fork; do
+        git init -q "$HOME/$p"
+        printf '{"slug":"%s","repoPath":"%s"}' "$p" "$HOME/$p" >"$WORKSPACE/loop/projects/$p.json"
+      done
+      git -C "$HOME/own" config remote.origin.gh-resolved base
+      git -C "$HOME/fork" config remote.upstream.gh-resolved base
+      m() { shift 3; "${process.execPath}" "$@"; }
+      # "loop status --json" as it prints: it names no folders. "loop board import <file>" keeps the file.
+      arcadia() {
+        if [ "$2" = status ]; then echo '{"projects":[{"slug":"own","title":"Own"},{"slug":"fork","title":"Fork"}]}'
+        else cp "$4" "${dir}/board.json"; fi
+      }
+      seed_board
+    `);
+    expect(result.status, result.out).toBe(0);
+    const board = JSON.parse(readFileSync(path.join(dir, "board.json"), "utf8")) as { projects: { slug: string }[]; steps: { code: string }[] };
+    expect(board.projects.map((p) => p.slug)).toEqual(["own", "fork"]);
+    expect(board.steps.map((s) => s.code)).toEqual(["OWN-1"]);
+  });
+});

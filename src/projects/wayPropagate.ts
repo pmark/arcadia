@@ -1,3 +1,4 @@
+import { contributionOf } from "../loop/contribution.js";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -178,6 +179,11 @@ function propagateOneProject(
       status: "declined",
       detail: `Declined: adoption.json declares upgrade_policy "${policy}".`
     };
+  }
+
+  const contribution = contributionOf(repoPath);
+  if (contribution) {
+    return { ...base, repoPath, status: "declined", detail: `This is a fork used to contribute to ${contribution.upstream}, which sets its own rules, so Arcadia's aren't added.` };
   }
 
   const identity = project.slug && !project.nameTaken ? { slug: project.slug, name: project.name, goal: project.goal } : null;

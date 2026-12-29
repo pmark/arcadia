@@ -8,6 +8,7 @@
  * is a fast-forward). Anything else is left as it is and said why, so the
  * operator can decide.
  */
+import { contributionOf } from "./contribution.js";
 import { execFile } from "node:child_process";
 
 export type SyncResult =
@@ -26,28 +27,28 @@ export const runGit: GitRunner = (args, cwd) =>
   );
 
 /**
- * Brings origin's default branch into refs/remotes/origin/<branch>. The app,
+ * Brings a remote's (origin's) default branch into refs/remotes/<remote>/<branch>. The app,
  * a tick and a worker may fetch the same checkout at the same moment, and git
  * then refuses the loser's ref update ("cannot lock ref"). That isn't trouble
  * when the winner brought in what origin has now, so it is checked, and tried
  * once more, before it is reported.
  */
-export async function fetchDefaultBranch(repoPath: string, git: GitRunner = runGit): Promise<{ ok: true; branch: string; tip: string } | { ok: false; branch: string | null; why: string }> {
+export async function fetchDefaultBranch(repoPath: string, git: GitRunner = runGit, remote = "origin"): Promise<{ ok: true; branch: string; tip: string } | { ok: false; branch: string | null; why: string }> {
   // Ask origin which branch is its default now (a fetch never refreshes origin/HEAD); fall back to origin/HEAD.
-  const live = await git(["ls-remote", "--symref", "origin", "HEAD"], repoPath);
+  const live = await git(["ls-remote", "--symref", remote, "HEAD"], repoPath);
   const named = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.ok ? live.out : "");
-  const head = named ? null : await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repoPath);
-  const branch = named ? named[1] : head?.ok && head.out.startsWith("origin/") ? head.out.slice("origin/".length) : null;
-  if (!branch) return { ok: false, branch: null, why: `couldn't tell origin's default branch${live.ok ? "" : `: ${lastLine(live.err)}`}` };
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) || branch.includes("..")) return { ok: false, branch: null, why: `origin's default branch (${branch}) isn't a plain name` };
+  const head = named ? null : await git(["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`], repoPath);
+  const branch = named ? named[1] : head?.ok && head.out.startsWith(`${remote}/`) ? head.out.slice(remote.length + 1) : null;
+  if (!branch) return { ok: false, branch: null, why: `couldn't tell ${remote}'s default branch${live.ok ? "" : `: ${lastLine(live.err)}`}` };
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) || branch.includes("..")) return { ok: false, branch: null, why: `${remote}'s default branch (${branch}) isn't a plain name` };
   const wanted = /^([0-9a-f]{40,64})\tHEAD$/m.exec(live.ok ? live.out : "")?.[1] ?? null;
   const tip = async () => {
-    const at = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], repoPath);
+    const at = await git(["rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${branch}`], repoPath);
     return at.ok ? at.out : null;
   };
   let why = "";
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const fetched = await git(["fetch", "--quiet", "origin", `refs/heads/${branch}:refs/remotes/origin/${branch}`], repoPath);
+    const fetched = await git(["fetch", "--quiet", remote, `refs/heads/${branch}:refs/remotes/${remote}/${branch}`], repoPath);
     const at = await tip();
     if (at && (fetched.ok || at === wanted)) return { ok: true, branch, tip: at };
     why = `git fetch failed: ${lastLine(fetched.err)}`;
@@ -60,7 +61,9 @@ export async function fetchDefaultBranch(repoPath: string, git: GitRunner = runG
  * The commit a fresh worker starts from: the newest merged code. The local
  * default branch when it already contains origin's tip (it may carry commits
  * not pushed yet), otherwise origin's tip. A repository with no origin starts
- * from its HEAD. Throws, in words, when origin can't be read: a worker on old
+ * from its HEAD. A fork used to contribute upstream (contribution.ts) starts
+ * from the upstream's tip: the fork's own branch is only as new as its last
+ * sync, and may carry commits that aren't the upstream's. Throws, in words, when origin can't be read: a worker on old
  * code wastes its whole run, and Arcadia tries the start again by itself.
  */
 export async function freshBase(repoPath: string, git: GitRunner = runGit): Promise<{ commit: string; name: string }> {
@@ -69,8 +72,10 @@ export async function freshBase(repoPath: string, git: GitRunner = runGit): Prom
     if (!head.ok) throw new Error(`couldn't read this repository's current commit: ${lastLine(head.err)}`);
     return { commit: head.out, name: "HEAD" };
   }
-  const found = await fetchDefaultBranch(repoPath, git);
+  const contribution = contributionOf(repoPath);
+  const found = await fetchDefaultBranch(repoPath, git, contribution?.remote);
   if (!found.ok) throw new Error(`couldn't get the latest merged code from GitHub: ${found.why}`);
+  if (contribution) return { commit: found.tip, name: `${contribution.remote}/${found.branch}` };
   const local = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${found.branch}`], repoPath);
   const ahead = local.ok && (await git(["merge-base", "--is-ancestor", found.tip, local.out], repoPath)).ok;
   return ahead ? { commit: local.out, name: found.branch } : { commit: found.tip, name: `origin/${found.branch}` };
