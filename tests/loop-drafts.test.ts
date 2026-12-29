@@ -115,6 +115,56 @@ describe("the passing idea back burner", () => {
     expect(refusal(() => api.drafts.submit("number-trek", { by: operator, requestId: "beside-3", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", ref: "task_0123456789" }] })).code).toBe("invalid");
     expect(refusal(() => api.drafts.submit("number-trek", { by: operator, requestId: "beside-4", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", source: "msg:1" }] })).code).toBe("invalid");
   });
+
+  it("records related ideas as host links that survive a restart, a drop and a bring-back", () => {
+    const { api, stateDir } = consented();
+    const slug = "number-trek";
+    const keep = (requestId: string, text: string) => api.drafts.submit(slug, { by: operator, requestId, baseRevision: 0, ops: [{ op: "add", kind: "idea", text }] }).itemIds[0]!;
+    const shed = keep("related-shed", "Paint the shed green this spring.");
+    const rover = keep("related-rover", "Give the rover checklist a café stop.");
+    const cafe = keep("related-cafe", "Keep the rover checklist beside the café.");
+    const map = (drafts: ProjectDrafts = api.drafts) => Object.fromEntries(drafts.context(slug).design.items.map((item) => [item.id, item.related ?? []]));
+    const linked = { [shed]: [], [rover]: [cafe], [cafe]: [rover] };
+    expect(map()).toEqual(linked);
+    // The link is in the stored record, not recomputed by a reader.
+    const stored = JSON.parse(readFileSync(draftFile(stateDir, slug), "utf8")) as { changes: DraftChange[] };
+    expect(stored.changes.at(-1)!.ops).toEqual([{ op: "add", kind: "idea", text: "Keep the rover checklist beside the café.", related: [rover] }]);
+    expect(map(new ProjectDrafts(new LoopStore(stateDir)))).toEqual(linked);
+    // A client can't set links itself.
+    expect(refusal(() => api.drafts.submit(slug, { by: operator, requestId: "related-forged", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "x", related: [shed] }] })).code).toBe("invalid");
+
+    let head = api.drafts.context(slug).revision;
+    api.drafts.submit(slug, { by: operator, requestId: "related-drop", baseRevision: head, ops: [{ op: "remove", id: cafe }] });
+    const afterDrop = api.drafts.context(slug);
+    expect(map()).toEqual({ [shed]: [], [rover]: [] });
+    expect(afterDrop.design.droppedIdeas).toEqual([{ id: cafe, text: "Keep the rover checklist beside the café." }]);
+    // A new idea doesn't link to one that is gone.
+    const later = keep("related-later", "The café rover checklist again.");
+    expect(map()[later]).toEqual([rover]);
+
+    expect(refusal(() => api.drafts.submit(slug, { by: claude, requestId: "related-agent", baseRevision: api.drafts.context(slug).revision, ops: [{ op: "restore", id: cafe }] })).code).toBe("invalid");
+    expect(refusal(() => api.drafts.submit(slug, { by: operator, requestId: "related-stale", baseRevision: head, ops: [{ op: "restore", id: cafe }] })).code).toBe("stale");
+    head = api.drafts.context(slug).revision;
+    api.drafts.submit(slug, { by: operator, requestId: "related-back", baseRevision: head, ops: [{ op: "restore", id: cafe }] });
+    const restored = { [shed]: [], [rover]: [cafe, later], [cafe]: [rover], [later]: [rover] };
+    expect(map()).toEqual(restored);
+    expect(api.drafts.context(slug).design.droppedIdeas).toBeUndefined();
+    expect(map(new ProjectDrafts(new LoopStore(stateDir)))).toEqual(restored);
+  });
+
+  it("links ideas kept before links were recorded, by the same rule on replay", () => {
+    const { api, stateDir } = consented();
+    const slug = "number-trek";
+    const rover = api.drafts.submit(slug, { by: operator, requestId: "legacy-rover", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "Give the rover checklist a café stop." }] }).itemIds[0]!;
+    const cafe = api.drafts.submit(slug, { by: operator, requestId: "legacy-cafe", baseRevision: 0, ops: [{ op: "add", kind: "idea", text: "Keep the rover checklist beside the café." }] }).itemIds[0]!;
+    // Strip the recorded links, as a journal written before this change has none.
+    const file = draftFile(stateDir, slug);
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { changes: Array<{ ops: Array<Record<string, unknown>> }> };
+    for (const change of stored.changes) for (const op of change.ops) delete op.related;
+    writeFileSync(file, JSON.stringify(stored));
+    const items = new ProjectDrafts(new LoopStore(stateDir)).context(slug).design.items;
+    expect(Object.fromEntries(items.map((item) => [item.id, item.related]))).toEqual({ [rover]: [cafe], [cafe]: [rover] });
+  });
 });
 
 describe("resolving the Project", () => {

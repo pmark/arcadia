@@ -251,9 +251,23 @@ Ideas use the project's existing draft journal and capture consent. The
 verified operator first chooses whether to allow capture for that project.
 The question records no words, and a refusal leaves them in the box. With
 consent, the text is kept verbatim on that project's **Back burner**. Open
-the shelf to bring it back, including after an app restart. A save links
-earlier ideas on the same shelf with shared wording. Ideas stay parked until
-you look at them.
+the shelf to bring it back, including after an app restart. Ideas stay parked
+until you look at them.
+
+Related ideas stay related. When an idea is saved, the host links it to the
+earlier ideas on the same shelf that share at least two words of four or more
+letters (at most three, no model: `relatedIdeaIds` in `src/loop/drafts.ts`).
+It records those ids in the stored add, so the links are host records. Every
+time the shelf opens, each idea shows **Related idea · …** for the others it
+is linked to, in both directions. That holds after closing the box, a reload
+and on another device. **Drop** takes one idea off the shelf (a `remove`).
+The other ideas and their links stay, and no link shows to an idea that is
+gone. Dropped ideas are listed under the shelf with **Bring back** (a
+`restore`, operator only, same id), which returns the idea with its links. An
+idea saved before links were recorded gets the same rule when the journal is
+replayed. Tests: `a11y/relatedIdeas.test.tsx` (the app's path: the host
+handler over the journal on disk, with a fresh host for a reload or another
+device) and the related-idea cases in `tests/loop-drafts.test.ts`.
 
 ### Live now in Operator (F07)
 

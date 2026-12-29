@@ -31,8 +31,17 @@
  *   clear an unseen conflict is refused. A field someone else changed after B
  *   keeps its value and preserves the new one as an attributed conflict.
  * - remove: refused as stale when anyone changed the item after B.
+ * - restore: brings back a dropped passing idea with its id and its links;
+ *   only the operator, and refused as stale like remove.
  * - title: the Design's title, merged like a field.
  * A request whose ops change nothing records no revision (coalesced).
+ *
+ * Related ideas (F08): when the operator keeps an idea, the host links it to
+ * the live ideas on the same shelf that share its wording (relatedIdeaIds) and
+ * records those ids in the stored add, so the links are host records: they
+ * read back after a reload and on another device. A link is between two
+ * ideas; the view shows it on both, and only while both are on the shelf.
+ * An add recorded before links were stored gets the same rule on replay.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -69,9 +78,10 @@ export type DraftField = "text" | "ref" | "refRevision";
 const FIELDS: readonly DraftField[] = ["text", "ref", "refRevision"];
 
 export type DraftOp =
-  | { op: "add"; kind: DraftItemKind; text: string; ref?: string; refRevision?: string; source?: string }
+  | { op: "add"; kind: DraftItemKind; text: string; ref?: string; refRevision?: string; source?: string; related?: string[] }
   | { op: "edit"; id: string; text?: string; ref?: string; refRevision?: string }
   | { op: "remove"; id: string }
+  | { op: "restore"; id: string }
   | { op: "title"; text: string };
 
 export interface DraftConflict {
@@ -105,6 +115,8 @@ export interface DraftItem {
   lastBy: DraftAuthor;
   removed?: { revision: number; by: DraftAuthor };
   conflicts?: DraftConflict[];
+  /** A passing idea's related ideas still on the shelf, by id (both ends of each recorded link). */
+  related?: string[];
 }
 
 /** One stored change: the ops of one request, exactly as sent, so the fold replays it. */
@@ -168,7 +180,7 @@ export interface DraftView {
   revision: number;
   /** When the head revision was durably written (null before the first): what visible update latency is measured from. */
   at: string | null;
-  design: { id: string; title: string; items: DraftItem[]; removedCount: number };
+  design: { id: string; title: string; items: DraftItem[]; removedCount: number; droppedIdeas?: Array<{ id: string; text: string }> };
   /** The linked draft Plan: present once the Design has a step. Always a draft; capture can't approve or start it. */
   plan: { id: string; designId: string; status: "draft"; steps: Array<{ id: string; text: string; ref?: string }> } | null;
   /** With `since`: every change after it, oldest first, for an author that missed updates. */
@@ -299,6 +311,8 @@ interface DraftState {
   titleRevision: number;
   titleConflicts: DraftConflict[];
   items: Map<string, DraftItem>;
+  /** Recorded links between passing ideas, both directions. */
+  links: Map<string, Set<string>>;
 }
 
 interface ApplyResult {
@@ -308,7 +322,35 @@ interface ApplyResult {
 }
 
 function emptyState(): DraftState {
-  return { revision: 0, title: "", titleRevision: 0, titleConflicts: [], items: new Map() };
+  return { revision: 0, title: "", titleRevision: 0, titleConflicts: [], items: new Map(), links: new Map() };
+}
+
+function ideaTerms(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+}
+
+/**
+ * The live ideas on a shelf that share at least two words of four or more
+ * letters with `text`, most shared first, at most three. A fixed rule; no model.
+ */
+export function relatedIdeaIds(text: string, shelf: Iterable<Pick<DraftItem, "id" | "kind" | "text" | "removed">>): string[] {
+  const words = ideaTerms(text);
+  return [...shelf]
+    .filter((other) => other.kind === "idea" && !other.removed)
+    .map((other) => ({ id: other.id, shared: [...ideaTerms(other.text)].filter((word) => words.has(word)).length }))
+    .filter(({ shared }) => shared >= 2)
+    .sort((a, b) => b.shared - a.shared)
+    .slice(0, 3)
+    .map(({ id }) => id);
+}
+
+function link(state: DraftState, a: string, b: string): void {
+  if (a === b) return;
+  for (const [from, to] of [[a, b], [b, a]]) {
+    let set = state.links.get(from);
+    if (!set) state.links.set(from, (set = new Set()));
+    set.add(to);
+  }
 }
 
 export function itemIdFor(requestId: string, index: number): string {
@@ -316,7 +358,12 @@ export function itemIdFor(requestId: string, index: number): string {
 }
 
 function cloneState(state: DraftState): DraftState {
-  return { ...state, titleConflicts: [...state.titleConflicts], items: new Map([...state.items].map(([id, item]) => [id, structuredClone(item)])) };
+  return {
+    ...state,
+    titleConflicts: [...state.titleConflicts],
+    items: new Map([...state.items].map(([id, item]) => [id, structuredClone(item)])),
+    links: new Map([...state.links].map(([id, set]) => [id, new Set(set)]))
+  };
 }
 
 /**
@@ -357,6 +404,12 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">, isNewSu
       if (op.ref !== undefined) { item.ref = op.ref; item.fieldRevisions.ref = revision; }
       if (op.refRevision !== undefined) { item.refRevision = op.refRevision; item.fieldRevisions.refRevision = revision; }
       if (op.source !== undefined) item.source = op.source;
+      if (op.kind === "idea") {
+        // Recorded links name earlier ideas; an older add without them gets the same rule now.
+        for (const other of op.related ?? relatedIdeaIds(op.text, state.items.values())) {
+          if (state.items.get(other)?.kind === "idea") link(state, id, other);
+        }
+      }
       state.items.set(id, item);
       result.changed = true;
       return;
@@ -364,8 +417,18 @@ function applyChange(state: DraftState, change: Omit<DraftChange, "at">, isNewSu
     const item = state.items.get(op.id);
     result.itemIds.push(op.id);
     if (!item) throw new DraftRefusal("invalid", `No item ${op.id} in this draft.`);
-    if (isNewSubmit && item.kind === "idea" && (op.op !== "remove" || by.surface !== "operator")) {
-      throw new DraftRefusal("invalid", "A passing idea stays in your original words. Only you can remove it.");
+    if (isNewSubmit && item.kind === "idea" && ((op.op !== "remove" && op.op !== "restore") || by.surface !== "operator")) {
+      throw new DraftRefusal("invalid", "A passing idea stays in your original words. Only you can drop it or bring it back.");
+    }
+    if (op.op === "restore") {
+      if (item.kind !== "idea") throw new DraftRefusal("invalid", `Item ${op.id} is not a passing idea; add it again instead.`);
+      if (!item.removed) return;
+      if (item.revision > base) throw new DraftRefusal("stale", `Item ${op.id} changed at revision ${item.revision}, after your base revision ${base}; read the draft again before bringing it back.`);
+      delete item.removed;
+      item.revision = revision;
+      item.lastBy = by;
+      result.changed = true;
+      return;
     }
     if (op.op === "remove") {
       if (item.removed) return;
@@ -503,14 +566,15 @@ function checkOps(value: unknown, project: LoopProject, by: DraftAuthor): DraftO
         return { op: "edit", id: op.id, ...(op.text === undefined ? {} : { text: cleanText(op.text, `${at}.text`, MAX_TEXT) }), ...optional("ref"), ...optional("refRevision") };
       }
       case "remove":
+      case "restore":
         extras(["op", "id"]);
         if (typeof op.id !== "string" || !ITEM_ID.test(op.id)) throw new DraftRefusal("invalid", `${at}.id must be an item id (itm_…).`);
-        return { op: "remove", id: op.id };
+        return { op: op.op, id: op.id };
       case "title":
         extras(["op", "text"]);
         return { op: "title", text: cleanText(op.text, `${at}.text`, 200) };
       default:
-        throw new DraftRefusal("invalid", `${at}.op must be add, edit, remove or title. A draft can't approve, start or change a Plan.`);
+        throw new DraftRefusal("invalid", `${at}.op must be add, edit, remove, restore or title. A draft can't approve, start or change a Plan.`);
     }
   });
 }
@@ -604,6 +668,12 @@ export class ProjectDrafts {
     }
     const all = [...state.items.values()];
     const live = all.filter((item) => !item.removed);
+    for (const item of live) {
+      if (item.kind !== "idea") continue;
+      const related = [...(state.links.get(item.id) ?? [])].filter((id) => state.items.get(id) && !state.items.get(id)!.removed);
+      if (related.length) item.related = related;
+    }
+    const droppedIdeas = all.filter((item) => item.removed && item.kind === "idea").map(({ id, text }) => ({ id, text }));
     const steps = live.filter((item) => item.kind === "step");
     const designId = designIdOf(file.project);
     return {
@@ -617,7 +687,8 @@ export class ProjectDrafts {
         id: designId,
         title: state.title,
         items: live,
-        removedCount: all.length - live.length
+        removedCount: all.length - live.length,
+        ...(droppedIdeas.length ? { droppedIdeas } : {})
       },
       plan: steps.length === 0 ? null : {
         id: `dpl_${designId.slice(4)}`,
@@ -679,7 +750,9 @@ export class ProjectDrafts {
       if (base > state.revision) throw new DraftRefusal("stale", `baseRevision ${base} is ahead of the draft's head ${state.revision}; read the draft again.`);
       const revision = state.revision + 1;
       const next = cloneState(state);
-      const applied = applyChange(next, { revision, requestId: raw.requestId, baseRevision: base, by, ops }, true);
+      // Record which earlier ideas each new one is related to, so the links are kept by the host, not recomputed by a reader.
+      const recorded = ops.map((op): DraftOp => op.op === "add" && op.kind === "idea" ? { ...op, related: relatedIdeaIds(op.text, state.items.values()) } : op);
+      const applied = applyChange(next, { revision, requestId: raw.requestId, baseRevision: base, by, ops: recorded }, true);
       const liveCount = [...next.items.values()].filter((item) => !item.removed).length;
       if (liveCount > MAX_LIVE_ITEMS) throw new DraftRefusal("invalid", `A draft holds at most ${MAX_LIVE_ITEMS} items; remove some first.`);
       let result: DraftReceipt;
@@ -687,7 +760,7 @@ export class ProjectDrafts {
         // Coalesced: no revision. Only the receipt is kept, so a replay answers the same.
         result = receipt("unchanged", null, state.revision, applied, false);
       } else {
-        file.changes.push({ revision, requestId: raw.requestId, baseRevision: base, by, at: this.clock().toISOString(), ops });
+        file.changes.push({ revision, requestId: raw.requestId, baseRevision: base, by, at: this.clock().toISOString(), ops: recorded });
         result = receipt(applied.conflicts.length > 0 || base < state.revision ? "merged" : "applied", revision, revision, applied, true);
       }
       file.receipts[raw.requestId] = result;
