@@ -3,6 +3,7 @@ import { WATCH_GAP_MINUTES, WATCH_PROCESS_STARTED_AT, type LoopStore } from "./s
 import { triage, triageFacts, triageLevels, triageOn } from "./triage.js";
 import { rankReadyWork } from "./workPriority.js";
 import { readWorkSnapshot, workSnapshotReads } from "./workSnapshot.js";
+import { dailyGoalHolds } from "./dailyGoal.js";
 
 type Snapshot = ReturnType<typeof readWorkSnapshot>;
 
@@ -36,10 +37,14 @@ export function startFocus(store: LoopStore, { minutes, ...target }: FocusReques
 }
 
 /** Park a notice that has its own source record (for example a PR sweep). */
-export function holdFocusNotices(store: LoopStore, notices: FocusRecap["held"]): boolean {
-  if (!store.readCards().focus) return false;
+export function holdFocusNotices(store: LoopStore, notices: FocusRecap["held"], now: Date): boolean {
+  const current = store.readCards();
+  if (dailyGoalHolds(current, now)) return true;
+  if (!current.focus) return false;
   if (!notices.length) return true;
-  return store.updateCards(({ focus }) => {
+  return store.updateCards((file) => {
+    if (dailyGoalHolds(file, now)) return true;
+    const { focus } = file;
     if (!focus) return false;
     const held = new Map((focus.notices ?? []).map((notice) => [notice.id, notice]));
     for (const notice of notices) held.set(notice.id, notice);

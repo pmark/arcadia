@@ -59,6 +59,8 @@ import { needsYouCount } from "./design/attention.ts";
 import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
 import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocus.tsx";
+import { DailyGoalRest } from "./views/DailyGoal.tsx";
+import type { DailyGoal } from "../../../src/loop/dailyGoal.ts";
 import type { FocusRecap } from "./contract/operator.ts";
 
 /**
@@ -76,9 +78,13 @@ export function App({ labs = false }: { labs?: boolean }) {
   const localFocus = useProtectedFocus();
   const overHttp = useOverHttp();
   const sharedFocus = useRead("protected-focus", (source) => source.protectedFocus?.() ?? Promise.resolve(null));
+  const dailyGoal = useRead("daily-goal", (source) => source.dailyGoal?.() ?? Promise.resolve(null));
   const [ended, setEnded] = useState<{ since: string; recap: FocusRecap | null } | null>(null);
   const shared = sharedFocus.data?.period.since !== ended?.since ? sharedFocus.data : null;
   const focus = shared?.period ?? localFocus;
+  const goal = dailyGoal.data ?? null;
+  if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
+  if (goal?.state === "met" && "title" in goal) return <DailyGoalRest goal={goal} passive={place.name === "display"} />;
   if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} close={() => setEnded({ ...ended, recap: null })} />;
   // On a live reload the host may already be protecting a step on this device or another.
   if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
@@ -87,6 +93,7 @@ export function App({ labs = false }: { labs?: boolean }) {
     return (
       <ProjectIcons>
         <ProtectedFocus key={focus.since} focus={focus} returnAt={shared?.period.returnAt}
+          goal={goal}
           alert={sharedFocus.state === "ready" ? shared?.alert ?? null : undefined} held={shared?.held}
           onEnd={shared ? (recap) => setEnded({ since: shared.period.since, recap }) : undefined} />
       </ProjectIcons>
@@ -114,7 +121,7 @@ export function App({ labs = false }: { labs?: boolean }) {
           <VoiceProvider enabled={labs || pairing}>
             <TalkProvider>
               <OutboxRunner />
-              <Shell labs={labs} paired={pairing} recap={recap} />
+              <Shell labs={labs} paired={pairing} recap={recap} goal={goal} />
             </TalkProvider>
           </VoiceProvider>
         </SessionProvider>
@@ -135,7 +142,7 @@ function ProjectIcons({ children }: { children: ReactNode }) {
  * The persistent shell: Scene (sky), then the View for the current place,
  * then Overlays. The sky mounts once and never restarts across places.
  */
-function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap: CatchUp }) {
+function Shell({ labs, paired, recap, goal }: { labs: boolean; paired: boolean; recap: CatchUp; goal: DailyGoal | null }) {
   const place = usePlace();
   usePersonaNames();
   const newProject = useNewProject(place.name === "new");
@@ -180,7 +187,7 @@ function Shell({ labs, paired, recap }: { labs: boolean; paired: boolean; recap:
                 <Zen />
               </>
             ) : place.name === "board" ? (
-              <Focus step={place.step} focus={place.focus ?? null} />
+              <Focus step={place.step} focus={place.focus ?? null} goal={goal} />
             ) : place.name === "portfolio" ? (
               <Portfolio />
             ) : place.name === "new" ? (

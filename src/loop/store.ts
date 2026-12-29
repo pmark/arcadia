@@ -53,6 +53,7 @@ export interface CardsFile {
   cards: DecisionCard[];
   batches: CardBatch[];
   focus?: FocusRecord;
+  dailyGoal?: import("./dailyGoal.js").DailyGoal;
   lastFocusRecap?: { since: string; recap: FocusRecap };
 }
 
