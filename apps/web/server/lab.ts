@@ -30,8 +30,8 @@ import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentsChanged, namesExperiment, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
 import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview, type SitePublished, type SitePublishReview } from "../src/contract/labSite.ts";
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
-import { buildDigest, buildDir, makeBuild, parsePlayCounts, servePreview, workerName, type Build } from "./labSitePublish.ts";
-import { legacyPieces, sendSite, siteAddress, type Wrangler } from "./siteDelivery.ts";
+import { LAB_ADDRESS_HINT, buildDigest, buildDir, labWorker, legacyPieces, makeBuild, parsePlayCounts, servePreview, workerName, type Build } from "./labSitePublish.ts";
+import { sendSite, siteAddress, type Wrangler } from "./publishing/site.ts";
 import { Refused, addressProblem, fetchPublic, linkDetails, type FetchOptions } from "./publicFetch.ts";
 import { borrowedEntry, findSite } from "./labSiteBorrow.ts";
 import { folderNameProblem, projectsRoot, resolveFolder, shownPath, slugFrom } from "../../../src/loop/newProject.ts";
@@ -1214,7 +1214,7 @@ export function createLab(opts: LabOptions): Lab {
           const first = readJson<{ labPath?: string; name?: string; address?: string }>(firstFile);
           const sentHere = first?.labPath === lab.path && first.name === press.name && first.address === press.address.href;
           const onFirst = () => writeWhole(firstFile, JSON.stringify({ labPath: lab.path, name: press.name, address: press.address.href }));
-          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, readKey: playKey(press.address.href), published: Boolean(publishedAddress(published(lab))), known: sentHere || Boolean(publishedAddress(published(lab)) ?? lab.url), onFirst, env, network: opts.fetch, wrangler: opts.wrangler });
+          await sendSite({ dir: review.build.dir, id: review.build.id, name: press.name, address: press.address, worker: labWorker(playKey(press.address.href)), addressHint: LAB_ADDRESS_HINT, published: Boolean(publishedAddress(published(lab))), known: sentHere || Boolean(publishedAddress(published(lab)) ?? lab.url), onFirst, env, network: opts.fetch, wrangler: opts.wrangler });
           const address = press.address.href;
           try {
             writeWhole(publishFile, JSON.stringify({ ...doc, pieces, labPath: lab.path, publicAddress: address, publishedPages: publicPages, buildId: review.build.id, fileHashes: review.build.hashes, playCounts: true }));

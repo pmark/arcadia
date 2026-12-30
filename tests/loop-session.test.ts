@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, progressOf, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, progressOf, taskActiveAt, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { findTranscript, parseChecklist, parseTranscript } from "../src/loop/harness/claudeTranscript.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
@@ -244,6 +244,14 @@ describe("the worker's own checklist", () => {
     expect(Date.parse(api.taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: config } })!)).toBeGreaterThan(Date.now() - 60_000);
     expect(api.taskActiveAt({ ...task, status: "done" }, { env: { CLAUDE_CONFIG_DIR: config } })).toBeNull();
     expect(api.taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: tempDir() } })).toBeNull();
+    // Another agent's session is never here: the folders aren't searched again on every read, but a late transcript is found soon.
+    const late = tempDir();
+    expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).toBeNull();
+    cpSync(config, late, { recursive: true });
+    expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).toBeNull();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
+    expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).not.toBeNull();
+    vi.restoreAllMocks();
   });
 
   it("reads a running worker's last written words for Activity, one redacted line, and nothing once it ended", async () => {

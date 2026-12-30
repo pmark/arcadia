@@ -7,6 +7,8 @@ import { LoopApi } from "../../../src/loop/api.ts";
 import { readBoard } from "../../../src/loop/board.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
 import { calculatePriority } from "./priority.ts";
+import { withAskCards } from "./agentAsks.ts";
+import { createLoopSource } from "./loopSource.ts";
 import { createReadThread, shareNext } from "./readThread.ts";
 
 const cleanups: (() => void)[] = [];
@@ -193,4 +195,33 @@ it("shares one following calculation between requests that arrive while one runs
   await vi.waitFor(() => expect(finish).toHaveLength(3));
   finish[2](3);
   expect(await after).toBe(3);
+});
+
+it("reads the portfolio and its weather as in place, Agent Ask cards counted, and leaves both to the app when it can't run", async () => {
+  const { api, dir, card, log } = fixture();
+  const asks = [{ ...card, id: "agentask:one", project: "a" }, { ...card, id: "agentask:two", project: "b" }];
+  const thread = createReadThread({ api, launch: false, sessions: true, asks: () => asks, log })!;
+  cleanups.push(thread.stop);
+  const shown = withAskCards(api, { cards: () => asks, matching: (query) => query?.open === false ? [] : asks.filter((ask) => !query?.project || ask.project === query.project) });
+  const inPlace = createLoopSource(shown, { conversationsDir: dir, sessions: true });
+  const expected = await inPlace.portfolio();
+  expect(await thread.portfolio()).toEqual(expected);
+  expect(expected.projects.map(({ openCards }) => openCards)).toEqual([1, 2]);
+  const { at: _now, ...weather } = (await thread.weather())!;
+  expect(weather).toEqual((({ at: _at, ...rest }) => rest)(await inPlace.weather()));
+  expect(weather.line).toBe("3 cards wait for you.");
+
+  writeFileSync(join(dir, "projects", "b.json"), "{ damaged");
+  const damaged = await thread.portfolio();
+  expect(damaged).toEqual(await inPlace.portfolio());
+  expect(damaged!.projects[1]).toMatchObject({ slug: "b", health: "unknown", openCards: 2 });
+  // As in place, the weather can't leave out a Project it can't read.
+  const failure = await inPlace.weather().catch((error: Error) => error.message);
+  await expect(thread.weather()).rejects.toThrow(failure);
+
+  const gone = createReadThread({ api, launch: false, log, start: () => new Worker("process.exit(3)", { eval: true }) })!;
+  cleanups.push(gone.stop);
+  expect(await gone.portfolio()).toBeNull();
+  const source = createLoopSource(shown, { conversationsDir: dir, sessions: true, reads: { ...gone, board: gone.board, cards: gone.cards } });
+  expect(await source.portfolio()).toEqual(await inPlace.portfolio());
 });

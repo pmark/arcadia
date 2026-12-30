@@ -1,13 +1,17 @@
 /**
  * The app's heaviest reads, on a thread of their own so the app keeps
  * answering everything else meanwhile: the home screen's order (priority.ts),
- * the Focus Board, the cards, triage and the wait observation. Each reads and
- * compares every record twice (src/loop/workSnapshot.ts readWorkSnapshot).
+ * the Focus Board, the cards, triage and the wait observation, which read and
+ * compare every record twice (src/loop/workSnapshot.ts readWorkSnapshot), and
+ * the portfolio and its weather, which every page reads and which also look at
+ * each running worker's files.
  *
  * The thread never writes the board. When a parked step's time or a plan
  * step's turn has come, it says so, the app writes the board as it always did,
- * and the thread reads again. Its one write is the wait history, which only
- * the wait observation touches.
+ * and the thread reads again. What it does write keeps its own record and is
+ * safe beside other writers: the wait history, and, as these reads always did,
+ * a running worker's CPU sample (src/loop/busy.ts) and the milestone events
+ * (src/loop/visionCheckpoint.ts, under a file lock).
  */
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -16,6 +20,7 @@ import type { LoopApi, ReadContext } from "../../../src/loop/api.ts";
 import type { TriageView } from "../../../src/loop/triage.ts";
 import type { WaitMemory } from "../../../src/loop/waitClock.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
+import { OperatorError, type DecisionCard, type Portfolio, type SystemWeather } from "../src/contract/operator.ts";
 import { calculatePriority } from "./priority.ts";
 
 type CardQuery = NonNullable<Parameters<LoopApi["cardsWithWaitTiming"]>[0]>;
@@ -24,12 +29,17 @@ export type Read =
   | { kind: "board" }
   | { kind: "cards"; query: CardQuery }
   | { kind: "triage"; launch: boolean; since: string | null }
-  | { kind: "waits" };
-export type ReadAsk = { context: ReadContext; read: Read; refreshed: boolean };
-export type ReadAnswer = { refreshDue: true } | { value: unknown } | { error: string };
+  | { kind: "waits" }
+  | SourceRead;
+/** Reads the app's own source makes (loopSource.ts), so the thread keeps one of its own (readWorker.ts). */
+export type SourceRead = { kind: "portfolio" | "weather"; sessions: boolean };
+export const isSourceRead = (read: Read): read is SourceRead => read.kind === "portfolio" || read.kind === "weather";
+/** `asks`: the Agent Ask cards as the app shows them now, for the reads that count them. */
+export type ReadAsk = { context: ReadContext; read: Read; refreshed: boolean; asks: DecisionCard[] };
+export type ReadAnswer = { refreshDue: true } | { value: unknown } | { error: string; code?: OperatorError["code"] };
 
 /** One read, the same on the thread and in place. The board must already be up to date. */
-export function answerRead(api: LoopApi, read: Read): unknown {
+export function answerRead(api: LoopApi, read: Exclude<Read, SourceRead>): unknown {
   switch (read.kind) {
     case "priority": return calculatePriority(api, read.launch);
     case "board": return api.boardAsStored();
@@ -47,6 +57,9 @@ export interface ReadThread {
   cards: (query: CardQuery) => Promise<ReturnType<LoopApi["cardsWithWaitTiming"]>>;
   triage: (since?: string | null) => Promise<TriageView | null>;
   observeWaits: () => Promise<void>;
+  /** Null when the thread is gone: the app's source then reads it in place. */
+  portfolio: () => Promise<Portfolio | null>;
+  weather: () => Promise<SystemWeather | null>;
   stop: () => void;
 }
 
@@ -93,8 +106,8 @@ function spawn(): Worker {
 }
 
 /** Null on a loop that can't be read from another thread: everything is then read in place. */
-export function createReadThread({ api: given, launch, log, start = spawn }: {
-  api: object; launch: boolean; log: (line: string) => void; start?: () => Worker;
+export function createReadThread({ api: given, launch, sessions = false, asks = () => [], log, start = spawn }: {
+  api: object; launch: boolean; sessions?: boolean; asks?: () => DecisionCard[]; log: (line: string) => void; start?: () => Worker;
 }): ReadThread | null {
   const api = given as LoopApi;
   if (!api.readContext || !api.adoptWaits || !api.boardAsStored || !api.refreshIsDue) return null;
@@ -134,7 +147,7 @@ export function createReadThread({ api: given, launch, log, start = spawn }: {
       lost += 1;
       throw new ThreadLost(error instanceof Error ? error.message : String(error));
     }
-    const ask: ReadAsk = { context: api.readContext(), read, refreshed };
+    const ask: ReadAsk = { context: api.readContext(), read, refreshed, asks: isSourceRead(read) ? asks() : [] };
     let stuck: ReturnType<typeof setTimeout> | undefined;
     try {
       return await new Promise<ReadAnswer>((resolve, reject) => {
@@ -171,11 +184,12 @@ export function createReadThread({ api: given, launch, log, start = spawn }: {
       // A thread lost while it wrote the wait history may have left its lock, which would hold up the app here.
       // The next observation, half a minute later, carries on.
       if (read.kind === "waits" && lost < MAX_LOST) throw error;
+      if (isSourceRead(read)) return null;
       // Slower for everyone else, but the operator still gets an answer.
       if (read.kind === "priority" || read.kind === "board") refresh();
       return answerRead(api, read);
     }
-    if ("error" in got) throw new Error(got.error);
+    if ("error" in got) throw got.code ? new OperatorError(got.code, got.error) : new Error(got.error);
     return "value" in got ? got.value : null;
   };
 
@@ -223,6 +237,8 @@ export function createReadThread({ api: given, launch, log, start = spawn }: {
     cards: (query) => shared({ kind: "cards", query }),
     triage: (since) => shared({ kind: "triage", launch, since: since ?? null }),
     observeWaits: () => shared({ kind: "waits" }),
+    portfolio: () => shared({ kind: "portfolio", sessions }),
+    weather: () => shared({ kind: "weather", sessions }),
     stop: () => {
       stopped = true;
       void thread?.terminate();

@@ -5,6 +5,21 @@ Quick experiments, each one a page you can open right away. Made and kept by
 repository from `templates/lab/`, serves every experiment on your own machine,
 and can promote one that earns it into a project of its own.
 
+## What it is for
+
+The Lab is the quickest way to find out whether an idea is worth more of your
+time. You say an idea, open a page on your phone, change it by talking, and
+then keep going, turn it into something real, or leave it. Leaving one costs
+almost nothing, so you can try dozens.
+
+It is a repository of its own because an idea needs a home before it has a
+project. Your experiments stay in your own repository, with history, previews
+and a crew like any other Arcadia project.
+
+It isn't the place to run a product. When people start to depend on an
+experiment, make it a project. More:
+[What the Lab is for](https://github.com/pmark/arcadia/blob/main/docs/lab/README.md).
+
 ## How it is laid out
 
 ```

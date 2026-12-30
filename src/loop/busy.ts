@@ -10,8 +10,9 @@
  * forever is caught by the maxRunMinutes backstop.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "./store.js";
 
 /** Share of one core the tree must use between two samples to count as busy. An idle agent uses well under 1%. */
 export const BUSY_SHARE = 0.1;
@@ -103,7 +104,8 @@ export function lastBusy(runDir: string, pid: number, now = Date.now(), read: Re
     if (used >= BUSY_SHARE * ((now - previous.at) / 1_000)) busyAt = now;
   }
   try {
-    writeFileSync(file, JSON.stringify({ at: now, cpu, busyAt } satisfies CpuSample));
+    // Whole or not at all: the timer, the app and its reading thread each sample, and half a sample would read as none.
+    if (existsSync(runDir)) writeJsonAtomic(file, { at: now, cpu, busyAt } satisfies CpuSample);
   } catch {
     // The run folder is gone: nothing to remember.
   }
