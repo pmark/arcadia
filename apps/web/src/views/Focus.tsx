@@ -39,7 +39,8 @@ import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
 import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import { WalkAway } from "./WalkAway.tsx";
-import { DailyGoalPanel } from "./DailyGoal.tsx";
+import { DailyGoalPanel, goalWords } from "./DailyGoal.tsx";
+import { plainTitle, withoutCode } from "./one.ts";
 import { DayFitPanel } from "./DayFit.tsx";
 import { BackAsYouAsked } from "./SideWork.tsx";
 import { CreativeBlock } from "./CreativeBlock.tsx";
@@ -160,17 +161,16 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
         <h1 className="sr-only">Focus</h1>
         <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
         <LoopSwitch />
+        <AsOf board={b} />
+        <span className="grow" />
         {/* Owned here, not by the open step, so words being typed outlast a step that changes or finishes meanwhile. */}
         {!samples && <PassingIdea project={ideaProject && openStep?.project === ideaProject.slug ? { slug: ideaProject.slug, title: ideaProject.title, beside: `step:${openStep.code}` } : ideaProject} onKept={() => setIdeasKept((n) => n + 1)} />}
-        <span className="grow" />
-        <a className="t-small brief-link" href={href({ name: "brief" })}>
-          <span className="brief-long">Today's brief ›</span>
-          <span className="brief-short">Brief ›</span>
+        <a className="btn brief-link" href={href({ name: "brief" })}>
+          Today's brief
         </a>
-        <AsOf board={b} />
       </header>
 
-      {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
+      {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={goalWords(recommended?.title ?? pick?.title)} />}
       {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} />}
       {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
@@ -663,7 +663,7 @@ function Stage({
             {proj && <span className="t-label">{proj.title}</span>}
           </div>
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="sr-only">
-            {stage.card.title}
+            {withoutCode(stage.card.title)}
           </h2>
           <DecisionCardView key={stage.card.id} card={stage.card} />
           {foot}
@@ -823,14 +823,14 @@ function WaitingCards({ cards, portfolio, unverified = false }: { cards: Decisio
           return (
             <li key={c.id} className="step-row compact">
               <StatusGlyph status={c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention"} size="md" />
-              <a className="step-main" href={to} aria-label={`${unverified ? "Open" : "Answer"}: ${c.title}${proj ? `, ${proj.title}` : ""}`}>
+              <a className="step-main" href={to} aria-label={`${unverified ? "Open" : "Answer"}: ${plainTitle(c.title)}${proj ? `, ${proj.title}` : ""}`}>
                 <span className="step-line">
                   {proj && (
                     <Scope kind="project" brand={proj.brand}>
                       <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
                     </Scope>
                   )}
-                  <span className="step-title">{withNames(c.title)}</span>{" "}
+                  <span className="step-title">{withNames(plainTitle(c.title))}</span>{" "}
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
                 </span>
               </a>

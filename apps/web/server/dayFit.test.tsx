@@ -96,7 +96,7 @@ it("uses the installed app path to fit five minutes on a phone, shorten the day 
   expect(focus.node.textContent).toContain("How long do you have?");
   await act(async () => radio(focus.node, "A phone").click());
   await focus.click("5 minutes");
-  const panel = () => focus.node.querySelector<HTMLElement>("section[aria-labelledby] h2 + fieldset")!.parentElement!.textContent;
+  const panel = () => focus.node.querySelector<HTMLElement>("summary + .stack > fieldset")!.parentElement!.textContent;
   expect(panel()).toContain("Fits 5 minutes on a phone · Approve the store listing");
   expect(panel()).toContain("About 4 minutes");
   expect(panel()).toContain("Not offered: 1 take longer, 1 need the Mac, 1 with minutes unknown.");
@@ -139,7 +139,7 @@ it("replans on the installed app path when only the energy changes, and keeps wh
   const { day } = h.api.dailyGoal();
   h.api.changeDailyGoal({ day, action: "set", title: "Write the release note" });
   const focus = await openFocus(h);
-  const panel = () => focus.node.querySelector<HTMLElement>("section[aria-labelledby] h2 + fieldset")!.parentElement!;
+  const panel = () => focus.node.querySelector<HTMLElement>("summary + .stack > fieldset")!.parentElement!;
   await act(async () => radio(panel(), "The desk (Mac)").click());
   await focus.click("1 hour");
   expect(panel().textContent).toContain("Fits 1 hour at the desk · Write the release note");

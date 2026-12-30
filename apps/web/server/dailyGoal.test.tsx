@@ -1,3 +1,4 @@
+import { goalWords } from "../src/views/DailyGoal.tsx";
 import "../src/a11y/dom.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -189,8 +190,8 @@ it("opens live Focus with recorded reasons and keeps a changed choice through a 
 it("uses the installed app path to accept the host's real-work suggestion in one press and hold the app after completion", async () => {
   const h = host();
   const focus = await openFocus(h);
-  expect(focus.node.textContent).toContain("Suggested goal · Check the release notes");
-  await focus.click("Use suggested goal");
+  expect(focus.node.textContent).toContain("Suggested Check the release notes");
+  await focus.click("Use this goal");
   const set = { day: "2026-12-28", state: "set", title: "Check the release notes", stopTime: null };
   expect(h.restart().dailyGoal()).toEqual(set);
   const { period } = await focus.source.beginFocus!({ kind: "step", project: "studio", id: "ST-1", minutes: 25, title: "" });
@@ -251,7 +252,13 @@ it("keeps a skip across clients for the host day and accepts the operator's own 
   const nextDay = await openFocus(h);
   await nextDay.type("text", "Call the studio");
   await nextDay.type("time", "19:30");
-  await nextDay.click("Set my goal");
+  await nextDay.click("Set goal");
   expect(nextDay.node.textContent).toContain("Stop by 19:30 (host time)");
   expect(h.restart().dailyGoal()).toEqual({ day: "2026-12-29", state: "set", title: "Call the studio", stopTime: "19:30" });
+});
+
+it("offers a stopped deploy as a goal in plain words", () => {
+  expect(goalWords("Blocked: DEPLOY-D691B90DE9: Deploy: Build the directory experiment")).toBe("Put live: Build the directory experiment");
+  expect(goalWords("Reply to the two new clients")).toBe("Reply to the two new clients");
+  expect(goalWords(undefined)).toBeUndefined();
 });

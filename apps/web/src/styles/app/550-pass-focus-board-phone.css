@@ -63,47 +63,51 @@
 .work-glyphs {
   display: none;
 }
-.brief-short,
 .as-of-short {
   display: none;
 }
 @media (max-width: 700px) {
-  /* Header: Focus is already the way home, so the home mark steps aside and the three places get real room. */
-  .places:has(.seg) .place-home {
-    display: none;
-  }
-  .places:has(.seg) .seg-item:first-child {
-    position: relative;
-  }
-  .places[data-busy]:has(.seg) .seg-item:first-child::before {
-    content: "";
-    position: absolute;
-    inset-block-start: 2px;
-    inset-inline-start: 4px;
-    inline-size: 0.5rem;
-    block-size: 0.5rem;
-    border-radius: var(--radius-round);
-    background: var(--color-mark-dot);
-    pointer-events: none;
+  /* Header: the three places share the room between the home mark and the tools evenly, and no name is ever cut or covered. */
+  .places .seg {
+    flex: 1 1 auto;
   }
   .places .seg .seg-item {
-    padding-inline: calc(var(--space-gap-related) + 2px);
+    flex: 1 1 auto;
+    padding-inline: var(--space-gap-tight);
     gap: var(--space-gap-tight);
+    color: var(--color-ink-secondary);
+    font-size: var(--type-small-size);
+    white-space: nowrap;
   }
-  .places .seg .nav-badge {
-    margin-inline-end: calc(-1 * var(--space-gap-tight));
+  .places .seg [aria-current="page"] {
+    color: var(--color-ink-primary);
+    font-weight: var(--type-heading-weight);
+  }
+  /* A Project's room: its mark and name are the crumb, so the divider goes and a long name ends in an ellipsis. */
+  .places .place-sep:not(.crumb-remote) {
+    display: none;
+  }
+  .places .place:not(.place-home) {
+    min-width: 0;
+    padding-inline: var(--space-gap-tight);
+  }
+  .places .place:not(.place-home) > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* The resting mic is a quiet tool like the menu beside it, not a white tile. */
   .chrome-tools .mic[data-state="ready"] {
     background: transparent;
     border-color: transparent;
   }
-  /* Focus line: the switch, Keep an idea, the brief, then how old the board is with its Refresh. What doesn't fit goes on a second row; one forced row pushed the page wider than the phone. */
+  /* Focus line: the switch and how old the board is on one row; Keep an idea and the brief share the next. */
   .focus .panel.focus-header {
     flex-wrap: wrap;
     align-items: center;
     border-radius: var(--radius-card);
-    padding-inline: var(--space-gap-tight);
+    padding: var(--space-gap-related);
+    row-gap: var(--space-gap-tight);
   }
   .focus .focus-header .loop-switch-compact > .row-tight > .glyph {
     display: none;
@@ -113,22 +117,17 @@
     gap: var(--space-gap-related);
   }
   .focus .focus-header > .grow {
+    flex: 0 0 100%;
+    block-size: 0;
+  }
+  .focus .focus-header > .btn {
     flex: 1 1 0;
-    min-width: 0;
   }
-  .focus .focus-header .brief-link {
-    padding-inline: var(--space-gap-tight) var(--space-gap-related);
-    white-space: nowrap;
-  }
-  .brief-long,
   .as-of-word {
     display: none;
   }
-  .brief-short {
-    display: inline;
-  }
   .focus .focus-header .as-of {
-    flex: 0 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     overflow-wrap: anywhere;
     align-items: flex-end;
@@ -161,18 +160,16 @@
   }
 }
 @media (max-width: 370px) {
-  /* The narrowest phones: the three places are the navigation here, so Back steps aside on them, and the badge rides the Focus tab's corner. */
-  .places:has(.seg):is([data-place="board"], [data-place="activity"], [data-place="portfolio"]) .back-button {
-    display: none;
-  }
+  /* The narrowest phones: the badge rides the Focus tab's corner. */
   .places .seg .seg-item {
-    padding-inline: var(--space-gap-related);
+    min-width: 0;
+    padding-inline: calc(var(--space-gap-tight) / 2);
   }
   .places .seg .seg-item:first-child {
     position: relative;
   }
   .places .seg .seg-item:first-child:has(.nav-badge) {
-    padding-inline-end: calc(var(--space-gap-related) + 0.5rem);
+    padding-inline-end: var(--space-gap-related);
   }
   .places .seg .nav-badge {
     position: absolute;

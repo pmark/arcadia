@@ -9,7 +9,7 @@ import { VoiceProvider, useVoice } from "./voice/VoiceProvider.tsx";
 import { ActivityTicker, useCardAnnouncements } from "./components/Activity.tsx";
 import { AnnouncerProvider } from "./client/announcer.tsx";
 import { openSwitcher, SearchGlyph, Switcher } from "./components/Switcher.tsx";
-import { usePhone } from "./client/ui.ts";
+import { useNarrowHeader, usePhone } from "./client/ui.ts";
 import { useMenu } from "./components/useMenu.ts";
 import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./components/VoiceDock.tsx";
 import { Remote } from "./views/Remote.tsx";
@@ -277,11 +277,17 @@ function Places() {
   const talking = useNetworkBusy();
   const updating = useUpdating();
   const busy = talking || updating;
+  // A phone's header has room for one way out: the three tabs are places in themselves, so Back is for what lies
+  // deeper, and Arcadia's own mark is the way to Zen instead of a second arrow beside Back.
+  const phone = usePhone();
+  const tab = place.name === "board" || place.name === "activity" || place.name === "portfolio";
+  const tabs = !calmHome && (tab || (!phone && (place.name === "new" || place.name === "vision")));
+  const markToZen = phone && !calmHome && place.name !== "remote";
   return (
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
-      {/* First in the header on every place but the Portfolio, so a phone with no browser back can go back. */}
-      <BackButton place={place} portfolio={p ?? null} />
-      <a className="place place-home" href={href({ name: "board", step: null })} aria-label="arcadia: Home">
+      {/* First in the header, so a phone with no browser back can go back. */}
+      {!(phone && tabs) && <BackButton place={place} portfolio={p ?? null} />}
+      <a className="place place-home" href={href({ name: "board", step: null, ...(markToZen ? { home: "zen" as const } : {}) })} aria-label={markToZen ? "arcadia: Back to Zen" : "arcadia: Home"}>
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (
             <Mark brand={p.brand} size="lg" fallback="arcadia" />
@@ -299,19 +305,19 @@ function Places() {
         <span className="wordmark">arcadia</span>
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
-      {!calmHome && place.name !== "remote" && (
+      {!phone && !calmHome && place.name !== "remote" && (
         <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to Zen">
           <span aria-hidden="true">‹ </span>Zen
         </a>
       )}
-      {!calmHome && (place.name === "board" || place.name === "activity" || place.name === "portfolio" || place.name === "new" || place.name === "vision") && (
+      {tabs && (
         <span className="seg">
           <a className="seg-item" href={href({ name: "board", step: null, home: "full" })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
             Focus
             {waiting > 0 && " "}
             {waiting > 0 && (
               <span className="nav-badge" aria-hidden="true">
-                {waiting}
+                {waiting > 99 ? "99+" : waiting}
               </span>
             )}
           </a>
@@ -342,7 +348,8 @@ function Places() {
             <Mark brand={project?.brand ?? null} size="lg" fallback={project?.title ?? place.slug} project={place.slug} />
             <span>{project?.title ?? place.slug}</span>
           </a>
-          <a className="seg-item" href={href({ name: "vision", project: place.slug })}>Vision</a>
+          {/* On a phone it's in the More menu, so the Project's name keeps its room. */}
+          {!phone && <a className="btn btn-quiet" href={href({ name: "vision", project: place.slug })}>Vision</a>}
         </>
       )}
     </nav>
@@ -350,14 +357,14 @@ function Places() {
 }
 
 /**
- * The header's tools. On a desk they sit in a row; on a phone only the mic
+ * The header's tools. On a wide desk they sit in a row; under 1200 px, a phone included, only the mic
  * stays out, and the rest (health, activity, Go to, the command line,
  * read-back, colour scheme, the remote) fold into one menu, so the places
  * never collide with them.
  */
 function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: boolean; onOffDuty?: () => void }) {
   // The one calm screen keeps every tool in the one menu, on a desk too.
-  const narrow = usePhone();
+  const narrow = useNarrowHeader();
   const phone = narrow || one;
   const update = useAppUpdate();
   return (
@@ -439,9 +446,10 @@ function Weather() {
   );
 }
 
-/** The phone header's menu: one button, a short list behind it. */
+/** The narrow header's menu: one button, a short list behind it. */
 function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }: { labs: boolean; update: ReturnType<typeof useAppUpdate>; places?: boolean; pairPhone?: boolean; onOffDuty?: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
+  const place = usePlace();
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const w = weather.data;
@@ -502,6 +510,11 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
                 {working} working
               </span>
             </div>
+          )}
+          {place.name === "project" && (
+            <a className="btn btn-quiet menu-item" href={href({ name: "vision", project: place.slug })} onClick={() => close(false)}>
+              <span className="grow">Vision</span>
+            </a>
           )}
           <a className="btn btn-quiet menu-item" href={href({ name: "health" })} onClick={() => close(false)}>
             <span className="grow">Health &amp; Status</span>

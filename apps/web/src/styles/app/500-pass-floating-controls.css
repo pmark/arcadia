@@ -88,7 +88,7 @@ html {
 }
 /* A narrower desk keeps the update's words (the count needs them) and the glyphs' names and tooltips;
    the narrowest keeps the count alone, as before. Measured against the room's header, its longest. */
-@media (max-width: 1199px) {
+@media (max-width: 1599px) {
   .chrome-tools .tool-word:not(.update-word) {
     display: none;
   }

@@ -1,3 +1,4 @@
+import { withoutCode } from "../views/one.ts";
 import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "./HelpOverTime.tsx";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
@@ -135,7 +136,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true, showReco
         <StatusGlyph status={status} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} project={card.project} />}
         <h3 id={qid} className="t-heading grow">
-          {plain ? plain.sentence : card.title}
+          {plain ? plain.sentence : withoutCode(card.title)}
         </h3>
       </div>
       {!sealed && <DecisionScope card={card} />}
@@ -386,7 +387,7 @@ function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: Fi
         <StatusGlyph status={sealed ? "done" : "failed"} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} project={card.project} />}
         <h3 id={qid} className="t-heading grow">
-          {sealed ? sealedTitle : card.title}
+          {sealed ? sealedTitle : withoutCode(card.title)}
         </h3>
         <span className="t-label">Fix-it · setup</span>
       </div>

@@ -419,3 +419,10 @@ details.activity-item[open] > .activity-item-line .step-line {
 .zen-composer-help {
   color: var(--color-ink-muted);
 }
+/* The quiet fact at a row's end gives way before the row's name does. */
+.row-note {
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

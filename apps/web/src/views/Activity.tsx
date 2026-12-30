@@ -22,6 +22,7 @@
  * full phrases, each row an article with its own heading and links that say
  * where they go. One column on a phone; nothing depends on hover or colour.
  */
+import { plainTitle } from "./one.ts";
 import { useEffect, useState } from "react";
 import type { ActiveTask, ActivityEvent, ActivityHistory, ActivityQuery, Persona, ProjectSummary, RecentTask, Status } from "../contract/operator.ts";
 import { useRead, type Read } from "../client/data.tsx";
@@ -138,7 +139,7 @@ export function ActivityPage() {
                       <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "card", id: card.id } })}>
                         <span className="step-line">
                           {proj && <ProjectMark project={proj} />}
-                          <span className="step-title">{withNames(card.title)}</span>{" "}
+                          <span className="step-title">{withNames(plainTitle(card.title))}</span>{" "}
                           {proj && <span className="t-small step-latest">{proj.title}</span>}
                         </span>
                       </a>
@@ -167,13 +168,13 @@ export function ActivityPage() {
           <ActivitySessions projects={projects} query={query} now={now} />
           <History key={historyKey} read={history} projects={projects} now={now} hours={query.hours} />
           <a className="panel row needs-row" href={href({ name: "releases" })}>
-            <span className="t-heading grow">Releases</span>
-            <span className="t-small muted">What reached customers, and what waits</span>
+            <span className="t-heading">Releases</span>
+            <span className="t-small muted grow row-note">What reached customers, and what waits</span>
             <span className="chevron" aria-hidden="true" />
           </a>
           <a className="panel row needs-row" href={href({ name: "velocity" })}>
-            <span className="t-heading grow">Velocity</span>
-            <span className="t-small muted">Delivery over time</span>
+            <span className="t-heading">Velocity</span>
+            <span className="t-small muted grow row-note">Delivery over time</span>
             <span className="chevron" aria-hidden="true" />
           </a>
         </>

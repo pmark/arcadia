@@ -24,8 +24,8 @@ export function CreativeBlock({ projects, reservation }: { projects: Portfolio["
     </section>;
   }
   if (!project) return null;
-  return <details className="panel">
-    <summary className="btn">Reserve creative time</summary>
+  return <details className="panel tool-fold">
+    <summary>Reserve creative time<span className="chevron" aria-hidden="true" /></summary>
     <form className="stack" onSubmit={(event) => {
       event.preventDefault();
       void run((s) => s.beginFocus!({
@@ -33,13 +33,13 @@ export function CreativeBlock({ projects, reservation }: { projects: Portfolio["
         ...(start ? { startsAt: new Date(start).toISOString() } : {})
       }));
     }}>
-      <label>Project{" "}<select value={project.slug} onChange={(event) => setSlug(event.target.value)}>
+      <label><span className="t-label">Project</span>{" "}<select className="select" value={project.slug} onChange={(event) => setSlug(event.target.value)}>
         {projects.map((entry) => <option key={entry.slug} value={entry.slug}>{entry.title}</option>)}
       </select></label>
-      <label>What will you explore?{" "}<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+      <label><span className="t-label">What will you explore?</span>{" "}<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
       <button type="button" className="btn" onClick={() => setTitle(`Explore ideas for ${project.title}`.slice(0, 200))}>Use suggestion</button>
-      <label>Start (leave blank to start now){" "}<input type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} /></label>
-      <label>Minutes{" "}<input type="number" min={1} max={480} required value={minutes || ""} onChange={(event) => setMinutes(Number(event.target.value))} /></label>
+      <label><span className="t-label">Start (leave blank to start now)</span>{" "}<input type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} /></label>
+      <label><span className="t-label">Minutes</span>{" "}<input type="number" min={1} max={480} required value={minutes || ""} onChange={(event) => setMinutes(Number(event.target.value))} /></label>
       <button type="submit" className="btn" disabled={busy || !title.trim()}>Reserve block</button>
       {error && <p role="alert">{error.message}</p>}
     </form>

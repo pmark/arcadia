@@ -53,26 +53,27 @@ export function DayFitPanel() {
     others.needsDesk && `${others.needsDesk} need the Mac`,
     others.unknownMinutes && `${others.unknownMinutes} with minutes unknown`,
   ].filter(Boolean);
-  return <section className="panel stack" aria-labelledby={heading}>
-    <h2 id={heading}>How long do you have?</h2>
-    <fieldset className="row row-wrap">
-      <legend>On</legend>
+  return <section aria-labelledby={heading}><details className="panel tool-fold" open={!!view.shortened || !!undone}>
+    <summary><h2 id={heading}>How long do you have?</h2><span className="chevron" aria-hidden="true" /></summary>
+    <div className="stack">
+    <fieldset className="choice-row">
+      <legend className="t-label">On</legend>
       <label><input type="radio" name={`${heading}-device`} checked={on === "phone"} onChange={() => setDevice("phone")} /> A phone</label>
       <label><input type="radio" name={`${heading}-device`} checked={on === "desk"} onChange={() => setDevice("desk")} /> The desk (Mac)</label>
     </fieldset>
-    <fieldset className="row row-wrap">
-      <legend>Energy</legend>
+    <fieldset className="choice-row">
+      <legend className="t-label">Energy</legend>
       <label><input type="radio" name={`${heading}-energy`} checked={energy === "usual"} onChange={() => setEnergy("usual")} /> Usual</label>
       <label><input type="radio" name={`${heading}-energy`} checked={energy === "low"} onChange={() => setEnergy("low")} /> Low</label>
     </fieldset>
     <div className="row row-wrap">
       {CHOICES.map((choice) => <button key={choice} type="button" className="btn" aria-pressed={minutes === choice} onClick={() => setMinutes(choice)}>{minutesWords(choice)}</button>)}
-      <form className="row row-wrap" onSubmit={(event) => {
+      <form className="field-with-button" onSubmit={(event) => {
         event.preventDefault();
         const value = Number(other);
         if (Number.isInteger(value) && value >= 1 && value <= MAX_FIT_MINUTES) setMinutes(value);
       }}>
-        <label>Other, in minutes <input type="number" min={1} max={MAX_FIT_MINUTES} value={other} onChange={(event) => setOther(event.target.value)} /></label>
+        <label><span className="t-label">Other, in minutes</span> <input type="number" min={1} max={MAX_FIT_MINUTES} value={other} onChange={(event) => setOther(event.target.value)} /></label>
         <button type="submit" className="btn">Fit</button>
       </form>
     </div>
@@ -115,5 +116,6 @@ export function DayFitPanel() {
     </p>}
     {fit.state === "error" && <p role="alert">{fit.error.message}</p>}
     {error && <p role="alert">{error.message}</p>}
-  </section>;
+    </div>
+  </details></section>;
 }
