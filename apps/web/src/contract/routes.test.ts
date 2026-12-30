@@ -25,12 +25,13 @@ describe("operator routes", () => {
     // Server-side only: picture bytes, the coordinator's step rewrite and its draft_plan save (no HTTP route on purpose).
     // A Project's icon bytes are served outside it too (handler.ts, PROJECT_ICON_PATH).
     const notRoutes = new Set(["artifactUrl", "readArtifact", "readProjectIcon", "reviseStep", "savePlan"]);
-    const liveFocus = [
+    const liveOnly = [
       "beginFocus", "endFocus", "protectedFocus", "changeFocusInterruption", "resumeStep", "rememberStep", "lastLook", "keepLook", "dailyGoal", "changeDailyGoal", "offDuty",
       "changeOffDuty", "decisionBreak", "changeDecisionBreak", "dayFit", "changeDayFit", "setFocusChoice",
       "sideWork", "changeSideWork",
+      "scheduledWork", "stopSchedule",
     ];
-    const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveFocus].sort();
+    const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveOnly].sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
   });
 

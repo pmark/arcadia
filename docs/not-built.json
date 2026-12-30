@@ -2,6 +2,14 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-recurring-installed-device-proof",
+      "asked": "It works in the installed app from host records, at phone and laptop sizes. A sample rehearsal doesn't count.",
+      "askedSource": "Let a request repeat, or come back later, acceptance criterion 4",
+      "built": "The installed Operator code reads, lists, runs and stops schedules through the host's loop records. Host conversation and scheduler tests use the real record store, and a built-app browser check exercises the list and Stop at phone and laptop widths against that store.",
+      "missing": "An observed walk on the operator's installed candidate and real Project records, including a phone connected to the host.",
+      "status": "open"
+    },
+    {
       "id": "NB-customer-pages-live-host",
       "asked": "MartianRover.com, MIDI Opener, numbertrek.com and Private Practice Now each have their pages listed on the host. No change is made in any product's own repository, and no Number Trek work starts.",
       "askedSource": "Watch what customers do, not only the front page, acceptance criterion 3",

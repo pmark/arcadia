@@ -596,7 +596,7 @@ export function nextReadyTask(project: LoopProject, env = process.env): { plan: 
     .filter((plan) => plan.status === "approved" && !plan.parked && !planInTheWay(project, plan))
     .sort((a, b) => a.priority - b.priority || (a.approvedAt ?? "").localeCompare(b.approvedAt ?? ""));
   for (const plan of plans) {
-    const task = nextReadyTaskIn(project, plan.id, (item) => !isHostDeployTask(project, item, env));
+    const task = nextReadyTaskIn(project, plan.id, (item) => !item.scheduleId && !isHostDeployTask(project, item, env));
     if (task) return { plan, task };
   }
   return null;
@@ -757,7 +757,7 @@ export function settlePlanIfComplete(project: LoopProject, planId: string, now: 
   plan.status = "done";
   plan.updatedAt = now.toISOString();
   // Planned against actual, from the workers' reports; deferred ideas become proposals.
-  closePlan(project, plan, now);
+  if (!tasks.every((task) => task.scheduleId)) closePlan(project, plan, now);
   return true;
 }
 

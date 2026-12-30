@@ -43,6 +43,9 @@ import { FixAlreadyOver, fixLaunchWait, fixOver, fixReason, retainedFixWork, typ
 import { handBack, returnUnstartedDeploy, settleStuck, startRecovery, takeOver } from "./recoverStuck.js";
 import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
+import { queueScheduled } from "./recurring.js";
+import { nextOccurrence } from "./recurringTime.js";
+import { quietNow } from "./quietNights.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 import type { VisionCheckpoints } from "./visionCheckpoint.js";
@@ -180,6 +183,8 @@ export async function runTick(deps: TickDeps): Promise<TickReport> {
         // A stuck task is older than anything still in the queue, so it goes first; one start per project per tick either way.
         await recoverStuck({ ...deps, spendCheck }, slug, report, now);
         if (report.started) continue;
+        await startScheduled(deps, slug, report, now());
+        if (report.started) continue;
         await maybeStart(deps, slug, report, spendCheck, now);
         // A worker that didn't start just now is Arcadia's to try again before anyone hears of it.
         await takeOver(deps, slug, now);
@@ -220,6 +225,11 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
   for (const task of project.tasks.filter((item) => item.status === "running")) {
     let attempt = task.attempts.at(-1);
     let outcome: WorkerOutcome | null;
+    if (task.scheduleId && project.schedules?.find((job) => job.id === task.scheduleId)?.reminder) {
+      finishAttempt(deps, slug, task.id, { kind: "done", summary: task.title }, now());
+      report.polled.push({ taskId: task.id, outcome: "done" });
+      continue;
+    }
     if (attempt?.hostDeploy) {
       outcome = await pollRelease(deps.store, project, task, attempt, deps.deployHost ?? deployHost, deps.deployApp, now(), deps.env);
       report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
@@ -380,7 +390,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
     }, options));
     // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
     // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
-    const auto = workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
+    const auto = !task.scheduleId && workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
     // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
     const allowed = plain?.tier === "routine" && auto && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete);
     return { plain, auto, allowed };
@@ -395,7 +405,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           continue;
         }
         // The worker asked again for what an open card already asks: this ask shares that card and its answer.
-        const twin = asks.find((other) => other !== ask && other.cardId !== null && other.answer === null && sameAsk(other, ask)
+        const twin = task.scheduleId ? undefined : asks.find((other) => other !== ask && other.cardId !== null && other.answer === null && sameAsk(other, ask)
           && deps.store.readCards().cards.some((card) => card.id === other.cardId && card.answer === null));
         if (twin?.cardId) {
           recordAskCard(dir, ask.id, twin.cardId);
@@ -407,7 +417,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const options = askOptions(ask.tool, ask.input);
         const { plain, auto, allowed } = judge(ask, options);
         const context = standingContext(deps, slug, workerId);
-        const shape = options.some((option) => option.id === "allow") ? standingShape(ask.tool, ask.input, plain, context) : null;
+        const shape = !task.scheduleId && options.some((option) => option.id === "allow") ? standingShape(ask.tool, ask.input, plain, context) : null;
         // An accepted rule answers requests that still qualify, in any Project, with or without auto mode.
         const standing = shape ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, context) : null;
         if (standing) {
@@ -426,10 +436,12 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           continue;
         }
         // The card says why it reached the operator: with auto mode off, that is the reason, whatever the tier.
-        if (plain && !auto) plain.why = "Auto mode is off for this project, so everything outside the builder's allow list asks you.";
+        if (plain && !auto) plain.why = task.scheduleId
+          ? "Scheduled work asks you once for each action outside its read tools."
+          : "Auto mode is off for this project, so everything outside the builder's allow list asks you.";
         // An ask that must always be asked (going live, deleting, keys, anything unexplained) never offers a run-wide yes.
         // Words that failed to come out are no excuse for less care: without them, the run-wide yes goes too.
-        const narrowed = !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
+        const narrowed = task.scheduleId || !plain || neverAutoApproved(plain.tier) ? options.filter((option) => option.id !== "always") : options;
         const raised = deps.store.updateCards((file) => raiseCard(file, {
           project: slug,
           taskId: task.id,
@@ -464,7 +476,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         // A rule saved since this card went up answers it too: the card closes and says so.
         const context = standingContext(deps, slug, workerId);
         const current = card.answer || ended ? null : judge(ask, askOptions(ask.tool, ask.input));
-        const standing = current && card.options.some((option) => option.id === "allow") && standingShape(ask.tool, ask.input, current.plain, context)
+        const standing = !task.scheduleId && current && card.options.some((option) => option.id === "allow") && standingShape(ask.tool, ask.input, current.plain, context)
           ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, context) : null;
         if (standing) {
           const answer = standingAnswer(standing);
@@ -707,6 +719,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   // Help over time's grant covers exactly one attempt; a replacement would need its own authority.
   if (stalled.launchedBy === "help") return { ok: false, reason: "it was help over time's one authorized attempt, which is never restarted." };
   if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
+  if (task.scheduleId && scheduledHeld(deps, at)) return { ok: false, reason: "scheduled work is paused by the loop or an attention setting." };
   if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
   if (project.settings.paused) return { ok: false, reason: "the project is paused." };
   const target = fixTarget(task);
@@ -797,7 +810,12 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
   ];
-  return withVisionHandoff(deps, project.slug, task.id, buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) }));
+  const brief = buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) });
+  const job = project.schedules?.find((item) => item.id === task.scheduleId);
+  const previous = job && project.tasks.filter((item) => item.scheduleId === job.id && item.id !== task.id)
+    .reverse().map((item) => item.attempts.at(-1)?.summary).find((summary) => summary && summary !== "No change.");
+  const scheduled = job ? `\n\nThis is one scheduled run. Use read-only tools for checks. Deploying, publishing, spending, deleting, and sending messages each need fresh approval. If you verified there is nothing new to report, return a done outcome with summary exactly "No change." and no links or artifacts.\nPrevious result: ${previous ?? "No previous run."}` : "";
+  return withVisionHandoff(deps, project.slug, task.id, brief + scheduled);
 }
 
 function withVisionHandoff(deps: TickDeps, project: string, task: string, brief: string): string {
@@ -866,7 +884,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
   if (outcome.kind === "done") {
     nextStatus = "done";
     // Merged is not deployed: a worker's "Merging doesn't deploy this; to ship it: …" becomes a Focus Board step and the card's first line.
-    const noted = deployNote(outcome.summary);
+    const noted = task.scheduleId ? null : deployNote(outcome.summary);
     // Done as written isn't all that was asked: what is left out comes before anything else (notBuilt.ts).
     const gaps = cardGaps(plan, task, outcome, prs.length > 0);
     const gapText = gaps.lines.length > 0 ? `${gaps.lines.join("\n")}\n\n` : "";
@@ -890,13 +908,15 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     // "Done, but…": the worker's own doubts and any criterion it didn't fully meet go on the card, not under it.
     const doubts = concernLines(outcome.report);
     const kept = skillLines(outcome.report);
-    const done = store.updateCards((file) => raiseCard(file, {
+    const reminder = project.schedules?.find((job) => job.id === task.scheduleId)?.reminder;
+    const silent = task.scheduleId && !reminder && outcome.summary.trim() === "No change." && !links.length && !outcome.artifacts?.length && !gaps.lines.length && !doubts.length;
+    const done = silent ? null : store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "done", questionKey: `task:${taskId}:done`,
-      title: `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${gaps.title}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
+      title: reminder ? (task.title === "Reminder" ? task.title : `Reminder: ${task.title}`) : `${prs.length > 0 ? `Ready to merge${ship ? " (then deploy)" : ""}` : `Done${ship ? " (not deployed)" : ""}`}${gaps.title}${doubts.length > 0 ? ", with concerns" : ""}: ${task.title}`,
       body: `${gapText}${deployLine}${detected}${prs.length > 0 ? `${outcome.summary}\nTasks that depend on this wait until it merges.` : outcome.summary}${doubts.length > 0 ? `\n${doubts.join("\n")}` : ""}${kept.length > 0 ? `\n${kept.join("\n")}` : ""}`,
       links
     }, at));
-    if (done.kind === "raised") showArtifacts(done.card.id);
+    if (done?.kind === "raised") showArtifacts(done.card.id);
   } else if (outcome.kind === "needs-you") {
     const raised = store.updateCards((file) => raiseCard(file, {
       project: slug, taskId, kind: "needs-you", questionKey: outcome.questionKey,
@@ -1189,6 +1209,35 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   report.started = await startTask(deps, slug, next.plan.id, next.task.id, "loop", at, report, pick.agent);
 }
 
+function scheduledHeld(deps: TickDeps, at: Date): boolean {
+  if (loopGate(deps.store, deps.env).state !== "on" || (deps.quietNow?.(at) ?? quietNow(deps.store.readConfig(), at))) return true;
+  const cards = deps.store.readCards();
+  return !!(activeFocus(cards.focus, at) || activeOffDuty(cards, at));
+}
+
+function scheduledRunning(store: LoopStore): boolean {
+  return store.listProjectSlugs().some((slug) => store.readProject(slug)?.tasks.some((task) => task.scheduleId && task.status === "running"));
+}
+
+async function startScheduled(deps: TickDeps, slug: string, report: ProjectTickReport, at: Date): Promise<void> {
+  const project = deps.store.requireProject(slug);
+  if (!project.schedules?.length || !projectCap(project, at).ok) return;
+  if (!project.schedules.some((job) => job.nextAt !== null && job.nextAt <= at.toISOString()) && !project.tasks.some((task) => task.scheduleId && task.status === "ready")) return;
+  if (scheduledHeld(deps, at) || scheduledRunning(deps.store)) return;
+  const id = deps.store.updateProject(slug, (fresh) => queueScheduled(fresh, at), at);
+  if (!id) return;
+  const fresh = deps.store.requireProject(slug);
+  const task = fresh.tasks.find((item) => item.id === id)!;
+  const reminder = fresh.schedules?.find((job) => job.id === task.scheduleId)?.reminder;
+  const pick = reminder ? { ok: true as const, agent: undefined } : chooseAgent(deps, at);
+  if (!pick.ok) { report.skipped = pick.reason; return; }
+  report.started = await startTask(deps, slug, task.planId, id, "loop", at, report, pick.agent, undefined, (current) => {
+    const cap = projectCap(current, at);
+    if (!cap.ok) throw new Error(cap.reason);
+    if (loopGate(deps.store, deps.env).state !== "on") throw new Error("The loop is off.");
+  });
+}
+
 /**
  * The momentum keeper: a Project that has run dry while drafted plans wait
  * asks the operator, once per set of drafts, to start them (momentum.ts).
@@ -1254,6 +1303,10 @@ export async function startTask(
   const task = found && recovery?.persona ? { ...found, persona: recovery.persona } : found;
   if (!task) {
     report.skipped = `Task ${taskId} is gone.`;
+    return null;
+  }
+  if (task.scheduleId && (scheduledRunning(deps.store) || (launchedBy !== "operator" && scheduledHeld(deps, at)))) {
+    report.skipped = "Scheduled work is held or already running.";
     return null;
   }
   // The last guard on every launch path: the operator's own step never gets a worker.
@@ -1323,6 +1376,10 @@ export async function startTask(
     return null;
   }
   report.claimedAttemptId = attemptId;
+  if (task.scheduleId && project.schedules?.find((job) => job.id === task.scheduleId)?.reminder) {
+    finishAttempt(deps, slug, task.id, { kind: "done", summary: task.title }, at);
+    return { taskId: task.id, attemptId, persona: task.persona };
+  }
   let handle: { id: string; sessionId?: string | null };
   let preparingRelease = true;
   try {
@@ -1526,7 +1583,10 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
         wakeProjectPlans(deps.store, slug, now());
         await settleStuck(deps, slug, now);
         // Clearing a stuck task is the loop's own work, so it needs every loop switch on, unlike the watching above.
-        if (loopGate(deps.store, deps.env).state === "on") await recoverStuck(deps, slug, report, now);
+        if (loopGate(deps.store, deps.env).state === "on") {
+          await recoverStuck(deps, slug, report, now);
+          if (!report.started) await startScheduled(deps, slug, report, now());
+        }
         // A process without ARCADIA_LOOP leaves alone what the timer's process took over; only a shared switch gives it back.
         else if (!deps.store.readConfig().enabled || deps.store.isKilled()) handBack(deps, slug, now(), true);
       } catch (error) {
@@ -1963,6 +2023,11 @@ function claim(project: LoopProject, taskId: string, attemptId: string, at: Date
   const last = task?.attempts.at(-1);
   // A recovery starts from the failure it takes over, in the same write, so the queue never sees it as ready.
   if (!task || (task.status !== "ready" && !(recovery && task.status === "failed"))) throw new Error(`Task ${taskId} is no longer ready.`);
+  if (task.scheduleId && !last) {
+    const job = project.schedules?.find((item) => item.id === task.scheduleId);
+    if (!job || job.stopped) throw new Error("That schedule was stopped.");
+    job.nextAt = nextOccurrence(job.time, at);
+  }
   if (last) delete last.recovering;
   if (recovery?.persona) task.persona = recovery.persona;
   if (task.onHold) endHold(task, at);
