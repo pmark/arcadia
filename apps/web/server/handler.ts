@@ -45,6 +45,8 @@ import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type Learne
 import type { LearnedStore } from "./learned.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
+import { PROJECT_SITE_PATH } from "../src/contract/projectSite.ts";
+import type { ProjectSites } from "./publishing/projectSite.ts";
 import { LAB_SITE_COVER_PREFIX, LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, PAGE_ID, checkSiteChange } from "../src/contract/labSite.ts";
 import type { LabIdeas } from "./labIdeas.ts";
 import { LAB_IDEAS_ACT_PATH, LAB_IDEAS_PATH, LAB_IDEAS_PIC_PREFIX, LAB_IDEAS_SETTINGS_PATH, checkAddIdea, checkIdeaAct, checkIdeaName, checkIdeaSettings } from "../src/contract/labIdeas.ts";
@@ -93,6 +95,8 @@ export interface OperatorHandlerOptions {
   learned?: LearnedStore;
   /** The Lab of quick experiments (lab.ts). Absent, GET /lab answers that it is off. */
   lab?: Lab;
+  /** Any Project's site: its settings, Preview and Publish (publishing/projectSite.ts). Absent, the route answers that it is off. */
+  sites?: ProjectSites;
   /** The Lab's idea board (labIdeas.ts). */
   labIdeas?: LabIdeas;
   /** The Library ledger in the workspace asset store (library.ts). Absent, GET /projects/<slug>/library answers that it is off. */
@@ -388,6 +392,23 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (path === LAB_IDEAS_PATH) return send(res, 200, await ideas.add(check(checkAddIdea(body))));
         if (path === LAB_IDEAS_ACT_PATH) return send(res, 200, await ideas.act(check(checkIdeaAct(body))));
         return send(res, 200, ideas.settings(check(checkIdeaSettings(body))));
+      }
+      if (path === PROJECT_SITE_PATH) {
+        if (!opts.sites) return send(res, 503, { error: "unavailable", message: "Site publishing is off on this host" });
+        if (req.method !== "POST") return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        const body = (await readJson(req)) as Record<string, unknown> | null;
+        const slug = typeof body?.project === "string" ? body.project : "";
+        if (!body || !slug) throw new OperatorError("invalid", "Say which project's site.");
+        if (body.op === "open") return send(res, 200, await opts.sites.open(slug));
+        // Saving runs nothing, but says what a later press builds; Preview runs the site's build; Publish sends it.
+        // All three are the verified operator's own presses in the app, never an agent's, a plan's or a merge's.
+        if (!req.headers.origin || req.headers["sec-fetch-site"] !== "same-origin" || opts.authenticateActivation?.(req) !== true) {
+          return send(res, 403, { error: "forbidden", message: "Open the project's Site over your Operator app's Tailscale address to do this as the verified operator." });
+        }
+        if (body.op === "save") return send(res, 200, await opts.sites.save(slug, body.settings));
+        if (body.op === "preview") return send(res, 200, await opts.sites.preview(slug));
+        if (body.op === "publish" && typeof body.build === "string" && typeof body.press === "string") return send(res, 200, await opts.sites.publish(slug, { build: body.build, press: body.press }));
+        throw new OperatorError("invalid", "A site's request is open, save, preview or publish.");
       }
       if (path === LAB_SITE_PATH || path === LAB_SITE_PREVIEW_PATH || path === LAB_SITE_PUBLISH_PATH || path.startsWith(LAB_SITE_COVER_PREFIX)) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });

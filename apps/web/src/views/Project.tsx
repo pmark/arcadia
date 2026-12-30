@@ -24,6 +24,7 @@ import { LearnedList, SparkGlyph, useLearnedCount } from "./Learned.tsx";
 import { ProjectVelocity } from "./Velocity.tsx";
 import { LibraryList } from "./Library.tsx";
 import { SettingsView } from "./Settings.tsx";
+import { ProjectSite } from "./ProjectSite.tsx";
 
 export type FullProject = LoopProject & { brand: Brand | null; icon?: string | null };
 
@@ -36,7 +37,7 @@ export const PAUSE_EFFECT = "Pause stops Autopilot starting new steps in this pr
 export const PAUSED_EFFECT = "Paused: Autopilot starts no new steps here and restarts none. Steps already running finish; talking and answering still work.";
 
 /** Views that a route opens straight into the views pane (Plans opens only when chosen). */
-const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity" || tab === "settings";
+const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity" || tab === "settings" || tab === "site";
 
 /** Where the room and a view show one at a time (app.css hides .pane-talk below this width). */
 export const NARROW = "(max-width: 56.25em)"; // app.css writes it in px: 56.25 × 16
@@ -163,6 +164,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
           {tab === "history" && <History project={p} people={crew} />}
           {tab === "velocity" && <ProjectVelocity slug={slug} />}
           {tab === "settings" && <SettingsView project={p} row={row} field={field} />}
+          {tab === "site" && <ProjectSite slug={slug} />}
         </aside>
       )}
 
@@ -252,16 +254,16 @@ function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
   );
 }
 
-/** Every room's views, in menu order. Velocity shows by default, with no address parameter or browser flag. */
-export const VIEWS: Tab[] = ["map", "docs", "crew", "learned", "library", "history", "settings", "velocity"];
-const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity", settings: "Settings" };
+/** Every room's views, in menu order. Site is the project's own website: its settings, Preview and Publish. Velocity shows by default, with no address parameter or browser flag. */
+export const VIEWS: Tab[] = ["map", "docs", "crew", "learned", "library", "history", "site", "settings", "velocity"];
+const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity", settings: "Settings", site: "Site" };
 
 /** The room's other views, one button away: the plans, the docs, the crew, what has been learned, what it made (Library), the whole conversation, its Settings. */
 export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned, library, history, settings and velocity" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned, library, history, site, settings and velocity" onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />

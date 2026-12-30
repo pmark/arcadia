@@ -104,6 +104,7 @@ import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
+import { commitIn, readSitePublishes, siteShips } from "./sitePublish.js";
 import { applyOperatorSteps, stoppedAtYou, syncOperatorSteps, type StoppedAtYou } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
@@ -2518,10 +2519,25 @@ export class LoopApi {
     const isSelf = (slug: string) => isSelfProject({ slug }, this.env);
     const deployUrls = app ? steps.filter((step) => isDeployStep(step) && !step.doneAt && !step.keepOpen && isSelf(step.project))
       .flatMap((step) => stepDeploys(step).filter((change) => shipsWithApp(change.ship, this.env)).flatMap((change) => change.prs)) : [];
-    const read = await readPrs([...urlsOf(steps), ...deployUrls], reader);
+    // An open deploy step of a Project whose site was published from Operator: its site changes' pull requests say whether that version has them.
+    const published = readSitePublishes(this.store.stateDir);
+    const siteChanges = steps.filter((step) => isDeployStep(step) && !step.doneAt && !step.keepOpen && published[step.project] && facts.projects.get(step.project)?.repoPath)
+      .flatMap((step) => stepDeploys(step).filter((change) => siteShips(change.ship, published[step.project].address)).map((change) => ({ slug: step.project, change })));
+    const siteUrls = siteChanges.flatMap(({ change }) => change.prs);
+    const read = await readPrs([...urlsOf(steps), ...deployUrls, ...siteUrls], reader);
     const running = new Set<string>();
     for (const commit of new Set(deployUrls.flatMap((url) => { const pr = read.get(url); return pr?.mergeCommit ? [pr.mergeCommit] : []; }))) {
       if (app && await app.contains(commit).catch(() => false)) running.add(commit);
+    }
+    const sites = new Map<string, { address: string; contains: Set<string> }>();
+    for (const { slug, change } of siteChanges) {
+      const site = sites.get(slug) ?? { address: published[slug].address, contains: new Set<string>() };
+      sites.set(slug, site);
+      const repoPath = facts.projects.get(slug)!.repoPath;
+      for (const url of change.prs) {
+        const commit = read.get(url)?.mergeCommit;
+        if (commit && !site.contains.has(commit) && await commitIn(repoPath, commit, published[slug].sha)) site.contains.add(commit);
+      }
     }
     const now = this.clock();
     const releases = new Map<string, { repoPath: string; live: StoreRelease | null }>();
@@ -2542,7 +2558,7 @@ export class LoopApi {
       const urls = new Set(urlsOf(board.steps));
       const current = new Map([...read].filter(([url]) => urls.has(url)));
       const report = applyRefresh(board, current, taskOf, now);
-      const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, env: this.env }, now);
+      const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, sites, env: this.env }, now);
       // A project moved to another folder meanwhile may be another app.
       const stores = new Map([...releases].filter(([slug, found]) => facts.projects.get(slug)?.repoPath === found.repoPath).map(([slug, found]) => [slug, found.live]));
       report.deployed = [...live.closed, ...closeLiveReleases(board, stores, taskOf, now)];

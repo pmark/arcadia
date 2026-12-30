@@ -78,6 +78,12 @@ export interface ReleaseEntry {
   link?: string | null;
   /** Added later, from public evidence of a release before the record saw it (releaseImport.ts), not by a read at the time. */
   addedLater?: true;
+  /**
+   * Written by the operator's Publish from Operator (sitePublish.ts), once the new build answered. A watch of
+   * the same site reads that version in its own terms next, so its first differing reading is a baseline,
+   * never a second release.
+   */
+  published?: true;
 }
 
 /** The last read of one channel, so a page that can't be reached shows as that, not as quiet. */
@@ -221,6 +227,7 @@ export function channelHistory(record: ReleaseEntry[], project: string, channel:
 export function judge(history: ReleaseEntry[], seen: { version: string; firstUsableAt: string | null; changes: string | null }, kind: ReleaseWatch["kind"]): { kind: "release" | "rollback" | "baseline"; previous: string | null } | null {
   const latest = history.at(-1);
   if (latest?.version === seen.version) return null;
+  if (latest?.published && kind === "site") return { kind: "baseline", previous: latest.version };
   // A site switched between a version pattern and comparing the page: the new reading starts a new baseline, never a release.
   if (latest && kind === "site" && isPageVersion(latest.version) !== isPageVersion(seen.version)) return { kind: "baseline", previous: latest.version };
   if (history.some((entry) => entry.version === seen.version)) return { kind: "rollback", previous: latest!.version };
