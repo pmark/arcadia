@@ -1585,10 +1585,8 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   return deps.store.updateCards((file) => {
     const currentFocus = activeFocus(file.focus, at);
     const offDuty = activeOffDuty(file, at);
-    if (offDuty) {
-      if (currentFocus?.kind === "creative") return null;
-      return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
-    }
+    // Off duty decides, with or without a focus: an exception the operator allowed isn't silenced by a creative block reserved for the same time.
+    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
     // A met goal ends the day's asks, but a live product outage is customer harm now.
     if (currentFocus?.kind !== "creative" && dailyGoalHolds(file, at)) {
       if (quiet || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
@@ -1616,7 +1614,10 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
 const undelivered = (file: CardsFile) => ({ cardId }: FocusAlert) => file.cards.some((card) => card.id === cardId && card.batchId === null);
 
 function claimOffDutyException(file: CardsFile, period: OffDutyRecord, at: Date, eligible: (card: DecisionCard) => boolean): CardBatch | null {
-  const first = file.cards.find((card) => card.batchId === null && eligible(card));
+  // A card the operator held for a creative block still waits for that block.
+  const focus = activeFocus(file.focus, at);
+  const heldForBlock = (id: string) => focus?.kind === "creative" && interruptionChoice(focus, id)?.reason === null;
+  const first = file.cards.find((card) => card.batchId === null && !heldForBlock(card.id) && eligible(card));
   if (!first) return null;
   const batch = batchPending(file, at, (card) => card.id === first.id);
   if (batch) {
@@ -1702,7 +1703,6 @@ export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notif
     if (deps.notifyOn?.() === false || deps.quietNow?.(at)) return;
     const batch = deps.store.updateCards((file) => {
       const offDuty = activeOffDuty(file, now);
-      if (offDuty && activeFocus(file.focus, now)?.kind === "creative") return null;
       if (offDuty) return claimOffDutyException(file, offDuty, now, (card) => isOutage(card) && !tried.has(card.id) && offDutyAllows(offDuty, card, false));
       return claimOutage(file, now, tried);
     });
@@ -1720,9 +1720,9 @@ async function deliverDigest(deps: Pick<TickDeps, "store" | "notify" | "quietNow
     const shouldHold = (file: CardsFile) => {
       const offDuty = activeOffDuty(file, at);
       const focus = activeFocus(file.focus, at);
-      if (focus?.kind === "creative") {
+      if (!offDuty && focus?.kind === "creative") {
         const alert = batch.focusAlert;
-        if (offDuty || batch.offDutySince || !alert || !focus.interrupted.includes(alert.cardId)) return true;
+        if (batch.offDutySince || !alert || !focus.interrupted.includes(alert.cardId)) return true;
         const choice = interruptionChoice(focus, alert.cardId);
         return !!choice && choice.reason !== alert.waitingCost;
       }

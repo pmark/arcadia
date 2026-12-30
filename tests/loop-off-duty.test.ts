@@ -116,6 +116,27 @@ it("allows only the agreed exception and keeps the 10 PM to 7 AM outage hold", a
   ]);
 });
 
+it("pings an allowed outage while a reserved creative block covers the time off duty", async () => {
+  const { api, notify, raise, deps, advance } = evening();
+  const { period: focus } = api.beginFocus({ kind: "creative", project: "arcadia", title: "Compose", startsAt: at(18, 30).toISOString(), minutes: 120 });
+  advance(at(18, 30));
+  const held = raise("Outage held for the block", "product-outage");
+  api.changeFocusInterruption({ since: focus.since, id: focus.id, cardId: held.id, reason: null });
+  api.changeOffDuty({ returnAt: at(21).toISOString(), exceptions: ["product-outage"] });
+  raise("Ordinary decision", "needs-you");
+  raise("Outage seen by the product check", "product-outage");
+  await notifyProductOutages(deps, at(18, 30));
+  raise("Outage seen by the worker watch", "product-outage");
+  await api.pollWorkers(deps);
+  await api.pollWorkers(deps);
+  const pinged = () => notify.mock.calls.map(([, cards]) => cards.map(({ title }) => title));
+  expect(pinged()).toEqual([["Outage seen by the product check"], ["Outage seen by the worker watch"]]);
+
+  api.endFocus(focus.since, focus.id);
+  await api.pollWorkers(deps);
+  expect(pinged().at(-1)).toEqual(["Outage held for the block"]);
+});
+
 it("allows an explicitly chosen setup exception during quiet hours", async () => {
   const { api, notify, raise, deps, advance } = evening();
   api.changeOffDuty({ returnAt: at(8, 0, 29).toISOString(), exceptions: ["fix-it"] });
