@@ -3,9 +3,9 @@
  * portfolio, a smaller line under it, and the asks in the order Zen shows
  * them. Pure, so the same words are tested, shown and spoken.
  */
-import { PERSONA_IDS, type CardOption, type DecisionCard, type Portfolio, type ProjectSummary } from "../contract/operator.ts";
+import { PERSONA_IDS, type CardOption, type DecisionCard, type Portfolio, type ProjectSummary, type YourStep } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
-import { needsYouNow } from "../design/attention.ts";
+import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 import { waitFacts } from "../design/waitFacts.ts";
 import { personaName } from "../contract/personaNames.ts";
 
@@ -39,28 +39,39 @@ export interface ZenState {
   /** The smaller line under it. Never a count of zero. */
   line: string;
   asks: DecisionCard[];
+  /** Plans stopped at the operator's own step, beyond the asks: counted with them by the one rule (design/attention.ts). */
+  steps: YourStep[];
+}
+
+/** A stopped plan in Zen's words: "“Launch the shop” has stopped at your step “Sign the form”." */
+export function stepWords(step: YourStep): string {
+  return `“${step.plan.title.replace(/[.!?]+$/, "")}” has stopped at your step “${step.title.replace(/[.!?]+$/, "")}”.`;
 }
 
 /** `unread`: a record behind the order couldn't be read, so with nothing to show it says so. Not knowing isn't calm. */
 export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[], unread = false): ZenState {
   const asks = ranked ?? zenAsks(open);
+  // Counted against every open card, so a step a held card is about stays counted once, as the card.
+  const steps = stepsNeedingYou(open, portfolioSteps(portfolio));
+  const n = asks.length + steps.length;
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";
   const unavailable = portfolio.projects.filter((project) => project.unavailable).length;
   const unavailableLine = unavailable === 0 ? "" :
     `${cap(count(unavailable))} ${unavailable === 1 ? "project is" : "projects are"} unavailable.`;
-  if (asks.length === 0) {
-    if (unavailableLine) return { sentence: unavailableLine, line: movingLine, asks };
-    if (unread) return { sentence: ZEN_UNCHECKED, line: [movingLine, "Something may need you."].filter(Boolean).join(" "), asks };
+  if (n === 0) {
+    if (unavailableLine) return { sentence: unavailableLine, line: movingLine, asks, steps };
+    if (unread) return { sentence: ZEN_UNCHECKED, line: [movingLine, "Something may need you."].filter(Boolean).join(" "), asks, steps };
     const line = portfolio.projects.length === 0 ? "No projects yet." : [movingLine, "Nothing needs you."].filter(Boolean).join(" ");
-    return { sentence: "All calm.", line, asks };
+    return { sentence: "All calm.", line, asks, steps };
   }
-  const sentence = `${cap(count(asks.length))} ${asks.length === 1 ? "thing needs" : "things need"} you.`;
-  const where = portfolio.projects.find((project) => project.slug === asks[0].project);
+  const sentence = `${cap(count(n))} ${n === 1 ? "thing needs" : "things need"} you.`;
+  const slug = asks[0]?.project ?? steps[0].project;
+  const where = portfolio.projects.find((project) => project.slug === slug);
   // Plain words only (§6): the ask's own words, or Arcadia's when they would leak.
-  const words = zenWords(askWords(asks[0]), portfolio.projects) ?? ZEN_UNEXPLAINED;
+  const words = zenWords(asks[0] ? askWords(asks[0]) : stepWords(steps[0]), portfolio.projects) ?? ZEN_UNEXPLAINED;
   const line = [`${where ? `${zenProjectName(where, portfolio.projects)}: ` : ""}${words}`, unavailableLine].filter(Boolean).join(" ");
-  return { sentence, line, asks };
+  return { sentence, line, asks, steps };
 }
 
 /** A project's mark, named for a screen reader: "Number Trek, working: building the new level map". */

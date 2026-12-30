@@ -28,10 +28,12 @@ anything. `test-results/` is kept out of Git.
 | `tour` | Each Operator place (`world`, `#/`, `#/focus`, `#/projects`, `#/p/arcadia`, `#/display`, `#/vision`, `#/releases`, `#/activity`, `#/settings`) renders at both sizes with no console error, page error or refused address. |
 | `walk-away` | `apps/web/scripts/check-walk-away.mjs`: the M2–M5 rehearsals on an iPhone-sized screen. |
 | `focus-period` | `apps/web/scripts/check-focus-period.mjs`: the focus period on an iPhone-sized screen. |
+| `focus-priority` | Shows both deciding values from the host's work order, changes the same energy choice in **Why first?** and Day Fit, and keeps the operator's first step at phone and laptop sizes. Runs on throwaway host records with no port. Ask for it by name. |
 | `protected-focus` | `apps/web/scripts/check-protected-focus.mjs`: **Protect this focus** is one solid view with nothing of the app in or around it. It is checked for four Project rooms, light and dark, at phone and laptop sizes, and it holds through a reload until **End focus**. |
 | `card-patterns` | `apps/web/scripts/check-card-patterns.mjs`: card loading, reduced motion and tile masks, light and dark, phone to desktop. |
 | `phone-controls` | `apps/web/scripts/check-phone-controls.mjs`, asked for by name (about 90 s): nothing hidden under the floating controls, tap targets, contrast on the sky. |
 | `check-world-facts` | `apps/web/scripts/check-world-facts.ts`, run by hand (`node --import tsx apps/web/scripts/check-world-facts.ts` after building arcadia-web): the rover world's question, rover report and list say what waits on a request and its minutes, at 390 and 1440 pixels, against the real host code on scratch records with no port. `ARCADIA_PROOF_DIR` keeps the pictures. |
+| `check-stopped-at-you` | `apps/web/scripts/check-stopped-at-you.ts`, run by hand like `check-world-facts` (`node --import tsx apps/web/scripts/check-stopped-at-you.ts` after building arcadia-web): a plan stopped at the operator's own step counts with the open cards, so the Focus badge, Portfolio's Needs you row, Zen and the brief say one number and name what waits on it, at 390 and 1440 pixels, against the real host code on scratch records with no port. `?world=0` opens Zen instead of the rover world. `ARCADIA_PROOF_DIR` keeps the pictures. |
 | `lab-site` | `apps/web/scripts/check-lab-site.mjs`, asked for by name: two made-up Lab sites, private preview, play counts, embeds and takedown at 320, 390 and 1440 pixels in both looks. |
 
 With no names it runs the tour and the default checks.

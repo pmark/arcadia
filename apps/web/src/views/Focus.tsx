@@ -46,6 +46,7 @@ import { DayFitPanel } from "./DayFit.tsx";
 import { BackAsYouAsked } from "./SideWork.tsx";
 import { CreativeBlock } from "./CreativeBlock.tsx";
 import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
+import type { FitEnergy } from "../../../../src/loop/dayFit.ts";
 
 /** The command that turns launching on, shown where launching is off. */
 export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnpm arcadia loop serve";
@@ -68,6 +69,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
   const [periodStep, setPeriodStep] = useState<BoardStep | null>(null);
   const [walkStep, setWalkStep] = useState<BoardStep | null>(null);
   const [available, setAvailable] = useState<number | null>(null);
+  const [energyChoice, setEnergyChoice] = useState<{ day: string | undefined; value: FitEnergy | null }>();
   const [ideasKept, setIdeasKept] = useState(0);
   const calmSaid = useRef(false);
   const { refresh } = useSourceWithRefresh();
@@ -86,6 +88,10 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
   const sharedStale = shared && priority.state === "error";
   const priorityNotice = priority.state === "reading" || currentPriority || (sharedStale && !chosen) ? "" : priority.data ? PRIORITY_STALE : PRIORITY_UNAVAILABLE;
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";
+  const day = goal?.day;
+  const dayFit = useRead(`day-fit:${day ?? ""}`, (s) => day && !samples && s.dayFit ? s.dayFit() : Promise.resolve(null));
+  const energy = energyChoice && energyChoice.day === day ? energyChoice.value : dayFit.data?.shortened?.energy ?? null;
+  const setEnergy = (value: FitEnergy | null) => setEnergyChoice({ day, value });
   const exit = samples && <a className="btn" href={window.location.pathname}>Exit sample projects</a>;
   if (!board.data) {
     if (board.state !== "error") return <Reading what="the Focus Board" card="wide" />;
@@ -117,7 +123,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
   const live = b.steps.filter((s) => !isStepDone(s));
   const ranked = currentPriority?.ranked;
-  const focusRanked = currentPriority && shared ? advisedOrder(currentPriority, available)?.ranked ?? ranked : ranked;
+  const focusRanked = currentPriority && shared ? advisedOrder(currentPriority, available, energy)?.ranked ?? ranked : ranked;
   const recommended = focusRanked?.[0];
   const pick = priority.state !== "reading" && !currentPriority ? boardPick(b) : null;
   const yours = live.filter((s) => s.kind === "you").length;
@@ -172,7 +178,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       </header>
 
       {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
-      {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} />}
+      {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} base={dayFit} energy={energy} setEnergy={setEnergy} />}
       {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
@@ -181,7 +187,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
       {/* The same next step the Project page shows (components/SharedNext.tsx), or the precise reason nothing is next. */}
-      {!chosen && shared && <SharedNext budget={{ available, setAvailable }} />}
+      {!chosen && shared && <SharedNext budget={{ available, setAvailable, energy, setEnergy }} />}
       {!chosen && !shared && priority.state !== "reading" && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
           <a className="btn btn-wrap" href={priorityHref(recommended)}>{withoutCode(recommended.title)}</a>

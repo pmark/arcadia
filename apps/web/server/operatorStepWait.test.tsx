@@ -300,7 +300,11 @@ it.each(["clean board", "malformed Focus row", "malformed project"] as const)(
         const open = await cold().cards({ open: true });
         const portfolio = await cold().portfolio();
         expect(open).toEqual([]);
-        expect(zenState(portfolio, open).sentence).toBe("One project is unavailable.");
+        // No card is left, but the plan has stopped at the operator's next step ("Play a note"): it counts (design/attention.ts).
+        const zen = zenState(portfolio, open);
+        expect(zen.sentence).toBe("One thing needs you.");
+        expect(zen.line).toContain("One project is unavailable.");
+        expect(portfolio.projects.find((entry) => entry.slug === "healthy")?.yourSteps?.map((step) => step.title)).toEqual(["Play a note"]);
         expect(portfolio.projects.find((entry) => entry.slug === "healthy")?.unavailable).toBeUndefined();
         expect(readBoard(dir)?.steps.find((step) => step.project === "damaged")).toEqual(damagedRow);
       }
@@ -341,7 +345,8 @@ it("reads legacy Focus and project rows without filling in saved fields", async 
     const portfolio = await source.portfolio();
     expect(portfolio.projects[0]).toMatchObject({ title: "MIDI Opener", openCards: 0 });
     expect(portfolio.projects[0].unavailable).toBeUndefined();
-    expect(zenState(portfolio, await source.cards({ open: true })).sentence).toBe("All calm.");
+    // No card, but the plan has stopped at the operator's step, so it is not calm (design/attention.ts).
+    expect(zenState(portfolio, await source.cards({ open: true })).sentence).toBe("One thing needs you.");
     const view = await ROUTES.board.call(source);
     expect(view.projects[0].stand).toEqual([]);
     expect(view.steps.find((step) => step.planTask === task.id)?.wait).toEqual({ elapsedMs: null, eligibleMs: null });

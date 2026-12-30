@@ -28,3 +28,9 @@
   display: grid;
   gap: var(--space-gap-related);
 }
+/* Plans stopped at the operator's own step, each one tap from its step. */
+.needs-stopped {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}

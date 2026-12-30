@@ -1200,7 +1200,12 @@ export interface ProjectSummary {
   /** The last finished step's title and when it finished (design/plans.ts lastFinished), for Zen's "what finished". Absent from older hosts. */
   lastDone?: { title: string; at: string } | null;
   milestoneEvidence?: import("../../../../src/loop/visionTrace.ts").MilestoneEvidence;
+  /** Plans here stopped at the operator's own step (src/loop/operatorSteps.ts stoppedAtYou); counted with open cards by design/attention.ts. Absent from older hosts. */
+  yourSteps?: YourStep[];
 }
+
+/** A plan step of the operator's whose turn has come, and what waits on it (copies src/loop/operatorSteps.ts). */
+export type YourStep = import("../../../../src/loop/operatorSteps.ts").StoppedAtYou;
 
 /** DESIGN.md §3 status vocabulary. The UI maps every record state onto one. */
 export type Status = "done" | "working" | "waiting" | "attention" | "blocked" | "failed" | "idle" | "unknown";
@@ -1375,7 +1380,8 @@ export interface Digest {
 
 /** One digest row: a card (needs you) or a task (stuck, merged). */
 export interface DigestRow {
-  kind: "card" | "task";
+  /** "step": a plan stopped at the operator's own step; its id is the Focus Board code (brief only). */
+  kind: "card" | "task" | "step";
   id: string;
   project: string;
   title: string;

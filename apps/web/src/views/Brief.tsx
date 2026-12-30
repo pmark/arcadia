@@ -75,7 +75,7 @@ function BriefPanel({ brief }: { brief: Brief }) {
         </div>
         <div className="row brief-actions">
           {first && (
-            <a className="btn btn-primary grow" href={href({ name: "board", step: null, focus: { kind: "card", id: first.id } })}>
+            <a className="btn btn-primary grow" href={href({ name: "board", step: null, focus: { kind: first.kind === "step" ? "step" : "card", id: first.id } })}>
               Show me
             </a>
           )}

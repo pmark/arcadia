@@ -10,10 +10,9 @@
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
-import { rankReadyWork } from "../../../src/loop/workPriority.ts";
 import type { ScheduledWork } from "../../../src/loop/recurring.ts";
-import { triageLevels } from "../../../src/loop/triage.ts";
-import { withWorkStatus } from "../../../src/loop/workStatus.ts";
+import { calculatePriority } from "./priority.ts";
+import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -74,12 +73,13 @@ import {
   type StepPatch,
   type DirectSessionsView,
   type SessionAgent,
-  type SessionLink
+  type SessionLink,
+  type YourStep
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
-import { needsYouCount, needsYouNow } from "../src/design/attention.ts";
+import { needsYouCount, needsYouNow, stepsNeedingYou } from "../src/design/attention.ts";
 import { digestFor, digestStart, markSeen } from "../src/design/digest.ts";
-import { briefSince, composeBrief } from "../src/design/brief.ts";
+import { briefSince, composeBrief, type BriefFirst } from "../src/design/brief.ts";
 import { VisitStore } from "./visits.ts";
 import { lastFinished, planCounts, startRefusal } from "../src/design/plans.ts";
 import { listDesigns } from "./designs.ts";
@@ -133,6 +133,8 @@ export interface LoopApiLike {
   status(): { gate: { state: "on" } | { state: "disabled" | "killed"; reason: string }; openCards: number };
   listProjects(): { slug: string; title: string; counts: Record<TaskStatus, number>; openCards: number; blockedBy: string | null; unavailable?: string }[];
   readableProjects?(): ReturnType<LoopApiLike["listProjects"]>;
+  /** Plans stopped at the operator's own step (src/loop/operatorSteps.ts). Absent on older loops: none. */
+  stoppedAtYou?(): YourStep[];
   getProject(slug: string): LoopProject;
   readableProject?(slug: string): LoopProject;
   personas(): { id: PersonaId; name: string; role: string; stance: string; defaultName?: string }[];
@@ -142,6 +144,8 @@ export interface LoopApiLike {
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard;
   /** Brings back what is due before the order is read. */
   refreshDue?(): void;
+  refreshIsDue?(): boolean;
+  readContext?(): { stateDir: string; env: NodeJS.ProcessEnv; now: Date };
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
   triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean, since?: string | null): import("../../../src/loop/triage.ts").TriageView | null;
@@ -285,6 +289,8 @@ export interface LoopSourceOptions {
   resume?: SessionResumer;
   /** Present with resume, on a loop that can list notes: queued notes show in the session and can be edited or deleted. */
   notes?: SessionNotes;
+  /** The shared order, calculated off the event loop (priorityThread.ts). Absent: calculated in place. */
+  workPriority?: () => Promise<HostWorkPriority | null>;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -348,6 +354,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  // Plans stopped at the operator's own step; a loop that can't say adds none, and a read that fails hides nothing else.
+  const stops = (): YourStep[] => {
+    try {
+      return api.stoppedAtYou?.() ?? [];
+    } catch {
+      return [];
+    }
+  };
   // A running worker's own to-do list, counted, so a row can say "2 of 4". A read that fails leaves the row as it was.
   // Also when it last wrote anything, so a long silence reads as stuck.
   const withProgress = (task: LoopTask): LoopTask => {
@@ -486,26 +500,24 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } catch {
       // Another write holds the board. The next read brings the step back.
     }
-    const snapshot = api.workSnapshot?.();
-    if (!snapshot) return null;
-    const { projects, historyReadable } = snapshot;
-    const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-    const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
-    const priority = rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined);
-    return { ...withWorkStatus(priority, snapshot), ...(api.focusChoice && api.setFocusChoice ? { focusChoice: api.focusChoice() } : {}) };
+    return calculatePriority(api, !!opts.launch);
   };
+  const workPriority = opts.workPriority ?? (() => Promise.resolve().then(readPriority));
 
   return {
     weather: () =>
       Promise.resolve().then(() => {
         const status = api.status();
         const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
-        // The one rule for amber (src/design/attention.ts): every open card has options and no answer, a given-up failure included.
-        const open = needsYouCount(api.listCards({ open: true }));
+        // The one rule for amber (src/design/attention.ts): every open card has options and no answer, a given-up failure included,
+        // and every plan stopped at the operator's own step.
+        const cards = api.listCards({ open: true });
+        const steps = stepsNeedingYou(cards, stops());
+        const open = needsYouCount(cards, steps);
         const gate = status.gate;
         const health: Status = open ? "attention" : failed ? "failed" : gate.state === "on" ? "working" : "idle";
         const line = open
-          ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.`
+          ? steps.length === 0 ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.` : `${open} ${open === 1 ? "thing waits" : "things wait"} for you.`
           : gate.state === "killed"
             ? "Autopilot is off and the OFF switch is set."
             : gate.state === "disabled"
@@ -518,7 +530,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then((): Portfolio => {
         const needsYou = new Set<string>();
         const failedCards = new Map<string, DecisionCard[]>();
-        for (const card of api.listCards()) {
+        const allCards = api.listCards();
+        const stopped = stepsNeedingYou(allCards, stops());
+        for (const step of stopped) needsYou.add(step.project);
+        for (const card of allCards) {
           if (needsYouNow(card)) needsYou.add(card.project);
           if (card.kind !== "failed") continue;
           const group = failedCards.get(card.project);
@@ -559,7 +574,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             troubles: troublesOf(p as Parameters<typeof troublesOf>[0], failedCards.get(p.slug) ?? [], loopOn),
             plans: planCounts(p),
             lastDone: lastFinished(p.tasks),
-            milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" }
+            milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" },
+            yourSteps: stopped.filter((step) => step.project === s.slug)
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
@@ -680,14 +696,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       changeFocusInterruption: (change: Parameters<NonNullable<OperatorSource["changeFocusInterruption"]>>[0]) =>
         Promise.resolve().then(() => guard(() => api.changeFocusInterruption!(change))),
     } : {}),
-    workPriority: () => Promise.resolve().then(readPriority),
+    workPriority,
     ...(api.scheduledWork ? { scheduledWork: async () => guard(() => api.scheduledWork!()) } : {}),
     ...(api.stopSchedule ? { stopSchedule: async (slug: string, id: string) => guard(() => api.stopSchedule!(slug, id)) } : {}),
     ...(api.captureSchedule ? { captureSchedule: (slug: string, id: string, words: string, clarification?: string) => api.captureSchedule!(slug, id, words, clarification) } : {}),
     ...(api.focusChoice && api.setFocusChoice ? {
-      setFocusChoice: (id: string | null) => Promise.resolve().then(() => {
+      setFocusChoice: (id: string | null) => Promise.resolve().then(async () => {
         if (id === null) return guard(() => api.setFocusChoice!(null));
-        const entry = readPriority()?.ranked.find((work) => work.id === id);
+        const entry = (await workPriority())?.ranked.find((work) => work.id === id);
         if (!entry) throw new OperatorError("conflict", "This work is no longer available in Focus. Check again.");
         return guard(() => api.setFocusChoice!({ id: entry.id, title: entry.title }));
       })
@@ -1177,7 +1193,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       Promise.resolve().then(() => {
         const at = now();
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
-        const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone);
+        // What stopped at the operator, and the first thing in the host's one shared work order (never a second ranking).
+        let first: BriefFirst | null = null;
+        try {
+          first = readPriority()?.ranked[0] ?? null;
+        } catch {
+          // Without the order, the brief leads with the first open card, as before.
+        }
+        const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first });
         const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
         if (judgments.length === 0) return brief;
         return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };

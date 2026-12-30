@@ -10,7 +10,7 @@
  */
 import { BOARD_SCHEMA, readBoard, writeBoard, type BoardFile, type BoardStep } from "./board.js";
 import { instructionMinutes } from "./instructions.js";
-import { operatorStepsDue } from "./model.js";
+import { isSettled, operatorStepsDue } from "./model.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
 /** The group plan operator steps sit under on the Focus Board. */
@@ -89,4 +89,48 @@ export function syncOperatorSteps(stateDir: string, projects: LoopProject[], now
   const sync = applyOperatorSteps(board, projects, now);
   if (sync.added.length > 0 || sync.closed.length > 0) writeBoard(stateDir, board);
   return sync;
+}
+
+/**
+ * A plan stopped at the operator: the plan step of theirs whose turn has come
+ * (operatorStepsDue), with what waits on it. The operator app counts each with
+ * the open cards by the one rule (apps/web/src/design/attention.ts), so the
+ * Focus badge, the weather, Zen, Portfolio, the brief and the voice agree.
+ */
+export interface StoppedAtYou {
+  project: string;
+  taskId: string;
+  /** Its Focus Board step, so it is one tap away. */
+  code: string;
+  title: string;
+  plan: { id: string; title: string };
+  /** The plan's other open steps, all waiting on this one, and the first of them. */
+  waiting: { count: number; next: string | null };
+  /** The operator's minutes, when every instruction says. */
+  minutes?: number;
+}
+
+/**
+ * The plans in a project stopped at the operator's own step. Not counted: a
+ * paused project, a paused, draft or back-burner plan and later steps (all
+ * left out by operatorStepsDue), a step held "for now", and a step whose
+ * Focus Board row is parked or done. Board steps with no plan behind them
+ * are never here. Pure: reads only what it is given.
+ */
+export function stoppedAtYou(project: LoopProject, board: readonly BoardStep[] = []): StoppedAtYou[] {
+  if (project.settings.paused) return [];
+  const finished = (task: LoopTask) => isSettled(task) || task.status === "skipped" || task.withdrawn === true;
+  return operatorStepsDue(project).flatMap(({ plan, task }) => {
+    if (task.onHold) return [];
+    const row = board.find((step) => step.planTask === task.id && step.project === project.slug);
+    if (row && (row.parked || row.doneAt)) return [];
+    const later = project.tasks.filter((other) => other.planId === plan.id && other.id !== task.id && !finished(other)).sort((a, b) => a.order - b.order);
+    const minutes = row?.minutes ?? (task.instructions?.length ? instructionMinutes(task.instructions) : undefined);
+    const stop: StoppedAtYou = {
+      project: project.slug, taskId: task.id, code: row?.code ?? operatorStepCode(task.id), title: task.title,
+      plan: { id: plan.id, title: plan.title }, waiting: { count: later.length, next: later[0]?.title ?? null }
+    };
+    if (minutes !== undefined) stop.minutes = minutes;
+    return [stop];
+  });
 }

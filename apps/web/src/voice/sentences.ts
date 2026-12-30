@@ -9,7 +9,7 @@ import { plainText } from "../components/Markdown.tsx";
 import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { nextStep, planState, STATE_WORD } from "../design/plans.ts";
-import { needsYouNow } from "../design/attention.ts";
+import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -29,12 +29,21 @@ function list(items: string[]): string {
 /** "Two things need you. First: … Four projects: one working, two waiting." */
 export function portfolioSummary(portfolio: Portfolio, open: DecisionCard[]): string {
   const asking = open.filter(needsYouNow);
+  // Plans stopped at the operator count with the cards, once each (design/attention.ts).
+  const steps = stepsNeedingYou(open, portfolioSteps(portfolio));
+  const n = asking.length + steps.length;
   const title = (slug: string) => portfolio.projects.find((p) => p.slug === slug)?.title ?? slug;
+  const bare = (s: string) => s.replace(/[.!?]+$/, "");
   const parts: string[] = [];
-  if (asking.length === 0) parts.push("Nothing needs you.");
+  if (n === 0) parts.push("Nothing needs you.");
   else {
-    parts.push(`${cap(plural(asking.length, "thing"))} ${asking.length === 1 ? "needs" : "need"} you.`);
-    parts.push(`First, in ${title(asking[0].project)}: ${asking[0].title.replace(/[.!?]+$/, "")}.`);
+    parts.push(`${cap(plural(n, "thing"))} ${n === 1 ? "needs" : "need"} you.`);
+    if (asking[0]) parts.push(`First, in ${title(asking[0].project)}: ${bare(asking[0].title)}.`);
+    const stop = steps[0];
+    if (stop) {
+      parts.push(`${asking[0] ? "Stopped at you" : "First"}, in ${title(stop.project)}: “${bare(stop.plan.title)}” waits on your step “${bare(stop.title)}”.`);
+      if (steps.length > 1) parts.push(`${cap(plural(steps.length - 1, "more plan"))} ${steps.length === 2 ? "has" : "have"} stopped at you.`);
+    }
   }
   parts.push(projectsLine(portfolio.projects));
   const working = portfolio.projects.reduce((n, p) => n + (p.counts.running ?? 0), 0);

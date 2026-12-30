@@ -1,12 +1,17 @@
 ---
 title: Amber audit, every use in the operator app
-status: built, 2026-12-14 (calm slice 1)
+status: built, 2026-12-14 (calm slice 1); plans stopped at the operator added 2026-12-29
 description: Every place the operator app can draw amber (status `attention`, the `--color-status-attention` token, the badge, Zen's ▲), why it stays or what it became. A test keeps this list complete.
 ---
 
 # Amber audit: every use in the operator app
 
-**The rule** ([README.md](README.md) §3.1, DESIGN.md §3): amber means *the operator is needed now*. It comes from one predicate, `needsYouNow` in `apps/web/src/design/attention.ts`: a card with options and no answer. That covers a question, a permission, a given-up failure (Retry / Set aside) and a "Start it?" card, and nothing else. Every count of "needs you" (Focus badge, weather, Zen, Focus index, Portfolio, Remote, switcher, voice summary, companion) now filters with it, so no two surfaces show two numbers.
+**The rule** ([README.md](README.md) §3.1, DESIGN.md §3): amber means *the operator is needed now*. It comes from one rule in `apps/web/src/design/attention.ts`, with two parts:
+
+- `needsYouNow`: a card with options and no answer. That covers a question, a permission, a given-up failure (Retry / Set aside) and a "Start it?" card.
+- `stepsNeedingYou`: a plan stopped at the operator's own step. The host lists them (`stoppedAtYou` in `src/loop/operatorSteps.ts`, on each `ProjectSummary` as `yourSteps`): the operator step whose turn has come in a started plan. Not counted: a step in a paused, held ("for now") or back-burner plan or a paused project, a later step, a step whose Focus Board row is parked or done, and a Focus Board step with no plan behind it. A step and an open card about the same task count once, as the card.
+
+`needsYouCount(cards, steps)` is the one number. The Focus badge, the weather, Zen, Portfolio, the brief and the voice summary count with it, so they say the same number; the Focus index, Remote, the switcher and the companion still list cards only (a stopped plan's step is on Focus already, as a "you" step).
 
 **Kept by exception:** the merge button (`MergeDock`) is amber when pull requests wait on the operator's merge or archive. That is not a card, but only the operator may merge (agents never do), so it does need him now. Folding merge waits into a card, or dropping the amber, is the operator's call (see "Open" below).
 
@@ -20,6 +25,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 |---|---|---|---|---|
 | `src/contract/operator.ts` | 1 | The `Status` type | — | keep (vocabulary) |
 | `src/design/attention.ts` | 1 | The predicate's doc comment | — | keep (the one source) |
+| `src/design/brief.ts` | 1 | The brief's rows for plans stopped at the operator; its headline counts them with the cards (`needsYouCount`), and its first item is the first in the host's shared work order | yes | keep (stopped plans) |
 | `src/design/digest.ts` | 1 | The digest's "need you" rows (`needsYouNow` cards only); the line's ▲ is amber only when that count is above zero | yes | keep (slice 4) |
 | `src/design/status.ts` | 4 | Status list, rollup precedence, `taskStatus("needs-you")`, `boardStepStatus` for a `needs-you` task | yes: a task at `needs-you` always holds an open card | keep |
 | `src/design/work.ts` | 1 | `needs-you` work group | yes, same reason | keep |
@@ -38,7 +44,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/views/Crew.tsx` | 1 | A persona's count turns amber when one of its tasks is at `needs-you` | yes | keep |
 | `src/views/One.tsx` | 1 | The one warning beside the box while the operator writes: an urgent request that arrived meanwhile (triage level 1, or a consequence due within 12 hours) | yes: only an open request ranked urgent by the host | keep |
 | `src/views/crewGraph.ts` | 1 | Rollup order | — | keep (vocabulary) |
-| `server/loopSource.ts` | 2 | Weather and a project's health | yes: now any open card (`needsYouCount`), so a given-up failure card counts too (was `needs-you` only, L6) | keep |
+| `server/loopSource.ts` | 2 | Weather and a project's health | yes: any open card or plan stopped at the operator (`needsYouCount`), so a given-up failure card counts too (was `needs-you` only, L6) and so does a plan waiting on the operator's step (L12) | keep |
 | `src/fixtures/source.ts` | 2 | The fixtures' weather and project health, same rule as the host | yes | keep |
 | `src/views/ambient.ts` | 2 | The room display's urgent projects (a project's health from the host, so `needsYouCount`) and the ▲ beside its "need you" total | yes | keep |
 | `src/fixtures/ambient.ts` | 3 | The seeded room-display portfolio: the one urgent place's health, its one open card | yes | keep (fixture) |
@@ -57,6 +63,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | L9 | `Closeout.tsx` "Partly met" check | amber | `waiting` (the word carries the meaning) |
 | L10 | `TaskSession.tsx` transcript line "Asked you a question" | amber, even long after it was answered | `waiting`: it is history; the card it raised carries the amber while open |
 | L11 | `zen.ts`, `Zen.tsx`, `Remote.tsx`, `Portfolio.tsx`, `voice/sentences.ts`, `voice/VoiceProvider.tsx`, `Companion.tsx` | Each counted "needs you" by card kind | All use `needsYouNow`: one number everywhere |
+| L12 | `App.tsx` badge, weather, `zen.ts`/`Zen.tsx`, `Portfolio.tsx`, `brief.ts`, `voice/sentences.ts` | A plan stopped at the operator's own step counted nowhere: the badge and the brief said nothing while the plan waited | Counted with the open cards (`needsYouCount(cards, steps)`), named with what waits on it, one tap from Portfolio, Zen and the brief |
 
 (L7, the stage's wording when nothing is open, is slice 2's calm stage, not amber.)
 
