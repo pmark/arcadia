@@ -140,6 +140,23 @@
       "built": "Catch me up and the brief's Hear it button play Arcadia's own voice (the host's /speech route) on the device that pressed them; when that voice can't be reached the words stay on screen and the screen says so.",
       "missing": "With voice mode on, opening #/brief and the spoken \"brief me\" command still read the brief with the voice mode's own reader (the device's speech), not the host's voice.",
       "status": "open"
+    },
+    {
+      "id": "NB-model-choice-installed-device-proof",
+      "asked": "It works in the installed app from host records, at phone and laptop sizes. A sample rehearsal doesn't count.",
+      "askedSource": "Plan any-agent, task \"Choose the model and effort for a kind of work or one task\", criterion 4",
+      "built": "Settings' Models and effort row saves through the host's loop records and is checked against each agent's offer; tests drive the real LoopApi, the real worker launcher (a stand-in claude binary) and the coordinator verb, and the built app's browser tour renders #/settings/models and #/activity at phone and laptop sizes on sample data.",
+      "missing": "An observed walk on the operator's installed app and real host records: a saved default, a task asked for with a smaller model, and its Activity row showing what it ran on, on a phone and a laptop.",
+      "status": "open"
+    },
+    {
+      "id": "NB-rowan-codex-model-choice",
+      "asked": "In Settings each agent has a default model and effort for new tasks, and one for Rowan.",
+      "askedSource": "Plan any-agent, task \"Choose the model and effort for a kind of work or one task\", criterion 1",
+      "built": "Each agent has both defaults in Settings. Rowan's Claude Code choice is read at every turn and passed to the Agent SDK (model, and --effort).",
+      "missing": "Rowan runs only on Claude Code, so the saved Codex choice for Rowan is kept but has no effect until Rowan can run on Codex (the plan's \"Rowan answers and acts under the same rules on more than one coding agent\").",
+      "share": "1 of 2 agents",
+      "status": "open"
     }
   ],
   "reviewed": [

@@ -156,6 +156,8 @@ export interface TaskAttempt {
   cause?: FailureCause;
   /** What the attempt's coding agent measured it used (AttemptUsage); absent when nothing was measured. */
   usage?: AttemptUsage;
+  /** The agent, model and effort it really ran on (AttemptRanOn); absent on older attempts and custom commands. */
+  ranOn?: AttemptRanOn;
 }
 
 /**
@@ -339,6 +341,8 @@ export interface LoopTask {
   allowTools?: string[];
   /** The Focus Board step this task was launched from, if any. */
   boardCode?: string | null;
+  /** The task's own model and effort, from the operator's words; absent: the agent's default in Settings, else its own. */
+  modelChoice?: ModelChoice;
   /** The operator's own words that asked for this task in the Project's conversation (src/loop/conversation.ts). */
   ask?: string;
   /** The governed Action id this task was imported from, if any. */
@@ -566,6 +570,32 @@ export type AgentSplit = (typeof AGENT_SPLITS)[number];
 export interface AgentSettings {
   order: string[];
   split: AgentSplit;
+  /**
+   * Each agent's default model and effort (harness/models.ts): `tasks` for new
+   * workers, `rowan` for the coordinator. Absent or empty: the agent's own default.
+   */
+  models?: Record<string, AgentModelDefaults>;
+}
+
+/** A model and effort, either a size word (light, standard, heavy) or the agent's own model name; unset fields mean the agent's default. */
+export interface ModelChoice {
+  model?: string;
+  effort?: string;
+}
+
+/** One agent's defaults: for new tasks, and for Rowan. */
+export interface AgentModelDefaults {
+  tasks?: ModelChoice;
+  rowan?: ModelChoice;
+}
+
+/** What an attempt really ran on: the agent, and the model and effort its own record shows (else what was asked; null: its default). */
+export interface AttemptRanOn {
+  agent: string;
+  model: string | null;
+  effort: string | null;
+  /** True when the model was read from the agent's own record, not only what Arcadia asked for. */
+  seen: boolean;
 }
 
 /** The setting with every agent Arcadia knows and its state on this host. */
@@ -577,6 +607,8 @@ export interface AgentSettingsView extends AgentSettings {
     problem: string | null;
     /** When its usage comes back, while it is set aside for being out; else null. */
     limitedUntil: string | null;
+    /** The model names and effort levels it offers, for the Settings pickers; absent when it takes none. */
+    models?: { offered: string[]; efforts: string[]; sizes: Record<"light" | "standard" | "heavy", string> };
   }[];
 }
 
@@ -813,6 +845,8 @@ export type WorkerOutcome = (
   services?: unknown[];
   /** Set by the launcher from the coding agent's own record: what the attempt used. Absent when unmeasured. */
   usage?: AttemptUsage;
+  /** Set by the launcher: the agent, model and effort the worker ran on. */
+  ranOn?: AttemptRanOn;
 };
 
 export interface WorkerHandle {

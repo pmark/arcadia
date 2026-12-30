@@ -211,6 +211,7 @@ export interface LoopApiLike {
   taskLastOutput?(task: LoopTask): string | null;
   /** The coding agent a task's latest attempt ran on (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   taskAgent?(task: LoopTask, attempt?: TaskAttempt): string | null;
+  taskRanOn?(task: LoopTask, attempt?: TaskAttempt): string | null;
   taskProgressHistory?(attempt: TaskAttempt): { stamps: string[]; truncated: boolean };
   /** Velocity (src/loop/velocity.ts). Optional, so an older loop still serves the rest. */
   projectVelocity?(slug: string): VelocityView;
@@ -408,6 +409,15 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     const task = tasks.find((t) => t.id === id);
     return task ? agentOfTask(task) : null;
   };
+  // The model and effort it really ran on, in words; unknown stays null.
+  const ranOnOf = (tasks: LoopTask[], id: string): string | null => {
+    const task = tasks.find((t) => t.id === id);
+    try {
+      return task ? api.taskRanOn?.(task) ?? null : null;
+    } catch {
+      return null;
+    }
+  };
   // Draft reports (src/assets/reportRevisions.ts): read from the workspace store only, never a checkout.
   const workspaceOfAssets = opts.assetsDir ? dirname(resolve(opts.assetsDir)) : null;
   const reportEntries = (slug: string): DocEntry[] => {
@@ -582,8 +592,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             counts: s.counts,
             paused: p.settings.paused,
             lastActivityAt: times.at(-1) ?? null,
-            activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
-            recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
+            activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id), ranOn: ranOnOf(p.tasks, t.id) })),
+            recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id), ranOn: ranOnOf(p.tasks, t.id) })),
             tries: triesOf(p.tasks),
             troubles: troublesOf(p as Parameters<typeof troublesOf>[0], failedCards.get(p.slug) ?? [], loopOn),
             plans: planCounts(p),

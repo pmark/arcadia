@@ -47,7 +47,7 @@ import { queueScheduled } from "./recurring.js";
 import { nextOccurrence } from "./recurringTime.js";
 import { quietNow } from "./quietNights.js";
 import type { CardsFile, LoopStore } from "./store.js";
-import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, ModelChoice, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 import type { VisionCheckpoints } from "./visionCheckpoint.js";
 
 export interface TickDeps {
@@ -735,7 +735,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) return { ok: false, reason: `the daily cap of ${project.settings.maxStartsPerDay} starts is reached.` };
   const ranOn = stalled.workerId ? deps.launcher.agentOf?.({ id: stalled.workerId }) ?? undefined : undefined;
   // A stalled session stays with its agent; moving it would drop the conversation and uncommitted work, so that is the operator's call.
-  const pick = chooseAgent(deps, at, usageLimited ? undefined : ranOn);
+  const pick = chooseAgent(deps, at, usageLimited ? undefined : ranOn, undefined, task.modelChoice);
   if (!pick.ok) return { ok: false, reason: pick.reason };
   const agent = pick.agent;
 
@@ -781,9 +781,10 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
  * the operator's setting decides when the launcher has one (agents.ts), else
  * the launcher's own. `only` asks about the agent a session already ran on.
  */
-export function chooseAgent(deps: Pick<TickDeps, "provider" | "model" | "spendCheck"> & { launcher?: WorkerLauncher }, at: Date, only?: string, avoid?: string): { ok: true; agent?: string } | { ok: false; reason: string } {
+export function chooseAgent(deps: Pick<TickDeps, "provider" | "model" | "spendCheck"> & { launcher?: WorkerLauncher }, at: Date, only?: string, avoid?: string, choice?: ModelChoice): { ok: true; agent?: string } | { ok: false; reason: string } {
   const spendCheck = deps.spendCheck ?? defaultSpendCheck;
-  return deps.launcher?.agents ? deps.launcher.agents.choose(spendCheck, at, only, avoid) : spendCheck(deps.provider, deps.model);
+  // The task's own model and effort pass over an agent that doesn't offer them; the spend guard checks the model it resolves to.
+  return deps.launcher?.agents ? deps.launcher.agents.choose(spendCheck, at, only, avoid, choice) : spendCheck(deps.provider, deps.model);
 }
 
 /** The latest earlier attempt that had a worker, for a fresh start to build on. */
@@ -1115,6 +1116,7 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   if (outcome.kind === "failed" && outcome.retryable === false) attempt.final = true;
   if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
   if (outcome.usage) attempt.usage = outcome.usage;
+  if (outcome.ranOn) attempt.ranOn = outcome.ranOn;
 }
 
 export function failureKey(task: LoopTask): string {
@@ -1201,7 +1203,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
     if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
     return;
   }
-  const pick = chooseAgent({ ...deps, spendCheck }, at);
+  const pick = chooseAgent({ ...deps, spendCheck }, at, undefined, undefined, next.task.modelChoice);
   if (!pick.ok) {
     report.skipped = pick.reason;
     return;
@@ -1229,7 +1231,7 @@ async function startScheduled(deps: TickDeps, slug: string, report: ProjectTickR
   const fresh = deps.store.requireProject(slug);
   const task = fresh.tasks.find((item) => item.id === id)!;
   const reminder = fresh.schedules?.find((job) => job.id === task.scheduleId)?.reminder;
-  const pick = reminder ? { ok: true as const, agent: undefined } : chooseAgent(deps, at);
+  const pick = reminder ? { ok: true as const, agent: undefined } : chooseAgent(deps, at, undefined, undefined, task.modelChoice);
   if (!pick.ok) { report.skipped = pick.reason; return; }
   report.started = await startTask(deps, slug, task.planId, id, "loop", at, report, pick.agent, undefined, (current) => {
     const cap = projectCap(current, at);
@@ -1450,12 +1452,12 @@ export function launchRefusal(deps: Pick<TickDeps, "store" | "provider" | "model
 }
 
 /** launchRefusal's checks, with the coding agent that would run the launch. `only`: the agent a resumed session ran on. */
-function launchReady(deps: Parameters<typeof launchRefusal>[0], project: LoopProject, at: Date, only?: string): ReturnType<typeof chooseAgent> {
+function launchReady(deps: Parameters<typeof launchRefusal>[0], project: LoopProject, at: Date, only?: string, choice?: ModelChoice): ReturnType<typeof chooseAgent> {
   const refuse = (reason: string) => ({ ok: false as const, reason });
   if (deps.store.isKilled()) return refuse("The loop's OFF switch is set, so nothing new starts. Clear it with `arcadia loop on`, then launch again.");
   const cap = projectCap(project, at);
   if (!cap.ok) return refuse(`${project.title} can't start another worker: ${cap.reason}.`);
-  return chooseAgent(deps, at, only);
+  return chooseAgent(deps, at, only, undefined, choice);
 }
 
 export interface LaunchResult {
@@ -1526,7 +1528,7 @@ export async function launchTaskLocked(deps: TickDeps, slug: string, taskId: str
   const barrier = samePlanBarrier(project, task);
   if (barrier) throw new Error(barrier);
   const at = now();
-  const ready = launchReady(deps, project, at);
+  const ready = launchReady(deps, project, at, undefined, task.modelChoice);
   if (!ready.ok) throw new Error(ready.reason);
   const report: { skipped: string | null; claimedAttemptId?: string } = { skipped: null };
   const claimed = () => ({ taskId: task.id, attemptId: report.claimedAttemptId!, persona: task.persona });
@@ -1909,7 +1911,7 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     const from = resumableAttempt(task)!;
     const at = now();
     // A session resumes on the coding agent that ran it, whichever one new work goes to now.
-    const ready = launchReady(deps, project, at, (from.workerId ? deps.launcher.agentOf?.({ id: from.workerId }) : null) ?? undefined);
+    const ready = launchReady(deps, project, at, (from.workerId ? deps.launcher.agentOf?.({ id: from.workerId }) : null) ?? undefined, task.modelChoice);
     if (!ready.ok) throw new Error(ready.reason);
     // The Card stays the only question: an open question is answered there, and an open
     // failure card is sealed as "Try again" with the operator's words, so nothing is left asking.

@@ -609,7 +609,7 @@ printf 'Done.\\n{"kind":"done","summary":"Codex did it","links":[]}\\n' > "$last
       await new Promise((resolve) => setTimeout(resolve, 50));
       outcome = await launcher.poll(handle);
     }
-    expect(outcome).toEqual({ kind: "done", summary: "Codex did it", links: [] });
+    expect(outcome).toEqual({ kind: "done", summary: "Codex did it", links: [], ranOn: { agent: "codex", model: null, effort: null, seen: false } });
     expect(launcher.sessionOf(handle)).toBe(SESSION);
     expect(launcher.findByAttempt("att_9")).toEqual({ id: handle.id, sessionId: SESSION });
     expect(JSON.parse(readFileSync(path.join(runs, handle.id, "meta.json"), "utf8")).harness).toBe("codex");

@@ -106,6 +106,11 @@ type McpBuilder = (actions: CoordinatorAction[]) => Promise<unknown>;
 export interface AgentSdkRuntimeOptions {
   /** Model id; omit for the SDK's default. */
   model?: string;
+  /**
+   * Rowan's model and effort from Settings (src/loop/agents.ts rowanChoice), read at every turn so a save
+   * applies to the next reply. A null field keeps `model` above, or Claude Code's own effort.
+   */
+  choice?: () => { model: string | null; effort: string | null };
   maxTurns?: number;
   /** For tests: stands in for the SDK's query(). */
   query?: QueryFn;
@@ -170,6 +175,13 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
           return;
         }
       }
+      let picked: { model: string | null; effort: string | null } = { model: null, effort: null };
+      try {
+        picked = opts.choice?.() ?? picked;
+      } catch {
+        // An unreadable setting leaves the host's model and Claude Code's own effort.
+      }
+      const model = picked.model ?? opts.model;
       const options: Record<string, unknown> = {
         cwd: input.cwd,
         includePartialMessages: true,
@@ -185,7 +197,9 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         strictMcpConfig: true,
         maxTurns: opts.maxTurns ?? 12,
         systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin, actions.some((a) => a.name === "revise_step"), input.awayMinutes) },
-        ...(opts.model ? { model: opts.model } : {}),
+        ...(model ? { model } : {}),
+        // Claude Code's own --effort flag, passed through the SDK.
+        ...(picked.effort ? { extraArgs: { effort: picked.effort } } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
       const said = withContext(input.context, withAbout(input.about, input.pictures?.map((p) => p.ref), input.text), !!input.resume);

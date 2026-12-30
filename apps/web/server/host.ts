@@ -122,7 +122,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
 /**
  * The live coordinator, or undefined when the flag is off (the default).
  * ARCADIA_COORDINATOR_CHAT: "agent-sdk" or "echo". ARCADIA_COORDINATOR_MODEL picks the model,
- * default sonnet (the standard tier).
+ * default sonnet (the standard tier); Rowan's model and effort in Settings (rowanChoice) come first.
  * ARCADIA_COORDINATOR_ACTIONS=1 adds its operator verbs, each gated on the
  * operator's words and logged to <stateDir>/coordinator-actions.jsonl;
  * ARCADIA_COORDINATOR_REPOS (owner/name, comma-separated) adds repositories
@@ -133,7 +133,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * also published as the head's GitHub commit status "arcadia/independent-review"
  * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger; drafts?: CoordinatorDrafts; approvals?: () => ApprovalsRead }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger; drafts?: CoordinatorDrafts; approvals?: () => ApprovalsRead; rowanChoice?: () => { model: string | null; effort: string | null } }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -141,7 +141,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
     mode === "echo"
       ? createEchoRuntime()
       : mode === "agent-sdk" || mode === "1" || mode === "on" || mode === "true"
-        ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || COORDINATOR_DEFAULT_MODEL })
+        ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || COORDINATOR_DEFAULT_MODEL, choice: opts.rowanChoice })
         : null;
   if (!runtime) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
   const learned = opts.learned ?? learnedFromEnv(opts.stateDir, env);

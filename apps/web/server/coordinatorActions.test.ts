@@ -317,6 +317,19 @@ describe("starting work from the conversation", () => {
     expect((await s.source.project("ppn")).tasks.find((t) => t.id === task.id)?.status).toBe("skipped");
   });
 
+  it("passes the model and effort the operator's words ask for, and none when they ask for none", async () => {
+    const s = setup("Fix the footer, but do this with a smaller model and low effort");
+    const asked: unknown[] = [];
+    const start = s.source.startTask.bind(s.source);
+    s.source.startTask = async (slug, input) => {
+      asked.push(input.modelChoice);
+      return start(slug, input);
+    };
+    await s.verb("start_task").run({ title: "Fix the footer", acceptance: "The footer fits", model: "light", effort: "low", quote: "do this with a smaller model" });
+    await s.verb("start_task").run({ title: "Fix the header", acceptance: "The header fits", quote: "Fix the footer" });
+    expect(asked).toEqual([{ model: "light", effort: "low" }, undefined]);
+  });
+
   it("tells a running worker the operator's words as a note", async () => {
     const s = setup("Tell Ellis to use pnpm, not npm");
     await s.verb("start_task").run({ title: "Fix the reminder email", acceptance: "The email names the practice", persona: "ellis", quote: "Tell Ellis" });
