@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { findTranscript, HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf,operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseChecklist, parseTranscript, progressOf, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { claudeHarness } from "../src/loop/harness/claude.js";
+import { findTranscript, HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf,operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseChecklist, parseTranscript, progressOf, taskActiveAt, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -243,6 +244,17 @@ describe("the worker's own checklist", () => {
     expect(Date.parse(api.taskActiveAt(task, { configDir: config })!)).toBeGreaterThan(Date.now() - 60_000);
     expect(api.taskActiveAt({ ...task, status: "done" }, { configDir: config })).toBeNull();
     expect(api.taskActiveAt(task, { configDir: tempDir() })).toBeNull();
+    // Another agent's session is never here: the folders aren't searched again on every read, but a late transcript is found soon.
+    const late = tempDir();
+    expect(taskActiveAt(task, { configDir: late })).toBeNull();
+    cpSync(config, late, { recursive: true });
+    expect(taskActiveAt(task, { configDir: late })).toBeNull();
+    const env = { CLAUDE_CONFIG_DIR: late };
+    expect(claudeHarness.transcriptOf?.(SESSION, env)).toBeNull();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
+    expect(claudeHarness.transcriptOf?.(SESSION, env)).toBe(path.join(late, "projects", "x", `${SESSION}.jsonl`));
+    expect(taskActiveAt(task, { configDir: late })).not.toBeNull();
+    vi.restoreAllMocks();
   });
 
   it("reads a running worker's last written words for Activity, one redacted line, and nothing once it ended", async () => {

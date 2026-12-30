@@ -17,7 +17,8 @@ import { pathToFileURL } from "node:url";
 import { OperatorError } from "../src/contract/operator.ts";
 import { PAGE_ID, SITE_RESERVED, type SiteChanges, type SitePlayCount } from "../src/contract/labSite.ts";
 import { pagesOf, writeWhole, type Doc } from "./labSite.ts";
-import { versionMarker } from "./siteDelivery.ts";
+import { versionMarker, type SiteWorker } from "./publishing/site.ts";
+import { fetchPublic, type FetchOptions } from "./publicFetch.ts";
 
 /** The little of templates/lab/scripts/build-site.mjs and serve-site.mjs used here. */
 interface Builder {
@@ -199,6 +200,41 @@ export async function makeBuild(input: { lab: string; stateDir: string; template
     if (error instanceof OperatorError) throw error;
     throw new OperatorError("conflict", `Couldn't build your site: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/**
+ * The Lab's own Worker, sent with its site by core publishing (publishing/site.ts): it keeps saves and play
+ * counts. The original Lab Worker already has this migration tag. The counter uses a separate object in the
+ * same class, while the old saves remain untouched.
+ */
+export const labWorker = (readKey: string): SiteWorker => ({
+  main: "worker.mjs",
+  assets: { directory: `./${OUT}`, binding: "ASSETS", run_worker_first: ["/_lab/plays", "/hot.json"] },
+  vars: { PLAY_READ_KEY: readKey },
+  durable_objects: { bindings: [{ name: "STORE", class_name: "LabStore" }] },
+  migrations: [{ tag: "v1", new_sqlite_classes: ["LabStore"] }]
+});
+
+/** Said when the Lab's site is already live at another address. */
+export const LAB_ADDRESS_HINT = 'put it in the Lab\'s lab.json as "url" first';
+
+/** Only the old Worker served experiment.json directly at the experiment's public address. */
+export async function legacyPieces(address: URL, names: string[], network?: FetchOptions): Promise<{ names: string[]; uncertain: boolean }> {
+  const shown: string[] = [];
+  let uncertain = false;
+  for (let i = 0; i < names.length; i += 12) {
+    const found = await Promise.all(names.slice(i, i + 12).map(async (name) => {
+      try {
+        const result = await fetchPublic(new URL(`${name}/experiment.json`, address).href, { ...network, maxRedirects: 0, maxBytes: 32_000, timeoutMs: 2500 });
+        return result.type === "application/json" ? name : null;
+      } catch (error) {
+        if (!/ answered 404\.$/.test(error instanceof Error ? error.message : "")) uncertain = true;
+        return null;
+      }
+    }));
+    shown.push(...found.filter((name) => name !== null));
+  }
+  return { names: shown, uncertain };
 }
 
 /** The kept build's folder by id, or null. */

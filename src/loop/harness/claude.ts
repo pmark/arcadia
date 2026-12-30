@@ -11,7 +11,7 @@ import path from "node:path";
 import { workerSettingsFlags } from "../notes.js";
 import { permitFlags } from "../permit.js";
 import { claudeServers, connectionAllow, type PluginConnection } from "../plugins.js";
-import { claudeConfigDir, findTranscript, subagentFiles } from "../session.js";
+import { cachedTranscript, claudeConfigDir, findTranscript, subagentFiles } from "../session.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import { saysUsageLimit } from "./limits.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
@@ -142,7 +142,7 @@ export const claudeHarness: HarnessAdapter = {
   },
 
   transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
-    return findTranscript(sessionId, claudeConfigDir(env));
+    return cachedTranscript(sessionId, claudeConfigDir(env));
   },
 
   activityFiles(sessionId: string, transcript: string): string[] {

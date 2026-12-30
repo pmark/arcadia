@@ -44,7 +44,8 @@ up when you need it.
   plain experiment, or **A game 🎮** for a small game that plays at once. In the
   game's folder, `game-settings.js` holds the emoji, speeds, colours and
   sounds, so it's the file to change together. Describe your idea in the box
-  and Rowan's crew builds it from there (details in the Lab's README).
+  and Rowan's crew builds it from there (details in the Lab's README; what the
+  Lab is for is in [docs/lab/README.md](docs/lab/README.md)).
 - **Publishing your Lab site.** In **Lab → Your site**, switch on the pieces
   you want to share and use **Preview** to try the private build. A GitHub
   push only runs checks. On the public site, each visitor's saves stay in
