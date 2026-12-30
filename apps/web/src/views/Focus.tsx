@@ -1099,7 +1099,7 @@ function ProjectSection({ project, board, brand, people, focused, cards, needsYo
                 {done.map((s) => (
                   <li key={s.code} className="done-line">
                     <StepGlyph step={s} size="sm" />
-                    <a href={href({ name: "board", step: null, focus: { kind: "step", id: s.code } })} aria-label={`Focus ${codeWord(s.code)}${withoutCode(s.title)}, done`}>
+                    <a href={href({ name: "board", step: null, focus: { kind: "step", id: s.code } })} aria-label={`Focus ${spokenCode(s.code)}${withoutCode(s.title)}, done`}>
                       {shownCode(s.code) && <span className="t-label step-code">{s.code}</span>} {withoutCode(s.title)}
                     </a>
                     <span className="t-small step-latest">{latestLine(s, board, people)}</span>
@@ -1124,6 +1124,11 @@ export function shownCode(code: string): boolean {
 
 export function codeWord(code: string): string {
   return shownCode(code) ? `${code} ` : "";
+}
+
+/** A step's code as a screen reader says it, a pause after it ("Focus INPUT, Press one key"); a generated code is not said. */
+export function spokenCode(code: string): string {
+  return shownCode(code) ? `${code}, ` : "";
 }
 
 /** How many of a group's open steps show before "N more". */
@@ -1170,7 +1175,7 @@ function StepRow({ step, board, people, focused }: { step: BoardStep; board: Boa
   return (
     <li className="step-row compact" aria-current={focused ? "true" : undefined}>
       <StepGlyph step={step} size="md" />
-      <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })} aria-label={`Focus ${codeWord(step.code)}${withoutCode(step.title)}, ${word}`}>
+      <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })} aria-label={`Focus ${spokenCode(step.code)}${withoutCode(step.title)}, ${word}`}>
         <span className="step-line">
           {shownCode(step.code) && <span className="t-label step-code">{step.code}</span>}
           <KindTag step={step} />
