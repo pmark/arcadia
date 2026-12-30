@@ -15,9 +15,10 @@ const sheet = (page: Page) => page.getByRole("dialog");
 const part = (page: Page, text: string) => sheet(page).getByRole("list", { name: "Parts" }).getByText(text);
 const hour = 60 * 60_000;
 
-// A successful resume save is metadata from opening the sheet, not a checklist press.
+// A successful resume save or last-look save is metadata from opening the sheet, not a checklist press.
+const METADATA = new Set([`${OPERATOR_API_PREFIX}/resume-step`, `${OPERATOR_API_PREFIX}/last-look`]);
 function actionWrites(writes: { path: string; status: number }[]) {
-  return writes.filter(({ path, status }) => path !== `${OPERATOR_API_PREFIX}/resume-step` || status !== 200);
+  return writes.filter(({ path, status }) => !METADATA.has(path) || status !== 200);
 }
 
 function confirmed(host: Awaited<ReturnType<typeof walkAwayHost>>) {

@@ -54,6 +54,8 @@ export interface CardsFile {
   batches: CardBatch[];
   focus?: FocusRecord;
   resumeStep?: { code: string; project: string };
+  /** What the operator last saw of each step or focus (lastLook.ts). */
+  lastLooks?: import("./lastLook.js").LastLooks;
   focusChoice?: import("./focusCommitment.js").FocusChoice;
   dailyGoal?: import("./dailyGoal.js").DailyGoal;
   dayFit?: import("./dayFit.js").DayFitRecord;

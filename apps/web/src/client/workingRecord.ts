@@ -6,9 +6,11 @@ import type { KeptRecord } from "../views/workingRecord.ts";
  * in this device's storage beside the protected focus. It is rewritten as the record
  * changes, once a minute while the view is on screen, and when it goes out of
  * view. It is not rewritten while Pick up here is
- * shown, so a reload before Back on it still opens on the return. It only says what changed since; the
- * record itself is derived from the host's records on every read. Sample data
- * keeps its own key, like the focus.
+ * shown, so a reload before Back on it still opens on the return. It is this
+ * device's offline snapshot, for when the host can't be reached: what the
+ * operator last saw on any device is kept on the host (src/loop/lastLook.ts),
+ * and the record itself is derived from the host's records on every read.
+ * Sample data keeps its own key, like the focus.
  */
 function key(ordinary: boolean): string {
   const samples = new URLSearchParams(window.location.search).get("source") === "fixtures";

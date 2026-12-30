@@ -117,7 +117,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await zen.getByRole("link", { name: "Resume draft" }).click();
       await expect(field).toHaveValue(draft);
       await expect(zen.getByRole("button", { name: "Next" })).toBeEnabled();
-      const expectedWrites = [{ path: "/api/v1/pair/accept", status: 503 }, { path: "/api/v1/resume-step", status: 200 }];
+      const expectedWrites = [{ path: "/api/v1/pair/accept", status: 503 }, { path: "/api/v1/resume-step", status: 200 }, { path: "/api/v1/last-look", status: 200 }];
       expect(host.writes.filter((write) => !expectedWrites.some(({ path, status }) => write.path === path && write.status === status))).toEqual([]);
       expect(host.workerStarts()).toBe(0);
     } finally {

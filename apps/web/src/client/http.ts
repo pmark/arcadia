@@ -145,7 +145,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
       // A card answer or step opening can be in flight when the page goes away.
-      keepalive: name === "answerCard" || name === "rememberStep"
+      keepalive: name === "answerCard" || name === "rememberStep" || name === "keepLook"
     }).finally(() => {
       writes += 1;
     });
@@ -202,6 +202,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     changeOffDuty: (change) => call("changeOffDuty", {}, {}, change),
     resumeStep: () => call("resumeStep"),
     rememberStep: (code, project) => call("rememberStep", {}, {}, { code, project }),
+    lastLook: ({ kind, id, project }) => call("lastLook", {}, { kind, id, project }),
+    keepLook: (look) => call("keepLook", {}, {}, look),
     changeDailyGoal: (change) => call("changeDailyGoal", {}, {}, change),
     dayFit: (asked) => call("dayFit", {}, { minutes: asked?.minutes, device: asked?.device, energy: asked?.energy }),
     changeDayFit: (change) => call("changeDayFit", {}, {}, change),

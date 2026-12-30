@@ -2,14 +2,17 @@ import type { Board, BoardStep, ConversationMessage, DecisionCard, LoopTask, Per
 import type { DraftItem } from "../contract/drafts.ts";
 import type { FocusSubject } from "../../../../src/loop/focusFirewall.ts";
 import { threadKey } from "../contract/threads.ts";
+import type { LastLook } from "../../../../src/loop/lastLook.ts";
 
 /**
  * The working record of the step the operator is on (F07 stop and resume).
  * It is derived on every read from records the host already keeps: the step,
  * its thread, its task's worker reports and the ideas kept beside it. Nothing
- * is written at exit, so an abrupt close loses nothing; the app keeps the
- * last derived record on this device (client/workingRecord.ts) only to say
- * what changed since. Each line says whether it is a recorded fact or Arcadia's
+ * is written at exit, so an abrupt close loses nothing. What the operator last
+ * saw (its time, time-less keys and next action) is kept on the host
+ * (src/loop/lastLook.ts), so what changed since compares with the later look
+ * on any device. The app also keeps the last derived record on this device
+ * (client/workingRecord.ts) for when the host can't be reached. Each line says whether it is a recorded fact or Arcadia's
  * guess, and where it came from. A part with no line is shown as unknown.
  */
 
@@ -236,7 +239,33 @@ export interface Change {
   touches: boolean;
 }
 
-/** What the app kept of the record when it last drew it (client/workingRecord.ts). */
+/** What the operator last saw: enough to say what changed since, kept on the host (src/loop/lastLook.ts). */
+export type Look = Pick<LastLook, "at" | "seen" | "nextAction">;
+
+/** The look a kept snapshot holds. */
+export function lookOf(kept: KeptRecord, focus: KeptRecord["focus"] = kept.focus): LastLook {
+  return { focus, at: kept.at, seen: kept.seen, nextAction: kept.record.nextAction?.text ?? null };
+}
+
+/** The later of two looks; the host's wins a tie. */
+export function laterLook<T extends Look>(host: T | null, device: T | null): T | null {
+  if (!host || !Number.isFinite(Date.parse(host.at))) return device;
+  if (!device || !Number.isFinite(Date.parse(device.at))) return host;
+  return Date.parse(device.at) > Date.parse(host.at) ? device : host;
+}
+
+/** "3 minutes old", "16 hours old", "2 days old": how old a snapshot is. */
+export function ageWords(iso: string, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
+  if (!Number.isFinite(minutes)) return "of unknown age";
+  if (minutes < 1) return "less than a minute old";
+  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} old`;
+  if (minutes < 60) return count(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? count(hours, "hour") : count(Math.floor(hours / 24), "day");
+}
+
+/** The last record the app drew, kept on this device for when the host can't be reached (client/workingRecord.ts). */
 export interface KeptRecord {
   /** The protected focus it belongs to. */
   focus: Pick<FocusSubject, "kind" | "id" | "project">;
@@ -265,7 +294,7 @@ const after = (iso: string | null | undefined, since: number) => !!iso && Number
  * What changed since the operator was last on the step, oldest first, with the
  * changes that touch it marked. `unknown` names the sources that couldn't be read.
  */
-export function changesSince(kept: KeptRecord, now: WorkingRecord, input: RecordInput & { board: Board | null }): { changes: Change[]; unknown: string[] } {
+export function changesSince(kept: Look, now: WorkingRecord, input: RecordInput & { board: Board | null }): { changes: Change[]; unknown: string[] } {
   const since = Date.parse(kept.at);
   const seen = new Set(kept.seen);
   const keys = stepKeys(input.focus, input.step, input.task);
@@ -318,7 +347,7 @@ export function changesSince(kept: KeptRecord, now: WorkingRecord, input: Record
     }
   } else unknown.push("Kept drafts couldn't be read, so ideas kept since are unknown.");
 
-  const was = kept.record.nextAction?.text ?? null;
+  const was = kept.nextAction;
   const is = now.nextAction?.text ?? null;
   if (was !== is) changes.push({ at: null, text: `The next action changed. It was: ${was ?? "unknown"}`, touches: true });
 
@@ -329,6 +358,6 @@ export function changesSince(kept: KeptRecord, now: WorkingRecord, input: Record
 /** A return is a fresh opening after this long away. */
 export const RETURN_AFTER_MS = 15 * 60_000;
 
-export function isReturn(kept: KeptRecord | null, now: number): boolean {
+export function isReturn(kept: Look | null, now: number): boolean {
   return !!kept && Number.isFinite(Date.parse(kept.at)) && now - Date.parse(kept.at) >= RETURN_AFTER_MS;
 }

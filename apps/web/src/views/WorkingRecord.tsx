@@ -7,25 +7,28 @@ import type { DraftItem } from "../contract/drafts.ts";
 import type { Board, BoardStep, DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
 import { servesOutcome, whenWords } from "./protectedFocus.ts";
 import {
-  changesSince, isReturn, PART_TITLE, RECORD_PARTS, seenKeys, workingRecord,
-  type Change, type KeptRecord, type RecordInput, type RecordLine, type WorkingRecord as Record_
+  ageWords, changesSince, isReturn, laterLook, lookOf, PART_TITLE, RECORD_PARTS, seenKeys, workingRecord,
+  type Change, type KeptRecord, type Look, type RecordInput, type RecordLine, type WorkingRecord as Record_
 } from "./workingRecord.ts";
+import type { LastLook } from "../../../../src/loop/lastLook.ts";
 
 /** How often the record is kept again while it is on screen, so its time says when the operator was last here. */
 const KEEP_EVERY_MS = 60_000;
 const CONVERSATION_LIMIT = 200;
+/** How long an opening waits for the host's look before going on with this device's alone. */
+const LOOK_WAIT_MS = 5_000;
 
 export interface Working {
   /** The record drawn now: derived from the records, or the kept one when they can't be read yet. */
   record: Record_ | null;
-  /** The record is the kept one, from this time, because the records couldn't be read. */
+  /** The record is this device's snapshot, from this time, because the records couldn't be read. */
   keptOnly: string | null;
   /** This opening is a return after a while away: it opens on the next action and what changed. */
   returning: boolean;
-  /** When the operator was last on the step, on a return. */
+  /** When the operator was last on the step, on a return: the later of the host's look and this device's. */
   lastHere: string | null;
-  /** This device has a snapshot to compare against. */
-  hasBaseline: boolean;
+  /** Where the look compared against came from: the host (any device) or only this device. */
+  baseline: "host" | "device" | null;
   changes: Change[];
   unknown: string[];
   /** The first reads have landed (or failed). */
@@ -38,9 +41,21 @@ export interface Working {
   readIdeas: () => void;
 }
 
+type Seen = { look: Look; from: "host" | "device" };
+
+/** The later of the host's look and this device's snapshot. */
+function baselineOf(host: LastLook | null, device: KeptRecord | null): Seen | null {
+  const local = device ? lookOf(device) : null;
+  const later = laterLook<Look>(host, local);
+  return later ? { look: later, from: later === host ? "host" : "device" } : null;
+}
+
 /**
  * The working record of the open step (F07), derived from the host's
- * records and kept on this device as it goes (client/workingRecord.ts).
+ * records. What the operator last saw is kept on the host (src/loop/lastLook.ts),
+ * so a phone opened after the laptop compares with the later look; the
+ * record itself is also kept on this device (client/workingRecord.ts) for
+ * when the host can't be reached.
  */
 export function useWorkingRecord(focus: FocusSubject, reads: {
   board: Read<Board>;
@@ -49,12 +64,41 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
   people: Read<Persona[]>;
 }, { returnedAt, ordinary = false, ideasKept = 0 }: { returnedAt?: string; ordinary?: boolean; ideasKept?: number } = {}): Working {
   const { board, project, cards, people } = reads;
+  const source = useSource();
   const conversation = useRead(`conversation:${focus.project}:record`, (s) => s.conversation(focus.project, { limit: CONVERSATION_LIMIT }));
   const [drafts, setDrafts] = useState<DraftItem[] | null | undefined>(undefined);
   const [ideasRead, setIdeasRead] = useState(0);
-  // What was kept the last time the view was on screen, read once before this opening keeps a new one.
-  const [left, setLeft] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
-  const [returning, setReturning] = useState(() => !!returnedAt || isReturn(left, Date.now()));
+  const { kind, id, project: slug } = focus;
+  // This device's snapshot from the last time the view was on screen, read once before this opening keeps a new one.
+  const [device, setDevice] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
+  // The host's look, read before this opening decides whether it is a return; undefined while reading.
+  const [host, setHost] = useState<LastLook | null | undefined>(() => (source.lastLook ? undefined : null));
+  const [returning, setReturning] = useState(() => !!returnedAt);
+  const [left, setLeft] = useState<Seen | null>(null);
+  // Set in the same update as returning, so nothing is kept before the return is decided.
+  const [ready, setReady] = useState(false);
+  // While a return is being checked, nothing is kept: a keep would restamp the look being compared.
+  const checking = useRef(false);
+
+  useEffect(() => {
+    if (!source.lastLook) return;
+    let live = true;
+    source.lastLook({ kind, id, project: slug }).then(
+      (look) => { if (live) setHost(look ?? null); },
+      () => { if (live) setHost(null); }
+    );
+    // A host that doesn't answer mustn't hold up this device's snapshot.
+    const timer = setTimeout(() => { if (live) setHost((now) => (now === undefined ? null : now)); }, LOOK_WAIT_MS);
+    return () => { live = false; clearTimeout(timer); };
+  }, [source, kind, id, slug]);
+
+  useEffect(() => {
+    if (ready || host === undefined) return;
+    const seen = baselineOf(host, device);
+    setLeft(seen);
+    if (!returnedAt && isReturn(seen?.look ?? null, Date.now())) setReturning(true);
+    setReady(true);
+  }, [ready, host, device, returnedAt]);
 
   useEffect(() => {
     let live = true;
@@ -68,7 +112,7 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
 
   const has = <T,>(r: Read<T>): T | null => (r.data !== undefined && r.data !== null ? r.data : null);
   const firstRead = (r: Read<unknown>) => r.state === "reading" && r.data === undefined;
-  const settled = !firstRead(board) && !firstRead(project) && !firstRead(cards) && !firstRead(conversation) && drafts !== undefined;
+  const settled = ready && !firstRead(board) && !firstRead(project) && !firstRead(cards) && !firstRead(conversation) && drafts !== undefined;
 
   const input = useMemo<(RecordInput & { board: Board | null }) | null>(() => {
     if (!settled) return null;
@@ -94,66 +138,84 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
   const record = useMemo(() => (input && !nothingRead ? workingRecord(input) : null), [input, nothingRead]);
   const seen = useMemo(() => (input ? seenKeys(input) : []), [input]);
 
-  // Keep it as it goes, including when the screen is hidden, so a return is timed from departure.
-  // Not while Pick up here is shown: keeping would restamp the time and the seen
-  // keys, so a reload or close before Back on it would hide the gap and lose the
-  // return. The record is kept the moment the operator is back on it.
+  // Keep the look on the host and the snapshot on this device as it goes, so a
+  // return is timed from departure on any device. Not while Pick up here is
+  // shown: keeping would restamp the time and the seen keys, so a reload or
+  // close before Back on it would hide the gap and lose the return. The look
+  // is kept the moment the operator is back on it.
   const latest = useRef<{ record: Record_; seen: string[] } | null>(null);
   latest.current = record ? { record, seen } : null;
+  const keepBoth = useRef<(kept: KeptRecord, toHost?: boolean) => void>(() => undefined);
+  keepBoth.current = (kept: KeptRecord, toHost = true) => {
+    keepRecord(kept, ordinary);
+    if (toHost && source.keepLook) void source.keepLook(lookOf(kept)).catch(() => undefined);
+  };
   useEffect(() => {
-    if (returning) return;
+    if (returning || !ready) return;
     const keep = () => {
-      if (!latest.current) return;
+      if (!latest.current || checking.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      keepRecord({ focus: { kind: focus.kind, id: focus.id, project: focus.project }, at: new Date().toISOString(), ...latest.current }, ordinary);
+      keepBoth.current({ focus: { kind, id, project: slug }, at: new Date().toISOString(), ...latest.current });
     };
     keep();
     const timer = setInterval(keep, KEEP_EVERY_MS);
     return () => clearInterval(timer);
-  }, [returning, record, seen, focus.kind, focus.id, focus.project, ordinary]);
+  }, [returning, ready, record, seen, kind, id, slug]);
 
-  const { kind, id, project: slug } = focus;
   // Page hide also covers a close or a navigation when the browser reports it.
   useEffect(() => {
-    if (returning) return;
+    if (returning || !ready) return;
     let away: KeptRecord | null = null;
+    let live = true;
     const leave = () => {
       if (away || !latest.current) return;
       away = { focus: { kind, id, project: slug }, at: new Date().toISOString(), ...latest.current };
-      keepRecord(away, ordinary);
+      keepBoth.current(away);
     };
-    const change = () => {
-      if (document.visibilityState === "hidden") {
-        leave();
-      } else if (away && isReturn(away, Date.now())) {
-        // A timer may have kept a newer one while waking; the one from before leaving stands until Back on it.
-        keepRecord(away, ordinary);
-        setLeft(away);
+    const back = async () => {
+      const gone = away!;
+      checking.current = true;
+      // Another device may have looked meanwhile: compare with the later look.
+      const hostLook = source.lastLook ? await source.lastLook({ kind, id, project: slug }).catch(() => null) : null;
+      checking.current = false;
+      if (!live) return;
+      const since = baselineOf(hostLook, gone);
+      if (isReturn(since?.look ?? null, Date.now())) {
+        // A timer may have kept a newer snapshot while waking; the one from before leaving stands until Back on it.
+        keepBoth.current(gone, false);
+        setDevice(gone);
+        setLeft(since);
         setReturning(true);
-      } else if (away) {
-        keepRecord({ ...away, at: new Date().toISOString() }, ordinary);
+      } else {
+        keepBoth.current({ ...gone, at: new Date().toISOString() });
         away = null;
       }
+    };
+    const change = () => {
+      if (document.visibilityState === "hidden") leave();
+      else if (away && !checking.current) void back();
     };
     document.addEventListener("visibilitychange", change);
     window.addEventListener("pagehide", leave);
     return () => {
+      live = false;
+      checking.current = false;
       document.removeEventListener("visibilitychange", change);
       window.removeEventListener("pagehide", leave);
     };
-  }, [returning, kind, id, slug, ordinary]);
+  }, [returning, ready, kind, id, slug, source]);
 
   const since = useMemo(() => {
     if (!returning || !left || !input) return { changes: [] as Change[], unknown: [] as string[] };
-    return changesSince(left, record ?? left.record, input);
-  }, [returning, left, input, record]);
+    return changesSince(left.look, record ?? device?.record ?? EMPTY, input);
+  }, [returning, left, input, record, device]);
 
   return {
-    record: record ?? (settled ? left?.record ?? null : null),
-    keptOnly: !record && settled && left ? left.at : null,
+    record: record ?? (settled ? device?.record ?? null : null),
+    keptOnly: !record && settled && device ? device.at : null,
     returning,
-    lastHere: returning ? left?.at ?? returnedAt ?? null : null,
-    hasBaseline: !!left,
+    lastHere: returning ? left?.look.at ?? returnedAt ?? null : null,
+    baseline: left?.from ?? null,
     changes: since.changes,
     unknown: since.unknown,
     settled,
@@ -162,6 +224,8 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
     readIdeas: () => setIdeasRead((n) => n + 1)
   };
 }
+
+const EMPTY: Record_ = { intent: [], evidence: [], ruledOut: [], openQuestion: [], nextAction: null, withoutYou: [] };
 
 /** Remember an explicitly opened step before the slower working-record reads finish. */
 export function OpenStepRecord({ step, ideasKept }: { step: BoardStep; ideasKept: number }) {
@@ -226,8 +290,8 @@ export function PickUp({ working }: { working: Working }) {
       <p className="t-label">You were last here {working.lastHere ? whenWords(working.lastHere) : "at a time not recorded"}</p>
       <h2 id="pick-up-title" ref={heading} tabIndex={-1} className="t-title">Pick up here</h2>
       <NextAction working={working} />
-      {working.keptOnly && <p className="t-small">The records couldn't be read, so this is the record as kept on this device at {whenWords(working.keptOnly)}.</p>}
-      <h3 className="t-label">What changed since · {!working.hasBaseline ? "no earlier snapshot on this device" : !working.settled ? "reading…" : working.changes.length === 0 ? "nothing recorded" : `${working.changes.length}, ${touching} touching this step`}</h3>
+      {working.keptOnly && <p className="t-small">The records couldn't be read, so this is the record as kept on this device at {whenWords(working.keptOnly)}, {ageWords(working.keptOnly, Date.now())}.</p>}
+      <h3 className="t-label">What changed since · {!working.baseline ? "nothing you saw before is recorded" : !working.settled ? "reading…" : working.changes.length === 0 ? "nothing recorded" : `${working.changes.length}, ${touching} touching this step`}</h3>
       {working.changes.length > 0 && <ul aria-label="What changed since">
         {working.changes.map((change, index) => <li key={index} data-touches={change.touches || undefined}>
           {change.touches && <strong>Touches this step · </strong>}{change.at ? `${whenWords(change.at)} · ` : ""}{change.text}
@@ -247,7 +311,7 @@ export function WorkingRecordView({ working }: { working: Working }) {
       {!working.returning && <><h2 className="t-label">{PART_TITLE.nextAction}</h2><NextAction working={working} /></>}
       {record && <details>
         <summary>Working record · kept as you go</summary>
-        {working.keptOnly && <p className="t-small">As kept on this device at {whenWords(working.keptOnly)}; the records couldn't be read.</p>}
+        {working.keptOnly && <p className="t-small">As kept on this device at {whenWords(working.keptOnly)}, {ageWords(working.keptOnly, Date.now())}; the records couldn't be read.</p>}
         <dl>
           {RECORD_PARTS.map((part) => <div key={part}>
             <dt>{PART_TITLE[part]}</dt>
