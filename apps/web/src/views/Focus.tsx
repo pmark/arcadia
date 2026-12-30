@@ -40,7 +40,7 @@ import { FocusPeriod } from "./FocusPeriod.tsx";
 import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import { WalkAway } from "./WalkAway.tsx";
 import { DailyGoalPanel } from "./DailyGoal.tsx";
-import { plainTitle, withoutCode } from "./one.ts";
+import { plainTitle } from "./one.ts";
 import { DayFitPanel } from "./DayFit.tsx";
 import { BackAsYouAsked } from "./SideWork.tsx";
 import { CreativeBlock } from "./CreativeBlock.tsx";
@@ -663,7 +663,7 @@ function Stage({
             {proj && <span className="t-label">{proj.title}</span>}
           </div>
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="sr-only">
-            {withoutCode(stage.card.title)}
+            {stage.card.title}
           </h2>
           <DecisionCardView key={stage.card.id} card={stage.card} />
           {foot}

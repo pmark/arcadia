@@ -1,4 +1,3 @@
-import { withoutCode } from "../views/one.ts";
 import { useEffect, useRef, useState } from "react";
 import type { Persona, ProjectSummary } from "../contract/operator.ts";
 import { WORK_HEADING, WORK_STATUS } from "../design/work.ts";
@@ -69,7 +68,7 @@ export function ActiveWork({ projects, people, single = false, waiting: asks = 0
             <div className="work-item" key={task.id}>
               <StatusGlyph status={WORK_STATUS[task.state]} size="md" />
               <div>
-                <a href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id } })}>{withoutCode(task.title)}</a>
+                <a href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id } })}>{task.title}</a>
                 <div className="t-small">
                   {people.find((p) => p.id === task.persona)?.name ?? task.persona} · {WORK_HEADING[task.state]}
                   {task.startedAt && Number.isFinite(Date.parse(task.startedAt)) && ` · Started ${sinceClock(task.startedAt, now)}`}

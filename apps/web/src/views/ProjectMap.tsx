@@ -1,4 +1,3 @@
-import { withoutCode } from "./one.ts";
 import { useState } from "react";
 import type { LoopModule, Persona } from "../contract/operator.ts";
 import { useWrite } from "../client/data.tsx";
@@ -92,7 +91,7 @@ function ModuleNode({
                       >
                         <StatusGlyph status={isBlocked(t, byId) ? "blocked" : taskStatus(t.status)} size="md" />
                         <span className="grow t-small" style={{ color: "var(--color-ink-primary)" }}>
-                          {withoutCode(t.title)}
+                          {t.title}
                         </span>
                         <Insignia persona={t.persona} size="md" people={people} />
                       </a>

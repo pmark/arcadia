@@ -84,7 +84,7 @@ export function DayFitPanel() {
         <button type="submit" className="btn">Fit</button>
       </form>
     </div>
-    {fit.data && view.asked && <div className="stack" aria-live="polite">
+    <div className="stack" aria-live="polite">{fit.data && view.asked && <>
       {step ? <>
         <p>{step.known ? `Fits ${minutesWords(view.asked.minutes)} ${deviceWords(view.asked.device)}` : `Nothing of yours is known to fit ${minutesWords(view.asked.minutes)}. This one's minutes are unknown`} ·{" "}
           <a href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}><strong>{step.title}</strong></a></p>
@@ -100,13 +100,13 @@ export function DayFitPanel() {
           {goalTitle ? `Shorten today and keep my goal: ${goalWords(goalTitle)}` : "Shorten today"}</button>
         {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
           <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("smaller")}>
-            {backToFirst ? `Shorten today with your first goal: ${view.smallerGoal}` : goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
+            {backToFirst ? `Shorten today with your first goal: ${goalWords(view.smallerGoal)}` : goalTitle ? `Shorten today with a smaller goal: ${goalWords(view.smallerGoal)}` : `Shorten today with the goal: ${goalWords(view.smallerGoal)}`}</button>}
       </div>
-    </div>}
+    </>}</div>
     {view.shortened && <section className="stack" aria-label="Today, shortened">
       <h3>Today is shortened to {minutesWords(view.shortened.minutes)}{view.shortened.energy === "low" ? ", with low energy" : ""}</h3>
       {view.shortened.goalAfter && view.shortened.goalBefore && "title" in view.shortened.goalAfter &&
-        <p>Goal: {view.shortened.goalAfter.title}{"title" in view.shortened.goalBefore ? ` (was: ${view.shortened.goalBefore.title})` : " (there was no goal before)"}</p>}
+        <p>Goal: {goalWords(view.shortened.goalAfter.title)}{"title" in view.shortened.goalBefore ? ` (was: ${goalWords(view.shortened.goalBefore.title)})` : " (there was no goal before)"}</p>}
       {view.shortened.moved.length > 0 ? <>
         <p>Moved to the back burner:</p>
         <ul>{view.shortened.moved.map((moved) => <li key={moved.code}>{moved.code} · {moved.title}. {returnWords(moved.returnsAt)}.</li>)}</ul>

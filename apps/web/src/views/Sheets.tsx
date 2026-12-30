@@ -1,4 +1,3 @@
-import { withoutCode } from "./one.ts";
 import { useEffect, useRef, useState } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import type { Persona } from "../contract/operator.ts";
@@ -91,7 +90,7 @@ function TaskSheet({ project, people, id }: { project: FullProject; people: Pers
       <div className="row">
         <StatusGlyph status={status} size="xl" />
         <div className="grow">
-          <h2 className="t-title">{withoutCode(task.title)}</h2>
+          <h2 className="t-title">{task.title}</h2>
           <StatusPair status={status} size="sm" />
         </div>
       </div>
@@ -255,7 +254,7 @@ function PlanSheet({ project, people, id }: { project: FullProject; people: Pers
             <li key={t.id}>
               <a className="node" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
                 <StatusGlyph status={taskStatus(t.status)} size="md" />
-                <span className="grow">{withoutCode(t.title)}</span>
+                <span className="grow">{t.title}</span>
                 <span className="t-label" title={t.acceptance.join("\n")}>
                   {t.acceptance.length} <span className="sr-only">{t.acceptance.length === 1 ? "criterion" : "criteria"}</span>
                   <span aria-hidden="true">✓</span>

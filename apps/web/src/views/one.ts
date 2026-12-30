@@ -25,9 +25,6 @@ export function plainTitle(title: string): string {
   return bare || title;
 }
 
-/** The title as recorded, without a generated deploy code nobody can read. */
-export const withoutCode = (title: string): string => title.replace(/\bDEPLOY-[0-9A-F]{10}:\s*(?=\S)/gi, "");
-
 /** A stopped task's request, titled by the work instead of the loop's prefixes. Its options and its answer are unchanged. */
 export function askedPlainly(card: DecisionCard): DecisionCard {
   if (card.kind !== "failed") return card;

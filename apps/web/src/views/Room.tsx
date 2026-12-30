@@ -1,4 +1,3 @@
-import { withoutCode } from "./one.ts";
 import { useEffect, useRef, useState } from "react";
 import { isOpenCard, type About, type ConversationMessage, type DecisionCard, type Persona, type PersonaId } from "../contract/operator.ts";
 import { threadKey, type ThreadSummary } from "../contract/threads.ts";
@@ -545,10 +544,10 @@ export function ThreadRow({
         aria-expanded={open}
         data-focus-key={t.key}
         onClick={onToggle}
-        aria-label={`${withoutCode(t.title)}${age ? `, ${age} ago` : ""}. ${kindWord(t.about)}, ${name}${live && live !== "done" ? `, ${STATUS_WORD[live]}` : ""}${state ? `, ${state}` : ""}`}
+        aria-label={`${t.title}${age ? `, ${age} ago` : ""}. ${kindWord(t.about)}, ${name}${live && live !== "done" ? `, ${STATUS_WORD[live]}` : ""}${state ? `, ${state}` : ""}`}
       >
         <Insignia persona={who} size="xs" plate people={people} />
-        <span className="thread-title">{withoutCode(t.title)}</span>
+        <span className="thread-title">{t.title}</span>
         {live && <StatusGlyph status={live} size="xs" />}
         {age && " "}
         {age && <span className="thread-age t-small">{age}</span>}

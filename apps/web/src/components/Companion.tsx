@@ -19,7 +19,6 @@
  * chat's own composer instead (client/composer.ts), so there is only ever one
  * composer; going into a room folds an open panel.
  */
-import { withoutCode } from "../views/one.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId, Portfolio } from "../contract/operator.ts";
 import { useOverHttp, useRead } from "../client/data.tsx";
@@ -630,7 +629,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
   if (twin && snippet)
     return (
       <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
-        <span className="sr-only">Card: {withNames(withoutCode(card.title))}: </span>
+        <span className="sr-only">Card: {withNames(card.title)}: </span>
         <code className="companion-item-text companion-item-sub">{snippet}</code>
       </a>
     );
@@ -640,7 +639,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
       <span className="sr-only">Card: </span>
       <span className="companion-item-text stack">
         <span className="companion-item-line">
-          {withNames(withoutCode(card.title))}
+          {withNames(card.title)}
           {label}
         </span>
         {snippet && <code className="companion-item-sub">{snippet}</code>}

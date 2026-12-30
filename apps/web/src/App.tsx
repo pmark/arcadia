@@ -357,7 +357,7 @@ function Places() {
 }
 
 /**
- * The header's tools. On a wide desk they sit in a row; under 1360 px, a phone included, only the mic
+ * The header's tools. On a wide desk they sit in a row; under 1680 px, a phone included, only the mic
  * stays out, and the rest (health, activity, Go to, the command line,
  * read-back, colour scheme, the remote) fold into one menu, so the places
  * never collide with them.

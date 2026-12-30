@@ -151,7 +151,7 @@ otherwise. Manifests: [moves/](moves/).
 | 3442–3596 | Minimal pass 2 | Portfolio and Focus project rows, `.tile`, `.count`, evidence, project head, the dark-scheme badge ink |
 | 3597–3670 | Quinn's phone check | `.switcher`, `.more-panel`, `.mark`, `.tile`, `.taskbar`, `.md-code`, targets |
 | 5725–5815 | Phone header and Focus line | header `.places` on a phone (5773–5807), `.back-button`, `.focus-header`, `.card`, `.panel` |
-| 6113–6228 | Floating controls stay off choices (issue 3631) | the corner strip, `.on-sky`, 44-unit targets, sheet top lines, header tool words at 1759px/859px |
+| 6113–6228 | Floating controls stay off choices (issue 3631) | the corner strip, `.on-sky`, 44-unit targets, sheet top lines, header tool words at 2099px/859px |
 | 6229–6323 | The room's composer | `.room-composer .ask-*`, `html:has(.room-composer)`, and the floating buttons while the composer has focus |
 | 6850–7039 | Focus Board on a phone (2026-12-19) | Focus, active work, header `.places` at 700px and 370px, `.back-button`, `.nav-badge`, `.switch`, `.mic` |
 
@@ -234,7 +234,7 @@ block's line number.
 
 | Condition | Blocks | What it is for |
 |---|---:|---|
-| `(max-width: 1759px)` | 1 | A narrower desk: header tool words hide, but the update word stays (6203) |
+| `(max-width: 2099px)` | 1 | A narrower desk: header tool words hide, but the update word stays (6203) |
 | `(max-width: 900px)` | 2 | The project page goes to one column, its side panel goes static and the main padding narrows (902). The map pane hides the talk pane (1357). |
 | `(min-width: 901px)` | 3 | A desk: the caption dock sits bottom right (1955). The one calm screen's list sits beside its front (`600-one`, added after the baseline). The rover world's details and its open rover show together, at the side (`610-world`, added after the baseline). It pairs with 900px; together they split at 900/901. |
 | `(max-width: 859px)` | 1 | The update button's lead word hides (6208) |
