@@ -513,8 +513,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     env,
     project: (slug) => {
       const found = store.readProject(slug);
-      return found ? { title: found.title, repoPath: found.repoPath ?? null } : null;
+      return found ? { title: found.title, repoPath: found.repoPath ?? null, counting: found.settings.counting ?? null, usage: found.settings.usage } : null;
     },
+    // The choice goes in the Project's own settings, the one list Releases → Counting and the daily report check read.
+    // The loop's own settings check both (src/loop/api.ts); the app's settings type doesn't name them.
+    setCounting: (slug, counting, usage) => void opts.api.updateSettings(slug, (usage ? { counting, usage } : { counting }) as unknown as Parameters<LoopApiLike["updateSettings"]>[1]),
     // A confirmed Publish refreshes the board at once, so the deploy step its change waits on can close.
     afterPublish: refresh ? async (slug) => {
       const deployed = ((await refresh()) as { deployed?: string[] } | undefined)?.deployed ?? [];

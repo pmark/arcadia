@@ -4,7 +4,7 @@
  * a Publish it says whether the new version answers at its address, or that the old one was put back.
  */
 import { useEffect, useState } from "react";
-import { shortSha, type ProjectSiteMust, type ProjectSitePreview, type ProjectSiteSettings, type ProjectSiteView } from "../contract/projectSite.ts";
+import { shortSha, type ProjectSiteCounting, type ProjectSiteCountingView, type ProjectSiteMust, type ProjectSitePreview, type ProjectSiteSettings, type ProjectSiteView } from "../contract/projectSite.ts";
 import { fixtureProjectSite, httpProjectSite, type ProjectSiteClient } from "../client/projectSite.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { Reading } from "../components/Reading.tsx";
@@ -107,7 +107,33 @@ function Settings({ view, change }: { view: ProjectSiteView; change: () => void 
         <div><dt>Must appear</dt><dd>{s.must.length ? s.must.map((m) => m.label).join(", ") : "Nothing listed"}</dd></div>
         {view.ownConfig && <div><dt>Cloudflare</dt><dd>Its own {view.ownConfig}, used as it is</dd></div>}
       </dl>
+      <Counting counting={view.counting} />
       <div className="row"><button type="button" className="btn btn-quiet" onClick={change}>Change the site's settings</button></div>
+    </div>
+  );
+}
+
+/** What the Site page says about counting: the choice, what it rests on, the daily report's config and the one prepared step. */
+function Counting({ counting }: { counting: ProjectSiteCountingView }) {
+  return (
+    <div className="stack t-small site-counting" aria-label="Visitor counting">
+      <p><strong>{counting.label}.</strong> {counting.words}</p>
+      {counting.report && <p className={counting.report.state === "bad" ? "lab-error" : undefined}>{counting.report.words}</p>}
+      {counting.choice === "counted" && counting.step && <TagStep step={counting.step} />}
+    </div>
+  );
+}
+
+/** The one prepared step for a new domain's Cloudflare tag. */
+function TagStep({ step }: { step: NonNullable<ProjectSiteCountingView["step"]> }) {
+  return (
+    <div className="stack t-small site-tag-step">
+      <strong>One step for its Cloudflare tag, about {step.minutes} minutes</strong>
+      <ol className="stack">
+        <li>Open <a href={step.page} target="_blank" rel="noopener noreferrer">Cloudflare Web Analytics</a>.</li>
+        <li>{step.access}.</li>
+        <li>Then {step.keyPlace}.</li>
+      </ol>
     </div>
   );
 }
@@ -120,11 +146,34 @@ function SetUp({ view, busy, save, cancel }: { view: ProjectSiteView; busy: bool
   const [address, setAddress] = useState(from.address);
   const [worker, setWorker] = useState(view.settings?.worker ?? "");
   const [must, setMust] = useState<ProjectSiteMust[]>(from.must);
+  const had = view.settings?.counting;
+  const g = view.counting.guess;
+  const [choice, setChoice] = useState<ProjectSiteCounting["choice"] | "">(had?.choice ?? "");
+  const [where, setWhere] = useState(had?.where ?? "");
+  const [reason, setReason] = useState(had?.reason ?? "");
+  const [hosts, setHosts] = useState((had?.hosts ?? g.hosts).join(" "));
+  const [token, setToken] = useState(had?.token ?? g.token ?? "");
+  const [siteTag, setSiteTag] = useState(had?.siteTag ?? g.siteTag ?? "");
+  const [skip, setSkip] = useState((had?.skip ?? []).join(" "));
+  const [config, setConfig] = useState(had?.config ?? g.config ?? "");
+  const [key, setKey] = useState(had?.key ?? "");
+  const words = (text: string) => text.split(/[\s,]+/).map((w) => w.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  const counting = (): ProjectSiteCounting | undefined => {
+    if (!choice) return undefined;
+    const kept = { ...(config.trim() ? { config: config.trim() } : {}), ...(words(skip).length ? { skip: words(skip) } : {}) };
+    if (choice === "counted-elsewhere") return { choice, where: where.trim(), ...kept };
+    if (choice === "not-counted") return { choice, reason: reason.trim(), ...kept };
+    return {
+      choice, ...kept, hosts: words(hosts.toLowerCase()),
+      ...(token.trim() ? { token: token.trim().toLowerCase() } : {}), ...(siteTag.trim() ? { siteTag: siteTag.trim().toLowerCase() } : {}), ...(key.trim() ? { key: key.trim() } : {})
+    };
+  };
   const setOne = (i: number, patch: Partial<ProjectSiteMust>) => setMust(must.map((m, at) => (at === i ? { ...m, ...patch } : m)));
   return (
     <form className="panel stack site-setup" onSubmit={(event) => {
       event.preventDefault();
-      save({ build, out, address, ...(worker.trim() ? { worker: worker.trim() } : {}), must: must.map((m) => ({ label: m.label, file: m.file, ...(m.text ? { text: m.text } : {}) })) });
+      const count = counting();
+      save({ build, out, address, ...(worker.trim() ? { worker: worker.trim() } : {}), must: must.map((m) => ({ label: m.label, file: m.file, ...(m.text ? { text: m.text } : {}) })), ...(count ? { counting: count } : {}) });
     }}>
       <h3 className="t-heading">Set up this project's site</h3>
       {view.ownConfig && <p className="t-small">This site has its own Cloudflare config, {view.ownConfig}. Publish uses it as it is and never writes over it.</p>}
@@ -165,6 +214,46 @@ function SetUp({ view, busy, save, cancel }: { view: ProjectSiteView; busy: bool
             <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => setMust([...must, { label: "", file: "index.html" }])}>Add something else</button>
           </div>
         </li>
+        <li className="stack">
+          <fieldset className="stack site-count-choice">
+            <legend>5. Are its visits counted?</legend>
+            <span className="t-small">Publish waits for this. Counted means the daily report counts it, from its first Publish.</span>
+            {([["counted", "Counted, in the daily report"], ["counted-elsewhere", "Counted elsewhere"], ["not-counted", "Not counted"]] as const).map(([value, label]) => (
+              <label key={value} className="row"><input type="radio" name="site-count" value={value} required checked={choice === value} disabled={busy} onChange={() => {
+                setChoice(value);
+                // The address filter starts as the site's own host.
+                if (value === "counted" && !hosts.trim()) {
+                  try {
+                    setHosts(new URL(address).hostname);
+                  } catch {
+                    // No address yet.
+                  }
+                }
+              }} /> {label}</label>
+            ))}
+          </fieldset>
+          {choice === "counted-elsewhere" && <label className="stack">Where it is counted<input className="field" value={where} required maxLength={200} disabled={busy} onChange={(e) => setWhere(e.target.value)} placeholder="its own analytics, in the client's account" /></label>}
+          {choice === "not-counted" && <label className="stack">Why not<input className="field" value={reason} required maxLength={300} disabled={busy} onChange={(e) => setReason(e.target.value)} placeholder="the site promises no tracking" /></label>}
+          {choice === "counted" && (
+            <>
+              <label className="stack">Its address filter<input className="field" value={hosts} required disabled={busy} onChange={(e) => setHosts(e.target.value)} placeholder="example.com www.example.com" /></label>
+              <span className="t-small">The hosts whose visits are this site's. Sites that share a Cloudflare tag each need their own.</span>
+              <label className="stack">Cloudflare's public token<input className="field" value={token} disabled={busy} onChange={(e) => setToken(e.target.value)} placeholder="32 letters and digits" autoComplete="off" spellCheck={false} /></label>
+              <span className="t-small">When the build has no counting of its own, Preview adds Cloudflare's tag with it. A site that counts itself is left as it is.</span>
+              <label className="stack">Web Analytics site tag<input className="field" value={siteTag} disabled={busy} onChange={(e) => setSiteTag(e.target.value)} placeholder="32 letters and digits" autoComplete="off" spellCheck={false} /></label>
+              {view.counting.step && !(token.trim() && siteTag.trim()) && <TagStep step={view.counting.step} />}
+            </>
+          )}
+          {choice && (
+            <details>
+              <summary className="t-small">Folders left out, and the daily report</summary>
+              <label className="stack t-small">Folders left out of counting<input className="field" value={skip} disabled={busy} onChange={(e) => setSkip(e.target.value)} placeholder="games" /></label>
+              <label className="stack t-small">The daily report's config on this host<input className="field" value={config} disabled={busy} onChange={(e) => setConfig(e.target.value)} placeholder="/Users/you/Library/Application Support/site-analytics/sites.json" /></label>
+              <span className="t-small">A counted site is written into it; its account, email, key name and your own entries stay as they are.</span>
+              {choice === "counted" && <label className="stack t-small">Its key in the daily report<input className="field" value={key} disabled={busy} onChange={(e) => setKey(e.target.value)} placeholder={view.project} /></label>}
+            </details>
+          )}
+        </li>
       </ol>
       <details>
         <summary className="t-small">Cloudflare Worker name</summary>
@@ -198,19 +287,25 @@ function Preview({ preview, live, busy, publish }: { preview: ProjectSitePreview
         {files("Changed files", c.changed)}
         {files("Files taken off", c.removed)}
       </div>
-      {preview.missing.length > 0 && (
+      {preview.tag && (
+        <p className="t-small">
+          {preview.tag.own ? "The build counts its own visits, so nothing was added." : preview.tag.added ? `Cloudflare's counting tag was added to ${preview.tag.added} ${preview.tag.added === 1 ? "page" : "pages"}; this preview leaves it out, so looking is never counted.` : "No counting tag was added."}
+          {preview.tag.skip.length > 0 && ` Left out: ${preview.tag.skip.join(", ")}.`}
+        </p>
+      )}
+      {(preview.missing.length > 0 || preview.refused.length > 0) && (
         <div role="alert" className="stack lab-error">
-          <strong>Publish is refused: something that must appear is missing.</strong>
-          <ul>{preview.missing.map((m) => <li key={m}>{m}</li>)}</ul>
+          <strong>{preview.missing.length ? "Publish is refused: something that must appear is missing." : "Publish is refused."}</strong>
+          <ul>{[...preview.missing, ...preview.refused].map((m) => <li key={m}>{m}</li>)}</ul>
         </div>
       )}
       <div className="row">
-        <button type="button" className="btn btn-primary" disabled={!!busy || !preview.press || preview.missing.length > 0}
+        <button type="button" className="btn btn-primary" disabled={!!busy || !preview.press || preview.missing.length > 0 || preview.refused.length > 0}
           onClick={(event) => { if (event.nativeEvent.isTrusted && preview.press) publish(preview.id, preview.press); }}>
           {busy === "publish" ? "Publishing and checking it is live…" : `Publish ${shortSha(preview.sha)}`}
         </button>
       </div>
-      {!preview.press && preview.missing.length === 0 && <p className="t-small">This preview's press was used. Preview again to publish a version.</p>}
+      {!preview.press && preview.missing.length === 0 && preview.refused.length === 0 && <p className="t-small">This preview's press was used. Preview again to publish a version.</p>}
     </div>
   );
 }

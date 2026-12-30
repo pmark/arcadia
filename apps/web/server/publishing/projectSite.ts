@@ -15,10 +15,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { delimiter, dirname, extname, join, sep } from "node:path";
 import {
   firstSent, readSitePublish, recordFirstSent, recordSitePublish, recordSiteRelease, saveSiteSettings, siteSettingsFor, siteSettingsProblem, siteVersion,
-  type SiteSettings
+  readSiteSettings, type SiteSettings
 } from "../../../../src/loop/sitePublish.ts";
+import { countingProblem, type CountingChoice, type UsageSource } from "../../../../src/loop/productUsage.ts";
+import {
+  ADDED_TAG, addTag, countDetailsProblem, countingRefusals, dailyJobs, reportEntryState, sharedTag, splitCounting, syncReportEntry, tagStep,
+  type SiteCountDetails, type SiteCounting
+} from "../../../../src/loop/siteCounting.ts";
 import { OperatorError } from "../../src/contract/operator.ts";
-import { SITE_PREVIEW_PREFIX, shortSha, type ProjectSiteChanges, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
+import { SITE_PREVIEW_PREFIX, shortSha, type ProjectSiteChanges, type ProjectSiteCountingView, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
 import type { FetchOptions } from "../publicFetch.ts";
 import { sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
 
@@ -42,8 +47,12 @@ export interface ProjectSitesOptions {
   stateDir: string;
   /** The app's own state folder: builds and the preview secret live here. */
   webState: string;
-  /** A registered Project's title and checkout, or null. */
-  project: (slug: string) => { title: string; repoPath: string | null } | null;
+  /** A registered Project's title and checkout, its counting choice and usage sources, or null. */
+  project: (slug: string) => { title: string; repoPath: string | null; counting?: CountingChoice | null; usage?: UsageSource[] } | null;
+  /** Saves the Project's counting choice (the one list Releases → Counting reads), and its daily usage source when one is added. */
+  setCounting?: (slug: string, choice: CountingChoice, usage?: UsageSource[]) => void;
+  /** The daily report jobs on this host; read from the user's launchd plists when absent. */
+  dailyJobs?: () => { config: string; out: string }[];
   env: NodeJS.ProcessEnv;
   /** After a confirmed Publish: refreshes the board so the waiting deploy step can close; resolves with this project's step codes it closed. */
   afterPublish?: (slug: string) => Promise<string[]>;
@@ -77,6 +86,8 @@ interface BuildRecord {
   digest: string;
   changes: ProjectSiteChanges;
   missing: string[];
+  refused?: string[];
+  tag?: { added: number; own: boolean; skip: string[] } | null;
   press: string | null;
 }
 
@@ -220,19 +231,72 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   };
   const keep = (dir: string, record: BuildRecord) => writeWhole(join(dir, "build.json"), `${JSON.stringify(record, null, 2)}\n`);
   const previewOf = (record: BuildRecord): ProjectSitePreview => ({
-    id: record.id, sha: record.sha, builtAt: record.builtAt, files: record.files.length, changes: record.changes, missing: record.missing, press: record.press,
+    id: record.id, sha: record.sha, builtAt: record.builtAt, files: record.files.length, changes: record.changes, missing: record.missing,
+    refused: record.refused ?? [], tag: record.tag ?? null, press: record.press,
     href: `${SITE_PREVIEW_PREFIX}${record.slug}/${record.id}.${tokenFor(record.slug, record.id)}/`
   });
 
+  const jobs = () => (opts.dailyJobs ?? (() => dailyJobs(opts.env.HOME)))();
+  const choiceOf = (found: ReturnType<typeof project>) => (found.counting && !countingProblem(found.counting) ? found.counting : null);
+
+  /** The site's settings as the Site page shows them: the host's settings, with the Project's counting choice. */
+  function shown(slug: string, found: ReturnType<typeof project>): ProjectSiteSettings | null {
+    const settings = siteSettingsFor(opts.stateDir, slug);
+    if (!settings) return null;
+    const { counting: details, ...rest } = settings;
+    const choice = choiceOf(found);
+    return choice ? { ...rest, counting: { ...choice, ...(details ?? {}) } } : rest;
+  }
+
+  function countingView(slug: string, found: ReturnType<typeof project>, settings: SiteSettings | null, address: string): ProjectSiteCountingView {
+    const choice = choiceOf(found);
+    const details: SiteCountDetails = settings?.counting ?? {};
+    let host = "";
+    try {
+      host = new URL(address).hostname;
+    } catch {
+      // No address yet.
+    }
+    const config = details.config ?? jobs()[0]?.config ?? null;
+    const siteTag = host ? sharedTag(config ?? undefined, host) : null;
+    const token = siteTag ? Object.values(readSiteSettings(opts.stateDir)).find((other) => other.counting?.siteTag === siteTag && other.counting.token)?.counting?.token ?? null : null;
+    const guess = { config, siteTag, token, hosts: host ? [host] : [] };
+    // A new domain gets one prepared step; a domain another site already counts gives its tag (and token, when Arcadia has it).
+    const step = !(details.token ?? token) || !(details.siteTag ?? siteTag) ? tagStep(host || "the site's address", config ?? undefined) : null;
+    const base = { choice: choice?.choice ?? null, report: null, step, guess };
+    if (!choice) return { label: "Needs a choice", words: "Choose one: counted, counted elsewhere, or not counted with a reason. Publish waits for it.", ...base };
+    const key = details.key ?? slug;
+    if (choice.choice === "counted-elsewhere") return { label: "Counted elsewhere", words: choice.where, ...base };
+    if (choice.choice === "not-counted") {
+      // A hand-made entry the report still counts is said; Arcadia never takes one out.
+      const handMade = details.config ? reportEntryState(details.config, key).state === "hand-made" : false;
+      return { label: "Not counted", words: choice.reason, ...base,
+        report: handMade ? { state: "hand-made", words: `The daily report's config still has a hand-made entry for ${key}; it is kept, so the report counts it until you take it out.` } : null };
+    }
+    const left = details.skip?.length ? `, leaving ${details.skip.join(", ")} out` : "";
+    return {
+      label: "Visits are counted",
+      words: details.token
+        ? `With Cloudflare Web Analytics. When the build has no counting of its own, Preview adds Cloudflare's public tag to its pages${left}.`
+        : `With Cloudflare Web Analytics, when the build counts itself${left}. Add the public token and Preview adds the tag when it doesn't.`,
+      ...base,
+      report: details.config ? reportEntryState(details.config, key) : { state: "waiting", words: "Name the daily report's config on this host, so the daily report counts it." },
+      step: !details.token || !details.siteTag ? tagStep(host || "the site's address", config ?? undefined) : null
+    };
+  }
+
   function view(slug: string): ProjectSiteView {
     const found = project(slug);
-    const settings = siteSettingsFor(opts.stateDir, slug);
+    const settings = shown(slug, found);
     const { guess, ownConfig } = guessSite(found.repoPath, slug);
     const live = readSitePublish(opts.stateDir, slug);
     const kept = readBuild(slug)?.record;
-    // A preview made with other settings than these would publish something they don't say.
+    // A preview made with other settings than these (counting too) would publish something they don't say.
     const preview = kept && settings && kept.settings === JSON.stringify(settings) ? previewOf(kept) : null;
-    return { project: slug, title: found.title, settings, guess, ownConfig, live: live && { sha: live.sha, address: live.address, at: live.at, buildId: live.buildId }, preview, sending };
+    return {
+      project: slug, title: found.title, settings, guess, ownConfig, live: live && { sha: live.sha, address: live.address, at: live.at, buildId: live.buildId }, preview,
+      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending
+    };
   }
 
   /** Whether the Project's repository has a remote named origin. */
@@ -276,6 +340,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const found = project(slug);
     const settings = siteSettingsFor(opts.stateDir, slug);
     if (!settings) throw fail("Set the site up first: how it is built, its folder and its address.");
+    const choice = choiceOf(found);
+    const details = settings.counting ?? {};
     if (!found.repoPath || !existsSync(found.repoPath)) throw fail("The project's checkout isn't on this host, so its site can't be built.");
     const sha = await mergedMain(found.repoPath);
     mkdirSync(buildsOf(slug), { recursive: true, mode: 0o700 });
@@ -297,6 +363,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (!existsSync(outDir) || !lstatSync(outDir).isDirectory() || !realpathSync(outDir).startsWith(realpathSync(copy))) throw fail(`The build left no ${settings.out} folder. Check the site's folder in its settings.`);
       if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
       const files = siteFiles(outDir, settings);
+      // Cloudflare's tag goes in before the files are fixed, so Publish sends exactly what Preview checked.
+      const tag = choice?.choice === "counted" ? { ...addTag(outDir, files, details), skip: details.skip ?? [] } : null;
+      const refused = countingRefusals(outDir, files, choice, details);
       const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));
       const missing = missingFrom(outDir, settings);
       const changes = await changesSince(found.repoPath, sha, readSitePublish(opts.stateDir, slug), hashes);
@@ -304,9 +373,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       appendFileSync(join(outDir, "index.html"), versionMarker(id));
       const worker = settings.worker ?? configName(ownConfig ? readText(join(copy, ownConfig)) : null) ?? slug;
       const record: BuildRecord = {
-        id, slug, sha, builtAt: now().toISOString(), settings: JSON.stringify(settings), ownConfig, worker, files, hashes,
-        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, missing,
-        press: missing.length ? null : randomBytes(18).toString("base64url")
+        id, slug, sha, builtAt: now().toISOString(), settings: JSON.stringify(shown(slug, found)), ownConfig, worker, files, hashes,
+        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, missing, refused, tag,
+        press: missing.length || refused.length ? null : randomBytes(18).toString("base64url")
       };
       keep(dir, record);
       for (const other of readdirSync(buildsOf(slug))) if (other !== id) rmSync(join(buildsOf(slug), other), { recursive: true, force: true });
@@ -324,8 +393,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const kept = readBuild(slug);
     if (!settings || !kept || kept.record.id !== input.build) throw fail("That preview isn't the latest one; open a fresh preview before publishing.");
     const { record, dir } = kept;
-    if (record.settings !== JSON.stringify(settings)) throw fail("The site's settings changed after this preview; preview again before publishing.");
+    if (record.settings !== JSON.stringify(shown(slug, found))) throw fail("The site's settings changed after this preview; preview again before publishing.");
     if (record.missing.length) throw fail(`Publish is refused: ${record.missing.join("; ")}. Fix the site, merge it and preview again.`);
+    if (record.refused?.length) throw fail(`Publish is refused: ${record.refused.join("; ")}. Fix it and preview again.`);
     if (!record.press || !same(record.press, input.press)) throw fail("Publish needs your press on this exact preview. Press Publish on it again.");
     // One press, one attempt: whatever happens next, this press is spent.
     keep(dir, { ...record, press: null });
@@ -424,7 +494,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       } else if (!existsSync(real) && existsSync(`${real}.html`)) real = `${real}.html`;
       const type = TYPES[extname(real).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(real);
-      return send(200, type.startsWith("text/html") || type.startsWith("text/css") ? rebase(bytes.toString("utf8"), base, type) : bytes, type);
+      // The tag Preview added stays out of the preview itself, so looking at a preview is never counted as a visit.
+      const page = (text: string) => (type.startsWith("text/html") ? text.replace(ADDED_TAG, "<!-- Cloudflare's counting tag: in the published page, left out of the preview -->") : text);
+      return send(200, type.startsWith("text/html") || type.startsWith("text/css") ? rebase(page(bytes.toString("utf8")), base, type) : bytes, type);
     } catch {
       const missing = join(outDir, "404.html");
       return existsSync(missing) ? send(404, rebase(readFileSync(missing, "utf8"), base, "text/html"), TYPES[".html"]) : send(404, "There's no such page in this preview.");
@@ -434,17 +506,42 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   return {
     open: async (slug) => view(slug),
     async save(slug, settings) {
-      project(slug);
-      const problem = siteSettingsProblem(settings);
+      const found = project(slug);
+      const input = settings && typeof settings === "object" ? (settings as ProjectSiteSettings) : null;
+      const counting = input?.counting as SiteCounting | undefined;
+      if (!counting) throw new OperatorError("invalid", "Say whether the site's visits are counted: counted, counted elsewhere, or not counted with a reason.");
+      const { choice: picked, where, reason, ...detailsIn } = counting as SiteCounting & { where?: unknown; reason?: unknown };
+      const choiceProblem = countingProblem({ choice: picked, ...(picked === "counted-elsewhere" ? { where: typeof where === "string" ? where.trim() : where } : picked === "not-counted" ? { reason: typeof reason === "string" ? reason.trim() : reason } : {}) });
+      if (choiceProblem) throw new OperatorError("invalid", choiceProblem);
+      const detailProblem = countDetailsProblem(detailsIn);
+      if (detailProblem) throw new OperatorError("invalid", detailProblem);
+      const { choice, details } = splitCounting(counting);
+      const stored = { ...input, counting: details } as SiteSettings;
+      const problem = siteSettingsProblem(stored);
       if (problem) throw new OperatorError("invalid", problem);
+      let address: URL;
       try {
-        siteAddress((settings as ProjectSiteSettings).address.trim());
+        address = siteAddress(stored.address.trim());
       } catch (error) {
         throw new OperatorError("invalid", error instanceof Error ? error.message : String(error));
       }
+      if (choice.choice === "counted" && !details.hosts?.length) throw new OperatorError("invalid", "A counted site needs its address filter: the hosts whose visits are its own.");
+      if (!opts.setCounting) throw new OperatorError("unavailable", "This host can't save a counting choice, so the site's settings weren't saved.");
       return serial(async () => {
-        saveSiteSettings(opts.stateDir, slug, settings as SiteSettings);
-        return view(slug);
+        const key = details.key ?? slug;
+        // A counted site the daily report can read gets its daily source, so Customers and Releases check it.
+        const job = details.config ? jobs().find((one) => one.config === details.config) : undefined;
+        const usage = found.usage ?? [];
+        const addUsage = choice.choice === "counted" && job && !usage.some((source) => source.kind === "site-analytics")
+          ? [...usage, { kind: "site-analytics" as const, report: join(job.out, "latest.json"), site: key }] : undefined;
+        saveSiteSettings(opts.stateDir, slug, stored);
+        opts.setCounting!(slug, choice, addUsage);
+        const said = details.config
+          ? syncReportEntry(details.config, { key, counted: choice.choice === "counted", name: found.title, url: address.href, siteTag: details.siteTag, hosts: details.hosts ?? [] })
+          : null;
+        const next = view(slug);
+        // What happened to the daily report's config this time (a refusal or removal isn't visible from the config alone).
+        return said && said.state !== "absent" ? { ...next, counting: { ...next.counting, report: said } } : next;
       });
     },
     preview: (slug) => serial(() => makePreview(slug)),

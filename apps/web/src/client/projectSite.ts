@@ -34,6 +34,7 @@ export function fixtureProjectSite(): ProjectSiteClient {
     if (kept) return kept;
     const made: ProjectSiteView = {
       project, title: project, settings: null, ownConfig: null, live: null, preview: null, sending: false,
+      counting: { choice: null, label: "Needs a choice", words: "Choose one: counted, counted elsewhere, or not counted with a reason. Publish waits for it.", report: null, step: null, guess: { config: null, siteTag: null, token: null, hosts: [] } },
       guess: { build: "npm ci && npm run build", out: "dist", worker: project, address: "", notes: ["On sample data nothing is read from a checkout; the host fills this in."] }
     };
     views.set(project, made);
@@ -43,7 +44,13 @@ export function fixtureProjectSite(): ProjectSiteClient {
   return {
     open: async (project) => of(project),
     async save(project, settings) {
-      const next = { ...of(project), settings };
+      const before = of(project);
+      const c = settings.counting;
+      // On sample data the page says what the host would: the choice, and for counted that the daily report counts it.
+      const counting = !c ? before.counting : c.choice === "counted"
+        ? { ...before.counting, choice: c.choice, label: "Visits are counted", words: "With Cloudflare Web Analytics. On sample data nothing is written to a daily report.", report: null, step: c.token && c.siteTag ? null : before.counting.step }
+        : { ...before.counting, choice: c.choice, label: c.choice === "counted-elsewhere" ? "Counted elsewhere" : "Not counted", words: (c.where ?? c.reason ?? "").trim(), report: null };
+      const next = { ...before, settings, counting };
       views.set(project, next);
       return next;
     },

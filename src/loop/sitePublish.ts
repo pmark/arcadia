@@ -9,6 +9,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendReleaseEntry, channelHistory, readReleaseRecord, type ReleaseEntry } from "./releases.js";
+import { countDetailsProblem, type SiteCountDetails } from "./siteCounting.js";
 
 /** Something the built site must hold, or Publish is refused: a file, and words in it when given. */
 export interface SiteMust {
@@ -31,6 +32,8 @@ export interface SiteSettings {
   /** The Cloudflare Worker's name; absent, it comes from the site's own Cloudflare config or the project's slug. */
   worker?: string;
   must: SiteMust[];
+  /** How its visits are counted (siteCounting.ts); the choice itself is the Project's own `counting` setting. */
+  counting?: SiteCountDetails;
 }
 
 /** What a site last published, once its new version answered at its address. */
@@ -79,7 +82,7 @@ export function outProblem(out: string): string | null {
 export function siteSettingsProblem(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A site's settings are an object.";
   const raw = value as Record<string, unknown>;
-  const known = new Set(["build", "out", "address", "worker", "must"]);
+  const known = new Set(["build", "out", "address", "worker", "must", "counting"]);
   const extra = Object.keys(raw).filter((key) => !known.has(key));
   if (extra.length) return `Not a site setting: ${extra.join(", ")}.`;
   if (typeof raw.build !== "string" || raw.build.length > 500 || /[\r\n\0]/.test(raw.build)) return "How the site is built is one command line, at most 500 characters, or empty when the folder is already the site.";
@@ -96,6 +99,7 @@ export function siteSettingsProblem(value: unknown): string | null {
     if (m.text !== undefined && (typeof m.text !== "string" || !m.text || m.text.length > 300)) return `The words ${m.label} needs are at most 300 characters.`;
     if (Object.keys(m).some((key) => !["label", "file", "text"].includes(key))) return `${m.label} has a setting that isn't label, file or text.`;
   }
+  if (raw.counting !== undefined) return countDetailsProblem(raw.counting);
   return null;
 }
 
@@ -118,7 +122,8 @@ export function saveSiteSettings(stateDir: string, slug: string, settings: SiteS
     out: settings.out,
     address: settings.address.trim(),
     ...(settings.worker ? { worker: settings.worker } : {}),
-    must: settings.must.map((m) => ({ label: m.label.trim(), file: m.file, ...(m.text ? { text: m.text } : {}) }))
+    must: settings.must.map((m) => ({ label: m.label.trim(), file: m.file, ...(m.text ? { text: m.text } : {}) })),
+    ...(settings.counting && Object.keys(settings.counting).length ? { counting: settings.counting } : {})
   };
   const file = path.join(stateDir, SITES_FILE);
   writeObject(file, { ...readObject(file), [slug]: clean });

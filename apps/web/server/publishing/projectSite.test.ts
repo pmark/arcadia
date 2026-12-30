@@ -1,7 +1,7 @@
 // Any Project's site from Operator (projectSite.ts). Nothing here publishes: Wrangler and Cloudflare are
 // stand-ins, and each project is a real git repository in a temp folder, built by a real shell command.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -12,6 +12,7 @@ import { PROJECT_SITE_PATH } from "../../src/contract/projectSite.ts";
 import { operatorAppHandler } from "../host.ts";
 import { readReleaseRecord } from "../../../../src/loop/releases.ts";
 import { readSitePublish, readSiteSettings } from "../../../../src/loop/sitePublish.ts";
+import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
 import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
 import type { Wrangler } from "./site.ts";
@@ -70,17 +71,24 @@ function cloud({ version = "none", answer = true, out = "dist" }: { version?: st
 function sites(repo: string, fake: ReturnType<typeof cloud>, over: Partial<ProjectSitesOptions> = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "project-site-state-"));
   const afterPublish = vi.fn(async () => ["DEPLOY-ROVER"]);
+  // The Project's own settings, as the loop keeps them: its one counting choice and its usage sources.
+  const loop: { counting: CountingChoice | null; usage: UsageSource[] } = { counting: null, usage: [] };
   const made = createProjectSites({
     stateDir,
     webState: join(stateDir, "web"),
-    project: (slug) => (slug === "rover" ? { title: "Rover", repoPath: repo } : null),
+    project: (slug) => (slug === "rover" ? { title: "Rover", repoPath: repo, counting: loop.counting, usage: loop.usage } : null),
+    setCounting: (_slug, counting, usage) => {
+      loop.counting = counting;
+      if (usage) loop.usage = usage;
+    },
+    dailyJobs: () => [],
     env: { HOME: process.env.HOME, PATH: process.env.PATH, ARCADIA_SECRETS_FILE: keysFile() },
     wrangler: fake.wrangler,
     fetch: fake.network,
     afterPublish,
     ...over
   });
-  return { sites: made, stateDir, afterPublish };
+  return { sites: made, stateDir, afterPublish, loop };
 }
 
 const SETTINGS = {
@@ -88,7 +96,8 @@ const SETTINGS = {
   out: "dist",
   address: "https://rover.example.com/",
   worker: "rover-site",
-  must: [{ label: "Visitor counting", file: "index.html", text: "count.example/c.js" }]
+  must: [{ label: "Visitor counting", file: "index.html", text: "count.example/c.js" }],
+  counting: { choice: "counted-elsewhere" as const, where: "count.example" }
 };
 
 /** What a preview serves at `href`, through the module's own handler. */
@@ -114,11 +123,14 @@ describe("a project's site settings (criterion 1)", () => {
 
   it("keeps the build, folder, address and what must appear in the host's settings, and refuses what isn't valid", async () => {
     const repo = project();
-    const { sites: made, stateDir } = sites(repo, cloud());
+    const { sites: made, stateDir, loop } = sites(repo, cloud());
     expect((await made.open("rover")).settings).toBeNull();
     const view = await made.save("rover", SETTINGS);
     expect(view.settings).toEqual(SETTINGS);
-    expect(readSiteSettings(stateDir).rover).toEqual(SETTINGS);
+    // The counting choice is the Project's own setting, the one list Releases → Counting reads.
+    const { counting, ...stored } = SETTINGS;
+    expect(readSiteSettings(stateDir).rover).toEqual(stored);
+    expect(loop.counting).toEqual(counting);
     expect((readFileSync(join(stateDir, "sites.json")).length)).toBeGreaterThan(0);
     await expect(made.save("rover", { ...SETTINGS, out: "../elsewhere" })).rejects.toThrow(/folder inside the repository/);
     await expect(made.save("rover", { ...SETTINGS, address: "http://rover.example.com/" })).rejects.toThrow(/https/);
@@ -329,5 +341,201 @@ describe("only the verified operator's press, in the app (criterion 3)", () => {
     } finally {
       h.close();
     }
+  });
+});
+
+// Counting a new site from its first Publish. The daily report's config is a made-up one in a temp folder;
+// the tags are made up too, and nothing reads a key or calls Cloudflare.
+const ACCOUNT = "a".repeat(32);
+const ROVER_TAG = "b".repeat(32);
+const SHARED_TAG = "c".repeat(32);
+const TOKEN = "d".repeat(32);
+
+/** A site that is its folder as it is (site/), with a games folder, and what else `files` adds. */
+function plainSite(files: Record<string, string> = {}) {
+  const repo = mkdtempSync(join(tmpdir(), "project-site-count-"));
+  git(repo, "init", "-q", "-b", "main");
+  const all: Record<string, string> = {
+    "site/index.html": "<!doctype html><title>Rover</title><body><h1>Rover</h1></body>",
+    "site/about/index.html": "<!doctype html><title>About</title><body><p>About</p></body>",
+    "site/games/index.html": "<!doctype html><title>Games</title><body><p>Play</p></body>",
+    ...files
+  };
+  for (const [file, text] of Object.entries(all)) {
+    mkdirSync(join(repo, file, ".."), { recursive: true });
+    writeFileSync(join(repo, file), text);
+  }
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "Site");
+  return repo;
+}
+
+/** The daily report's config, with its account, email, key name and a hand-made entry. */
+function reportConfig(sites: unknown[] = [{ key: "martianrover", name: "martianrover.com", url: "https://martianrover.com/", siteTag: SHARED_TAG, host: ["martianrover.com", "www.martianrover.com"], events: true }]) {
+  const file = join(mkdtempSync(join(tmpdir(), "project-site-report-")), "sites.json");
+  const config = { accountTag: ACCOUNT, dataset: "site_events", tokenKeychainService: "example.site-analytics", email: { from: "Reports <r@example.com>", to: "you@example.com", keychainService: "example.resend" }, sites };
+  writeFileSync(file, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+  return { file, config };
+}
+
+const COUNTED = (over: Record<string, unknown> = {}) => ({
+  build: "", out: "site", address: "https://rover.example.com/", worker: "rover-site", must: [],
+  counting: { choice: "counted" as const, token: TOKEN, siteTag: ROVER_TAG, hosts: ["rover.example.com"], skip: ["games"], ...over }
+});
+
+describe("counting a new site from its first Publish", () => {
+  it("asks for the counting choice in setup, and refuses settings without one", async () => {
+    const { sites: made } = sites(plainSite(), cloud({ out: "site" }));
+    const { counting: _none, ...without } = COUNTED();
+    await expect(made.save("rover", without)).rejects.toThrow(/whether the site's visits are counted/);
+    await expect(made.save("rover", { ...without, counting: { choice: "not-counted", reason: " " } })).rejects.toThrow(/reason/);
+    await expect(made.save("rover", COUNTED({ hosts: [] }))).rejects.toThrow(/address filter/);
+    await expect(made.save("rover", COUNTED({ token: "not-a-token" }))).rejects.toThrow(/public token/);
+    expect((await made.open("rover")).counting.label).toBe("Needs a choice");
+  });
+
+  it("writes a counted site into the daily report's config and keeps its account, email, key name and hand-made entries", async () => {
+    const { file, config } = reportConfig();
+    const out = mkdtempSync(join(tmpdir(), "project-site-reports-"));
+    const { sites: made, loop, stateDir } = sites(plainSite(), cloud({ out: "site" }), { dailyJobs: () => [{ config: file, out }] });
+    const view = await made.save("rover", COUNTED({ config: file }));
+    expect(view.counting).toMatchObject({ choice: "counted", label: "Visits are counted", report: { state: "written" }, step: null });
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    const { sites: before, ...top } = config;
+    expect(after).toMatchObject(top);
+    expect(Object.keys(after)).toEqual(Object.keys(config));
+    expect(after.sites[0]).toEqual(before[0]);
+    expect(after.sites[1]).toEqual({ events: false, key: "rover", name: "Rover", url: "https://rover.example.com/", siteTag: ROVER_TAG, host: "rover.example.com", ownHosts: ["rover.example.com"], addedBy: "arcadia" });
+    expect(readFileSync(file, "utf8")).toContain('\n\t"accountTag"');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // The choice is the Project's, and its daily source is added so Customers and Releases check it.
+    expect(loop.counting).toEqual({ choice: "counted" });
+    expect(loop.usage).toEqual([{ kind: "site-analytics", report: join(out, "latest.json"), site: "rover" }]);
+    // The token and the tag are public; the host's settings keep them, owner-only.
+    expect(readSiteSettings(stateDir).rover.counting).toEqual({ token: TOKEN, siteTag: ROVER_TAG, hosts: ["rover.example.com"], skip: ["games"], config: file });
+    // Saving again changes nothing; choosing not counted takes only Arcadia's own entry out.
+    await made.save("rover", COUNTED({ config: file }));
+    expect(JSON.parse(readFileSync(file, "utf8")).sites).toHaveLength(2);
+    const off = await made.save("rover", { ...COUNTED(), counting: { choice: "not-counted", reason: "It promises no tracking", config: file } });
+    expect(off.counting).toMatchObject({ label: "Not counted", words: "It promises no tracking", report: { state: "removed" } });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(config);
+  });
+
+  it("leaves a bad config alone and names it, and keeps a hand-made entry of the same key", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "project-site-bad-"));
+    const bad = join(dir, "sites.json");
+    writeFileSync(bad, "{ not json");
+    const { sites: made } = sites(plainSite(), cloud({ out: "site" }));
+    const view = await made.save("rover", COUNTED({ config: bad }));
+    expect(view.counting.report).toEqual({ state: "bad", words: `The daily report's config, ${bad}, can't be used: it isn't readable JSON. It was left as it is.` });
+    expect(readFileSync(bad, "utf8")).toBe("{ not json");
+    const { file } = reportConfig([{ key: "rover", name: "Rover by hand", siteTag: ROVER_TAG, events: false }]);
+    const before = readFileSync(file, "utf8");
+    expect((await made.save("rover", COUNTED({ config: file }))).counting.report?.state).toBe("hand-made");
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("adds Cloudflare's public tag to every page but the folders left out, before the files are fixed, and leaves it out of the preview", async () => {
+    const fake = cloud({ out: "site" });
+    const { sites: made } = sites(plainSite(), fake);
+    await made.save("rover", COUNTED());
+    const preview = (await made.preview("rover")).preview!;
+    expect(preview.tag).toEqual({ added: 2, own: false, skip: ["games"] });
+    expect(preview.refused).toEqual([]);
+    expect(preview.press).toBeTruthy();
+    const shown = await fetchPreview(made, preview.href);
+    expect(shown.body).not.toContain("cloudflareinsights");
+    expect(shown.body).toContain("left out of the preview");
+    await made.publish("rover", { build: preview.id, press: preview.press! });
+    const sent = String(readFileSync(join(fake.wrangler.mock.calls.find(([args]) => args[0] === "deploy")![1], "site", "index.html")));
+    expect(sent).toContain(`<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${TOKEN}"}'></script></body>`);
+    const dir = fake.wrangler.mock.calls.find(([args]) => args[0] === "deploy")![1];
+    expect(readFileSync(join(dir, "site", "about", "index.html"), "utf8")).toContain("cloudflareinsights");
+    expect(readFileSync(join(dir, "site", "games", "index.html"), "utf8")).not.toContain("cloudflareinsights");
+  });
+
+  it("never counts a site twice: a build that counts itself is left as it is", async () => {
+    const own = '<script defer src="/analytics.js" data-token="x"></script>';
+    const repo = plainSite({
+      "site/index.html": `<!doctype html><body><h1>Rover</h1>${own}</body>`,
+      "site/about/index.html": `<!doctype html><body><p>About</p>${own}</body>`,
+      "site/analytics.js": "const b=document.createElement('script');b.src='https://static.cloudflareinsights.com/beacon.min.js';"
+    });
+    const { sites: made } = sites(repo, cloud({ out: "site" }));
+    await made.save("rover", COUNTED());
+    const preview = (await made.preview("rover")).preview!;
+    expect(preview.tag).toEqual({ added: 0, own: true, skip: ["games"] });
+    expect(preview.refused).toEqual([]);
+    expect(preview.press).toBeTruthy();
+  });
+
+  it("refuses Publish, with the reason, when a counted site lacks the tag, its security policy blocks it, or an uncounted site has one", async () => {
+    const fake = cloud({ out: "site" });
+    const { sites: made } = sites(plainSite(), fake);
+    await made.save("rover", COUNTED({ token: undefined }));
+    const none = (await made.preview("rover")).preview!;
+    expect(none.refused).toEqual(["Visits are counted, but the build has no Cloudflare tag and no public token to add one. Add the token in the site's settings"]);
+    expect(none.press).toBeNull();
+    await expect(made.publish("rover", { build: none.id, press: "x" })).rejects.toThrow(/Publish is refused: Visits are counted, but the build has no Cloudflare tag/);
+
+    const strict = sites(plainSite({ "site/_headers": "/*\n  Content-Security-Policy: default-src 'self'\n" }), fake).sites;
+    await strict.save("rover", COUNTED());
+    expect((await strict.preview("rover")).preview!.refused).toEqual([
+      "The site's security policy in _headers blocks Cloudflare's tag: its scripts must allow https://static.cloudflareinsights.com, and its connections must allow https://cloudflareinsights.com"
+    ]);
+    const meta = sites(plainSite({ "site/index.html": `<!doctype html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self' https://static.cloudflareinsights.com; connect-src 'self'"></head><body>Hi</body>` }), fake).sites;
+    await meta.save("rover", COUNTED());
+    expect((await meta.preview("rover")).preview!.refused).toEqual(["The site's security policy in index.html blocks Cloudflare's tag: its connections must allow https://cloudflareinsights.com"]);
+
+    const uncounted = sites(plainSite({ "site/about/index.html": `<body><script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${TOKEN}"}'></script></body>` }), fake).sites;
+    await uncounted.save("rover", { ...COUNTED(), counting: { choice: "not-counted", reason: "No tracking promised" } });
+    const tagged = (await uncounted.preview("rover")).preview!;
+    expect(tagged.tag).toBeNull();
+    expect(tagged.refused).toEqual(["This site is marked not counted, but Cloudflare's counting tag is in about/index.html. Take it out, or choose counted"]);
+    expect(fake.wrangler.mock.calls.filter(([args]) => args[0] === "deploy")).toHaveLength(0);
+  });
+
+  it("refuses Publish of a site set up before the choice was asked, until one is made", async () => {
+    const { sites: made, stateDir } = sites(plainSite(), cloud({ out: "site" }));
+    writeFileSync(join(stateDir, "sites.json"), JSON.stringify({ rover: { build: "", out: "site", address: "https://rover.example.com/", must: [] } }));
+    const view = await made.preview("rover");
+    expect(view.counting.label).toBe("Needs a choice");
+    expect(view.preview!.refused).toEqual(["Choose whether this site's visits are counted, in its settings"]);
+    expect(view.preview!.press).toBeNull();
+  });
+
+  it("says on the site's page that visits are counted", async () => {
+    const { sites: made } = sites(plainSite(), cloud({ out: "site" }));
+    const view = await made.save("rover", COUNTED());
+    expect(view.counting.label).toBe("Visits are counted");
+    expect(view.counting.words).toBe("With Cloudflare Web Analytics. When the build has no counting of its own, Preview adds Cloudflare's public tag to its pages, leaving games out.");
+  });
+
+  it("needs each site sharing a tag to have its own address filter", async () => {
+    const { file } = reportConfig([{ key: "martianrover", name: "martianrover.com", url: "https://martianrover.com/", siteTag: SHARED_TAG, events: false }]);
+    const before = readFileSync(file, "utf8");
+    const { sites: made } = sites(plainSite(), cloud({ out: "site" }));
+    const view = await made.save("rover", COUNTED({ siteTag: SHARED_TAG, config: file }));
+    expect(view.counting.report).toEqual({ state: "bad", words: "martianrover shares this Cloudflare tag and has no address filter in the daily report's config, so its numbers would include this site's. Give it a host there; nothing was written." });
+    expect(readFileSync(file, "utf8")).toBe(before);
+    const overlap = reportConfig().file;
+    expect((await made.save("rover", COUNTED({ siteTag: SHARED_TAG, hosts: ["www.martianrover.com"], config: overlap }))).counting.report?.words).toMatch(/already filters on www\.martianrover\.com/);
+    const filtered = reportConfig().file;
+    expect((await made.save("rover", COUNTED({ siteTag: SHARED_TAG, hosts: ["arcade.martianrover.com"], config: filtered }))).counting.report?.state).toBe("written");
+  });
+
+  it("gives a new domain one prepared step for its Cloudflare tag, and a domain already counted its tag", async () => {
+    const { file } = reportConfig();
+    const { sites: made } = sites(plainSite(), cloud({ out: "site" }), { dailyJobs: () => [{ config: file, out: "/nowhere" }] });
+    const fresh = await made.save("rover", COUNTED({ token: undefined, siteTag: undefined, config: file }));
+    expect(fresh.counting.step).toEqual({
+      page: `https://dash.cloudflare.com/${ACCOUNT}/web-analytics`,
+      access: "Add rover.example.com as a site, choose Enable with JS Snippet installation, then open Manage site",
+      keyPlace: "the public token (after \"token\" in the snippet) and the site tag go in this site's counting settings; neither is a secret",
+      minutes: 5
+    });
+    expect(fresh.counting.report).toMatchObject({ state: "waiting" });
+    const sibling = await made.save("rover", { ...COUNTED({ token: undefined, siteTag: undefined, config: file, hosts: ["arcade.martianrover.com"] }), address: "https://arcade.martianrover.com/" });
+    expect(sibling.counting.guess.siteTag).toBe(SHARED_TAG);
   });
 });
