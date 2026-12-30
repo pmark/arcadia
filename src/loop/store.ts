@@ -17,6 +17,7 @@
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { threadId } from "node:worker_threads";
 import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings, type PersonaId } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
@@ -163,7 +164,8 @@ export function withFileLock<T>(file: string, fn: () => T): T {
 
 export function writeJsonAtomic(file: string, value: unknown, mode?: number): void {
   mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  // The app and its reading thread share a process id.
+  const temp = `${file}.${process.pid}-${threadId}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode });
   renameSync(temp, file);
 }
