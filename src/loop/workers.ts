@@ -257,7 +257,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
         runDir: dir,
         cwd,
         allowTools: cleanAllowTools(from && !plugins.some((plugin) => plugin.id === from) ? [] : request.task.allowTools),
-        connections: pluginHost ? connectionsFor(pluginHost, plugins) : [],
+        connections: pluginHost && !request.task.scheduleId ? connectionsFor(pluginHost, plugins) : [],
         scheduled: !!request.task.scheduleId,
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
         autoMode: workerAutoMode(request.project.settings, base),
