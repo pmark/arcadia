@@ -61,6 +61,7 @@ import {
   type ProjectSummary,
   type RaisedCard,
   type Status,
+  type SystemWeather,
   type TaskNote,
   type TaskProgress,
   type TaskSession,
@@ -290,6 +291,9 @@ export interface LoopSourceOptions {
     board: () => Promise<ReturnType<NonNullable<LoopApiLike["board"]>>>;
     cards: (query: { project?: string; open?: boolean }) => Promise<DecisionCard[]>;
     triage: NonNullable<OperatorSource["triage"]>;
+    /** Null when the thread can't answer: the read is then made in place. */
+    weather?: () => Promise<SystemWeather | null>;
+    portfolio?: () => Promise<Portfolio | null>;
   };
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
@@ -511,8 +515,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
   const workPriority = opts.reads?.priority ?? (() => Promise.resolve().then(readPriority));
 
-  return {
-    weather: () =>
+  const readWeather = (): Promise<SystemWeather> =>
       Promise.resolve().then(() => {
         const status = api.status();
         const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
@@ -531,9 +534,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
               ? "Autopilot is off."
               : "Everything is moving.";
         return { health, line, reasons: [gate.state === "on" ? "Autopilot on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
-      }),
+      });
 
-    portfolio: () =>
+  const readPortfolio = (): Promise<Portfolio> =>
       Promise.resolve().then((): Portfolio => {
         const needsYou = new Set<string>();
         const failedCards = new Map<string, DecisionCard[]>();
@@ -586,7 +589,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           };
         });
         return { ...(opts.portfolio ?? { id: "portfolio", title: "Portfolio", brand: null }), projects };
-      }),
+      });
+
+  return {
+    weather: async () => await opts.reads?.weather?.() ?? await readWeather(),
+
+    portfolio: async () => await opts.reads?.portfolio?.() ?? await readPortfolio(),
 
     activity: (query) => Promise.resolve().then(() => {
       const projects = api.listProjects().filter((p) => !query.project || p.slug === query.project).map((p) => project(p.slug));
