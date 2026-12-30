@@ -318,6 +318,10 @@ describe("Codex keeps Rowan's guarantees or refuses", () => {
     const server = parseToml(`v = ${argv.find((arg) => arg.startsWith("mcp_servers.arcadia="))!.slice("mcp_servers.arcadia=".length)}`) as { v: { enabled_tools: string[] } };
     expect(server.v.enabled_tools).toEqual(["read_file"]);
     expect(argv.at(-1)).toBe("-");
+    // Rowan's Codex model and effort from Settings reach Codex.
+    const chosen = codexCoordinatorArgv({ cwd: "/p", brief: "b", socketPath: "/s", policyFile: "/g.json", allowed: [], nodePath: "/node", model: "gpt-5.5", effort: "low", resume: "019b0000-0000-7000-8000-000000000003" });
+    expect(chosen.join(" ")).toContain('--model gpt-5.5 -c model_reasoning_effort="low"');
+    expect(chosen.slice(-3)).toEqual(["resume", "019b0000-0000-7000-8000-000000000003", "-"]);
   });
 
   it("refuses Codex, saying why, when this host can't keep a guarantee", async () => {

@@ -186,10 +186,13 @@
       "id": "NB-rowan-codex-model-choice",
       "asked": "In Settings each agent has a default model and effort for new tasks, and one for Rowan.",
       "askedSource": "Plan any-agent, task \"Choose the model and effort for a kind of work or one task\", criterion 1",
-      "built": "Each agent has both defaults in Settings. Rowan's Claude Code choice is read at every turn and passed to the Agent SDK (model, and --effort).",
-      "missing": "Rowan runs only on Claude Code, so the saved Codex choice for Rowan is kept but has no effect until Rowan can run on Codex (the plan's \"Rowan answers and acts under the same rules on more than one coding agent\").",
-      "share": "1 of 2 agents",
-      "status": "open"
+      "built": "Each agent has both defaults in Settings. Rowan's choice is read at every turn on both agents it runs on: Claude Code (model, and --effort through the Agent SDK) and Codex (--model, and model_reasoning_effort).",
+      "missing": "Nothing. The Codex choice had no effect until Rowan could run on Codex.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3993",
+        "proof": "apps/web/server/serve.ts passes rowanChoice(store, \"codex\") to createCodexRuntime; codexCoordinatorArgv puts it in the argv (coordinatorRuntimeConformance.test.ts)"
+      }
     },
     {
       "id": "NB-rowan-any-agent-installed-proof",
