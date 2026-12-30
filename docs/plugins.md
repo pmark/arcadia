@@ -1,0 +1,151 @@
+# Plugins
+
+A plugin holds what one operator's Arcadia does differently: their rules, their
+skills, work they start with one press, and the services their agents can reach.
+It lives in a folder of its own, so Arcadia stays the same for everyone and an
+update never overwrites it. Setting up Arcadia for someone else is Arcadia plus
+the plugins they need.
+
+Turn plugins on and off on the Operator app's **Plugins** page (More menu), or
+with `arcadia loop plugin`. Everything starts off.
+
+## What a plugin can add
+
+| Part | What it does | Where it is written |
+| --- | --- | --- |
+| Rules | Standing instructions every worker and the coordinator get, in the Projects it is on for | a Markdown file, up to 4,000 characters |
+| Skills | How to do one kind of work; a worker reads the one that fits its task | `skills/<name>/SKILL.md` |
+| Starts | One-press work: the operator types a few words and picks a Project | `starts` in `plugin.json` |
+| Connections | A service or program workers can use (an MCP server) | `mcp.json` |
+
+It can't add screens, crew members or commands to Arcadia, and Arcadia never
+loads its code into itself. The Lab, Rebuster and Blogging are still part of
+Arcadia, not plugins.
+
+## Write one
+
+The folder follows the open [Agent Plugins 1.0](https://code.visualstudio.com/docs/agents/reference/agent-plugin-reference)
+layout. Arcadia's own parts sit under `extensions`, which other tools ignore, so
+the skills and connections can work elsewhere too.
+
+```text
+bakery-client/
+  plugin.json
+  rules.md
+  skills/weekly-note/SKILL.md
+  mcp.json
+```
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bakery-client",
+  "version": "0.1.0",
+  "description": "How the bakery likes its reports, and a look at its task board.",
+  "extensions": {
+    "com.martianrover.arcadia": {
+      "title": "Bakery client",
+      "rules": "rules.md",
+      "allow": { "task-board": ["list_tasks"] },
+      "starts": [
+        {
+          "id": "weekly-note",
+          "label": "Write the weekly note",
+          "prompt": "What happened this week?",
+          "title": "Weekly note: {input}",
+          "persona": "mira",
+          "skill": "weekly-note",
+          "acceptance": ["The note fits on one page", "Nothing was sent"]
+        }
+      ]
+    }
+  }
+}
+```
+
+- `name`: lowercase letters, numbers and single hyphens. `description` and
+  `name` are required; the rest is optional.
+- `persona`: a crew id from `src/loop/types.ts`. Only personas that build may
+  change files; the others report in words.
+- `{input}` in a title is the first line of what the operator typed.
+- `allowTools` on a start can name `WebSearch` and `WebFetch`. Commands stay with
+  the worker's own rules and cards.
+
+`mcp.json` holds each connection:
+
+```json
+{
+  "mcpServers": {
+    "task-board": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.mjs"],
+      "env": { "BOARD_TOKEN": "${BOARD_TOKEN}" }
+    }
+  }
+}
+```
+
+- An address uses `"type": "http"`, `"url"` and `"headers"` instead. It must be
+  `https`, except on this computer.
+- `${PLUGIN_ROOT}` is the plugin's folder and `${PLUGIN_DATA}` a folder it may
+  write in, which outlives updates.
+- **Never write a secret in a plugin.** Name an environment variable, as
+  `BOARD_TOKEN` above, and set it where Arcadia runs. The Plugins page says when
+  one isn't set. In `env` both sides must have the same name; in headers use
+  `"Bearer ${NAME}"` or `"${NAME}"`.
+- A worker asks on a card before it uses a connection's tool, unless `allow`
+  names that tool. The page shows that list before the plugin is turned on.
+- While a connection is on for a Project, Claude Code workers there run without
+  Claude Code's own auto approval, because it would approve the connection's
+  tools unasked. Arcadia's auto mode still answers routine requests.
+
+A folder may hold no links, and at most 500 files and 10 MB.
+
+## Turn one on
+
+1. On the Plugins page open **Add a plugin**, give the folder and press **Add
+   plugin**. Arcadia checks it and keeps its own copy, off. In a terminal:
+   `arcadia loop plugin add ~/plugins/bakery-client`.
+2. Open its row, read what it adds, pick every Project or only some, and press
+   **Turn on**. In a terminal: `arcadia loop plugin on bakery-client --project bakery`.
+3. To update it, add the folder again. The new copy starts off, and the old one
+   is kept in `<loop state>/plugins/.removed/`.
+
+It applies to work that starts afterwards. Work already running keeps the brief
+it began with.
+
+`arcadia loop plugin list`, `off <id>` and `remove <id>` do what they say.
+Removing keeps the folder in `.removed`.
+
+## What keeps it safe, and what doesn't
+
+- Only the operator turns one on. No coordinator verb does, and a worker that
+  tries the command must ask.
+- Turning on records a fingerprint of every file. If a file changes later,
+  Arcadia stops using the plugin and says so until the operator turns it on again.
+- A plugin holds no authority. Arcadia's own rules win over anything it says, and
+  merges, deploys and publishing ask as they always do.
+- A plugin that can't be read is listed with the reason and left out. It never
+  stops work.
+- **It is not a security wall.** A connection's program runs as the operator, with
+  the operator's access. Turn on only what you would run yourself.
+
+## Plugins that come with Arcadia
+
+They live in this repository's `plugins/<id>/` and change only by reviewed pull
+request, so an update keeps them on. Their skills are also linked from
+`.agents/skills`, so coding agents opened in this repository find them.
+
+- **New product** (`plugins/new-product/`): checks an idea against a bar set
+  before the research, plans a cheap test with real people, and finds a name once
+  the idea holds up. Each check ends in one page that says go, change or drop.
+
+## For a client's Arcadia
+
+Keep each client's plugin in a private repository or folder, never in this public
+one. Install Arcadia on their computer, add their plugin, set the environment
+variables it names, and turn it on. Theirs and Arcadia's then update separately.
+
+The code is `src/loop/plugins.ts` (reading, checking, turning on),
+`src/loop/pluginShape.ts` (what the page and host share) and
+`apps/web/src/views/Plugins.tsx`.

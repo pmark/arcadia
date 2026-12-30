@@ -12,7 +12,9 @@ For repository skills, maintain the complete folder under
 Codex and OpenCode discover that directory. Add the relative directory symlink
 `.claude/skills/<name> -> ../../.agents/skills/<name>` for Claude Code.
 Keep references and scripts relative to the skill directory, not the caller’s
-working directory. Optional `agents/openai.yaml` is Codex UI metadata; no
+working directory. A skill that belongs to a built-in plugin lives in
+`plugins/<id>/skills/<name>/` instead, and `.agents/skills/<name>` is a relative
+link to it (`docs/plugins.md`). Optional `agents/openai.yaml` is Codex UI metadata; no
 required behavior may live only there.
 
 For personal installations, expose the same source folder through

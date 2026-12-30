@@ -30,6 +30,7 @@ import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
+import { activePlugins, connectionsFor, type PluginHost } from "./plugins.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
@@ -171,6 +172,8 @@ export interface CliLauncherOptions {
    * tier (Claude Code: Claudia Atlas; Codex: Cody Atlas). null sets nothing.
    */
   identity?: { agent: string; tier: string } | null;
+  /** Where this host's plugins are kept: a worker gets the connections of the ones on for its project (plugins.ts). Absent, none. */
+  plugins?: PluginHost;
   /** Reads the host's processes for the busy check (busy.ts). Default: ps. */
   readProcesses?: ReadProcesses;
 }
@@ -349,6 +352,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
         runDir: dir,
         cwd,
         allowTools: cleanAllowTools(request.task.allowTools),
+        connections: this.options.plugins ? connectionsFor(this.options.plugins, activePlugins(this.options.plugins, request.project.slug)) : [],
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
         autoMode: workerAutoMode(request.project.settings, base),
         deadline,

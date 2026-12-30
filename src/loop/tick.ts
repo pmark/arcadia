@@ -37,6 +37,7 @@ import { answerForOption, askOptions, describeAsk, readAsks, permitWaitMinutes, 
 import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
+import { activePlugins } from "./plugins.js";
 import { endHold, holdChoice } from "./hold.js";
 import { fixTarget, recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { FixAlreadyOver, fixLaunchWait, fixOver, fixReason, retainedFixWork, type FixPrReader } from "./prCustody.js";
@@ -797,7 +798,7 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
   ];
-  return withVisionHandoff(deps, project.slug, task.id, buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) }));
+  return withVisionHandoff(deps, project.slug, task.id, buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins: activePlugins({ stateDir: deps.store.stateDir, env: deps.env ?? process.env }, project.slug) }));
 }
 
 function withVisionHandoff(deps: TickDeps, project: string, task: string, brief: string): string {

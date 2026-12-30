@@ -34,7 +34,8 @@ const HARMLESS_TOOLS = new Set(["update_plan", "view_image", "TodoWrite"]);
 
 /** A rule like `Bash(git:*)` as { tool, pattern }, or { tool } for a bare tool name. */
 export function parseRule(rule) {
-  const match = /^([A-Za-z_]+)(?:\((.*)\))?$/.exec(String(rule).trim());
+  // Digits and hyphens too: a plugin's tools are named mcp__plugin_<id>_<server>__<tool>.
+  const match = /^([A-Za-z_][A-Za-z0-9_-]*)(?:\((.*)\))?$/.exec(String(rule).trim());
   if (!match) return null;
   return match[2] === undefined ? { tool: match[1] } : { tool: match[1], pattern: match[2] };
 }

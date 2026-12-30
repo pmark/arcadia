@@ -21,6 +21,10 @@ export interface ConversationTaskInput {
   persona?: PersonaId | null;
   /** The operator's own words that asked for it, passed to the worker as they are. */
   ask: string;
+  /** Extra tools its worker may use without asking. Set only from a plugin the operator turned on (plugins.ts), never from a request. */
+  allowTools?: string[];
+  /** The plugin start this came from (LoopTask.plugin). */
+  plugin?: LoopTask["plugin"];
 }
 
 const MAX_TITLE = 200;
@@ -57,6 +61,8 @@ export function prepareConversationTask(project: LoopProject, input: Conversatio
   if (same) throw new Error(`"${same.title}" is already ${same.status === "running" ? "being worked on" : "waiting"} as task ${same.id}.`);
   const task = addTask(project, { planId: plan.id, title, acceptance, persona: input.persona ?? undefined }, now);
   task.ask = ask.slice(0, MAX_ASK);
+  if (input.allowTools?.length) task.allowTools = input.allowTools;
+  if (input.plugin) task.plugin = input.plugin;
   return task.id;
 }
 

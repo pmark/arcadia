@@ -39,6 +39,15 @@ export function inspectManagedSkillTemplates(root: string): string[] {
   return problems;
 }
 
+/** A built-in plugin keeps its skills in its own folder (docs/plugins.md); here they are a relative link to exactly that skill. */
+function fromBuiltInPlugin(root: string, source: string, name: string): boolean {
+  if (!lstatSync(source).isSymbolicLink()) return false;
+  const target = /^\.\.\/\.\.\/plugins\/([a-z0-9]+(?:-[a-z0-9]+)*)\/skills\/([a-z0-9-]+)$/.exec(readlinkSync(source));
+  if (!target || target[2] !== name) return false;
+  const own = path.join(root, "plugins", target[1], "skills", name);
+  return existsSync(own) && lstatSync(own).isDirectory();
+}
+
 /** Validate shared skill entrypoints and the Claude alias to that exact source. */
 export function inspectAgentSkills(root: string): string[] {
   const problems: string[] = inspectManagedSkillTemplates(root);
@@ -46,7 +55,7 @@ export function inspectAgentSkills(root: string): string[] {
   if (!existsSync(shared)) return [...problems, "Missing .agents/skills directory"];
   for (const name of readdirSync(shared).sort()) {
     const source = path.join(shared, name);
-    if (!lstatSync(source).isDirectory()) {
+    if (!lstatSync(source).isDirectory() && !fromBuiltInPlugin(root, source, name)) {
       problems.push(`${name}: shared source must be a maintained directory`);
       continue;
     }

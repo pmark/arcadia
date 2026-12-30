@@ -26,6 +26,7 @@ export function placeLabel(place: Place, portfolio: Portfolio | null): string {
   if (place.name === "remote") return "the remote";
   if (place.name === "pair") return "pairing";
   if (place.name === "learned") return "what Arcadia has learned";
+  if (place.name === "plugins") return "plugins";
   if (place.name === "lab") return "the Lab";
   if (place.name === "health") return "Health & Status";
   if (place.name === "velocity") return "the portfolio's velocity";

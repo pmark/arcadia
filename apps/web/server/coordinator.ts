@@ -96,6 +96,8 @@ export interface CoordinatorChatOptions {
   source: OperatorSource;
   log: ConversationLog;
   runtime: CoordinatorRuntime;
+  /** What the plugins on for a Project add, as lines (LoopApi.pluginLines). */
+  pluginLines?: (slug: string) => string[];
   /** Where runtime session ids are kept, one small JSON file. Omit to keep them in memory. */
   stateDir?: string;
   /** Names the runtime, so its session ids are never handed to another (e.g. echo ids to the SDK). */
@@ -280,7 +282,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         learned = [];
       }
     }
-    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences, learned });
+    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences, learned, plugins: opts.pluginLines?.(slug) });
     // Plan approval cards on Focus: Rowan can say why one is there and whether it can be pressed.
     const approvals = readApprovals(project);
     for (const line of [...approvals.needs, ...approvals.stuck]) context.push(line);

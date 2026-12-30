@@ -71,8 +71,10 @@ export function memoryForTurn(input: {
   preferences?: string[];
   /** The Learned block (learned.ts learnedLines), which replaces the preferences when the host keeps learnings. */
   learned?: string[];
+  /** The plugins on for this Project (src/loop/plugins.ts pluginLines). */
+  plugins?: string[];
 }): { lines: string[]; hash: string } {
-  const index = [...(input.learned ?? preferenceLines(input.preferences ?? [])), ...indexLines(input.project, input.docs)];
+  const index = [...(input.learned ?? preferenceLines(input.preferences ?? [])), ...indexLines(input.project, input.docs), ...(input.plugins ?? [])];
   const hash = memoryHash(index);
   if (!input.resumed) return { lines: [...index, "", ...stateLines(input.project, input.cards)], hash };
   if (input.seenHash === hash) return { lines: [], hash };

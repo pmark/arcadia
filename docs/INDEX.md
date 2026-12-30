@@ -28,6 +28,7 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 
 ## Planning and governance
 
+- [plugins.md](plugins.md): what a plugin can add, how to write one, turn it on and use it for a client's Arcadia. Read before changing or adding a plugin.
 - [planning-process.md](planning-process.md): how Plans are written, critiqued and approved.
 - [plans/](plans/): governed Plans, one file each, with Actions and acceptance criteria in YAML front matter. `arcadia loop import` brings one into the loop.
 - [proposals/](proposals/): ideas not yet promoted to Plans.
@@ -36,7 +37,7 @@ This file indexes Arcadia's notes in `docs/`. Loop workers read it first (it goe
 - [proposals/lab-idea-board.md](proposals/lab-idea-board.md): Lab idea board: loose ideas and pictures that aren't requests, debounced, which Iris batches into change requests at a chosen level of involvement. Read before changing Lab input.
 - [proposals/product-need-capture.md](proposals/product-need-capture.md): how a need noticed while building a product becomes Arcadia work, with one Issue as its home. Read when a product wants something Arcadia lacks.
 - [proposals/project-sharing-and-inbox.md](proposals/project-sharing-and-inbox.md): share and inbox folders for a Project in Google Drive, and why managing people comes last. Read before adding sharing, a Google sign-in or a new way for files to arrive.
-- [proposals/arcadia-plugins.md](proposals/arcadia-plugins.md): the smallest plugin system for one host, what a plugin may never do, and why private Projects belong in core. Read before adding a capability module.
+- [proposals/arcadia-plugins.md](proposals/arcadia-plugins.md): the reasoning behind plugins, and why private Projects belong in core. What was built is in plugins.md.
 - [decisions/](decisions/): the operator's numbered Decisions. They are authoritative.
 - [strategy/current.md](strategy/current.md): the current strategy, the engine freeze and the PRs admitted through it.
 - [strategy/studies/](strategy/studies/): ongoing studies. [how-arcadia-makes-money.md](strategy/studies/how-arcadia-makes-money.md) holds the conclusions, experiments and decision date behind the North Star's revenue check.

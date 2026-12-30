@@ -123,7 +123,7 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * also published as the head's GitHub commit status "arcadia/independent-review"
  * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger; drafts?: CoordinatorDrafts; approvals?: () => ApprovalsRead }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger; drafts?: CoordinatorDrafts; approvals?: () => ApprovalsRead; pluginLines?: (slug: string) => string[] }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
@@ -152,7 +152,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           preparedSteps: env.ARCADIA_PREPARED_STEPS === "1"
         })
       : undefined;
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, outputs: opts.outputs, approvals: opts.approvals, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, outputs: opts.outputs, approvals: opts.approvals, pluginLines: opts.pluginLines, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
 }
 
 /**

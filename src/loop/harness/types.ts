@@ -5,6 +5,7 @@
  * brief, pid and exit files, stopping, retries, pictures, the billing scrub.
  * See docs/design/harness-adapters.md.
  */
+import type { PluginConnection } from "../plugins.js";
 import type { AttemptUsage } from "../types.js";
 
 /** What a harness can do for a worker. `guard` is required: the launcher refuses a run whose guard isn't in effect. */
@@ -28,6 +29,8 @@ export interface HarnessLaunchContext {
   cwd: string;
   /** The task's own extra allow rules, already cleaned. */
   allowTools: string[];
+  /** Services and programs the project's plugins connect its workers to (plugins.ts). Only the tools they name skip asking. */
+  connections?: readonly PluginConnection[];
   /** The session to start (a fresh id the launcher picked) or resume; null when the harness names its own. */
   session: { id: string; resume: boolean } | null;
   /** The project wants auto mode: routine steps approved without a card (permit.ts workerAutoMode). */

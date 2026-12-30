@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { LearnedPortfolio, SparkGlyph } from "./views/Learned.tsx";
+import { PluginGlyph, PluginsPage } from "./views/Plugins.tsx";
 import type { Brand, Portfolio as PortfolioT } from "./contract/operator.ts";
 import { useOverHttp, useRead } from "./client/data.tsx";
 import { href, usePlace } from "./client/router.ts";
@@ -215,6 +216,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <Pair code={place.code} />
             ) : place.name === "learned" ? (
               <LearnedPortfolio />
+            ) : place.name === "plugins" ? (
+              <PluginsPage />
             ) : place.name === "lab" ? (
               place.experiment === "site" ? <LabSite /> : place.experiment ? <ExperimentPage name={place.experiment} /> : <Lab />
             ) : place.name === "voice-menu" ? (
@@ -530,6 +533,10 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
           <a className="btn btn-quiet menu-item" href={href({ name: "learned" })} onClick={() => close(false)}>
             <SparkGlyph size="md" />
             <span className="grow">Learned</span>
+          </a>
+          <a className="btn btn-quiet menu-item" href={href({ name: "plugins" })} onClick={() => close(false)}>
+            <PluginGlyph size="md" />
+            <span className="grow">Plugins</span>
           </a>
           <SchemeChoice />
           <a className="btn btn-quiet menu-item" href={href({ name: "pair", code: null })} onClick={() => close(false)}>
