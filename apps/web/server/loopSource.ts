@@ -10,9 +10,8 @@
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
-import { rankReadyWork } from "../../../src/loop/workPriority.ts";
-import { triageLevels } from "../../../src/loop/triage.ts";
-import { withWorkStatus } from "../../../src/loop/workStatus.ts";
+import { calculatePriority } from "./priority.ts";
+import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -175,6 +174,7 @@ export interface LoopApiLike {
   setTheme?(slug: string, input: { accent: string; mark: string }): { accent: string; mark: string };
   /** The Focus Board (src/loop/board.ts). Optional, so an older loop still serves the rest. */
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
+  boardSteps?(): Omit<BoardStep, never>[];
   markBoardStep?(code: string, patch: StepPatch): unknown;
   /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
   setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
@@ -284,6 +284,13 @@ export interface LoopSourceOptions {
   resume?: SessionResumer;
   /** Present with resume, on a loop that can list notes: queued notes show in the session and can be edited or deleted. */
   notes?: SessionNotes;
+  /** The heaviest reads, made off the event loop (readThread.ts). Absent: made in place. */
+  reads?: {
+    priority: () => Promise<HostWorkPriority | null>;
+    board: () => Promise<ReturnType<NonNullable<LoopApiLike["board"]>>>;
+    cards: (query: { project?: string; open?: boolean }) => Promise<DecisionCard[]>;
+    triage: NonNullable<OperatorSource["triage"]>;
+  };
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -441,16 +448,23 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
   const readBoard = (): Board => {
     autoSetUp();
-    const view = api.board
-      ? guard(() => api.board!())
-      : { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
+    return shownBoard(api.board ? guard(() => api.board!()) : null);
+  };
+  const currentBoard = async (): Promise<Board> => {
+    if (!opts.reads) return readBoard();
+    autoSetUp();
+    return shownBoard(await guardAsync(opts.reads.board));
+  };
+  const shownBoard = (read: ReturnType<NonNullable<LoopApiLike["board"]>> | null): Board => {
+    const view = read ?? { title: "Focus Board", asOf: null, updatedAt: null, refreshedAt: null, refreshError: null, projects: [], steps: [], killed: false };
     // An older loop's view has no refresh times.
     return { refreshedAt: null, refreshError: null, ...view, launch: launchState, refresh: refreshState, ...(opts.preparedSteps ? { preparedSteps: true } : {}) };
   };
   /** A Project's board steps, for naming its step threads; none when the board can't be read (a step's thread is then titled by its code). */
   const projectSteps = (slug: string): BoardStep[] => {
     try {
-      return readBoard().steps.filter((s) => s.project === slug);
+      // Without their waits and help: a thread's name needs neither.
+      return (api.boardSteps?.() ?? readBoard().steps).filter((s) => s.project === slug);
     } catch {
       return [];
     }
@@ -493,14 +507,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } catch {
       // Another write holds the board. The next read brings the step back.
     }
-    const snapshot = api.workSnapshot?.();
-    if (!snapshot) return null;
-    const { projects, historyReadable } = snapshot;
-    const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-    const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
-    const priority = rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined);
-    return { ...withWorkStatus(priority, snapshot), ...(api.focusChoice && api.setFocusChoice ? { focusChoice: api.focusChoice() } : {}) };
+    return calculatePriority(api, !!opts.launch);
   };
+  const workPriority = opts.reads?.priority ?? (() => Promise.resolve().then(readPriority));
 
   return {
     weather: () =>
@@ -694,21 +703,21 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       changeFocusInterruption: (change: Parameters<NonNullable<OperatorSource["changeFocusInterruption"]>>[0]) =>
         Promise.resolve().then(() => guard(() => api.changeFocusInterruption!(change))),
     } : {}),
-    workPriority: () => Promise.resolve().then(readPriority),
+    workPriority,
     ...(api.focusChoice && api.setFocusChoice ? {
-      setFocusChoice: (id: string | null) => Promise.resolve().then(() => {
+      setFocusChoice: (id: string | null) => Promise.resolve().then(async () => {
         if (id === null) return guard(() => api.setFocusChoice!(null));
-        const entry = readPriority()?.ranked.find((work) => work.id === id);
+        const entry = (await workPriority())?.ranked.find((work) => work.id === id);
         if (!entry) throw new OperatorError("conflict", "This work is no longer available in Focus. Check again.");
         return guard(() => api.setFocusChoice!({ id: entry.id, title: entry.title }));
       })
     } : {}),
 
-    triage: (since) => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch, since) ?? null),
+    triage: opts.reads?.triage ?? ((since) => Promise.resolve().then(() => api.triage?.(undefined, !!opts.launch, since) ?? null)),
 
-    cards: (o) => Promise.resolve().then(() => {
+    cards: (o) => Promise.resolve().then(async () => {
       const query = { project: o?.project, open: o?.open === true ? true : undefined };
-      const cards = api.cardsWithWaitTiming?.(query) ?? api.listCards(query);
+      const cards = opts.reads ? await opts.reads.cards(query) : api.cardsWithWaitTiming?.(query) ?? api.listCards(query);
       return cards.filter((card) => o?.open !== false || !!card.answer).map((card) => ({ ...card, selectionRevision: cardSelectionRevision(card) }));
     }),
 
@@ -939,7 +948,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         return switchView(guard(() => api.setLoopOn!(on)));
       }),
 
-    board: () => Promise.resolve().then(readBoard),
+    board: () => Promise.resolve().then(currentBoard),
 
     launchStep: async (code, expectedRevision, requestKey) => {
       if (!opts.launch) throw new OperatorError("unavailable", launchState.reason ?? LAUNCH_OFF_REASON);
@@ -1002,7 +1011,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       } catch (error) {
         throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
       }
-      return readBoard();
+      return await currentBoard();
     },
 
     setUpProject: (slug, folder) =>
