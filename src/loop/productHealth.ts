@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { raiseCard } from "./cards.js";
+import { localDay, loopGate, projectCap } from "./rails.js";
 import { channelOf, findVersion, readReleaseChecks, readReleaseRecord, recordFile as releaseFile, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
+import type { LoopProject, OutageInvestigation } from "./types.js";
 
 export const PRODUCT_HEALTH_INTERVAL_MS = 5 * 60_000;
 const MIN_FAILURE_MS = 10 * 60_000;
@@ -16,10 +18,11 @@ export interface ProductProblem {
   endedAt: string | null;
   endedReason?: "watch-removed" | "never-live";
   reason: string;
+  lastHealthyAt?: string;
 }
 
 export interface HealthRecord {
-  checks: Record<string, { at: string; failure: { since: string; count: number } | null }>;
+  checks: Record<string, { at: string; failure: { since: string; count: number } | null; lastHealthyAt?: string }>;
   problems: ProductProblem[];
   /** App Store channels a health check itself has found listed. */
   appsSeen?: string[];
@@ -90,7 +93,7 @@ async function connected(url: string, read: ReleaseReaders["site"]): Promise<boo
 }
 
 /** One sample per watch. The host record is updated atomically after the public reads. */
-export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<HealthRecord> {
+export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date, env: NodeJS.ProcessEnv): Promise<HealthRecord> {
   const { stateDir } = store;
   const watches = projects.flatMap((project) => (project.releases ?? []).map((watch) => ({ project: project.slug, watch })));
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
@@ -123,7 +126,7 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
     }
     for (const [key, check] of Object.entries(record.checks)) {
       if (check.failure && check.at < at && titles.has(key.split(" ", 1)[0]) && !sampled.has(key)) {
-        record.checks[key] = { at, failure: null };
+        record.checks[key] = { ...check, at, failure: null };
         changed = true;
       }
     }
@@ -156,7 +159,8 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       const streak = reason !== null && controls.get(control)
         ? { since: previous?.failure?.since ?? at, count: (previous?.failure?.count ?? 0) + 1 }
         : null;
-      record.checks[key] = { at, failure: streak };
+      const lastHealthyAt = found === null ? at : previous?.lastHealthyAt;
+      record.checks[key] = { at, failure: streak, ...(lastHealthyAt ? { lastHealthyAt } : {}) };
       changed = true;
       // A lookup that failed says nothing about the listing, so it closes nothing.
       if (active && reason === null && !(neverLive && found !== MISSING)) {
@@ -164,16 +168,17 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         if (neverLive) active.endedReason = "never-live";
       }
       if (!active && reason !== null && streak && streak.count >= 3 && now.getTime() - Date.parse(streak.since) >= MIN_FAILURE_MS) {
-        record.problems.push({ project, channel, firstSeenAt: streak.since, confirmedAt: at, endedAt: null, reason });
+        record.problems.push({ project, channel, firstSeenAt: streak.since, confirmedAt: at, endedAt: null, reason,
+          ...(lastHealthyAt ? { lastHealthyAt } : {}) });
       }
     }
     if (changed) writeJsonAtomic(file, record, 0o600);
-    syncOutageCards(store, titles, record, at);
+    syncOutageCards(store, titles, record, now, env);
     return record;
   });
 }
 
-function readOutageReleases(stateDir: string): ReleaseEntry[] | null {
+export function readOutageReleases(stateDir: string): ReleaseEntry[] | null {
   try {
     return readReleaseRecord(stateDir);
   } catch {
@@ -182,8 +187,7 @@ function readOutageReleases(stateDir: string): ReleaseEntry[] | null {
   }
 }
 
-function lastChange(problem: ProductProblem, releases: ReleaseEntry[] | null): string {
-  if (!releases) return "The release record could not be read.";
+function latestChange(problem: ProductProblem, releases: ReleaseEntry[]): { entry: ReleaseEntry; time: number } | null {
   const firstFailure = Date.parse(problem.firstSeenAt);
   let latest: ReleaseEntry | undefined;
   let latestAt = -Infinity;
@@ -198,29 +202,126 @@ function lastChange(problem: ProductProblem, releases: ReleaseEntry[] | null): s
       latestAt = time;
     }
   }
-  if (!latest) return "The release record has no known change for this product before the outage.";
+  return latest ? { entry: latest, time: latestAt } : null;
+}
 
-  const when = new Date(latestAt).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+const utc = (time: number) => new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+function lastChange(releases: ReleaseEntry[] | null, change: ReturnType<typeof latestChange>): string {
+  if (!releases) return "The release record could not be read.";
+  if (!change) return "The release record has no known change for this product before the outage.";
+
+  const { entry: latest, time } = change;
   const previous = typeof latest.previous === "string" ? latest.previous : null;
-  const change = latest.kind === "rollback"
+  const description = latest.kind === "rollback"
     ? `a rollback to version ${latest.version}${previous ? ` from ${previous}` : ""}`
     : `version ${latest.version}${previous ? ` replacing ${previous}` : ""}`;
   const notes = typeof latest.changes === "string" ? latest.changes.replace(/\s+/g, " ").trim() : "";
   const detail = notes && notes !== `${previous} → ${latest.version}`
     ? ` (${notes.length > 240 ? `${notes.slice(0, 239)}…` : notes})` : "";
-  return `The last recorded change before the outage was ${change}${detail} at ${when}.`;
+  return `The last recorded change before the outage was ${description}${detail} at ${utc(time)}.`;
+}
+
+const nextCheck = (problem: ProductProblem) => problem.channel.startsWith("app-store:")
+  ? "Check the app's public listing for an availability change."
+  : "Check the service's error logs around the first failed check.";
+
+/** Compare saved observations only. This never calls a product, a model or a worker. */
+function investigate(problem: ProductProblem, releases: ReleaseEntry[] | null, change: ReturnType<typeof latestChange>, now: Date): OutageInvestigation {
+  const startedAt = now.toISOString();
+  const healthy = Date.parse(problem.lastHealthyAt ?? "");
+  const first = Date.parse(problem.firstSeenAt);
+  if (healthy < first) {
+    const window = `${utc(healthy)} and ${utc(first)}`;
+    const clue = change ? change.time > healthy
+      ? " The last recorded change falls inside that window."
+      : " The product passed its check at or after the last recorded change."
+      : releases ? " The release record has no earlier change for this product." : " The release record could not be read.";
+    return { startedAt, finding: `Investigation found that the public check went from passing to failing between ${window}.${clue} The cause is still unknown.`,
+      next: nextCheck(problem) };
+  }
+  if (change) {
+    const minutes = Math.round((first - change.time) / 60_000);
+    return { startedAt, finding: `Investigation found that the first failed check was ${minutes} minutes after the last recorded change. The cause is still unknown.`,
+      next: nextCheck(problem) };
+  }
+  return { startedAt, finding: `The investigation found no clue. Arcadia has no saved passing check for this outage. ${lastChange(releases, change)}`,
+    next: nextCheck(problem) };
+}
+
+function investigationHeld(store: LoopStore, project: LoopProject, now: Date, env: NodeJS.ProcessEnv): string | null {
+  const gate = loopGate(store, env);
+  if (gate.state === "disabled") return "Automatic work is turned off.";
+  if (gate.state === "killed") return "The loop's OFF switch is set.";
+  const cap = projectCap(project, now);
+  return cap.ok ? null : `The Project cannot start more work right now (${cap.reason}).`;
+}
+
+function outageInvestigation(store: LoopStore, problem: ProductProblem, releases: ReleaseEntry[] | null,
+  change: ReturnType<typeof latestChange>, now: Date, env: NodeJS.ProcessEnv): OutageInvestigation | null {
+  const key = outageKey(problem);
+  const waiting = (why: string): OutageInvestigation => ({ startedAt: null, finding: `The investigation could not start. ${why}`, next: nextCheck(problem) });
+  try {
+    const project = store.requireProject(problem.project);
+    const saved = project.outageInvestigations?.[key];
+    if (saved || problem.endedAt) return saved ?? null;
+    const held = investigationHeld(store, project, now, env);
+    if (held) return waiting(held);
+    // A tick may be between its cap check and its worker claim. Wait for its next gap.
+    const release = store.acquireTickLock();
+    if (!release) return waiting("The loop is busy. Arcadia will check again at the next health sample.");
+    try {
+      // Save the result and daily start together so a restart can repair the card.
+      return store.updateProject(problem.project, (fresh) => {
+        const held = investigationHeld(store, fresh, now, env);
+        if (held) return waiting(held);
+        const result = investigate(problem, releases, change, now);
+        (fresh.outageInvestigations ??= {})[key] = result;
+        const day = localDay(now, fresh.settings.timeZone);
+        fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
+        return result;
+      }, now);
+    } finally {
+      release();
+    }
+  } catch {
+    return problem.endedAt ? null : waiting("Arcadia could not open the Project's saved state or record an investigation result.");
+  }
+}
+
+function outageBody(problem: ProductProblem, change: string, result: OutageInvestigation): string {
+  const website = problem.channel.startsWith("site:");
+  const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
+  return `Customers are affected. ${problem.reason} ${website ? "" : `App ID: ${endpoint}. `}First seen ${utc(Date.parse(problem.firstSeenAt))}. ${change} ${result.finding} ${result.next} Any deploy or rollback requires your approval.`;
 }
 
 /** Project the saved episodes into the existing request journal under the health lock. */
-function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: HealthRecord, at: string): void {
-  if (!record.problems.length && !store.readCards().cards.some((card) => card.kind === "product-outage" && !card.answer)) return;
-  const releases = record.problems.some((problem) => !problem.endedAt && titles.has(problem.project)) ? readOutageReleases(store.stateDir) : [];
+function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: HealthRecord, now: Date, env: NodeJS.ProcessEnv): void {
+  const at = now.toISOString();
+  const cards = store.readCards().cards.filter((card) => card.kind === "product-outage");
+  if (!record.problems.length && !cards.some((card) => !card.answer)) return;
+  const cardByKey = new Map(cards.map((card) => [card.questionKey, card]));
+  const releases = readOutageReleases(store.stateDir);
+  const investigations = new Map<string, { result: OutageInvestigation; body: string }>();
+  for (const problem of record.problems) {
+    const key = outageKey(problem);
+    const card = cardByKey.get(key);
+    if (!titles.has(problem.project) || card?.answer || (problem.endedAt && (!card || card.outageInvestigation?.startedAt))) continue;
+    const change = latestChange(problem, releases ?? []);
+    const result = outageInvestigation(store, problem, releases, change, now, env);
+    if (result) investigations.set(key, { result, body: outageBody(problem, lastChange(releases, change), result) });
+  }
   store.updateCards((file) => {
     const existing = new Map(file.cards.filter((card) => card.kind === "product-outage").map((card) => [card.questionKey, card]));
     for (const problem of record.problems) {
       const questionKey = outageKey(problem);
       const card = existing.get(questionKey);
       existing.delete(questionKey);
+      const investigation = investigations.get(questionKey);
+      if (card && !card.answer && investigation) {
+        card.body = investigation.body;
+        card.outageInvestigation = investigation.result;
+      }
       if (problem.endedAt) {
         const note = problem.endedReason === "watch-removed" ? "This product watch was removed."
           : problem.endedReason === "never-live" ? "Arcadia has never seen this app on the App Store, so this isn't an outage."
@@ -228,24 +329,19 @@ function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: 
         if (card && !card.answer) card.answer = { optionId: null, note, by: "arcadia", answeredAt: problem.endedAt };
         continue;
       }
+      if (card || !investigation) continue;
       const product = titles.get(problem.project);
-      if (!product) continue;
-      const since = `${problem.firstSeenAt.slice(0, 10)} ${problem.firstSeenAt.slice(11, 16)} UTC`;
       const website = problem.channel.startsWith("site:");
       const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
       // An app has no link, so its ID keeps two apps of one Project apart, in pings too.
-      const body = `Customers are affected. ${problem.reason} ${website ? "" : `App ID: ${endpoint}. `}First seen ${since}. ${lastChange(problem, releases)} The cause is unknown. Investigate now. Any deploy or rollback requires your approval.`;
-      if (card) {
-        if (!card.answer) card.body = body;
-        continue;
-      }
-      raiseCard(file, {
+      const raised = raiseCard(file, {
         kind: "product-outage", project: problem.project, taskId: null, questionKey,
         title: `${product} ${website ? "website" : "App Store listing"} is having a problem`,
-        body,
+        body: investigation.body,
         links: website ? [endpoint] : [],
         outageSince: problem.firstSeenAt
       }, new Date(problem.confirmedAt));
+      if (raised.kind === "raised") raised.card.outageInvestigation = investigation.result;
     }
     for (const card of existing.values()) {
       if (!card.answer && card.createdAt <= at) {

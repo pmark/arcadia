@@ -20,12 +20,13 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function setUp(start = "2026-12-21T18:00:00.000Z") {
+function setUp(start = "2026-12-21T18:00:00.000Z", env: NodeJS.ProcessEnv = {}) {
   const base = mkdtempSync(path.join(tmpdir(), "arcadia-releases-"));
   dirs.push(base);
   const state = path.join(base, "state");
   let now = new Date(start);
-  const api = new LoopApi(state, {}, () => now);
+  const restart = () => new LoopApi(state, env, () => now);
+  const api = restart();
   for (const slug of ["trek", "ppn", "midi"]) {
     const repo = path.join(base, slug);
     mkdirSync(repo);
@@ -51,7 +52,7 @@ function setUp(start = "2026-12-21T18:00:00.000Z") {
       return typeof store.site === "function" ? store.site() : store.site;
     }
   };
-  return { api, state, store, readers, asked, at: (iso: string) => { now = new Date(iso); } };
+  return { api, restart, state, store, readers, asked, at: (iso: string) => { now = new Date(iso); } };
 }
 
 type Report = Awaited<ReturnType<LoopApi["checkReleases"]>>;
@@ -60,8 +61,8 @@ const site = (report: Report) => report.results.find((result) => result.project 
 const page = (build: string) => ({ status: 200, body: `<html><meta name="build" content="${build}"></html>` });
 
 describe("live product health using release watches", () => {
-  function healthFixture() {
-    const { api, state, readers, store, at, asked } = setUp();
+  function healthFixture(env?: NodeJS.ProcessEnv) {
+    const { api, restart, state, readers, store, at, asked } = setUp(undefined, env);
     let online = true;
     const healthReaders: ReleaseReaders = {
       app: readers.app,
@@ -74,9 +75,9 @@ describe("live product health using release watches", () => {
         return readers.site(url);
       }
     };
-    async function sample(minute: number) {
+    async function sample(minute: number, instance = api) {
       at(new Date(Date.UTC(2026, 11, 21, 18, minute)).toISOString());
-      return api.checkProductHealth(healthReaders);
+      return instance.checkProductHealth(healthReaders);
     }
     /** What the release check keeps: a line for an app seen live, and its note that Trek's app has no listing. */
     const notListed = () => writeFileSync(path.join(state, "release-checks.json"), JSON.stringify({
@@ -86,7 +87,7 @@ describe("live product health using release watches", () => {
       kind: "baseline", project, product: project, channel: `app-store:${bundleId}`, version: "1.0", previous: null, changes: null,
       firstUsableAt: null, recordedAt: "2026-12-21T08:00:00Z", evidence: { read: "test", at: "2026-12-21T08:00:00Z", saw: "1.0" }
     })}\n`));
-    return { api, state, store, sample, asked, recorded, offline: () => { online = false; } };
+    return { api, restart, state, store, sample, asked, recorded, offline: () => { online = false; } };
   }
 
   it("uses only configured public site and App Store watches and records no releases", async () => {
@@ -101,16 +102,120 @@ describe("live product health using release watches", () => {
   });
 
   it("ignores a blip and starts a fresh streak after the site answers", async () => {
-    const { api, store, sample } = healthFixture();
+    const { api, store, sample } = healthFixture({ ARCADIA_LOOP: "1" });
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
     store.site = { status: 503, body: "" };
     await sample(0);
     store.site = page("a1");
     await sample(5);
     expect(api.listCards({ open: true })).toEqual([]);
+    expect(api.store.requireProject("ppn").startsByDay).toEqual({});
     store.site = { status: 503, body: "" };
     await sample(10);
     expect((await sample(15)).problems).toEqual([]);
     expect((await sample(20)).problems[0].firstSeenAt).toBe("2026-12-21T18:10:00.000Z");
+  });
+
+  it("investigates once per confirmed outage across concurrent samples and a restart, using saved evidence only", async () => {
+    const { api, restart, state, store, sample, asked } = healthFixture({ ARCADIA_LOOP: "1" });
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
+    await sample(0);
+    appendReleaseEntry(state, {
+      kind: "release", project: "ppn", product: "PPN", channel: "site:https://ppn.example.com/",
+      version: "a2", previous: "a1", changes: null, firstUsableAt: "2026-12-21T18:03:00Z", recordedAt: "2026-12-21T18:03:00Z",
+      evidence: { read: "test", at: "2026-12-21T18:03:00Z", saw: "a2" }
+    });
+    const recorded = readReleaseRecord(state);
+    const original = api.store.requireProject("ppn");
+    store.site = { status: 503, body: "" };
+    await sample(5);
+    await sample(10);
+    expect(api.store.requireProject("ppn")).toEqual(original);
+    asked.length = 0;
+    await Promise.all([sample(15), sample(15, restart())]);
+    expect(asked.sort()).toEqual(["com.example.trek", "https://example.com/", "https://ppn.example.com/"].flatMap((url) => [url, url]));
+    const restarted = restart();
+    const [card] = restarted.listCards();
+    const result = card.outageInvestigation!;
+    expect(result).toMatchObject({ startedAt: "2026-12-21T18:15:00.000Z", finding: expect.stringContaining("The last recorded change falls inside that window.") });
+    expect(card.body).toContain(`${result.finding} ${result.next}`);
+    expect(card).toMatchObject({ batchId: null, options: [], taskId: null });
+    expect(restarted.productRecoveries("ppn")).toEqual([expect.objectContaining({ investigation: result.finding, next: expect.objectContaining({ investigation: result.next }) })]);
+    await sample(20, restarted);
+    expect(restarted.listCards()).toEqual([card]);
+    expect(restarted.store.requireProject("ppn")).toEqual({ ...original, updatedAt: result.startedAt,
+      startsByDay: { "2026-12-21": 1 }, outageInvestigations: { [card.questionKey]: result } });
+    expect(readReleaseRecord(state)).toEqual(recorded);
+    store.site = page("a2");
+    await sample(25, restarted);
+    store.site = { status: 503, body: "" };
+    for (const minute of [30, 35, 40]) await sample(minute, restarted);
+    expect(restarted.listCards()).toHaveLength(2);
+    expect(restarted.store.requireProject("ppn").startsByDay).toEqual({ "2026-12-21": 2 });
+  });
+
+  it("waits for both loop switches, a project pause and both project caps before investigating", async () => {
+    const env: NodeJS.ProcessEnv = {};
+    const { api, store, sample } = healthFixture(env);
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+    const [card] = api.listCards();
+    const blocked = (why: string) => {
+      const [current] = api.listCards();
+      expect(current.id).toBe(card.id);
+      expect(current.outageInvestigation?.startedAt).toBeNull();
+      expect(current.body).toContain(why);
+      expect(api.store.requireProject("ppn").outageInvestigations).toBeUndefined();
+    };
+    blocked("Automatic work is turned off.");
+    env.ARCADIA_LOOP = "1";
+    await sample(15);
+    blocked("Automatic work is turned off.");
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
+    api.store.kill("Test stop switch");
+    await sample(20);
+    blocked("OFF switch is set");
+    api.store.unkill();
+    api.updateSettings("ppn", { paused: true });
+    await sample(25);
+    blocked("project is paused");
+    api.updateSettings("ppn", { paused: false, maxStartsPerDay: 1 });
+    const plan = api.addPlan("ppn", { title: "Routine work", outcome: "Finish routine work." });
+    const task = api.addTask("ppn", { planId: plan.id, title: "Routine task", acceptance: ["Done"] });
+    api.store.updateProject("ppn", (project) => { project.tasks.find(({ id }) => id === task.id)!.status = "running"; });
+    await sample(30);
+    blocked("1 of 1 workers running");
+    api.store.updateProject("ppn", (project) => {
+      project.tasks.find(({ id }) => id === task.id)!.status = "done";
+      project.startsByDay = { "2026-12-21": 1 };
+    });
+    await sample(35);
+    blocked("daily cap reached");
+    const releaseTick = api.store.acquireTickLock()!;
+    try {
+      await sample(24 * 60);
+      blocked("The loop is busy.");
+    } finally {
+      releaseTick();
+    }
+    await sample(24 * 60 + 5);
+    const [started] = api.listCards();
+    expect(started.id).toBe(card.id);
+    expect(started.body).toContain("The investigation found no clue.");
+    expect(started.outageInvestigation?.startedAt).toBe("2026-12-22T18:05:00.000Z");
+  });
+
+  it("does not start a previously blocked investigation after the outage closes, even after a restart", async () => {
+    const { api, restart, store, sample } = healthFixture({ ARCADIA_LOOP: "1" });
+    store.site = { status: 503, body: "" };
+    for (const minute of [0, 5, 10]) await sample(minute);
+    store.site = page("a1");
+    await sample(15);
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
+    await sample(20, restart());
+    expect(api.listCards()).toEqual([expect.objectContaining({ answer: expect.objectContaining({ by: "arcadia" }),
+      outageInvestigation: expect.objectContaining({ startedAt: null }) })]);
+    expect(api.store.requireProject("ppn").startsByDay).toEqual({});
   });
 
   it("does not confirm when the connection goes away or the control cannot be read", async () => {
@@ -263,7 +368,7 @@ describe("live product health using release watches", () => {
     const outage = cards.find((card) => card.kind === "product-outage")!;
     expect(outage).toMatchObject({ project: "ppn", title: "PPN website is having a problem", options: [], taskId: null });
     expect(outage.body).toContain("Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC.");
-    expect(outage.body).toContain("The release record has no known change for this product before the outage. The cause is unknown. Investigate now. Any deploy or rollback requires your approval.");
+    expect(outage.body).toContain("The investigation could not start. Automatic work is turned off.");
     expect((await source.triage!())?.items[0]).toMatchObject({
       level: 1, verdict: "tell-now", urgency: { kind: "now", since: "2026-12-21T18:05:00.000Z" },
       why: expect.stringContaining(`${outage.title}. ${outage.body}`), source: { cardIds: [outage.id] }
@@ -304,8 +409,9 @@ describe("live product health using release watches", () => {
     const [outage] = await source.cards({ open: true });
     expect(outage).toMatchObject({
       kind: "product-outage", options: [], taskId: null,
-      body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:00 UTC. The last recorded change before the outage was version a2 replacing a1 (Updated the booking page.) at 2026-12-21 17:50 UTC. The cause is unknown. Investigate now. Any deploy or rollback requires your approval."
+      body: expect.stringContaining("The last recorded change before the outage was version a2 replacing a1 (Updated the booking page.) at 2026-12-21 17:50 UTC.")
     });
+    expect(outage.body).toContain("Any deploy or rollback requires your approval.");
     expect((await source.triage!())?.items[0].why).toContain(outage.body);
     await expect(source.answerCard(outage.id, { optionId: "rollback" })).rejects.toThrow("closes when the product recovers");
     expect(api.store.readProject("ppn")).toEqual(projectBefore);
@@ -318,22 +424,26 @@ describe("live product health using release watches", () => {
     await sample(15);
     expect(await source.cards({ open: true })).toEqual([expect.objectContaining({
       id: outage.id,
-      body: expect.stringContaining("The last recorded change before the outage was a rollback to version a1 from a2 at 2026-12-21 17:58 UTC. The cause is unknown.")
+      body: expect.stringContaining("The last recorded change before the outage was a rollback to version a1 from a2 at 2026-12-21 17:58 UTC.")
     })]);
   });
 
   it("still raises an alarm with the unknown-cause fallback when the release record cannot be read", async () => {
-    const { api, state, store, sample } = healthFixture();
+    const { api, state, store, sample } = healthFixture({ ARCADIA_LOOP: "1" });
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
     mkdirSync(recordFile(state), { recursive: true });
     store.site = { status: 503, body: "" };
     for (const minute of [0, 5, 10]) await sample(minute);
     const [outage] = api.listCards({ open: true });
-    expect(outage.body).toContain("The release record could not be read. The cause is unknown. Investigate now.");
+    expect(outage.outageInvestigation).toMatchObject({ startedAt: "2026-12-21T18:10:00.000Z",
+      finding: "The investigation found no clue. Arcadia has no saved passing check for this outage. The release record could not be read." });
+    expect(api.productRecoveries("ppn")?.[0]?.investigation).toBe(outage.outageInvestigation?.finding);
   });
 
   it("ends the alert without claiming recovery when its watch is removed and starts fresh if restored", async () => {
     const { api, store, sample, asked } = healthFixture();
     const releases = api.store.requireProject("ppn").settings.releases!;
+    await sample(-5);
     store.site = { status: 503, body: "" };
     for (const minute of [0, 5, 10]) await sample(minute);
     const [outage] = api.listCards({ open: true });
@@ -341,8 +451,9 @@ describe("live product health using release watches", () => {
     api.updateSettings("trek", { releases: [] });
     asked.length = 0;
 
-    const { problems } = await sample(15);
+    const { problems, checks } = await sample(15);
     expect(asked).toEqual([]);
+    expect(checks["ppn site:https://ppn.example.com/"]).toMatchObject({ failure: null, lastHealthyAt: "2026-12-21T17:55:00.000Z" });
     expect(problems[0]).toMatchObject({ endedAt: "2026-12-21T18:15:00.000Z", endedReason: "watch-removed" });
     expect(api.listCards({ open: true })).toEqual([]);
     expect(api.listCards().find((card) => card.id === outage.id)?.answer?.note).toBe("This product watch was removed.");
