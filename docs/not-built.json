@@ -2,6 +2,23 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-weekly-audit-host",
+      "asked": "pmark's own sites have no saved run, so make a first one of each.",
+      "askedSource": "Once a week, suggest the one change most worth making, acceptance criterion 1",
+      "built": "PPN's own checkout saved and read back four first runs from the real public landing pages in the worker's isolated audit store.",
+      "missing": "The sandbox refused the live host directory. Run node --import tsx scripts/product-audits.ts from the installed Arcadia checkout to save the four runs there and enable weekly checks.",
+      "share": "4 of 4 isolated, 0 of 4 in live state",
+      "status": "open"
+    },
+    {
+      "id": "NB-weekly-advice-installed",
+      "asked": "Works in the installed app from host records.",
+      "askedSource": "Once a week, suggest the one change most worth making, acceptance criterion 5",
+      "built": "Host card and task tests plus the built app reading an accepted suggestion at 390 and 1440 pixels on isolated host records.",
+      "missing": "Observe the installed app after the reviewed version and live audit setup reach the operator's Mac.",
+      "status": "open"
+    },
+    {
       "id": "NB-recurring-installed-device-proof",
       "asked": "It works in the installed app from host records, at phone and laptop sizes. A sample rehearsal doesn't count.",
       "askedSource": "Let a request repeat, or come back later, acceptance criterion 4",

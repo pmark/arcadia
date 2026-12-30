@@ -64,7 +64,7 @@ export type UsageMetric =
   | { state: "unavailable"; source: string; asOf: string | null; why: string };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
 export interface UsageLine { key: UsageKey; label: string; metric: UsageMetric }
-export interface ProductUsage { slug: string; title: string; live: boolean; lines: UsageLine[] }
+export interface ProductUsage { slug: string; title: string; live: boolean; lines: UsageLine[]; changes?: string[] }
 
 export interface UsageProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[]; usage?: UsageSource[] }
 export interface RatingSample { week: string; at: string; average: number; count: number }

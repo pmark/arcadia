@@ -1074,7 +1074,7 @@ export type UsageMetric =
   | { state: "not-connected"; why: string; setup?: UsageSetup }
   | { state: "unavailable"; source: string; asOf: string | null; why: string };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
-export interface ProductUsageView { slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[] }
+export interface ProductUsageView { slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[]; changes?: string[] }
 
 /**
  * The New project flow (mirror src/loop/newProject.ts). Folders are browsed

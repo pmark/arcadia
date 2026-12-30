@@ -103,6 +103,7 @@ import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readRelease
 import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
 import { customerPagesProblem } from "./customerPages.js";
 import { productUsage, usageSourcesProblem, type ProductUsage } from "./productUsage.js";
+import { checkAdvice, checkOffer, queueTrial, trialUpdates } from "./productAdvice.js";
 import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
@@ -1245,7 +1246,13 @@ export class LoopApi {
   productUsage(slug: string): ProductUsage {
     const project = this.store.requireProject(slug);
     const { releases, customerPages, usage } = project.settings;
-    return productUsage([{ slug, title: project.title, releases, customerPages, usage }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
+    const result = productUsage([{ slug, title: project.title, releases, customerPages, usage }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
+    const changes = trialUpdates(this.store, slug);
+    return changes.length ? { ...result, changes } : result;
+  }
+
+  checkProductAdvice() {
+    return checkAdvice(this.store, (slug) => this.productUsage(slug), this.clock());
   }
 
   productRecoveries(project?: string) {
@@ -1699,9 +1706,11 @@ export class LoopApi {
     const at = this.clock();
     let card = this.store.updateCards((file) => {
       const answered = answerCardInFile(file, cardId, input, at);
+      if (answered.answer?.optionId === "yes") checkOffer(this.store, answered);
       if (answered.standingCandidate) recordStandingAnswer(file, answered, this.store.stateDir, triageOn(this.store), at);
       return answered;
     });
+    queueTrial(this.store, card, at);
     reopenStrandedPlan(this.store, card, at);
     if (card.questionKey.startsWith("schedule:")) reconcileScheduleQuestions(this.store, this.store.requireProject(card.project), at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
