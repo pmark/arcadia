@@ -37,8 +37,9 @@ export function saveSchedule(store: LoopStore, slug: string, requestId: string, 
 
 export function scheduledWork(project: LoopProject) {
   return (project.schedules ?? []).map((job) => {
-    const task = project.tasks.find(({ id }) => id === job.latestTask);
-    const attempt = task?.attempts.at(-1);
+    const runs = project.tasks.filter((task) => task.scheduleId === job.id).reverse();
+    const task = runs.find((run) => run.attempts.some(({ endedAt }) => endedAt !== null)) ?? runs[0];
+    const attempt = task?.attempts.slice().reverse().find(({ endedAt }) => endedAt !== null);
     return {
       id: job.id, project: project.slug, projectTitle: project.title, title: job.title, reminder: job.reminder,
       cadence: job.time.cadence, timeZone: job.time.timeZone, nextAt: job.nextAt, stopped: !!job.stopped,

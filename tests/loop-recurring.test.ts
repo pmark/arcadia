@@ -80,6 +80,10 @@ it("coalesces sleep and reuses the unclaimed task and then the running worker af
   expect(api.store.readCards().cards).toEqual([]);
   await restart().pollWorkers(deps);
   expect(start).toHaveBeenCalledTimes(1);
+  at("2027-01-25T18:00Z");
+  await restart().pollWorkers(deps);
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(restart().scheduledWork()[0]?.last).toMatchObject({ status: "done", summary: "No change." });
 });
 
 it("waits for the flag, loop switch, OFF, pause, cap, quiet night and spend check", async () => {
