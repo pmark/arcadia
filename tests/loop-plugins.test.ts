@@ -316,7 +316,9 @@ describe("connections reach workers through each harness, and ask", () => {
     const link = path.join(tempDir(), "notes.json");
     symlinkSync(record, link);
     const early = path.join(tempDir(), "early.json");
-    symlinkSync(path.join(tempDir(), "plugins-on.json"), early);
+    const between = path.join(tempDir(), "between.json");
+    symlinkSync(path.join(tempDir(), "plugins-on.json"), between);
+    symlinkSync(between, early);
     for (const [tool, input] of [["Write", { file_path: record }], ["Edit", { file_path: link }], ["Write", { file_path: early }], ["apply_patch", { command: `*** Begin Patch\n \t*** Add File: ${record}\n*** End Patch` }], ["apply_patch", { command: `*** Begin Patch\n*** Update File: ${record}\n*** End Patch` }]] as const) expect(judge(policy, tool, input)).toBe("deny");
     expect(judge(policy, "Bash", { command: `cat x > ${record}` })).toBe("ask");
     expect(judge(policy, "Write", { file_path: "/work/plugins.json" })).toBe("allow");
@@ -333,6 +335,7 @@ describe("the guard's path rules", () => {
     expect(judge(policy, "apply_patch", patch("b.ts", "/etc/c"), "/work/a")).toBe("ask");
     expect(judge(policy, "apply_patch", patch("b.ts", "secret"), "/work/a")).toBe("deny");
     expect(judge(policy, "Write", { file_path: "secret" }, "/work/b")).toBe("allow");
+    expect(judge({ ...policy, deny: ["Edit"] }, "Write", { file_path: "b.ts" }, "/work/a")).toBe("deny");
   });
 });
 

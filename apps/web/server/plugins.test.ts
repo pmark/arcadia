@@ -74,17 +74,17 @@ describe("/plugins", () => {
     expect(api.plugins().some((item) => item.id === "client")).toBe(false);
   });
 
-  it("turns one on only for the verified operator, and off for any press", async () => {
+  it("takes a change only from the verified operator", async () => {
     const api = new LoopApi(temp(), {});
     const { url, post } = await serve({ list: () => api.plugins(), change: (change) => api.changePlugin(change) }, false);
-    const { fingerprint } = (await post("", { op: "add", folder: clientFolder() })).body.plugins.find((item) => item.id === "client")!;
-    expect(((await (await fetch(url)).json()) as PluginsView).canTurnOn).toBe(false);
-    const refused = await post("", { op: "on", id: "client", fingerprint, projects: null });
-    expect(refused).toMatchObject({ status: 403 });
-    expect(refused.body.message).toContain("arcadia loop plugin on client");
+    const { fingerprint } = api.changePlugin({ op: "add", folder: clientFolder() }).find((item) => item.id === "client")!;
+    expect(((await (await fetch(url)).json()) as PluginsView).canChange).toBe(false);
+    for (const change of [{ op: "add", folder: clientFolder() }, { op: "on", id: "client", fingerprint, projects: null }, { op: "off", id: "client" }, { op: "remove", id: "client" }]) {
+      const refused = await post("", change);
+      expect(refused.status).toBe(403);
+      expect(refused.body.message).toContain(`arcadia loop plugin ${change.op}`);
+    }
     expect(api.plugins().find((item) => item.id === "client")!.state).toBe("off");
-    api.changePlugin({ op: "on", id: "client", fingerprint, projects: null });
-    expect((await post("", { op: "off", id: "client" })).status).toBe(200);
   });
 
   it("is unavailable, not broken, on a host without plugins", async () => {

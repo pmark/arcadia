@@ -91,19 +91,24 @@ export function PluginsPage() {
           )}
           <section className="panel stack" aria-labelledby="plugins-all">
             <h2 id="plugins-all" className="t-heading">Your plugins</h2>
+            {!view.canChange && (
+              <p className="t-small">
+                Opened this way, Arcadia can't tell that a press is yours, so nothing can be changed here. Open the app at its Tailscale address, on a host that knows your Tailscale login (ARCADIA_OPERATOR_LOGIN), or use <code className="plugin-runs">arcadia loop plugin</code> in your terminal.
+              </p>
+            )}
             {view.plugins.length === 0 ? (
               <p className="t-small plugin-quiet">None yet.</p>
             ) : (
               <ul role="list" className="plugin-rows">
                 {view.plugins.map((plugin) => (
                   <Row key={plugin.id} name={plugin.title} fact={plugin.source === "built-in" ? "Comes with Arcadia" : "Added here"} glance={STATE_WORD[plugin.state]} open={open === plugin.id} onToggle={() => toggle(plugin.id)}>
-                    <Detail plugin={plugin} projects={projects} change={api.change} canTurnOn={view.canTurnOn} />
+                    <Detail plugin={plugin} projects={projects} change={api.change} canChange={view.canChange} />
                   </Row>
                 ))}
               </ul>
             )}
           </section>
-          <AddPlugin api={api} onAdded={setOpen} />
+          {view.canChange && <AddPlugin api={api} onAdded={setOpen} />}
         </>
       )}
     </div>
@@ -177,13 +182,13 @@ function StartForm({ plugin, start, projects, run }: { plugin: PluginView; start
   );
 }
 
-function Detail(props: { plugin: PluginView; projects: ProjectName[]; change: Api["change"]; canTurnOn: boolean }) {
+function Detail(props: { plugin: PluginView; projects: ProjectName[]; change: Api["change"]; canChange: boolean }) {
   const pressing = usePress();
   // A new fingerprint is a new thing to read: choices made about the old files don't carry over, but why a press was refused does.
   return <Choices key={props.plugin.fingerprint} {...props} {...pressing} />;
 }
 
-function Choices({ plugin, projects, change, canTurnOn, busy, error, press }: Parameters<typeof Detail>[0] & ReturnType<typeof usePress>) {
+function Choices({ plugin, projects, change, canChange, busy, error, press }: Parameters<typeof Detail>[0] & ReturnType<typeof usePress>) {
   const [some, setSome] = useState(plugin.projects !== null);
   const [chosen, setChosen] = useState<string[]>(plugin.projects ?? []);
   const [removing, setRemoving] = useState(false);
@@ -198,9 +203,10 @@ function Choices({ plugin, projects, change, canTurnOn, busy, error, press }: Pa
       {plugin.state === "broken" && <p className="plugin-problem">It can't be used: {plugin.problem}</p>}
       {plugin.state === "changed" && <p>Its files changed after you turned it on, so Arcadia stopped using it. Read what it adds now, then turn it on again.</p>}
       {plugin.summary && <p>{plugin.summary}</p>}
-      {plugin.state !== "broken" && (
+      {plugin.state !== "broken" && <Adds plugin={plugin} />}
+      {!canChange && on && <p className="t-small">On for {plugin.projects?.map((slug) => projects.find((item) => item.slug === slug)?.title ?? slug).join(", ") ?? "every project"}.</p>}
+      {canChange && plugin.state !== "broken" && (
         <>
-          <Adds plugin={plugin} />
           <fieldset className="choice-row">
             <legend className="t-label">Where it applies</legend>
             <label>
@@ -221,16 +227,11 @@ function Choices({ plugin, projects, change, canTurnOn, busy, error, press }: Pa
           )}
         </>
       )}
-      {!canTurnOn && plugin.state !== "broken" && (!on || moved) && (
-        <p className="t-small">
-          Opened this way, Arcadia can't tell that a press is yours. Open the app at its Tailscale address, on a host that knows your Tailscale login (ARCADIA_OPERATOR_LOGIN), or run <code className="plugin-runs">arcadia loop plugin on {plugin.id}</code> in your terminal.
-        </p>
-      )}
-      <div className="row plugin-actions">
-        {canTurnOn && plugin.state !== "broken" && !on && (
+      {canChange && <div className="row plugin-actions">
+        {plugin.state !== "broken" && !on && (
           <button type="button" className="btn btn-primary" disabled={busy || (some && chosen.length === 0)} onClick={() => void turnOn()}>Turn on</button>
         )}
-        {canTurnOn && on && moved && (
+        {on && moved && (
           <button type="button" className="btn btn-primary" disabled={busy || (some && chosen.length === 0)} onClick={() => void turnOn()}>Save projects</button>
         )}
         {plugin.recorded && (
@@ -242,7 +243,7 @@ function Choices({ plugin, projects, change, canTurnOn, busy, error, press }: Pa
         {removable && removing && (
           <button type="button" className="btn" autoFocus disabled={busy} onClick={() => void press(() => change({ op: "remove", id: plugin.id }))}>Remove {plugin.title}</button>
         )}
-      </div>
+      </div>}
       {removing && <p className="t-small plugin-quiet">Arcadia stops using it and keeps a copy of its folder.</p>}
       <Problem text={error} />
     </>

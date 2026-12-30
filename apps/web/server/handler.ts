@@ -298,7 +298,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (path === PLUGINS_PATH || path === PLUGINS_START_PATH) {
         const plugins = opts.plugins;
         if (!plugins) return send(res, 503, { error: "unavailable", message: "This host's loop has no plugins yet; update the Arcadia checkout." });
-        const view = (list: PluginView[]): PluginsView => ({ plugins: list, canStart: !!plugins.start, canTurnOn: opts.authenticateActivation?.(req) === true });
+        const view = (list: PluginView[]): PluginsView => ({ plugins: list, canStart: !!plugins.start, canChange: opts.authenticateActivation?.(req) === true });
         if (req.method === "GET" && path === PLUGINS_PATH) {
           try {
             return send(res, 200, view(plugins.list()));
@@ -307,14 +307,14 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           }
         }
         if (req.method !== "POST") return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
-        // A press in the app: a page always sends its Origin (crossSite has checked it is this one). Turning one on needs the
-        // verified operator too, as Plan approvals do, because what it adds reaches every later worker.
+        // A press in the app: a page always sends its Origin (crossSite has checked it is this one). A change needs the
+        // verified operator too, as Plan approvals do, because it reaches every later worker.
         if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "Change plugins from the Plugins page, or with arcadia loop plugin in your terminal." });
         const body = await readJson(req);
         const input = path === PLUGINS_PATH ? checkPluginChange(body) : checkPluginStart(body);
         if (typeof input === "string") throw new OperatorError("invalid", input);
-        if ("op" in input && input.op === "on" && opts.authenticateActivation?.(req) !== true) {
-          return send(res, 403, { error: "forbidden", message: `Only the verified operator can turn a plugin on. Use the signed-in Tailnet app, or run arcadia loop plugin on ${input.id} in your terminal.` });
+        if ("op" in input && opts.authenticateActivation?.(req) !== true) {
+          return send(res, 403, { error: "forbidden", message: `Only the verified operator can change plugins. Use the signed-in Tailnet app, or run arcadia loop plugin ${input.op} in your terminal.` });
         }
         try {
           if ("op" in input) return send(res, 200, view(plugins.change(input)));

@@ -48,7 +48,7 @@ const seed = (): PluginView[] => [
 
 export function createFixturePlugins(): PluginsClient {
   let plugins = seed();
-  const view = () => ({ plugins: structuredClone(plugins), canStart: true, canTurnOn: true });
+  const view = () => ({ plugins: structuredClone(plugins), canStart: true, canChange: true });
   const find = (id: string) => {
     const plugin = plugins.find((item) => item.id === id);
     if (!plugin) throw new Error(`There is no plugin named ${id}.`);

@@ -127,11 +127,11 @@ Removing keeps the folder in `.removed`.
 
 ## What keeps it safe, and what doesn't
 
-- Only the operator turns one on. The page takes that press only from the verified
+- Only the operator changes plugins. The page takes a change only from the verified
   operator, as [Plan approvals](operator-app-governed-activation.md) do: the app
   opened at its Tailscale address, with `ARCADIA_OPERATOR_LOGIN` set. Opened
-  another way, it gives the terminal command instead.
-- No coordinator verb turns one on, and the command refuses inside a worker. A
+  another way, it says to use the terminal.
+- No coordinator verb changes one, and the command refuses inside a worker. A
   worker's file tools can't write the record of which are on (`plugins-on.json`),
   and a command naming that file or the app's plugins address asks first. This
   stops a worker's mistake, not a program written to get round it: Arcadia trusts

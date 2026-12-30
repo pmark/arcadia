@@ -183,21 +183,29 @@ export function joinContinuations(line) {
   return line.replace(/\\\r?\n/g, "");
 }
 
+/** Where writing to a file really lands: every link followed, also through links and folders whose end isn't there yet. */
+function leadsTo(file, hops = 40) {
+  try {
+    return realpathSync(file);
+  } catch {
+    const parent = path.dirname(file);
+    if (parent === file || hops === 0) return file;
+    const folder = leadsTo(parent, hops - 1);
+    try {
+      return leadsTo(path.resolve(folder, readlinkSync(file)), hops - 1);
+    } catch {
+      return path.join(folder, path.basename(file)); // no link: a file that isn't there yet
+    }
+  }
+}
+
 /** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
 function editedPaths(input, cwd) {
   const patch = [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
   const named = [input?.file_path, input?.notebook_path, input?.path, ...[...patch.matchAll(/^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
   return named.filter((item) => typeof item === "string" && item).flatMap((item) => {
     const file = path.resolve(cwd, item);
-    try {
-      return [file, realpathSync(file)];
-    } catch {
-      try {
-        return [file, path.resolve(path.dirname(file), readlinkSync(file))]; // a link to a file that isn't there yet
-      } catch {
-        return [file]; // not there yet
-      }
-    }
+    return [file, leadsTo(file)];
   });
 }
 
@@ -217,7 +225,7 @@ function matchesAny(rules, tool, input, cwd) {
   return rules.some((rule) => {
     const parsed = parseRule(rule);
     // An Edit rule covers every tool that writes a file, as in Claude Code.
-    if (!parsed || (parsed.tool !== tool && !(parsed.tool === "Edit" && parsed.pattern !== undefined && tool === "Write"))) return false;
+    if (!parsed || (parsed.tool !== tool && !(parsed.tool === "Edit" && tool === "Write"))) return false;
     if (parsed.pattern === undefined) return true;
     if (tool !== "Bash") return paths.some((file) => pathPatternMatches(parsed.pattern, file));
     return bashPatternMatches(parsed.pattern, command) || segments.some((segment) => bashPatternMatches(parsed.pattern, segment));
