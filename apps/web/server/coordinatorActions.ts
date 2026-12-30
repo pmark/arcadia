@@ -32,7 +32,7 @@ import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGa
 import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
 import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
-import { parseStepMessage } from "../../../src/loop/instructions.ts";
+import { parseStepMessage, prepareInstruction } from "../../../src/loop/instructions.ts";
 import { randomUUID } from "node:crypto";
 import { personaName } from "../../../src/loop/personas.ts";
 
@@ -526,7 +526,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           steps: {
             type: "string",
             description:
-              "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Each step waits for the one before it."
+              "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Lead with the action or decision in plain words. Append recorded details to an instruction as ' | recommend: choice | why: reason | minutes: 3 | link: https://…'. Use the exact destination. Omit unknowns, never guess. Each step waits for the one before it."
           },
           leaves_out: { type: "string", description: "Anything the operator asked for that this plan won't deliver, one per line, with a count where there is one. Required whenever you narrow what they asked for; they read it before Start. Omit it when the plan delivers all of it; write \"none\" to clear what an earlier save of this draft said it leaves out." },
           sizes: {
@@ -566,7 +566,6 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
               const items = criteria.split(";").map((c) => c.trim()).filter(Boolean);
               if (lower === "operator") {
                 if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "operator | step title | instruction; instruction".`);
-                if (items.length === 0) throw new Error(`Step ${i + 1} ("${stepTitle}") is the operator's; give at least one instruction after the second "|".`);
                 return { title: stepTitle, owner: "operator" as const, instructions: items };
               }
               const persona = lower as PersonaId;
@@ -697,7 +696,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                 instructions: {
                   type: "string",
                   description:
-                    "The operator's step only: the whole new list of instructions, one per line, in order. A line may end with ' | copy: <text to copy>' and/or ' | link: <https URL>'. Replaces every line, so include the unchanged ones too.",
+                    "The operator's step only: the whole new list of instructions, one per line, in order. A line may end with ' | copy: <text to copy>', ' | link: <https URL>', ' | minutes: 3' or ' | recommend: choice | why: reason'. Keep unchanged details. Never invent missing ones.",
                   optional: true
                 },
                 ...(opts.preparedSteps
@@ -718,7 +717,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
                     why: why.trim(),
                     ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
                     ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}),
-                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) as BoardInstruction[] } : {})
+                    ...(typeof instructions === "string" && instructions.trim() ? { instructions: parseInstructionLines(instructions) } : {})
                   };
                   if (opts.preparedSteps && (message !== undefined || to !== undefined)) {
                     const lines = revision.instructions ?? (await opts.source.board()).steps.find((s) => s.code === code)?.instructions ?? [];
@@ -833,7 +832,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
 }
 
 /** Instruction lines as revise_step takes them: "text | copy: ... | link: https://...". */
-export function parseInstructionLines(text: string): { text: string; command?: string; link?: string }[] {
+export function parseInstructionLines(text: string): BoardInstruction[] {
   return text
     .split(/\n/)
     .map((line) => unbullet(line))
@@ -848,7 +847,7 @@ export function parseInstructionLines(text: string): { text: string; command?: s
         else if (/^https:\/\//.test(m[2].trim())) out.link = m[2].trim();
         else throw new Error(`Links must be https URLs: ${m[2].trim()}`);
       }
-      return out;
+      return prepareInstruction(out);
     });
 }
 

@@ -19,6 +19,7 @@
 import { bringBackPlan, parkPlan, readPlanWake } from "./planBurner.js";
 import { draftPlan, movePlan, resolveModule, setPlanStatus, type PlanDraftInput } from "./model.js";
 import { planGapLines } from "./notBuilt.js";
+import { missingDetails } from "./instructions.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
 /** The operator's zone: replies give every time in Pacific. */
@@ -40,6 +41,7 @@ export interface SavePlanInput {
 }
 
 export interface SavedStep {
+  missing?: string[];
   id: string;
   order: number;
   title: string;
@@ -97,7 +99,6 @@ function readPlan(raw: unknown): PlanDraftInput {
     if (typeof s.title !== "string" || !s.title.trim()) throw new Error(`Step ${i + 1} needs a title.`);
     const owner = s.owner ?? "agent";
     if (owner !== "agent" && owner !== "operator") throw new Error(`Step ${i + 1} ("${s.title.trim()}") is owned by agent or operator, not ${String(owner)}.`);
-    if (owner === "operator" && s.instructions === undefined) throw new Error(`Step ${i + 1} ("${s.title.trim()}") is the operator's step; give it at least one instruction.`);
     if (owner === "agent" && s.instructions !== undefined) throw new Error(`Step ${i + 1} ("${s.title.trim()}") is an agent's step; it takes acceptance criteria, not instructions. Mark it owner "operator" if it is the operator's.`);
     let criteria = s.acceptance ?? [];
     if (owner === "operator" && Array.isArray(criteria) && !criteria.some((line) => typeof line === "string" && line.trim())) criteria = [`Done: ${s.title.trim()}`];
@@ -133,9 +134,20 @@ function clearSameTitle(project: LoopProject, title: string): LoopPlan | null {
   return open;
 }
 
-function savedStep(task: LoopTask): SavedStep {
-  const operator = task.owner === "operator";
-  return { id: task.id, order: task.order, title: task.title, owner: operator ? "operator" : "agent", persona: operator ? null : task.persona };
+/** A blank opening can still carry a real destination or estimate. Keep it.
+ * Non-text values and malformed lists still go through normal validation. */
+function missingAction(line: unknown): boolean {
+  const action = typeof line === "object" && line !== null ? (line as { text?: unknown }).text : line;
+  return action == null || (typeof action === "string" && !action.trim());
+}
+
+/** Prepare before any step becomes due, inside the same save. Missing details
+ * are feedback to the author, never new acceptance checks or a new card. */
+function savedStep(task: LoopTask, later: boolean, supplied: boolean): SavedStep {
+  const { id, order, title } = task;
+  if (task.owner !== "operator") return { id, order, title, owner: "agent", persona: task.persona };
+  const missing = missingDetails(task.instructions ?? [], later, supplied);
+  return { id, order, title, owner: "operator", persona: null, ...(missing.length ? { missing } : {}) };
 }
 
 /**
@@ -150,7 +162,16 @@ export function savePlan(project: LoopProject, input: SavePlanInput, now: Date):
   if (words.length > MAX_OPERATOR_WORDS) throw new Error(`Quote at most ${MAX_OPERATOR_WORDS} characters of the operator's words: the part that asks for this plan.`);
 
   const existing = clearSameTitle(project, draft.title);
-  const plan = draftPlan(project, draft, now);
+  const missingActions = new Set<number>();
+  const steps = draft.steps.map((step, i) => {
+    if (step.owner !== "operator") return step;
+    const parts = step.instructions ?? [];
+    if (!Array.isArray(parts) || !missingAction(parts[0])) return step;
+    missingActions.add(i);
+    const first = typeof parts[0] === "object" ? { ...parts[0], text: step.title } : step.title;
+    return { ...step, instructions: [first, ...parts.slice(1)] };
+  });
+  const plan = draftPlan(project, { ...draft, steps }, now);
   if (existing) {
     // draftPlan keeps a filled-in draft's outcome and part; this save replaces them.
     plan.outcome = draft.outcome.trim();
@@ -167,7 +188,8 @@ export function savePlan(project: LoopProject, input: SavePlanInput, now: Date):
   }
   if (place.to === "back-burner") parkPlan(project, plan, place.wake, place.why, "operator", now);
 
-  const tasks = project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn).sort((a, b) => a.order - b.order).map(savedStep);
+  const tasks = project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn).sort((a, b) => a.order - b.order)
+    .map((task, i) => savedStep(task, i + 1 < steps.length, !missingActions.has(i)));
   return {
     plan,
     created: !existing,
@@ -222,6 +244,7 @@ export function savePlanReply(project: LoopProject, result: SavePlanResult, link
     ...(result.steps.agent.length ? list(result.steps.agent) : ["  none"]),
     `Your steps (${result.steps.operator.length}):`,
     ...(result.steps.operator.length ? list(result.steps.operator) : ["  none"]),
+    ...result.steps.operator.flatMap((step) => step.missing ? [`  “${step.title}” is missing ${step.missing.join(", ")}.`] : []),
     ...planGapLines(plan, project.tasks.filter((task) => task.planId === plan.id && !task.withdrawn)).filter(Boolean),
     `Saved at ${pacificTime(result.savedAt)}.`,
     ...back,

@@ -2116,7 +2116,7 @@ export class LoopApi {
       this.wakeVerifiedBoard(board, reserved);
       const woke = board.steps.filter((step) => step.parked).length !== parked;
       const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
-      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
+      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0 || sync.prepared.length > 0, result: undefined };
     };
   }
 
@@ -2146,6 +2146,17 @@ export class LoopApi {
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
+    // Project the same live successor as the brief. A renamed or withdrawn
+    // task must never linger in a prepared instruction.
+    for (const slug of new Set(steps.map((step) => step.project))) {
+      const project = projects.get(slug);
+      if (!project || damaged.has(slug)) continue;
+      const rows = steps.filter((step) => step.project === slug);
+      for (const stop of stoppedAtYou(project, rows)) {
+        const row = rows.find((step) => step.planTask === stop.taskId);
+        if (row && stop.waiting.next) row.frees = stop.waiting.next;
+      }
+    }
     if (!waits || steps.length === 0) return view;
     const snapshot = this.workSnapshot(steps.map((step) => step.project));
     const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
@@ -2175,7 +2186,7 @@ export class LoopApi {
     return [...projects.values()].flatMap((project) => stoppedAtYou(project, board));
   }
 
-  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
+  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))) {
     return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }
 

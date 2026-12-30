@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { readBoard, writeBoard } from "../src/loop/board.js";
 import { nextReadyTask, operatorStepsDue } from "../src/loop/model.js";
 import { operatorStepCode } from "../src/loop/operatorSteps.js";
 import { summarizeTick } from "../src/loop/timer.js";
@@ -76,6 +77,45 @@ function mixedPlan(api: LoopApi) {
 }
 
 describe("operator steps in a plan", () => {
+  it("prepares old waiting rows once, keeps ticks and rewrites, and reads the next name live", () => {
+    const { api, advance } = setup();
+    const { plan, build, dns, deploy } = mixedPlan(api);
+    api.setPlanStatus("ppn", plan.id, "approved");
+    api.store.updateProject("ppn", (project) => {
+      project.tasks.find((task) => task.id === build.id)!.status = "done";
+    }, advance(1));
+    const code = operatorStepCode(dns.id);
+    expect(api.board().steps[0].frees).toBe(deploy.title);
+    const old = readBoard(api.store.stateDir)!;
+    const step = old.steps[0];
+    delete step.preparedAt;
+    delete step.minutes;
+    step.checked = [0];
+    step.instructions = [{ text: "Check first", minutes: 1 }, { text: "Choose | recommend: A | why: Already verified | minutes: 2 | link: https://example.org/choose" }];
+    writeBoard(api.store.stateDir, old);
+    const before = api.getProject("ppn").tasks;
+    expect(api.refreshIsDue()).toBe(true);
+    api.refreshDue();
+    const row = api.board().steps[0];
+    expect(row).toMatchObject({ checked: [0], minutes: 3, instructions: [{ text: "Check first" }, { text: "Choose", recommendation: "A", reason: "Already verified", link: "https://example.org/choose" }] });
+    expect(row.doneAt).toBeFalsy();
+    expect(api.getProject("ppn").tasks).toEqual(before);
+    advance(1);
+    expect(api.refreshIsDue()).toBe(false);
+    expect(api.syncOperatorSteps().prepared).toEqual([]);
+    api.reviseBoardStep(code, { title: "My correction", instructions: [{ text: "Open my page", minutes: 6 }], why: "New page", by: "operator" });
+    const edited = readBoard(api.store.stateDir)!;
+    delete edited.steps[0].preparedAt;
+    writeBoard(api.store.stateDir, edited);
+    api.store.updateProject("ppn", (project) => {
+      project.tasks.find((task) => task.id === deploy.id)!.withdrawn = true;
+    }, advance(1));
+    const kept = api.board().steps[0];
+    expect(kept).toMatchObject({ title: "My correction", instructions: [{ text: "Open my page", minutes: 6 }], minutes: 6, revisions: edited.steps[0].revisions });
+    expect(kept.frees).toBeUndefined();
+    expect(api.refreshIsDue()).toBe(false);
+  });
+
   it("2026-12-18: status, tick log and Operator put M0.6's six waiting tasks ahead of a final phone step", async () => {
     const { api, launcher, tick } = setup("arcadia");
     const old = api.addPlan("arcadia", { title: "Phone setup", outcome: "Phone ready" });

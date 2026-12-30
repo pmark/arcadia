@@ -346,7 +346,7 @@ export interface PlanSave {
     title: string;
     outcome: string;
     acceptance: string[];
-    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: string[] }[];
+    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: (string | BoardInstruction)[] }[];
     inOrder?: boolean;
   };
   /** wake: the back burner's way back ({kind: "date", on} | {kind: "after", plan} | {kind: "room"} | {kind: "someday"}). */
@@ -682,6 +682,8 @@ export type BoardStepKind = "agent" | "agent-mac" | "you";
 /** One line of a "you" step's instructions. */
 export interface BoardInstruction {
   text: string;
+  recommendation?: string;
+  reason?: string;
   /** Something to type or paste, shown with a Copy button. */
   command?: string;
   /** https URL of where to do it. */
@@ -728,6 +730,8 @@ export interface BoardTaskState {
 }
 
 export interface BoardStep {
+  /** First named step still held up by this one, from the live plan. */
+  frees?: string;
   selectionRevision?: string;
   code: string;
   project: string;

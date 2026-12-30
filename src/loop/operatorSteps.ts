@@ -8,8 +8,9 @@
  * step done marks the plan step done (api.ts markBoardStep), and the agent
  * steps after it start. Nothing here launches anything.
  */
-import { BOARD_SCHEMA, readBoard, writeBoard, type BoardFile, type BoardStep } from "./board.js";
-import { instructionMinutes } from "./instructions.js";
+import type { BoardFile, BoardStep } from "./board.js";
+import { updateWorkBoard } from "./workInputs.js";
+import { instructionMinutes, prepareInstruction } from "./instructions.js";
 import { isSettled, operatorStepsDue } from "./model.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
@@ -23,7 +24,7 @@ export function operatorStepCode(taskId: string): string {
 
 /** The board step for one operator step whose turn came. */
 export function operatorBoardStep(project: LoopProject, plan: LoopPlan, task: LoopTask): BoardStep {
-  const instructions = task.instructions && task.instructions.length > 0 ? task.instructions : [{ text: task.title }];
+  const instructions = task.instructions?.length ? task.instructions.map(prepareInstruction) : [{ text: task.title }];
   const minutes = instructionMinutes(instructions);
   const step: BoardStep = {
     code: operatorStepCode(task.id),
@@ -31,7 +32,7 @@ export function operatorBoardStep(project: LoopProject, plan: LoopPlan, task: Lo
     group: OPERATOR_GROUP,
     kind: "you",
     title: task.title,
-    detail: `Your step in the plan "${plan.title}". The agents' steps after it wait until you mark it done. Done when: ${task.acceptance.join("; ")}`.slice(0, 2000),
+    detail: `Your step in the plan "${plan.title}". Done when: ${task.acceptance.join("; ")}`.slice(0, 2000),
     instructions,
     planTask: task.id
   };
@@ -40,6 +41,7 @@ export function operatorBoardStep(project: LoopProject, plan: LoopPlan, task: Lo
 }
 
 export interface OperatorSync {
+  prepared: string[];
   /** Board codes added because their turn came. */
   added: string[];
   /** Board codes marked done because their plan step was done another way. */
@@ -55,13 +57,34 @@ export function applyOperatorSteps(
   board: BoardFile, projects: LoopProject[], now: Date,
   reserved?: { codes: ReadonlySet<string>; tasks: ReadonlySet<string> }
 ): OperatorSync {
-  const out: OperatorSync = { added: [], closed: [] };
+  const out: OperatorSync = { added: [], closed: [], prepared: [] };
   const at = now.toISOString();
   const byTask = new Map(board.steps.filter((step) => step.planTask).map((step) => [step.planTask as string, step]));
   for (const project of projects) {
     for (const { plan, task } of operatorStepsDue(project)) {
-      if (byTask.has(task.id) || reserved?.tasks.has(task.id)) continue;
+      if (reserved?.tasks.has(task.id)) continue;
+      const existing = byTask.get(task.id);
+      if (existing) {
+        // Backfill only a live match, from the board's own wording. Never
+        // replay the plan over a rewrite, tick a part or change its criteria.
+        if (existing.project !== project.slug || existing.kind !== "you" || existing.doneAt || existing.preparedAt) continue;
+        if (existing.instructions?.length) {
+          const before = existing.instructions;
+          existing.instructions = before.map((line) => {
+            const prepared = prepareInstruction(line);
+            return existing.revisions?.length ? { ...prepared, text: line.text } : prepared;
+          });
+          const partial = before.reduce((sum, part) => sum + (part.minutes ?? 0), 0);
+          if (existing.minutes === undefined || (!existing.revisions?.length && existing.minutes === partial)) {
+            existing.minutes = instructionMinutes(existing.instructions);
+          }
+        }
+        existing.preparedAt = at;
+        out.prepared.push(existing.code);
+        continue;
+      }
       const step = operatorBoardStep(project, plan, task);
+      step.preparedAt = at;
       if (reserved?.codes.has(step.code) || board.steps.some((other) => other.code.toUpperCase() === step.code)) continue;
       if (!board.projects.some((entry) => entry.slug === project.slug)) board.projects.push({ slug: project.slug, title: project.title.slice(0, 120), goal: "", stand: [] });
       board.steps.push(step);
@@ -77,18 +100,17 @@ export function applyOperatorSteps(
       }
     }
   }
-  if (out.added.length > 0 || out.closed.length > 0) board.updatedAt = at;
+  if (out.added.length || out.closed.length || out.prepared.length) board.updatedAt = at;
   return out;
 }
 
 /** Reads the board, applies the sync and writes it back only when something changed. */
 export function syncOperatorSteps(stateDir: string, projects: LoopProject[], now: Date): OperatorSync {
-  const existing = readBoard(stateDir);
-  if (!existing && !projects.some((project) => operatorStepsDue(project).length > 0)) return { added: [], closed: [] };
-  const board = existing ?? { schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now.toISOString() };
-  const sync = applyOperatorSteps(board, projects, now);
-  if (sync.added.length > 0 || sync.closed.length > 0) writeBoard(stateDir, board);
-  return sync;
+  // A concurrent edit must be read under the same lock as the backfill.
+  return updateWorkBoard(stateDir, now, () => new Set(), (board, excluded, reserved) => {
+    const result = applyOperatorSteps(board, projects.filter((project) => !excluded.has(project.slug)), now, reserved);
+    return { changed: !!(result.added.length || result.closed.length || result.prepared.length), result };
+  });
 }
 
 /**
@@ -125,9 +147,9 @@ export function stoppedAtYou(project: LoopProject, board: readonly BoardStep[] =
     const row = board.find((step) => step.planTask === task.id && step.project === project.slug);
     if (row && (row.parked || row.doneAt)) return [];
     const later = project.tasks.filter((other) => other.planId === plan.id && other.id !== task.id && !finished(other)).sort((a, b) => a.order - b.order);
-    const minutes = row?.minutes ?? (task.instructions?.length ? instructionMinutes(task.instructions) : undefined);
+    const minutes = row?.minutes ?? instructionMinutes(row?.instructions ?? task.instructions ?? []);
     const stop: StoppedAtYou = {
-      project: project.slug, taskId: task.id, code: row?.code ?? operatorStepCode(task.id), title: task.title,
+      project: project.slug, taskId: task.id, code: row?.code ?? operatorStepCode(task.id), title: row?.title ?? task.title,
       plan: { id: plan.id, title: plan.title }, waiting: { count: later.length, next: later[0]?.title ?? null }
     };
     if (minutes !== undefined) stop.minutes = minutes;

@@ -23,6 +23,7 @@ import { Route } from "../components/Route.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
+import { StepAdvice } from "../components/StepAdvice.tsx";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -681,6 +682,8 @@ function Stage({
 
   const { card } = stage;
   const step = selection.step ?? stage.step;
+  const part = step.kind === "you" && step.planTask && !step.parked && !card && !isStepDone(step)
+    ? step.instructions?.find((_, i) => !step.checked?.includes(i)) : undefined;
   const project = board.projects.find((p) => p.slug === step.project);
   const brand = brandOf(step.project);
   const done = isStepDone(step);
@@ -699,7 +702,14 @@ function Stage({
               {step.title}
             </h2>
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
-            {step.detail && !card && !done && (
+            {part ? (
+              <>
+                {part.text !== step.title && <span>{part.text}</span>}
+                {part.minutes && !step.minutes && <span className="t-small">About {part.minutes} min for this part</span>}
+                <StepAdvice line={part} />
+                {step.frees && <span className="t-small">Frees up <strong>{step.frees}</strong></span>}
+              </>
+            ) : step.detail && !card && !done && (
               <Clamp key={step.code} lines={2}>
                 <Markdown text={step.detail} compact />
               </Clamp>

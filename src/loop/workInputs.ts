@@ -31,6 +31,7 @@ function parked(value: unknown, after: "plan" | "step"): boolean {
 
 function instructions(value: unknown): boolean {
   return rows(value, (line) => record(line) && string(line.text) && optional(line.link, string) &&
+    optional(line.recommendation, string) && optional(line.reason, string) &&
     optional(line.command, string) && optional(line.check, string) && optional(line.undo, string) &&
     optional(line.minutes, Number.isFinite) &&
     optional(line.message, (message) => record(message) && string(message.to) && string(message.body)));

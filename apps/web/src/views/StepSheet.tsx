@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "../components/HelpOverTime.tsx";
+import { StepAdvice } from "../components/StepAdvice.tsx";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useOverHttp, useWrite } from "../client/data.tsx";
 import { backTarget, useTrail } from "../client/back.ts";
@@ -387,17 +388,11 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
         {!inline && <h2 id="step-title" className="t-title">
           {step.title}
         </h2>}
-        {step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
-        {step.planTask && !step.doneAt && (
-          <dl className="plain-facts t-small">
-            {waitFacts(step.wait).map(({ term, value }) => (
-              <div className="plain-fact" key={term}><dt>{term}</dt><dd>{value}</dd></div>
-            ))}
-          </dl>
-        )}
+        {!step.planTask && step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
+        {step.frees && !step.doneAt && <p className="t-small" style={{ margin: 0 }}>Frees up <strong>{step.frees}</strong></p>}
         <p className="t-small" style={{ margin: 0 }}>
           {`Owner: you${step.planTask ? ", in its plan" : ""} · `}
-          {step.minutes ? `About ${step.minutes} min · ` : ""}
+          {step.minutes && (lines.length > 1 || !lines[0]?.minutes || allDone) ? `About ${step.minutes} min · ` : ""}
           {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}
           <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
         </p>
@@ -436,6 +431,18 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
             message={prepared && i === current && line.message ? <PreparedMessage key={step.code} code={step.code} index={i} message={line.message} busy={busy} onMark={(patch) => void run((s) => mark(s, patch))} /> : null} />
         ))}
       </ol>
+
+      {step.planTask && !step.doneAt && (
+        <details className="record">
+          <summary>Plan and time waiting</summary>
+          {step.detail && <Markdown text={step.detail} compact />}
+          <dl className="plain-facts t-small">
+            {waitFacts(step.wait).map(({ term, value }) => (
+              <div className="plain-fact" key={term}><dt>{term}</dt><dd>{value}</dd></div>
+            ))}
+          </dl>
+        </details>
+      )}
 
       {error && (
         <p className="t-small" role="alert">
@@ -536,7 +543,6 @@ function Instruction({
   message: React.ReactNode;
   onToggle: () => void;
 }) {
-  const host = line.link ? safeHost(line.link) : null;
   // One step at a time: the current one is featured with its own "Done" button; later ones wait, attenuated;
   // finished ones fold to a ticked line (their copy and link stay one tap away on the tick).
   const state = checked ? "done" : current ? "current" : "later";
@@ -566,16 +572,11 @@ function Instruction({
           {line.text}
           {line.minutes ? <span className="t-small"> (about {line.minutes} min)</span> : null}
         </p>
+        {current && <StepAdvice line={line} />}
         {!checked && line.materials?.length ? <p className="t-small instruction-materials">You'll need: {line.materials.join(", ")}</p> : null}
         {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
         {!checked && line.check && <p className="t-small">It worked if: {line.check}</p>}
         {!checked && line.undo && <p className="t-small">To undo: {line.undo}</p>}
-        {!checked && line.link && host && (
-          <a className="btn instruction-link" href={line.link} target="_blank" rel="noreferrer">
-            Open {host}
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        )}
         {message}
         {current && !message && (
           <button type="button" className="btn btn-primary instruction-next" disabled={busy} onClick={onToggle}>
@@ -698,15 +699,6 @@ function NotNow({ step, board, mark, ticks, onCancel, onMore, inline, disabled }
       )}
     </section>
   );
-}
-
-function safeHost(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" ? parsed.host : null;
-  } catch {
-    return null;
-  }
 }
 
 /* ---------- An agent's step ---------- */

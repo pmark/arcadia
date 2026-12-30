@@ -271,6 +271,9 @@ export type TaskOwner = "agent" | "operator";
  */
 export interface StepInstruction {
   text: string;
+  /** Advice for this part. Show it only with its recorded reason. */
+  recommendation?: string;
+  reason?: string;
   /** Something to type or paste, shown with a Copy button. */
   command?: string;
   /** Where to do it: an https URL. */
