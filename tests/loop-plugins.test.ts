@@ -177,6 +177,7 @@ describe("plugins on one host", () => {
     ["a secret in an address among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["https://a.example/?token=abc"] } } } }), /args have token/],
     ["a secret in a header among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--header", "Authorization: Bearer abc"] } } } }), /args have Authorization/],
     ["a secret in a header after an argument's =", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--header=X-API-Key: abc"] } } } }), /args have X-API-Key/],
+    ["a secret in a header with no space", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["-H", "X-API-Key:abc"] } } } }), /args have X-API-Key/],
     ["a password in an address among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["postgresql://u:abc@h/db"] } } } }), /args have a password/],
     ["a password in an address in env", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", env: { DATABASE_URL: "postgresql://u:abc@h/db" } } } } }), /env DATABASE_URL looks like a secret/],
     ["a secret in an address after an argument's =", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--url=https://a.example/?accessToken=abc"] } } } }), /args have accessToken/],
@@ -502,7 +503,7 @@ describe("when this host's files are in trouble", () => {
 
   it("settings that only sound secret are fine", () => {
     const env = { MAX_TOKENS: "4096", TOKENIZER: "x", API_KEY_FILE: "${PLUGIN_DATA}/key", CREDENTIALS_FILE: "${PLUGIN_DATA}/c.json" };
-    const args = ["--max-tokens=4096", "--credentials", "${PLUGIN_DATA}/c.json", "--token", "--quiet", "--api-key-env=CRM_KEY", "--cookies=false", "--no-secrets", "./dir", "--allow-cookies", "server.js", "C:/tools/x", "localhost:8080", "https://me@a.example/", "--url=https://a.example/?page=two", "https://a.example/secret?page=two"];
+    const args = ["--max-tokens=4096", "--credentials", "${PLUGIN_DATA}/c.json", "--token", "--quiet", "--api-key-env=CRM_KEY", "--cookies=false", "--scopes=secrets:read", "--scope", "cookies:read", "secret-scanner:1.2", "--no-secrets", "./dir", "--allow-cookies", "server.js", "C:/tools/x", "localhost:8080", "https://me@a.example/", "--url=https://a.example/?page=two", "https://a.example/secret?page=two"];
     expect(() => loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { command: "node", args, env } } } }), "added", tempDir())).not.toThrow();
   });
 

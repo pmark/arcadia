@@ -274,10 +274,11 @@ const PLUGIN_FOLDER = /^\$\{PLUGIN_(?:ROOT|DATA)\}/;
 /** A value that should never sit in a plugin's files, told by its name. A number, or a path in the plugin's own folders, isn't one. */
 const SECRET_NAME = /(?:^|[-_])token$|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
 const looksSecret = (key: string, value: unknown): boolean => (SECRET_NAME.test(key) || /[a-z]Token$/.test(key)) && typeof value === "string" && !/^(?:\d*|true|false)$/i.test(value) && !PLUGIN_FOLDER.test(value);
-/** What names a secret written inside a longer value, an address or a "Name: value" header, or null. */
-function secretWithin(value: string): string | null {
-  const [, header, words] = /^\s*([A-Za-z0-9-]{1,80}):(?!\/\/)\s*(\S.*)$/.exec(value) ?? [];
-  if (header && (header.toLowerCase() === "authorization" || looksSecret(header, words))) return header;
+const HEADER_FLAG = /^(?:-H|--?headers?)$/;
+/** What names a secret written inside a longer value, an address or a "Name: value" header, or null. Without a space, as in the scope "secrets:read", it is a header only after a header flag. */
+function secretWithin(value: string, flag = ""): string | null {
+  const [, header, space, words] = /^\s*([A-Za-z0-9-]{1,80}):(?!\/\/)(\s*)(\S.*)$/.exec(value) ?? [];
+  if (header && (space || HEADER_FLAG.test(flag) || header.toLowerCase() === "authorization") && (header.toLowerCase() === "authorization" || looksSecret(header, words))) return header;
   if (!URL.canParse(value)) return null;
   const at = new URL(value);
   if (at.password) return "a password";
@@ -289,7 +290,7 @@ const PLAIN_FLAG = /^-*(?:no|allow|disable|enable)-|-(?:env|env-var|file|path|di
 function secretInArgs(args: string[]): string | null {
   for (const [i, arg] of args.entries()) {
     const [, key, value] = /^(-{0,2}[A-Za-z0-9_.-]+)=(.*)$/.exec(arg) ?? [];
-    const within = secretWithin(arg) ?? (key ? secretWithin(value) : null);
+    const within = secretWithin(arg, args[i - 1]) ?? (key ? secretWithin(value, key) : null);
     if (within) return within;
     if (key && !PLAIN_FLAG.test(key) && looksSecret(key, value)) return key;
     const next = args[i + 1];
