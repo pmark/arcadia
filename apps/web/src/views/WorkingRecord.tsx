@@ -73,22 +73,30 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
   const [device, setDevice] = useState<KeptRecord | null>(() => keptRecord(focus, ordinary));
   // The host's look, read before this opening decides whether it is a return; undefined while reading.
   const [host, setHost] = useState<LastLook | null | undefined>(() => (source.lastLook ? undefined : null));
+  // The host's look when it came after LOOK_WAIT_MS, once this opening had gone on without it.
+  const [late, setLate] = useState<LastLook | null>(null);
   const [returning, setReturning] = useState(() => !!returnedAt);
   const [left, setLeft] = useState<Seen | null>(null);
   // Set in the same update as returning, so nothing is kept before the return is decided.
   const [ready, setReady] = useState(false);
   // While a return is being checked, nothing is kept: a keep would restamp the look being compared.
   const checking = useRef(false);
+  // The operator pressed Back on it: a late answer must not bring the return back.
+  const resumed = useRef(false);
 
   useEffect(() => {
     if (!source.lastLook) return;
     let live = true;
+    let waiting = true;
     source.lastLook({ kind, id, project: slug }).then(
-      (look) => { if (live) setHost(look ?? null); },
-      () => { if (live) setHost(null); }
+      (look) => { if (live) (waiting ? setHost : setLate)(look ?? null); },
+      () => { if (live) setHost((now) => now ?? null); }
     );
     // A host that doesn't answer mustn't hold up this device's snapshot.
-    const timer = setTimeout(() => { if (live) setHost((now) => (now === undefined ? null : now)); }, LOOK_WAIT_MS);
+    const timer = setTimeout(() => {
+      waiting = false;
+      if (live) setHost((now) => (now === undefined ? null : now));
+    }, LOOK_WAIT_MS);
     return () => { live = false; clearTimeout(timer); };
   }, [source, kind, id, slug]);
 
@@ -99,6 +107,15 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
     if (!returnedAt && isReturn(seen?.look ?? null, Date.now())) setReturning(true);
     setReady(true);
   }, [ready, host, device, returnedAt]);
+
+  // A slow host's answer still counts when it is the later look.
+  useEffect(() => {
+    if (!ready || !late) return;
+    setLate(null);
+    if (resumed.current || (left && laterLook<Look>(late, left.look) !== late)) return;
+    setLeft({ look: late, from: "host" });
+    if (!returnedAt && isReturn(late, Date.now())) setReturning(true);
+  }, [ready, late, left, returnedAt]);
 
   useEffect(() => {
     let live = true;
@@ -219,7 +236,7 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
     changes: since.changes,
     unknown: since.unknown,
     settled,
-    back: () => setReturning(false),
+    back: () => { resumed.current = true; setReturning(false); },
     beside: input ? besideRef(input) : null,
     readIdeas: () => setIdeasRead((n) => n + 1)
   };
