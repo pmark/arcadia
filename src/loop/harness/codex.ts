@@ -20,7 +20,7 @@ import { artifactsEnabled } from "../artifacts.js";
 import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
 import { asksDirOf, permitWaitMinutes, workerAsksEnabled } from "../permit.js";
 import { saysUsageLimit } from "./limits.js";
-import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
+import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 import { codexEventUsage } from "./usage.js";
 import type { AttemptUsage } from "../types.js";
@@ -297,12 +297,12 @@ export const codexHarness: HarnessAdapter = {
       if (asksDir) mkdirSync(asksDir, { recursive: true });
       const waitMinutes = permitWaitMinutes(context.env);
       const policy = {
-        allow: [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
+        allow: context.scheduled ? SCHEDULED_WORKER_READS : [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
         deny: [...DEFAULT_WORKER_DENY],
         ask: [...DEFAULT_WORKER_ASK],
         asksDir,
         seenFile: path.join(context.runDir, GUARD_SEEN),
-        alwaysFile: path.join(context.runDir, "guard-always.json"),
+        alwaysFile: context.scheduled ? undefined : path.join(context.runDir, "guard-always.json"),
         waitMinutes,
         deadline: context.deadline.toISOString()
       };
@@ -329,7 +329,7 @@ export const codexHarness: HarnessAdapter = {
     const browser = isolatedBrowserOverrides([readCodexConfig(path.join(codexHome(context.env), "config.toml")), readCodexConfig(path.join(context.cwd, ".codex", "config.toml"))]);
     writeFileSync(path.join(context.runDir, BROWSER_FILE), `${JSON.stringify({ isolated: browser.isolated, servers: browser.servers }, null, 2)}\n`, "utf8");
 
-    const sandboxOff = context.env[CODEX_SANDBOX_ENV] === "off";
+    const sandboxOff = !context.scheduled && context.env[CODEX_SANDBOX_ENV] === "off";
     const commonDir = sandboxOff ? null : gitCommonDir(context.cwd);
     const worktreeDir = sandboxOff ? null : gitWorktreeDir(context.cwd, commonDir);
     const argv = [

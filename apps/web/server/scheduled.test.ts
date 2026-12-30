@@ -1,0 +1,60 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { LoopApi } from "../../../src/loop/api.ts";
+import { SCHEDULE_QUESTION } from "../../../src/loop/recurringTime.ts";
+import { ROUTES } from "../src/contract/routes.ts";
+import { createCoordinatorChat } from "./coordinator.ts";
+import { ConversationStore, createLoopSource } from "./loopSource.ts";
+import { endedAttempts } from "./taskReports.ts";
+
+it("schedules from the actual conversation turn, clarifies once, and lists and stops from host records", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-chat-schedule-"));
+  try {
+    let at = new Date("2026-12-28T16:00Z");
+    const now = () => at;
+    const api = new LoopApi(dir, { ARCADIA_LOOP: "1" }, now);
+    api.registerProject({ slug: "shop", title: "Shop", repoPath: dir });
+    api.registerProject({ slug: "studio", title: "Studio", repoPath: dir });
+    const conversationsDir = join(dir, "conversations");
+    const source = createLoopSource(api, { conversationsDir });
+    const log = new ConversationStore(conversationsDir);
+    const chat = createCoordinatorChat({ source, log, now, runtime: { async *turn() { yield { kind: "error", message: "Schedules must use the actual operator words." }; } } });
+    const turn = async (slug: string, text: string) => {
+      let wire = "";
+      const res = Object.assign(new EventEmitter(), {
+        writableEnded: false, writableFinished: false, setHeader() {}, flushHeaders() {},
+        write(chunk: string) { wire += chunk; return true; }, end() { res.writableEnded = res.writableFinished = true; }
+      });
+      await chat.stream(slug, text, {} as IncomingMessage, res as unknown as ServerResponse);
+      expect(res.writableEnded).toBe(true);
+      return wire;
+    };
+    expect(await turn("shop", "Every Monday, check the App Store listing")).toContain("9:00 AM PST");
+    expect(await turn("studio", "remind me later")).toContain(SCHEDULE_QUESTION);
+    expect(await ROUTES.scheduledWork.call(source)).toHaveLength(1);
+    expect(await turn("studio", "Friday at 4 pm")).toContain("4:00 PM PST");
+    const rows = await ROUTES.scheduledWork.call(source);
+    expect(rows).toEqual([expect.objectContaining({ project: "shop", cadence: "weekly" }), expect.objectContaining({ project: "studio", reminder: true })]);
+    api.setEnabled(true);
+    at = new Date("2026-12-28T18:00Z");
+    const deps = { provider: "claude", quietNow: () => false, spendCheck: () => ({ ok: true as const }), launcher: {
+      name: "test worker", start: async () => ({ id: "test-worker" }), poll: async () => ({ kind: "done" as const, summary: "No change." })
+    } };
+    await api.pollWorkers(deps);
+    await api.pollWorkers(deps);
+    const project = await source.project("shop");
+    expect(project.tasks[0]?.status).toBe("done");
+    expect(project.plans[0]?.closeout).toBeUndefined();
+    expect(endedAttempts(project)).toEqual([]);
+    expect(await source.cards({ project: "shop" })).toEqual([]);
+    const [job] = rows;
+    await ROUTES.stopSchedule.call(source, { slug: job.project, id: job.id });
+    expect(new LoopApi(dir, {}, now).scheduledWork()[0]).toMatchObject({ stopped: true, nextAt: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

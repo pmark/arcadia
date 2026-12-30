@@ -26,6 +26,7 @@ import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
 import { GENERAL_KEY, GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
+import { readSchedule, SCHEDULE_QUESTION } from "../../../src/loop/recurringTime.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
@@ -461,7 +462,17 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const parts: MessagePart[] = [{ kind: "text", text }];
         if (about) parts.push({ kind: "about", about });
         // Every message of the turn knows its thread: what the operator asked about, else where the router files it, else General.
-        const routed = about || skin ? null : await routeTurn(slug, text);
+        const zone = project.settings.timeZone ?? "America/Los_Angeles";
+        const schedule = opts.source.captureSchedule && readSchedule(text, now(), zone);
+        const currentThread = about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
+        const prior = thread.filter((message) => threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC }) === threadKey(currentThread) && message.from.kind !== "system").slice(-2);
+        const [original, question] = prior;
+        const originalWords = original?.parts.find((part) => part.kind === "text")?.text;
+        const clarification = !(schedule && "time" in schedule) && opts.source.captureSchedule && original?.from.kind === "operator" && originalWords && question?.from.kind === "persona" &&
+          question.parts.some((part) => part.kind === "text" && part.text === SCHEDULE_QUESTION)
+          ? readSchedule(originalWords, now(), zone, text) : null;
+        const followsSchedule = clarification && "time" in clarification;
+        const routed = about || skin || schedule || followsSchedule ? null : await routeTurn(slug, text);
         const turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
         const began: string[] = [];
@@ -494,7 +505,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
           awayMinutes: awayMinutes(thread, now())
         };
-        const { final, failed } = await run(turn, (ev) => {
+        const scheduled = schedule || followsSchedule ? opts.source.captureSchedule?.(slug, followsSchedule ? original.id : said.id, followsSchedule ? originalWords! : text, followsSchedule ? text : undefined) : null;
+        if (scheduled) emit(res, { kind: "delta", text: scheduled });
+        const { final, failed } = scheduled ? { final: scheduled, failed: null } : await run(turn, (ev) => {
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
@@ -532,7 +545,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (answered && visionBrief && !abort.signal.aborted) opts.source.acknowledgeVisionBrief?.(visionBrief.occurrences);
         recordOutputs(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
-        if (answered && sessions.get(slug)) sessions.markSeen(slug, said.id, memory.hash);
+        if (answered && !scheduled && sessions.get(slug)) sessions.markSeen(slug, said.id, memory.hash);
         if (!res.writableEnded) {
           emit(res, answered ? { kind: "reply", message: reply } : { kind: "error", message: failed ?? "no reply", reply });
           res.end();

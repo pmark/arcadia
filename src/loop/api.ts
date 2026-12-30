@@ -259,6 +259,8 @@ function takeBack(step: BoardStep, moved: DayFitRecord["moved"][number]): void {
   if (moved.cameBack) step.cameBack = moved.cameBack;
 }
 
+import { saveSchedule, scheduledWork, stopSchedule, type ScheduledWork } from "./recurring.js";
+
 export class LoopApi {
   readonly store: LoopStore;
   private readonly waits: WaitClock;
@@ -1937,7 +1939,19 @@ export class LoopApi {
     return runTick(this.workerDeps(deps));
   }
 
-  /** Polls running workers and settles merges; starts nothing, so it runs whatever the switches say. Null while a tick holds the lock. */
+  captureSchedule(slug: string, requestId: string, words: string, clarification?: string): string | null {
+    return saveSchedule(this.store, slug, requestId, words, this.clock(), clarification);
+  }
+
+  scheduledWork(): ScheduledWork[] {
+    return this.store.listProjectSlugs().flatMap((slug) => scheduledWork(this.store.requireProject(slug)));
+  }
+
+  stopSchedule(slug: string, id: string): void {
+    stopSchedule(this.store, slug, id, this.clock());
+  }
+
+  /** Polls running workers and settles merges with either switch state; admits due schedules only with the loop on. */
   pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
     return pollWorkers(this.workerDeps(deps));
   }

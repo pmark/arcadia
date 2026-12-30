@@ -74,6 +74,14 @@ The Mac can sleep, and the app or the timer can stop at any moment. Every step i
 - **A retry builds on what's there.** A fresh worker for a task starts from the previous attempt's branch (for a resumed attempt, the branch of the attempt it continued) when that branch has commits the checkout lacks, and its brief says so: push to the pull request the earlier attempt opened instead of opening another.
 - **Merges settle once.** A pull request that has merged clears from its task the next time it's read, however many polls see it; a merge that finds the pull request already merged counts as done.
 
+## Scheduled work
+
+Rowan can save a daily or weekly request or a dated reminder from the operator's Project conversation. Say “Every Monday, check the App Store listing” or “Remind me Friday at 4 PM.” A weekday or date without a time means 9 AM in the Project's time zone. Rowan asks once when the time is unclear and can take a time answer in the same thread. At a fall clock change, the first occurrence of a repeated wall time is used. At a spring change, a time in the gap moves forward by the gap.
+
+The installed app's worker watch and `arcadia loop tick` share the tick lock. They check due schedules only with `ARCADIA_LOOP=1`, the Loop switch on and OFF clear. Pause, project caps, quiet nights, focus and off duty can defer the occurrence. A job becomes an ordinary task, one scheduled run at a time across Projects. A claim advances to the next wall time after it starts, so several missed times make one catch-up run. Reminders make an ordinary card without model inference. Cards follow the usual interruption and digest rules. A checked result of “No change.” is saved without a card. A worker gets read tools for checks and no standing permission for other tools. Each requested consequential action needs its own card.
+
+Projects › Scheduled work (`#/scheduled`) reads the host's records. Stop clears future times and leaves an already-started task in its usual place. An installed beta picks up this feature once a checked main revision containing it is promoted to beta. A dev installation picks it up when its normal app update loads that revision.
+
 ## Timer and Discord digest
 
 Both are off by default.

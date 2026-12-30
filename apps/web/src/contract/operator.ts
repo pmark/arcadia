@@ -493,6 +493,7 @@ export interface TaskProgress {
 
 export interface LoopTask {
   id: string;
+  scheduleId?: string;
   planId: string;
   title: string;
   acceptance: string[];
@@ -1465,7 +1466,14 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
+export type { ScheduledWork } from "../../../../src/loop/recurring.ts";
+import type { ScheduledWork } from "../../../../src/loop/recurring.ts";
+
 export interface OperatorSource {
+  scheduledWork?(): Promise<ScheduledWork[]>;
+  stopSchedule?(slug: string, id: string): Promise<void>;
+  /** Host-only. The conversation supplies the operator's actual turn, never a model-produced schedule. */
+  captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
   protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   changeFocusInterruption?(change: import("../../../../src/loop/focusFirewall.ts").FocusInterruptionChange): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   resumeStep?(): Promise<{ code: string; title: string } | null>;

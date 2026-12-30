@@ -51,6 +51,9 @@ export const DEFAULT_WORKER_ALLOW = [
   "Bash(arcadia agent-ask vision:*)"
 ];
 
+/** A schedule can delegate these reads. All other tools need an individual decision. */
+export const SCHEDULED_WORKER_READS = ["Read", "Glob", "Grep", "WebFetch", "WebSearch"];
+
 /** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
 export const DEFAULT_WORKER_DENY = [
   "Bash(gh pr merge:*)",

@@ -28,6 +28,7 @@ export interface HarnessLaunchContext {
   cwd: string;
   /** The task's own extra allow rules, already cleaned. */
   allowTools: string[];
+  scheduled?: boolean;
   /** The session to start (a fresh id the launcher picked) or resume; null when the harness names its own. */
   session: { id: string; resume: boolean } | null;
   /** The project wants auto mode: routine steps approved without a card (permit.ts workerAutoMode). */
