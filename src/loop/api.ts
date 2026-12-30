@@ -102,6 +102,7 @@ import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type 
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, recordReleaseHealth, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
 import { customerPagesProblem } from "./customerPages.js";
+import { productUsage, usageSourcesProblem, type ProductUsage } from "./productUsage.js";
 import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
@@ -1199,6 +1200,10 @@ export class LoopApi {
       const problem = customerPagesProblem(settings.customerPages);
       if (problem) throw new Error(problem);
     }
+    if (settings.usage !== undefined) {
+      const problem = usageSourcesProblem(settings.usage);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
@@ -1229,6 +1234,17 @@ export class LoopApi {
 
   productHealth() {
     return readProductHealth(this.store.stateDir);
+  }
+
+  /**
+   * Whether people find, use and buy one Project's live product, from the
+   * reports this host already keeps (productUsage.ts) and the public ratings
+   * the health check saved. Reads files only.
+   */
+  productUsage(slug: string): ProductUsage {
+    const project = this.store.requireProject(slug);
+    const { releases, customerPages, usage } = project.settings;
+    return productUsage([{ slug, title: project.title, releases, customerPages, usage }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
   }
 
   productRecoveries(project?: string) {

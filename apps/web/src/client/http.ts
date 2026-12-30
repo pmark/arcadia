@@ -229,6 +229,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     changeSchedule: (slug, id, change) => call("changeSchedule", { slug, id }, {}, change).then(() => undefined),
     stopSchedule: (slug, id) => call("stopSchedule", { slug, id }).then(() => undefined),
     releases: () => call("releases"),
+    usage: (slug) => call("usage", { slug }),
     draftPlan: (slug, draft) => call("draftPlan", { slug }, {}, draft),
     revisePlan: (slug, id, revision) => call("revisePlan", { slug, id }, {}, revision),
     setPaused: (slug, paused) => call("setPaused", { slug }, {}, { paused }),

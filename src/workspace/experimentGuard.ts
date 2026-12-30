@@ -171,6 +171,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "loop plugin off": LOOP_STATE,
   "loop plugin remove": LOOP_STATE,
   "loop releases pages": LOOP_STATE,
+  "loop releases usage": LOOP_STATE,
   // Listing also refreshes the session registry on disk.
   "loop sessions list": LOOP_STATE,
   "loop sessions watch": LOOP_STATE,

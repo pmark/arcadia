@@ -70,6 +70,7 @@ import {
 import { fixtureBoard } from "./board.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
 import { fixtureReleases } from "./releases.ts";
+import { fixtureUsage } from "./usage.ts";
 import { fixtureDirectSessions } from "./directSessions.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 import { FIXTURE_ICONS, fixtureIconDataUrl, type FixtureIcon } from "./icons.ts";
@@ -924,6 +925,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     velocity: (slug) => wait(fixtureVelocity(slug, get(slug).title, pacificDay(now()))),
     portfolioVelocity: () => wait(fixturePortfolioVelocity(pacificDay(now()))),
     releases: () => wait(fixtureReleases(pacificDay(now()))),
+    usage: (slug) => wait(fixtureUsage(slug, get(slug).title, pacificDay(now()))),
     doc: (slug, path) => {
       get(slug);
       const body = fixtureDoc(slug, path);

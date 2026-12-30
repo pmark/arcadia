@@ -3,7 +3,8 @@ import path from "node:path";
 import { raiseCard } from "./cards.js";
 import { customerPageProblem, type CustomerPage } from "./customerPages.js";
 import { localDay, loopGate, projectCap } from "./rails.js";
-import { channelOf, findVersion, readReleaseChecks, readReleaseRecord, recordFile as releaseFile, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
+import { channelOf, findVersion, readReleaseChecks, readReleaseRecord, recordFile as releaseFile, type AppReading, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
+import { addRatingSample, type RatingSample } from "./productUsage.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
 import type { LoopProject, OutageInvestigation } from "./types.js";
 
@@ -29,6 +30,8 @@ export interface HealthRecord {
   appsSeen?: string[];
   /** App Store channels a release check looked for and found no listing, so one later look-up that fails doesn't undo it. */
   appsAbsent?: string[];
+  /** Each listed app's public rating, the latest of each week, four weeks (productUsage.ts). */
+  ratings?: Record<string, RatingSample[]>;
 }
 
 const recordFile = (stateDir: string) => path.join(stateDir, "product-health.json");
@@ -57,10 +60,12 @@ const healthWatches = (project: ReleaseProject): HealthWatch[] => [
   ...project.releases ?? [], ...project.customerPages?.map((page) => ({ ...page, kind: "page" as const })) ?? []
 ];
 
-async function problemWith(watch: HealthWatch, readers: ReleaseReaders): Promise<string | null> {
+async function problemWith(watch: HealthWatch, readers: ReleaseReaders, seen?: (reading: AppReading) => void): Promise<string | null> {
   try {
     if (watch.kind === "app-store") {
-      return await readers.app(watch.bundleId, watch.country ?? "us") ? null : MISSING;
+      const reading = await readers.app(watch.bundleId, watch.country ?? "us");
+      if (reading) seen?.(reading);
+      return reading ? null : MISSING;
     }
     const response = await readers.site(watch.url);
     const { status, body } = response;
@@ -127,10 +132,11 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
   const { stateDir } = store;
   const watches = projects.flatMap((project) => healthWatches(project).map((watch) => ({ project: project.slug, watch })));
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
-    const found = await problemWith(watch, readers);
+    let rating: AppReading["rating"];
+    const found = await problemWith(watch, readers, (reading) => { rating = reading.rating; });
     const control = CONTROL_SITES.find((url) => watch.kind === "app-store" || new URL(watch.url).hostname.replace(/\.+$/, "") !== new URL(url).hostname)!;
     const page = watch.kind === "page" ? { expectation: expectationOf(watch), problem: found } : undefined;
-    return { project, channel: healthChannel(watch), page, app: watch.kind === "app-store", found, control };
+    return { project, channel: healthChannel(watch), page, app: watch.kind === "app-store", found, control, rating };
   }));
   const needed = new Set(samples.filter((sample) => sample.found !== null).map((sample) => sample.control));
   const controls = new Map(await Promise.all([...needed].map(async (url) => [url, await connected(url, readers.site)] as const)));
@@ -153,6 +159,11 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
     const appsSeen = [...new Set([...(record.appsSeen ?? []), ...listed, ...legacy])];
     if (!record.appsSeen || appsSeen.length !== record.appsSeen.length) {
       record.appsSeen = appsSeen;
+      changed = true;
+    }
+    for (const { channel, rating } of samples) {
+      if (!rating) continue;
+      record.ratings = { ...record.ratings, [channel]: addRatingSample(record.ratings?.[channel], now, rating) };
       changed = true;
     }
     for (const [key, check] of Object.entries(record.checks)) {

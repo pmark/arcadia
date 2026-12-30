@@ -25,6 +25,7 @@ import { ProjectVelocity } from "./Velocity.tsx";
 import { LibraryList } from "./Library.tsx";
 import { SettingsView } from "./Settings.tsx";
 import { ProjectSite } from "./ProjectSite.tsx";
+import { ProductUsage } from "./Usage.tsx";
 
 export type FullProject = LoopProject & { brand: Brand | null; icon?: string | null };
 
@@ -163,6 +164,8 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
           {tab === "library" && <LibraryList slug={slug} people={crew} project={p} />}
           {tab === "history" && <History project={p} people={crew} />}
           {tab === "velocity" && <ProjectVelocity slug={slug} />}
+          {/* Who finds, uses and buys it, beside how fast it ships. Nothing for a Project with no live product. */}
+          {tab === "velocity" && <ProductUsage slug={slug} />}
           {tab === "settings" && <SettingsView project={p} row={row} field={field} />}
           {tab === "site" && <ProjectSite slug={slug} />}
         </aside>
