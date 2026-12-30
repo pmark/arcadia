@@ -15,7 +15,7 @@ import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries
 import { randomUUID } from "node:crypto";
 import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
 import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard, workBoardWouldChange } from "./workInputs.js";
-import { WaitClock, type WaitTiming } from "./waitClock.js";
+import { WaitClock, type WaitMemory, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -258,6 +258,8 @@ function takeBack(step: BoardStep, moved: DayFitRecord["moved"][number]): void {
   if (step.parkedTimes === 0) delete step.parkedTimes;
   if (moved.cameBack) step.cameBack = moved.cameBack;
 }
+
+export interface ReadContext { stateDir: string; env: NodeJS.ProcessEnv; now: Date; waits: WaitMemory }
 
 export class LoopApi {
   readonly store: LoopStore;
@@ -2060,9 +2062,14 @@ export class LoopApi {
     return workBoardWouldChange(this.store.stateDir, now, damaged, this.dueChanges(projects, now));
   }
 
-  /** What another thread needs to read the same records as this one, at the same moment (apps/web/server/priorityThread.ts). */
-  readContext(): { stateDir: string; env: NodeJS.ProcessEnv; now: Date } {
-    return { stateDir: this.store.stateDir, env: { ...this.env }, now: this.clock() };
+  /** What another thread needs to read the same records as this one, at the same moment (apps/web/server/readThread.ts). */
+  readContext(): ReadContext {
+    return { stateDir: this.store.stateDir, env: { ...this.env }, now: this.clock(), waits: this.waits.memory() };
+  }
+
+  /** What the last wait observation saw, when another thread made it. Null forgets it, as a failed observation does. */
+  adoptWaits(waits: WaitMemory): void {
+    this.waits.adopt(waits);
   }
 
   private bringBoardUpToDate(projects: ReadonlyMap<string, LoopProject>, damaged: ReadonlySet<string>): void {
@@ -2085,13 +2092,30 @@ export class LoopApi {
   board(): BoardView {
     const { projects, damaged } = this.focusProjects();
     this.bringBoardUpToDate(projects, damaged);
+    return this.boardOf(projects, damaged, true);
+  }
+
+  /** The board as it is stored, brought up to date by nobody: for another thread, which only reads (refreshIsDue). */
+  boardAsStored(): BoardView {
+    const { projects, damaged } = this.focusProjects();
+    return this.boardOf(projects, damaged, true);
+  }
+
+  /** The board's steps without their waits and help, which cost a full read of every record. */
+  boardSteps(): BoardView["steps"] {
+    const { projects, damaged } = this.focusProjects();
+    this.bringBoardUpToDate(projects, damaged);
+    return this.boardOf(projects, damaged, false).steps;
+  }
+
+  private boardOf(projects: ReadonlyMap<string, LoopProject>, damaged: ReadonlySet<string>, waits: boolean): BoardView {
     const read = readWorkBoard(this.store.stateDir);
     const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
     for (const step of view.steps) step.selectionRevision = stepSelectionRevision(step, projects.get(step.project) ?? null, view.killed);
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
-    if (steps.length === 0) return view;
+    if (!waits || steps.length === 0) return view;
     const snapshot = this.workSnapshot(steps.map((step) => step.project));
     const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
     for (const step of steps) {

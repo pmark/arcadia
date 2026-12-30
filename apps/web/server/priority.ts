@@ -5,7 +5,7 @@ import type { LoopApiLike } from "./loopSource.ts";
 
 /**
  * The shared order Zen, Project and Focus read (GET /work-priority). Reads only. It reads and compares every record
- * twice (readWorkSnapshot), without a pause, so the app runs it on a thread of its own (priorityThread.ts).
+ * twice (readWorkSnapshot), without a pause, so the app runs it on a thread of its own (readThread.ts).
  */
 export function calculatePriority(api: LoopApiLike, launch: boolean): HostWorkPriority | null {
   const snapshot = api.workSnapshot?.();

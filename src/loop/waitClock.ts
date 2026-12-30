@@ -29,6 +29,9 @@ export interface WaitObservation {
   answeredAt: string | null;
 }
 
+/** What the last observation saw. Kept in memory only; a thread that reads for the app is handed it (LoopApi.readContext). */
+export type WaitMemory = { at: number; eligible: Map<string, string>; confirmed: Set<string> } | null;
+
 interface Record {
   start: number;
   intervals: [number, number][];
@@ -38,10 +41,19 @@ type Ledger = { [id: string]: Record };
 
 export class WaitClock {
   private readonly file: string;
-  private previous: { at: number; eligible: Map<string, string>; confirmed: Set<string> } | null = null;
+  private previous: WaitMemory = null;
 
   constructor(stateDir: string) {
     this.file = join(stateDir, "request-waits.json");
+  }
+
+  memory(): WaitMemory {
+    return this.previous;
+  }
+
+  /** Takes over what another clock on the same history last observed. */
+  adopt(memory: WaitMemory): void {
+    this.previous = memory;
   }
 
   invalidate(): void {

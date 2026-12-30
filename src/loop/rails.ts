@@ -27,10 +27,15 @@ export function loopGate(store: LoopStore, env: NodeJS.ProcessEnv = process.env)
   return { state: "on" };
 }
 
+/** One formatter per time zone: making one costs far more than using it, and the board asks for the day once per task. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+
 /** The calendar day (YYYY-MM-DD) in a time zone; the daily cap resets at that zone's midnight. */
 export function localDay(now: Date, timeZone = "America/Los_Angeles"): string {
   try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+    let format = dayFormats.get(timeZone);
+    if (!format) dayFormats.set(timeZone, format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }));
+    return format.format(now);
   } catch {
     return now.toISOString().slice(0, 10);
   }
