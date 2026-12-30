@@ -209,6 +209,14 @@ describe("Claude Code adapter", () => {
     expect(launch.argv).toContain("--permission-prompt-tool");
     expect(launch.argv).toContain("--settings");
   });
+
+  it("isolates scheduled Claude runs from ambient settings and MCP servers", () => {
+    const { argv } = claudeHarness.launch({ ...context(tempDir(), gitRepo()), scheduled: true });
+    const sources = argv.indexOf("--setting-sources");
+    expect(sources).toBeGreaterThan(0);
+    expect(argv[sources + 1]).toBe("");
+    expect(argv).toContain("--strict-mcp-config");
+  });
 });
 
 describe("Codex adapter", () => {

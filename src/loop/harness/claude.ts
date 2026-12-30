@@ -98,7 +98,7 @@ export const claudeHarness: HarnessAdapter = {
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
     }
-    if (context.scheduled) extra.push("--settings-sources", "", "--strict-mcp-config");
+    if (context.scheduled) extra.push("--setting-sources", "", "--strict-mcp-config");
     let alsoDeny: readonly string[] = [];
     let notes = false;
     try {
