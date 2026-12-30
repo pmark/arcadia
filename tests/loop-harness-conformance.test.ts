@@ -210,8 +210,9 @@ describe("Claude Code adapter", () => {
     expect(launch.argv).toContain("--settings");
   });
 
-  it("isolates scheduled Claude runs from ambient settings and MCP servers", () => {
+  it("keeps scheduled Claude runs out of acceptEdits and isolates ambient settings and MCP servers", () => {
     const { argv } = claudeHarness.launch({ ...context(tempDir(), gitRepo()), scheduled: true });
+    expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("default");
     const sources = argv.indexOf("--setting-sources");
     expect(sources).toBeGreaterThan(0);
     expect(argv[sources + 1]).toBe("");

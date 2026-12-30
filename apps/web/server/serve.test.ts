@@ -17,6 +17,9 @@ function loop() {
   return { api, stateDir };
 }
 
+/** The PR sweep reads the portfolio, whose first read waits for the reading thread to start: about half a second, more on a busy machine. */
+const THREAD_STARTS = { timeout: 15_000 };
+
 describe("arcadia loop serve", () => {
   it("holds off a supervised restart until the worker poll has saved its receipts", async () => {
     const { api, stateDir } = loop();
@@ -116,7 +119,7 @@ describe("arcadia loop serve", () => {
         prFlow: { pull: true, everyMinutes: 10, list: async () => [] }
       });
       try {
-        await vi.waitFor(() => expect(pull).toHaveBeenNthCalledWith(2, later));
+        await vi.waitFor(() => expect(pull).toHaveBeenNthCalledWith(2, later), THREAD_STARTS);
         expect(pull).toHaveBeenNthCalledWith(1, first);
         expect(log).toHaveBeenCalledWith(expect.stringContaining("restart check failed"));
       } finally {
@@ -142,7 +145,7 @@ describe("arcadia loop serve", () => {
       await vi.waitFor(() => {
         expect(flowQuiet).toHaveBeenCalled();
         expect(watchQuiet).toHaveBeenCalled();
-      });
+      }, THREAD_STARTS);
     } finally {
       await new Promise((r) => served.server.close(r));
     }

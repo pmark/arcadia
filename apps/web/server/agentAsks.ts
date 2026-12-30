@@ -126,6 +126,29 @@ export interface AskCards {
   source<T extends OperatorSource>(source: T): T;
 }
 
+/** The api, with these Ask cards added to every card list and count. */
+export function withAskCards<T extends LoopApiLike>(api: T, { cards, matching }: Pick<AskCards, "cards" | "matching">): T {
+  const listCards: LoopApiLike["listCards"] = (query) => [...api.listCards(query), ...matching(query)];
+  const withTiming = api.cardsWithWaitTiming?.bind(api);
+  const withAskCounts = (list: ReturnType<LoopApiLike["listProjects"]>) => {
+    const extra = new Map<string, number>();
+    for (const card of cards()) extra.set(card.project, (extra.get(card.project) ?? 0) + 1);
+    return list.map((p) => (extra.has(p.slug) ? { ...p, openCards: p.openCards + extra.get(p.slug)! } : p));
+  };
+  const listProjects: LoopApiLike["listProjects"] = () => withAskCounts(api.listProjects());
+  const readable = api.readableProjects?.bind(api);
+  return new Proxy(api, {
+    get(target, key, receiver) {
+      if (key === "listCards") return listCards;
+      if (key === "cardsWithWaitTiming" && withTiming) return (query?: { project?: string; open?: boolean; limit?: number }) => [...withTiming(query), ...matching(query)];
+      if (key === "listProjects") return listProjects;
+      if (key === "readableProjects" && readable) return () => withAskCounts(readable());
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    }
+  });
+}
+
 export function createAskCards(opts: AskCardsOptions): AskCards {
   const now = opts.now ?? (() => new Date());
   const windowDays = opts.windowDays ?? DEFAULT_WINDOW_DAYS;
@@ -168,27 +191,7 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
     cards,
     matching,
     settling: () => settling.size,
-    api<T extends LoopApiLike>(api: T): T {
-      const listCards: LoopApiLike["listCards"] = (query) => [...api.listCards(query), ...matching(query)];
-      const withTiming = api.cardsWithWaitTiming?.bind(api);
-      const withAskCounts = (list: ReturnType<LoopApiLike["listProjects"]>) => {
-        const extra = new Map<string, number>();
-        for (const card of cards()) extra.set(card.project, (extra.get(card.project) ?? 0) + 1);
-        return list.map((p) => (extra.has(p.slug) ? { ...p, openCards: p.openCards + extra.get(p.slug)! } : p));
-      };
-      const listProjects: LoopApiLike["listProjects"] = () => withAskCounts(api.listProjects());
-      const readable = api.readableProjects?.bind(api);
-      return new Proxy(api, {
-        get(target, key, receiver) {
-          if (key === "listCards") return listCards;
-          if (key === "cardsWithWaitTiming" && withTiming) return (query?: { project?: string; open?: boolean; limit?: number }) => [...withTiming(query), ...matching(query)];
-          if (key === "listProjects") return listProjects;
-          if (key === "readableProjects" && readable) return () => withAskCounts(readable());
-          const value = Reflect.get(target, key, receiver);
-          return typeof value === "function" ? value.bind(target) : value;
-        }
-      });
-    },
+    api: (api) => withAskCards(api, { cards, matching }),
     source<T extends OperatorSource>(source: T): T {
       const answerCard = source.answerCard.bind(source);
       source.answerCard = async (cardId: string, input: CardAnswerInput) => {
