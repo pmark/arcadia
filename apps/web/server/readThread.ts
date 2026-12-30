@@ -13,15 +13,14 @@
  * a running worker's CPU sample (src/loop/busy.ts) and the milestone events
  * (src/loop/visionCheckpoint.ts, under a file lock).
  */
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 import type { LoopApi, ReadContext } from "../../../src/loop/api.ts";
 import type { TriageView } from "../../../src/loop/triage.ts";
 import type { WaitMemory } from "../../../src/loop/waitClock.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { OperatorError, type DecisionCard, type Portfolio, type SystemWeather } from "../src/contract/operator.ts";
 import { calculatePriority } from "./priority.ts";
+import { createWorkerLine, spawnReader, ThreadLost } from "./workerLine.ts";
 
 type CardQuery = NonNullable<Parameters<LoopApi["cardsWithWaitTiming"]>[0]>;
 export type Read =
@@ -65,12 +64,6 @@ export interface ReadThread {
 
 /** Far longer than any read takes, even on a very busy Mac: past it the thread is stuck, and a new one takes over. */
 const STUCK_MS = 60_000;
-/** After this many threads lost in a row the app reads in place, as it did before it had a thread. */
-const MAX_LOST = 3;
-
-/** The thread went away, which says nothing about the records. */
-class ThreadLost extends Error {}
-
 /**
  * One calculation at a time. A request that arrives while one runs shares the next with every other such request:
  * the running one may have read the records before a change that this request must see, such as the operator's own answer.
@@ -94,72 +87,15 @@ export function shareNext<T>(run: () => Promise<T>): () => Promise<T> {
   };
 }
 
-function spawn(): Worker {
-  // tsx is registered inside the thread first, as the usage poller's thread does (src/commands/worker.ts):
-  // `--import` in a thread's execArgv doesn't install the loader there.
-  const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm/api")).href;
-  const entry = new URL("./readWorker.ts", import.meta.url).href;
-  const thread = new Worker(`import(${JSON.stringify(loader)}).then((api) => { api.register(); return import(${JSON.stringify(entry)}); });`, { eval: true, execArgv: [] });
-  // The app may close while the thread is idle.
-  thread.unref();
-  return thread;
-}
-
 /** Null on a loop that can't be read from another thread: everything is then read in place. */
-export function createReadThread({ api: given, launch, sessions = false, asks = () => [], log, start = spawn }: {
+export function createReadThread({ api: given, launch, sessions = false, asks = () => [], log, start = () => spawnReader("./readWorker.ts") }: {
   api: object; launch: boolean; sessions?: boolean; asks?: () => DecisionCard[]; log: (line: string) => void; start?: () => Worker;
 }): ReadThread | null {
   const api = given as LoopApi;
   if (!api.readContext || !api.adoptWaits || !api.boardAsStored || !api.refreshIsDue) return null;
-  let stopped = false;
-  let lost = 0;
-  let thread: Worker | null = null;
-  let waiting: { resolve: (answer: ReadAnswer) => void; reject: (error: Error) => void } | null = null;
-
-  const ready = (): Worker => {
-    if (thread) return thread;
-    const started = start();
-    const gone = (why: string) => {
-      if (thread !== started) return;
-      // The next read starts a new one.
-      thread = null;
-      lost += 1;
-      if (!stopped) log(`The app's reading thread stopped (${why}).${lost >= MAX_LOST ? " It stopped too often, so the app reads in place until it restarts." : ""}`);
-      waiting?.reject(new ThreadLost(why));
-      waiting = null;
-    };
-    started.on("message", (answer: ReadAnswer) => {
-      lost = 0;
-      waiting?.resolve(answer);
-      waiting = null;
-    });
-    started.on("error", (error) => gone(error.message));
-    started.on("exit", (code) => gone(`exited, code ${code}`));
-    return thread = started;
-  };
-
-  const ask = async (read: Read, refreshed: boolean): Promise<ReadAnswer> => {
-    if (lost >= MAX_LOST) throw new ThreadLost("stopped too often");
-    let to: Worker;
-    try {
-      to = ready();
-    } catch (error) {
-      lost += 1;
-      throw new ThreadLost(error instanceof Error ? error.message : String(error));
-    }
-    const ask: ReadAsk = { context: api.readContext(), read, refreshed, asks: isSourceRead(read) ? asks() : [] };
-    let stuck: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await new Promise<ReadAnswer>((resolve, reject) => {
-        waiting = { resolve, reject };
-        to.postMessage(ask);
-        stuck = setTimeout(() => void to.terminate(), STUCK_MS);
-        stuck.unref();
-      });
-    } finally {
-      clearTimeout(stuck);
-    }
-  };
+  const line = createWorkerLine<ReadAsk, ReadAnswer>({ name: "reading thread", start, stuckMs: STUCK_MS, log });
+  const ask = (read: Read, refreshed: boolean): Promise<ReadAnswer> =>
+    line.ask(() => ({ context: api.readContext(), read, refreshed, asks: isSourceRead(read) ? asks() : [] }));
 
   const refresh = () => {
     // The first look on the day a step comes back already offers it.
@@ -171,7 +107,7 @@ export function createReadThread({ api: given, launch, sessions = false, asks = 
   };
 
   const answer = async (read: Read): Promise<unknown> => {
-    if (stopped) throw new Error("The app is closing.");
+    if (line.stopped()) throw new Error("The app is closing.");
     let got: ReadAnswer;
     try {
       got = await ask(read, false);
@@ -180,10 +116,10 @@ export function createReadThread({ api: given, launch, sessions = false, asks = 
         got = await ask(read, true);
       }
     } catch (error) {
-      if (!(error instanceof ThreadLost) || stopped) throw error;
+      if (!(error instanceof ThreadLost) || line.stopped()) throw error;
       // A thread lost while it wrote the wait history may have left its lock, which would hold up the app here.
       // The next observation, half a minute later, carries on.
-      if (read.kind === "waits" && lost < MAX_LOST) throw error;
+      if (read.kind === "waits" && !line.gaveUp()) throw error;
       if (isSourceRead(read)) return null;
       // Slower for everyone else, but the operator still gets an answer.
       if (read.kind === "priority" || read.kind === "board") refresh();
@@ -214,23 +150,17 @@ export function createReadThread({ api: given, launch, sessions = false, asks = 
   const lines = new Map<string, { share: () => Promise<unknown>; open: number }>();
   const shared = async <T>(read: Read): Promise<T> => {
     const key = JSON.stringify(read);
-    let line = lines.get(key);
-    if (!line) lines.set(key, line = { share: shareNext(() => inTurn(read)), open: 0 });
-    line.open += 1;
+    let queue = lines.get(key);
+    if (!queue) lines.set(key, queue = { share: shareNext(() => inTurn(read)), open: 0 });
+    queue.open += 1;
     try {
-      return await line.share() as T;
+      return await queue.share() as T;
     } finally {
-      line.open -= 1;
-      if (line.open === 0) lines.delete(key);
+      queue.open -= 1;
+      if (queue.open === 0) lines.delete(key);
     }
   };
 
-  // Started with the app, so it loads the same version of the code and the first look doesn't wait for it.
-  try {
-    ready();
-  } catch (error) {
-    log(`The app's reading thread didn't start: ${error instanceof Error ? error.message : String(error)}`);
-  }
   return {
     priority: () => shared({ kind: "priority", launch }),
     board: () => shared({ kind: "board" }),
@@ -239,9 +169,6 @@ export function createReadThread({ api: given, launch, sessions = false, asks = 
     observeWaits: () => shared({ kind: "waits" }),
     portfolio: () => shared({ kind: "portfolio", sessions }),
     weather: () => shared({ kind: "weather", sessions }),
-    stop: () => {
-      stopped = true;
-      void thread?.terminate();
-    }
+    stop: line.stop
   };
 }

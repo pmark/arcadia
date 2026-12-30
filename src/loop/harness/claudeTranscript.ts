@@ -31,18 +31,22 @@ export function findTranscript(sessionId: string, configDir: string): string | n
 }
 
 const transcriptPaths = new Map<string, string>();
-/** How long "no transcript here" is kept: looking means a check in every folder, and another agent's session is never found. */
+/**
+ * How long "no transcript here" is kept. Looking means a check in every folder, which has taken seconds on a Mac with thousands,
+ * and another agent's session is never found: each look that finds nothing doubles the wait, up to the longest.
+ */
 const MISSING_TRANSCRIPT_MS = 15_000;
-const missingTranscripts = new Map<string, number>();
+const MISSING_TRANSCRIPT_LONGEST_MS = 8 * 60_000;
+const missingTranscripts = new Map<string, { at: number; keepMs: number }>();
 
 /** findTranscript, remembered per session: where it was found while the file stays there, and briefly that it wasn't (rows read on every poll). */
 export function cachedTranscript(sessionId: string, configDir: string): string | null {
   const key = `${configDir}\0${sessionId}`;
   const known = transcriptPaths.get(key);
   if (known && existsSync(known)) return known;
-  const missedAt = missingTranscripts.get(key);
+  const missed = missingTranscripts.get(key);
   // A clock set back counts as long ago, so it can't keep a transcript hidden.
-  if (missedAt !== undefined && Date.now() >= missedAt && Date.now() - missedAt < MISSING_TRANSCRIPT_MS) return null;
+  if (missed && Date.now() >= missed.at && Date.now() - missed.at < missed.keepMs) return null;
   const found = findTranscript(sessionId, configDir);
   if (found) {
     missingTranscripts.delete(key);
@@ -51,7 +55,7 @@ export function cachedTranscript(sessionId: string, configDir: string): string |
   } else {
     transcriptPaths.delete(key);
     if (missingTranscripts.size > 200) missingTranscripts.clear();
-    missingTranscripts.set(key, Date.now());
+    missingTranscripts.set(key, { at: Date.now(), keepMs: missed ? Math.min(missed.keepMs * 2, MISSING_TRANSCRIPT_LONGEST_MS) : MISSING_TRANSCRIPT_MS });
   }
   return found;
 }

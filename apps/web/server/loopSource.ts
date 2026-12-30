@@ -299,6 +299,8 @@ export interface LoopSourceOptions {
     weather?: () => Promise<SystemWeather | null>;
     portfolio?: () => Promise<Portfolio | null>;
   };
+  /** The Arcadia Way report, made off the event loop (hostReads.ts). Absent: made in place. */
+  way?: () => Promise<WayStatus>;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -950,7 +952,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     way: () =>
       Promise.resolve().then(() => {
         if (!api.wayStatus) throw new OperatorError("unavailable", "This host's loop can't check the Arcadia Way yet; update the Arcadia checkout.");
-        return guard(() => api.wayStatus!());
+        return opts.way ? guardAsync(opts.way) : guard(() => api.wayStatus!());
       }),
     loopSwitch: () =>
       Promise.resolve().then(() => {

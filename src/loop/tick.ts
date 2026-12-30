@@ -378,19 +378,28 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
   } catch {
     return;
   }
-  const judge = (ask: PermitAsk, options: ReturnType<typeof askOptions>) => {
-    const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
-      project: projectTitle(deps, slug),
-      slug,
-      recordSlug: recordSlug(deps, slug),
-      workspace: worktreeFor(deps, workerId),
-      shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
-      repo: projectRepo(deps, slug),
-      isolatedBrowser: isolatedBrowserFor(deps, workerId)
-    }, options));
+  // What the Project's record says, read once for the whole pass: it can be megabytes, and every waiting request needs it.
+  // Nothing else runs in between, so each request would read the same.
+  let project: { title: string | null; recordSlug: string | null; auto: boolean; context: ReturnType<typeof standingContext> } | null = null;
+  const about = () => project ??= {
+    title: projectTitle(deps, slug),
+    recordSlug: recordSlug(deps, slug),
     // Auto mode: a step the plain table reads as routine (look, check, build inside its own copy) needs no card.
     // Only "routine" passes; anything the table can't read, or reads as check or riskier, still asks.
-    const auto = !task.scheduleId && workerAutoMode(deps.store.readProject(slug)?.settings, deps.env);
+    auto: !task.scheduleId && workerAutoMode(deps.store.readProject(slug)?.settings, deps.env),
+    context: standingContext(deps, slug, workerId)
+  };
+  const judge = (ask: PermitAsk, options: ReturnType<typeof askOptions>) => {
+    const plain = plainWords(() => plainForPermit(ask.tool, ask.input, {
+      project: about().title,
+      slug,
+      recordSlug: about().recordSlug,
+      workspace: worktreeFor(deps, workerId),
+      shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
+      repo: about().context.repo,
+      isolatedBrowser: isolatedBrowserFor(deps, workerId)
+    }, options));
+    const { auto } = about();
     // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
     const allowed = plain?.tier === "routine" && auto && (options.some((option) => option.id === "allow") || describeAsk(ask.tool, ask.input).complete);
     return { plain, auto, allowed };
@@ -416,7 +425,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
         const who = personaName(task.persona);
         const options = askOptions(ask.tool, ask.input);
         const { plain, auto, allowed } = judge(ask, options);
-        const context = standingContext(deps, slug, workerId);
+        const { context } = about();
         const shape = !task.scheduleId && options.some((option) => option.id === "allow") ? standingShape(ask.tool, ask.input, plain, context) : null;
         // An accepted rule answers requests that still qualify, in any Project, with or without auto mode.
         const standing = shape ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, context) : null;
@@ -474,7 +483,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       }
       if (ask.answer === null) {
         // A rule saved since this card went up answers it too: the card closes and says so.
-        const context = standingContext(deps, slug, workerId);
+        const { context } = about();
         const current = card.answer || ended ? null : judge(ask, askOptions(ask.tool, ask.input));
         const standing = !task.scheduleId && current && card.options.some((option) => option.id === "allow") && standingShape(ask.tool, ask.input, current.plain, context)
           ? standingMatch(readStanding(deps.store.stateDir), ask.tool, ask.input, context) : null;
@@ -502,7 +511,7 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           continue;
         }
         if (card.answer?.optionId === STANDING_OPTION && card.answer.by !== "arcadia") {
-          const shape = standingShape(ask.tool, ask.input, card.plain ?? undefined, standingContext(deps, slug, workerId));
+          const shape = standingShape(ask.tool, ask.input, card.plain ?? undefined, about().context);
           if (shape) addStanding(deps.store.stateDir, { ...shape, from: { project: slug, cardId: card.id } }, at);
         }
         if (card.answer) {
