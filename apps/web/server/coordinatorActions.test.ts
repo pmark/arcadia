@@ -452,6 +452,8 @@ describe("the Agent SDK adapter with verbs", () => {
     expect(acting).toContain("Merged is not deployed.");
     expect(acting).toContain("log_arcadia_problem");
     expect(coordinatorBrief("PPN")).toContain("Never say how the operator feels");
+    for (const brief of [acting, coordinatorBrief("PPN")]) expect(brief).toContain("Never say you have no reminder tool");
+    expect(acting).toContain("save it with save_schedule");
 
     const options: Record<string, unknown>[] = [];
     const built: string[][] = [];
@@ -528,5 +530,50 @@ describe("list lines", () => {
     expect(["- a", "* a", "• a", "•a", "1. a", "2) a"].map(unbullet)).toEqual(["a", "a", "a", "a", "a", "a"]);
     const kept = ["-ve balances are rejected", "-1 errors in the log", "1.5x faster", "10% fewer", "2.js files", "*bold* text", "1.a"];
     expect(kept.map(unbullet)).toEqual(kept);
+  });
+});
+
+describe("save_schedule", () => {
+  const build = (words: string, scheduled?: string[]) => {
+    const saves: { requestId: string; words: string }[] = [];
+    const notes: ConversationMessage[] = [];
+    const source = Object.assign(createFixtureSource(), {
+      captureSchedule: (_slug: string, requestId: string, said: string) => {
+        saves.push({ requestId, words: said });
+        return /friday at 3 pm to/i.test(said) ? "Saved a reminder for “review the release notes”. Next: Friday, Jan 1, 2027, 3:00 PM PST (America/Los_Angeles). [Scheduled work](#/scheduled)"
+          : /^remind me friday$/i.test(said) ? "What should I remind you about?" : null;
+      }
+    });
+    const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "coordinator-actions.jsonl");
+    const factory = createCoordinatorActions({ source, log: { append: (m) => void notes.push(m) }, pulls: fakePulls().pulls, reviews: fakeReviews().reviews, allowedRepos: async () => [], logFile, settleMs: 0 });
+    const verb = factory({ slug: "ppn", operatorWords: words, messageId: "m1", scheduled }).find((v) => v.name === "save_schedule")!;
+    return { verb, saves, notes };
+  };
+
+  it("saves through captureSchedule on the operator's words and reads back the next time", async () => {
+    const { verb, saves, notes } = build("also, on Friday at 3 pm please remind me about the release notes review");
+    expect(await verb.run({ words: "remind me Friday at 3 pm to review the release notes", quote: "on Friday at 3 pm please remind me" })).toContain("Next: Friday, Jan 1, 2027, 3:00 PM PST");
+    expect(saves).toEqual([{ requestId: "m1:verb", words: "remind me Friday at 3 pm to review the release notes" }]);
+    expect(notes[0].parts[0]).toMatchObject({ text: expect.stringContaining("Saved a reminder for “review the release notes”") });
+  });
+
+  it("refuses words the operator didn't say, returns a question unsaved, and never saves twice", async () => {
+    const refused = build("how is the build?");
+    expect(await refused.verb.run({ words: "remind me Friday at 3 pm to review the release notes", quote: "remind me Friday" })).toMatch(/^Not done/);
+    expect(refused.saves).toEqual([]);
+    const question = build("remind me Friday");
+    expect(await question.verb.run({ words: "remind me Friday", quote: "remind me Friday" })).toBe("What should I remind you about?");
+    expect(question.notes).toEqual([]);
+    const ordinary = build("every Monday we meet");
+    expect(await ordinary.verb.run({ words: "every Monday we meet", quote: "every Monday we meet" })).toMatch(/^Not done/);
+    const taken = build("1) fix it 2) remind me Friday at 3 pm to review the release notes", ["Saved a reminder for “review the release notes”."]);
+    expect(await taken.verb.run({ words: "remind me Friday at 3 pm to review the release notes", quote: "remind me Friday at 3 pm" })).toMatch(/^Already done this turn/);
+    expect(taken.saves).toEqual([]);
+  });
+
+  it("is offered only when the host can save schedules", () => {
+    const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "coordinator-actions.jsonl");
+    const verbs = createCoordinatorActions({ source: createFixtureSource(), log: { append: () => {} }, pulls: fakePulls().pulls, reviews: fakeReviews().reviews, allowedRepos: async () => [], logFile })({ slug: "ppn", operatorWords: "" });
+    expect(verbs.some((v) => v.name === "save_schedule")).toBe(false);
   });
 });

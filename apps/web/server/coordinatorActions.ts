@@ -61,6 +61,8 @@ export interface ActionTurn {
   onStarted?: (taskId: string) => void;
   /** The operator's message this turn answers: what a draft item points back to (its "Why"). */
   messageId?: string;
+  /** What Arcadia already saved (or asked) from a reminder inside this turn's message; save_schedule never saves it again. */
+  scheduled?: string[];
 }
 
 /** The Project's shared draft (src/loop/drafts.ts), as the draft verbs use it. */
@@ -821,6 +823,28 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           return { done: `Removed ${gone.name} (${gone.url}).`, noteText: `Removed the link ${gone.name}` };
         })
       },
+      ...(opts.source.captureSchedule
+        ? [
+            {
+              name: "save_schedule",
+              description:
+                "Save a reminder or a repeating job the operator's latest message asks for (Operator keeps them in Scheduled work and runs them on time). Pass words in one of these forms: \"remind me Friday at 3 pm to review the release notes\", \"every Monday at 9 am, check the App Store listing\", \"daily, check the builds\". Never for words that only mention a day (\"every Monday we meet\"). Read back what it returns, with its next time; if it returns a question, ask the operator exactly that and nothing else about it.",
+              params: {
+                words: { type: "string", description: "The reminder or job as one request in a form above, keeping the operator's day, time and subject." },
+                quote: QUOTE
+              },
+              run: gated("save_schedule", async ({ words }) => {
+                // The router already took this message's reminder: the same request is never saved twice.
+                if (turn.scheduled?.length) return { done: `Already done this turn: ${turn.scheduled.join(" ")} Read it back; don't save it again.`, noteText: "", quiet: true };
+                if (typeof words !== "string" || !words.trim()) throw new Error("words must be the reminder or job, like 'remind me Friday at 3 pm to review the release notes'.");
+                const said = opts.source.captureSchedule!(turn.slug, `${turn.messageId ?? randomUUID()}:verb`, words.trim());
+                if (!said) throw new Error("Those words aren't a reminder or a repeating job. Write them like 'remind me Friday at 3 pm to review the release notes' or 'every Monday at 9 am, check the listing'.");
+                // A question saves nothing, so it gets no note: Rowan asks it.
+                return /^(?:Saved|Already saved)\b/.test(said) ? { done: said, noteText: said.replace(/\s*\[Scheduled work\]\(#\/scheduled\)$/, "") } : { done: said, noteText: "", quiet: true };
+              })
+            } satisfies CoordinatorAction
+          ]
+        : []),
       {
         name: "set_loop",
         description:

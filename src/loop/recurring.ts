@@ -26,17 +26,27 @@ export function saveSchedule(store: LoopStore, slug: string, requestId: string, 
   const parsed = readSchedule(words, now, project.settings.timeZone, clarification);
   if (!parsed) return null;
   if ("question" in parsed) return parsed.question;
+  const same = (job: Schedule) => !job.stopped && (!!job.nextAt || !!job.paused) && job.reminder === parsed.reminder && job.title.toLowerCase() === parsed.title.toLowerCase()
+    && (["cadence", "hour", "minute", "timeZone"] as const).every((key) => job.time[key] === parsed.time[key])
+    // A one-off is the same on the same day; a weekly job on the same weekday; a daily job any day.
+    && (job.time.cadence === "daily" || (job.time.cadence === "weekly" ? new Date(job.time.day).getUTCDay() === new Date(parsed.time.day).getUTCDay() : job.time.day === parsed.time.day));
+  let again = false;
   const saved = store.updateProject(slug, (fresh) => {
     const jobs = fresh.schedules ??= [];
-    const existing = jobs.find((job) => job.requestId === requestId);
-    if (existing) return existing;
+    // The same request is saved once: replayed by its message, or said again (the router and the model, or a repeat).
+    const existing = jobs.find((job) => job.requestId === requestId) ?? jobs.find(same);
+    if (existing) {
+      again = existing.requestId !== requestId;
+      return existing;
+    }
     const job = { ...parsed, id: newId("schedule"), words, clarification, requestId };
     jobs.push(job);
     return job;
   }, now);
   const when = saved.nextAt ? scheduleMoment(saved.nextAt, saved.time.timeZone) : null;
   const rhythm = saved.time.cadence === "daily" ? " every day" : saved.time.cadence === "weekly" ? " every week" : "";
-  return when ? `Saved ${saved.reminder ? "a reminder" : "a job"}${rhythm} for “${saved.title}”. Next: ${when} (${saved.time.timeZone}). [Scheduled work](#/scheduled)`
+  const what = `${saved.reminder ? "a reminder" : "a job"}${rhythm} for “${saved.title}”`;
+  return when ? `${again ? "Already saved" : "Saved"} ${what}. Next: ${when} (${saved.time.timeZone}). [Scheduled work](#/scheduled)`
     : `“${saved.title}” is already in [Scheduled work](#/scheduled).`;
 }
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
-import { SCHEDULE_QUESTION } from "../../../src/loop/recurringTime.ts";
+import { REMINDER_SUBJECT_QUESTION, SCHEDULE_QUESTION } from "../../../src/loop/recurringTime.ts";
 import { ROUTES } from "../src/contract/routes.ts";
 import { createCoordinatorChat } from "./coordinator.ts";
 import { ConversationStore, createLoopSource } from "./loopSource.ts";
@@ -102,10 +102,13 @@ it("schedules from the actual conversation turn, clarifies once, and lists and s
     expect(await turn("shop", "Every Monday, check the App Store listing")).toContain("9:00 AM PST");
     expect(await turn("studio", "remind me later")).toContain(SCHEDULE_QUESTION);
     expect(await ROUTES.scheduledWork.call(source)).toHaveLength(1);
-    expect(await turn("studio", "Friday at 4 pm")).toContain("4:00 PM PST");
+    // The time is known now; a reminder with no subject asks what about instead of saving "Reminder".
+    expect(await turn("studio", "Friday at 4 pm")).toContain(REMINDER_SUBJECT_QUESTION);
+    expect(await ROUTES.scheduledWork.call(source)).toHaveLength(1);
+    expect(await turn("studio", "review the launch notes")).toContain("4:00 PM PST");
     expect(modelTurns).toEqual(ordinary);
     const rows = await ROUTES.scheduledWork.call(source);
-    expect(rows).toEqual([expect.objectContaining({ project: "shop", cadence: "weekly" }), expect.objectContaining({ project: "studio", reminder: true })]);
+    expect(rows).toEqual([expect.objectContaining({ project: "shop", cadence: "weekly" }), expect.objectContaining({ project: "studio", reminder: true, title: "review the launch notes" })]);
     api.setEnabled(true);
     at = new Date("2026-12-28T18:00Z");
     const deps = { provider: "claude", quietNow: () => false, spendCheck: () => ({ ok: true as const }), launcher: {
@@ -127,6 +130,70 @@ it("schedules from the actual conversation turn, clarifies once, and lists and s
     const [job] = rows;
     await ROUTES.stopSchedule.call(source, { slug: job.project, id: job.id });
     expect(new LoopApi(dir, {}, now).scheduledWork()[0]).toMatchObject({ stopped: true, nextAt: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("saves a reminder said inside a longer message through the same path, and Rowan still takes the other asks", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-chat-inside-"));
+  try {
+    const at = new Date("2026-12-28T16:00Z");
+    const now = () => at;
+    const api = new LoopApi(dir, { ARCADIA_LOOP: "1" }, now);
+    api.registerProject({ slug: "shop", title: "Shop", repoPath: dir });
+    const conversationsDir = join(dir, "conversations");
+    const source = createLoopSource(api, { conversationsDir });
+    const log = new ConversationStore(conversationsDir);
+    const modelTurns: { text: string; context: string[]; scheduled?: string[] }[] = [];
+    const chat = createCoordinatorChat({
+      source, log, now,
+      actions: (turn) => [{ name: "probe", description: "", params: {}, run: async () => JSON.stringify(turn.scheduled ?? []) }],
+      runtime: {
+        async *turn(input) {
+          const scheduled = JSON.parse(await input.actions![0].run({})) as string[];
+          modelTurns.push({ text: input.text, context: [...input.context], scheduled });
+          yield { kind: "done", text: "Started the --shout flag task. greet.test.js has 12 lines." };
+        }
+      }
+    });
+    const turn = async (text: string) => {
+      let wire = "";
+      const res = Object.assign(new EventEmitter(), {
+        writableEnded: false, writableFinished: false, setHeader() {}, flushHeaders() {},
+        write(chunk: string) { wire += chunk; return true; }, end() { res.writableEnded = res.writableFinished = true; }
+      });
+      await chat.stream("shop", text, {} as IncomingMessage, res as unknown as ServerResponse);
+      return wire;
+    };
+    const three = "Three things: 1) add a --shout flag to greet.js that prints the greeting in capitals, 2) how many lines is greet.test.js? 3) remind me Friday at 3 pm to review the release notes.";
+    await turn(three);
+    // Saved through captureSchedule, as when said alone.
+    expect(api.scheduledWork()).toEqual([expect.objectContaining({ project: "shop", reminder: true, title: "review the release notes", cadence: "once", nextAt: "2027-01-01T23:00:00.000Z" })]);
+    // Rowan still got the whole message, knowing the reminder is taken; its verbs know too.
+    expect(modelTurns).toHaveLength(1);
+    expect(modelTurns[0].text).toContain("--shout");
+    expect(modelTurns[0].context.join("\n")).toMatch(/already took the reminder[\s\S]*say you can't do reminders/);
+    expect(modelTurns[0].scheduled).toEqual([expect.stringContaining("review the release notes")]);
+    // The reply reads back what was saved, with its next time, then Rowan's answer to the other asks.
+    const reply = (await source.conversation("shop")).at(-1)!;
+    const words = reply.parts.find((part) => part.kind === "text")!;
+    expect(words).toMatchObject({ text: expect.stringMatching(/^Saved a reminder for “review the release notes”\. Next: Friday, Jan 1, 2027, 3:00 PM PST[\s\S]*\n\nStarted the --shout flag task/) });
+    // The same message again saves nothing new.
+    await turn(three);
+    expect(api.scheduledWork()).toHaveLength(1);
+    expect((await source.conversation("shop")).at(-1)!.parts[0]).toMatchObject({ text: expect.stringMatching(/^Already saved a reminder/) });
+    // A subject-less reminder inside a message asks what about; the answer saves it.
+    await turn("Check the build. Remind me Wednesday at 10 am.");
+    expect((await source.conversation("shop")).at(-1)!.parts[0]).toMatchObject({ text: expect.stringContaining(REMINDER_SUBJECT_QUESTION) });
+    expect(api.scheduledWork()).toHaveLength(1);
+    expect(await turn("renew the domain")).toContain("Wednesday, Dec 30, 2026, 10:00 AM PST");
+    expect(api.scheduledWork().map((job) => job.title)).toEqual(["review the release notes", "renew the domain"]);
+    expect(modelTurns).toHaveLength(3);
+    // Ordinary words start nothing.
+    await turn("Every Monday we meet. Can you fix the build?");
+    expect(api.scheduledWork()).toHaveLength(2);
+    expect(modelTurns).toHaveLength(4);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
