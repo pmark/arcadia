@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DecisionCard, LoopTask, Trouble, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import type { DecisionCard, LoopTask, RankedWork, Trouble, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
 import type { FlowLanded, FlowPr } from "../contract/prFlow.ts";
 import { fixturePrs } from "../fixtures/prFlow.ts";
 import { triesOf } from "../design/activeTasks.ts";
@@ -285,5 +285,40 @@ describe("each project's own site", () => {
     expect(linksOf(rovers)).toEqual([["a", "c"], ["c", "d"]]);
     // Two projects that each need the operator for their own reasons are not related.
     expect(linksOf(world([project("a"), project("b")], [], fronts(card("1", "a"), card("2", "b"))).rovers)).toEqual([]);
+  });
+});
+
+describe("why a request matters and how long it takes", () => {
+  const ranked = (id: string, extra: Partial<RankedWork> = {}): RankedWork => ({ id: `card:a:${id}`, project: "a", title: id, target: { kind: "card", id }, explanation: "", impact: null, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: [], changes: null, ...extra });
+  const read = (work: RankedWork[], cards: DecisionCard[] = [card("1", "a")]) =>
+    worldOf({ portfolio: { id: "p", title: "P", brand: null, projects: [project("a")] }, statuses: [], fronts: fronts(...cards), later: new Set(), since: null, unchecked: false, ranked: work });
+
+  it("reads the shared order's facts: what waits on it by name, and its minutes", () => {
+    const { rovers } = read([ranked("1", { waitsOn: ["Ship the garden"], effort: { minutes: 5, from: "instructions" }, effortMinutes: 5 })]);
+    expect(rovers[0].why).toBe("“Ship the garden” waits on it. It takes about 5 minutes.");
+    expect(rovers[0].asks[0].why).toBe(rovers[0].why);
+    expect(read([ranked("1", { waitsOn: ["A", "B", "C", "D"], effort: { minutes: 0, from: "yes-no" } })]).rovers[0].why).toBe("“A”, “B”, “C” and 1 more wait on it. It takes under a minute.");
+  });
+
+  it("says nothing with no record, never unknown", () => {
+    for (const work of [[], [ranked("1")], [ranked("1", { waitsOn: null })]]) {
+      const { rovers } = read(work);
+      expect(rovers[0].why).toBeUndefined();
+      expect(rovers[0].asks[0].why).toBeUndefined();
+      expect(JSON.stringify(rovers[0])).not.toMatch(/unknown/i);
+    }
+  });
+
+  it("only counts names too technical to show", () => {
+    expect(read([ranked("1", { waitsOn: ["Run `pnpm build`"] })]).rovers[0].why).toBe("One step waits on it.");
+    expect(read([ranked("1", { waitsOn: ["Ship the garden", "Run `pnpm build`"] })]).rovers[0].why).toBe("“Ship the garden” and 1 more wait on it.");
+  });
+
+  it("names what waits on any request of a shared cause, without guessing minutes for several", () => {
+    const bill: Partial<DecisionCard> = { kind: "failed", body: "The jobs were not started because recent account payments have failed.", options: [{ id: "unblocked", label: "Try again", consequence: "" }] };
+    const cards = [card("1", "a", { ...bill, taskId: "t1" }), card("2", "a", { ...bill, taskId: "t2" })];
+    expect(fronts(...cards).map(({ kind }) => kind)).toEqual(["cause"]);
+    const { rovers } = read([ranked("1", { waitsOn: ["Ship the garden"], effort: { minutes: 3, from: "instructions" } }), ranked("2", { waitsOn: ["Plant seeds"] })], cards);
+    expect(rovers[0].why).toBe("“Plant seeds” and “Ship the garden” wait on it.");
   });
 });

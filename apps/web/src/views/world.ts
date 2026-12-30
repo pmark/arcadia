@@ -6,11 +6,12 @@
  * rover that needs them says so alike.
  */
 import { launchKey } from "../client/launches.ts";
-import type { Brand, DirectSessionView, Portfolio, ProjectSummary, ProjectWorkStatus, ReleasesView } from "../contract/operator.ts";
+import type { Brand, DirectSessionView, Portfolio, ProjectSummary, ProjectWorkStatus, RankedWork, ReleasesView } from "../contract/operator.ts";
 import { personaName } from "../contract/personaNames.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { frontProject, frontTitle, inPlainWords, mergeWords, plainTitle, troublesIn, type Front } from "./one.ts";
 import { zenWords } from "./zen.ts";
+import { waitsOnWords } from "../../../../src/loop/requestWords.ts";
 
 export type RoverState =
   /** It needs an answer or a step from the operator. */
@@ -56,6 +57,8 @@ export interface Ask {
   /** The words themselves, where they are too technical to show unasked. */
   exact?: string;
   later: boolean;
+  /** Why it matters and how long it takes, from the shared order's own facts. Absent when no record says. */
+  why?: string;
 }
 
 /** One coding agent's session under way: a small robot. */
@@ -137,6 +140,8 @@ export interface Rover {
   justArrived: boolean;
   said: string;
   exact?: string;
+  /** The request in front: what waits on it and its minutes (`whyOf`). Absent when no record says. */
+  why?: string;
   lastDoneAt: string | null;
 }
 
@@ -182,6 +187,8 @@ export interface WorldInput {
   releases?: ReleasesView | null;
   /** Sessions opened by hand in coding agents, where the operator lets Arcadia see them. */
   sessions?: readonly DirectSessionView[];
+  /** The shared order's items (`WorkPriority.ranked`): what waits on each request, and its minutes. */
+  ranked?: readonly RankedWork[];
 }
 
 const SAID: Record<RoverState, string> = {
@@ -237,6 +244,42 @@ function askWords(front: Front, projects: Portfolio["projects"], fallback: strin
   const words = inPlainWords(frontTitle(front), projects, fallback);
   return front.kind === "work" && front.stopped && !words.exact ? { title: `“${words.title.replace(/[.?!]+$/, "")}” stopped, and nobody is on it.` } : words;
 }
+
+type Facts = Pick<RankedWork, "waitsOn" | "effort">;
+
+/** The shared order's facts for one request. A shared cause names what waits on any of its requests; its minutes are known only for one. */
+function factsOf(front: Front, ranked: readonly RankedWork[]): Facts | null {
+  const forCard = (id: string) => ranked.find((work) => work.target.kind === "card" && work.target.id === id) ?? null;
+  if (front.kind === "work") return front.work;
+  if (front.kind === "ask" || front.kind === "fix") return forCard(front.card.id);
+  if (front.kind !== "cause") return null;
+  const all = front.cause.members.map(({ card }) => forCard(card.id)).filter((work): work is RankedWork => !!work);
+  const waits = all.every((work) => work.waitsOn === null) ? null : [...new Set(all.flatMap((work) => work.waitsOn ?? []))].sort();
+  return { waitsOn: waits, effort: all.length === 1 && front.cause.members.length === 1 ? all[0].effort : null };
+}
+
+/**
+ * Why a request matters and how long it takes, in a few words: what waits on
+ * it by name, and its minutes. The same facts Project, Focus and Zen read
+ * (src/loop/workSnapshot.ts). With nothing on record it says nothing, never
+ * "unknown". Names too technical to show are only counted.
+ */
+export function whyOf(facts: Facts | null, projects: Portfolio["projects"]): string | null {
+  if (!facts) return null;
+  const names = facts.waitsOn ?? [];
+  const plain = names.map((name) => zenWords(plainTitle(name), projects)).filter((name): name is string => !!name).map((name) => name.replace(/[.?!]+$/, ""));
+  const waits = waitsOnWords(plain, names.length - plain.length);
+  const minutes = facts.effort ? (facts.effort.minutes < 1 ? "under a minute" : facts.effort.minutes === 1 ? "about a minute" : `about ${facts.effort.minutes} minutes`) : null;
+  const said = [waits && `${waits}.`, minutes && `It takes ${minutes}.`].filter(Boolean).join(" ");
+  return said || null;
+}
+
+/** A rover's words with why its request matters after them, as their own sentence. */
+export const saidWithWhy = ({ said, why }: Pick<Rover, "said" | "why">): string =>
+  why ? `${/[.?!…”"]$/.test(said.trim()) ? said.trim() : `${said.trim()}.`} ${why}` : said;
+
+/** Why one request matters and how long it takes, or null when no record says. */
+export const whyFor = (front: Front, ranked: readonly RankedWork[], projects: Portfolio["projects"]): string | null => whyOf(factsOf(front, ranked), projects);
 
 /** What is stuck here with nobody asking the operator about it: Arcadia has it, so the words say what it does next. */
 function handled(project: ProjectSummary, status: ProjectWorkStatus | undefined, projects: Portfolio["projects"], now: number): { ids: string[]; said: string } | null {
@@ -308,7 +351,7 @@ function releasedOf(releases: ReleasesView | null | undefined, slug: string): Ro
   return all.length ? { count: all.length, version: all[0].version, at: all[0].firstUsableAt } : null;
 }
 
-export function worldOf({ portfolio, statuses, fronts: asked, later, since, unchecked, landedSince, flow, releases, sessions = [] }: WorldInput): World {
+export function worldOf({ portfolio, statuses, fronts: asked, later, since, unchecked, landedSince, flow, releases, sessions = [], ranked = [] }: WorldInput): World {
   const merge = asked.find((front) => front.kind === "merge");
   const fronts = asked.filter((front) => front !== merge);
   const slugs = new Set(portfolio.projects.map((project) => project.slug));
@@ -321,7 +364,10 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     return { ready: waiting.filter(here).map(rocket), landed: landed.filter(here).map(rocket) };
   };
   const asksOf = (from: readonly Front[], fallback: string): Ask[] =>
-    from.map((front) => ({ key: front.key, ...askWords(front, portfolio.projects, fallback), later: later.has(front.key) })).sort((a, b) => Number(a.later) - Number(b.later));
+    from.map((front): Ask => {
+      const why = whyOf(factsOf(front, ranked), portfolio.projects);
+      return { key: front.key, ...askWords(front, portfolio.projects, fallback), later: later.has(front.key), ...(why ? { why } : {}) };
+    }).sort((a, b) => Number(a.later) - Number(b.later));
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
   const known = slugs;
   // One already shown as its task isn't shown twice.
@@ -343,6 +389,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     const finished = since ? (project.recentTasks ?? []).filter((task) => task.outcome === "done" && !pending.has(task.id) && Date.parse(task.endedAt) > Date.parse(since)) : [];
     // Only this goal's own finished steps move its rover; on an older host, which doesn't say, nothing replays.
     const lately = goal ? finished.filter((task) => task.planId === goal.planId).length : 0;
+    const why = front && !unread ? whyOf(factsOf(front, ranked), portfolio.projects) : null;
     const words = front ? askWords(front, portfolio.projects, SAID[state]) : { title: has && (state === "broken" || state === "hill") ? has.said : saidOf(state, project, status) };
     return {
       slug: project.slug,
@@ -374,6 +421,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
       // A project Arcadia can't see says so, also when an older request of its own is still open.
       said: unread && front ? `${SAID.storm} ${words.title}` : words.title,
       ...("exact" in words && words.exact ? { exact: words.exact } : {}),
+      ...(why ? { why } : {}),
       lastDoneAt: project.lastDone?.at ?? null
     };
   });

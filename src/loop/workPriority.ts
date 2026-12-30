@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { WorkItem } from "./workSnapshot.js";
+import { effortLine, waitsOnWords } from "./requestWords.js";
 
 export type ServedOutcome = { id: string; project: string; confirmedAt: string };
 export type PriorityFacts = {
@@ -12,27 +13,7 @@ export type PriorityFacts = {
 /** What the shared item says about effort, waiting work and a pull request's change (workSnapshot.ts). */
 export type RequestFacts = Pick<WorkItem, "effort" | "waitsOn" | "changes">;
 
-const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`);
-
-/**
- * What waits on it, by name. Null when nothing is named: either the plans behind it disagree, or no record
- * names anything, which is not proof that nothing waits (Issues 3876 to 3880). Nothing is then said.
- */
-export function waitsOnWords(waitsOn: readonly string[] | null | undefined): string | null {
-  if (!waitsOn || waitsOn.length === 0) return null;
-  const shown = quoted(waitsOn.slice(0, 3));
-  const rest = waitsOn.length - shown.length;
-  const list = rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.length === 1 ? shown[0] :
-    `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
-  return `${list} ${waitsOn.length === 1 ? "waits" : "wait"} on it`;
-}
-
-/** The estimate and where it comes from, or null: with nothing to go on, say nothing. */
-export function effortLine(effort: WorkItem["effort"]): string | null {
-  if (!effort) return null;
-  if (effort.from === "yes-no") return "under a minute";
-  return `about ${effort.minutes} min, by its instructions`;
-}
+export { effortLine, waitsOnWords };
 
 /** One plain sentence of facts from the shared item. Nothing is said that the records don't give. */
 export function requestExplanation(facts: RequestFacts & Pick<PriorityFacts, "consequenceAt" | "actionableAt">): string {

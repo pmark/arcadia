@@ -6,7 +6,7 @@
  */
 import { spanWords } from "../design/activity.ts";
 import { href } from "../client/router.ts";
-import type { Bot, Rover } from "./world.ts";
+import { saidWithWhy, type Bot, type Rover } from "./world.ts";
 import { factOf } from "./worldRows.ts";
 
 export const BASE = "base";
@@ -96,7 +96,8 @@ export function spotWords(rover: Rover, part: string, now: Date, timeZone?: stri
   }
   return {
     title: rover.name,
-    said: rover.said,
+    // Why its request matters and how long it takes, where a record says.
+    said: saidWithWhy(rover),
     facts: ([fact("Goal", "goal"), fact("Finished changes", "merge"), ["Agents", rover.crew.length ? "" : factOf(rover, "agents", now, timeZone).join(" · ")], fact("Last finished", "last"), ["Exact words", rover.exact ?? ""]] as [string, string][]).filter(([, value]) => value),
     link: project
   };

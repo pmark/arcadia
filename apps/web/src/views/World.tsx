@@ -38,7 +38,7 @@ import { BotList, SpotCard, WorldNav } from "../components/WorldNav.tsx";
 import { afterPart, BASE, isBot, ROVER, sessionCount, spotsOf, spotWords, stepFrom, type Spot } from "./spots.ts";
 import { HOLD_MS, launchedStops, stopMs, tourOf, useTour, type Stop } from "./tour.ts";
 import { useMedia, WorldList } from "./WorldList.tsx";
-import { drawnRovers, MERGE, worldOf, worldWords, type World as Facts } from "./world.ts";
+import { drawnRovers, MERGE, whyFor, worldOf, worldWords, type World as Facts } from "./world.ts";
 
 /** Away this long, the operator comes back to the world, and sees what happened meanwhile. */
 export const AWAY_MS = 10 * 60_000;
@@ -202,7 +202,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const asks = fronts.filter((item) => item.kind !== "merge");
   // A base keeps the size last measured on this device until the host measures it again (client/knownSizes.ts).
   const sized = useMemo(() => portfolio.data && { ...portfolio.data, projects: withKnownSizes(portfolio.data.projects) }, [portfolio.data]);
-  const world = ready && sized ? withLaunches(worldOf({ portfolio: sized, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases, sessions: sessionRead.data?.sessions }), launches, projects) : null;
+  const world = ready && sized ? withLaunches(worldOf({ portfolio: sized, statuses: priority.data?.statuses ?? [], fronts, later, since: since ? new Date(since).toISOString() : null, unchecked: unchecked || handled.state === "unread" || (releaseRead.state === "error" && releaseRead.error.message !== RELEASES_OFF), landedSince: from.toISOString(), flow, releases, sessions: sessionRead.data?.sessions, ranked: priority.data?.ranked }), launches, projects) : null;
   // What the scene already draws keeps its place for this visit (views/world.ts drawnRovers).
   const drawn = world ? drawnRovers(world.rovers, new Set([...(shown.current?.rovers.map(({ slug }) => slug) ?? []), ...(close ? [close] : [])])) : [];
   // The scene waits for the first full read, so its replay starts from facts. After that it stays while Arcadia is out of reach, and says so.
@@ -224,7 +224,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const pending = pendingKeys ? new Set(pendingKeys.split("\n")) : null;
   const answering = pending && visiting === null ? asks.find((item) => pending.has(waitKey(decisionOf(item, projects)))) ?? null : null;
   const front = lost ? null : answering ? answering : flat ? null : visiting !== null ? (rover && here !== ROVER ? null : asks.find(({ key }) => key === tapped) ?? null) : pickFront(pressing, rest || above ? null : showing, later);
-  const decision = front ? decisionOf(front, projects) : null;
+  // The question says why it matters and how long it takes, from the same facts as its rover's report.
+  const decision = front ? { ...decisionOf(front, projects), why: whyFor(front, priority.data?.ranked ?? [], projects) } : null;
   const frontKey = visiting === null ? (front?.key ?? null) : null;
   useEffect(() => {
     // Whatever is in front stays there while it still needs the operator, whatever arrives.

@@ -25,6 +25,8 @@ export interface Decision {
   line: string;
   /** Said before a yes that costs money, reaches other people or can't be taken back. */
   care: string;
+  /** What waits on it by name and its minutes, from the shared order (world.ts `whyFor`); absent when no record says. */
+  why?: string | null;
   /** Such a yes is asked for twice when the card itself is always deliberate. */
   confirm: boolean;
   yes: { label: string; does: Does };

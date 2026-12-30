@@ -100,7 +100,7 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
   const plainError = zenWords(error);
   const said = failed ? [result, plainError].filter(Boolean).join(" ") : result ?? (sure
     ? `${label}: are you sure? ${care}`
-    : [project && `${project.title}.`, decision.sentence, decision.line, care, `The big button says: ${yes.label}. The other one says: ${noLabel}.`].filter(Boolean).join(" "));
+    : [project && `${project.title}.`, decision.sentence, decision.line, decision.why, care, `The big button says: ${yes.label}. The other one says: ${noLabel}.`].filter(Boolean).join(" "));
   useAloud(aloud ? said : null, useOverHttp());
   const buttons = result !== null ? (
     <>
@@ -133,6 +133,7 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
         </h2>
         {plainError && <p className="t-small">{plainError}</p>}
         {result === null && !sure && decision.line && <p>{decision.line}</p>}
+        {result === null && !sure && decision.why && <p className="t-small">{decision.why}</p>}
         {result === null && care && <p className="world-care">{care}</p>}
         {(error && !plainError) || decision.exact ? (
           <details className="record">

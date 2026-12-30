@@ -36,6 +36,12 @@ describe("the way round", () => {
     expect([afterPart(rovers[0], "base"), afterPart(rovers[0], "rover"), afterPart(rovers[0], "one")]).toEqual(["rover", "one", null]);
   });
 
+  it("says at the rover why its request matters and how long it takes, only where a record says", () => {
+    const [rover] = world([project("a", [])]).rovers;
+    expect(spotWords({ ...rover, said: "Check playback", why: "“Ship it” waits on it. It takes about 10 minutes." }, "rover", NOW).said).toBe("Check playback. “Ship it” waits on it. It takes about 10 minutes.");
+    expect(spotWords({ ...rover, said: "Check playback" }, "rover", NOW).said).toBe("Check playback");
+  });
+
   it("says who is on it first, and keeps the rest for More", () => {
     const { rovers } = world([project("a", [task("one", { agent: "Claude Code", startedAt: "2026-12-28T03:48:00Z", progress: { done: 1, total: 4, now: "Drawing" }, session: true }), task("two", { state: "stuck" })])]);
     const words = spotWords(rovers[0], "one", NOW);
