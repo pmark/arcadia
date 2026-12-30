@@ -210,7 +210,7 @@ export async function pollRelease(store: LoopStore, project: LoopProject, task: 
       if (app.pending() !== revision) throw new Error("A different app revision is already queued. Launch again after that update.");
       const problem = app.restart(revision, attempt.id);
       if (problem) throw new Error(problem);
-      // The supervising app still has this restart queued, perhaps behind an open permission request. Say so now and
+      // The supervising app still has this restart queued, perhaps behind a review or Rowan's reply. Say so now and
       // then, so the missing-supervision timeout only ends a release that no app is looking after.
       if (release.phase === "checking-app" && at.getTime() - Date.parse(release.checkingSince ?? attempt.startedAt) >= 5 * 60_000) save("checking-app");
       return null;
