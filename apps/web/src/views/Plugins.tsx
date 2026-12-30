@@ -97,8 +97,7 @@ export function PluginsPage() {
               <ul role="list" className="plugin-rows">
                 {view.plugins.map((plugin) => (
                   <Row key={plugin.id} name={plugin.title} fact={plugin.source === "built-in" ? "Comes with Arcadia" : "Added here"} glance={STATE_WORD[plugin.state]} open={open === plugin.id} onToggle={() => toggle(plugin.id)}>
-                    {/* A new fingerprint is a new thing to read: choices made about the old files don't carry over. */}
-                    <Detail key={plugin.fingerprint} plugin={plugin} projects={projects} change={api.change} />
+                    <Detail plugin={plugin} projects={projects} change={api.change} canTurnOn={view.canTurnOn} />
                   </Row>
                 ))}
               </ul>
@@ -144,7 +143,7 @@ function StartForm({ plugin, start, projects, run }: { plugin: PluginView; start
     if (!input.trim() || !project) return;
     void press(async () => {
       setStarted(await run({ id: plugin.id, start: start.id, project, input }));
-      setInput("");
+      setInput((now) => (now === input ? "" : now)); // words typed while it was starting stay
     });
   };
   return (
@@ -178,8 +177,13 @@ function StartForm({ plugin, start, projects, run }: { plugin: PluginView; start
   );
 }
 
-function Detail({ plugin, projects, change }: { plugin: PluginView; projects: ProjectName[]; change: Api["change"] }) {
-  const { busy, error, press } = usePress();
+function Detail(props: { plugin: PluginView; projects: ProjectName[]; change: Api["change"]; canTurnOn: boolean }) {
+  const pressing = usePress();
+  // A new fingerprint is a new thing to read: choices made about the old files don't carry over, but why a press was refused does.
+  return <Choices key={props.plugin.fingerprint} {...props} {...pressing} />;
+}
+
+function Choices({ plugin, projects, change, canTurnOn, busy, error, press }: Parameters<typeof Detail>[0] & ReturnType<typeof usePress>) {
   const [some, setSome] = useState(plugin.projects !== null);
   const [chosen, setChosen] = useState<string[]>(plugin.projects ?? []);
   const [removing, setRemoving] = useState(false);
@@ -217,11 +221,16 @@ function Detail({ plugin, projects, change }: { plugin: PluginView; projects: Pr
           )}
         </>
       )}
+      {!canTurnOn && plugin.state !== "broken" && (!on || moved) && (
+        <p className="t-small">
+          Opened this way, Arcadia can't tell that a press is yours. Open the app at its Tailscale address, or run <code className="plugin-runs">arcadia loop plugin on {plugin.id}</code> in your terminal.
+        </p>
+      )}
       <div className="row plugin-actions">
-        {plugin.state !== "broken" && !on && (
+        {canTurnOn && plugin.state !== "broken" && !on && (
           <button type="button" className="btn btn-primary" disabled={busy || (some && chosen.length === 0)} onClick={() => void turnOn()}>Turn on</button>
         )}
-        {on && moved && (
+        {canTurnOn && on && moved && (
           <button type="button" className="btn btn-primary" disabled={busy || (some && chosen.length === 0)} onClick={() => void turnOn()}>Save projects</button>
         )}
         {plugin.recorded && (

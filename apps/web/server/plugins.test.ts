@@ -24,8 +24,8 @@ const temp = () => {
   return dir;
 };
 
-async function serve(plugins: OperatorHandlerOptions["plugins"]) {
-  const handler = createOperatorHandler(createFixtureSource(), { plugins });
+async function serve(plugins: OperatorHandlerOptions["plugins"], operator = true) {
+  const handler = createOperatorHandler(createFixtureSource(), { plugins, authenticateActivation: () => operator });
   server = createServer((req, res) => void handler(req, res));
   await new Promise<void>((done) => server!.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -72,6 +72,19 @@ describe("/plugins", () => {
     expect((await post("", { op: "on", id: "client" })).status).toBe(400);
     expect((await post("/start", { id: "client", start: "x", project: "ppn", input: "hi" })).status).toBe(503);
     expect(api.plugins().some((item) => item.id === "client")).toBe(false);
+  });
+
+  it("turns one on only for the verified operator, and off for any press", async () => {
+    const api = new LoopApi(temp(), {});
+    const { url, post } = await serve({ list: () => api.plugins(), change: (change) => api.changePlugin(change) }, false);
+    const { fingerprint } = (await post("", { op: "add", folder: clientFolder() })).body.plugins.find((item) => item.id === "client")!;
+    expect(((await (await fetch(url)).json()) as PluginsView).canTurnOn).toBe(false);
+    const refused = await post("", { op: "on", id: "client", fingerprint, projects: null });
+    expect(refused).toMatchObject({ status: 403 });
+    expect(refused.body.message).toContain("arcadia loop plugin on client");
+    expect(api.plugins().find((item) => item.id === "client")!.state).toBe("off");
+    api.changePlugin({ op: "on", id: "client", fingerprint, projects: null });
+    expect((await post("", { op: "off", id: "client" })).status).toBe(200);
   });
 
   it("is unavailable, not broken, on a host without plugins", async () => {

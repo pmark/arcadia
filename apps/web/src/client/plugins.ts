@@ -61,16 +61,23 @@ export function usePlugins(): { view: PluginsView | null; state: "reading" | "re
       live = false;
     };
   }, []);
-  const change = useCallback(async (input: PluginChange) => {
-    try {
-      const next = await client.current.change(input);
-      setView(next);
-      return next;
-    } catch (error) {
-      // A refusal can mean the page is out of date (files changed since it was read): show what is there now.
-      await client.current.view().then((next) => next && setView(next), () => undefined);
-      throw error;
-    }
+  // One change at a time, so an answer never puts back what a later change replaced.
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const change = useCallback((input: PluginChange) => {
+    const work = async () => {
+      try {
+        const next = await client.current.change(input);
+        setView(next);
+        return next;
+      } catch (error) {
+        // A refusal can mean the page is out of date (files changed since it was read): show what is there now.
+        await client.current.view().then((next) => next && setView(next), () => undefined);
+        throw error;
+      }
+    };
+    const mine = last.current.then(work);
+    last.current = mine.catch(() => undefined);
+    return mine;
   }, []);
   const start = useCallback((request: PluginStartRequest) => client.current.start(request), []);
   return { view, state, problem, change, start };

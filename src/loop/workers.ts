@@ -30,7 +30,7 @@ import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
-import { activePlugins, connectionsFor, type PluginHost } from "./plugins.js";
+import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
@@ -371,7 +371,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
     const identityEnv = harness.id === this.harness.id ? this.identityEnv : this.identityFor(harness);
-    const env = { ...base, ...identityEnv, ...pictures };
+    const env = { ...base, ...identityEnv, ...pictures, [WORKER_RUN_ENV]: id };
     const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
       cwd,
       env,

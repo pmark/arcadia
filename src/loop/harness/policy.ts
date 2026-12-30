@@ -113,7 +113,8 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*gh release upload*)",
   "Bash(*git push*--tags*)",
   "Bash(*git push*--follow-tags*)",
-  // What a plugin adds reaches every later worker, so changing which are on is the operator's (plugins.ts).
+  // What a plugin adds reaches every later worker, so changing which are on is the operator's. These rules come
+  // first; behind them the command refuses inside a worker (WORKER_RUN_ENV) and the app wants the verified operator (handler.ts).
   "Bash(*loop plugin on *)",
   "Bash(*loop plugin add *)",
   "Bash(*loop plugin off *)",

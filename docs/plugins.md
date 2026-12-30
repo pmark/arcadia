@@ -114,7 +114,7 @@ show you that beforehand.
    plugin**. Arcadia checks it and keeps its own copy, off. In a terminal:
    `arcadia loop plugin add ~/plugins/bakery-client`.
 2. Open its row, read what it adds, pick every Project or only some, and press
-   **Turn on**. In a terminal: `arcadia loop plugin on bakery-client --project bakery`
+   **Turn on** (at the app's Tailscale address). In a terminal: `arcadia loop plugin on bakery-client --project bakery`
    shows what it adds and gives the command, with a code, that turns it on.
 3. To update it, add the folder again. The new copy starts off, and the old one
    is kept in `<loop state>/plugins/.removed/`.
@@ -127,12 +127,16 @@ Removing keeps the folder in `.removed`.
 
 ## What keeps it safe, and what doesn't
 
-- Only the operator turns one on. No coordinator verb does. A worker's file tools
-  can't write the record of which are on (`plugins-on.json`), and a worker that
-  runs the command, or one naming that file or the app's plugins address, asks
-  first. Those rules read what the worker calls, so they stop a mistake, not a
-  program it writes to get round them: workers run as the operator, here as with
-  every other record Arcadia keeps.
+- Only the operator turns one on. The page takes that press only from the verified
+  operator, as [Plan approvals](operator-app-governed-activation.md) do: the app
+  opened at its Tailscale address, with `ARCADIA_OPERATOR_LOGIN` set. Opened
+  another way, it gives the terminal command instead.
+- No coordinator verb turns one on, and the command refuses inside a worker. A
+  worker's file tools can't write the record of which are on (`plugins-on.json`),
+  and a command naming that file or the app's plugins address asks first. This
+  stops a worker's mistake, not a program written to get round it: Arcadia trusts
+  what runs on its own computer as the operator, here as with every other record
+  it keeps.
 - Turning on records a fingerprint of every file. If a file changes later,
   Arcadia stops using the plugin and says so until the operator turns it on again.
 - A plugin holds no authority. Arcadia's own rules win over anything it says, and

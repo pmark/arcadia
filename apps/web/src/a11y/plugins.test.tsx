@@ -77,4 +77,16 @@ describe("#/plugins", () => {
     expect(link.getAttribute("href")).toBe("#/p/ppn/thread/task%3Atask_sample");
     expect(main().querySelector("textarea")!.value).toBe("");
   });
+
+  it("keeps words typed while the last ones are starting", async () => {
+    await open();
+    await press(button("Check an idea"));
+    const box = () => main().querySelector("textarea")!;
+    await type(box(), "First idea");
+    await type(main().querySelector("select")!, "ppn");
+    await act(async () => main().querySelector<HTMLButtonElement>("button[type=submit]")!.click());
+    await type(box(), "Second idea");
+    await settle();
+    expect(box().value).toBe("Second idea");
+  });
 });

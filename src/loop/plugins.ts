@@ -470,8 +470,15 @@ export function activePlugins(host: PluginHost, project: string): LoadedPlugin[]
 
 // ---------- the operator's changes ----------
 
+/** Set for every worker (workers.ts), so a command it runs, however it is spelled, can't add a plugin or turn one on. */
+export const WORKER_RUN_ENV = "ARCADIA_LOOP_WORKER";
+function operatorOnly(host: PluginHost): void {
+  if (host.env[WORKER_RUN_ENV]) throw new Error("Only the operator adds a plugin or turns one on: on the Plugins page, or in their own terminal. End with a needs-you outcome if you need it.");
+}
+
 /** Copies a folder in, checked, and leaves it off. Adding one again replaces it; the earlier copy is kept under .removed. */
 export function addPlugin(host: PluginHost, folder: string): string {
+  operatorOnly(host);
   const asked = folder.replace(/^~(?=\/|$)/, homedir());
   if (!path.isAbsolute(asked)) throw new Error("Give the folder's full path, starting with / or ~.");
   if (!existsSync(asked) || !lstatSync(realpathSync(asked)).isDirectory()) throw new Error(`There is no folder at ${folder}.`);
@@ -517,6 +524,7 @@ function setAside(stateDir: string, id: string): boolean {
 
 /** Turns one on for every Project (null) or the named ones. The fingerprint is the one the operator was shown. */
 export function turnOnPlugin(host: PluginHost, id: string, fingerprint: string, projects: string[] | null, now: Date): void {
+  operatorOnly(host);
   const found = findPlugins(host.stateDir, builtInOf(host)).find((item) => item.id === id);
   if (!found) throw new Error(`There is no plugin named ${id}.`);
   if (!found.plugin) throw new Error(`${id} can't be turned on: ${found.problem}`);

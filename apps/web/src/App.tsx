@@ -384,6 +384,11 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
           <span className="tool-word">Lab</span>
         </a>
       )}
+      {!phone && (
+        <a className="btn btn-quiet" href={href({ name: "plugins" })} aria-label="Plugins" title="Plugins">
+          <PluginGlyph size="md" />
+        </a>
+      )}
       {labs && <Switcher button={!phone} />}
       {labs && !phone && <TypeCommandButton />}
       {labs && <VoiceButtons readAloud={!phone} />}

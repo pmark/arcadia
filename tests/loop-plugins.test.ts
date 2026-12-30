@@ -6,7 +6,7 @@ import { parse as parseToml } from "smol-toml";
 import { LoopApi } from "../src/loop/api.js";
 import { claudeHarness } from "../src/loop/harness/claude.js";
 import { codexHarness } from "../src/loop/harness/codex.js";
-import { activePlugins, addPlugin, builtInPluginsDir, connectionsFor, listPlugins, loadPlugin, PLUGIN_NAMESPACE, pluginsBrief, pluginsDir, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "../src/loop/plugins.js";
+import { activePlugins, addPlugin, builtInPluginsDir, connectionsFor, listPlugins, loadPlugin, PLUGIN_NAMESPACE, pluginsBrief, pluginsDir, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost, WORKER_RUN_ENV } from "../src/loop/plugins.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import { checkPluginChange, checkPluginStart } from "../src/loop/pluginShape.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -325,7 +325,27 @@ describe("connections reach workers through each harness, and ask", () => {
   });
 });
 
+describe("the guard's path rules", () => {
+  const patch = (...files: string[]) => ({ command: ["*** Begin Patch", ...files.map((file) => `*** Update File: ${file}`), "*** End Patch"].join("\n") });
+  it("allow needs every file of a patch, deny needs one, and names are read from the worker's folder", () => {
+    const policy = { allow: ["Edit(//work/**)"], deny: ["Edit(//work/a/secret)"], ask: [] };
+    expect(judge(policy, "apply_patch", patch("b.ts", "c.ts"), "/work/a")).toBe("allow");
+    expect(judge(policy, "apply_patch", patch("b.ts", "/etc/c"), "/work/a")).toBe("ask");
+    expect(judge(policy, "apply_patch", patch("b.ts", "secret"), "/work/a")).toBe("deny");
+    expect(judge(policy, "Write", { file_path: "secret" }, "/work/b")).toBe("allow");
+  });
+});
+
 describe("when this host's files are in trouble", () => {
+  it("nothing a worker runs adds a plugin or turns one on", () => {
+    const h = host();
+    const fingerprint = view(h, addPlugin(h, pluginFolder())).fingerprint;
+    const worker = { ...h, env: { ...h.env, [WORKER_RUN_ENV]: "wrk_1" } };
+    expect(() => turnOnPlugin(worker, "client-ways", fingerprint, null, new Date())).toThrow(/Only the operator/);
+    expect(() => addPlugin(worker, pluginFolder({ name: "other" }))).toThrow(/Only the operator/);
+    expect(view(h).state).toBe("off");
+  });
+
   it("adding the same files again says so and leaves the plugin on", () => {
     const h = host();
     const folder = pluginFolder();

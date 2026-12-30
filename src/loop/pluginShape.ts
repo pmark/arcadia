@@ -70,6 +70,8 @@ export interface PluginsView {
   plugins: PluginView[];
   /** False when this host can't start work from the app. */
   canStart: boolean;
+  /** False when this page was opened in a way that can't show a press is the operator's; the terminal still can turn one on. */
+  canTurnOn: boolean;
 }
 
 export type PluginChange =
