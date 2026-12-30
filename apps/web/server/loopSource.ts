@@ -103,6 +103,8 @@ const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024;
 export interface LoopApiLike {
   resumeStep?: import("../../../src/loop/api.ts").LoopApi["resumeStep"];
   rememberStep?: import("../../../src/loop/api.ts").LoopApi["rememberStep"];
+  lastLook?: import("../../../src/loop/api.ts").LoopApi["lastLook"];
+  keepLook?: import("../../../src/loop/api.ts").LoopApi["keepLook"];
   offDuty?: import("../../../src/loop/api.ts").LoopApi["offDuty"];
   changeOffDuty?: import("../../../src/loop/api.ts").LoopApi["changeOffDuty"];
   decisionBreak?: import("../../../src/loop/api.ts").LoopApi["decisionBreak"];
@@ -640,6 +642,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     ...(api.resumeStep && api.rememberStep ? {
       resumeStep: () => Promise.resolve().then(() => guard(() => api.resumeStep!())),
       rememberStep: (code: string, project: string) => Promise.resolve().then(() => guard(() => api.rememberStep!(code, project)))
+    } : {}),
+    ...(api.lastLook && api.keepLook ? {
+      lastLook: (focus: Parameters<NonNullable<OperatorSource["lastLook"]>>[0]) => Promise.resolve().then(() => guard(() => api.lastLook!(focus))),
+      keepLook: (look: Parameters<NonNullable<OperatorSource["keepLook"]>>[0]) => Promise.resolve().then(() => guard(() => api.keepLook!(look)))
     } : {}),
     ...(api.decisionBreak && api.changeDecisionBreak ? {
       decisionBreak: () => Promise.resolve().then(() => guard(() => api.decisionBreak!())),

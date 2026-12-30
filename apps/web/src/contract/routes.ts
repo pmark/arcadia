@@ -344,6 +344,17 @@ export const ROUTES = {
     if (!s.rememberStep) throw new OperatorError("unavailable", "This host can't keep a step to resume.");
     return s.rememberStep(str(b, "code", 200), str(b, "project", 200));
   } },
+  lastLook: { method: "GET", path: "/last-look", call: (s, _p, q) => {
+    const kind = q.get("kind");
+    if (kind !== "step" && kind !== "task" && kind !== "creative") throw new OperatorError("invalid", "kind is required");
+    const id = q.get("id"), project = q.get("project");
+    if (!id || !project || id.length > 512 || project.length > 512) throw new OperatorError("invalid", "id and project are required");
+    return s.lastLook?.({ kind, id, project }) ?? Promise.resolve(null);
+  } },
+  keepLook: { method: "POST", path: "/last-look", call: (s, _p, _q, b) => {
+    if (!s.keepLook) throw new OperatorError("unavailable", "This host can't keep what you last saw.");
+    return s.keepLook(b as import("../../../../src/loop/lastLook.ts").LastLook);
+  } },
   dailyGoal: { method: "GET", path: "/daily-goal", call: (s) => s.dailyGoal?.() ?? Promise.resolve(null) },
   decisionBreak: { method: "GET", path: "/decision-break", call: (s) => s.decisionBreak?.() ?? Promise.resolve(null) },
   changeDecisionBreak: { method: "POST", path: "/decision-break", call: (s, _p, _q, b) => {

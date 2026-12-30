@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Board, BoardStep, ConversationMessage, DecisionCard, LoopTask, Persona } from "../contract/operator.ts";
 import type { DraftItem } from "../contract/drafts.ts";
 import type { ProtectedFocus } from "../client/protectedFocus.ts";
-import { changesSince, isReturn, RETURN_AFTER_MS, seenKeys, workingRecord, type KeptRecord, type RecordInput } from "./workingRecord.ts";
+import { ageWords, changesSince, isReturn, laterLook, lookOf, RETURN_AFTER_MS, seenKeys, workingRecord, type KeptRecord, type RecordInput } from "./workingRecord.ts";
 
 const focus: ProtectedFocus = { kind: "step", id: "AR-7", project: "arcadia", title: "Fix the flaky launch check", since: "2026-12-27T16:00:00.000Z" };
 const PR = "https://github.com/pmark/arcadia/pull/12";
@@ -99,12 +99,30 @@ describe("the working record (F07)", () => {
 });
 
 describe("coming back (F07)", () => {
-  const kept: KeptRecord = { focus, at: "2026-12-27T16:52:00.000Z", record: workingRecord(input()), seen: seenKeys(input()) };
+  const snapshot: KeptRecord = { focus, at: "2026-12-27T16:52:00.000Z", record: workingRecord(input()), seen: seenKeys(input()) };
+  const kept = lookOf(snapshot);
 
   it("counts as a return only after a while away", () => {
     expect(isReturn(kept, Date.parse(kept.at) + RETURN_AFTER_MS - 1)).toBe(false);
     expect(isReturn(kept, Date.parse("2026-12-28T09:00:00Z"))).toBe(true);
     expect(isReturn(null, Date.now())).toBe(false);
+  });
+
+  it("compares with the later of the host's look and this device's, the host's winning a tie", () => {
+    const phone = { ...kept, at: "2026-12-28T08:30:00.000Z" };
+    expect(laterLook(kept, phone)).toBe(phone);
+    expect(laterLook(phone, kept)).toBe(phone);
+    expect(laterLook(kept, { ...kept })).toBe(kept);
+    expect(laterLook(null, phone)).toBe(phone);
+    expect(laterLook(kept, null)).toBe(kept);
+  });
+
+  it("says how old a snapshot is", () => {
+    const at = Date.parse(snapshot.at);
+    expect(ageWords(snapshot.at, at + 20_000)).toBe("less than a minute old");
+    expect(ageWords(snapshot.at, at + 60_000)).toBe("1 minute old");
+    expect(ageWords(snapshot.at, at + 16 * 3_600_000 + 8 * 60_000)).toBe("16 hours old");
+    expect(ageWords(snapshot.at, at + 3 * 86_400_000)).toBe("3 days old");
   });
 
   it("lists what changed since, oldest first, marking what touches this step", () => {

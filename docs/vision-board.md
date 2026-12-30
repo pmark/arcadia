@@ -294,24 +294,43 @@ the step's task id, pull request or board code (the host checks it; the words st
 
 The host remembers the last ordinary step you open in the existing Cards
 journal. After a reload, **Resume** on the Focus Board takes you to that step
-and its exact next action, including from a fresh browser. The app also keeps
-the last derived record on this device whenever it changes and once a minute
-while on screen. There is no save at exit. Opening
-the same step on this device after 15 minutes away is a return: it
-opens on **Pick up here** with the exact next action, then **What changed
-since**: messages in the project's conversation, worker attempts that ended,
-steps done or back from the back burner, pull request changes, new decisions,
-new kept ideas and a changed next action, oldest first, with those touching
-this step marked **Touches this step**. A source that can't be read is named
-as unknown; if none can, it opens on the record as kept on this device. The
-chat stays closed. **Back on it** folds the return part away; **End focus**
-lets the kept record go.
+and its exact next action, including from a fresh browser.
 
-The point of return and its source records are shared. The comparison against
-what was last seen, and the fallback when the host can't be read, use the
-snapshot saved on this device. An idea kept from the Zen or world box still
-carries no step. Tests include `a11y/stopResume.test.tsx` for abrupt close and
-offline recovery and `server/decisionBreak.test.tsx` for both live resume paths.
+What you last saw of a step is kept on the host too, in the same Cards journal
+(`lastLooks`, `src/loop/lastLook.ts`): when you last had it on screen, the
+kept ideas and pull request states you saw, and the next action it showed. It
+holds nothing the host's other records already say; the working record is
+still derived on every read. The app keeps that look whenever the record
+changes, once a minute while on screen and when the page is hidden. There is
+no save at exit. The look only moves forward: the host refuses a look older
+than the one it has (a late page-hide write, a device whose clock runs
+behind) and keeps a look stamped after its own clock at its own time, so two
+devices open at once can't move it back.
+
+Opening the same step after 15 minutes away, on any device, is a return. The
+app compares with the later of the host's look and this device's own, so a
+phone opened after the laptop compares with the laptop's later look and
+doesn't repeat what the laptop already showed. It opens on **Pick up here**
+with the exact next action, then **What changed since**: messages in the
+project's conversation, worker attempts that ended, steps done or back from
+the back burner, pull request changes, new decisions, new kept ideas and a
+changed next action, oldest first, with those touching this step marked
+**Touches this step**. A source that can't be read is named as unknown. The
+chat stays closed. **Back on it** folds the return part away and keeps a new
+look; **End focus** lets this device's snapshot go.
+
+Each device also keeps its own snapshot of the last derived record, for when
+the host can't be reached. If none of the records can be read, the step
+opens on that snapshot and says when it was kept and how old it is ("as kept
+on this device at Mon, 4:52 PM PST, 16 hours old"). The snapshot stays on the
+device; the host keeps no copy of it.
+
+An idea kept from the Zen or world box still carries no step. Tests:
+`a11y/stopResume.test.tsx` (abrupt close and offline recovery),
+`server/decisionBreak.test.tsx` (both live resume paths, a phone opened after
+the laptop, and two devices open at once, through the installed app's handler
+over host records) and `tests/loop-lastLook.test.ts` (the host's forward-only
+rule and its keeping across restarts).
 
 ### Live now in Operator (F12)
 

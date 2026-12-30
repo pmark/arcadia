@@ -6,13 +6,14 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
 import type { TickDeps } from "../../../src/loop/tick.ts";
 import { App } from "../src/App.tsx";
 import { SourceProvider } from "../src/client/data.tsx";
 import { createHttpSource } from "../src/client/http.ts";
+import { whenWords } from "../src/views/protectedFocus.ts";
 import { operatorAppHandler } from "./host.ts";
 import { createLoopSource } from "./loopSource.ts";
 
@@ -187,8 +188,10 @@ it("keeps a protected step through off duty and returns to its exact next action
   expect(morning.node.querySelector("h1")?.textContent).toBe("Write the release notes");
   expect(morning.node.querySelector("[aria-labelledby='pick-up-title'] strong")?.textContent)
     .toBe("Instruction 1: Compare the release notes with the signed build");
-  expect(morning.node.querySelector("[aria-labelledby='pick-up-title']")?.textContent)
-    .toContain("no earlier snapshot on this device");
+  // This browser kept nothing, but the host kept the evening's look: it compares with that.
+  const pickUp = morning.node.querySelector("[aria-labelledby='pick-up-title']")?.textContent;
+  expect(pickUp).toContain(`You were last here ${whenWords(new Date(2026, 11, 28, 14).toISOString())}`);
+  expect(pickUp).toContain("What changed since · nothing recorded");
 });
 
 it("opens one off-duty catch-up over HTTP even when the watch gets to the return first", async () => {
@@ -233,8 +236,11 @@ it("offers the ordinary step's working record on a fresh app after closing witho
   expect(resume?.getAttribute("href")).toBe("#/focus/MO-1");
   morning.close();
   const step = await openApp(h, resume!.hash);
-  expect(step.section("Working record")?.querySelector("strong")?.textContent)
+  // A fresh browser, 19 hours on: the host's look from the evening makes it a return.
+  expect(step.node.querySelector("[aria-labelledby='pick-up-title'] strong")?.textContent)
     .toBe("Instruction 1: Compare the release notes with the signed build");
+  expect(step.node.querySelector("[aria-labelledby='pick-up-title']")?.textContent)
+    .toContain(`You were last here ${whenWords(new Date(2026, 11, 28, 14).toISOString())}`);
   expect(h.restart().protectedFocus()).toBeNull();
 });
 
@@ -322,4 +328,83 @@ it("counts coming back to a page left open as a return, and offers only what no 
   expect(app.section("Cut the puzzle scope?")).toBeNull();
   expect(h.restart().store.readCards().decisionBreak?.offered.filter(({ cardId }) => cardId === hint.id)).toHaveLength(1);
   expect(h.restart().protectedFocus()?.period).toMatchObject({ id: "MO-1" });
+});
+
+describe("what you last saw follows you between devices (F07)", () => {
+  const KEY = "arcadia.focus.record";
+  const MO1 = { kind: "step" as const, id: "MO-1", project: "midi" };
+  const at = (hour: number, minute = 0) => new Date(2026, 11, 28, hour, minute).toISOString();
+  const show = async (state: "hidden" | "visible") => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  };
+
+  it("a phone opened after the laptop compares with the laptop's later look, and keeps its own offline snapshot", async () => {
+    const h = host();
+    cleanups.push(() => { delete (document as { visibilityState?: string }).visibilityState; });
+    h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 240, title: "" });
+    // The phone looks first, at 2:00 PM, and keeps its own snapshot.
+    (await openApp(h)).close();
+    const phone = localStorage.getItem(KEY)!;
+    expect(JSON.parse(phone).at).toBe(at(14));
+    localStorage.clear();
+
+    // The laptop is on the step from 2:05 until it is put away at 3:00.
+    h.advance(5);
+    const laptop = await openApp(h);
+    expect(laptop.node.textContent).not.toContain("Pick up here");
+    h.advance(25);
+    h.ask("trek", "NT-1", "Cut the puzzle scope?", "Two packs would fit.");
+    h.advance(30);
+    await show("hidden");
+    laptop.close();
+    expect(h.restart().lastLook(MO1)?.at).toBe(at(15));
+    h.advance(10);
+    h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+
+    // The phone again at 3:30, with only its own 2:00 snapshot on it.
+    await show("visible");
+    localStorage.clear();
+    localStorage.setItem(KEY, phone);
+    h.advance(20);
+    const later = await openApp(h);
+    const pickUp = later.node.querySelector("[aria-labelledby='pick-up-title']")!;
+    expect(pickUp.textContent).toContain(`You were last here ${whenWords(at(15))}`);
+    const changes = [...pickUp.querySelectorAll("[aria-label='What changed since'] li")].map((li) => li.textContent);
+    expect(changes.some((line) => line?.includes("Keep the review slot?"))).toBe(true);
+    // What the laptop already saw isn't news on the phone.
+    expect(changes.some((line) => line?.includes("Cut the puzzle scope?"))).toBe(false);
+    // The phone's offline snapshot stays its own until it is back on the step.
+    expect(JSON.parse(localStorage.getItem(KEY)!).at).toBe(at(14));
+    await later.click("Back on it");
+    expect(JSON.parse(localStorage.getItem(KEY)!).at).toBe(at(15, 30));
+    expect(h.restart().lastLook(MO1)?.at).toBe(at(15, 30));
+  });
+
+  it("two devices open at once can't move it backwards", async () => {
+    const h = host();
+    h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 240, title: "" });
+    const laptop = await openApp(h);
+    expect(h.restart().lastLook(MO1)?.at).toBe(at(14));
+    h.advance(10);
+    const phone = await openApp(h);
+    expect(phone.node.textContent).not.toContain("Pick up here");
+    expect(h.restart().lastLook(MO1)?.at).toBe(at(14, 10));
+
+    // The laptop's write from 2:05 arrives late; a device whose clock runs ahead writes 6:00.
+    const look = (when: string) => ({ focus: MO1, at: when, seen: [], nextAction: "an older next action" });
+    expect((await laptop.source.keepLook!(look(at(14, 5)))).at).toBe(at(14, 10));
+    expect((await phone.source.keepLook!(look(at(18)))).at).toBe(at(14, 10));
+    expect(h.restart().lastLook(MO1)).toMatchObject({ at: at(14, 10), nextAction: "Instruction 1: Compare the release notes with the signed build" });
+    await expect(phone.source.keepLook!({ ...look(at(14, 20)), focus: { ...MO1, kind: "card" } } as never)).rejects.toThrow(/which step/);
+    laptop.close();
+    phone.close();
+
+    // The next morning a fresh browser compares with the later of the two.
+    localStorage.clear();
+    h.advance(18 * 60);
+    const morning = await openApp(h);
+    expect(morning.node.querySelector("[aria-labelledby='pick-up-title']")?.textContent).toContain(`You were last here ${whenWords(at(14, 10))}`);
+  });
 });

@@ -1470,6 +1470,10 @@ export interface OperatorSource {
   changeFocusInterruption?(change: import("../../../../src/loop/focusFirewall.ts").FocusInterruptionChange): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   resumeStep?(): Promise<{ code: string; title: string } | null>;
   rememberStep?(code: string, project: string): Promise<{ code: string }>;
+  /** What the operator last saw of a step or focus, on any device (src/loop/lastLook.ts). */
+  lastLook?(focus: Pick<import("../../../../src/loop/focusFirewall.ts").FocusSubject, "kind" | "id" | "project">): Promise<import("../../../../src/loop/lastLook.ts").LastLook | null>;
+  /** Keep a look; the host keeps only a later one and returns the look that stands. */
+  keepLook?(look: import("../../../../src/loop/lastLook.ts").LastLook): Promise<import("../../../../src/loop/lastLook.ts").LastLook>;
   dailyGoal?(): Promise<import("../../../../src/loop/dailyGoal.ts").DailyGoal | null>;
   decisionBreak?(): Promise<import("../../../../src/loop/decisionBreak.ts").DecisionBreakView | null>;
   changeDecisionBreak?(change: import("../../../../src/loop/decisionBreak.ts").DecisionBreakChange): Promise<import("../../../../src/loop/decisionBreak.ts").DecisionBreakView>;

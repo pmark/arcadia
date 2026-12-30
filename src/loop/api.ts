@@ -110,6 +110,7 @@ import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWai
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { LoopStore, withFileLock, type CardsFile, type LoopConfig } from "./store.js";
+import { checkLook, keepLook as keepLookIn, readLook, type LastLook } from "./lastLook.js";
 import { ProjectDrafts } from "./drafts.js";
 import { DeclaredVisions } from "./visions.js";
 import { portfolioTrace, suggestSynthesis, traceIntentions, VisionLedger, type IntentionTraceView, type LedgerInput, type LedgerReceipt, type PortfolioTraceView, type SynthesisView } from "./visionTrace.js";
@@ -368,6 +369,17 @@ export class LoopApi {
       file.resumeStep = { code, project };
       return { code };
     });
+  }
+
+  /** What the operator last saw of this step or focus, on any device (lastLook.ts). */
+  lastLook(focus: Pick<FocusSubject, "kind" | "id" | "project">): LastLook | null {
+    return readLook(this.store.readCards().lastLooks, focus);
+  }
+
+  /** Keep a look if it is later than the one kept; returns the look that stands. */
+  keepLook(look: unknown): LastLook {
+    const checked = checkLook(look);
+    return this.store.updateCards((file) => keepLookIn((file.lastLooks ??= {}), checked, this.clock()));
   }
 
   private resumableStep(code: string, project: string) {
