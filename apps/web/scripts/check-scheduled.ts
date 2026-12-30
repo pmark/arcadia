@@ -41,7 +41,8 @@ try {
         const call = ROUTES[match.name].call as (self: typeof source, params: unknown, query: URLSearchParams, body: unknown) => unknown;
         return route.fulfill({ json: await call(source, match.params, url.searchParams, req.postDataJSON()) ?? null });
       });
-      await page.goto(`${SAMPLE_ORIGIN}/#/scheduled`);
+      await page.goto(`${SAMPLE_ORIGIN}/#/projects`);
+      await page.getByRole("link", { name: "Scheduled work" }).click();
       await expect(page.getByRole("heading", { name: "check the App Store listing" })).toBeVisible();
       await expect(page.getByText(/Next: Monday, Jan 4, 2027, 9:00 AM PST/)).toBeVisible();
       await expect(page.getByRole("link", { name: "No change." })).toBeVisible();
