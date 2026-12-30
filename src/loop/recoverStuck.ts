@@ -114,7 +114,7 @@ export async function startRecovery(deps: TickDeps, slug: string, report: Projec
     if (!allowed(deps.store.requireProject(slug))) return null;
     const last = next.task.attempts.at(-1);
     const ranOn = last?.workerId ? deps.launcher.agentOf?.({ id: last.workerId }) ?? undefined : undefined;
-    const pick = chooseAgent(deps, at, undefined, recovery.otherAgent ? ranOn : undefined);
+    const pick = chooseAgent(deps, at, undefined, recovery.otherAgent ? ranOn : undefined, next.task.modelChoice);
     if (!pick.ok) {
       report.skipped = pick.reason;
       return null;
