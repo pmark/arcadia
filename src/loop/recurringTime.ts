@@ -48,14 +48,19 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
   { reminder: boolean; title: string; time: ScheduleTime; nextAt: string } | { question: string } | null {
   const text = words.trim().replace(/^please\s+/i, "").replace(/[.!?]+$/, "");
   const reminder = /^remind me\b/i.test(text);
-  const repeat = /^(?:every\s+|daily\b|weekly\b|repeat\b)/i.test(text);
-  if (!reminder && !repeat) return null;
+  if (!reminder && !/^(?:every|daily|weekly|repeat)\b/i.test(text)) return null;
   const weekdays = DAYS.join("|");
   const clock = "(?:at\\s+)?(noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|\\d{1,2}:\\d{2})";
+  const body = text.replace(/^(?:remind me|repeat)\b\s*/i, "");
+  // A leading adjective like "Daily" in "Daily builds failed" isn't a schedule.
+  const repeat = !reminder && (
+    new RegExp(`^every\\s+(?:${weekdays}|day|week)(?=,|\\s|$)`, "i").test(body) ||
+    new RegExp(`^(?:daily|weekly)(?:,|$|\\s+(?:at\\s+\\d|${clock}(?=,|\\s|$)))`, "i").test(body)
+  );
+  if (!reminder && !repeat) return null;
   const date = `(${weekdays}|today|tomorrow|\\d{4}-\\d{2}-\\d{2})`;
   const repeating = new RegExp(`^(?:every\\s+(${weekdays}|day)|daily)(?:\\s+${clock})?(?=,|\\s|$)`, "i");
   const single = new RegExp(`^(?:on\\s+)?${date}(?:\\s+${clock})?(?=,|\\s|$)|^${clock}(?=,|\\s|$)`, "i");
-  const body = reminder ? text.replace(/^remind me\s*/i, "") : text;
   const ending = reminder ? new RegExp(`^to\\s+(.+?)\\s+(?:on\\s+)?${date}(?:\\s+${clock})?$`, "i").exec(body) : null;
   const request = ending ? `${ending[2]}${ending[3] ? ` at ${ending[3]}` : ""}, ${ending[1]}` : body;
   const said = repeating.exec(request) ?? (reminder ? single.exec(request) : null);
@@ -81,7 +86,7 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
     }
     if (hour > 23 || minute > 59) return { question: SCHEDULE_QUESTION };
   }
-  let title = (said ? request.slice(said[0].length) : request.replace(/^(?:repeat|weekly|every week)\b\s*/i, "")).replace(/^[,\s]+/, "").replace(/^to\s+/i, "");
+  let title = (said ? request.slice(said[0].length) : request.replace(/^(?:weekly|every week)\b\s*/i, "")).replace(/^[,\s]+/, "").replace(/^to\s+/i, "");
   if (answer) title = title.replace(/^at\s+\d{1,2}(?:\s*,\s*|$)/i, "");
   if (/^(?:at\b|\d|later\b|sometime\b|next\b|this\b)/i.test(title)) {
     if (!answer) return { question: SCHEDULE_QUESTION };

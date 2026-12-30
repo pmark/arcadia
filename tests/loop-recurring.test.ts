@@ -46,6 +46,19 @@ it("reads the operator's words back in the project time zone and saves nothing o
   expect(api.store.requireProject("shop").tasks).toEqual([]);
 });
 
+it("recognizes explicit cadences and still clarifies incomplete schedules", () => {
+  const now = new Date("2026-12-28T16:00:00Z");
+  for (const words of ["Daily, check builds", "Daily at 9 AM check builds", "Repeat every day, check builds"]) {
+    expect(readSchedule(words, now, zone)).toMatchObject({ title: "check builds", time: { cadence: "daily", hour: 9 } });
+  }
+  for (const words of ["Weekly, check builds", "Every week, check builds", "Daily at 9, check builds"]) {
+    expect(readSchedule(words, now, zone)).toEqual({ question: SCHEDULE_QUESTION });
+  }
+  expect(readSchedule("Weekly, check builds", now, zone, "Friday at 4 pm")).toMatchObject({
+    title: "check builds", time: { cadence: "weekly", hour: 16 }
+  });
+});
+
 it("uses local wall time across both DST changes and chooses exactly one instant in a fold", () => {
   const now = new Date("2026-03-01T20:00Z");
   const read = readSchedule("Every Monday at 9 am, check the listing", now, zone);

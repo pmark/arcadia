@@ -22,7 +22,16 @@ it("schedules from the actual conversation turn, clarifies once, and lists and s
     const conversationsDir = join(dir, "conversations");
     const source = createLoopSource(api, { conversationsDir });
     const log = new ConversationStore(conversationsDir);
-    const chat = createCoordinatorChat({ source, log, now, runtime: { async *turn() { yield { kind: "error", message: "Schedules must use the actual operator words." }; } } });
+    const modelTurns: string[] = [];
+    const chat = createCoordinatorChat({
+      source, log, now,
+      runtime: {
+        async *turn({ text }) {
+          modelTurns.push(text);
+          yield { kind: "done", text: "Model reply" };
+        }
+      }
+    });
     const turn = async (slug: string, text: string) => {
       let wire = "";
       const res = Object.assign(new EventEmitter(), {
@@ -33,10 +42,16 @@ it("schedules from the actual conversation turn, clarifies once, and lists and s
       expect(res.writableEnded).toBe(true);
       return wire;
     };
+    const ordinary = ["Every test in CI fails", "Daily builds are failing", "Weekly reports are missing", "Repeat the last answer"];
+    for (const words of ordinary) {
+      expect(await turn("shop", words), words).toContain("Model reply");
+    }
+    expect(await ROUTES.scheduledWork.call(source)).toEqual([]);
     expect(await turn("shop", "Every Monday, check the App Store listing")).toContain("9:00 AM PST");
     expect(await turn("studio", "remind me later")).toContain(SCHEDULE_QUESTION);
     expect(await ROUTES.scheduledWork.call(source)).toHaveLength(1);
     expect(await turn("studio", "Friday at 4 pm")).toContain("4:00 PM PST");
+    expect(modelTurns).toEqual(ordinary);
     const rows = await ROUTES.scheduledWork.call(source);
     expect(rows).toEqual([expect.objectContaining({ project: "shop", cadence: "weekly" }), expect.objectContaining({ project: "studio", reminder: true })]);
     api.setEnabled(true);
