@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useState } from "react";
 import { useBump, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
@@ -95,7 +96,7 @@ export function SharedNext({ project = null, pause = true, budget }: {
         <details className="shared-why">
           <summary>Why first?</summary>
           <div className="stack">
-            {advice.pick && <p className="t-small">Arcadia recommends <a href={priorityHref(advice.pick)}>{advice.pick.title}</a>.</p>}
+            {advice.pick && <p className="t-small">Arcadia recommends <a href={priorityHref(advice.pick)}>{withoutCode(advice.pick.title)}</a>.</p>}
             <p role="status">{advice.reason}</p>
             {advice.pick && <>
               {advice.pick.explanation && <p className="t-small">{advice.pick.explanation}</p>}
@@ -111,8 +112,8 @@ export function SharedNext({ project = null, pause = true, budget }: {
                 {[5, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
               </select>
             </label>
-            {choice && <p className="t-small" role="status">{chosen ? `Your choice, “${chosen.title}”, stays first until you change it.` :
-              `Your choice, “${choice.title}”, is still saved. It isn't available in Focus right now.`}</p>}
+            {choice && <p className="t-small" role="status">{chosen ? `Your choice, “${withoutCode(chosen.title)}”, stays first until you change it.` :
+              `Your choice, “${withoutCode(choice.title)}”, is still saved. It isn't available in Focus right now.`}</p>}
             {data.ranked.length > 0 && (
               <form className="stack" onSubmit={(event) => {
                 event.preventDefault();
@@ -122,7 +123,7 @@ export function SharedNext({ project = null, pause = true, budget }: {
                   Your first step
                   <select className="select" value={selected} onChange={(event) => setSelection(event.target.value)}>
                     <option value="">Choose work</option>
-                    {data.ranked.map((work) => <option key={work.id} value={work.id}>{work.title} · {data.statuses?.find(({ project }) => project === work.project)?.title ?? work.project}</option>)}
+                    {data.ranked.map((work) => <option key={work.id} value={work.id}>{withoutCode(work.title)} · {data.statuses?.find(({ project }) => project === work.project)?.title ?? work.project}</option>)}
                   </select>
                 </label>
                 <button type="submit" className="btn" disabled={!selected || choiceWrite.busy}>Keep my choice first</button>
@@ -141,7 +142,7 @@ export function SharedNext({ project = null, pause = true, budget }: {
           </ol>
         </div>
       )}
-      {view.elsewhere && !stale && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(view.elsewhere)}>{view.elsewhere.title}</a></p>}
+      {view.elsewhere && !stale && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(view.elsewhere)}>{withoutCode(view.elsewhere.title)}</a></p>}
       {!stale && view.alerts.map((a) => <p key={a.project} className="t-small" data-alert={a.cause}>{a.title}: {a.text}</p>)}
       {!view.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
       <nav className="row shared-also t-small" aria-label="Also here">

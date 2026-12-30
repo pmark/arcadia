@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OperatorError, type LoopTask, type Persona, type SessionEntry, type TaskNote, type TaskSession } from "../contract/operator.ts";
 import { useRead, useRefreshEvery, useWrite, type Read } from "../client/data.tsx";
@@ -121,7 +122,7 @@ export function TaskSessionView({ slug, task, people }: { slug: string; task: Lo
         </a>
         <Insignia persona={task.persona} size="xl" plate people={people} />
         <div className="grow">
-          <span className="t-label one-line" title={task.title}>{task.title}</span>
+          <span className="t-label one-line" title={withoutCode(task.title)}>{withoutCode(task.title)}</span>
           <h2 className="t-title" style={{ margin: 0 }}>
             {who}'s session
           </h2>

@@ -22,6 +22,7 @@
  * full phrases, each row an article with its own heading and links that say
  * where they go. One column on a phone; nothing depends on hover or colour.
  */
+import { withoutCode } from "../design/titles.ts";
 import { plainTitle } from "./one.ts";
 import { useEffect, useState } from "react";
 import type { ActiveTask, ActivityEvent, ActivityHistory, ActivityQuery, Persona, ProjectSummary, RecentTask, Status } from "../contract/operator.ts";
@@ -153,7 +154,7 @@ export function ActivityPage() {
                     <a className="step-main" href={taskLink(project.slug, task.id)}>
                       <span className="step-line">
                         <ProjectMark project={project} />
-                        <span className="step-title">{task.title}</span>
+                        <span className="step-title">{withoutCode(task.title)}</span>
                         <span className="sr-only"> is stalled, {project.title}</span>{" "}
                         <span className="t-small step-latest" aria-hidden="true">Stalled · {project.title}</span>
                       </span>
@@ -422,7 +423,7 @@ function HistoryRow({ event, project }: { event: ActivityEvent; project: Project
   const line = (
     <span className="step-line">
       {project && <ProjectMark project={project} />}
-      <span className="step-title">{event.title}</span>{" "}
+      <span className="step-title">{withoutCode(event.title)}</span>{" "}
       <span className="t-small step-latest">
         {HISTORY_WORDS[event.kind]} · {where}{event.agent ? ` · ${event.agent}` : ""}
         <span className="sr-only">{event.agent ? "" : " · Coding agent unknown"}</span>
@@ -450,14 +451,14 @@ function who(people: Persona[], id: string): string {
 function Links({ slug, task, session, prs }: { slug: string; task: { id: string; title: string }; session: boolean; prs: string[] }) {
   return (
     <p className="activity-links">
-      <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id } })} aria-label={`Work: ${task.title}`}>
+      <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id } })} aria-label={`Work: ${withoutCode(task.title)}`}>
         Work
       </a>
-      <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: `task:${task.id}` } })} aria-label={`Thread: ${task.title}`}>
+      <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: `task:${task.id}` } })} aria-label={`Thread: ${withoutCode(task.title)}`}>
         Thread
       </a>
       {session && (
-        <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id, session: true } })} aria-label={`Session: ${task.title}`}>
+        <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug, tab: "map", sheet: { kind: "task", id: task.id, session: true } })} aria-label={`Session: ${withoutCode(task.title)}`}>
           Session
         </a>
       )}
@@ -499,7 +500,7 @@ function NowRow({ project, task, people, now }: { project: ProjectSummary; task:
     ? "To merge"
     : p && p.total > 0 ? `${p.done}/${p.total}` : glanceSpan(task.startedAt, now);
   return (
-    <ActivityItem group="activity-now" state={task.state} status={WORK_STATUS[task.state]} statusWord={WORK_HEADING[task.state]} project={project} projectTitle={project.title} title={task.title} glance={glance}>
+    <ActivityItem group="activity-now" state={task.state} status={WORK_STATUS[task.state]} statusWord={WORK_HEADING[task.state]} project={project} projectTitle={project.title} title={withoutCode(task.title)} glance={glance}>
       <p>
         {who(people, task.persona)} · {task.agent ?? "Coding agent unknown"}
         {task.launchedBy === "operator" && " · Launched by you"}
@@ -522,7 +523,7 @@ function RecentRow({ project, task, people, now }: { project: ProjectSummary; ta
   const short = glanceSpan(task.endedAt, now);
   const glance = short ? (short === "now" ? "just now" : `${short} ago`) : null;
   return (
-    <ActivityItem group="activity-recent" state={task.outcome} status={OUTCOME_STATUS[task.outcome]} statusWord={OUTCOME_WORDS[task.outcome]} project={project} projectTitle={project.title} title={task.title} glance={glance}>
+    <ActivityItem group="activity-recent" state={task.outcome} status={OUTCOME_STATUS[task.outcome]} statusWord={OUTCOME_WORDS[task.outcome]} project={project} projectTitle={project.title} title={withoutCode(task.title)} glance={glance}>
       <p>
         {who(people, task.persona)} · {task.agent ?? "Coding agent unknown"}
         {task.launchedBy === "operator" && " · Launched by you"}

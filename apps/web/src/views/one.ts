@@ -4,6 +4,7 @@
  * drawn. It invents nothing: a row says only what the host's own records say,
  * and a time only where past runs give one (hearBack.ts).
  */
+import { withoutCode } from "../design/titles.ts";
 import type { About, DecisionCard, Portfolio, ProjectSummary, ProjectWorkStatus, RankedWork, Status, Trouble, WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { groupByCause, type Cause } from "../design/causes.ts";
@@ -21,7 +22,7 @@ export type Front =
 
 /** Strip the loop's own labels and generated deploy codes. Other codes may be part of a title. */
 export function plainTitle(title: string): string {
-  const bare = title.replace(/^(?:(?:Failed|Blocked|Stuck):\s*|Fix PR #\d+:\s*|DEPLOY-[0-9A-F]{10}:\s*)+/i, "").trim();
+  const bare = withoutCode(title).replace(/^(?:(?:Failed|Blocked|Stuck):\s*|Fix PR #\d+:\s*)+/i, "").trim();
   return bare || title;
 }
 

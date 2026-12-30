@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
@@ -183,7 +184,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       {!chosen && shared && <SharedNext budget={{ available, setAvailable }} />}
       {!chosen && !shared && priority.state !== "reading" && recommended ? (
         <section className="panel next-up stack" aria-label="Do this next" data-work-revision={priority.data?.revision}>
-          <a className="btn btn-wrap" href={priorityHref(recommended)}>{recommended.title}</a>
+          <a className="btn btn-wrap" href={priorityHref(recommended)}>{withoutCode(recommended.title)}</a>
           {recommended.explanation && <p className="t-small">{recommended.explanation}</p>}
           {!priority.data?.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
           <p className="t-small">This host doesn't report project status, so Focus shows its order without a milestone or idle cause.</p>
@@ -198,7 +199,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
           recordOpen={!!openStep} ideasKept={ideasKept} />
       )}
       {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
-        <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{recommended.title}</a></p>
+        <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{withoutCode(recommended.title)}</a></p>
       )}
 
       {chosen?.kind === "step" && stage.kind === "step" && !isStepDone(stage.step) && (
@@ -308,8 +309,8 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   if (stalled) parts.push(`${stalled} ${stalled === 1 ? "worker is" : "workers are"} stuck.`);
   const pending = active.filter((t) => t.state === "review").length;
   if (pending) parts.push(`${pending} awaiting merge.`);
-  if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${stuck[0].title.replace(/[.!?]+$/, "")}.`);
-  if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${pick.title.replace(/[.!?]+$/, "")}.`);
+  if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${withoutCode(stuck[0].title).replace(/[.!?]+$/, "")}.`);
+  if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${withoutCode(pick.title).replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };
 }
 
@@ -507,10 +508,10 @@ function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; 
               const at = r.at ? sinceClock(r.at, now) : null;
               return (
                 <li key={`${r.kind}:${r.id}`}>
-                  <a className="row digest-row" href={link(r)} aria-label={`${DIGEST_WORD[group(r)]}: ${r.title}, ${projectTitle(r.project)}${at ? `, ${at}` : ""}${r.new ? ", new" : ""}.`}>
+                  <a className="row digest-row" href={link(r)} aria-label={`${DIGEST_WORD[group(r)]}: ${withoutCode(r.title)}, ${projectTitle(r.project)}${at ? `, ${at}` : ""}${r.new ? ", new" : ""}.`}>
                     <StatusGlyph status={r.status} size="sm" />
                     <span className="t-small muted">{projectTitle(r.project)}</span>
-                    <span className="grow">{r.title}</span>
+                    <span className="grow">{withoutCode(r.title)}</span>
                     {at && r.at && (
                       <time className="t-small muted" dateTime={r.at} title={new Date(r.at).toString()}>
                         {at}
@@ -611,7 +612,7 @@ function Stage({
   const label = chosen ? "In focus" : "Do this next";
   const nextButton = pick && !(stage.kind === "step" && stage.step.code === pick.code) && (
     <a className="btn btn-wrap" href={href({ name: "board", step: null, focus: { kind: "step", id: pick.code } })}>
-      Next: {codeWord(pick.code)}{pick.title}
+      Next: {codeWord(pick.code)}{withoutCode(pick.title)}
     </a>
   );
   const foot = (
@@ -663,7 +664,7 @@ function Stage({
             {proj && <span className="t-label">{proj.title}</span>}
           </div>
           <h2 id="stage-title" ref={heading} tabIndex={-1} className="sr-only">
-            {stage.card.title}
+            {withoutCode(stage.card.title)}
           </h2>
           <DecisionCardView key={stage.card.id} card={stage.card} />
           {foot}

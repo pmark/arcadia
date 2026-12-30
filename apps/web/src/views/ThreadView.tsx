@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey, type ThreadSummary } from "../contract/threads.ts";
@@ -137,10 +138,10 @@ export function ThreadView({
   return (
     <>
       <div className="scrim thread-scrim" onClick={onClose} aria-hidden="true" />
-      <div className="sheet thread-sheet" role="dialog" aria-modal="true" aria-label={`${kindWord(t.about)}: ${t.title}`} tabIndex={-1} ref={ref}>
+      <div className="sheet thread-sheet" role="dialog" aria-modal="true" aria-label={`${kindWord(t.about)}: ${withoutCode(t.title)}`} tabIndex={-1} ref={ref}>
         <div className="thread-head">
           <StatusGlyph status={glyph} size="md" label={STATUS_WORD[glyph]} />
-          <h2 className="thread-head-title">{t.title}</h2>
+          <h2 className="thread-head-title">{withoutCode(t.title)}</h2>
           <Insignia persona={who} size="xs" plate people={people} />
           {age && (
             <span className="thread-age t-small" aria-label={`${age} ago`}>
@@ -185,7 +186,7 @@ export function ThreadView({
         <div className="thread-composer" data-composer="thread" data-slug={project.slug}>
           <Insignia persona={coordinator} size="md" plate people={people} />
           <div className="grow">
-            <AskBox slug={project.slug} about={t.about} name={coordinatorName} projectTitle={project.title} label={`Reply to ${coordinatorName} in ${t.title}`} rows={1} draftKey={`thread:${project.slug}:${t.key}`} />
+            <AskBox slug={project.slug} about={t.about} name={coordinatorName} projectTitle={project.title} label={`Reply to ${coordinatorName} in ${withoutCode(t.title)}`} rows={1} draftKey={`thread:${project.slug}:${t.key}`} />
           </div>
           <VoiceButtons readAloud={false} />
         </div>

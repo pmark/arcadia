@@ -1,5 +1,4 @@
 /** Browser OperatorSource over the host's operator API. */
-import { withoutCode } from "../design/titles.ts";
 import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
 import { MOMENT_CLAIM_PATH, type MomentClaimAnswer } from "../contract/moments.ts";
@@ -107,7 +106,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
         recordHomeRead(url, res, epoch, startedAt);
         return held.value as T;
       }
-      const value = parse(text, plainTitles);
+      const value = parse(text);
       // A success with an unreadable body is a failure, never an empty answer.
       if (value === undefined) throw new OperatorError("unavailable", `Unreadable reply from ${url}`);
       recordHomeRead(url, res, epoch, startedAt);
@@ -270,13 +269,9 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
   };
 }
 
-/** Every title from the host, without its generated deploy code: said once here, so no screen can forget (design/titles.ts). */
-const plainTitles = (key: string, value: unknown): unknown => (key === "title" && typeof value === "string" ? withoutCode(value) : value);
-
-function parse(text: string, reviver?: (key: string, value: unknown) => unknown): unknown {
+function parse(text: string): unknown {
   try {
-    // The walk costs a little on a Project's megabytes, so only when there is a code to drop.
-    return JSON.parse(text, text.includes("DEPLOY-") ? reviver : undefined) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     return undefined;
   }

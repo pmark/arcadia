@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import type { LoopTask, Status } from "../contract/operator.ts";
 import { threadKey } from "../contract/threads.ts";
 import { href } from "../client/router.ts";
@@ -16,7 +17,7 @@ export function StartedThreads({ slug, taskIds, tasks }: { slug: string; taskIds
     <ul className="started-threads" role="list" aria-label="Threads it started">
       {taskIds.map((id) => {
         const task = tasks.find((t) => t.id === id);
-        const title = task?.title ?? "A new task";
+        const title = withoutCode(task?.title ?? "A new task");
         const status = startedStatus(task);
         return (
           <li key={id}>

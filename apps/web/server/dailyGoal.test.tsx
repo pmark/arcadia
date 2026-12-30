@@ -243,7 +243,7 @@ it("keeps a skip across clients for the host day and accepts the operator's own 
   expect(focus.button("Skip today")).toBeUndefined();
   focus.close();
   const sameDay = await openFocus(h);
-  expect(sameDay.button("Use suggested goal")).toBeUndefined();
+  expect(sameDay.button("Use this goal")).toBeUndefined();
   expect(h.restart().dailyGoal().state).toBe("skipped");
   h.tomorrow();
   await expect(sameDay.source.changeDailyGoal!({ day: "2026-12-28", action: "skip" })).rejects.toThrow(/day changed/);

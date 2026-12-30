@@ -9,6 +9,7 @@
  * arrow keys move between them; the table is always in the DOM (screen
  * readers get it after the chart) and "Show as table" swaps it in for eyes.
  */
+import { withoutCode } from "../design/titles.ts";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Brand, PortfolioVelocity, VelocityView } from "../contract/operator.ts";
 import { OperatorError } from "../contract/operator.ts";
@@ -223,7 +224,7 @@ function Unsized({ view }: { view: VelocityView }) {
         {view.unsizedTasks.map((t) => (
           <li key={`${t.project}:${t.taskId}`}>
             <a className="ref" href={href({ name: "project", slug: t.project, tab: "map", sheet: { kind: "task", id: t.taskId } })}>
-              {view.project ? t.title : `${t.title} (${t.project})`}
+              {view.project ? withoutCode(t.title) : `${withoutCode(t.title)} (${t.project})`}
             </a>
           </li>
         ))}
@@ -269,7 +270,7 @@ function Delivery({ view }: { view: VelocityView }) {
             {completed.map((c) => (
               <li key={`${c.project}:${c.taskId}`} className="t-small">
                 <a className="ref" href={href({ name: "project", slug: c.project, tab: "map", sheet: { kind: "task", id: c.taskId } })}>
-                  {view.project ? c.title : `${c.title} (${c.project})`}
+                  {view.project ? withoutCode(c.title) : `${withoutCode(c.title)} (${c.project})`}
                 </a>
                 {` · ${c.points === null ? "unsized" : `${c.points} ${c.points === 1 ? "point" : "points"}`} · ${duration(c.leadMs)} from request · ${c.attempts} ${c.attempts === 1 ? "attempt" : "attempts"} · ${c.tokens === null ? "usage not measured" : `${tokenCount(c.tokens)} tokens`}`}
               </li>

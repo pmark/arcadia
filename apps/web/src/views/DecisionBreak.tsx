@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import type { BreakDecision, BreakReason, DecisionBreakView } from "../../../../src/loop/decisionBreak.ts";
 import { useRead, useWrite } from "../client/data.tsx";
@@ -88,9 +89,9 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
     {decisions.map((decision) => {
       const card = openCards?.find(({ id }) => id === decision.cardId);
       const summary = project(decision.project);
-      return <section key={decision.cardId} className="panel stack" aria-label={decision.title}>
+      return <section key={decision.cardId} className="panel stack" aria-label={withoutCode(decision.title)}>
         <p className="t-label">{summary?.title ?? decision.project}{decision.backFrom && " · Back as you asked"}</p>
-        <h3>{decision.title}</h3>
+        <h3>{withoutCode(decision.title)}</h3>
         <Facts decision={decision} />
         {card ? <DecisionCardView card={card} project={summary} ask={false} compact />
           : openCards ? <p role="status">No longer open: answered or closed.</p> : <p>Reading the request…</p>}
@@ -103,13 +104,13 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
     {!!shown?.putOff.length && <section aria-label="Put off">
       <h3>Put off</h3>
       <ul>{shown.putOff.map(({ cardId, title, project: slug, returnsAt, dueAt }) => <li key={cardId}>
-        {title} · {project(slug)?.title ?? slug} · Returns <time dateTime={returnsAt}>{whenWords(returnsAt!)}</time>
+        {withoutCode(title)} · {project(slug)?.title ?? slug} · Returns <time dateTime={returnsAt}>{whenWords(returnsAt!)}</time>
         {dueAt && returnsAt && dueAt < returnsAt && <> · its deadline, <time dateTime={dueAt}>{whenWords(dueAt)}</time>, comes first</>}
       </li>)}</ul>
     </section>}
     {!!shown?.stillOpen.length && <details>
       <summary>{shown.stillOpen.length} still open, asked before, not asked again</summary>
-      <ul>{shown.stillOpen.map(({ cardId, title, project: slug }) => <li key={cardId}>{title} · {project(slug)?.title ?? slug}</li>)}</ul>
+      <ul>{shown.stillOpen.map(({ cardId, title, project: slug }) => <li key={cardId}>{withoutCode(title)} · {project(slug)?.title ?? slug}</li>)}</ul>
     </details>}
     {!!shown?.urgent.length && <p>{shown.urgent.length === 1 ? "One urgent decision follows your focus rules and isn't" : `${shown.urgent.length} urgent decisions follow your focus rules and aren't`} batched here.</p>}
     {error && <p role="alert">{error.message}</p>}

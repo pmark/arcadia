@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useId, useState } from "react";
 import type { DailyGoal, DailyGoalChange } from "../../../../src/loop/dailyGoal.ts";
 import { useRead, useWrite } from "../client/data.tsx";
@@ -73,7 +74,7 @@ export function DailyGoalRest({ goal, passive, onOffDuty }: { goal: DailyGoal & 
         <p>{goalWords(goal.title)}</p>
         {outages.map((card) => <section key={card.id} role="alert" className="stack" aria-label="Urgent">
           <h2>Needs you now</h2>
-          <p><strong>{card.title}</strong></p>
+          <p><strong>{withoutCode(card.title)}</strong></p>
           <p>{card.body}</p>
           {card.links.map((url) => <p key={url}><ExtLink url={url} /></p>)}
         </section>)}

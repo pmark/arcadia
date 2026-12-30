@@ -281,7 +281,9 @@ function Places() {
   // deeper, and Arcadia's own mark is the way to Zen instead of a second arrow beside Back.
   const phone = usePhone();
   const tab = place.name === "board" || place.name === "activity" || place.name === "portfolio";
-  const tabs = !calmHome && (tab || (!phone && (place.name === "new" || place.name === "vision")));
+  // A card or step opened on Focus lies deeper than the tab, so a phone keeps its Back.
+  const deeper = place.name === "board" && !!(place.step || place.focus);
+  const tabs = !calmHome && ((tab && !(phone && deeper)) || (!phone && (place.name === "new" || place.name === "vision")));
   const markToZen = phone && !calmHome && place.name !== "remote";
   return (
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>

@@ -4,6 +4,7 @@
  * host sends a portfolio event stream, the app derives these from the reads it
  * already polls. Pure, so it is tested without a browser.
  */
+import { withoutCode } from "../design/titles.ts";
 import type { DecisionCard, Portfolio, Status } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
 
@@ -35,11 +36,11 @@ export function diffActivity(prev: Snapshot | null, next: Snapshot, at = new Dat
   for (const card of next.open) {
     if (before.has(card.id)) continue;
     const status: Status = card.kind === "failed" ? "failed" : card.kind === "done" ? "done" : "attention";
-    out.push({ id: id(), at, status, text: `${cardLead(card)} in ${title(card.project)}: ${card.title}`, project: card.project, cardId: card.id });
+    out.push({ id: id(), at, status, text: `${cardLead(card)} in ${title(card.project)}: ${withoutCode(card.title)}`, project: card.project, cardId: card.id });
   }
   const after = new Set(next.open.map((c) => c.id));
   const answered = prev.open.filter((c) => !after.has(c.id));
-  if (answered.length === 1) out.push({ id: id(), at, status: "done", text: `Answered in ${title(answered[0].project)}: ${answered[0].title}`, project: answered[0].project });
+  if (answered.length === 1) out.push({ id: id(), at, status: "done", text: `Answered in ${title(answered[0].project)}: ${withoutCode(answered[0].title)}`, project: answered[0].project });
   else if (answered.length > 1) out.push({ id: id(), at, status: "done", text: `${answered.length} cards answered`, project: null });
 
   for (const p of next.portfolio.projects) {
@@ -85,7 +86,7 @@ function cardLead(card: Pick<DecisionCard, "kind">): string {
  */
 export function newCardsSentence(cards: Pick<DecisionCard, "kind" | "title" | "project">[], titleOf: (slug: string) => string): string {
   if (cards.length === 0) return "";
-  const one = (c: (typeof cards)[number]) => `${cardLead(c)} in ${titleOf(c.project)}: ${c.title}`;
+  const one = (c: (typeof cards)[number]) => `${cardLead(c)} in ${titleOf(c.project)}: ${withoutCode(c.title)}`;
   if (cards.length <= 3) return cards.map(one).join(". ") + ".";
   return `${cards.length} new cards. Latest: ${one(cards[cards.length - 1])}.`;
 }

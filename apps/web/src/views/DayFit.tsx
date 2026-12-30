@@ -44,6 +44,8 @@ export function DayFitPanel() {
       const result = await source.changeDayFit(input);
       if (result.undone) {
         setUndone(result.undone);
+        // The host's answer stands until the next read, so the shortening just undone doesn't linger.
+        last.current = result;
         setMinutes(null);
       }
       return result;
