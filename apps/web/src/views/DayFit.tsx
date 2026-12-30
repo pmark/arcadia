@@ -1,9 +1,10 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DayFitView, FitDevice, FitEnergy } from "../../../../src/loop/dayFit.ts";
 import { MAX_FIT_MINUTES } from "../../../../src/loop/dayFit.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { usePhone } from "../client/ui.ts";
+import { goalWords } from "./DailyGoal.tsx";
 
 const CHOICES = [5, 15, 60] as const;
 
@@ -28,7 +29,13 @@ export function DayFitPanel() {
   const fit = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}:${energy}` : ""}`, (s) => s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
   const { run, busy, error } = useWrite();
   const heading = useId();
-  const view = fit.data;
+  // Each choice asks the host again. The last answer keeps the panel standing (and open) meanwhile; only its offer waits.
+  const last = useRef<DayFitView | null>(null);
+  if (fit.data) last.current = fit.data;
+  const view = fit.data ?? last.current;
+  const [open, setOpen] = useState(false);
+  const shortened = !!view?.shortened;
+  useEffect(() => { if (shortened) setOpen(true); }, [shortened]);
   if (!view) return null;
   const change = (input: Parameters<NonNullable<import("../contract/operator.ts").OperatorSource["changeDayFit"]>>[0]) => {
     setUndone(null);
@@ -37,6 +44,8 @@ export function DayFitPanel() {
       const result = await source.changeDayFit(input);
       if (result.undone) {
         setUndone(result.undone);
+        // The host's answer stands until the next read, so the shortening just undone doesn't linger.
+        last.current = result;
         setMinutes(null);
       }
       return result;
@@ -53,30 +62,31 @@ export function DayFitPanel() {
     others.needsDesk && `${others.needsDesk} need the Mac`,
     others.unknownMinutes && `${others.unknownMinutes} with minutes unknown`,
   ].filter(Boolean);
-  return <section className="panel stack" aria-labelledby={heading}>
-    <h2 id={heading}>How long do you have?</h2>
-    <fieldset className="row row-wrap">
-      <legend>On</legend>
+  return <section aria-labelledby={heading}><details className="panel tool-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary><h2 id={heading}>How long do you have?</h2><span className="chevron" aria-hidden="true" /></summary>
+    <div className="stack">
+    <fieldset className="choice-row">
+      <legend className="t-label">On</legend>
       <label><input type="radio" name={`${heading}-device`} checked={on === "phone"} onChange={() => setDevice("phone")} /> A phone</label>
       <label><input type="radio" name={`${heading}-device`} checked={on === "desk"} onChange={() => setDevice("desk")} /> The desk (Mac)</label>
     </fieldset>
-    <fieldset className="row row-wrap">
-      <legend>Energy</legend>
+    <fieldset className="choice-row">
+      <legend className="t-label">Energy</legend>
       <label><input type="radio" name={`${heading}-energy`} checked={energy === "usual"} onChange={() => setEnergy("usual")} /> Usual</label>
       <label><input type="radio" name={`${heading}-energy`} checked={energy === "low"} onChange={() => setEnergy("low")} /> Low</label>
     </fieldset>
     <div className="row row-wrap">
       {CHOICES.map((choice) => <button key={choice} type="button" className="btn" aria-pressed={minutes === choice} onClick={() => setMinutes(choice)}>{minutesWords(choice)}</button>)}
-      <form className="row row-wrap" onSubmit={(event) => {
+      <form className="field-with-button" onSubmit={(event) => {
         event.preventDefault();
         const value = Number(other);
         if (Number.isInteger(value) && value >= 1 && value <= MAX_FIT_MINUTES) setMinutes(value);
       }}>
-        <label>Other, in minutes <input type="number" min={1} max={MAX_FIT_MINUTES} value={other} onChange={(event) => setOther(event.target.value)} /></label>
+        <label><span className="t-label">Other, in minutes</span> <input type="number" min={1} max={MAX_FIT_MINUTES} value={other} onChange={(event) => setOther(event.target.value)} /></label>
         <button type="submit" className="btn">Fit</button>
       </form>
     </div>
-    {view.asked && <div className="stack" aria-live="polite">
+    <div className="stack" aria-live="polite">{fit.data && view.asked && <>
       {step ? <>
         <p>{step.known ? `Fits ${minutesWords(view.asked.minutes)} ${deviceWords(view.asked.device)}` : `Nothing of yours is known to fit ${minutesWords(view.asked.minutes)}. This one's minutes are unknown`} ·{" "}
           <a href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}><strong>{step.title}</strong></a></p>
@@ -89,16 +99,16 @@ export function DayFitPanel() {
       <p className="t-small">Shortening moves your other open steps to the back burner until tomorrow. Agents keep working.</p>
       <div className="row row-wrap">
         <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("keep")}>
-          {goalTitle ? `Shorten today and keep my goal: ${goalTitle}` : "Shorten today"}</button>
+          {goalTitle ? `Shorten today and keep my goal: ${goalWords(goalTitle)}` : "Shorten today"}</button>
         {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
           <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("smaller")}>
-            {backToFirst ? `Shorten today with your first goal: ${view.smallerGoal}` : goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}
+            {backToFirst ? `Shorten today with your first goal: ${goalWords(view.smallerGoal)}` : goalTitle ? `Shorten today with a smaller goal: ${goalWords(view.smallerGoal)}` : `Shorten today with the goal: ${goalWords(view.smallerGoal)}`}</button>}
       </div>
-    </div>}
+    </>}</div>
     {view.shortened && <section className="stack" aria-label="Today, shortened">
       <h3>Today is shortened to {minutesWords(view.shortened.minutes)}{view.shortened.energy === "low" ? ", with low energy" : ""}</h3>
       {view.shortened.goalAfter && view.shortened.goalBefore && "title" in view.shortened.goalAfter &&
-        <p>Goal: {view.shortened.goalAfter.title}{"title" in view.shortened.goalBefore ? ` (was: ${view.shortened.goalBefore.title})` : " (there was no goal before)"}</p>}
+        <p>Goal: {goalWords(view.shortened.goalAfter.title)}{"title" in view.shortened.goalBefore ? ` (was: ${goalWords(view.shortened.goalBefore.title)})` : " (there was no goal before)"}</p>}
       {view.shortened.moved.length > 0 ? <>
         <p>Moved to the back burner:</p>
         <ul>{view.shortened.moved.map((moved) => <li key={moved.code}>{moved.code} · {moved.title}. {returnWords(moved.returnsAt)}.</li>)}</ul>
@@ -115,5 +125,6 @@ export function DayFitPanel() {
     </p>}
     {fit.state === "error" && <p role="alert">{fit.error.message}</p>}
     {error && <p role="alert">{error.message}</p>}
-  </section>;
+    </div>
+  </details></section>;
 }

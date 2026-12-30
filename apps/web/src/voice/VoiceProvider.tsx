@@ -14,6 +14,7 @@
  * - Arcadia speaks only in answer to the operator; arrivals get an earcon and
  *   a caption, never unprompted speech (§3.7).
  */
+import { withoutCode } from "../design/titles.ts";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { About, DecisionCard, LoopProject } from "../contract/operator.ts";
 import { parseThreadKey, type ThreadSummary } from "../contract/threads.ts";
@@ -433,7 +434,7 @@ function Voice({ children }: { children: ReactNode }) {
         if (!card) return say("There's nothing to clear.");
         await source.answerCard(card.id, { optionId: null });
         refresh();
-        return say(`Cleared: ${card.title}.`, "done");
+        return say(`Cleared: ${withoutCode(card.title)}.`, "done");
       }
       case "confirm": {
         const p = pendingRef.current;
@@ -595,7 +596,7 @@ function Voice({ children }: { children: ReactNode }) {
         heard.current = null;
         go({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: t.key } });
         const asks = t.openCardId ? " A question waits in it." : "";
-        return say(`${t.title}. ${t.messages === 1 ? "One message" : `${t.messages} messages`}.${asks} Say read thread to hear it, or reply.`);
+        return say(`${withoutCode(t.title)}. ${t.messages === 1 ? "One message" : `${t.messages} messages`}.${asks} Say read thread to hear it, or reply.`);
       }
       case "read-thread":
       case "earlier": {
@@ -635,7 +636,7 @@ function Voice({ children }: { children: ReactNode }) {
           const done = await newThreadFor(source, slug, messages, said);
           undo.current = { label: `moved back to ${where}`, run: done.undo };
           refresh();
-          return say(`Moved to a new thread, ${done.title}. Say undo to put it back.`, "done");
+          return say(`Moved to a new thread, ${withoutCode(done.title)}. Say undo to put it back.`, "done");
         }
         const threads = (await threadsOf(slug)).filter((t) => t.key !== said.thread?.key);
         if (!cmd.to) {
@@ -647,7 +648,7 @@ function Voice({ children }: { children: ReactNode }) {
         const done = await moveRouted(source, slug, messages, said, key);
         undo.current = { label: `moved back to ${where}`, run: done.undo };
         refresh();
-        return say(`Moved to ${done.title}. Say undo to put it back.`, "done");
+        return say(`Moved to ${withoutCode(done.title)}. Say undo to put it back.`, "done");
       }
       case "back-to-room": {
         const p = placeRef.current;

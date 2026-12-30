@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import type { ProductRecovery, RecoveryEvidence } from "../../../../src/loop/productRecovery.ts";
 import { href } from "../client/router.ts";
 
@@ -26,7 +27,7 @@ export function ProductRecoveries({ rows }: { rows?: ProductRecovery[] | null })
     <h2 id="product-recoveries">Customer recoveries</h2>
     {!rows ? <p>Product recovery records are unavailable.</p> : rows.length === 0 ? <p>No customer outages are recorded here.</p>
       : rows.map((row) => <article key={row.id} className="vision-inset">
-        <h3>{row.title} · {statusText[row.status]}</h3>
+        <h3>{withoutCode(row.title)} · {statusText[row.status]}</h3>
         {row.channel && <p>{row.channel.replace(/^site:/, "").replace(/^app-store:/, "App Store · ")}</p>}
         {row.investigation && <p>{row.investigation}</p>}
         {row.next && <p><strong>{row.next.owner}</strong> · {row.next.investigation}</p>}

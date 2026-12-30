@@ -145,3 +145,140 @@
   background: var(--color-surface-raised);
   resize: vertical;
 }
+/* What a view forgot to dress still belongs to the app (DESIGN.md §5a): a bare field, group or heading never falls back to
+   the browser's look. Zero specificity, so any class or later rule wins. The field keeps the body size, so a phone doesn't zoom. */
+:where(label:not(.park-chip) > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea):not([class])) {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-target-min);
+  margin-block-start: var(--space-gap-tight);
+  padding: var(--space-gap-related) var(--space-inset-control);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-ink-primary);
+  text-align: start;
+}
+:where(input)::-webkit-date-and-time-value {
+  text-align: start;
+}
+:where(ul[role="list"]) {
+  padding: 0;
+  list-style: none;
+}
+:where(input[type="checkbox"], input[type="radio"], input[type="range"]) {
+  accent-color: var(--color-brand-accent);
+}
+:where(fieldset) {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:where(legend) {
+  padding: 0;
+}
+:where(:is(h1, h2, h3, h4):not([class])) {
+  font-family: var(--type-display-family);
+  font-weight: var(--type-heading-weight);
+  letter-spacing: var(--type-heading-tracking);
+}
+/* In a stack the gap is the space: nothing adds the browser's own margin, and a bare heading takes the panel's sizes. */
+:where(.stack > :is(h1, h2, h3, h4, p, ul, ol, dl, form)) {
+  margin: 0;
+}
+:where(.stack > h1:not([class])) {
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line-height);
+}
+:where(.stack > :is(h2, h3, h4):not([class])) {
+  font-size: var(--type-heading-size);
+  line-height: var(--type-heading-line-height);
+}
+/* A caption above its field (DESIGN.md §5a). */
+.field-label {
+  display: block;
+}
+/* A small tool that stays one row until it's wanted: its name and a drawn chevron (Focus: time to fit, creative time). */
+.panel.tool-fold {
+  padding-block: 0;
+}
+.tool-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  list-style: none;
+  cursor: pointer;
+  font-family: var(--type-heading-family);
+  font-weight: var(--type-heading-weight);
+}
+.tool-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.tool-fold > summary > h2 {
+  margin: 0;
+  font-size: inherit;
+}
+.tool-fold[open] > summary > .chevron {
+  transform: rotate(45deg);
+}
+.panel.tool-fold[open] {
+  padding-block-end: var(--space-inset-control);
+}
+.tool-fold > .stack {
+  gap: var(--space-inset-control);
+}
+/* One of a few: each choice is a pill round its own radio, the chosen one outlined. */
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.choice-row > legend {
+  float: inline-start;
+  inline-size: 100%;
+  margin-block-end: var(--space-gap-tight);
+}
+.choice-row > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  padding-inline: var(--space-inset-control);
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+  cursor: pointer;
+}
+.choice-row > label:has(:checked),
+.tool-fold .btn[aria-pressed="true"] {
+  border-color: var(--color-brand-accent);
+}
+/* A field and the button that takes it, on one line. */
+.field-with-button {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-gap-related);
+}
+.field-with-button > label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* A caption beside a short field, such as a time. */
+.field-beside {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-related);
+}
+.field-beside > input {
+  flex: none;
+  width: auto;
+  min-width: calc(var(--size-target-min) * 3);
+  margin: 0;
+}

@@ -5,6 +5,7 @@
   align-items: center;
   min-height: var(--size-target-min);
   min-width: var(--size-target-min);
+  white-space: nowrap;
 }
 .focus .panel.focus-header {
   background: var(--color-surface-raised);
@@ -73,11 +74,6 @@
 @media (max-width: 700px) {
   .focus-header .as-of {
     margin-left: auto;
-  }
-}
-@media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
-  .places[data-busy]:has(.seg) .seg-item:first-child::before {
-    animation: listen-breathe var(--motion-duration-ambient) var(--motion-ease-standard) infinite;
   }
 }
 

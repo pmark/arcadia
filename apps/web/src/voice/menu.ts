@@ -5,6 +5,7 @@
  * without a browser. Choosing grants nothing: a change becomes a read-back
  * that the session acts on only after a spoken yes.
  */
+import { withoutCode } from "../design/titles.ts";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { normalize, numberWord } from "./grammar.ts";
@@ -89,7 +90,7 @@ export function topMenu(w: Waiting, page = 0): Menu {
   const { cards, steps } = waitingItems(w);
   const items: MenuItem[] = [
     ...cards.map((c): MenuItem => {
-      const words = `${w.title(c.project)}: ${end(c.plain?.request ? c.plain.sentence : c.title)}`;
+      const words = `${w.title(c.project)}: ${end(c.plain?.request ? c.plain.sentence : withoutCode(c.title))}`;
       return c.kind !== "product-outage" && cardVoice(c) === "screen"
         ? { words: `${words}, on your screen`, keys: [], action: { kind: "screen", why: c.kind === "fix-it" || c.fixIt ? "It needs a setting or a sign-in on the screen." : "Arcadia always asks this one on the screen." } }
         : { words, keys: [c.title, c.plain?.sentence ?? "", w.title(c.project)], action: { kind: "open-card", cardId: c.id } };
@@ -113,7 +114,7 @@ export function topMenu(w: Waiting, page = 0): Menu {
 
 /** A card's own menu: its options with their consequences, the recommended one named. */
 export function cardMenu(card: DecisionCard, projectTitle: string): Menu {
-  const head = card.plain?.request ? end(card.plain.sentence) : end(card.title);
+  const head = card.plain?.request ? end(card.plain.sentence) : end(withoutCode(card.title));
   if (card.kind === "product-outage") {
     return {
       title: head,

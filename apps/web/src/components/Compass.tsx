@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useState } from "react";
 import type { DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
@@ -179,10 +180,10 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
         <div className="stack" data-work-revision={priority.data.revision}>
           {heldLine && <p className="t-small">{heldLine}</p>}
           {ranked.here && <>
-            <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{ranked.here.title}</a>
+            <a className="btn btn-wrap" href={priorityHref(ranked.here)}>{withoutCode(ranked.here.title)}</a>
             {ranked.here.explanation && <p className="t-small">{ranked.here.explanation}</p>}
           </>}
-          {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{ranked.elsewhere.title}</a></p>}
+          {ranked.elsewhere && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(ranked.elsewhere)}>{withoutCode(ranked.elsewhere.title)}</a></p>}
           {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         </div>
       )}

@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useState, type FormEvent } from "react";
 import { TRADE_OFF_FACTORS, type TradeOffChange, type TradeOffColumn, type TradeOffFactor, type TradeOffView } from "../../../../src/loop/tradeOffShape.ts";
 import { useWrite } from "../client/data.tsx";
@@ -48,7 +49,7 @@ function Pair({ view, onCompare, busy }: { view: Extract<TradeOffView, { on: tru
   const [b, setB] = useState(view.compare?.[1].id ?? "");
   const id = `trade-off-${view.project}`;
   if (view.choices.length < 2) return <p>This Project needs two pieces of open work to compare.</p>;
-  const options = view.choices.map((work) => <option key={work.id} value={work.id}>{work.kind === "plan" ? "Plan" : "Task"} · {work.title}</option>);
+  const options = view.choices.map((work) => <option key={work.id} value={work.id}>{work.kind === "plan" ? "Plan" : "Task"} · {withoutCode(work.title)}</option>);
   return <form className="stack" style={{ maxWidth: "var(--space-measure)" }} onSubmit={(e: FormEvent) => { e.preventDefault(); if (a && b && a !== b) onCompare(a, b); }}>
     <label className="stack" htmlFor={`${id}-a`}>First piece of work
       <select className="field" id={`${id}-a`} value={a} onChange={(e) => setA(e.target.value)}><option value="">Choose…</option>{options}</select>
@@ -61,8 +62,8 @@ function Pair({ view, onCompare, busy }: { view: Extract<TradeOffView, { on: tru
 }
 
 function Column({ column, onClear, busy }: { column: TradeOffColumn; onClear: (factor: TradeOffFactor) => void; busy: boolean }) {
-  return <section aria-label={column.title}>
-    <h3>{column.kind === "plan" ? "Plan" : "Task"} · {column.title}</h3>
+  return <section aria-label={withoutCode(column.title)}>
+    <h3>{column.kind === "plan" ? "Plan" : "Task"} · {withoutCode(column.title)}</h3>
     {column.missing && <p>This work is no longer in the Project record.</p>}
     {column.outages.map((outage) => <p key={outage.id}>Linked to a customer outage open since <time dateTime={outage.since}>{new Date(outage.since).toLocaleString()}</time> (a record, not a money figure).</p>)}
     <dl>{column.rows.map((row) => <div key={row.factor}>
@@ -90,7 +91,7 @@ function FigureForm({ view, busy, onSave }: { view: Extract<TradeOffView, { on: 
     <h3>Enter a figure</h3>
     <label className="stack" htmlFor={`${id}-work`}>Work
       <select className="field" id={`${id}-work`} value={draft.work} onChange={set("work")}>
-        {view.compare!.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+        {view.compare!.map((c) => <option key={c.id} value={c.id}>{withoutCode(c.title)}</option>)}
       </select>
     </label>
     <label className="stack" htmlFor={`${id}-factor`}>Factor

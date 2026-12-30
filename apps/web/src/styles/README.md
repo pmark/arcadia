@@ -45,7 +45,7 @@ the foundations (010–100).
 | `030-type-roles` | 103–146 | `.t-*`, `.muted`, `.sr-only` | everything | |
 | `040-shell` | 147–217 | `.shell`, `.chrome`, `.wordmark`, header nav `.places`, `.main` | `App.tsx` | 440 (shared `.places`) |
 | `050-surfaces` | 218–273 | `.panel`, `.stack`, `.row`, `.grow` | everything | |
-| `060-controls` | 274–421 | `.btn`, `.seg`, `.switch`, `.field` | everything | vision.css overrides `.btn` |
+| `060-controls` | 274–421 | `.btn`, `.seg`, `.switch`, `.field`; zero-specificity defaults for bare fields, groups and headings; `.tool-fold`, `.choice-row` | everything | vision.css overrides `.btn` |
 | `070-status-glyph` | 422–463 | `.glyph` and its keyframes | `StatusGlyph.tsx` | |
 | `080-brand-mark` | 464–533 | `.mark`, the Arcadia mark and ping | `ArcadiaMark.tsx` | |
 | `090-route`, `100-badges` | 534–569 | `.route`, `.badge`, `.count` | `Route.tsx`, `App.tsx` | 300 (dark badge ink) |

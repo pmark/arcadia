@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "./HelpOverTime.tsx";
 import type { DecisionCard, FixIt, Persona, ProjectSummary } from "../contract/operator.ts";
@@ -87,7 +88,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true, showReco
   if (card.kind === "fix-it" && card.fixIt) {
     const view = !sealed && soon ? (
       <div className="stack">
-        <h2>{card.title}</h2>
+        <h2>{withoutCode(card.title)}</h2>
         <PendingStrip state={soon} cardId={card.id} />
       </div>
     ) : <FixItCardView card={card} fixIt={card.fixIt} project={project} />;
@@ -135,7 +136,7 @@ function DecisionCardBody({ card, project, compact = false, ask = true, showReco
         <StatusGlyph status={status} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} project={card.project} />}
         <h3 id={qid} className="t-heading grow">
-          {plain ? plain.sentence : card.title}
+          {plain ? plain.sentence : withoutCode(card.title)}
         </h3>
       </div>
       {!sealed && <DecisionScope card={card} />}
@@ -365,10 +366,10 @@ function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: Fi
   const answer = (optionId: "fixed" | "check-wrong") => void run((s) => s.answerCard(card.id, { optionId, note: optionId === "check-wrong" ? note.trim() || undefined : undefined, expectedRevision: card.selectionRevision }));
   const byYou = card.answer?.by === "operator";
   const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const sealedTitle = !byYou ? card.answer?.note ?? card.title : card.answer?.optionId === "check-wrong" ? `You said this check is wrong: ${card.title}` : `You said it's fixed: ${card.title}`;
+  const sealedTitle = !byYou ? card.answer?.note ?? withoutCode(card.title) : card.answer?.optionId === "check-wrong" ? `You said this check is wrong: ${withoutCode(card.title)}` : `You said it's fixed: ${withoutCode(card.title)}`;
   const action = fixIt.action;
   const checked = new Date(fixIt.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const sentence = `Fix-it. ${card.title}. Blocks ${fixIt.blocks.join(", ")}. ${
+  const sentence = `Fix-it. ${withoutCode(card.title)}. Blocks ${fixIt.blocks.join(", ")}. ${
     action.kind === "copy" ? `${action.lead} run: ${action.text}.` : `${action.label}.`
   } Closes itself when ${fixIt.closesWhen}.`;
   return (
@@ -386,7 +387,7 @@ function FixItCardView({ card, fixIt, project }: { card: DecisionCard; fixIt: Fi
         <StatusGlyph status={sealed ? "done" : "failed"} size="lg" />
         {project && <Mark brand={project.brand} size="md" fallback={project.title} project={card.project} />}
         <h3 id={qid} className="t-heading grow">
-          {sealed ? sealedTitle : card.title}
+          {sealed ? sealedTitle : withoutCode(card.title)}
         </h3>
         <span className="t-label">Fix-it · setup</span>
       </div>
@@ -540,7 +541,7 @@ export function DecisionDetails({ card }: { card: DecisionCard }) {
   return (
     <details className="record">
       <summary className="t-small">Details</summary>
-      <p className="t-small">{card.title}</p>
+      <p className="t-small">{withoutCode(card.title)}</p>
       {card.body && <Markdown text={card.body} compact className="t-small" />}
     </details>
   );

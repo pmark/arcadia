@@ -9,7 +9,7 @@ export function ProtectFocusButton({ target, quiet = false, label = "Protect thi
   const { run, busy, error } = useWrite();
   return <>
     {source.beginFocus && <label>Planned return{" "}
-      <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
+      <select className="select" value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
         <option value={25}>In 25 minutes</option>
         <option value={60}>In 1 hour</option>
         <option value={90}>In 90 minutes</option>

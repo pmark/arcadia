@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Status } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
@@ -96,7 +97,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
     const titleOf = (s: string) => portfolio.data?.projects.find((p) => p.slug === s)?.title ?? s;
     for (const c of cards.data ?? []) {
       if (!needsYouNow(c)) continue;
-      out.push({ id: `card-${c.id}`, label: c.title, where: `${titleOf(c.project)} · card`, status: c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention", place: { name: "project", slug: c.project, tab: "map", sheet: null }, cardId: c.id });
+      out.push({ id: `card-${c.id}`, label: withoutCode(c.title), where: `${titleOf(c.project)} · card`, status: c.kind === "failed" || c.kind === "fix-it" ? "failed" : "attention", place: { name: "project", slug: c.project, tab: "map", sheet: null }, cardId: c.id });
     }
     for (const p of portfolio.data?.projects ?? []) {
       out.push({ id: `p-${p.slug}`, label: p.title, where: "Project", status: p.health, place: { name: "project", slug: p.slug, tab: "map", sheet: null } });
@@ -108,7 +109,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
         out.push({ id: `plan-${plan.id}`, label: plan.title, where: `${p.title} · plan`, status: planStatus(plan.status, p.tasks.filter((t) => t.planId === plan.id)), place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "plan", id: plan.id } } });
       }
       for (const task of p.tasks) {
-        out.push({ id: `task-${task.id}`, label: task.title, where: `${p.title} · task`, status: taskStatus(task.status), place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "task", id: task.id } } });
+        out.push({ id: `task-${task.id}`, label: withoutCode(task.title), where: `${p.title} · task`, status: taskStatus(task.status), place: { name: "project", slug: p.slug, tab: "map", sheet: { kind: "task", id: task.id } } });
       }
     }
     for (const d of docs.data?.entries ?? []) {

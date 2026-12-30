@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useState, type ReactNode } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import { DraftPanel } from "../components/DraftPanel.tsx";
@@ -262,7 +263,7 @@ function FeaturedPlan({ project, people, plan, state }: { project: FullProject; 
       {at && (
         <span className="row">
           <Insignia persona={at.persona} size="md" people={people} />
-          <span className="grow t-small clip-line">{at.title}</span>
+          <span className="grow t-small clip-line">{withoutCode(at.title)}</span>
         </span>
       )}
     </a>
@@ -372,7 +373,7 @@ export function StartButton({
     ).then((r) => {
       if (!r) return;
       const started = r.taskId ? project.tasks.find((t) => t.id === r.taskId)?.title : null;
-      setNote(r.note ?? (started ? `Started: ${started}` : "Started."));
+      setNote(r.note ?? (started ? `Started: ${withoutCode(started)}` : "Started."));
     });
   return (
     <span className={compact ? "plan-start" : "stack plan-start"}>
@@ -391,7 +392,7 @@ export function StartButton({
 /** What Start will do, in one line, before it is pressed. */
 export function startConsequence(project: FullProject, plan: LoopPlan): string {
   const first = nextStep(plan.id, project.tasks);
-  const now = first ? `Starts "${first.title}" now` : "Approves it";
+  const now = first ? `Starts "${withoutCode(first.title)}" now` : "Approves it";
   return plan.status === "paused" ? `${now}, and lets its steps run again.` : `${now}. Autopilot carries on with the rest while it is on.`;
 }
 

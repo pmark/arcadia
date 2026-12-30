@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { Fragment, useRef, useState } from "react";
 import { LearnedMarks } from "./Learned.tsx";
 import { OutputsPart } from "../components/Outputs.tsx";
@@ -108,7 +109,7 @@ export type MarkOf = { name: string; to: string; needsYou: boolean; sky: boolean
 export function markOf(m: ConversationMessage, slug: string, threads: Map<string, ThreadSummary>, sky: boolean): MarkOf | null {
   if (!m.thread) return null;
   const t = threads.get(m.thread.key);
-  return { name: t?.title ?? m.thread.title, to: href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: m.thread.key } }), needsYou: !!t && asks(t), sky };
+  return { name: withoutCode(t?.title ?? m.thread.title), to: href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: m.thread.key } }), needsYou: !!t && asks(t), sky };
 }
 
 /** Messages holding every word searched for, in their words, card titles or thread title. */
@@ -316,7 +317,7 @@ export function RefChip({ refTo, project }: { refTo: RecordRef; project: FullPro
       {status ? <StatusGlyph status={status} size="md" /> : <DocGlyph />}
       {/* The kind is for screen readers: the glyph and the title say it on screen. */}
       <span className="sr-only">{kindWord}: </span>
-      <span>{title}</span>
+      <span>{withoutCode(title)}</span>
     </a>
   );
 }

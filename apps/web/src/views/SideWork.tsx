@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useId, useState } from "react";
 import type { SideEntry, SideReturn, SideTarget, SideWorkView } from "../../../../src/loop/sideWork.ts";
 import { useRead, useSource, useWrite } from "../client/data.tsx";
@@ -46,7 +47,7 @@ function nextActionOf(record: unknown): string | null {
 
 /** The one line: what turning to something else would set aside. */
 export function displacementLine(focus: Pick<Focus, "title">, projectTitle: string, returnAt: string | undefined): string {
-  return `Switching now sets aside “${focus.title}” in ${projectTitle}${returnAt ? `, protected until ${whenWords(returnAt)}` : ""}.`;
+  return `Switching now sets aside “${withoutCode(focus.title)}” in ${projectTitle}${returnAt ? `, protected until ${whenWords(returnAt)}` : ""}.`;
 }
 
 /** In the protected view: turn to something else, keep it or switch. Only when the host keeps the focus. */
@@ -97,7 +98,7 @@ export function TurnAside({ focus, title, projectTitle, returnAt, onEnd }: {
     const input = { focus: { since, kind, id, project }, target, returns };
     if (!switching) {
       await s.changeSideWork!({ keep: input });
-      setNote(`Kept for later: ${sideTitle}. It comes back ${returnSentence(returns)}. “${title}” is still protected.`);
+      setNote(`Kept for later: ${sideTitle}. It comes back ${returnSentence(returns)}. “${withoutCode(title)}” is still protected.`);
       setWhat("");
       setWords("");
       return true;
@@ -156,7 +157,7 @@ export function TurnAside({ focus, title, projectTitle, returnAt, onEnd }: {
 function Waiting({ entry }: { entry: SideEntry }) {
   const next = nextActionOf(entry.record);
   return <li>
-    <strong>{entry.work.title}</strong> · comes back {returnSentence(entry.returns)}
+    <strong>{withoutCode(entry.work.title)}</strong> · comes back {returnSentence(entry.returns)}
     {entry.role === "displaced" ? <> · set aside for “{entry.beside}”. Its working record is kept{next ? <>: next action “{next}”</> : ""}.</> : <> · kept for later.</>}
     {entry.stayed && <> {entry.stayed}</>}
   </li>;
@@ -186,7 +187,7 @@ export function BackAsYouAsked({ view: given }: { view?: SideWorkView | null }) 
       const next = nextActionOf(entry.record);
       const work = entry.work;
       return <li key={entry.id} className="stack">
-        <p><strong>{work.title}</strong> · {entry.role === "displaced" ? `set aside ${whenWords(entry.at)} for “${entry.beside}”` : `kept for later ${whenWords(entry.at)}`}</p>
+        <p><strong>{withoutCode(work.title)}</strong> · {entry.role === "displaced" ? `set aside ${whenWords(entry.at)} for “${entry.beside}”` : `kept for later ${whenWords(entry.at)}`}</p>
         {entry.role === "displaced" && <p>{next ? `Its working record is kept. Next action when you left: ${next}` : "Its working record is kept; the next action wasn't recorded when you left."}</p>}
         {work.kind === "idea" && <p className="t-small">It is on its project's back burner, word for word.</p>}
         <div className="row row-wrap">

@@ -39,8 +39,13 @@ export function useUi(): Ui {
 }
 
 /** True on a phone-width screen; follows rotation and resizing. */
-export function usePhone(): boolean {
-  const query = () => window.matchMedia?.(PHONE_QUERY);
+export const usePhone = (): boolean => useMedia(PHONE_QUERY);
+
+/** Too narrow for the header's places and every tool side by side: the tools fold into the More menu, as on a phone. */
+export const useNarrowHeader = (): boolean => useMedia("(max-width: 1679px)");
+
+function useMedia(media: string): boolean {
+  const query = () => window.matchMedia?.(media);
   const [phone, setPhone] = useState(() => !!query()?.matches);
   useEffect(() => {
     const mq = query();

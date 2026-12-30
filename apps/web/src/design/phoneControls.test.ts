@@ -122,7 +122,7 @@ describe("a sheet's head stays on one line", () => {
 
 describe("a desk's header words", () => {
   it("show where the header has room, keeping the update's count everywhere", () => {
-    expect(decl(".chrome-tools .tool-word:not(.update-word)", "display", "@media (max-width: 1199px)")).toBe("none");
+    expect(decl(".chrome-tools .tool-word:not(.update-word)", "display", "@media (max-width: 2099px)")).toBe("none");
     // The narrowest desk keeps the count and drops the words around it.
     expect(decl(".chrome-tools .update-lead", "display", "@media (max-width: 859px)")).toBe("none");
   });

@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import type { Board, BoardStep, ConversationMessage, DecisionCard, LoopTask, Persona } from "../contract/operator.ts";
 import type { DraftItem } from "../contract/drafts.ts";
 import type { FocusSubject } from "../../../../src/loop/focusFirewall.ts";
@@ -117,7 +118,7 @@ export function workingRecord(input: RecordInput): WorkingRecord {
   const lastReport = [...ended].reverse().find((attempt) => attempt.report);
 
   const intent: RecordLine[] = [];
-  intent.push({ text: step?.title ?? task?.title ?? focus.title, basis: "fact", source: focus.kind === "creative" ? "your creative block" : step ? "the step" : task ? "the task" : "the step or task you opened" });
+  intent.push({ text: withoutCode(step?.title ?? task?.title ?? focus.title), basis: "fact", source: focus.kind === "creative" ? "your creative block" : step ? "the step" : task ? "the task" : "the step or task you opened" });
   if (serves) intent.push({ text: `${serves.plan}: ${serves.outcome}`, basis: "fact", source: "its plan's outcome" });
   if (task?.ask) intent.push({ text: clip(task.ask), basis: "fact", source: "your words that asked for it" });
   for (const done of step?.acceptance ?? task?.acceptance ?? []) intent.push({ text: `Done when: ${done}`, basis: "fact", source: step ? "the step" : "the task" });

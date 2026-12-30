@@ -7,6 +7,7 @@
  * and which sessions aren't linked, with the operator's two acts: watching
  * (consent) and linking. Neither grants a session anything.
  */
+import { withoutCode } from "../design/titles.ts";
 import { useState } from "react";
 import type { ActivityQuery, AgentCoverage, DirectSessionView, ProjectSummary, SessionLink } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
@@ -135,7 +136,7 @@ function SessionRow({ session: s, projects, now, busy, link }: {
       )}
       <div className="activity-links">
         {s.project && s.taskId ? (
-          <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug: s.project, tab: "map", sheet: { kind: "task", id: s.taskId } })} aria-label={`Work: ${task?.title ?? s.taskId}`}>Work</a>
+          <a className="btn btn-quiet btn-sm" href={href({ name: "project", slug: s.project, tab: "map", sheet: { kind: "task", id: s.taskId } })} aria-label={`Work: ${withoutCode(task?.title ?? s.taskId)}`}>Work</a>
         ) : <span className="muted">Not linked to work</span>}
         {/* Keyed by the stored link, so a link changed elsewhere resets the form instead of being overwritten. */}
         <LinkForm key={`${s.project ?? ""}|${s.taskId ?? ""}`} session={s} projects={projects} busy={busy} link={link} />
@@ -177,7 +178,7 @@ function LinkForm({ session, projects, busy, link }: {
           <span className="t-label">Task</span>
           <select className="select" id={`${id}-task`} value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project}>
             <option value="">The Project only</option>
-            {tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+            {tasks.map((t) => <option key={t.id} value={t.id}>{withoutCode(t.title)}</option>)}
           </select>
         </label>
         <button type="submit" className="btn btn-primary activity-link-submit" disabled={busy || !slug}>Link this session</button>

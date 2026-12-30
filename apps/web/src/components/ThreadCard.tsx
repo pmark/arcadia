@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useEffect, useState } from "react";
 import type { DecisionCard, Persona, PersonaId } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
@@ -33,7 +34,7 @@ export function ThreadCard({ card: stored, asker, people }: { card: DecisionCard
   }, [sealed, soon, card.id]);
 
   const plain = card.plain?.request ? card.plain : undefined;
-  const question = plain ? plain.sentence : card.title;
+  const question = plain ? plain.sentence : withoutCode(card.title);
   const starred = plain ? plain.safe.optionId : card.recommended;
   const deliberate = isDeliberate(card);
   const permit = card.questionKey.startsWith("permit:");

@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId } from "../contract/operator.ts";
 import type { ThreadSummary } from "../contract/threads.ts";
@@ -132,8 +133,8 @@ export function RoutedPair({
         <div className="room-routed-ask row-tight" role="group" aria-label="Which thread is this?">
           <span className="t-small">Which thread?</span>
           {choices.map((c) => (
-            <Choice key={c.key} onClick={() => void moveTo(c.key)} label={`In ${c.title}`}>
-              {c.title}
+            <Choice key={c.key} onClick={() => void moveTo(c.key)} label={`In ${withoutCode(c.title)}`}>
+              {withoutCode(c.title)}
             </Choice>
           ))}
           <Choice onClick={() => void fresh()} label="New thread for it">
@@ -161,15 +162,15 @@ export function RoutedPair({
         {menu === "move" && (
           <span className="row-tight" role="menu" aria-label="Move to">
             {targets.map((t) => (
-              <Choice key={t.key} role="menuitem" onClick={() => void moveTo(t.key)} label={`Move to ${t.title}`}>
-                {t.title}
+              <Choice key={t.key} role="menuitem" onClick={() => void moveTo(t.key)} label={`Move to ${withoutCode(t.title)}`}>
+                {withoutCode(t.title)}
               </Choice>
             ))}
           </span>
         )}
         {moved && (
           <span className="row-tight" role="status">
-            <span className="t-small">Moved to {moved.title}</span>
+            <span className="t-small">Moved to {withoutCode(moved.title)}</span>
             <Choice onClick={() => void undo()} label={`Undo: move it back`}>
               Undo
             </Choice>

@@ -19,6 +19,7 @@
  * chat's own composer instead (client/composer.ts), so there is only ever one
  * composer; going into a room folds an open panel.
  */
+import { withoutCode } from "../design/titles.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationMessage, DecisionCard, Persona, PersonaId, Portfolio } from "../contract/operator.ts";
 import { useOverHttp, useRead } from "../client/data.tsx";
@@ -80,7 +81,7 @@ export function messageWords(m: Pick<ConversationMessage, "parts">, cardTitle: (
   if (text) return text;
   const card = m.parts.find((p) => p.kind === "card");
   if (card) {
-    const title = cardTitle(card.cardId);
+    const title = withoutCode(cardTitle(card.cardId) ?? "");
     return title ? `Asks: ${title}` : "Raised a card.";
   }
   return m.parts.some((p) => p.kind === "link") ? "Shared a link." : "Shared a record.";
@@ -629,7 +630,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
   if (twin && snippet)
     return (
       <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
-        <span className="sr-only">Card: {withNames(card.title)}: </span>
+        <span className="sr-only">Card: {withNames(withoutCode(card.title))}: </span>
         <code className="companion-item-text companion-item-sub">{snippet}</code>
       </a>
     );
@@ -639,7 +640,7 @@ function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCar
       <span className="sr-only">Card: </span>
       <span className="companion-item-text stack">
         <span className="companion-item-line">
-          {withNames(card.title)}
+          {withNames(withoutCode(card.title))}
           {label}
         </span>
         {snippet && <code className="companion-item-sub">{snippet}</code>}
@@ -663,7 +664,7 @@ function AskGroup({ cards, label, here, onFold }: { cards: DecisionCard[]; label
         <StatusGlyph status={cards.some((c) => c.kind === "failed") ? "failed" : "attention"} size="md" />
         <span className="companion-item-text">
           <span className="sr-only">{cards.length} cards: </span>
-          {cards[0].title}
+          {withoutCode(cards[0].title)}
           {label}
         </span>
         <span className="count" aria-hidden="true">

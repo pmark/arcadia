@@ -74,7 +74,8 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
         await expect(route.includes("/p/") ? page.locator(".pause-button") : panel(page).getByRole("button", { name: "Pause MIDI Opener" })).toBeVisible();
         if (name === "phone" && !route.includes("/p/")) {
           // Fitting the day keeps every control on the screen, even with long step titles on the buttons.
-          const fit = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "How long do you have?" }) });
+          const fit = page.locator("details.tool-fold").filter({ has: page.getByRole("heading", { name: "How long do you have?" }) });
+          await fit.locator("summary").click();
           await fit.getByRole("button", { name: "1 hour" }).click();
           await fit.getByRole("radio", { name: "Low" }).check();
           await expect(fit.getByRole("button", { name: /^Shorten today/ }).first()).toBeVisible();

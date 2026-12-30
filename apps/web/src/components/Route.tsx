@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import type { Status } from "../contract/operator.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
@@ -14,7 +15,7 @@ export function Route({ stops, label }: { stops: { status: Status; title: string
       {stops.map((stop, i) => (
         <span key={i} className="row-tight" style={{ flex: i === 0 ? "none" : 1 }}>
           {i > 0 && <span className="route-leg" data-done={stops[i - 1].status === "done" ? "" : undefined} />}
-          <StatusGlyph status={stop.status} size="sm" label={`${stop.title}: ${stop.status}`} />
+          <StatusGlyph status={stop.status} size="sm" label={`${withoutCode(stop.title)}: ${stop.status}`} />
         </span>
       ))}
     </div>

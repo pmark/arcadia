@@ -94,7 +94,7 @@ describe("the operator app's cascade", () => {
   it("finds the breakpoints and preference conditions the plan names", () => {
     const conditions = inv.conditions.map((c) => c.condition);
     for (const c of [
-      "@media (max-width: 1199px)",
+      "@media (max-width: 2099px)",
       "@media (max-width: 900px)",
       "@media (min-width: 901px)",
       "@media (max-width: 859px)",

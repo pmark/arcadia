@@ -1,3 +1,4 @@
+import { withoutCode } from "../design/titles.ts";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useBump, useRead, useWrite } from "../client/data.tsx";
 import { endProtectedFocus } from "../client/protectedFocus.ts";
@@ -82,7 +83,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, visi
         <PickUp working={working} />
         <p className="t-label">{focus.kind === "creative" ? "Protected creative block" : "Protected focus"} · {projectTitle} · since {whenWords(focus.since)}</p>
         {returnAt && <p>Planned return <time dateTime={returnAt}>{whenWords(returnAt)}</time></p>}
-        <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{step?.title ?? task?.title ?? focus.title}</h1>
+        <h1 id="protected-focus-title" ref={heading} tabIndex={-1} className="t-title">{withoutCode(step?.title ?? task?.title ?? focus.title)}</h1>
         {alert && stale && <p role="status">This couldn't be refreshed, so it may have changed.</p>}
         {alert && [alert, ...(more ?? [])].map((entry) => {
           const card = cardsRead?.find(({ id }) => id === entry.cardId);

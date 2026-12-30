@@ -266,7 +266,7 @@ function StandingAllowsPanel() {
   if (rules.data === null) return null;
   return (
     <section className="panel stack settings-standing" aria-labelledby="standing-allows-title">
-      <h2 id="standing-allows-title" className="t-subheading">
+      <h2 id="standing-allows-title" className="t-heading">
         Standing rules
       </h2>
       <p className="t-small">
