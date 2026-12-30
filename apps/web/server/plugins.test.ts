@@ -82,7 +82,7 @@ describe("/plugins", () => {
     for (const change of [{ op: "add", folder: clientFolder() }, { op: "on", id: "client", fingerprint, projects: null }, { op: "off", id: "client" }, { op: "remove", id: "client" }]) {
       const refused = await post("", change);
       expect(refused.status).toBe(403);
-      expect(refused.body.message).toContain(`arcadia loop plugin ${change.op}`);
+      expect(refused.body.message).toContain(`arcadia loop plugin ${change.op} ${change.op === "add" ? "<folder>" : "client"} in`);
     }
     expect(api.plugins().find((item) => item.id === "client")!.state).toBe("off");
   });

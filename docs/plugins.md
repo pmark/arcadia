@@ -132,13 +132,16 @@ Removing keeps the folder in `.removed`.
   opened at its Tailscale address, with `ARCADIA_OPERATOR_LOGIN` set. Opened
   another way, it says to use the terminal.
 - No coordinator verb changes one, and the command refuses inside a worker. A
-  worker's file tools can't write the record of which are on (`plugins-on.json`),
-  and a command naming that file or the app's plugins address asks first. This
+  worker's file tools are refused the record of which are on (`plugins-on.json`),
+  and a command naming that file or the app's plugins address asks first. Pressing
+  a plugin's start needs no such check: it starts work like any other press. This
   stops a worker's mistake, not a program written to get round it: Arcadia trusts
   what runs on its own computer as the operator, here as with every other record
   it keeps.
 - Turning on records a fingerprint of every file. If a file changes later,
   Arcadia stops using the plugin and says so until the operator turns it on again.
+  Plugins that come with Arcadia are the exception: they have no such check, so
+  what is in the checkout Arcadia runs from is what is used.
 - A plugin holds no authority. Arcadia's own rules win over anything it says, and
   merges, deploys and publishing ask as they always do.
 - A plugin that can't be read is listed with the reason and left out. It never

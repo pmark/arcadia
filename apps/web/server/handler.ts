@@ -314,7 +314,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         const input = path === PLUGINS_PATH ? checkPluginChange(body) : checkPluginStart(body);
         if (typeof input === "string") throw new OperatorError("invalid", input);
         if ("op" in input && opts.authenticateActivation?.(req) !== true) {
-          return send(res, 403, { error: "forbidden", message: `Only the verified operator can change plugins. Use the signed-in Tailnet app, or run arcadia loop plugin ${input.op} in your terminal.` });
+          return send(res, 403, { error: "forbidden", message: `Only the verified operator can change plugins. Use the signed-in Tailnet app, or run arcadia loop plugin ${input.op} ${input.op === "add" ? "<folder>" : input.id} in your terminal.` });
         }
         try {
           if ("op" in input) return send(res, 200, view(plugins.change(input)));

@@ -339,6 +339,33 @@ describe("the guard's path rules", () => {
   });
 });
 
+describe("the guard's reading of names", () => {
+  const policy = { allow: ["Edit", "Write"], deny: ["Edit(//**/plugins-on.json)"], ask: [] };
+  it("follows links the way the system does, whether or not the record is there yet", () => {
+    const dir = tempDir();
+    for (const folder of ["state", "a/b", "work"]) mkdirSync(path.join(dir, folder), { recursive: true });
+    symlinkSync("../a/b", path.join(dir, "work", "d"));
+    symlinkSync("../state/plugins-on.json", path.join(dir, "a", "l"));
+    symlinkSync("d/../l", path.join(dir, "work", "up"));
+    symlinkSync("round", path.join(dir, "work", "round"));
+    const write = (file: string) => judge(policy, "Write", { file_path: file }, path.join(dir, "work"));
+    const check = () => {
+      for (const file of ["up", "d/../l", "../state/plugins-on.json", path.join(dir, "work", "up")]) expect(write(file), file).toBe("deny");
+      for (const file of ["new/x.ts", "d/x.ts", "round"]) expect(write(file), file).toBe("allow");
+    };
+    check();
+    writeFileSync(path.join(dir, "state", "plugins-on.json"), "{}");
+    check();
+  });
+
+  it("reads a patch's file lines after any white space, and asks about one it can't read", () => {
+    const patch = (...lines: string[]) => judge(policy, "apply_patch", { command: ["*** Begin Patch", "*** Add File: a.ts", "+a", ...lines, "*** End Patch"].join("\n") }, "/work");
+    for (const space of ["", " ", "\t", "\v", "\f", "\r", "\u0085", "\u00a0", "\u2003", "\u2028", "\u3000"]) expect(patch(`${space}*** Update File: /s/plugins-on.json`), JSON.stringify(space)).toBe("deny");
+    expect(patch("\u200b*** Update File: /s/plugins-on.json")).toBe("ask");
+    expect(patch("+*** Update File: /s/plugins-on.json", "*** Update File: b.ts")).toBe("allow");
+  });
+});
+
 describe("when this host's files are in trouble", () => {
   it("nothing a worker runs changes plugins", () => {
     const h = host();

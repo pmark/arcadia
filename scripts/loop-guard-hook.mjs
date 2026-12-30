@@ -183,30 +183,54 @@ export function joinContinuations(line) {
   return line.replace(/\\\r?\n/g, "");
 }
 
-/** Where writing to a file really lands: every link followed, also through links and folders whose end isn't there yet. */
-function leadsTo(file, hops = 40) {
-  try {
-    return realpathSync(file);
-  } catch {
-    const parent = path.dirname(file);
-    if (parent === file || hops === 0) return file;
-    const folder = leadsTo(parent, hops - 1);
-    try {
-      return leadsTo(path.resolve(folder, readlinkSync(file)), hops - 1);
-    } catch {
-      return path.join(folder, path.basename(file)); // no link: a file that isn't there yet
+/**
+ * Where writing to a file really lands, read the way the system reads a path: one name at a time, each link
+ * followed as it is met, so `..` means the folder above where the link led. Names that aren't there yet are kept.
+ */
+function leadsTo(file) {
+  const { root } = path.parse(file);
+  const names = (text) => text.split(path.sep).filter((name) => name && name !== ".");
+  const todo = names(file.slice(root.length));
+  let at = root;
+  let links = 0;
+  while (todo.length > 0) {
+    const name = todo.shift();
+    if (name === "..") {
+      at = path.dirname(at);
+      continue;
     }
+    const next = path.join(at, name);
+    let target = null;
+    try {
+      target = readlinkSync(next);
+    } catch {
+      // Not a link, or not there yet.
+    }
+    if (target === null) {
+      at = next;
+      continue;
+    }
+    links += 1;
+    if (links > 40) return next; // the system gives up here too
+    if (path.isAbsolute(target)) at = root;
+    todo.unshift(...names(target));
   }
+  return at;
 }
+
+/** A patch's file lines: Codex drops any white space before them, so this does too. */
+const PATCH_FILE = /^[\s\p{White_Space}]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/u;
+const patchLines = (input) => [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n").split("\n");
+
+/** True when a patch line looks like a file line but isn't read as one here, so another reader might. Added and removed lines are content. */
+const unreadFileLine = (input) => patchLines(input).some((line) => !/^[+-]/.test(line) && /\*\*\* *(?:(?:Add|Update|Delete) File|Move to) *:/i.test(line) && !PATCH_FILE.test(line));
 
 /** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
 function editedPaths(input, cwd) {
-  const patch = [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
-  const named = [input?.file_path, input?.notebook_path, input?.path, ...[...patch.matchAll(/^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
-  return named.filter((item) => typeof item === "string" && item).flatMap((item) => {
-    const file = path.resolve(cwd, item);
-    return [file, leadsTo(file)];
-  });
+  const named = [input?.file_path, input?.notebook_path, input?.path, ...patchLines(input).map((line) => PATCH_FILE.exec(line)?.[1].trim())];
+  return named
+    .filter((item) => typeof item === "string" && item)
+    .flatMap((item) => [path.resolve(cwd, item), leadsTo(path.isAbsolute(item) ? item : `${path.resolve(cwd)}${path.sep}${item}`), leadsTo(path.resolve(cwd, item))]);
 }
 
 /** An absolute path rule, `//dir/file`, where ** stands for any folders and * for part of one name. Other path rules never match here. */
@@ -257,6 +281,7 @@ export function judge(policy, toolName, input, cwd = process.cwd()) {
   const tool = FILE_TOOLS[toolName] ?? toolName;
   if (matchesAny(policy.deny ?? [], tool, input, cwd)) return "deny";
   if (matchesAny(policy.ask ?? [], tool, input, cwd)) return "ask";
+  if (toolName === "apply_patch" && unreadFileLine(input)) return "ask";
   // Code the allow list can't see (a substitution, eval, a subshell) is never allowed on its own.
   if (tool === "Bash" && hidesCommands(commandOf(input))) return "ask";
   if (HARMLESS_TOOLS.has(tool)) return "allow";
