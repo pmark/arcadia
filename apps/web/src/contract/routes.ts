@@ -569,6 +569,14 @@ export const ROUTES = {
       return s.usage(p(pr, "slug"));
     }
   },
+  siteCounting: {
+    method: "GET",
+    path: "/counting",
+    call: (s) => {
+      if (!s.siteCounting) throw new OperatorError("unavailable", USAGE_OFF);
+      return s.siteCounting();
+    }
+  },
   scheduledWork: {
     method: "GET", path: "/scheduled",
     call: (s) => {

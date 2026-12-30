@@ -1468,7 +1468,27 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
         ? `${metric.weeks.map((week) => `${week.start}..${week.end} ${week.value ?? "unknown"}${week.count !== undefined ? ` (${week.count})` : ""}`).join(", ")} · ${metric.source}, ${metric.asOf}${metric.stale ? ` · ${metric.stale}` : ""}`
         : metric.state === "unavailable" ? `Unavailable: ${metric.why} (${metric.source}${metric.asOf ? `, ${metric.asOf}` : ""})`
         : `Not connected: ${metric.why}${metric.setup ? ` · To connect (${metric.setup.minutes} min): ${metric.setup.page}, ${metric.setup.access}; key goes in ${metric.setup.keyPlace}${metric.setup.command ? `; then run: ${metric.setup.command}` : ""}` : ""}`;
-      print(options, usage, () => usage.live ? usage.lines.map((line) => `${line.label}: ${said(line.metric)}`) : [`${slug} has no live product on this host.`]);
+      const events = usage.events;
+      const eventLines = !events ? [] : events.state === "measured"
+        ? [`Events ${events.start}..${events.end}: ${events.events.length ? events.events.map((event) => `${event.name} ${event.value ?? "unknown"}`).join(", ") : "none in the report"} · ${events.source}, ${events.asOf}${events.stale ? ` · ${events.stale}` : ""}`]
+        : [`Events: ${events.state === "unavailable" ? "Unavailable" : "Not connected"}: ${events.why}`];
+      print(options, usage, () => usage.live
+        ? [...(usage.counting ? [`Counting: ${usage.counting.label}. ${usage.counting.words}`] : []), ...usage.lines.map((line) => `${line.label}: ${said(line.metric)}`), ...eventLines,
+          ...(usage.fullReport ? [`Full daily report${usage.fullReport.day ? ` for ${usage.fullReport.day}` : ""}: in Operator, Customers → Open the full daily report`] : [])]
+        : [`${slug} has no live product on this host.`]);
+    })());
+  common(releases.command("counting [slug]").description("Show whether each live product's visits are counted, checked against the daily report; or set one product's choice")
+    .option("--set <json>", 'The product\'s one choice: {"choice":"counted"}, {"choice":"counted-elsewhere","where":"…"} or {"choice":"not-counted","reason":"…"}'))
+    .action((slug: string | undefined, options: Opts & { set?: string }) => run(async () => {
+      const loopApi = api(options);
+      if (options.set !== undefined) {
+        if (!slug) throw new Error("Name the product to set its counting choice.");
+        loopApi.updateSettings(slug, { counting: JSON.parse(options.set) });
+      }
+      const { products } = loopApi.siteCounting();
+      const shown = slug ? products.filter((product) => product.slug === slug) : products;
+      print(options, { products: shown }, () => shown.length ? shown.map((product) => `${product.title}: ${product.counting.label}. ${product.counting.words}`)
+        : [slug ? `${slug} has no live product on this host.` : "No live products on this host."]);
     })());
   common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
     .action((options: Opts) => run(async () => {

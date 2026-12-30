@@ -6,10 +6,11 @@
  * unavailable (old, failed or unreadable, in words). Unknown is never zero.
  * The numbers come from reports the host keeps (src/loop/productUsage.ts).
  */
-import type { ProductUsageView, UsageMetric, UsageSetup, UsageWeek } from "../contract/operator.ts";
+import { usageReportPath, type CountingView, type ProductUsageView, type SiteCountingView, type UsageEvents, type UsageMetric, type UsageSetup, type UsageWeek } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { safeHref } from "../design/links.ts";
+import { href } from "../client/router.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dayWords = (day: string) => {
@@ -45,6 +46,7 @@ export function UsagePanel({ view }: { view: ProductUsageView }) {
     <section className="panel stack usage" aria-labelledby={id} style={{ overflowWrap: "anywhere" }}>
       <h2 id={id} className="t-heading">Customers</h2>
       <p className="t-small">Whether people find {view.title}, use it and buy it, from the reports this Mac keeps.</p>
+      {view.counting && <Counting counting={view.counting} />}
       <ul className="stack usage-lines">
         {view.lines.map((line) => (
           <li key={line.label} className="stack usage-line" data-state={line.metric.state}>
@@ -52,8 +54,52 @@ export function UsagePanel({ view }: { view: ProductUsageView }) {
             <Metric label={line.label} kind={line.key} metric={line.metric} />
           </li>
         ))}
+        {view.events && <Events events={view.events} />}
       </ul>
+      {view.fullReport && (
+        <p className="t-small">
+          <a href={usageReportPath(view.slug)} target="_blank" rel="noreferrer">Open the full daily report{view.fullReport.day ? ` for ${dayWords(view.fullReport.day)}` : ""}</a>
+        </p>
+      )}
     </section>
+  );
+}
+
+/** Whether this product's visits are counted. "Counted" is a claim the daily report checks. */
+export function Counting({ counting }: { counting: CountingView }) {
+  return (
+    <p className="t-small usage-counting" data-choice={counting.choice} data-check={counting.check ?? undefined}
+      role={counting.choice === "needs-choice" || (counting.check && counting.check !== "confirmed") ? "note" : undefined}>
+      <strong>{counting.label}.</strong> {counting.words}
+    </p>
+  );
+}
+
+/** The site's own named events, such as plays, over the report's last seven days. */
+function Events({ events }: { events: UsageEvents }) {
+  return (
+    <li className="stack usage-line usage-events" data-state={events.state}>
+      <h3 className="t-label">Events</h3>
+      {events.state !== "measured" ? (
+        <p className="t-small">{events.state === "unavailable" ? "Unavailable." : "Not connected."} {events.why}</p>
+      ) : (
+        <>
+          {events.stale && <p className="t-small usage-stale" role="note">{events.stale}</p>}
+          {events.events.length ? (
+            <div className="velocity-table"><table>
+              <caption className="sr-only">Events, {weekWords({ start: events.start, end: events.end, value: null })}</caption>
+              <thead><tr><th scope="col">Event</th><th scope="col">{weekWords({ start: events.start, end: events.end, value: null })}</th></tr></thead>
+              <tbody>
+                {events.events.map((event) => (
+                  <tr key={event.name}><th scope="row"><code>{event.name}</code></th><td>{event.value === null ? "unknown" : event.value.toLocaleString("en-US")}</td></tr>
+                ))}
+              </tbody>
+            </table></div>
+          ) : <p className="t-small">The report has no named events from this site in the last seven days: none happened, or the site doesn't send any.</p>}
+          <p className="t-small usage-source">{events.source}, the seven days to {dayWords(events.asOf)}. Counts are a floor.</p>
+        </>
+      )}
+    </li>
   );
 }
 
@@ -102,5 +148,40 @@ function Setup({ setup }: { setup: UsageSetup }) {
         {setup.command && <li>Then run this in Terminal: <code className="usage-command">{setup.command}</code></li>}
       </ol>
     </details>
+  );
+}
+
+/**
+ * Counting, on Releases: every live product and whether its visits are
+ * counted, each linking to its Customers. Only Projects' live products are
+ * listed; a site no Project claims never appears.
+ */
+export function SiteCounting() {
+  const read = useRead("siteCounting", (s) => (s.siteCounting ? s.siteCounting() : Promise.resolve(null)));
+  if (read.data === undefined) return read.state === "error" ? <Failed error={read.error} /> : <Reading what="counting" />;
+  if (!read.data?.products.length) return null;
+  return (
+    <>
+      <Stale read={read} />
+      <SiteCountingPanel view={read.data} />
+    </>
+  );
+}
+
+export function SiteCountingPanel({ view }: { view: SiteCountingView }) {
+  const needs = view.products.filter((product) => product.counting.choice === "needs-choice").length;
+  return (
+    <section className="panel stack usage" aria-labelledby="site-counting" style={{ overflowWrap: "anywhere" }}>
+      <h2 id="site-counting" className="t-heading">Counting</h2>
+      <p className="t-small">Whether each live product's visits are counted. Counted is checked against the daily report.{needs ? ` ${needs} ${needs === 1 ? "needs" : "need"} a choice.` : ""}</p>
+      <ul className="stack usage-lines">
+        {view.products.map((product) => (
+          <li key={product.slug} className="stack usage-line">
+            <h3 className="t-label"><a href={href({ name: "project", slug: product.slug, tab: "velocity", sheet: null })}>{product.title}</a></h3>
+            <Counting counting={product.counting} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
