@@ -94,7 +94,7 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
   const record = useMemo(() => (input && !nothingRead ? workingRecord(input) : null), [input, nothingRead]);
   const seen = useMemo(() => (input ? seenKeys(input) : []), [input]);
 
-  // Keep it as it goes: whenever it changes, and once a minute while it is on screen. Never at exit.
+  // Keep it as it goes, including when the screen is hidden, so a return is timed from departure.
   // Not while Pick up here is shown: keeping would restamp the time and the seen
   // keys, so a reload or close before Back on it would hide the gap and lose the
   // return. The record is kept the moment the operator is back on it.
@@ -112,22 +112,36 @@ export function useWorkingRecord(focus: FocusSubject, reads: {
     return () => clearInterval(timer);
   }, [returning, record, seen, focus.kind, focus.id, focus.project, ordinary]);
 
-  // The page can stay open while the operator is away (a phone app in the background), so coming back to it is a return too.
+  const { kind, id, project: slug } = focus;
+  // Page hide also covers a close or a navigation when the browser reports it.
   useEffect(() => {
+    if (returning) return;
     let away: KeptRecord | null = null;
+    const leave = () => {
+      if (away || !latest.current) return;
+      away = { focus: { kind, id, project: slug }, at: new Date().toISOString(), ...latest.current };
+      keepRecord(away, ordinary);
+    };
     const change = () => {
       if (document.visibilityState === "hidden") {
-        away = keptRecord(focus, ordinary);
-      } else if (!returning && isReturn(away, Date.now())) {
+        leave();
+      } else if (away && isReturn(away, Date.now())) {
         // A timer may have kept a newer one while waking; the one from before leaving stands until Back on it.
-        keepRecord(away!, ordinary);
+        keepRecord(away, ordinary);
         setLeft(away);
         setReturning(true);
+      } else if (away) {
+        keepRecord({ ...away, at: new Date().toISOString() }, ordinary);
+        away = null;
       }
     };
     document.addEventListener("visibilitychange", change);
-    return () => document.removeEventListener("visibilitychange", change);
-  }, [returning, focus, ordinary]);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", change);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, [returning, kind, id, slug, ordinary]);
 
   const since = useMemo(() => {
     if (!returning || !left || !input) return { changes: [] as Change[], unknown: [] as string[] };

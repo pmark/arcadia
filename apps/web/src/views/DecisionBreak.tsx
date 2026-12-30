@@ -59,8 +59,9 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
 
   const shown = view ?? preview.data ?? null;
   if (preview.state !== "reading" && !preview.data && !view) return null;
-  // Until this break's own offer lands, leave out what another break already offered.
-  const decisions = shown?.current?.key === breakKey ? shown.decisions : shown?.decisions.filter(({ offeredAt }) => !offeredAt) ?? [];
+  const offeredHere = shown?.current?.key === breakKey;
+  // Show the recorded batch on replay. Before looking, only count decisions still waiting for an offer.
+  const decisions = shown?.decisions.filter(({ offeredAt }) => offeredAt ? offeredHere : !open && !(reason === "returned" && offeredHere)) ?? [];
   const count = shown ? decisions.length : null;
   const project = (slug: string) => portfolio.data?.projects.find((entry) => entry.slug === slug) ?? null;
   const openCards = cards.data ?? null;
@@ -82,7 +83,7 @@ export function DecisionBreak({ reason, breakKey, folded = false, focused = fals
   }
 
   return <section className="stack" aria-labelledby={heading}>
-    <h2 id={heading}>{!shown ? "Gathering decisions…" : count === 0 ? "No decisions for this break" : `${count} ${count === 1 ? "decision" : "decisions"} for this break`}</h2>
+    <h2 id={heading}>{!shown || (shown.current?.key !== breakKey && busy) ? "Gathering decisions…" : count === 0 ? "No decisions for this break" : `${count} ${count === 1 ? "decision" : "decisions"} for this break`}</h2>
     {decisions.length > 0 && <p>Answer each one on its own, put it off, or leave it open. Leaving one open answers nothing and it isn't asked again.</p>}
     {decisions.map((decision) => {
       const card = openCards?.find(({ id }) => id === decision.cardId);

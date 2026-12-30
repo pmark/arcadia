@@ -12,6 +12,7 @@
  * harm now) are never batched here: they follow the focus firewall.
  */
 import type { CardsFile, LoopStore } from "./store.js";
+import { activeFocus, focusAlerts } from "./focusFirewall.js";
 import type { DecisionCard } from "./types.js";
 import type { RankedWork } from "./workPriority.js";
 
@@ -70,7 +71,7 @@ function latest<T extends { cardId: string; at: string }>(entries: readonly T[] 
   return map;
 }
 
-const openDecision = (card: DecisionCard) => card.kind === "needs-you" && card.answer === null && card.options.length > 0;
+export const openDecision = (card: DecisionCard) => card.kind === "needs-you" && card.answer === null && card.options.length > 0;
 
 function describe(card: DecisionCard, work: RankedWork | undefined, known: boolean): BreakDecision {
   const recommended = card.options.find(({ id }) => id === (card.recommended ?? card.plain?.safe.optionId));
@@ -94,11 +95,14 @@ export function decisionBreakView(file: CardsFile, order: readonly RankedWork[] 
   const at = now.toISOString();
   const offered = latest(record?.offered);
   const putOff = latest(record?.putOff);
+  const focus = activeFocus(file.focus, now);
+  const focusAlertsById = new Set(focus ? focusAlerts(focus, order ?? [], file.cards).map(({ cardId }) => cardId) : []);
   const view: DecisionBreakView = { current, decisions: [], stillOpen: [], putOff: [], urgent: [] };
   for (const card of file.cards) {
     if (!openDecision(card)) continue;
     const entry = work.get(card.id);
-    if (entry?.customerHarm) {
+    if (focus?.interruptionChoices?.[card.id]?.reason === null) continue;
+    if (entry?.customerHarm || focusAlertsById.has(card.id)) {
       view.urgent.push({ cardId: card.id, project: card.project, title: card.title });
       continue;
     }
@@ -123,11 +127,14 @@ export function decisionBreakView(file: CardsFile, order: readonly RankedWork[] 
 }
 
 /**
- * Open a break, or reuse it when its key is already open, and offer every
- * decision not offered yet. Mutates the file under the cards lock.
+ * Open a break and offer every decision not offered yet. A return is one
+ * moment, so reloading it keeps its original offer. Mutates under the cards lock.
  */
 export function offerDecisionBreak(file: CardsFile, reason: BreakReason, key: string, order: readonly RankedWork[] | null, now: Date): DecisionBreakView {
   const record: DecisionBreakRecord = file.decisionBreak ??= { offered: [], putOff: [] };
+  if (reason === "returned" && (record.current?.key === key || record.offered.some((offer) => offer.key === key))) {
+    return decisionBreakView(file, order, now);
+  }
   const at = now.toISOString();
   if (record.current?.key !== key) record.current = { key, reason, at };
   const offered = latest(record.offered);
