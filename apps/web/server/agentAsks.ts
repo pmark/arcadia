@@ -116,6 +116,8 @@ export interface AskCardsOptions {
 export interface AskCards {
   /** The current Ask cards (cached briefly; an unreadable workspace shows none). */
   cards(): DecisionCard[];
+  /** The Ask cards a card list with this query also shows. */
+  matching(query?: { project?: string; open?: boolean }): DecisionCard[];
   /** How many Accept or Reject presses are settling now, so a restart waits for them. */
   settling(): number;
   /** The api, with Ask cards added to every card list. */
@@ -164,6 +166,7 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
 
   return {
     cards,
+    matching,
     settling: () => settling.size,
     api<T extends LoopApiLike>(api: T): T {
       const listCards: LoopApiLike["listCards"] = (query) => [...api.listCards(query), ...matching(query)];
