@@ -29,7 +29,7 @@ export interface PluginConnectionView {
   settings: string[];
   /** Its tools that need no asking; every other one asks on a card. */
   allow: string[];
-  /** Environment names it needs that this host doesn't have set. */
+  /** Environment names it needs that this host doesn't have set. Workers go without the connection until it has. */
   missing: string[];
 }
 
@@ -56,6 +56,8 @@ export interface PluginView {
   skills: { name: string; description: string; file: string; text: string }[];
   starts: PluginStartView[];
   connections: PluginConnectionView[];
+  /** Its other files, by path: not shown here, but a skill or a connection can use them. */
+  others: string[];
 }
 
 export interface PluginsView {

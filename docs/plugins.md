@@ -94,7 +94,7 @@ bakery-client/
   that changes the plugin, and Arcadia stops using it.
 - **Never write a secret in a plugin.** Arcadia refuses the obvious ones. Name an environment variable, as
   `BOARD_TOKEN` above, and set it where Arcadia runs. The Plugins page says when
-  one isn't set. In `env` both sides must have the same name; in headers use
+  one isn't set, and agents work without that connection until it is. In `env` both sides must have the same name; in headers use
   `"Bearer ${NAME}"` or `"${NAME}"`.
 - A worker asks on a card before it uses a connection's tool, unless `allow`
   names that tool. The page shows that list before the plugin is turned on.

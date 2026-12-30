@@ -242,8 +242,8 @@ function Detail({ plugin, projects, change }: { plugin: PluginView; projects: Pr
 
 /** What it adds, in the operator's words: rules, skills, starts and connections, each only when it has some. */
 function Adds({ plugin }: { plugin: PluginView }) {
-  const { rules, skills, starts, connections } = plugin;
-  if (!rules && !skills.length && !starts.length && !connections.length) return <p className="t-small plugin-quiet">It adds nothing yet.</p>;
+  const { rules, skills, starts, connections, others } = plugin;
+  if (!rules && !skills.length && !starts.length && !connections.length && !others.length) return <p className="t-small plugin-quiet">It adds nothing yet.</p>;
   return (
     <dl className="plugin-adds">
       {starts.length > 0 && (
@@ -286,6 +286,12 @@ function Adds({ plugin }: { plugin: PluginView }) {
           ))}
         </>
       )}
+      {others.length > 0 && (
+        <>
+          <dt className="t-label">Other files</dt>
+          <dd className="t-small plugin-runs">{others.join(", ")}</dd>
+        </>
+      )}
     </dl>
   );
 }
@@ -298,7 +304,7 @@ function Connection({ connection: c }: { connection: PluginConnectionView }) {
       {c.settings.length > 0 && <span className="t-small">Started with {c.settings.join(", ")}.</span>}
       <span className="t-small">{c.kind === "program" ? "Runs on this computer as you, with your access. Turn it on only if you trust who made it." : "Sends what agents ask it to a service on the web."}</span>
       <span className="t-small">{c.allow.length ? `Agents use ${c.allow.join(", ")} without asking. Anything else asks you.` : "Every use asks you."}</span>
-      {c.missing.length > 0 && <span className="t-small">Not set on this computer yet: {c.missing.join(", ")}.</span>}
+      {c.missing.length > 0 && <span className="t-small">Not set on this computer yet: {c.missing.join(", ")}. Agents work without this connection until then.</span>}
     </div>
   );
 }

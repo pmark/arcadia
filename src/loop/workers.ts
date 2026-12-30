@@ -348,14 +348,15 @@ export class CliWorkerLauncher implements WorkerLauncher {
     if (this.options.command) {
       argv = this.options.command;
     } else {
-      const plugins = this.options.plugins ? activePlugins(this.options.plugins, request.project.slug) : [];
+      const pluginHost = this.options.plugins && { ...this.options.plugins, env: base };
+      const plugins = pluginHost ? activePlugins(pluginHost, request.project.slug) : [];
       // What a plugin's start was given ends with the plugin, also for a retry after it was turned off.
       const from = request.task.plugin?.id;
       const launch = harness.launch({
         runDir: dir,
         cwd,
         allowTools: cleanAllowTools(from && !plugins.some((plugin) => plugin.id === from) ? [] : request.task.allowTools),
-        connections: this.options.plugins ? connectionsFor(this.options.plugins, plugins) : [],
+        connections: pluginHost ? connectionsFor(pluginHost, plugins) : [],
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
         autoMode: workerAutoMode(request.project.settings, base),
         deadline,

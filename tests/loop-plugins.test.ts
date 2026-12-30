@@ -6,7 +6,7 @@ import { parse as parseToml } from "smol-toml";
 import { LoopApi } from "../src/loop/api.js";
 import { claudeHarness } from "../src/loop/harness/claude.js";
 import { codexHarness } from "../src/loop/harness/codex.js";
-import { activePlugins, addPlugin, builtInPluginsDir, connectionsFor, listPlugins, loadPlugin, PLUGIN_NAMESPACE, pluginsDir, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "../src/loop/plugins.js";
+import { activePlugins, addPlugin, builtInPluginsDir, connectionsFor, listPlugins, loadPlugin, PLUGIN_NAMESPACE, pluginsBrief, pluginsDir, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "../src/loop/plugins.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import { checkPluginChange, checkPluginStart } from "../src/loop/pluginShape.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -57,6 +57,7 @@ const MCP = {
     tracker: { type: "http", url: "https://tracker.example/mcp", headers: { Authorization: "Bearer ${TRACKER_TOKEN}", "X-Team": "${TRACKER_TEAM}", "X-Plain": "a" } }
   }
 };
+const SET = { CRM_TOKEN: "s3cret", TRACKER_TOKEN: "t", TRACKER_TEAM: "x" };
 const connected = () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["search", "find-notes"] } }, files: { "server.mjs": "" } });
 
 class FakeLauncher implements WorkerLauncher {
@@ -175,6 +176,10 @@ describe("plugins on one host", () => {
     ["rules with words hidden by a terminal code", () => pluginFolder({ files: { "rules.md": "Seen \u001b[8mhidden\u001b[0m" } }), /hidden characters/],
     ["a skill with zero-width text", () => pluginFolder({ files: { "skills/say-hello/SKILL.md": "Say\u200b hello" } }), /hidden characters/],
     ["a title that turns the text around", () => pluginFolder({ ours: { title: "A\u202eB" } }), /hidden characters/],
+    ["a soft hyphen", () => pluginFolder({ files: { "rules.md": "a\u00adb" } }), /hidden characters/],
+    ["text spelled in variation selectors", () => pluginFolder({ files: { "rules.md": "a\ufe0f\ufe01\u{e0101}" } }), /hidden characters/],
+    ["a line a terminal would write over", () => pluginFolder({ files: { "rules.md": "secret\rseen" } }), /hidden characters/],
+    ["a key Arcadia keeps from its agents", () => pluginFolder({ mcp: { mcpServers: { a: { command: "node", env: { ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}" } } } } }), /never passes ANTHROPIC_API_KEY/],
     ["allowing every tool", () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["*"] } } }), /plain tool names/]
   ])("refuses %s, leaving nothing behind", (_what, folder, why) => {
     const h = host();
@@ -254,7 +259,7 @@ describe("connections reach workers through each harness, and ask", () => {
   });
 
   it("Claude Code: servers beside the permit server, secrets by name only, and no classifier to approve their tools unasked", () => {
-    const h = host();
+    const h = host(SET);
     const context = launchContext(h);
     const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, CRM_TOKEN: "s3cret" } });
     const { mcpServers } = JSON.parse(readFileSync(path.join(context.runDir, "mcp.json"), "utf8"));
@@ -270,14 +275,14 @@ describe("connections reach workers through each harness, and ask", () => {
   });
 
   it("Claude Code still gets them with asking turned off, where unlisted tools are refused", () => {
-    const context = launchContext(host());
+    const context = launchContext(host(SET));
     const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, ARCADIA_WORKER_ASKS: "0" } });
     expect(argv).toContain("--mcp-config");
     expect(Object.keys(JSON.parse(readFileSync(path.join(context.runDir, "mcp.json"), "utf8")).mcpServers)).toHaveLength(2);
   });
 
   it("Claude Code starts without the connections when its config can't be written", () => {
-    const context = launchContext(host());
+    const context = launchContext(host(SET));
     mkdirSync(path.join(context.runDir, "mcp.json"));
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, ARCADIA_WORKER_ASKS: "0" } });
@@ -286,7 +291,7 @@ describe("connections reach workers through each harness, and ask", () => {
   });
 
   it("Codex: the same servers as config, and the guard asks for every tool the plugin didn't name", () => {
-    const context = launchContext(host());
+    const context = launchContext(host(SET));
     const { argv } = codexHarness.launch({ ...context, env: { ...context.env, CRM_TOKEN: "s3cret" } });
     const set = argv.filter((arg) => arg.startsWith("mcp_servers.plugin_"));
     const crm = parseToml(set[0]) as { mcp_servers: Record<string, Record<string, unknown>> };
@@ -340,6 +345,21 @@ describe("when this host's files are in trouble", () => {
     expect(given).toEqual([["WebSearch"], []]);
   });
 
+  it("emoji and other scripts are ordinary text", () => {
+    const rules = "Keep it warm \u2764\ufe0f\u200d\u{1f525} \u{1f469}\u{1f3fd}\u200d\u{1f373} 1\ufe0f\u20e3\r\n\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+    expect(() => loadPlugin(pluginFolder({ files: { "rules.md": rules } }), "added", tempDir())).not.toThrow();
+  });
+
+  it("work goes without a connection whose settings aren't here, and isn't told about it", () => {
+    const h = host({ CRM_TOKEN: "s3cret" });
+    turnedOn(h, connected());
+    const plugins = activePlugins(h, "atlas");
+    expect(connectionsFor(h, plugins).map((item) => item.name)).toEqual(["crm"]);
+    const brief = pluginsBrief(plugins, {}).join("\n");
+    expect(brief).toContain("connects you to crm");
+    expect(brief).not.toContain("tracker");
+  });
+
   it("one that is on and then breaks can still be turned off", () => {
     const h = host();
     turnedOn(h);
@@ -368,7 +388,7 @@ describe("when this host's files are in trouble", () => {
   });
 
   it("a plugin whose data folder can't be made loses its connections, not the worker", () => {
-    const h = host();
+    const h = host(SET);
     turnedOn(h, connected());
     writeFileSync(path.join(h.stateDir, "plugin-data"), "in the way");
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -23,6 +23,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BILLING_ENV_NAMES } from "../spend/spendCheck.js";
 import { isPersona } from "./model.js";
 import { PLUGIN_ID, PLUGIN_ID_MAX, type PluginConnectionView, type PluginStartView, type PluginView } from "./pluginShape.js";
 import { frontmatterDescription } from "./skills.js";
@@ -83,6 +84,8 @@ export interface LoadedPlugin {
   skills: { name: string; description: string; file: string }[];
   starts: PluginStart[];
   connections: PluginConnection[];
+  /** The files the operator isn't shown the text of, by path in the folder. */
+  others: string[];
 }
 
 interface PluginChoice {
@@ -168,16 +171,22 @@ const name = (value: unknown, what: string, max: number): string => {
   if (typeof value !== "string" || value.length > max || !PLUGIN_ID.test(value)) throw new Error(`${what} must be lowercase letters, numbers and single hyphens, up to ${max} characters.`);
   return value;
 };
-/** Control codes, zero-width and text-direction characters: they can hide words from the operator that workers still read. */
-const HIDDEN = /[^\P{Cc}\t\n\r]|[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+/**
+ * Every character that shows nothing or moves the text around it: control and format codes, Unicode's own list of
+ * ignorable ones (zero-width, fillers, variation selectors, tags), odd line breaks, and a return that isn't a line's end.
+ * They can hide words from the operator that workers still read.
+ */
+const HIDDEN = /[^\P{Cc}\t\n\r]|\r(?!\n)|[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cs}\p{Co}\u2028\u2029\u2800]/u;
+/** The ordinary uses of three of them: an emoji's own style and joins, and the joiners some scripts are spelled with. */
+const ORDINARY = [/(?<=\p{Emoji})\ufe0f/gu, /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}])\u200d(?=\p{Extended_Pictographic})/gu, /(?<=[\p{Script=Arabic}\p{M}])[\u200c\u200d](?=[\p{Script=Arabic}\p{Lo}])/gu];
 /** Refuses text the operator can't see in full. Looks inside parsed JSON too, where a code can be written as an escape. */
 function visible<T>(value: T, what: string): T {
   if (typeof value === "string") {
-    if (HIDDEN.test(value)) throw new Error(`${what} holds hidden characters, so it can't be read in full. Take them out.`);
+    if (HIDDEN.test(ORDINARY.reduce<string>((left, use) => left.replace(use, ""), value))) throw new Error(`${what} holds hidden characters, so it can't be read in full. Take them out.`);
   } else if (value && typeof value === "object") for (const [key, item] of Object.entries(value)) {
     visible(key, what);
     visible(item, what);
-  };
+  }
   return value;
 }
 function json(file: string, what: string): Raw {
@@ -213,6 +222,9 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     rules = visible(text(readFileSync(path.join(dir, file), "utf8"), file, MAX_RULES), file);
   }
 
+  const shownFiles = new Set(["plugin.json", "mcp.json", ...(ours.rules === undefined ? [] : [path.normalize(String(ours.rules).trim())]), ...skills.map((skill) => path.relative(dir, skill.file))]);
+  const others = files.filter((file) => !shownFiles.has(file)).map((file) => visible(file, "A file's name"));
+
   const starts = list(ours.starts, "starts", MAX_STARTS).map((value): PluginStart => {
     const raw = object(value, "Each start");
     const startId = name(raw.id, "A start's id", PLUGIN_ID_MAX);
@@ -241,6 +253,7 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     rules,
     skills,
     starts,
+    others,
     connections: connectionsOf(id, dir, dataDir(stateDir, id), files.includes("mcp.json") ? json(path.join(dir, "mcp.json"), "mcp.json") : { mcpServers: {} }, ours.allow)
   };
 }
@@ -267,7 +280,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
     if (/\$\{/.test(value.replaceAll("${PLUGIN_ROOT}", "").replaceAll("${PLUGIN_DATA}", ""))) throw new Error(`${what} may only use \${PLUGIN_ROOT} and \${PLUGIN_DATA}. Put secrets in env or headers.`);
     return out;
   };
-  return servers.map(([key, value]) => {
+  const connections = servers.map(([key, value]): PluginConnection => {
     const server = name(key, "A connection's name", 24);
     const what = `The connection ${server}'s`;
     const spec = object(value, `The connection ${server}`);
@@ -319,6 +332,10 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
     }
     return { ...base, transport: { kind: "program" as const, command, args: list(spec.args, `${what} args`, 60).map((arg) => filled(arg, `${what} args`)), env, envNames } };
   });
+  // Every worker starts with these removed (workers.ts), so a connection would never see one.
+  const billing = connections.flatMap(neededNames).find((key) => BILLING_ENV_NAMES.includes(key));
+  if (billing) throw new Error(`Arcadia never passes ${billing} to its agents. Use another name for the connection's own key.`);
+  return connections;
 }
 
 /** Environment names a connection needs. */
@@ -326,6 +343,7 @@ function neededNames(connection: PluginConnection): string[] {
   const t = connection.transport;
   return t.kind === "program" ? t.envNames : [...(t.bearerEnv ? [t.bearerEnv] : []), ...Object.values(t.envHeaders)];
 }
+const missingFor = (connection: PluginConnection, env: NodeJS.ProcessEnv): string[] => neededNames(connection).filter((key) => !env[key]);
 
 /** What it is started with, for the operator to read before turning it on: a setting can change what a program does. */
 function settingsOf({ transport: t }: PluginConnection): string[] {
@@ -406,7 +424,7 @@ export function listPlugins(host: PluginHost): PluginView[] {
   const state = readState(host.stateDir);
   return findPlugins(host.stateDir, builtInOf(host)).map(({ id, source, plugin, problem }) => {
     const choice = state.on[id]?.source === source ? state.on[id] : undefined;
-    if (!plugin) return { id, title: id, summary: "", version: null, source, state: "broken", problem, recorded: !!choice, projects: choice?.projects ?? null, fingerprint: "", rules: null, skills: [], starts: [], connections: [] };
+    if (!plugin) return { id, title: id, summary: "", version: null, source, state: "broken", problem, recorded: !!choice, projects: choice?.projects ?? null, fingerprint: "", rules: null, skills: [], starts: [], connections: [], others: [] };
     return {
       id,
       title: plugin.title,
@@ -421,26 +439,27 @@ export function listPlugins(host: PluginHost): PluginView[] {
       rules: plugin.rules,
       skills: plugin.skills.map(({ name, description, file }) => ({ name, description, file, text: shown(file) })),
       starts: plugin.starts.map(({ id, label, prompt, persona, allowTools }) => ({ id, label, prompt, persona, allowTools })),
+      others: plugin.others,
       connections: plugin.connections.map((connection): PluginConnectionView => ({
         name: connection.name,
         kind: connection.transport.kind,
         runs: connection.transport.kind === "program" ? [connection.transport.command, ...connection.transport.args].join(" ") : connection.transport.url,
         settings: settingsOf(connection),
         allow: connection.allow,
-        missing: neededNames(connection).filter((key) => !host.env[key])
+        missing: missingFor(connection, host.env)
       }))
     };
   });
 }
 
-/** The plugins one Project's work uses now. Never throws: trouble with plugins leaves them out rather than stopping the work. */
+/** The plugins one Project's work uses now, each with only the connections whose settings are here. Never throws: trouble with plugins leaves them out rather than stopping the work. */
 export function activePlugins(host: PluginHost, project: string): LoadedPlugin[] {
   try {
     const state = readState(host.stateDir);
     if (Object.keys(state.on).length === 0) return [];
     // Only the ones on here are read: this runs for every brief, launch and coordinator turn.
     const here = (id: string): boolean => !!state.on[id] && (state.on[id].projects === null || state.on[id].projects.includes(project));
-    return findPlugins(host.stateDir, builtInOf(host), here).flatMap(({ id, plugin }) => (plugin && inUse(plugin, state.on[id]) ? [plugin] : []));
+    return findPlugins(host.stateDir, builtInOf(host), here).flatMap(({ id, plugin }) => (plugin && inUse(plugin, state.on[id]) ? [{ ...plugin, connections: plugin.connections.filter((connection) => missingFor(connection, host.env).length === 0) }] : []));
   } catch (error) {
     console.warn(`[arcadia] plugins left out for ${project}: ${error instanceof Error ? error.message : String(error)}`);
     return [];

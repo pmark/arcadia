@@ -24,7 +24,8 @@ const seed = (): PluginView[] => [
       { id: "real-people-test", label: "Plan a real test", prompt: "Which idea, and what are you least sure of?", persona: "mira", allowTools: ["WebSearch", "WebFetch"] },
       { id: "find-name", label: "Find a name", prompt: "What needs a name, and what should it feel like?", persona: "mira", allowTools: ["WebSearch", "WebFetch"] }
     ],
-    connections: []
+    connections: [],
+    others: []
   },
   {
     id: "bakery-client",
@@ -40,7 +41,8 @@ const seed = (): PluginView[] => [
     rules: "Write amounts in euros.\nReports are one page, sent on Fridays.",
     skills: [{ name: "weekly-note", description: "Writes the Friday note the way the bakery likes it.", file: "skills/weekly-note/SKILL.md", text: "Start with what sold best." }],
     starts: [],
-    connections: [{ name: "task-board", kind: "program", runs: "node server.mjs", settings: ["BOARD_TOKEN from this computer"], allow: ["list_tasks"], missing: ["BOARD_TOKEN"] }]
+    connections: [{ name: "task-board", kind: "program", runs: "node server.mjs", settings: ["BOARD_TOKEN from this computer"], allow: ["list_tasks"], missing: ["BOARD_TOKEN"] }],
+    others: ["server.mjs"]
   }
 ];
 
