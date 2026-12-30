@@ -1073,8 +1073,8 @@ export interface UsageSetup { page: string; access: string; keyPlace: string; mi
 export interface UsageWeek { start: string; end: string; value: number | null; count?: number }
 export type UsageMetric =
   | { state: "measured"; source: string; asOf: string; weeks: UsageWeek[]; stale: string | null; note: string | null }
-  | { state: "not-connected"; why: string; setup?: UsageSetup }
-  | { state: "unavailable"; source: string; asOf: string | null; why: string };
+  | { state: "not-connected"; why: string; setup?: UsageSetup; sourceIndex?: number }
+  | { state: "unavailable"; source: string; asOf: string | null; why: string; sourceIndex?: number };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
 /** Whether a live product's visits are counted; "counted" is checked against the daily report. */
 export interface CountingView {
@@ -1090,7 +1090,7 @@ export interface CountingView {
 /** A site's own named events over the report's last seven days (names and counts only). */
 export type UsageEvents =
   | { state: "measured"; source: string; asOf: string; start: string; end: string; events: { name: string; value: number | null }[]; stale: string | null }
-  | { state: "not-connected" | "unavailable"; why: string };
+  | { state: "not-connected" | "unavailable"; why: string; sourceIndex?: number };
 export interface ProductUsageView {
   slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[];
   changes?: string[];
