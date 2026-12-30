@@ -7,6 +7,39 @@ import { fixtureSiteCounting, fixtureUsage } from "../fixtures/usage.ts";
 const render = (slug: string, title: string) => renderToStaticMarkup(createElement(UsagePanel, { view: fixtureUsage(slug, title, "2026-12-30") }));
 
 describe("a Project's Customers section", () => {
+  it("explains a lost report once, keeps each number unknown and clears on recovery", () => {
+    const view = fixtureUsage("ppn", "Example", "2026-12-30");
+    const why = "No report is set up for this product on this host.";
+    const lines = view.lines.map((line) => ({ ...line, metric: { state: "not-connected" as const, why } }));
+    const counting = { choice: "counted" as const, check: "unknown" as const, label: "Counted, can't be checked", words: "No daily report is set up.", source: null, asOf: null };
+    const disconnected = () => renderToStaticMarkup(createElement(UsagePanel, { view: { ...view, counting, lines, events: null, fullReport: null } }));
+    for (const html of [disconnected(), disconnected()]) {
+      expect(html.split(why)).toHaveLength(2);
+      expect(html).toContain("Counted, can&#x27;t be checked");
+      expect(html).not.toContain(counting.words);
+      for (const label of ["Visitors", "Enquiries", "Sales"]) {
+        expect(html).toContain(`<h3 class="t-label">${label}</h3><p class="t-small">Unknown.`);
+      }
+      expect(html).not.toContain("<td>0</td>");
+    }
+    const restored = renderToStaticMarkup(createElement(UsagePanel, { view }));
+    expect(restored).not.toContain(why);
+    expect(restored).toContain("<td>142</td>");
+  });
+
+  it("keeps separate steps when two reports have the same explanation", () => {
+    const view = fixtureUsage("ppn", "Example", "2026-12-30");
+    const why = "The report is missing.";
+    const lines = view.lines.map((line, index) => ({
+      ...line, metric: { state: "not-connected" as const, why, sourceIndex: index === 2 ? 1 : 0,
+        setup: index === 1 ? undefined : { page: "https://example.org", minutes: 2, access: "Read", keyPlace: line.label } }
+    }));
+    const html = renderToStaticMarkup(createElement(UsagePanel, { view: { ...view, lines } }));
+    expect(html.split(why)).toHaveLength(3);
+    expect(html.match(/Connect it:/g)).toHaveLength(2);
+    expect(html).toContain("It goes in Sales.");
+  });
+
   it("shows four weeks of visitors with their source and date, and an unknown week as unknown", () => {
     const html = render("ppn", "Private Practice Now");
     expect(html).toContain('<h2 id="usage-ppn" class="t-heading">Customers</h2>');
@@ -32,6 +65,7 @@ describe("a Project's Customers section", () => {
     expect(html).toContain("It goes in the login Keychain item example.site-analytics.");
     expect(html).toContain("<code class=\"usage-command\">example-install-daily-report --config /path/sites.json</code>");
     expect(html.match(/Connect it:/g)).toHaveLength(1);
+    expect(html.match(/hasn&#x27;t written its report/g)).toHaveLength(1);
     expect(html).toContain("Unavailable. The last daily run failed: no token was available.");
   });
 

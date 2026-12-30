@@ -60,8 +60,8 @@ export interface UsageSource {
 export interface UsageWeek { start: string; end: string; value: number | null; count?: number }
 export type UsageMetric =
   | { state: "measured"; source: string; asOf: string; weeks: UsageWeek[]; stale: string | null; note: string | null }
-  | { state: "not-connected"; why: string; setup?: UsageSetup }
-  | { state: "unavailable"; source: string; asOf: string | null; why: string };
+  | { state: "not-connected"; why: string; setup?: UsageSetup; sourceIndex?: number }
+  | { state: "unavailable"; source: string; asOf: string | null; why: string; sourceIndex?: number };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
 export interface UsageLine { key: UsageKey; label: string; metric: UsageMetric }
 export interface ProductUsage {
@@ -104,7 +104,7 @@ export interface CountingView {
 /** A site's own named events over the report's last seven days: names and counts only, never their details. */
 export type UsageEvents =
   | { state: "measured"; source: string; asOf: string; start: string; end: string; events: { name: string; value: number | null }[]; stale: string | null }
-  | { state: "not-connected" | "unavailable"; why: string };
+  | { state: "not-connected" | "unavailable"; why: string; sourceIndex?: number };
 
 export interface UsageProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[]; usage?: UsageSource[]; counting?: CountingChoice }
 export interface RatingSample { week: string; at: string; average: number; count: number }
@@ -148,8 +148,8 @@ type Found = Partial<Record<UsageKey, UsageMetric>>;
 function whole(source: UsageSource, metric: UsageMetric): Found {
   const keys: UsageKey[] = source.kind === "saved-report" ? ["visitors", "enquiries"]
     : ["visitors", ...(source.enquiries?.length ? ["enquiries" as const] : []), ...(source.sales?.length ? ["sales" as const] : [])];
-  const quiet = metric.state === "not-connected" ? { state: metric.state, why: metric.why } : metric;
-  return Object.fromEntries(keys.map((key, index) => [key, index === 0 ? metric : quiet]));
+  // Keep the shared object until measured lines from other sources have won.
+  return Object.fromEntries(keys.map((key) => [key, metric]));
 }
 
 function readJson(file: string): { ok: true; data: unknown } | { ok: false; missing: boolean; why: string } {
@@ -162,6 +162,7 @@ function readJson(file: string): { ok: true; data: unknown } | { ok: false; miss
 }
 
 const SITE_ANALYTICS = "Cloudflare Web Analytics, from the daily site-analytics report";
+const dailyFailure = (error: unknown) => `The last daily run failed${typeof error === "string" ? `: ${error.slice(0, 200)}` : "."}`;
 
 interface SiteRow { key?: unknown; status?: unknown; traffic?: { value?: { history?: unknown }; error?: unknown; skipped?: unknown }; events?: { value?: { rows?: unknown; datasetPending?: unknown } | null; error?: unknown; skipped?: unknown } }
 
@@ -177,7 +178,7 @@ function siteAnalytics(source: UsageSource, now: Date): Found {
   const fail = (why: string, asOf: string | null = null): Found => whole(source, { state: "unavailable", source: SITE_ANALYTICS, asOf, why });
   if (report?.format !== 1) return fail("The report is in a format Arcadia doesn't know.");
   const asOf = validDay(report.reportDay) ? day(report.reportDay) : null;
-  if (report.status === "Unavailable") return fail(`The last daily run failed${typeof report.error === "string" ? `: ${report.error.slice(0, 200)}` : "."}`, asOf);
+  if (report.status === "Unavailable") return fail(dailyFailure(report.error), asOf);
   if (!asOf || !Array.isArray(report.sites)) return fail("The report has no report day or sites.");
   const site = (report.sites as SiteRow[]).find((row) => row?.key === source.site);
   if (!site) return fail("This site isn't in the daily report.", asOf);
@@ -221,7 +222,7 @@ function siteAnalytics(source: UsageSource, now: Date): Found {
 
 type SiteReport =
   | { kind: "missing" }
-  | { kind: "bad"; why: string; asOf: string | null }
+  | { kind: "bad"; why: string; asOf: string | null; eventWhy?: string }
   | { kind: "ok"; asOf: string; site: SiteRow | null; stale: boolean };
 
 /** The daily report's row for this source's site, for the counting check and the events list. */
@@ -231,7 +232,7 @@ function readSiteReport(source: UsageSource, now: Date): SiteReport {
   const report = read.data as { format?: unknown; reportDay?: unknown; status?: unknown; error?: unknown; sites?: unknown };
   if (report?.format !== 1) return { kind: "bad", why: "The report is in a format Arcadia doesn't know.", asOf: null };
   const asOf = validDay(report.reportDay) ? day(report.reportDay) : null;
-  if (report.status === "Unavailable") return { kind: "bad", why: "The last daily run failed.", asOf };
+  if (report.status === "Unavailable") return { kind: "bad", why: "The last daily run failed.", eventWhy: dailyFailure(report.error), asOf };
   if (!asOf || !Array.isArray(report.sites)) return { kind: "bad", why: "The report has no report day or sites.", asOf };
   const yesterday = shift(now.toISOString().slice(0, 10), -1);
   const site = (report.sites as SiteRow[]).find((row) => row?.key === source.site) ?? null;
@@ -244,7 +245,7 @@ const EVENT_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 function siteEvents(source: UsageSource, now: Date): UsageEvents {
   const found = readSiteReport(source, now);
   if (found.kind === "missing") return { state: "not-connected", why: "The daily site-analytics job hasn't written its report on this Mac yet." };
-  if (found.kind === "bad") return { state: "unavailable", why: found.why };
+  if (found.kind === "bad") return { state: "unavailable", why: found.eventWhy ?? found.why };
   if (!found.site) return { state: "unavailable", why: "This site isn't in the daily report." };
   const events = found.site.events;
   if (events?.skipped) return { state: "not-connected", why: "The daily report doesn't count events for this site." };
@@ -372,7 +373,8 @@ export const runReader: ReaderRun = (reader, name, report) => {
   return { ok: true, output: result.stdout };
 };
 
-const readerCache = new Map<string, ReturnType<ReaderRun>>();
+const READER_RETRY_MS = 60_000;
+const readerCache = new Map<string, { result: ReturnType<ReaderRun>; retryAt: number }>();
 const stamp = (file: string) => {
   try {
     const { mtimeMs, size } = statSync(file);
@@ -392,14 +394,17 @@ function savedReport(source: UsageSource, now: Date, run: ReaderRun): Found {
     : fail("The saved weekly report isn't there.");
   const readerStamp = stamp(source.reader!);
   if (!readerStamp) return fail("The Project's own reader isn't there.");
-  // Only a changed report or reader is read again.
+  // Retry once on the next read, then at most once a minute while failing.
+  // Never loop on the synchronous child process or expire a successful read.
   const key = [source.reader, source.export, source.report, reportStamp, readerStamp].join("\n");
-  let result = readerCache.get(key);
-  if (!result) {
-    result = run(source.reader!, source.export!, source.report);
+  let cached = readerCache.get(key);
+  if (!cached || (!cached.result.ok && now.getTime() >= cached.retryAt)) {
+    const result = run(source.reader!, source.export!, source.report);
+    cached = { result, retryAt: cached ? now.getTime() + READER_RETRY_MS : now.getTime() };
     if (readerCache.size > 50) readerCache.clear();
-    readerCache.set(key, result);
+    readerCache.set(key, cached);
   }
+  const { result } = cached;
   if (!result.ok) return fail(result.why);
   let data: ReaderOutput;
   try {
@@ -461,7 +466,7 @@ function ratingsMetric(samples: RatingSample[] | undefined, now: Date): UsageMet
 
 const NO_STORE_READER = "Arcadia can't read App Store Connect yet, so no key is asked for. Installs and sales stay unknown until that reader is built.";
 
-/** Each Project's lines. Reads files only; a reader runs at most once per changed report. */
+/** Each Project's lines. Reads files only and reuses successful reads until a file changes. */
 export function productUsage(projects: UsageProject[], ratings: Record<string, RatingSample[]>, now: Date, run: ReaderRun = runReader): ProductUsage[] {
   return projects.map((project) => {
     const apps = (project.releases ?? []).filter((watch) => watch.kind === "app-store");
@@ -469,9 +474,12 @@ export function productUsage(projects: UsageProject[], ratings: Record<string, R
     const live = isLive(project);
     if (!live) return { slug: project.slug, title: project.title, live, lines: [] };
     const found: Found = {};
-    for (const source of project.usage ?? []) {
+    const sources = project.usage ?? [];
+    for (const [index, source] of sources.entries()) {
       const read = source.kind === "site-analytics" ? siteAnalytics(source, now) : savedReport(source, now, run);
       for (const [key, metric] of Object.entries(read) as [UsageKey, UsageMetric][]) {
+        // Distinguish identical errors from different reports without sending host paths.
+        if (sources.length > 1 && metric.state !== "measured") metric.sourceIndex = index;
         // A measured line wins; otherwise the first source's words stand.
         if (!found[key] || (found[key].state !== "measured" && metric.state === "measured")) found[key] = metric;
       }
@@ -488,8 +496,19 @@ export function productUsage(projects: UsageProject[], ratings: Record<string, R
       const channel = channelOf(app);
       lines.push({ key: "ratings", label: apps.length > 1 ? `App Store ratings (${channel.slice("app-store:".length)})` : "App Store ratings", metric: ratingsMetric(ratings[channel], now) });
     }
-    const daily = (project.usage ?? []).filter((source) => source.kind === "site-analytics");
+    // The first remaining line for each missing report owns its prepared step.
+    const shown = new Set<UsageMetric>();
+    for (const line of lines) {
+      const { metric } = line;
+      if (metric.state !== "not-connected" || !metric.setup) continue;
+      if (shown.has(metric)) {
+        line.metric = { ...metric };
+        delete line.metric.setup;
+      } else shown.add(metric);
+    }
+    const daily = sources.filter((source) => source.kind === "site-analytics");
     const events = daily.length ? daily.map((source) => siteEvents(source, now)).find((read) => read.state === "measured") ?? siteEvents(daily[0], now) : null;
+    if (sources.length > 1 && events && events.state !== "measured") events.sourceIndex = sources.indexOf(daily[0]);
     const withFull = daily.find((source) => fullReportFile(source) !== null);
     const fullRead = withFull ? readSiteReport(withFull, now) : null;
     const fullReport = fullRead ? { day: fullRead.kind === "missing" ? null : fullRead.asOf } : null;
