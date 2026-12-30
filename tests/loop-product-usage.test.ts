@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { addRatingSample, productUsage, usageSourcesProblem, type ReaderRun, type UsageMetric, type UsageSource } from "../src/loop/productUsage.js";
+import { addRatingSample, countingProblem, fullReportFile, productUsage, siteCounting, usageSourcesProblem, type ReaderRun, type UsageMetric, type UsageSource } from "../src/loop/productUsage.js";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -209,5 +209,132 @@ describe("host settings", () => {
     api.updateSettings("kite", { releases: [{ kind: "app-store", bundleId: "com.example.kite" }] });
     await api.checkProductHealth({ app: async () => ({ version: "1.0", releasedAt: null, notes: null, url: null, rating: { average: 4.5, count: 8 } }), site: async () => ({ status: 200, body: "<title>Example Domain</title>" }) });
     expect(measured(line(api.productUsage("kite"), "ratings")).weeks).toEqual([{ start: "2026-12-28", end: "2027-01-04", value: 4.5, count: 8 }]);
+  });
+});
+
+describe("whether each live product is counted", () => {
+  const counted = { choice: "counted" as const };
+
+  it("checks a counted site against the daily report: in it with visits, absent, no visits yet, or no report", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    const counting = (usage: UsageSource[]) => productUsage([{ ...siteProject(usage), counting: counted }], {}, NOW)[0].counting;
+
+    // No report file yet: can't be checked, never "counted".
+    expect(counting([source])).toMatchObject({ choice: "counted", check: "unknown", label: "Counted, can't be checked", words: expect.stringMatching(/isn't on this Mac yet/) });
+    // No daily source at all.
+    expect(counting([])).toMatchObject({ check: "unknown", words: expect.stringMatching(/^No daily report is set up/) });
+
+    write(source.report, dailyReport());
+    expect(counting([source])).toMatchObject({ check: "confirmed", asOf: "2026-12-29", label: "Counted, checked", words: "Visits are in the daily report for 2026-12-29." });
+
+    write(source.report, dailyReport({}, { key: "someone-else" }));
+    expect(counting([source])).toMatchObject({ check: "absent", label: "Counted, not in the daily report", words: "This site isn't in the daily report for 2026-12-29." });
+
+    write(source.report, dailyReport({}, { traffic: { value: { history: weekly([0, 0]) } } }));
+    expect(counting([source])).toMatchObject({ check: "no-visits", label: "Counted, no visits yet", words: expect.stringMatching(/with no visits recorded yet/) });
+    write(source.report, dailyReport({}, { traffic: { value: { history: [] } } }));
+    expect(counting([source])).toMatchObject({ check: "no-visits", words: expect.stringMatching(/no weeks of visits yet/) });
+
+    // Weeks Cloudflare has no page loads for come as null: none recorded yet, never "zero visits".
+    write(source.report, dailyReport({}, { traffic: { value: { history: weekly([null, null]) } } }));
+    expect(counting([source])).toMatchObject({ check: "no-visits", words: "It is in the daily report for 2026-12-29, with no visits recorded yet." });
+    write(source.report, dailyReport({}, { traffic: { error: "made-up failure" } }));
+    expect(counting([source])).toMatchObject({ check: "unknown", label: "Counted, can't be checked", words: expect.stringMatching(/couldn't count this site's visits/) });
+    write(source.report, dailyReport({}, { traffic: { skipped: true } }));
+    expect(counting([source])).toMatchObject({ check: "absent", words: expect.stringMatching(/doesn't count this site's visits/) });
+    write(source.report, dailyReport({ status: "Unavailable" }));
+    expect(counting([source])).toMatchObject({ check: "unknown", words: expect.stringMatching(/can't be read for this: The last daily run failed/) });
+    write(source.report, dailyReport({ reportDay: "2026-12-20" }));
+    expect(counting([source])).toMatchObject({ check: "confirmed", words: expect.stringMatching(/The report is old/) });
+  });
+
+  it("holds one choice, says the others in words, and shows no choice as needing one", () => {
+    const view = (counting?: unknown) => productUsage([{ ...siteProject([]), counting } as never], {}, NOW)[0].counting;
+    expect(view()).toMatchObject({ choice: "needs-choice", check: null, label: "Needs a choice", words: expect.stringMatching(/^Choose one: counted, counted elsewhere, or not counted with a reason/) });
+    expect(view({ choice: "counted-elsewhere", where: "the sample shop's own dashboard" })).toMatchObject({ choice: "counted-elsewhere", label: "Counted elsewhere", words: "the sample shop's own dashboard.", check: null });
+    expect(view({ choice: "not-counted", reason: "it promises families no tracking" })).toMatchObject({ choice: "not-counted", label: "Not counted", words: "it promises families no tracking." });
+    // A broken choice is never taken as counted.
+    expect(view({ choice: "not-counted" })).toMatchObject({ choice: "needs-choice" });
+
+    expect(countingProblem({ choice: "counted" })).toBeNull();
+    expect(countingProblem({ choice: "not-counted", reason: "a reason" })).toBeNull();
+    expect(countingProblem({ choice: "not-counted" })).toMatch(/reason/);
+    expect(countingProblem({ choice: "counted-elsewhere", where: " " })).toMatch(/where/);
+    expect(countingProblem({ choice: "counted", reason: "extra" })).toMatch(/only choice/);
+    expect(countingProblem({ choice: "maybe" })).toMatch(/counted, counted-elsewhere/);
+    expect(countingProblem(["counted"])).toMatch(/counted, counted-elsewhere/);
+  });
+
+  it("lists only live products, never a site in the report that no Project claims", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    const report = dailyReport();
+    write(source.report, { ...report, sites: [...report.sites, { key: "a-client", name: "A client", status: "Collected", traffic: { value: { history: weekly([5]) } } }] });
+    const list = siteCounting([
+      { ...siteProject([source]), counting: counted },
+      { slug: "quiet", title: "Quiet tool" },
+      { slug: "pocket", title: "Pocket", releases: [{ kind: "app-store", bundleId: "com.example.pocket" }] }
+    ], NOW);
+    expect(list.map((product) => product.slug)).toEqual(["meadow", "pocket"]);
+    expect(list[1].counting.choice).toBe("needs-choice");
+    expect(JSON.stringify(list)).not.toMatch(/a-client|A client/);
+  });
+
+  it("stores the choice in host settings and refuses a broken one", () => {
+    const api = new LoopApi(temp(), {}, () => NOW);
+    api.registerProject({ slug: "meadow", title: "Meadow", repoPath: temp() });
+    api.updateSettings("meadow", { releases: [{ kind: "site", url: "https://meadow.example.com/" }] });
+    expect(api.siteCounting().products).toEqual([{ slug: "meadow", title: "Meadow", counting: expect.objectContaining({ choice: "needs-choice" }) }]);
+    expect(() => api.updateSettings("meadow", { counting: { choice: "not-counted" } as never })).toThrow(/reason/);
+    api.updateSettings("meadow", { counting: { choice: "not-counted", reason: "it promises no tracking" } });
+    expect(api.siteCounting().products[0].counting).toMatchObject({ label: "Not counted", words: "it promises no tracking." });
+    expect(api.productUsage("meadow").counting?.choice).toBe("not-counted");
+  });
+});
+
+describe("a site's own named events and its full daily report", () => {
+  it("shows every named event of the last seven days, summed by name, with source and date; unknown stays unknown", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    write(source.report, dailyReport({}, { events: { value: { rows: [
+      { event: "game_played", detail: "level one", version: "v1", day: 2, week: 7 },
+      { event: "game_played", detail: "level two", version: "v1", day: 1, week: 5 },
+      { event: "share_opened", detail: "", version: "v1", day: null, week: null },
+      { event: "Not A Name", detail: "", version: "v1", day: 1, week: 1 }
+    ] } } }));
+    const [usage] = productUsage([siteProject([source])], {}, NOW);
+    expect(usage.events).toEqual({
+      state: "measured", source: "Events counted by the site, from the daily site-analytics report", asOf: "2026-12-29", start: "2026-12-23", end: "2026-12-30",
+      events: [{ name: "game_played", value: 12 }, { name: "share_opened", value: null }], stale: null
+    });
+    // Names and counts only: an event's detail never leaves the report.
+    expect(JSON.stringify(usage.events)).not.toMatch(/level one/);
+
+    write(source.report, dailyReport({}, { events: { value: { rows: [] } } }));
+    expect(productUsage([siteProject([source])], {}, NOW)[0].events).toMatchObject({ state: "measured", events: [] });
+    write(source.report, dailyReport({}, { events: { skipped: true } }));
+    expect(productUsage([siteProject([source])], {}, NOW)[0].events).toMatchObject({ state: "not-connected" });
+    write(source.report, dailyReport({}, { key: "someone-else" }));
+    expect(productUsage([siteProject([source])], {}, NOW)[0].events).toMatchObject({ state: "unavailable", why: "This site isn't in the daily report." });
+    // No daily source: no events section at all.
+    expect(productUsage([siteProject([])], {}, NOW)[0].events).toBeNull();
+  });
+
+  it("opens the latest full daily report kept beside the data, and nothing when there is none", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    write(source.report, dailyReport());
+    expect(productUsage([siteProject([source])], {}, NOW)[0].fullReport).toBeNull();
+    expect(fullReportFile(source)).toBeNull();
+    write(join(dir, "reports", "latest.html"), "<h1>Made-up report</h1>");
+    expect(productUsage([siteProject([source])], {}, NOW)[0].fullReport).toEqual({ day: "2026-12-29" });
+    expect(fullReportFile(source)).toBe(join(dir, "reports", "latest.html"));
+
+    const api = new LoopApi(temp(), {}, () => NOW);
+    api.registerProject({ slug: "meadow", title: "Meadow", repoPath: temp() });
+    expect(api.usageReport("meadow")).toBeNull();
+    api.updateSettings("meadow", { releases: [{ kind: "site", url: "https://meadow.example.com/" }], usage: [source] });
+    expect(Buffer.from(api.usageReport("meadow")!).toString("utf8")).toBe("<h1>Made-up report</h1>");
   });
 });

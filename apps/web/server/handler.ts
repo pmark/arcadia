@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import { HEALTH_PATH, type HealthCheck } from "../src/contract/health.ts";
 import { cachedHostHealth } from "./hostHealth.ts";
-import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
+import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, USAGE_REPORT_PATH, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
 import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
@@ -496,6 +496,8 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       }
       const icon = req.method === "GET" ? PROJECT_ICON_PATH.exec(path) : null;
       if (icon) return await sendProjectIcon(res, source, icon[1], url.searchParams.get("path"), url.searchParams.has("v"));
+      const usageReport = req.method === "GET" ? USAGE_REPORT_PATH.exec(path) : null;
+      if (usageReport) return await sendUsageReport(res, source, usageReport[1]);
       const asset = req.method === "GET" ? ASSET_ROUTE.exec(path) : null;
       if (asset) return sendAsset(res, opts.assets, asset[1], decodeURIComponent(asset[2]));
       const library = req.method === "GET" ? LIBRARY_ROUTE.exec(path) : null;
@@ -585,6 +587,23 @@ async function sendProjectIcon(res: ServerResponse, source: OperatorSource, slug
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("cache-control", versioned ? "private, max-age=86400" : "private, max-age=300");
   res.end(found.bytes);
+}
+
+/**
+ * A Project's latest full daily report: the HTML the host's analytics job
+ * wrote beside its data. It runs nothing and loads nothing in the app's
+ * origin (sandboxed, no scripts, no images or fetches), and is never cached.
+ */
+async function sendUsageReport(res: ServerResponse, source: OperatorSource, slug: string): Promise<void> {
+  const bytes = source.readUsageReport ? await source.readUsageReport(slug) : null;
+  if (!bytes) return send(res, 404, { error: "not_found", message: "This product has no full daily report on this host." });
+  res.statusCode = 200;
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("referrer-policy", "no-referrer");
+  res.setHeader("cache-control", "private, no-store");
+  res.end(bytes);
 }
 
 /**

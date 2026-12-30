@@ -193,7 +193,10 @@ describe("weekly advice from host records", () => {
       h.visits("2027-01-06", "2027-01-13", value);
       await h.check("2027-01-13");
       if (value === null) await h.check("2027-01-21");
-      const changes = (await h.source.usage!("ppn")).changes!;
+      h.api.updateSettings("ppn", { counting: { choice: "counted" } });
+      const usage = await h.source.usage!("ppn");
+      expect(usage.counting?.choice).toBe("counted");
+      const changes = usage.changes!;
       expect(changes[0]).toContain(verdict);
       expect(changes[0]).toContain("can't tell us what caused");
       expect(changes[0]).toContain("2026-12-28 through 2027-01-03");

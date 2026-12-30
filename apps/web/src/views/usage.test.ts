@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { UsagePanel, valueWords, weekWords } from "./Usage.tsx";
-import { fixtureUsage } from "../fixtures/usage.ts";
+import { SiteCountingPanel, UsagePanel, valueWords, weekWords } from "./Usage.tsx";
+import { fixtureSiteCounting, fixtureUsage } from "../fixtures/usage.ts";
 
 const render = (slug: string, title: string) => renderToStaticMarkup(createElement(UsagePanel, { view: fixtureUsage(slug, title, "2026-12-30") }));
 
@@ -33,6 +33,30 @@ describe("a Project's Customers section", () => {
     expect(html).toContain("<code class=\"usage-command\">example-install-daily-report --config /path/sites.json</code>");
     expect(html.match(/Connect it:/g)).toHaveLength(1);
     expect(html).toContain("Unavailable. The last daily run failed: no token was available.");
+  });
+
+  it("says whether the product is counted, shows the site's own events for seven days, and opens the full daily report", () => {
+    const html = render("ppn", "Private Practice Now");
+    expect(html).toContain("<strong>Counted, checked.</strong> Visits are in the daily report for 2026-12-29.");
+    expect(html).toContain('<h3 class="t-label">Events</h3>');
+    expect(html).toContain("<th scope=\"col\">Dec 23 – Dec 29</th>");
+    expect(html).toContain("<th scope=\"row\"><code>game_played</code></th><td>37</td>");
+    expect(html).toContain("<code>share_opened</code></th><td>unknown</td>");
+    expect(html).toContain("Events counted by the site, from the daily site-analytics report, the seven days to Dec 29.");
+    expect(html).toContain('<a href="/api/v1/projects/ppn/usage/report" target="_blank" rel="noreferrer">Open the full daily report for Dec 29</a>');
+    expect(render("midi", "MIDI Opener")).not.toContain("Open the full daily report");
+    expect(render("numbertrek", "NumberTrek")).toContain("<strong>Not counted.</strong> The sample app promises families no tracking.");
+  });
+
+  it("lists every live product's counting, each kind in words, and links each to its Customers", () => {
+    const html = renderToStaticMarkup(createElement(SiteCountingPanel, { view: fixtureSiteCounting(
+      ["ppn", "midi", "numbertrek", "garden", "harbor", "loom"].map((slug) => ({ slug, title: slug })), "2026-12-30") }));
+    expect(html).toContain('<h2 id="site-counting" class="t-heading">Counting</h2>');
+    expect(html).toContain("1 needs a choice.");
+    expect(html).toContain('<a href="#/p/ppn/velocity">ppn</a>');
+    for (const words of ["Counted, checked.", "Counted elsewhere.", "Not counted.", "Counted, not in the daily report.", "Counted, no visits yet.", "Needs a choice."]) {
+      expect(html).toContain(`<strong>${words}</strong>`);
+    }
   });
 
   it("words weeks and values", () => {

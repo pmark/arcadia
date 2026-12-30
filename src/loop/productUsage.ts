@@ -64,9 +64,49 @@ export type UsageMetric =
   | { state: "unavailable"; source: string; asOf: string | null; why: string };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
 export interface UsageLine { key: UsageKey; label: string; metric: UsageMetric }
-export interface ProductUsage { slug: string; title: string; live: boolean; lines: UsageLine[]; changes?: string[] }
+export interface ProductUsage {
+  slug: string; title: string; live: boolean; lines: UsageLine[];
+  changes?: string[];
+  /** Absent on a product that isn't live. */
+  counting?: CountingView;
+  /** The site's own named events, from its daily report; null when no daily report is set up for it. */
+  events?: UsageEvents | null;
+  /** The latest full daily report this host keeps beside the data, and its day; null when there is none. */
+  fullReport?: { day: string | null } | null;
+}
 
-export interface UsageProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[]; usage?: UsageSource[] }
+/**
+ * Whether a live product's visits are counted: the one choice its host
+ * settings hold. Unset shows as needing a choice, never as counted.
+ */
+export type CountingChoice =
+  | { choice: "counted" }
+  | { choice: "counted-elsewhere"; where: string }
+  | { choice: "not-counted"; reason: string };
+
+/**
+ * The choice, said in words, and for "counted" what the daily report shows:
+ * confirmed (in the report with visits), absent (not in it, or it doesn't
+ * count this site's visits), no-visits (in it, nothing counted yet) or
+ * unknown (no report to check, or it can't be read). Unknown is never zero.
+ */
+export interface CountingView {
+  choice: CountingChoice["choice"] | "needs-choice";
+  /** The choice and its check, short: "Counted, checked", "Not counted", "Needs a choice". */
+  label: string;
+  /** What it rests on: where, why, or what the report shows. */
+  words: string;
+  check: "confirmed" | "absent" | "no-visits" | "unknown" | null;
+  source: string | null;
+  asOf: string | null;
+}
+
+/** A site's own named events over the report's last seven days: names and counts only, never their details. */
+export type UsageEvents =
+  | { state: "measured"; source: string; asOf: string; start: string; end: string; events: { name: string; value: number | null }[]; stale: string | null }
+  | { state: "not-connected" | "unavailable"; why: string };
+
+export interface UsageProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[]; usage?: UsageSource[]; counting?: CountingChoice }
 export interface RatingSample { week: string; at: string; average: number; count: number }
 
 const SETUP_KEYS = ["page", "access", "keyPlace", "minutes", "command"];
@@ -178,6 +218,127 @@ function siteAnalytics(source: UsageSource, now: Date): Found {
   found.sales = eventMetric(source.sales, "a sale");
   return found;
 }
+
+type SiteReport =
+  | { kind: "missing" }
+  | { kind: "bad"; why: string; asOf: string | null }
+  | { kind: "ok"; asOf: string; site: SiteRow | null; stale: boolean };
+
+/** The daily report's row for this source's site, for the counting check and the events list. */
+function readSiteReport(source: UsageSource, now: Date): SiteReport {
+  const read = readJson(source.report);
+  if (!read.ok) return read.missing ? { kind: "missing" } : { kind: "bad", why: read.why, asOf: null };
+  const report = read.data as { format?: unknown; reportDay?: unknown; status?: unknown; error?: unknown; sites?: unknown };
+  if (report?.format !== 1) return { kind: "bad", why: "The report is in a format Arcadia doesn't know.", asOf: null };
+  const asOf = validDay(report.reportDay) ? day(report.reportDay) : null;
+  if (report.status === "Unavailable") return { kind: "bad", why: "The last daily run failed.", asOf };
+  if (!asOf || !Array.isArray(report.sites)) return { kind: "bad", why: "The report has no report day or sites.", asOf };
+  const yesterday = shift(now.toISOString().slice(0, 10), -1);
+  const site = (report.sites as SiteRow[]).find((row) => row?.key === source.site) ?? null;
+  return { kind: "ok", asOf, site, stale: asOf < shift(yesterday, -(DAILY_STALE_DAYS - 1)) };
+}
+
+const EVENT_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** Every named event the site sent in the report's last seven days, summed by name. A count the report didn't get stays unknown. */
+function siteEvents(source: UsageSource, now: Date): UsageEvents {
+  const found = readSiteReport(source, now);
+  if (found.kind === "missing") return { state: "not-connected", why: "The daily site-analytics job hasn't written its report on this Mac yet." };
+  if (found.kind === "bad") return { state: "unavailable", why: found.why };
+  if (!found.site) return { state: "unavailable", why: "This site isn't in the daily report." };
+  const events = found.site.events;
+  if (events?.skipped) return { state: "not-connected", why: "The daily report doesn't count events for this site." };
+  if (events?.error) return { state: "unavailable", why: "The report couldn't count events for this site." };
+  if (events?.value?.datasetPending) return { state: "unavailable", why: "The site's event store has no events yet." };
+  if (!Array.isArray(events?.value?.rows)) return { state: "unavailable", why: "The report has no event counts for this site." };
+  const sums = new Map<string, number | null>();
+  for (const row of events.value.rows as { event?: unknown; week?: unknown }[]) {
+    if (typeof row?.event !== "string" || !EVENT_NAME.test(row.event)) continue;
+    const value = count(row.week), before = sums.get(row.event);
+    sums.set(row.event, before === undefined ? value : before === null || value === null ? null : before + value);
+  }
+  return {
+    state: "measured", source: "Events counted by the site, from the daily site-analytics report", asOf: found.asOf,
+    start: shift(found.asOf, -6), end: shift(found.asOf, 1),
+    events: [...sums].map(([name, value]) => ({ name, value })).sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || a.name.localeCompare(b.name)),
+    stale: found.stale ? `Old: the latest report is for ${found.asOf}; the daily job hasn't updated it since.` : null
+  };
+}
+
+/** The full daily report written beside its data (latest.json → latest.html), when this host has one. */
+export function fullReportFile(source: UsageSource): string | null {
+  if (source.kind !== "site-analytics" || path.extname(source.report) !== ".json") return null;
+  const file = source.report.slice(0, -".json".length) + ".html";
+  try {
+    return statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+const COUNTING_KEYS: Record<CountingChoice["choice"], string[]> = { counted: ["choice"], "counted-elsewhere": ["choice", "where"], "not-counted": ["choice", "reason"] };
+
+export function countingProblem(value: unknown): string | null {
+  const choice = (value as { choice?: unknown } | null)?.choice;
+  if (!value || typeof value !== "object" || typeof choice !== "string" || !(choice in COUNTING_KEYS)) {
+    return "Counting is counted, counted-elsewhere (with where) or not-counted (with a reason).";
+  }
+  const keys = COUNTING_KEYS[choice as CountingChoice["choice"]];
+  if (Object.keys(value).some((key) => !keys.includes(key))) return `A ${choice} choice has only ${keys.join(" and ")}.`;
+  const record = value as Record<string, unknown>;
+  if (choice === "counted-elsewhere" && !text(record.where, 200)) return "Say where it is counted, in 1 to 200 characters.";
+  if (choice === "not-counted" && !text(record.reason, 300)) return "Give the reason it isn't counted, in 1 to 300 characters.";
+  return null;
+}
+
+const endSentence = (value: string) => /[.!?]$/.test(value.trim()) ? value.trim() : `${value.trim()}.`;
+const NEEDS_CHOICE = "Choose one: counted, counted elsewhere, or not counted with a reason.";
+const CHECK_LABEL = { confirmed: "checked", absent: "not in the daily report", "no-visits": "no visits yet", unknown: "can't be checked" } as const;
+
+/** The product's counting choice, and for "counted" what the daily report says about it. */
+export function countingView(project: UsageProject, now: Date): CountingView {
+  const counting = project.counting;
+  const none = { check: null, source: null, asOf: null };
+  if (!counting || countingProblem(counting)) return { choice: "needs-choice", label: "Needs a choice", words: NEEDS_CHOICE, ...none };
+  if (counting.choice === "counted-elsewhere") return { choice: counting.choice, label: "Counted elsewhere", words: endSentence(counting.where), ...none };
+  if (counting.choice === "not-counted") return { choice: counting.choice, label: "Not counted", words: endSentence(counting.reason), ...none };
+  const sources = (project.usage ?? []).filter((source) => source.kind === "site-analytics");
+  const said = (check: NonNullable<CountingView["check"]>, words: string, asOf: string | null = null): CountingView =>
+    ({ choice: "counted", label: `Counted, ${CHECK_LABEL[check]}`, words, check, source: sources.length ? SITE_ANALYTICS : null, asOf });
+  if (!sources.length) return said("unknown", "No daily report is set up for it on this host, so the claim can't be checked.");
+  // Any one site of the product in the report with visits confirms it; otherwise the first source's words stand.
+  let first: CountingView | null = null;
+  for (const source of sources) {
+    const found = readSiteReport(source, now);
+    let view: CountingView;
+    if (found.kind === "missing") view = said("unknown", "The daily report isn't on this Mac yet, so the claim can't be checked.");
+    else if (found.kind === "bad") view = said("unknown", `The daily report can't be read for this: ${found.why}`, found.asOf);
+    else {
+      const old = found.stale ? " The report is old: the daily job hasn't updated it since." : "";
+      const traffic = found.site?.traffic;
+      const history = Array.isArray(traffic?.value?.history) ? (traffic.value.history as { kind?: unknown; visits?: unknown }[]).filter((row) => row?.kind === "weekly") : null;
+      const visits = history?.map((row) => count(row.visits)) ?? [];
+      if (!found.site) view = said("absent", `This site isn't in the daily report for ${found.asOf}.${old}`, found.asOf);
+      else if (traffic?.skipped) view = said("absent", `The daily report for ${found.asOf} doesn't count this site's visits.${old}`, found.asOf);
+      else if (traffic?.error || !history) view = said("unknown", `The daily report for ${found.asOf} couldn't count this site's visits.${old}`, found.asOf);
+      else if (visits.some((n) => n !== null && n > 0)) view = said("confirmed", `Visits are in the daily report for ${found.asOf}.${old}`, found.asOf);
+      else if (!visits.length) view = said("no-visits", `It is in the daily report for ${found.asOf}, with no weeks of visits yet.${old}`, found.asOf);
+      // The daily job writes null when Cloudflare has no page loads for a week: none recorded yet, which is not a count of zero.
+      else view = said("no-visits", `It is in the daily report for ${found.asOf}, with no visits recorded yet.${old}`, found.asOf);
+    }
+    if (view.check === "confirmed") return view;
+    first ??= view;
+  }
+  return first!;
+}
+
+/** Each live product's counting, for the one list across Projects. Products that aren't live, and sites no Project claims, never appear. */
+export function siteCounting(projects: UsageProject[], now: Date): { slug: string; title: string; counting: CountingView }[] {
+  return projects.filter(isLive).map((project) => ({ slug: project.slug, title: project.title, counting: countingView(project, now) }));
+}
+
+const hasSite = (project: UsageProject) => (project.releases ?? []).some((watch) => watch.kind !== "app-store") || !!project.customerPages?.length || !!project.usage?.length;
+const isLive = (project: UsageProject) => hasSite(project) || (project.releases ?? []).some((watch) => watch.kind === "app-store");
 
 /** What the child process prints: the reader's totals only, never its saved text. */
 interface ReaderOutput {
@@ -304,8 +465,8 @@ const NO_STORE_READER = "Arcadia can't read App Store Connect yet, so no key is 
 export function productUsage(projects: UsageProject[], ratings: Record<string, RatingSample[]>, now: Date, run: ReaderRun = runReader): ProductUsage[] {
   return projects.map((project) => {
     const apps = (project.releases ?? []).filter((watch) => watch.kind === "app-store");
-    const site = (project.releases ?? []).some((watch) => watch.kind !== "app-store") || !!project.customerPages?.length || !!project.usage?.length;
-    const live = site || apps.length > 0;
+    const site = hasSite(project);
+    const live = isLive(project);
     if (!live) return { slug: project.slug, title: project.title, live, lines: [] };
     const found: Found = {};
     for (const source of project.usage ?? []) {
@@ -327,6 +488,11 @@ export function productUsage(projects: UsageProject[], ratings: Record<string, R
       const channel = channelOf(app);
       lines.push({ key: "ratings", label: apps.length > 1 ? `App Store ratings (${channel.slice("app-store:".length)})` : "App Store ratings", metric: ratingsMetric(ratings[channel], now) });
     }
-    return { slug: project.slug, title: project.title, live, lines };
+    const daily = (project.usage ?? []).filter((source) => source.kind === "site-analytics");
+    const events = daily.length ? daily.map((source) => siteEvents(source, now)).find((read) => read.state === "measured") ?? siteEvents(daily[0], now) : null;
+    const withFull = daily.find((source) => fullReportFile(source) !== null);
+    const fullRead = withFull ? readSiteReport(withFull, now) : null;
+    const fullReport = fullRead ? { day: fullRead.kind === "missing" ? null : fullRead.asOf } : null;
+    return { slug: project.slug, title: project.title, live, lines, counting: countingView(project, now), events, fullReport };
   });
 }

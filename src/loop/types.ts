@@ -15,7 +15,7 @@ import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
 import type { ReleaseWatch } from "./releases.js";
 import type { CustomerPage } from "./customerPages.js";
-import type { UsageSource } from "./productUsage.js";
+import type { CountingChoice, UsageSource } from "./productUsage.js";
 import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
@@ -456,6 +456,11 @@ export interface LoopProjectSettings {
    * into a repository. Unset: shown as not connected, never as zero.
    */
   usage?: UsageSource[];
+  /**
+   * Whether this live product's visits are counted: counted, counted
+   * elsewhere (where) or not counted (why). Unset: it needs a choice.
+   */
+  counting?: CountingChoice;
 }
 
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;
