@@ -4,6 +4,8 @@ import { MAX_FIT_MINUTES } from "../../../../src/loop/dayFit.ts";
 import { useRead, useWrite, type Read } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { usePhone } from "../client/ui.ts";
+import type { RankedWork } from "../contract/operator.ts";
+import { withoutCode } from "../design/titles.ts";
 import { goalWords } from "./DailyGoal.tsx";
 
 const CHOICES = [5, 15, 60] as const;
@@ -16,11 +18,22 @@ export function returnWords(at: string): string {
   return `Comes back ${on.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} at ${on.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} (host time)`;
 }
 
+/** Why Focus has other work first than the step offered here. Null when they agree or Focus has none. */
+export function focusDiffers(focus: RankedWork | undefined, code: string, minutes: number): string | null {
+  if (!focus || (focus.target.kind === "step" && focus.target.id === code)) return null;
+  const why = focus.effortMinutes === null ? "How long that takes isn't recorded, so it can't be offered as fitting." :
+    focus.effortMinutes > minutes ? `That takes about ${minutesWords(focus.effortMinutes)}.` :
+    "Focus goes by importance or your own choice; this looks only for a step of yours that fits.";
+  return `Focus has “${withoutCode(focus.title)}” first. ${why}`;
+}
+
 /** F09 on the live Focus Board: say how long there is and how much energy, get one step that fits, and shorten today without losing anything. */
-export function DayFitPanel({ base, energy, setEnergy }: {
+export function DayFitPanel({ base, energy, setEnergy, focus }: {
   base: Read<DayFitView | null>;
   energy: FitEnergy | null;
   setEnergy: (energy: FitEnergy) => void;
+  /** What Focus puts first, so a different offer here says why. */
+  focus?: RankedWork;
 }) {
   const phone = usePhone();
   const [device, setDevice] = useState<FitDevice | null>(null);
@@ -61,6 +74,7 @@ export function DayFitPanel({ base, energy, setEnergy }: {
   const shorten = (goal: "keep" | "smaller") => asked && change({ day: view.day, shorten: { ...asked, goal } });
   const { step, others, usualStep } = view;
   const low = view.asked?.energy === "low";
+  const differs = step && view.asked ? focusDiffers(focus, step.code, view.asked.minutes) : null;
   const notOffered = [
     others.tooLong && `${others.tooLong} take longer`,
     others.needsDesk && `${others.needsDesk} need the Mac`,
@@ -98,6 +112,7 @@ export function DayFitPanel({ base, energy, setEnergy }: {
         {low && <p className="t-small">{usualStep
           ? <>Your energy is low, so this comes first because {step.known ? "it's the lightest" : "it has the fewest parts left; its minutes are unknown"}. With your usual energy it would be {usualStep.title}{usualStep.minutes === null ? "" : `, about ${minutesWords(usualStep.minutes)}`}.</>
           : step.known ? "This stays with low energy: it's already the lightest of yours that fits." : "This stays with low energy: nothing of yours that fits has its minutes recorded, so there's no lighter one to offer."}</p>}
+        {differs && <p className="t-small">{differs}</p>}
       </> : <p>Nothing of yours fits {minutesWords(view.asked.minutes)} {deviceWords(view.asked.device)}.</p>}
       {notOffered.length > 0 && <p className="t-small">Not offered: {notOffered.join(", ")}.</p>}
       <p className="t-small">Shortening moves your other open steps to the back burner until tomorrow. Agents keep working.</p>

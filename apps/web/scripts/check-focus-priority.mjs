@@ -51,6 +51,10 @@ try {
     await dayFit.getByRole("radio", { name: "Usual" }).check();
     await expect(energy).toHaveValue("usual");
     await expect(top).toHaveText(PHONE);
+    // The step that fits is also Focus's first, so nothing says they differ.
+    await dayFit.getByRole("button", { name: "1 hour" }).click();
+    await expect(dayFit.getByRole("link", { name: PHONE })).toBeVisible();
+    await expect(dayFit.getByText(/^Focus has “/)).toHaveCount(0);
     const choice = why.getByRole("combobox", { name: "Your first step" });
     await choice.selectOption({ label: `${PHONE} · MIDI Opener` });
     await why.getByRole("button", { name: "Keep my choice first" }).click();
@@ -61,6 +65,10 @@ try {
     await why.getByRole("combobox", { name: "Time available for this block" }).selectOption("5");
     await expect(why.getByText(/The recommendation holds at low or usual energy/)).toBeVisible();
     await expect(top).toHaveText(PHONE);
+    await energy.selectOption("usual");
+    await choice.selectOption({ label: `${WORDING} · MIDI Opener` });
+    await why.getByRole("button", { name: "Keep my choice first" }).click();
+    await expect(dayFit.getByText(`Focus has “${WORDING}” first.`)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await context.close();
     console.log(`ok ${size} ${options.viewport.width}: compared host facts, shared energy and saved choice`);

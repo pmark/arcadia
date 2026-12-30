@@ -19,7 +19,7 @@ export function span(ms: number): string {
 export function waitWords(work: RankedWork, now: number): string {
   const at = work.actionableAt ? Date.parse(work.actionableAt) : NaN;
   // An unreadable time, or one after this read, says nothing true about the wait.
-  if (!Number.isFinite(at) || !Number.isFinite(now) || at > now) return "Unknown";
+  if (!Number.isFinite(at) || !Number.isFinite(now) || at > now) return "No record of when it became ready";
   return `Ready for ${span(now - at)}`;
 }
 
