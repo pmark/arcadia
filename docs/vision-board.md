@@ -377,12 +377,16 @@ breaks:
 - **Mark goal met.** The quiet screen says how many waited and keeps them
   folded. **Look at them now** opens them, and nothing is offered until
   then. Meeting the goal still ends the day's asks.
-- **Back from off duty.** The catch-up shows them first.
+- **Back from off duty.** Decisions waiting at the return go into one app
+  catch-up, even if the host's watch runs before you open it. Decisions
+  already sent in a digest appear as still open. Urgent decisions and new
+  decisions that arrive after the return keep their usual notification rules.
 - **Back to a protected step.** After 15 minutes away, **Pick up here** keeps
   the step in front. Below it, one folded line says how many decisions
   waited, and **Look at them now** opens them. With none, nothing shows.
   **Back on it** puts the line away. A decision another break already offered
-  isn't counted again.
+  isn't counted again. A shorter absence leaves the step in place without
+  offering a batch. Returning to the step keeps the focus protected.
 
 Each decision shows its Project, the recommendation and what happens with
 it, why it is asked, its deadline and its cost of waiting. A missing record
@@ -409,11 +413,9 @@ replays a focus across two Projects through the real loop and notifier, with
 one urgent ping and none after. `apps/web/server/decisionBreak.test.tsx` takes
 the installed app's handler and HTTP client with isolated host records
 through End focus, goal met, the off-duty return and the return to a
-protected step.
-
-Not built yet: the off-duty return still sends its usual digest if the
-host's watch reaches the return time before the operator opens the app. Use
-on the operator's phone with real decisions still needs an observed check.
+protected step. The return tests cover the 15-minute boundary and an earlier
+digest, including when the watch runs before the app opens. Use on the
+operator's installed app with their own records still needs an observed check.
 
 ## Fit the real day to the time there is (F09)
 

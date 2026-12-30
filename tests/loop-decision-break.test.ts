@@ -136,4 +136,21 @@ describe("decisions at a natural break", () => {
     const other = ask("trek", "NT-1", "Cut the puzzle scope?", "");
     expect(restart().decisionBreak().decisions).toMatchObject([{ cardId: other.id, why: null, recommendation: "Keep the review slot", deadlineKnown: true }]);
   });
+
+  it("leaves a decision whose waiting cost lands during protected focus on the urgent path", async () => {
+    const { api, restart, ask, deps, pings, advance } = setup();
+    advance(new Date("2026-12-19T16:00:00Z"));
+    const { period } = api.beginFocus({ kind: "step", id: "MO-1", project: "midi", title: "", minutes: 120 });
+    const slot = ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+    const scope = ask("trek", "NT-1", "Cut the puzzle scope?", "Two packs would fit.");
+    const leftAt = "2026-12-19T16:30:00.000Z";
+    advance(new Date("2026-12-19T16:45:00Z"));
+    const view = restart().changeDecisionBreak({ offer: "returned", key: `returned-focus:${period.since}:${leftAt}` });
+    expect(view.decisions.map(({ cardId }) => cardId)).toEqual([scope.id]);
+    expect(view.urgent.map(({ cardId }) => cardId)).toEqual([slot.id]);
+    expect(restart().protectedFocus()?.period).toEqual(period);
+    await restart().pollWorkers(deps);
+    expect(pings).toHaveLength(1);
+    expect(pings[0]).toContain("Keep the review slot?");
+  });
 });

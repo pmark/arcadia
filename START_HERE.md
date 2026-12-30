@@ -158,7 +158,8 @@ When you return to an open tab or reload, Operator keeps its address and restore
 
 Choose **Off duty** in the header or under **More** to review what is still
 open, set a return time and choose any exceptions. Both exceptions start off.
-Arcadia holds ordinary loop pings until you return. A sleeping Mac cannot
+Arcadia holds ordinary loop pings until you return. Decisions that were
+waiting at your return stay in the app's catch-up. A sleeping Mac cannot
 watch or send exceptions, and the screen says so when exceptions can't reach
 you right now, with the reason. When you return, **While you were off duty** shows
 what finished, what still needs you, expired requests, exception pings and
@@ -167,7 +168,7 @@ worker-watch gaps. **Back to work** closes that catch-up on your devices.
 Decisions that waited are offered together at a natural break. That means
 **Back from focus** after **End focus**, the goal-met screen (folded until
 you choose **Look at them now**), the off-duty catch-up, and a return to a
-protected step after 15 minutes away (folded under the step). Each shows its
+protected step after at least 15 minutes away (folded under the step). Each shows its
 Project, the recommendation and what happens, why it is asked, any deadline
 and the cost of waiting. Answer each on its own card, put it off for two
 hours or until tomorrow at 9:00 (it says when it comes back), or leave it
