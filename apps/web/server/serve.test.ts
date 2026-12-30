@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
-import { ASK_WAITER_GONE_MS } from "../../../src/loop/tick.ts";
 import { PRODUCT_HEALTH_INTERVAL_MS } from "../../../src/loop/productHealth.ts";
 import * as sync from "../../../src/loop/syncMain.ts";
 import * as restart from "./selfRestart.ts";
+import * as host from "./host.ts";
+import * as prFlowModule from "./prFlow.ts";
+import { readAsks } from "../../../src/loop/permit.ts";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../../../src/loop/types.ts";
 import { serveOperatorApp } from "./serve.ts";
 
@@ -49,53 +51,60 @@ describe("arcadia loop serve", () => {
     }
   });
 
-  it("holds a supervised restart while a running worker's permission request can still be answered, and only then", async () => {
+  it("lets an update go ahead while a running worker's permission request is open, and still holds for a review, Rowan's reply and the PR sweep", async () => {
     const { api, stateDir } = loop();
     const asks = join(stateDir, "runs", "w1", "asks");
     mkdirSync(asks, { recursive: true });
     const plan = api.addPlan("demo", { title: "P", outcome: "o" });
     const task = api.addTask("demo", { planId: plan.id, title: "T", acceptance: ["works"] });
-    const setTask = (status: "running" | "failed", endedAt: string | null) =>
-      api.store.updateProject("demo", (project) => {
-        const t = project.tasks.find((item) => item.id === task.id)!;
-        t.status = status;
-        t.attempts = [{ id: "att_1", persona: "ellis", workerId: "w1", startedAt: new Date().toISOString(), endedAt, outcome: null, summary: null, links: [] }] as unknown as typeof t.attempts;
-      });
-    const ask = (id: string, untouchedMs = 0) => {
-      const file = join(asks, `${id}.json`);
-      writeFileSync(file, JSON.stringify({ tool: "Bash", input: { command: "ls" }, at: new Date().toISOString() }));
-      const at = new Date(Date.now() - untouchedMs);
-      utimesSync(file, at, at);
-    };
+    api.store.updateProject("demo", (project) => {
+      const t = project.tasks.find((item) => item.id === task.id)!;
+      t.status = "running";
+      t.attempts = [{ id: "att_1", persona: "ellis", workerId: "w1", startedAt: new Date().toISOString(), endedAt: null, outcome: null, summary: null, links: [] }] as unknown as typeof t.attempts;
+    });
+    // Two questions a live worker is waiting on: this process is the waiter, so neither counts as abandoned.
+    for (const id of ["one", "two"]) writeFileSync(join(asks, `${id}.json`), JSON.stringify({ id, tool: "Bash", input: { command: "ls" }, at: new Date().toISOString(), pid: process.pid }));
+    let reviewing = 0;
+    let turns = 0;
+    let sweeping = false;
+    const gate = vi.spyOn(host, "reviewGateFor").mockReturnValue({ active: () => reviewing } as unknown as ReturnType<typeof host.reviewGateFor>);
+    const chat = vi.spyOn(host, "coordinatorFromEnv").mockReturnValue({ turns: () => turns, status: () => ({ actions: false }) } as unknown as ReturnType<typeof host.coordinatorFromEnv>);
+    const flow = vi.spyOn(prFlowModule, "createPrFlow").mockReturnValue({ busy: () => sweeping, sweep: async () => ({}), view: () => ({}), act: async () => ({}) } as unknown as ReturnType<typeof prFlowModule.createPrFlow>);
     const supervisor = vi.spyOn(restart, "createSelfRestart");
     try {
       const served = await serveOperatorApp({
-        api, stateDir, port: 0,
-        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" }
+        api, stateDir, port: 0, log: () => {},
+        env: { ARCADIA_OPERATOR_APP: "1", ARCADIA_SERVE_SUPERVISED: "1" },
+        prFlow: { everyMinutes: 600, list: async () => [] }
       });
       try {
         const [opts] = supervisor.mock.calls[0];
-        setTask("running", null);
+        // The requests are still open: nothing answered them.
+        expect(readAsks(asks).map((item) => item.answer)).toEqual([null, null]);
         expect(opts.waitingOn!()).toEqual([]);
-        ask("abandoned", ASK_WAITER_GONE_MS + 60_000);
         expect(opts.busy()).toBe(false);
-        ask("one");
-        expect(opts.waitingOn!()).toEqual(["an open permission request"]);
-        ask("two");
-        expect(opts.waitingOn!()).toEqual(["2 open permission requests"]);
-        expect(opts.busy()).toBe(true);
-        writeFileSync(join(asks, "one.answer.json"), JSON.stringify({ behavior: "deny", by: "timeout" }));
-        writeFileSync(join(asks, "two.answer.json"), JSON.stringify({ behavior: "allow", by: "operator" }));
+        // What lives only in this process still holds the update, each on its own.
+        reviewing = 1;
+        expect(opts.waitingOn!()).toEqual(["a review"]);
+        reviewing = 0;
+        turns = 1;
+        expect(opts.waitingOn!()).toEqual(["Rowan's reply"]);
+        turns = 0;
+        // The sweep is where Arcadia merges.
+        sweeping = true;
+        expect(opts.waitingOn!()).toEqual(["the PR sweep"]);
+        sweeping = false;
         expect(opts.busy()).toBe(false);
-        ask("three");
-        expect(opts.busy()).toBe(true);
-        setTask("failed", new Date().toISOString()); // its worker ended: nobody can use an answer
-        expect(opts.busy()).toBe(false);
+        // Holding nothing for them never answered them either.
+        expect(readAsks(asks).map((item) => item.answer)).toEqual([null, null]);
       } finally {
         await new Promise((r) => served.server.close(r));
       }
     } finally {
       supervisor.mockRestore();
+      flow.mockRestore();
+      chat.mockRestore();
+      gate.mockRestore();
     }
   });
 

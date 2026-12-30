@@ -48,12 +48,13 @@ try {
   });
   // A second product whose daily job isn't set up: one prepared step for the operator.
   api.registerProject({ slug: "orchard", title: "Orchard", repoPath: root });
-  api.updateSettings("orchard", { releases: [{ kind: "site", url: "https://orchard.example.com/" }], usage: [
-    { kind: "site-analytics", report: join(root, "missing", "latest.json"), site: "other", setup: {
+  const missingReport = () => api.updateSettings("orchard", { releases: [{ kind: "site", url: "https://orchard.example.com/" }], usage: [
+    { kind: "site-analytics", report: join(root, "missing", "latest.json"), site: "other", enquiries: ["contact_sent"], sales: ["paid"], setup: {
         page: "https://dash.cloudflare.com/profile/api-tokens", access: "Custom token with Account · Account Analytics · Read for the one account",
         keyPlace: "the login Keychain item example.analytics", minutes: 5,
         command: "node /Users/example/site-analytics/launchd/make-plist.mjs --config /Users/example/sites.json --out /Users/example/reports > ~/Library/LaunchAgents/example.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/example.plist" } }
   ] });
+  missingReport();
   await api.checkProductHealth({
     app: async () => ({ version: "1.0", releasedAt: null, notes: null, url: null, rating: { average: 4.7, count: 31 } }),
     site: async () => ({ status: 200, body: "<title>Meadow</title>" })
@@ -125,7 +126,7 @@ try {
 
       await page.goto(`${SAMPLE_ORIGIN}/#/p/orchard/velocity`);
       const orchard = page.locator("section.usage");
-      await expect(orchard.getByText("Not connected. The daily site-analytics job hasn't written", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+      await expect(orchard.getByText("Not connected. The daily site-analytics job hasn't written", { exact: false })).toBeVisible({ timeout: 30_000 });
       await orchard.scrollIntoViewIfNeeded();
       await orchard.getByText("Connect it: one step, about 5 minutes").click();
       await expect(orchard.getByRole("link", { name: /dash\.cloudflare\.com/ })).toHaveAttribute("href", "https://dash.cloudflare.com/profile/api-tokens");
@@ -133,9 +134,23 @@ try {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await orchard.screenshot({ path: join(proof, `connect-${width}.png`) });
       await expect(orchard.getByText("Needs a choice.")).toBeVisible();
+      await expect(orchard.getByText("Unknown.", { exact: true })).toHaveCount(4);
+
+      // Lose the only source, then restore it. The open page should recover on its own.
+      const restored = { kind: "site-analytics" as const, report: daily, site: "meadow", enquiries: ["contact_sent"], sales: ["paid"] };
+      api.updateSettings("orchard", { usage: [] });
+      const lost = orchard.getByText("No report is set up for this product", { exact: false });
+      await expect(lost).toBeVisible({ timeout: 30_000 });
+      await expect(orchard.getByText("Unknown.", { exact: true })).toHaveCount(3);
+      await expect(orchard.locator(".usage-setup")).toHaveCount(0);
+      api.updateSettings("orchard", { usage: [restored] });
+      await expect(orchard.getByRole("cell", { name: "61", exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(lost).toHaveCount(0);
+      await expect(orchard.getByRole("cell", { name: "0", exact: true })).toHaveCount(0);
 
       // One list across Projects: every live product's counting, each linking to its Customers.
       await page.goto(`${SAMPLE_ORIGIN}/#/releases`);
+      missingReport();
       const counting = page.locator("section.usage", { has: page.getByRole("heading", { name: "Counting" }) });
       await expect(counting).toBeVisible({ timeout: 30_000 });
       await counting.scrollIntoViewIfNeeded();
