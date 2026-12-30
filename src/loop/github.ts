@@ -1,7 +1,7 @@
 /** GitHub reads through the gh CLI: the loop's merge check and the Focus Board's pull request reader. */
 import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
-import { draftHold, prHints } from "./notBuilt.js";
+import { addedOpenGaps, draftHold, NOT_BUILT_FILE, prHints } from "./notBuilt.js";
 import type { MergeCheck, MergeState } from "./tick.js";
 import type { OpenPr, PrFile } from "./prFlow.js";
 import type { IssueTracker, TrackedIssue } from "./bug.js";
@@ -265,11 +265,11 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
  * Every file one pull request changes, for deciding who merges it. Read-only. Throws rather than
  * return part of a list (GitHub lists at most 3,000), so an unseen file can't let a merge through.
  */
-export async function githubPrFiles(repo: string, number: number): Promise<PrFile[]> {
+export async function githubPrFiles(repo: string, number: number, read: (apiPath: string) => Promise<unknown> = ghJson): Promise<PrFile[]> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new Error(`${repo}#${number} isn't a pull request.`);
   const out: PrFile[] = [];
   for (let page = 1; page <= 30; page += 1) {
-    const batch = (await ghJson(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; previous_filename?: string; additions?: number; deletions?: number; status?: string; sha?: string | null }[];
+    const batch = (await read(`repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`)) as { filename?: string; previous_filename?: string; additions?: number; deletions?: number; status?: string; sha?: string | null }[];
     out.push(
       ...batch.map((f) => ({
         filename: String(f.filename ?? ""),
@@ -280,9 +280,26 @@ export async function githubPrFiles(repo: string, number: number): Promise<PrFil
         ...(typeof f.sha === "string" ? { sha: f.sha } : {})
       }))
     );
-    if (batch.length < 100) return out;
+    if (batch.length < 100) {
+      const list = out.find((f) => f.filename === NOT_BUILT_FILE && f.status === "modified" && f.sha);
+      const added = list && (await listGaps(repo, number, list.sha!, read).catch(() => null));
+      if (added) list.addsOpenGaps = added;
+      return out;
+    }
   }
   throw new Error(`${repo}#${number} changes more files than GitHub lists (3,000).`);
+}
+
+/** What a pull request's new entries on docs/not-built.json asked for, or null when it changes the list any other way (addedOpenGaps). */
+async function listGaps(repo: string, number: number, blob: string, read: (apiPath: string) => Promise<unknown>): Promise<string[] | null> {
+  const text = (file: unknown) => Buffer.from((file as { content?: string }).content ?? "", "base64").toString("utf8");
+  const pr = (await read(`repos/${repo}/pulls/${number}`)) as { base?: { sha?: string }; head?: { sha?: string } };
+  if (!pr.base?.sha || !pr.head?.sha) return null;
+  // Against where the branch left its base, so an entry merged there since doesn't read as removed here.
+  const from = ((await read(`repos/${repo}/compare/${pr.base.sha}...${pr.head.sha}?per_page=1`)) as { merge_base_commit?: { sha?: string } }).merge_base_commit?.sha;
+  if (!from) return null;
+  const [before, after] = await Promise.all([read(`repos/${repo}/contents/${NOT_BUILT_FILE}?ref=${from}`), read(`repos/${repo}/git/blobs/${blob}`)]);
+  return addedOpenGaps(text(before), text(after));
 }
 
 /**

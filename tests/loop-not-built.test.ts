@@ -13,7 +13,8 @@ import { LoopApi } from "../src/loop/api.js";
 import { readBoard } from "../src/loop/board.js";
 import { buildCloseout, parseWorkReport } from "../src/loop/closeout.js";
 import { openNotBuilt } from "../src/loop/deployStep.js";
-import { cardGaps, draftHold, partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
+import { addedOpenGaps, cardGaps, draftHold, partialHints, PARTIAL_WORDS, prHints, sentences } from "../src/loop/notBuilt.js";
+import { githubPrFiles } from "../src/loop/github.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
 import { operatorMergeReason, prGapHolds } from "../src/loop/prFlow.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -182,6 +183,73 @@ describe("a pull request whose plan or worker names a gap", () => {
       expect(prGapHolds(api.getProject("trail"), { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` })).toHaveLength(1);
       expect(api.prGapHolds("trail", { ...pr, url: "https://github.com/acme/trail/pull/4" })).toEqual([]);
     }
+  });
+});
+
+describe("a change that only adds open entries to the list", () => {
+  const entry = (id: string, more: object = {}) => ({ id, asked: ASKED, askedSource: "docs/design.md:24", built: "Regions one and two.", missing: "Regions three to six.", status: "open", ...more });
+  const list = (items: unknown[], reviewed: unknown[] = []) => JSON.stringify({ schema: "arcadia-not-built-v1", items, reviewed });
+  const old = [entry("NB-1"), entry("NB-2", { status: "built", builtBy: { pr: "https://x", proof: "y" } })];
+
+  it("counts only when nothing already there changes and every new entry is plainly open", () => {
+    expect(addedOpenGaps(list(old), list([entry("NB-3"), ...old]))).toEqual([ASKED]);
+    expect(addedOpenGaps(list(old), list([old[0], entry("NB-3", { share: "12 of 48" }), old[1], entry("NB-4", { asked: "More" })]))).toEqual([ASKED, "More"]);
+    for (const after of [
+      list(old), list([old[0]]), list([...old].reverse().concat(entry("NB-3"))),
+      list([entry("NB-1", { status: "built" }), old[1], entry("NB-3")]), list([entry("NB-1", { missing: "Less." }), old[1], entry("NB-3")]),
+      list([...old, entry("NB-3", { status: "dropped" })]), list([...old, entry("NB-3", { waivers: [] })]), list([...old, entry("NB-3", { missing: " " })]),
+      list([...old, entry("NB-1", { asked: "Same id" })]), list([...old, null]),
+      list([...old, entry("NB-3")], [{ file: "docs/trail.md", quote: "phase 1", why: "Fine." }]), "not json", "null"
+    ]) expect(addedOpenGaps(list(old), after), after).toBeNull();
+  });
+
+  it("lets Arcadia merge it, and keeps every other hold", () => {
+    const file = { filename: "docs/not-built.json", additions: 8, deletions: 0, addsOpenGaps: [ASKED] };
+    expect(operatorMergeReason([file])).toBeNull();
+    expect(operatorMergeReason([{ ...file, addsOpenGaps: [] }])).toMatch(/isn't built/);
+    expect(operatorMergeReason([{ ...file, additions: 1501 }])).toMatch(/large/);
+    expect(operatorMergeReason([file, { filename: "docs/decisions/0002-x.md", additions: 1, deletions: 0 }])).toMatch(/Decision/);
+    expect(operatorMergeReason([file, { filename: "scripts/check-not-built.mjs", additions: 1, deletions: 0 }])).toMatch(/stops a release/);
+    expect(operatorMergeReason([file], [], "", ["the plan leaves it out"])).toBe("the plan leaves it out");
+  });
+
+  it("clears a worker's reported gap only when each has its own entry for the same ask", async () => {
+    const pr = { url: "https://github.com/acme/trail/pull/45", headRef: "feature" };
+    // This plan says nothing else that would hold the merge.
+    const plain = async (report: WorkerOutcome["report"], leavesOut?: string[]) => {
+      const { api, finish } = setup();
+      await finish(report);
+      const project = api.getProject("trail");
+      return (listed?: string[]) => prGapHolds({ ...project,
+        plans: project.plans.map((plan) => ({ ...plan, title: "Trail", outcome: "A trail.", acceptance: [], leavesOut })),
+        tasks: project.tasks.map((task) => ({ ...task, title: "Trail", acceptance: ["12 stops in order"] })) }, pr, listed);
+    };
+    const one = await plain({ notBuilt: [GAP] });
+    expect(one()).toHaveLength(1);
+    expect(one(["Something else"])).toHaveLength(1);
+    expect(one([ASKED])).toEqual([]);
+    const two = await plain({ notBuilt: [GAP, { ...GAP, missing: "The signs." }] });
+    expect(two([ASKED])).toHaveLength(1);
+    expect(two([ASKED, ASKED])).toEqual([]);
+    expect((await plain({ notBuilt: [GAP] }, ["The night version."]))([ASKED])[0]).toMatch(/night version/);
+    expect((await plain({ notBuilt: [GAP], deferred: [LATER] }))([ASKED])[0]).toMatch(/may leave out/);
+  });
+
+  it("reads the list where the branch left its base, and says nothing when it can't", async () => {
+    const encoded = (text: string) => ({ content: Buffer.from(text).toString("base64") });
+    const answers: Record<string, unknown> = {
+      "repos/a/b/pulls/7/files?per_page=100&page=1": [{ filename: "docs/not-built.json", status: "modified", additions: 8, deletions: 0, sha: "blob" }],
+      "repos/a/b/pulls/7": { base: { sha: "base" }, head: { sha: "head" } },
+      "repos/a/b/compare/base...head?per_page=1": { merge_base_commit: { sha: "fork" } },
+      "repos/a/b/contents/docs/not-built.json?ref=fork": encoded(list(old)),
+      "repos/a/b/git/blobs/blob": encoded(list([...old, entry("NB-3")]))
+    };
+    const read = (without?: string) => async (at: string) => {
+      if (at === without || !(at in answers)) throw new Error(`no ${at}`);
+      return answers[at];
+    };
+    expect((await githubPrFiles("a/b", 7, read()))[0].addsOpenGaps).toEqual([ASKED]);
+    expect((await githubPrFiles("a/b", 7, read("repos/a/b/git/blobs/blob")))[0].addsOpenGaps).toBeUndefined();
   });
 });
 

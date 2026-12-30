@@ -2670,8 +2670,8 @@ export class LoopApi {
   }
 
   /** Why this pull request waits for the operator's merge because of what it leaves out. */
-  prGapHolds(slug: string, pr: { url: string; headRef: string }): string[] {
-    return prGapHolds(this.store.readProject(slug), pr);
+  prGapHolds(slug: string, pr: { url: string; headRef: string }, listed?: readonly string[]): string[] {
+    return prGapHolds(this.store.readProject(slug), pr, listed);
   }
 
   /** Whether the worker that opened a draft is still on it. */

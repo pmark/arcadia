@@ -183,11 +183,59 @@ export function planNotBuilt(plan: LoopPlan, reports: (Pick<WorkReport, "notBuil
 }
 
 /**
+ * What each entry a change adds to docs/not-built.json asked for, when adding open entries is all it does to the
+ * list; null when it does anything else. New open entries only make a release stricter. Closing, dropping, waiving,
+ * rewording or removing one, or a new "reviewed" quote, can let a release go, so those stay the operator's.
+ */
+export function addedOpenGaps(before: string, after: string): string[] | null {
+  type List = { items?: unknown; [key: string]: unknown };
+  let was: List;
+  let now: List;
+  try {
+    was = JSON.parse(before) as List;
+    now = JSON.parse(after) as List;
+  } catch {
+    return null;
+  }
+  if (!was || !now || !Array.isArray(was.items) || !Array.isArray(now.items)) return null;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (!same({ ...was, items: null }, { ...now, items: null })) return null;
+  const old = was.items.map((item) => JSON.stringify(item));
+  const kept = now.items.filter((item) => old.includes(JSON.stringify(item)));
+  if (!same(kept, was.items)) return null;
+  const added = now.items.filter((item) => !old.includes(JSON.stringify(item))) as Record<string, unknown>[];
+  const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  const plain = new Set(["id", "asked", "askedSource", "built", "missing", "share", "status"]);
+  const open = (item: Record<string, unknown> | null) => !!item && item.status === "open" && Object.keys(item).every((key) => plain.has(key)) &&
+    [item.id, item.asked, item.askedSource, item.built, item.missing].every(text);
+  const ids = (now.items as ({ id?: unknown } | null)[]).map((item) => item?.id);
+  if (added.length === 0 || !added.every(open) || new Set(ids).size !== ids.length) return null;
+  return added.map((item) => item.asked as string);
+}
+
+/** Whether every reported gap has its own entry in `listed`, matched by what was asked. */
+function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
+  const left = listed.map(norm);
+  return gaps.every((gap) => {
+    const at = left.indexOf(norm(gap.asked));
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/**
  * Why a pull request waits for the operator's merge, from the plan and task it
  * came from: the same facts its card shows, so Arcadia never merges what its
- * own card says is partial. Null when nothing is left out.
+ * own card says is partial. Null when nothing is left out, or when every gap
+ * its worker reported is an open entry the same change adds to the list
+ * (`listed`, from addedOpenGaps; operator, 2026-12-30). What the plan itself
+ * leaves out, or its words suggest, still waits.
  */
-export function mergeHold(plan: LoopPlan, task: LoopTask): string | null {
+export function mergeHold(plan: LoopPlan, task: LoopTask, listed: readonly string[] = []): string | null {
+  const reported = standingGaps(task);
+  if (reported.length > 0 && allListed(reported, listed)) {
+    task = { ...task, attempts: task.attempts.map((attempt) => (attempt.report ? { ...attempt, report: { ...attempt.report, notBuilt: undefined } } : attempt)) };
+  }
   // Every finished attempt's words count: a later answer to a question unsays none of them.
   const done = task.attempts.filter((attempt) => attempt.outcome === "done");
   const deferred = done.flatMap((attempt) => attempt.report?.deferred ?? []);
