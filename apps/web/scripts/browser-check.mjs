@@ -36,6 +36,7 @@ const ROOT = resolve(HERE, "..", "..", "..");
 
 /** The repository's own checks that run in the check browser with no port. */
 export const CHECKS = Object.freeze({
+  scheduled: { file: "check-scheduled.ts", default: false },
   "lab-site": { file: "check-lab-site.mjs", default: false },
   "walk-away": { file: "check-walk-away.mjs", default: true },
   "focus-period": { file: "check-focus-period.mjs", default: true },
@@ -158,7 +159,8 @@ function runCheck(name, dist, out) {
   rmSync(log, { force: true });
   const started = Date.now();
   return new Promise((done) => {
-    const child = spawn(process.execPath, [join(HERE, CHECKS[name].file)], {
+    const file = join(HERE, CHECKS[name].file);
+    const child = spawn(process.execPath, file.endsWith(".ts") ? ["--import", "tsx", file] : [file], {
       cwd: ROOT,
       env: { ...process.env, ARCADIA_WEB_DIST: dist, DIST: dist, SHOTS: shots, ARCADIA_BROWSER_CHECK_LOG: log },
       stdio: ["ignore", "pipe", "pipe"]

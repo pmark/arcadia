@@ -566,6 +566,19 @@ export const ROUTES = {
       return s.scheduledWork();
     }
   },
+  changeSchedule: {
+    method: "POST", path: "/projects/:slug/scheduled/:id/change",
+    call: (s, pr, _q, input) => {
+      if (!s.changeSchedule) throw new OperatorError("unavailable", "Scheduled work needs a connected host.");
+      const { action, revision } = (input ?? {}) as Record<string, unknown>;
+      if (typeof revision !== "number" || !Number.isSafeInteger(revision) || (action !== "pause" && action !== "resume" && action !== "change")) {
+        throw new OperatorError("invalid", "Invalid schedule change.");
+      }
+      return s.changeSchedule(p(pr, "slug"), p(pr, "id"), action === "change"
+        ? { action, revision, day: str(input, "day", 10), clock: str(input, "clock", 5) }
+        : { action, revision }).then(() => ({ changed: true }));
+    }
+  },
   stopSchedule: {
     method: "POST", path: "/projects/:slug/scheduled/:id/stop",
     call: (s, pr) => {

@@ -103,7 +103,12 @@ up when you need it.
   as in “Daily, check the builds.” Messages like “Every Monday we meet”
   and “Remind me what we decided” go to Rowan as regular conversation.
   Projects › Scheduled work lists the next time and
-  last result for every Project. Stop cancels future runs. A scheduled job
+  last result for every Project. Pause skips upcoming runs. Change edits
+  the day and time in the Project's time zone. Resume starts at the next
+  scheduled time. Stop cancels future runs and lets active work finish.
+  Results appear in the Project conversation and the brief. A check that
+  finds nothing new updates only the list. Three failures in a row pause
+  the schedule and raise one question about resuming it. A scheduled job
   can search the web by itself, and asks before it opens a page. The loop must be
   enabled for a due job to run.
 - **Changing triage.** In the Operator app, open Projects › Settings ›

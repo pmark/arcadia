@@ -11,7 +11,7 @@ import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
 import { digestBackends } from "./notify.js";
 import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
-import { saveSchedule, scheduledWork, stopSchedule, type ScheduledWork } from "./recurring.js";
+import { changeSchedule, reconcileScheduleQuestions, saveSchedule, scheduledWork, stopSchedule, type ScheduleChange, type ScheduledWork } from "./recurring.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
 import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
@@ -1652,6 +1652,7 @@ export class LoopApi {
       return answered;
     });
     reopenStrandedPlan(this.store, card, at);
+    if (card.questionKey.startsWith("schedule:")) reconcileScheduleQuestions(this.store, this.store.requireProject(card.project), at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
     if (isMomentumCard(card)) {
       const answered = card;
@@ -1973,6 +1974,10 @@ export class LoopApi {
 
   stopSchedule(slug: string, id: string): void {
     stopSchedule(this.store, slug, id, this.clock());
+  }
+
+  changeSchedule(slug: string, id: string, change: ScheduleChange): void {
+    changeSchedule(this.store, slug, id, change, this.clock());
   }
 
   /** Polls running workers and settles merges with either switch state; admits due schedules only with the loop on. */

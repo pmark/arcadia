@@ -11,6 +11,54 @@ import { createCoordinatorChat } from "./coordinator.ts";
 import { ConversationStore, createLoopSource } from "./loopSource.ts";
 import { endedAttempts } from "./taskReports.ts";
 
+it("shows actual results in the conversation and brief, keeping empty runs out of both", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-results-"));
+  try {
+    let at = new Date("2026-12-28T16:00Z");
+    const now = () => at;
+    const api = new LoopApi(dir, { ARCADIA_LOOP: "1" }, now);
+    api.registerProject({ slug: "shop", title: "Shop", repoPath: dir });
+    api.captureSchedule("shop", "1", "Daily, check the listing");
+    api.setEnabled(true);
+    const source = createLoopSource(api, { now, conversationsDir: join(dir, "conversations") });
+    const run = async (date: string, summary: string, failed = false) => {
+      at = new Date(`${date}T18:00Z`);
+      const deps = { provider: "claude", quietNow: () => false, spendCheck: () => ({ ok: true as const }), launcher: {
+        name: "test", start: async () => ({ id: "test" }), poll: async () => failed
+          ? { kind: "failed" as const, summary, retryable: true } : { kind: "done" as const, summary }
+      } };
+      await api.pollWorkers(deps);
+      await api.pollWorkers(deps);
+      return source.brief!();
+    };
+    const quiet = await run("2026-12-28", "No change.");
+    expect(quiet.merged).toEqual([]);
+    expect(quiet.spoken).not.toMatch(/No change|listing/i);
+    expect(await source.conversation("shop")).toEqual([]);
+    expect((await source.portfolio()).projects[0].recentTasks).toEqual([]);
+    const changed = await run("2026-12-29", "A new review appeared.");
+    expect(changed.spoken).toContain("A new review appeared");
+    expect(changed.lines.join(" ")).toContain("A new review appeared");
+    const [card] = await source.cards({ project: "shop" });
+    expect(card.body).toContain("A new review appeared");
+    expect((await source.conversation("shop"))[0].parts).toContainEqual({ kind: "card", cardId: card.id });
+    for (const day of ["2026-12-30", "2026-12-31", "2027-01-01"]) {
+      expect((await run(day, "Store offline", true)).spoken).toContain("Store offline");
+    }
+    const messages = await source.conversation("shop");
+    expect(messages).toHaveLength(4);
+    expect(messages[1].parts[0]).toMatchObject({ kind: "text", text: expect.stringContaining("Store offline") });
+    const asks = (await source.cards({ project: "shop" })).filter((c) => c.kind === "needs-you");
+    expect(asks).toHaveLength(1);
+    expect(messages[3].parts[0]).toEqual({ kind: "card", cardId: asks[0].id });
+    const [job] = api.scheduledWork();
+    await ROUTES.changeSchedule.call(source, { slug: "shop", id: job.id }, new URLSearchParams(), { action: "resume", revision: job.revision });
+    expect(api.store.readCards().cards.find((c) => c.id === asks[0].id)?.answer?.by).toBe("arcadia");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("schedules from the actual conversation turn, clarifies once, and lists and stops from host records", async () => {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-chat-schedule-"));
   try {

@@ -226,6 +226,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     velocity: (slug) => call("velocity", { slug }),
     portfolioVelocity: () => call("portfolioVelocity"),
     scheduledWork: () => call("scheduledWork"),
+    changeSchedule: (slug, id, change) => call("changeSchedule", { slug, id }, {}, change).then(() => undefined),
     stopSchedule: (slug, id) => call("stopSchedule", { slug, id }).then(() => undefined),
     releases: () => call("releases"),
     draftPlan: (slug, draft) => call("draftPlan", { slug }, {}, draft),
