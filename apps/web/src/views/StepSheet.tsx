@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "../components/HelpOverTime.tsx";
-import { actionText, StepAdvice, StepDestination } from "../components/StepAdvice.tsx";
+import { actionText, StepAdvice, StepDestination, StepEstimateNote } from "../components/StepAdvice.tsx";
 import { instructionMinutes } from "../../../../src/loop/instructions.ts";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useOverHttp, useWrite } from "../client/data.tsx";
@@ -401,6 +401,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
           <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
         </p>
         <Route stops={lines.map((line, i) => ({ status: checked.has(i) ? "done" : i === current ? "working" : "waiting", title: `Part ${i + 1}` }))} label="Its parts" />
+        {step.planTask && <StepEstimateNote step={step} />}
       </header>
 
       {prepared && step.cameBack && cameBackRecently(step, new Date()) && (

@@ -37,7 +37,6 @@ import { boardStepKnown } from "../../../src/loop/workInputs.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
 import { agentSettings, rowanChoice } from "../../../src/loop/agents.ts";
-import { liveAskCount } from "../../../src/loop/liveAsks.ts";
 import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
@@ -427,9 +426,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
-    // A worker outlives a restart, but the app is where its permission question gets answered: don't take that away mid-question.
-    const asks = liveAskCount(store);
-    if (asks) out.push(asks === 1 ? "an open permission request" : `${asks} open permission requests`);
+    // A worker's open permission request holds nothing. Its question, its card and the operator's answer are files in the
+    // shared state folder; the process that waits for the answer is the worker's own child (loop-permit-server.mjs, or the
+    // guard hook), in the worker's own process group, which outlives the app. The next app's worker poll finds the same card
+    // and carries the answer to the worker (tick.ts serviceAsks), so a restart answers nothing and ends no one.
     // An Accept or Reject on an Agent Ask is settling in a child process: let it finish and answer.
     const settling = askCards?.settling() ?? 0;
     if (settling) out.push(settling === 1 ? "an Agent Ask settling" : `${settling} Agent Asks settling`);

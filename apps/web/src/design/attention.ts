@@ -41,6 +41,27 @@ export function stepsNeedingYou(cards: readonly CardLike[], steps: readonly Your
 export const portfolioSteps = (portfolio: { projects: readonly { yourSteps?: readonly YourStep[] }[] } | null | undefined): YourStep[] =>
   (portfolio?.projects ?? []).flatMap((project) => project.yourSteps ?? []);
 
+/** An item of the host's shared work order (src/loop/workPriority.ts rankReadyWork), as far as ordering steps needs it. */
+type Ranked = { project: string; target: { kind: string; id: string } };
+
+/**
+ * The stopped plans in the host's shared work order (GET /work-priority), so
+ * the brief, the voice, Portfolio and Zen all lead with the same one. A step
+ * the order ranks comes first, in its place; steps it doesn't rank follow,
+ * the one that frees the most first (the order's own lead fact after
+ * importance), then as the host sent them. Without the order, the same
+ * fallback orders them all. Pure; the steps themselves are never changed.
+ */
+export function inWorkOrder<T extends Pick<YourStep, "project" | "taskId" | "code" | "waiting">>(steps: readonly T[], ranked?: readonly Ranked[] | null): T[] {
+  const place = (step: T) => {
+    const at = (ranked ?? []).findIndex((item) => item.project === step.project && (item.target.id === step.code || item.target.id === step.taskId));
+    return at === -1 ? Infinity : at;
+  };
+  return steps.map((step, i) => ({ step, i, at: place(step) }))
+    .sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1) || b.step.waiting.count - a.step.waiting.count || a.i - b.i)
+    .map(({ step }) => step);
+}
+
 /** The one number: open cards and stopped plans that need the operator now. */
 export const needsYouCount = (cards: readonly CardLike[], steps: readonly YourStep[] = []): number =>
   cards.filter(needsYouNow).length + stepsNeedingYou(cards, steps).length;

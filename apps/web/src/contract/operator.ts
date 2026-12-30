@@ -771,6 +771,8 @@ export interface BoardStep {
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
   planTask?: string | null;
+  /** Rowan's one look at a missing recommendation or time, marked as Arcadia's estimate (src/loop/stepEstimate.ts). Absent from older hosts. */
+  estimate?: import("../../../../src/loop/stepEstimate.ts").StepEstimate;
   /** Verified elapsed and eligible time for a cardless Operator plan step. */
   wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   /** Help over time while this step waits (REQ-06): completed work, proposals and what is still the operator's. Read-only. */
@@ -1071,8 +1073,8 @@ export interface UsageSetup { page: string; access: string; keyPlace: string; mi
 export interface UsageWeek { start: string; end: string; value: number | null; count?: number }
 export type UsageMetric =
   | { state: "measured"; source: string; asOf: string; weeks: UsageWeek[]; stale: string | null; note: string | null }
-  | { state: "not-connected"; why: string; setup?: UsageSetup }
-  | { state: "unavailable"; source: string; asOf: string | null; why: string };
+  | { state: "not-connected"; why: string; setup?: UsageSetup; sourceIndex?: number }
+  | { state: "unavailable"; source: string; asOf: string | null; why: string; sourceIndex?: number };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
 /** Whether a live product's visits are counted; "counted" is checked against the daily report. */
 export interface CountingView {
@@ -1088,7 +1090,7 @@ export interface CountingView {
 /** A site's own named events over the report's last seven days (names and counts only). */
 export type UsageEvents =
   | { state: "measured"; source: string; asOf: string; start: string; end: string; events: { name: string; value: number | null }[]; stale: string | null }
-  | { state: "not-connected" | "unavailable"; why: string };
+  | { state: "not-connected" | "unavailable"; why: string; sourceIndex?: number };
 export interface ProductUsageView {
   slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[];
   changes?: string[];

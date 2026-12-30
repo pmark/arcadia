@@ -226,6 +226,16 @@ describe("sentences", () => {
     const project = await source.project("ppn");
     expect(projectSentence(project, 1)).toMatch(/^Private Practice Now: /);
   });
+
+  // Issue #3984: the stopped plan said is the one the shared work order puts first, else the one that frees the most.
+  it("names the stopped plan the host's shared work order puts first", async () => {
+    const portfolio = await createFixtureSource().portfolio();
+    const stop = (code: string, title: string, count: number) => ({ project: portfolio.projects[0].slug, taskId: code.toLowerCase(), code, title, plan: { id: code, title: `Plan ${title}` }, waiting: { count, next: count ? "Later" : null } });
+    const stopped = { ...portfolio, projects: portfolio.projects.map((p, i) => ({ ...p, yourSteps: i === 0 ? [stop("YOU-NONE", "Pick a colour", 0), stop("YOU-SEVEN", "Sign the form", 7)] : [] })) };
+    expect(portfolioSummary(stopped, [])).toContain("waits on your step “Sign the form”");
+    const ranked = [{ project: portfolio.projects[0].slug, target: { kind: "step", id: "YOU-NONE" } }];
+    expect(portfolioSummary(stopped, [], ranked)).toContain("waits on your step “Pick a colour”");
+  });
 });
 
 describe("plan start sentences", () => {

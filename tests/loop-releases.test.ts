@@ -249,6 +249,26 @@ describe("live product health using release watches", () => {
     expect(api.productHealth().problems).toEqual(problems.map((problem) => ({ ...problem, endedAt: "2026-12-21T18:15:00.000Z" })));
   });
 
+  it("raises nothing while the App Store's look-up doesn't answer, and still ends or raises a real one", async () => {
+    const { store, sample } = healthFixture();
+    const trek = async (minute: number) => (await sample(minute)).problems.filter((problem) => problem.project === "trek");
+    const listed = store.app;
+    store.app = new Error("ETIMEDOUT");
+    for (const minute of [0, 5, 10, 15, 20]) expect(await trek(minute)).toEqual([]);
+    // No answer in the middle starts the count over, and says nothing about a problem already open.
+    store.app = null;
+    for (const minute of [25, 30]) expect(await trek(minute)).toEqual([]);
+    store.app = new Error("ETIMEDOUT");
+    expect(await trek(35)).toEqual([]);
+    store.app = null;
+    for (const minute of [40, 45]) expect(await trek(minute)).toEqual([]);
+    expect(await trek(50)).toMatchObject([{ endedAt: null, reason: "Missing from the App Store." }]);
+    store.app = new Error("ETIMEDOUT");
+    expect(await trek(55)).toMatchObject([{ endedAt: null }]);
+    store.app = listed;
+    expect(await trek(59)).toMatchObject([{ endedAt: "2026-12-21T18:59:00.000Z" }]);
+  });
+
   it("raises nothing for an app that never launched", async () => {
     const { api, store, sample, recorded } = healthFixture();
     recorded("midi", "com.example.midi");

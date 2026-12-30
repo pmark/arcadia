@@ -184,7 +184,7 @@ export function describeAsk(tool: string, input: Record<string, unknown>, quoteP
   const shown = (value: string) => ({ detail: fenced(value.length > ASK_DETAIL_MAX ? `${value.slice(0, ASK_DETAIL_MAX)}…` : value), complete: value.length <= ASK_DETAIL_MAX });
   if (tool === "Bash") {
     const command = text("command");
-    const { detail, complete } = shown(command);
+    const { detail, complete } = shown(quoteProse ? shownCommand(command) : command);
     const why = text("description").trim().slice(0, 300);
     // A chained command is named as one, so the headline never hides its later parts behind the first word;
     // it still names the programs it starts, so two different chained asks don't read alike.
@@ -219,6 +219,15 @@ export function shownInput(tool: string, input: Record<string, unknown>): Record
   if (!PULL_REQUEST_TEXT_TOOLS.has(tool) || typeof input.body !== "string" || input.body.length <= PR_BODY_SHOWN) return input;
   const rest = input.body.length - PR_BODY_SHOWN;
   return { ...input, body: `${input.body.slice(0, PR_BODY_SHOWN)}… [${rest} more characters of pull request description]` };
+}
+
+/**
+ * "gh pr create" or "gh pr edit" as a card shows it: like the app's own tool above, a long description is quoted in part.
+ * Auto mode still reads the whole command before it says yes, and a card can only refuse it.
+ */
+export function shownCommand(command: string): string {
+  if (command.length <= ASK_DETAIL_MAX || command.length > 65_536 || !/^\s*gh pr (create|edit) /.test(command)) return command;
+  return `${command.slice(0, PR_BODY_SHOWN)}… [${command.length - PR_BODY_SHOWN} more characters of this pull request command]`;
 }
 
 /** Only characters that can't format: letters, digits and . _ - @ + / (at most 60). */

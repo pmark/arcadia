@@ -99,6 +99,32 @@ describe("the daily site-analytics report", () => {
     // Nothing anywhere says zero.
     expect(JSON.stringify(usage)).not.toMatch(/"value":0/);
   });
+
+  it("keeps the step on the first affected line when another source supplies visitors", () => {
+    const setup = { page: "https://example.com/connect", access: "Read", keyPlace: "Keychain", minutes: 2 };
+    const missing = siteSource(temp(), { setup, sales: ["paid"] });
+    const other = siteSource(temp());
+    write(other.report, dailyReport({}, { events: { skipped: true } }));
+    const read = () => productUsage([siteProject([missing, other])], {}, NOW)[0];
+    const before = read();
+    expect(line(before, "visitors").state).toBe("measured");
+    expect(line(before, "enquiries")).toMatchObject({ state: "not-connected", sourceIndex: 0, setup });
+    expect(before.events).toMatchObject({ sourceIndex: 0 });
+    expect(line(before, "sales")).not.toHaveProperty("setup");
+    write(missing.report, dailyReport());
+    const after = read();
+    expect(measured(line(after, "enquiries")).weeks[0].value).toBe(4);
+    expect(JSON.stringify(after)).not.toContain(setup.page);
+  });
+
+  it("keeps two lost sources distinct even if they have the same reason", () => {
+    const first = siteSource(temp());
+    const second = siteSource(temp(), { sales: ["paid"] });
+    const [view] = productUsage([siteProject([first, second])], {}, NOW);
+    expect(line(view, "visitors")).toMatchObject({ sourceIndex: 0 });
+    expect(line(view, "sales")).toMatchObject({ sourceIndex: 1 });
+    expect(JSON.stringify(view)).not.toContain(second.report);
+  });
 });
 
 describe("a Project's own saved weekly report", () => {
@@ -128,6 +154,29 @@ describe("a Project's own saved weekly report", () => {
     expect(line(usage, "sales")).toMatchObject({ state: "not-connected" });
     productUsage([siteProject([source])], {}, NOW, run);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers on the next read without either file changing and caches the good result", () => {
+    const project = siteProject([saved(temp())]);
+    const run = vi.fn<ReaderRun>(() => ({ ok: true, output: output() }))
+      .mockReturnValueOnce({ ok: false, why: "Reader timed out." });
+    const read = () => productUsage([project], {}, NOW, run)[0];
+    expect(line(read(), "visitors")).toMatchObject({ state: "unavailable", why: "Reader timed out." });
+    expect(measured(line(read(), "visitors")).weeks.at(-1)?.value).toBe(34);
+    expect(measured(line(read(), "enquiries")).weeks[0].value).toBe(3);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits repeated failures but can still recover later on unchanged files", () => {
+    const project = siteProject([saved(temp())]);
+    const run = vi.fn<ReaderRun>(() => ({ ok: false, why: "Reader timed out." }));
+    const read = (seconds: number) => line(productUsage([project], {}, new Date(NOW.getTime() + seconds * 1000), run)[0], "visitors");
+    for (let i = 0; i < 60; i++) expect(read(i).state).toBe("unavailable");
+    expect(run).toHaveBeenCalledTimes(2);
+    run.mockReturnValue({ ok: true, output: output() });
+    expect(read(61).state).toBe("measured");
+    expect(read(180).state).toBe("measured");
+    expect(run).toHaveBeenCalledTimes(3);
   });
 
   it("says when the weekly report is old, failed, or its reader fails", () => {

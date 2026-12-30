@@ -9,7 +9,7 @@ import { plainText } from "../components/Markdown.tsx";
 import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { nextStep, planState, STATE_WORD } from "../design/plans.ts";
-import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
+import { inWorkOrder, needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -26,11 +26,15 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** "Two things need you. First: … Four projects: one working, two waiting." */
-export function portfolioSummary(portfolio: Portfolio, open: DecisionCard[]): string {
+/**
+ * "Two things need you. First: … Four projects: one working, two waiting."
+ * `ranked` is the host's shared work order: the stopped plan it puts first is
+ * the one named, as in the brief and on Portfolio (attention.ts inWorkOrder).
+ */
+export function portfolioSummary(portfolio: Portfolio, open: DecisionCard[], ranked?: readonly { project: string; target: { kind: string; id: string } }[] | null): string {
   const asking = open.filter(needsYouNow);
   // Plans stopped at the operator count with the cards, once each (design/attention.ts).
-  const steps = stepsNeedingYou(open, portfolioSteps(portfolio));
+  const steps = inWorkOrder(stepsNeedingYou(open, portfolioSteps(portfolio)), ranked);
   const n = asking.length + steps.length;
   const title = (slug: string) => portfolio.projects.find((p) => p.slug === slug)?.title ?? slug;
   const bare = (s: string) => s.replace(/[.!?]+$/, "");

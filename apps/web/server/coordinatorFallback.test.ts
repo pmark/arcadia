@@ -4,7 +4,7 @@
  * with the conversation so far, the reply says so in one line, and no message
  * is lost or answered twice. Switches are tested in both directions.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +61,22 @@ function setup(order: string[], agents: CoordinatorAgent[], clock: { now: Date }
 const textOf = (m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n");
 
 describe("Rowan's agent fallback", () => {
+  it("tells both agents about a reminder already saved inside a longer message", async () => {
+    const claude = agent("claude", "Claude Code", [fails(CLAUDE_OUT, "usage")]);
+    const codex = agent("codex", "Codex", [answer("Two tasks are running.", "x-1")]);
+    const s = setup(["claude", "codex"], [claude.agent, codex.agent], { now: new Date("2026-12-30T18:00:00Z") });
+    const saved = "Review reminder saved for Friday.";
+    const capture = vi.fn(() => saved);
+    s.source.captureSchedule = capture;
+
+    await s.chat.ask!(SLUG, "What's running now? Also remind me Friday at 3 pm to review the release notes.");
+
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(claude.turns[0].context.join("\n")).toContain(saved);
+    expect(codex.turns[0].context.join("\n")).toContain(saved);
+    expect(textOf(s.messages().at(-1)!)).toContain(`${saved}\n\nTwo tasks are running.`);
+  });
+
   it("Claude Code out of usage: Codex answers with the conversation so far, says so in one line, and nothing is lost or doubled", async () => {
     const clock = { now: new Date("2026-12-30T18:00:00Z") };
     const claude = agent("claude", "Claude Code", [answer("The fix is merged.", "c-1"), fails(CLAUDE_OUT, "usage")]);

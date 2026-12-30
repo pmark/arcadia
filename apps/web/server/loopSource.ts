@@ -1276,12 +1276,14 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
         // What stopped at the operator, and the first thing in the host's one shared work order (never a second ranking).
         let first: BriefFirst | null = null;
+        let order: BriefFirst[] | null = null;
         try {
-          first = readPriority()?.ranked[0] ?? null;
+          order = readPriority()?.ranked ?? null;
+          first = order?.[0] ?? null;
         } catch {
           // Without the order, the brief leads with the first open card, as before.
         }
-        const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first });
+        const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first, order });
         const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
         if (judgments.length === 0) return brief;
         return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };

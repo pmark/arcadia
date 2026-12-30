@@ -273,6 +273,81 @@ describe("the loop and a worker's questions", () => {
     expect(card.questionKey.startsWith("permit:")).toBe(true);
   });
 
+  it("keeps a waiting request, its card and its worker across an app restart, and an answer from before or after it still arrives", async () => {
+    const state = tempDir();
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    // The worker outlives the app: a restarted app polls it and may stop it, and this one counts every stop.
+    class Worker extends AskingLauncher {
+      stops = 0;
+      async stop(): Promise<boolean> {
+        this.stops += 1;
+        return true;
+      }
+    }
+    const app = () => {
+      const api = new LoopApi(state, {});
+      const launcher = new Worker(asks);
+      return { api, launcher, deps: { launcher, provider: "claude", spendCheck: () => ({ ok: true as const }) } };
+    };
+    const before = app();
+    before.api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = before.api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    await before.api.launchTask("ppn", task.id, before.deps);
+    // The worker's own permit server waits for each answer: a process of the worker's, not of the app.
+    const { call, decision } = startServer(asks);
+    const deploy = { command: "wrangler deploy" };
+    const first = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: deploy } }));
+    await until(() => questions(asks).length === 1);
+    await before.api.pollWorkers(before.deps);
+    const [card] = before.api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
+    expect(card.questionKey.startsWith("permit:w1:")).toBe(true);
+    // The operator answers just before the restart: the answer is on the card, not yet with the worker.
+    before.api.answerCard(card.id, { optionId: "allow" });
+    expect(readAsks(asks)[0].answer).toBeNull();
+
+    // The app restarts. While it is away the worker asks again; nothing answers either request.
+    const tail = { command: "wrangler deploy --env staging" };
+    const second = decision(call("tools/call", { name: "ask", arguments: { tool_name: "Bash", input: tail } }));
+    await until(() => questions(asks).length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(readAsks(asks).map((item) => item.answer)).toEqual([null, null]);
+
+    // The new app, from what is on disk: the same card, the answer from before the restart reaches the worker.
+    const after = app();
+    await after.api.pollWorkers(after.deps);
+    expect(await first).toEqual({ behavior: "allow", updatedInput: deploy });
+    expect(readAsks(asks)[0].answer).toMatchObject({ behavior: "allow", by: "operator" });
+    const cards = after.api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you");
+    expect(cards.filter((item) => item.questionKey === card.questionKey)).toHaveLength(1);
+    // The request made while the app was away has its card, still open: the restart answered and allowed nothing.
+    const later = cards.find((item) => item.id !== card.id);
+    expect(later?.answer).toBeNull();
+    expect(readAsks(asks)[1]).toMatchObject({ cardId: later?.id, answer: null });
+
+    // The operator answers after the restart: that reaches the worker too.
+    after.api.answerCard(later!.id, { optionId: "deny", note: "not today" });
+    await after.api.pollWorkers(after.deps);
+    expect(await second).toEqual({ behavior: "deny", message: "The operator said no: not today" });
+    // No worker was ended and its task carries on.
+    expect(after.launcher.stops + before.launcher.stops).toBe(0);
+    expect(after.api.getProject("ppn").tasks.find((item) => item.id === task.id)?.status).toBe("running");
+  });
+
+  it.skipIf(process.platform === "win32")("starts each worker in a process group of its own, so the app's exit doesn't take it or the permit server it runs", async () => {
+    const runs = tempDir();
+    const launcher = new CliWorkerLauncher({ runsDir: runs, identity: null, worktree: false, command: ["sleep", "30"] });
+    const { id } = await launcher.start({ project: { slug: "shop", repoPath: tempDir() } as never, plan: {} as never, task: { id: "task_1" } as never, attemptId: "att_1", brief: "Do it" });
+    const pid = Number(await until(() => existsSync(path.join(runs, id, "pid")) && readFileSync(path.join(runs, id, "pid"), "utf8").trim()));
+    try {
+      const group = (of: number) => Number(spawnSync("ps", ["-o", "pgid=", "-p", String(of)], { encoding: "utf8" }).stdout.trim());
+      expect(group(pid)).toBe(pid);
+      expect(group(pid)).not.toBe(group(process.pid));
+    } finally {
+      expect(await launcher.stop({ id })).toBe(true);
+    }
+  });
+
   it("closes a card nobody waits for any more, and raises none for a question already abandoned", async () => {
     const state = tempDir();
     const asks = path.join(tempDir(), "asks");

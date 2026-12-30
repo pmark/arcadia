@@ -246,7 +246,7 @@ describe("the operator's Update press", () => {
     h.restart.stop();
   });
 
-  it("holds for a permission request that opens during the build, then restarts once without building again", async () => {
+  it("holds for work that starts during the build, then restarts once without building again", async () => {
     vi.useFakeTimers();
     try {
       let waiting: string[] = [];
@@ -258,17 +258,17 @@ describe("the operator's Update press", () => {
         run: async (_cmd, args) => {
           if (args.includes("build")) {
             builds += 1;
-            waiting = ["an open permission request", "Rowan's reply"];
+            waiting = ["a review", "Rowan's reply"];
           }
           return { ok: true, out: args[0] === "rev-list" ? "1\n" : "ddddddd\n" };
         }
       });
       await restart.update();
       await vi.advanceTimersByTimeAsync(3_000);
-      expect(await restart.view()).toMatchObject({ state: "waiting", waitingOn: ["an open permission request", "Rowan's reply"] });
+      expect(await restart.view()).toMatchObject({ state: "waiting", waitingOn: ["a review", "Rowan's reply"] });
       waiting = ["Rowan's reply"]; // either one alone still holds it
       await vi.advanceTimersByTimeAsync(3_000);
-      waiting = ["an open permission request"];
+      waiting = ["a review"];
       await vi.advanceTimersByTimeAsync(3_000);
       expect(exits).toBe(0);
       waiting = [];

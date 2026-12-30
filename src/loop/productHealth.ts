@@ -52,6 +52,8 @@ export function readProductHealth(stateDir: string): HealthRecord {
 const ERROR_HEADING = /^(?:[45]\d{2}\b|(?:error|page not found|not found|site not found|bad gateway|service unavailable|internal server error|access denied|just a moment|under maintenance|site under maintenance|coming soon|default web site page)\b)/i;
 
 const MISSING = "Missing from the App Store.";
+/** Apple's look-up service didn't answer: that says nothing about the listing, which customers reach another way. */
+const NO_ANSWER = "The App Store listing could not be reached.";
 
 type HealthWatch = ReleaseWatch | (CustomerPage & { kind: "page" });
 const healthChannel = (watch: HealthWatch) => watch.kind === "page" ? `page:${watch.url}` : channelOf(watch);
@@ -79,7 +81,7 @@ async function problemWith(watch: HealthWatch, readers: ReleaseReaders, seen?: (
     }
     return headings.some(Boolean) ? null : "The page has no title or main heading.";
   } catch {
-    return watch.kind === "app-store" ? "The App Store listing could not be reached." : "The site did not answer.";
+    return watch.kind === "app-store" ? NO_ANSWER : "The site did not answer.";
   }
 }
 
@@ -199,7 +201,7 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       if (previous && previous.at >= at) continue;
       const active = record.problems.find((entry) => entry.project === project && entry.channel === channel && entry.endedAt === null);
       const comparable = previous?.page?.expectation === page?.expectation ? previous : undefined;
-      const streak = reason !== null && controls.get(control)
+      const streak = reason !== null && reason !== NO_ANSWER && controls.get(control)
         ? { since: comparable?.failure?.since ?? at, count: (comparable?.failure?.count ?? 0) + 1 }
         : null;
       const lastHealthyAt = found === null ? at : comparable?.lastHealthyAt;
