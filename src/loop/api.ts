@@ -14,7 +14,7 @@ import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type O
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
 import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
-import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
+import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard, workBoardWouldChange } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -2053,17 +2053,33 @@ export class LoopApi {
     this.bringBoardUpToDate(projects, damaged);
   }
 
+  /** Whether refreshDue() would write the board now. Reads only and takes no lock, so another thread may ask. */
+  refreshIsDue(): boolean {
+    const { projects, damaged } = this.focusProjects();
+    const now = this.clock();
+    return workBoardWouldChange(this.store.stateDir, now, damaged, this.dueChanges(projects, now));
+  }
+
+  /** What another thread needs to read the same records as this one, at the same moment (apps/web/server/priorityThread.ts). */
+  readContext(): { stateDir: string; env: NodeJS.ProcessEnv; now: Date } {
+    return { stateDir: this.store.stateDir, env: { ...this.env }, now: this.clock() };
+  }
+
   private bringBoardUpToDate(projects: ReadonlyMap<string, LoopProject>, damaged: ReadonlySet<string>): void {
     // A board that can't be read is left exactly as it is.
     if (readWorkBoard(this.store.stateDir).unknown) return;
     const now = this.clock();
-    updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
+    updateWorkBoard(this.store.stateDir, now, () => damaged, this.dueChanges(projects, now));
+  }
+
+  private dueChanges(projects: ReadonlyMap<string, LoopProject>, now: Date): Parameters<typeof workBoardWouldChange>[3] {
+    return (board, excluded, reserved) => {
       const parked = board.steps.filter((step) => step.parked).length;
       this.wakeVerifiedBoard(board, reserved);
       const woke = board.steps.filter((step) => step.parked).length !== parked;
       const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
       return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
-    });
+    };
   }
 
   board(): BoardView {

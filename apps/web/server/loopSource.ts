@@ -10,9 +10,8 @@
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
-import { rankReadyWork } from "../../../src/loop/workPriority.ts";
-import { triageLevels } from "../../../src/loop/triage.ts";
-import { withWorkStatus } from "../../../src/loop/workStatus.ts";
+import { calculatePriority } from "./priority.ts";
+import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -141,6 +140,8 @@ export interface LoopApiLike {
   answerCard(cardId: string, input: { optionId?: string | null; note?: string | null; expectedRevision?: string }): DecisionCard;
   /** Brings back what is due before the order is read. */
   refreshDue?(): void;
+  refreshIsDue?(): boolean;
+  readContext?(): { stateDir: string; env: NodeJS.ProcessEnv; now: Date };
   workSnapshot?(): ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>;
   /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
   triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean, since?: string | null): import("../../../src/loop/triage.ts").TriageView | null;
@@ -281,6 +282,8 @@ export interface LoopSourceOptions {
   resume?: SessionResumer;
   /** Present with resume, on a loop that can list notes: queued notes show in the session and can be edited or deleted. */
   notes?: SessionNotes;
+  /** The shared order, calculated off the event loop (priorityThread.ts). Absent: calculated in place. */
+  workPriority?: () => Promise<HostWorkPriority | null>;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -482,14 +485,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } catch {
       // Another write holds the board. The next read brings the step back.
     }
-    const snapshot = api.workSnapshot?.();
-    if (!snapshot) return null;
-    const { projects, historyReadable } = snapshot;
-    const items = projects.flatMap((project) => project.items).filter((item) => opts.launch || item.move !== "check-launch");
-    const sorted = api.triagePass?.(snapshot, !!opts.launch) ?? null;
-    const priority = rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined);
-    return { ...withWorkStatus(priority, snapshot), ...(api.focusChoice && api.setFocusChoice ? { focusChoice: api.focusChoice() } : {}) };
+    return calculatePriority(api, !!opts.launch);
   };
+  const workPriority = opts.workPriority ?? (() => Promise.resolve().then(readPriority));
 
   return {
     weather: () =>
@@ -676,11 +674,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       changeFocusInterruption: (change: Parameters<NonNullable<OperatorSource["changeFocusInterruption"]>>[0]) =>
         Promise.resolve().then(() => guard(() => api.changeFocusInterruption!(change))),
     } : {}),
-    workPriority: () => Promise.resolve().then(readPriority),
+    workPriority,
     ...(api.focusChoice && api.setFocusChoice ? {
-      setFocusChoice: (id: string | null) => Promise.resolve().then(() => {
+      setFocusChoice: (id: string | null) => Promise.resolve().then(async () => {
         if (id === null) return guard(() => api.setFocusChoice!(null));
-        const entry = readPriority()?.ranked.find((work) => work.id === id);
+        const entry = (await workPriority())?.ranked.find((work) => work.id === id);
         if (!entry) throw new OperatorError("conflict", "This work is no longer available in Focus. Check again.");
         return guard(() => api.setFocusChoice!({ id: entry.id, title: entry.title }));
       })

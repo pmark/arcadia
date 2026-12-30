@@ -119,6 +119,39 @@ export function boardStepKnown(stateDir: string): (slug: string, code: string) =
   return (slug, code) => readWorkBoard(stateDir).board?.steps.some((step) => step.code === code && step.project === slug) ?? false;
 }
 
+type BoardUpdate<T> = (board: BoardFile, excluded: ReadonlySet<string>, reserved: { codes: Set<string>; tasks: Set<string>; unknownCode: boolean }, exists: boolean) =>
+  { changed: boolean; result: T };
+
+/** The rows an update may touch, and the codes and tasks that unverified rows hold. */
+function verifiedRows(read: ReturnType<typeof workBoard>, damaged: ReadonlySet<string>, now: Date) {
+  const excluded = new Set([...damaged, ...read.damagedProjects]);
+  const stored = read.stored ?? {
+    schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now.toISOString()
+  };
+  const board = {
+    ...stored,
+    projects: (read.board?.projects ?? []).filter((project) => !excluded.has(project.slug)),
+    steps: (read.board?.steps ?? []).filter((step) => !excluded.has(step.project))
+  };
+  const reserved = { codes: new Set<string>(), tasks: new Set<string>(), unknownCode: false };
+  const verified = new Set(board.steps);
+  for (const step of stored.steps) {
+    if (verified.has(step)) continue;
+    if (typeof step.code === "string") reserved.codes.add(step.code.toUpperCase());
+    else reserved.unknownCode = true;
+    if (typeof step.planTask === "string") reserved.tasks.add(step.planTask);
+  }
+  return { excluded, stored, board, reserved, verified };
+}
+
+/** Whether updateWorkBoard would write, worked out on a throwaway copy. Takes no lock and writes nothing. */
+export function workBoardWouldChange(stateDir: string, now: Date, damaged: ReadonlySet<string>, update: BoardUpdate<unknown>): boolean {
+  const read = workBoard(stateDir);
+  if (read.unknown) return false;
+  const { board, excluded, reserved } = verifiedRows(read, damaged, now);
+  return update(board, excluded, reserved, read.stored !== null).changed;
+}
+
 /** Mutate verified rows under the board lock. Existing rows in the projection
  * refer to their stored counterparts. Only verified rows can be removed.
  */
@@ -126,32 +159,15 @@ export function updateWorkBoard<T>(
   stateDir: string,
   now: Date,
   damaged: () => ReadonlySet<string>,
-  update: (board: BoardFile, excluded: ReadonlySet<string>, reserved: { codes: Set<string>; tasks: Set<string>; unknownCode: boolean }, exists: boolean) =>
-    { changed: boolean; result: T }
+  update: BoardUpdate<T>
 ): T {
   const file = boardFile(stateDir);
   return withFileLock(file, () => {
     const read = workBoard(stateDir, true);
     if (read.unknown) throw new Error(FOCUS_UNAVAILABLE);
-    const excluded = new Set([...damaged(), ...read.damagedProjects]);
-    const stored = read.stored ?? {
-      schema: BOARD_SCHEMA, title: "Focus Board", asOf: null, projects: [], steps: [], updatedAt: now.toISOString()
-    };
-    const board = {
-      ...stored,
-      projects: (read.board?.projects ?? []).filter((project) => !excluded.has(project.slug)),
-      steps: (read.board?.steps ?? []).filter((step) => !excluded.has(step.project))
-    };
+    const { excluded, stored, board, reserved, verified } = verifiedRows(read, damaged(), now);
     const projects = board.projects.length;
     const prior = structuredClone(board.steps);
-    const reserved = { codes: new Set<string>(), tasks: new Set<string>(), unknownCode: false };
-    const verified = new Set(board.steps);
-    for (const step of stored.steps) {
-      if (verified.has(step)) continue;
-      if (typeof step.code === "string") reserved.codes.add(step.code.toUpperCase());
-      else reserved.unknownCode = true;
-      if (typeof step.planTask === "string") reserved.tasks.add(step.planTask);
-    }
     const { changed, result } = update(board, excluded, reserved, read.stored !== null);
     if (changed) {
       trackBoardWaitContinuity(prior, board.steps);
