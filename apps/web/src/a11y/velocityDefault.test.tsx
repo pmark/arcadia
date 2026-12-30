@@ -55,7 +55,7 @@ describe("Velocity with no flag", () => {
   it("lists Velocity in a Project's Views menu, and names it for screen readers", async () => {
     await draw("#/p/ppn");
     const button = document.querySelector<HTMLButtonElement>("button.views-button")!;
-    expect(button.getAttribute("aria-label")).toBe("Views: plans, docs, crew, learned, library, history, settings and velocity");
+    expect(button.getAttribute("aria-label")).toBe("Views: plans, docs, crew, learned, library, history, site, settings and velocity");
     act(() => button.click());
     const links = [...document.querySelectorAll<HTMLAnchorElement>(".views-panel a")].map((a) => a.textContent?.trim());
     expect(links).toContain("Velocity");

@@ -37,6 +37,8 @@ import { useVoice } from "../voice/VoiceProvider.tsx";
 import { cantDoNow, deferralPatch, keepsSentence } from "../design/cantDoNow.ts";
 import { PassingIdea } from "../components/PassingIdea.tsx";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
+import { httpProjectSite } from "../client/projectSite.ts";
+import type { ProjectSiteView } from "../contract/projectSite.ts";
 
 /**
  * One board step, opened over the board in the Overlay layer. The
@@ -160,6 +162,7 @@ function SelectedStepSheet({
           ) : (
             <AgentStep step={step} board={board} people={people} cards={cards} portfolio={portfolio} mark={mark} onSaved={adopt} ask={<StepAsk step={step} board={board} portfolio={portfolio} />} />
           )}
+          {step && !stale && !closing && !isStepDone(step) && step.code.toUpperCase().startsWith("DEPLOY-") && <SitePublishLink slug={step.project} />}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
           {overHttp && step && recordable && !stale && <OpenStepRecord step={step} ideasKept={ideasKept} />}
           {/* Outside the record's own conditions: words being typed outlast a step that changes or finishes meanwhile. */}
@@ -847,5 +850,36 @@ function PullRequests({ step }: { step: BoardStep }) {
         })}
       </ul>
     </section>
+  );
+}
+
+/**
+ * On a deploy step: the project's own site publishes from its Site view, on the operator's press on the exact
+ * version, and this step closes by itself once that version is live (server/publishing/projectSite.ts).
+ */
+function SitePublishLink({ slug }: { slug: string }) {
+  const overHttp = useOverHttp();
+  const [site, setSite] = useState<ProjectSiteView | null>(null);
+  useEffect(() => {
+    if (!overHttp) return;
+    let live = true;
+    httpProjectSite().open(slug).then((v) => live && setSite(v), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [overHttp, slug]);
+  const to = href({ name: "project", slug, tab: "site", sheet: null });
+  if (!site) return null;
+  return (
+    <div className="panel stack step-site">
+      {site.settings ? (
+        <>
+          <p className="t-small">If this deploy is the project's site, publish it from its Site: preview merged main, then press Publish on that version. This step closes by itself once it answers at {new URL(site.settings.address).host}.</p>
+          <div className="row"><a className="btn" href={to}>Open the project's Site</a></div>
+        </>
+      ) : (
+        <p className="t-small">Is this deploy the project's website? <a href={to}>Set its site up</a> once, and it publishes from Operator on your press.</p>
+      )}
+    </div>
   );
 }
