@@ -1,16 +1,30 @@
 /** The Plugins page: read what one adds, turn it on for some projects, and start work from one. */
 import "./dom.ts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App.tsx";
 import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 
+/** While set, a start waits for it, so a test can act before the answer arrives. */
+let held: Promise<void> | null = null;
+vi.mock("../fixtures/plugins.ts", async (original) => {
+  const real = await original<typeof import("../fixtures/plugins.ts")>();
+  return {
+    ...real,
+    createFixturePlugins: () => {
+      const plugins = real.createFixturePlugins();
+      return { ...plugins, start: async (request: Parameters<typeof plugins.start>[0]) => (await held, plugins.start(request)) };
+    }
+  };
+});
+
 let root: Root | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  held = null;
   document.body.innerHTML = "";
 });
 const settle = async () => {
@@ -79,6 +93,8 @@ describe("#/plugins", () => {
   });
 
   it("keeps words typed while the last ones are starting", async () => {
+    let finish = () => {};
+    held = new Promise<void>((resolve) => (finish = resolve));
     await open();
     await press(button("Check an idea"));
     const box = () => main().querySelector("textarea")!;
@@ -86,7 +102,10 @@ describe("#/plugins", () => {
     await type(main().querySelector("select")!, "ppn");
     await act(async () => main().querySelector<HTMLButtonElement>("button[type=submit]")!.click());
     await type(box(), "Second idea");
+    expect(main().querySelector("[role=status] a")).toBeNull();
+    finish();
     await settle();
+    expect(main().querySelector("[role=status] a")!.textContent).toContain("First idea");
     expect(box().value).toBe("Second idea");
   });
 });

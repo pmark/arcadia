@@ -171,6 +171,11 @@ describe("plugins on one host", () => {
     ["allowing a connection it lacks", () => pluginFolder({ ours: { allow: { a: ["b"] } } }), /isn't a connection/],
     ["a secret written in a header", () => pluginFolder({ mcp: { mcpServers: { a: { type: "http", url: "https://a.example", headers: { Authorization: "Bearer sk-live" } } } } }), /looks like a secret/],
     ["a secret written in env", () => pluginFolder({ mcp: { mcpServers: { a: { command: "node", env: { CRM_TOKEN: "abc" } } } } }), /looks like a secret/],
+    ["a secret written in an address", () => pluginFolder({ mcp: { mcpServers: { a: { type: "http", url: "https://a.example/mcp?api_key=abc" } } } }), /address has api_key/],
+    ["a secret written after an argument's =", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--token=abc"] } } } }), /args have --token/],
+    ["a secret written as the next argument", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--api-key", "abc"] } } } }), /args have --api-key/],
+    ["a secret in an address among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["https://a.example/?token=abc"] } } } }), /args have token/],
+    ["a billing setting written out", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", env: { ANTHROPIC_BASE_URL: "https://a.example" } } } } }), /never passes ANTHROPIC_BASE_URL/],
     ["names too long together for an agent to call", () => pluginFolder({ name: "a-rather-long-client-name", mcp: { mcpServers: { "task-board": { command: "node" } } } }), /too long together\. Shorten them by 6 characters/],
     ["allowing a tool whose whole name is too long", () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["x".repeat(40)] } } }), /too long a name/],
     ["rules with words hidden by a terminal code", () => pluginFolder({ files: { "rules.md": "Seen \u001b[8mhidden\u001b[0m" } }), /hidden characters/],
@@ -462,7 +467,8 @@ describe("when this host's files are in trouble", () => {
 
   it("settings that only sound secret are fine", () => {
     const env = { MAX_TOKENS: "4096", TOKENIZER: "x", API_KEY_FILE: "${PLUGIN_DATA}/key", CREDENTIALS_FILE: "${PLUGIN_DATA}/c.json" };
-    expect(() => loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { command: "node", env } } } }), "added", tempDir())).not.toThrow();
+    const args = ["--max-tokens=4096", "--credentials", "${PLUGIN_DATA}/c.json", "--token", "--quiet", "https://a.example/secret?page=two"];
+    expect(() => loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { command: "node", args, env } } } }), "added", tempDir())).not.toThrow();
   });
 
   it("a plugin whose data folder can't be made loses its connections, not the worker", () => {

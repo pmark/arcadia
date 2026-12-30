@@ -217,14 +217,16 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     });
 
   let rules: string | null = null;
+  let rulesFile: string | null = null;
   if (ours.rules !== undefined) {
     const file = path.normalize(line(ours.rules, "rules", 200));
     // Only a file already found by the walk, so the path can't lead out of the folder.
     if (!files.includes(file)) throw new Error(`rules names ${file}, which isn't in the plugin.`);
     rules = visible(text(read(file), file, MAX_RULES), file);
+    rulesFile = file;
   }
 
-  const shownFiles = new Set(["plugin.json", "mcp.json", ...(ours.rules === undefined ? [] : [path.normalize(String(ours.rules).trim())]), ...skills.map((skill) => path.relative(dir, skill.file))]);
+  const shownFiles = new Set(["plugin.json", "mcp.json", ...(rulesFile === null ? [] : [rulesFile]), ...skills.map((skill) => path.relative(dir, skill.file))]);
   const others = files.filter((file) => !shownFiles.has(file)).map((file) => {
     if (/[\r\n]/.test(file)) throw new Error("A file's name must be on one line.");
     return visible(file, "A file's name");
@@ -272,6 +274,19 @@ const PLUGIN_FOLDER = /^\$\{PLUGIN_(?:ROOT|DATA)\}/;
 /** A value that should never sit in a plugin's files, told by its name. A number, or a path in the plugin's own folders, isn't one. */
 const SECRET_NAME = /(?:^|[-_])token$|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
 const looksSecret = (key: string, value: unknown): boolean => SECRET_NAME.test(key) && typeof value === "string" && !/^\d*$/.test(value) && !PLUGIN_FOLDER.test(value);
+/** The name of a secret written in an address after its "?", or null. */
+const secretInAddress = (address: string): string | null => (URL.canParse(address) ? [...new URL(address).searchParams].find(([key, value]) => looksSecret(key, value))?.[0] ?? null : null);
+/** The name of a secret written in a program's arguments, as --token=x, TOKEN=x, "--token x" or an address, or null. */
+function secretInArgs(args: string[]): string | null {
+  for (const [i, arg] of args.entries()) {
+    const at = secretInAddress(arg);
+    if (at) return at;
+    const [, key, value] = /^(-{0,2}[A-Za-z0-9_.-]+)=(.*)$/.exec(arg) ?? [];
+    if (key && looksSecret(key, value)) return key;
+    if (/^--?[A-Za-z0-9_.-]+$/.test(arg) && args[i + 1] !== undefined && !args[i + 1].startsWith("-") && looksSecret(arg, args[i + 1])) return arg;
+  }
+  return null;
+}
 
 function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed: unknown): PluginConnection[] {
   const servers = Object.entries(object(raw.mcpServers, "mcp.json's mcpServers"));
@@ -307,6 +322,8 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
       const at = URL.canParse(spec.url) ? new URL(spec.url) : null;
       const local = at?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(at.hostname);
       if (!at || /\$\{/.test(spec.url) || at.username || at.password || !(at.protocol === "https:" || local)) throw new Error(`${what} address must be a plain https address.`);
+      const inAddress = secretInAddress(spec.url);
+      if (inAddress) throw new Error(`${what} address has ${inAddress.slice(0, 80)}, which looks like a secret. Send it as a header that names an environment variable.`);
       const headers: Record<string, string> = {};
       const envHeaders: Record<string, string> = {};
       let bearerEnv: string | null = null;
@@ -337,11 +354,16 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
       } else if (looksSecret(key, item)) throw new Error(`${what} env ${key} looks like a secret. Write "\${${key}}" and set it where Arcadia runs.`);
       else env[key] = filled(item, `${what} env ${key}`);
     }
-    return { ...base, transport: { kind: "program" as const, command, args: list(spec.args, `${what} args`, 60).map((arg) => filled(arg, `${what} args`)), env, envNames } };
+    const written = list(spec.args, `${what} args`, 60);
+    const args = written.map((arg) => filled(arg, `${what} args`));
+    // Read as written, so a path in the plugin's own folders is still told from a secret.
+    const inArgs = secretInArgs(written as string[]);
+    if (inArgs) throw new Error(`${what} args have ${inArgs.slice(0, 80)}, which looks like a secret. Pass it in env, as an environment variable.`);
+    return { ...base, transport: { kind: "program" as const, command, args, env, envNames } };
   });
   // Every worker starts with these removed (workers.ts), so a connection would never see one.
-  const billing = connections.flatMap(neededNames).find((key) => BILLING_ENV_NAMES.includes(key.toUpperCase()));
-  if (billing) throw new Error(`Arcadia never passes ${billing} to its agents. Use another name for the connection's own key.`);
+  const billing = connections.flatMap((item) => [...neededNames(item), ...(item.transport.kind === "program" ? Object.keys(item.transport.env) : [])]).find((key) => BILLING_ENV_NAMES.includes(key.toUpperCase()));
+  if (billing) throw new Error(`Arcadia never passes ${billing} to its agents. Use another name for the connection's own setting.`);
   return connections;
 }
 
