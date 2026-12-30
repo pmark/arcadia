@@ -784,7 +784,8 @@ describe("the release record", () => {
   it("reads only the places a project names: no repository is opened and nothing is sent but the public lookups", async () => {
     const { api, readers, asked } = setUp();
     await api.checkReleases(readers);
-    expect(asked.sort()).toEqual(["com.example.trek", "https://ppn.example.com/"]);
+    // The new app release gets one immediate health read. The site's baseline does not.
+    expect(asked.sort()).toEqual(["com.example.trek", "com.example.trek", "https://ppn.example.com/"]);
   });
 });
 

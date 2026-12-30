@@ -978,6 +978,7 @@ export interface ReleaseLine {
   link: string;
   firstUsableAt: string;
   changes: string | null;
+  health?: { at: string; failures: { label: string; reason: string }[] };
   /** Added later from public evidence, not read at the time. */
   addedLater?: true;
 }
@@ -1016,6 +1017,9 @@ export interface ReleasesView {
   unread: { slug: string; title: string; channels: string[] }[];
   /** Finished, not yet with customers, oldest first. */
   waiting: FinishedWaiting[];
+  customerPages?: { slug: string; title: string; pages: {
+    label: string; url: string; text?: string; link?: string; last: { at: string; problem: string | null } | null;
+  }[] }[];
 }
 
 /**

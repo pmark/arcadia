@@ -2,6 +2,22 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-customer-pages-live-host",
+      "asked": "MartianRover.com, MIDI Opener, numbertrek.com and Private Practice Now each have their pages listed on the host. No change is made in any product's own repository, and no Number Trek work starts.",
+      "askedSource": "Watch what customers do, not only the front page, acceptance criterion 3",
+      "built": "Arcadia can save and display the pages in each project's host settings. The worker's changes are confined to Arcadia.",
+      "missing": "The four lists on the operator's live host. The workspace sandbox refused the host settings lock.",
+      "status": "open"
+    },
+    {
+      "id": "NB-customer-pages-installed-app-proof",
+      "asked": "A page that fails follows today's outage rules, so one missed read stays quiet. Works in the installed app from host records, at 390 and 1440 px. A sample rehearsal doesn't count.",
+      "askedSource": "Watch what customers do, not only the front page, acceptance criterion 4",
+      "built": "The outage rule is tested. Chromium exercises the production app build through the host's real API and isolated on-disk records at both widths.",
+      "missing": "Verification at both widths on the operator's installed app and live host records after the feature ships and the lists are saved.",
+      "status": "open"
+    },
+    {
       "id": "NB-vision-m4-live-check",
       "asked": "The check passes on real projects.",
       "askedSource": "Vision M4: I am working on what matters, in the real app (vision-focus), Plan done-when",
