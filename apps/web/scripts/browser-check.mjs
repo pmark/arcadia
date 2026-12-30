@@ -39,6 +39,7 @@ export const CHECKS = Object.freeze({
   "lab-site": { file: "check-lab-site.mjs", default: false },
   "walk-away": { file: "check-walk-away.mjs", default: true },
   "focus-period": { file: "check-focus-period.mjs", default: true },
+  "focus-priority": { file: "check-focus-priority.mjs", default: false },
   "protected-focus": { file: "check-protected-focus.mjs", default: true },
   "card-patterns": { file: "check-card-patterns.mjs", default: true },
   // Long (about a minute and a half), so asked for by name.

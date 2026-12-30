@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { effortLine, rankReadyWork, reconstructTurns, requestExplanation, waitsOnWords } from "../src/loop/workPriority.js";
 import type { WorkItem } from "../src/loop/workSnapshot.js";
+import { focusAdvice } from "../apps/web/src/design/focusAdvice.ts";
 
 const old = "2026-12-16T00:00:00.000Z";
 const recent = "2026-12-19T00:00:00.000Z";
@@ -23,6 +24,28 @@ function* permutations<T>(items: T[]): Generator<T[]> {
 }
 
 describe("portfolio work order", () => {
+  it.each([
+    { first: {}, next: { heldTaskIds: ["a", "b"] }, triage: true, fact: "Triage levels", values: ["2", "3"] },
+    { first: { heldTaskIds: ["a", "b"] }, next: { heldTaskIds: ["a"] }, fact: "Counts of dependent work", values: ["2", "1"] },
+    { first: { consequenceAt: old }, next: { consequenceAt: recent }, fact: "Consequence dates", values: ["2026-12-16 00:00:00 UTC", "2026-12-19 00:00:00 UTC"] },
+    { first: { firstActionableAt: old }, next: { firstActionableAt: recent }, fact: "Ready-since times", values: ["2026-12-16 00:00:00 UTC", "2026-12-19 00:00:00 UTC"] },
+    { first: { effortMinutes: 60 }, next: { effortMinutes: 61 }, fact: "Effort estimates", values: ["60 minutes", "61 minutes"] },
+    { first: { heldTaskIds: ["a"] }, next: {}, fact: "Counts of dependent work", values: ["1", "no record"] },
+  ])("Focus names the runner-up and both values when $fact decide the host order", ({ first, next, triage, fact, values }) => {
+    const levels = triage ? new Map([["Z first", 2], ["A second", 3]] as const) : undefined;
+    const { ranked } = rankReadyWork([item("A second", next), item("Z first", first)], [], true, levels);
+    expect(ranked.map(({ title }) => title)).toEqual(["Z first", "A second"]);
+    expect(focusAdvice(ranked, null).reason).toBe(`${fact} put “Z first” ahead (${values[0]}), with “A second” next (${values[1]}).`);
+  });
+
+  it("keeps live harm first at low energy and explains both records", () => {
+    const { ranked } = rankReadyWork([item("Quick review", { effortMinutes: 1 }), item("Site outage", { outage: "Customers see an error." })], []);
+    const advice = focusAdvice(ranked, 5, "low");
+    expect(advice.pick?.title).toBe("Site outage");
+    expect(advice.reason).toBe("Live outage records put “Site outage” ahead (Customers see an error.), with “Quick review” next (no record).");
+    expect(advice.energyReason).toContain("holds at low or usual energy");
+  });
+
   it("excludes ineligible moves and ranks verified impact before age in every input order", () => {
     const items = [
       item("cosmetic choice", { firstActionableAt: old, heldTaskIds: [], effortMinutes: 1 }),

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useBump, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import type { WorkNext } from "../contract/operator.ts";
+import type { FitEnergy } from "../../../../src/loop/dayFit.ts";
 import { consequenceWords, controlWords, effortWords, sharedView, waitWords, whyFirst } from "../design/sharedNext.ts";
 import { focusFacts, focusOrder } from "../design/focusAdvice.ts";
 import { Failed, Reading } from "./Reading.tsx";
@@ -18,7 +19,12 @@ import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPrior
 export function SharedNext({ project = null, pause = true, budget }: {
   project?: string | null;
   pause?: boolean;
-  budget?: { available: number | null; setAvailable: (minutes: number | null) => void };
+  budget?: {
+    available: number | null;
+    setAvailable: (minutes: number | null) => void;
+    energy: FitEnergy | null;
+    setEnergy: (energy: FitEnergy | null) => void;
+  };
 }) {
   const priority = useWorkPriority();
   const bump = useBump();
@@ -30,8 +36,10 @@ export function SharedNext({ project = null, pause = true, budget }: {
   // An older host, or none yet: the views' own notices say so.
   if (!data) return null;
   const stale = priority.state === "error";
-  const focus = project === null && budget && !stale ? focusOrder(data, budget.available) : null;
+  const focus = project === null && budget && !stale ? focusOrder(data, budget.available, budget.energy) : null;
   const { advice, choice, chosen } = focus ?? {};
+  const facts = advice?.pick ? focusFacts(advice.pick) : [];
+  const missing = facts.flatMap(([label, value]) => value ? [] : [label]);
   const selected = data.ranked.some(({ id }) => id === selection) ? selection : "";
   const view = sharedView(focus ? { ...data, ranked: focus.ranked } : data, project);
   // Times are as of the host's read, so every device says the same.
@@ -97,14 +105,25 @@ export function SharedNext({ project = null, pause = true, budget }: {
           <summary>Why first?</summary>
           <div className="stack">
             {advice.pick && <p className="t-small">Arcadia recommends <a href={priorityHref(advice.pick)}>{withoutCode(advice.pick.title)}</a>.</p>}
-            <p role="status">{advice.reason}</p>
+            <p role="status">{advice.reason} {advice.energyReason}</p>
             {advice.pick && <>
               {advice.pick.explanation && <p className="t-small">{advice.pick.explanation}</p>}
-              <dl className="shared-facts">
-                {focusFacts(advice.pick).map(([label, value]) => <div key={label}><dt className="t-label">{label}</dt><dd>{value}</dd></div>)}
-              </dl>
+              {facts.some(([, value]) => value) && <dl className="shared-facts">
+                {facts.map(([label, value]) => value && <div key={label}><dt className="t-label">{label}</dt><dd>{value}</dd></div>)}
+              </dl>}
+              {missing.length > 0 && <p className="t-small">No record for {missing.map((label) => label.toLowerCase()).join(", ")}.</p>}
             </>}
-            {budget.available === null && <p className="t-small">Recorded customer harm comes first. The host's order uses triage when enabled, then what work waits, consequence date, time ready, effort, readiness and project turns.</p>}
+            <label>
+              Available energy
+              <select className="select" value={budget.energy ?? ""} onChange={(event) => {
+                const value = event.target.value;
+                budget.setEnergy(value === "usual" || value === "low" ? value : null);
+              }}>
+                <option value="">Unknown</option>
+                <option value="usual">Usual</option>
+                <option value="low">Low</option>
+              </select>
+            </label>
             <label>
               Time available for this block
               <select className="select" value={budget.available ?? ""} onChange={(event) => budget.setAvailable(event.target.value ? Number(event.target.value) : null)}>
