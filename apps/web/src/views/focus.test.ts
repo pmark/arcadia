@@ -82,6 +82,13 @@ describe("Focus Board, one focus", () => {
     const idle = { ...board, killed: true, steps: board.steps.filter((s) => s.task?.status !== "running") };
     expect(calmWords(idle, null).line).toMatch(/^Nothing is running\. The loop is off\./);
   });
+
+  it("never says Nothing needs you beside a badge: a stopped plan with no board step still counts (#3990)", async () => {
+    const { board } = await load();
+    expect(calmWords(board, null, null, 1).sentence).toBe("1 thing needs you.");
+    expect(calmWords(board, null, null, 5).sentence).toBe("5 things need you.");
+    expect(calmWords(board, null, null, 0).sentence).toBe("Nothing needs you.");
+  });
 });
 
 describe("step codes on screen", () => {

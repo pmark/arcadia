@@ -211,7 +211,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
         cards.state === "error" ? <Failed error={new Error(`That card couldn't be read: ${cards.error.message}`)} /> : <Reading what="that card" card="standard" />
       ) : (
         <Stage stage={stage} chosen={chosen} board={b} brandOf={brandOf} people={people.data ?? []} portfolio={portfolio.data ?? null} pick={pick}
-          recordOpen={!!openStep} ideasKept={ideasKept} />
+          recordOpen={!!openStep} ideasKept={ideasKept} needsYou={needsYou} />
       )}
       {chosen && recommended && (chosen.kind !== recommended.target.kind || chosen.id !== recommended.target.id) && (
         <p className="panel t-small" data-work-revision={priority.data?.revision}>Next suggestion · <a href={priorityHref(recommended)}>{withoutCode(recommended.title)}</a></p>
@@ -312,7 +312,7 @@ export function hasFocusWork(board: Board, portfolio?: PortfolioT | null): boole
  * sentence, and one line on what is moving. Pure, so the same words are
  * tested, shown and spoken.
  */
-export function calmWords(board: Board, pick: BoardStep | null, portfolio?: PortfolioT | null): { sentence: string; line: string } {
+export function calmWords(board: Board, pick: BoardStep | null, portfolio?: PortfolioT | null, needsYou = 0): { sentence: string; line: string } {
   const live = board.steps.filter((s) => !isStepDone(s));
   const title = (slug: string) => board.projects.find((p) => p.slug === slug)?.title ?? slug;
   const running = live.filter((s) => s.task?.status === "running");
@@ -331,7 +331,9 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   if (pending) parts.push(`${pending} awaiting merge.`);
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${withoutCode(stuck[0].title).replace(/[.!?]+$/, "")}.`);
   if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${withoutCode(pick.title).replace(/[.!?]+$/, "")}.`);
-  return { sentence: "Nothing needs you.", line: parts.join(" ") };
+  // The sentence says the badge's number (issue 3990): a plan stopped at the operator with no board step still needs them.
+  const sentence = needsYou > 0 ? `${needsYou} ${needsYou === 1 ? "thing needs" : "things need"} you.` : "Nothing needs you.";
+  return { sentence, line: parts.join(" ") };
 }
 
 /**
@@ -404,6 +406,7 @@ function CalmStage({
   portfolio,
   board,
   pick,
+  needsYou,
   heading,
   nextButton,
   foot
@@ -411,11 +414,12 @@ function CalmStage({
   portfolio: PortfolioT | null;
   board: Board;
   pick: BoardStep | null;
+  needsYou: number;
   heading: RefObject<HTMLHeadingElement | null>;
   nextButton: ReactNode;
   foot: ReactNode;
 }) {
-  const { sentence, line } = calmWords(board, pick, portfolio);
+  const { sentence, line } = calmWords(board, pick, portfolio, needsYou);
   return (
     <section className="panel next-up stack calm-stage" aria-labelledby="stage-title">
       <div className="row" style={{ alignItems: "flex-start" }}>
@@ -615,7 +619,8 @@ function Stage({
   portfolio,
   pick,
   recordOpen,
-  ideasKept
+  ideasKept,
+  needsYou
 }: {
   stage: StageState;
   chosen: BoardFocus | null;
@@ -627,6 +632,8 @@ function Stage({
   recordOpen: boolean;
   /** How many ideas were kept from this view: a new one is read into the record. */
   ideasKept: number;
+  /** The one number (design/attention.ts): the calm stage never says "Nothing needs you" beside a badge. */
+  needsYou: number;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const selectedStepId = chosen?.kind === "step" ? chosen.id : undefined;
@@ -659,7 +666,7 @@ function Stage({
     </div>
   );
 
-  if (stage.kind === "calm") return <CalmStage portfolio={portfolio} board={board} pick={pick} heading={heading} nextButton={nextButton} foot={foot} />;
+  if (stage.kind === "calm") return <CalmStage portfolio={portfolio} board={board} pick={pick} needsYou={needsYou} heading={heading} nextButton={nextButton} foot={foot} />;
 
   if (selection.stale) {
     return <section className="panel next-up stack" aria-labelledby="stage-title">
