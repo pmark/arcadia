@@ -1511,6 +1511,8 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
+      // The operator app runs this beside its pages: let waiting requests through between projects.
+      await new Promise<void>((resolve) => setImmediate(resolve));
       const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
       reports.push(report);
       try {

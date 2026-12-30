@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runTidyCommand } from "../src/commands/tidy.js";
 import { AgentRouter } from "../src/loop/agents.js";
 import { LoopApi } from "../src/loop/api.js";
@@ -801,5 +801,28 @@ describe("stopped work and who has it", () => {
     await expect(h.api.retryStopped("shop", id, h.deps)).rejects.toThrow(/something has to change first/);
     h.api.store.updateProject("shop", (project) => { Object.assign(project.tasks[0].attempts[0], { cause: "blocked", summary: "Stood down by the coordinator." }); }, new Date());
     expect(troubles(h)).toEqual([]);
+  });
+});
+
+describe("watching a project with a long history", () => {
+  // The operator app runs this watch beside its pages, so its reads hold every page up.
+  it("reads the project no more often for more finished tasks, and lets a waiting request through first", async () => {
+    const h = setup();
+    const read = vi.spyOn(h.api.store, "readProject");
+    const watch = async () => {
+      read.mockClear();
+      let readsBefore = -1;
+      setImmediate(() => { readsBefore = read.mock.calls.length; });
+      await h.api.pollWorkers(h.deps);
+      expect(readsBefore).toBe(0);
+      return read.mock.calls.length;
+    };
+    const { id } = h.add("Finished long ago");
+    h.api.store.updateProject("shop", (project) => { project.tasks[0].status = "done"; });
+    const few = await watch();
+    h.api.store.updateProject("shop", (project) => {
+      for (let i = 0; i < 40; i += 1) project.tasks.push({ ...h.task(id), id: `task_old_${i}` });
+    });
+    expect(await watch()).toBe(few);
   });
 });

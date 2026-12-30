@@ -232,6 +232,11 @@ function returnToHold(store: LoopStore, slug: string, at: Date): void {
 
 const NOT_STARTED = "Deployment did not start: ";
 
+function unstartedDeploy(task: LoopTask): boolean {
+  const last = task.attempts.at(-1);
+  return stuck(task) && !!task.boardCode?.startsWith("DEPLOY-") && last?.outcome === "failed" && !last.workerId && !last.hostDeploy && !!last.summary?.startsWith(NOT_STARTED);
+}
+
 /**
  * A deploy the host refused before it began changed nothing, and the press was
  * told why. The step goes back to waiting, where the board keeps trimming what
@@ -240,7 +245,7 @@ const NOT_STARTED = "Deployment did not start: ";
 export function returnUnstartedDeploy(store: LoopStore, slug: string, taskId: string, at: Date): void {
   const task = store.requireProject(slug).tasks.find((item) => item.id === taskId);
   const last = task?.attempts.at(-1);
-  if (!task || !stuck(task) || !task.boardCode?.startsWith("DEPLOY-") || last?.outcome !== "failed" || last.workerId || last.hostDeploy || !last.summary?.startsWith(NOT_STARTED)) return;
+  if (!task || !last || !unstartedDeploy(task)) return;
   const cardId = task.openCardId;
   if (cardId && !closeCard(store, cardId, "Nothing was deployed or changed, so this went back to the deploys waiting on the Focus Board.", at)) return;
   store.updateProject(slug, (fresh) => {
@@ -255,7 +260,8 @@ export function returnUnstartedDeploy(store: LoopStore, slug: string, taskId: st
 export async function settleStuck(deps: TickDeps, slug: string, now: () => Date): Promise<void> {
   if (!recoveryOn(deps.env)) return;
   returnToHold(deps.store, slug, now());
-  for (const task of deps.store.requireProject(slug).tasks) returnUnstartedDeploy(deps.store, slug, task.id, now());
+  // One read finds them. A fresh read for every task held the whole app up for seconds on a big project.
+  for (const task of deps.store.requireProject(slug).tasks.filter(unstartedDeploy)) returnUnstartedDeploy(deps.store, slug, task.id, now());
   const project = deps.store.requireProject(slug);
   for (const task of project.tasks) {
     // A queued fix goes stale the same way; other queued work is the plan's.
