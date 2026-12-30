@@ -32,12 +32,14 @@ export function shareNext<T>(run: () => Promise<T>): () => Promise<T> {
     return running;
   };
   return () => {
+    // Checked first: between one ending and the next starting, nothing runs, and a third must not start beside it.
+    if (next) return next;
     if (!running) return start();
     const again = () => {
       next = null;
       return start();
     };
-    return next ??= running.then(again, again);
+    return next = running.then(again, again);
   };
 }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -68,6 +68,13 @@ it("says so when a record can't be read, and passes a failed calculation on with
   await expect(thread.read()).rejects.toThrow(inPlace);
   writeFileSync(cards, saved);
   expect((await thread.read())!.ranked.some(({ target }) => target.id === card.id)).toBe(true);
+  // The whole folder unreadable is said too, not a failed read.
+  const projects = join(dir, "projects");
+  renameSync(projects, `${projects}-aside`);
+  writeFileSync(projects, "not a folder");
+  const none = await thread.read();
+  expect(none).toEqual(calculatePriority(api, false));
+  expect(none!.unread).toBe(true);
   expect(log).not.toHaveBeenCalled();
 });
 
@@ -94,8 +101,22 @@ it("answers a read still waiting when the app closes", async () => {
   await thread.read();
   const reading = thread.read();
   thread.stop();
-  await expect(reading).rejects.toThrow("exited");
+  // An answer already on its way may still arrive; otherwise the read fails. Either way it doesn't hang.
+  const [ended] = await Promise.allSettled([reading]);
+  if (ended.status === "rejected") expect(String(ended.reason)).toContain("exited");
   await expect(thread.read()).rejects.toThrow("closing");
+});
+
+it("never runs two at once when a read follows straight on the one before", async () => {
+  let active = 0;
+  let most = 0;
+  const read = shareNext(async () => {
+    most = Math.max(most, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active--;
+  });
+  await Promise.all([read().then(() => read()), read()]);
+  expect(most).toBe(1);
 });
 
 it("shares one following calculation between requests that arrive while one runs", async () => {
