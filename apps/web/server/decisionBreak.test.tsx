@@ -84,9 +84,18 @@ function connect(h: ReturnType<typeof host>) {
   return createHttpSource();
 }
 
-async function openApp(h: ReturnType<typeof host>, path = "#/focus") {
+async function openApp(h: ReturnType<typeof host>, path = "#/focus", holdLastLook?: Promise<void>) {
   window.history.replaceState(null, "", "/" + path);
   const source = connect(h);
+  if (holdLastLook) {
+    // The host reads at once and its answer arrives late, as on a slow connection.
+    const plain = globalThis.fetch as (input: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const answer = await plain(input, init);
+      if (input.includes("/last-look") && (init?.method ?? "GET") === "GET") await holdLastLook;
+      return answer;
+    });
+  }
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -381,6 +390,39 @@ describe("what you last saw follows you between devices (F07)", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!).at).toBe(at(15, 30));
     expect(h.restart().lastLook(MO1)?.at).toBe(at(15, 30));
   });
+
+  it("a slow host's later look replaces this device's older one when it arrives, and never undoes Back on it", async () => {
+    const h = host();
+    h.api.beginFocus({ kind: "step", project: "midi", id: "MO-1", minutes: 240, title: "" });
+    (await openApp(h)).close();
+    const phone = localStorage.getItem(KEY)!;
+    h.advance(20);
+    h.api.keepLook({ focus: MO1, at: at(14, 20), seen: [], nextAction: null });
+    h.advance(40);
+
+    // The host's answer about the last look waits until it is let go, past the five seconds the phone gives it.
+    const slowPhone = async () => {
+      localStorage.setItem(KEY, phone);
+      let letGo!: () => void;
+      const held = new Promise<void>((done) => { letGo = done; });
+      const app = await openApp(h, "#/focus", held);
+      await act(async () => { await new Promise((r) => setTimeout(r, 5_300)); });
+      return { app, letGo: () => act(async () => { letGo(); await new Promise((r) => setTimeout(r, 50)); }) };
+    };
+    const pickUp = (app: Awaited<ReturnType<typeof openApp>>) => app.node.querySelector("[aria-labelledby='pick-up-title']")?.textContent;
+
+    const first = await slowPhone();
+    expect(pickUp(first.app)).toContain(`You were last here ${whenWords(at(14))}`);
+    await first.letGo();
+    expect(pickUp(first.app)).toContain(`You were last here ${whenWords(at(14, 20))}`);
+    first.app.close();
+
+    const second = await slowPhone();
+    await second.app.click("Back on it");
+    await second.letGo();
+    expect(pickUp(second.app)).toBeUndefined();
+    second.app.close();
+  }, 30_000);
 
   it("two devices open at once can't move it backwards", async () => {
     const h = host();

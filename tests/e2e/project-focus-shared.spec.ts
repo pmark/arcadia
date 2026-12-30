@@ -30,7 +30,7 @@ async function showsPhoneCheck(page: Page, focus: boolean) {
   await p.getByText("Why first?").click();
   await expect(p.locator(".shared-why")).toContainText(`“${RELEASE_TEST}” waits on it`);
   if (focus) {
-    await expect(p.locator(".shared-why")).toContainText(`Its consequence is due sooner than “${WORDING}”’s.`);
+    await expect(p.locator(".shared-why")).toContainText(`Consequence dates put “${PHONE}” ahead (2026-12-19 19:00:00 UTC), with “${WORDING}” next (2026-12-22 12:00:00 UTC).`);
     const time = p.getByRole("combobox", { name: "Time available for this block" });
     await time.selectOption("5");
     await expect(p.locator(".btn-primary")).toHaveText(WORDING);

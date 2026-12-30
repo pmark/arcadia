@@ -222,7 +222,7 @@ it("shows the top action with wait, effort and consequence apart, why it is firs
     expect(facts).toEqual({ Wait: "Unknown", Effort: "About 15 minutes, by its instructions", Consequence: "Consequence in 7 hours" });
     expect(panel.querySelector(".shared-why summary")?.textContent).toBe("Why first?");
     expect(panel.querySelector(".shared-why")?.textContent).toContain(view === focus
-      ? "Its consequence is due sooner than “Choose the store wording”’s."
+      ? "Consequence dates put “Check playback on the phone” ahead (2026-12-20 01:00:00 UTC), with “Choose the store wording” next (2026-12-22 18:00:00 UTC)."
       : "It comes before “Choose the store wording” because its consequence is due sooner than “Choose the store wording”'s.");
     expect([...panel.querySelectorAll("[aria-label='Next steps'] li")].map((li) => li.textContent)).toHaveLength(3);
   }
