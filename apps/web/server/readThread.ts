@@ -168,6 +168,9 @@ export function createReadThread({ api: given, launch, log, start = spawn }: {
       }
     } catch (error) {
       if (!(error instanceof ThreadLost) || stopped) throw error;
+      // A thread lost while it wrote the wait history may have left its lock, which would hold up the app here.
+      // The next observation, half a minute later, carries on.
+      if (read.kind === "waits" && lost < MAX_LOST) throw error;
       // Slower for everyone else, but the operator still gets an answer.
       if (read.kind === "priority" || read.kind === "board") refresh();
       return answerRead(api, read);
@@ -179,7 +182,16 @@ export function createReadThread({ api: given, launch, log, start = spawn }: {
   // One read on the thread at a time, each given the clock and the wait memory as they are when its turn comes.
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = (read: Read): Promise<unknown> => {
-    const turn = last.then(() => answer(read));
+    const turn = last.then(async () => {
+      if (read.kind !== "waits") return answer(read);
+      // Taken over before the next turn starts: a board read right behind must not pair the new history with the old memory.
+      try {
+        api.adoptWaits(await answer(read) as WaitMemory);
+      } catch (error) {
+        api.adoptWaits(null);
+        throw error;
+      }
+    });
     last = turn.catch(() => undefined);
     return turn;
   };
@@ -210,14 +222,7 @@ export function createReadThread({ api: given, launch, log, start = spawn }: {
     board: () => shared({ kind: "board" }),
     cards: (query) => shared({ kind: "cards", query }),
     triage: (since) => shared({ kind: "triage", launch, since: since ?? null }),
-    observeWaits: async () => {
-      try {
-        api.adoptWaits(await shared<WaitMemory>({ kind: "waits" }));
-      } catch (error) {
-        api.adoptWaits(null);
-        throw error;
-      }
-    },
+    observeWaits: () => shared({ kind: "waits" }),
     stop: () => {
       stopped = true;
       void thread?.terminate();

@@ -132,6 +132,12 @@ it("reads the board, cards and triage as in place, with the waits the thread its
   expect(await thread.board()).toEqual(board);
   expect(api.boardSteps().map(({ code }) => code)).toEqual(board.steps.map(({ code }) => code));
   expect(await thread.triage()).toEqual(api.triage(undefined, false));
+  // Asked right behind an observation, cards and board already go by it.
+  setTime("2026-12-19T12:01:00.000Z");
+  const [, behind, boardBehind] = await Promise.all([thread.observeWaits(), thread.cards({ open: true }), thread.board()]);
+  expect(behind[0].wait).toMatchObject({ eligibleMs: 60_000, assistanceTimingReady: true });
+  expect(behind).toEqual(api.cardsWithWaitTiming({ open: true }));
+  expect(boardBehind).toEqual(api.board());
 });
 
 it("forgets what it observed when an observation fails, as the app does", async () => {
@@ -151,6 +157,8 @@ it("still answers, in place, when its thread can't run, and stops trying after t
   const thread = createReadThread({ api, launch: false, log, start })!;
   cleanups.push(thread.stop);
   const expected = calculatePriority(api, false);
+  // A lost observation is left to the next one, never repeated in place over a lock the thread may have left.
+  await expect(thread.observeWaits()).rejects.toThrow("exited");
   for (let i = 0; i < 5; i++) expect(await thread.priority()).toEqual(expected);
   expect(start).toHaveBeenCalledTimes(3);
   expect(log.mock.calls.at(-1)?.[0]).toContain("reads in place");
