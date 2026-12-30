@@ -161,6 +161,20 @@ Jobs are durable and idempotent: keyed by `idempotency_key`, moving
 cancellation. The HTTP API is unauthenticated on purpose — Arcadia is
 local-first and single-operator, and "source" is a label, not a principal.
 
+## Site publishing
+
+`apps/web/server/publishing/site.ts` is core and serves any project's site. It
+sends a built site to Cloudflare with Wrangler. First it reads which version is
+live. Then it deploys and checks that the address answers with the new build
+(`versionMarker`). If any step fails, it puts the old version back. It knows
+nothing of the Lab. The caller builds and checks the site and may name the
+site's own Worker settings (`SiteWorker`). Cloudflare keys come from Arcadia's
+owner-only keys file and go only into the Wrangler command's environment. They
+never go into the site's files, its Worker config, a message or a log. The Lab
+is one caller (`lab.ts`). Its builder, file check, Worker with saves and play
+counts (`labWorker`) and its check for old experiments (`legacyPieces`) stay in
+`labSitePublish.ts`.
+
 ## Keeping this true
 
 Nothing here is generated, so it will drift unless it is edited alongside the
