@@ -404,6 +404,7 @@ export interface PlanStart {
 export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
 
 export interface TaskAttempt {
+  quietSchedule?: true;
   id: string;
   persona: PersonaId;
   workerId?: string | null;
@@ -1409,6 +1410,8 @@ export interface Brief {
   headline: string;
   lines: string[];
   spoken: string;
+  /** Other scheduled results from this window, behind the short readout. */
+  moreScheduled?: string[];
   needYou: DigestRow[];
   merged: DigestRow[];
   stuck: DigestRow[];
@@ -1476,11 +1479,12 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
-export type { ScheduledWork } from "../../../../src/loop/recurring.ts";
-import type { ScheduledWork } from "../../../../src/loop/recurring.ts";
+export type { ScheduledWork, ScheduleChange } from "../../../../src/loop/recurring.ts";
+import type { ScheduledWork, ScheduleChange } from "../../../../src/loop/recurring.ts";
 
 export interface OperatorSource {
   scheduledWork?(): Promise<ScheduledWork[]>;
+  changeSchedule?(slug: string, id: string, change: ScheduleChange): Promise<void>;
   stopSchedule?(slug: string, id: string): Promise<void>;
   /** Host-only. The conversation supplies the operator's actual turn, never a model-produced schedule. */
   captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;

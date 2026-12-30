@@ -80,7 +80,9 @@ Rowan can save a daily or weekly request or a dated reminder from the operator's
 
 The installed app's worker watch and `arcadia loop tick` share the tick lock. They check due schedules only with `ARCADIA_LOOP=1`, the Loop switch on and OFF clear. Pause, project caps, quiet nights, focus and off duty can defer the occurrence. A job becomes an ordinary task, one scheduled run at a time across Projects. A claim advances to the next wall time after it starts, so several missed times make one catch-up run. Reminders make an ordinary card without model inference. Cards follow the usual interruption and digest rules. A checked result of “No change.” is saved without a card. A worker may read the Project's files and search the web, with no standing permission for other tools. Opening a web page asks on a card each time, so words planted in a page can't make an unwatched run send local files to an address. Each requested consequential action needs its own card.
 
-Projects › Scheduled work (`#/scheduled`) reads the host's records. Stop clears future times and leaves an already-started task in its usual place. An installed beta picks up this feature once a checked main revision containing it is promoted to beta. A dev installation picks it up when its normal app update loads that revision.
+Projects › Scheduled work (`#/scheduled`) reads the host's records. Pause clears future times until Resume. Change edits the day and clock in the saved time zone and keeps paused work paused. Resume skips missed times. Stop clears future times and leaves an already-started task in its usual place.
+
+The Project conversation and morning brief show results. A verified “No change.” stays on the list. A failed repeating run ends that occurrence. Its result stays in the conversation without a question until the third consecutive failure pauses the job and raises one card. A successful check, even a quiet one, resets the count. An installed beta picks up this feature once a checked main revision containing it is promoted to beta. A dev installation picks it up when its normal app update loads that revision.
 
 ## Timer and Discord digest
 

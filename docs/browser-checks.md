@@ -25,6 +25,7 @@ anything. `test-results/` is kept out of Git.
 
 | Name | What it proves |
 | --- | --- |
+| `scheduled` | The built Operator reads and changes schedules at both sizes through the host routes on disposable Loop records. No live workspace or port. |
 | `tour` | Each Operator place (`world`, `#/`, `#/focus`, `#/projects`, `#/p/arcadia`, `#/display`, `#/vision`, `#/releases`, `#/activity`, `#/settings`) renders at both sizes with no console error, page error or refused address. |
 | `walk-away` | `apps/web/scripts/check-walk-away.mjs`: the M2–M5 rehearsals on an iPhone-sized screen. |
 | `focus-period` | `apps/web/scripts/check-focus-period.mjs`: the focus period on an iPhone-sized screen. |
@@ -52,14 +53,21 @@ names and places only, need no card.
 
 ## What it may open
 
-Only Operator's sample data, served on this Mac:
+Only Operator's sample data or throwaway records, served on this Mac:
 
 - The runner serves the built app from disk to the browser itself, through
   Playwright's request routing, on made-up `.test` addresses
   (`http://operator.test`, and the older checks' `http://app.test` and
-  `http://card-patterns.test`). It opens no port. Every place asks for
+  `http://card-patterns.test`). It opens no port. Every tour place asks for
   `?source=fixtures`, and the runner answers no `/api/` request, so nothing
   real is read or written.
+- For a host-only feature, follow `apps/web/scripts/check-scheduled.ts`.
+  Reopen fresh Loop records for each viewport with the same source options
+  the view needs in `server/serve.ts` (including `threadsFile` for Project
+  links). Route requests through `matchRoute` and `ROUTES` on the sample
+  origin. Verify writes after reload and use `elementFromPoint` to check
+  the floating controls leave an open form usable. This proves the built
+  client and host handlers. An installed device is a separate check.
 - Every other address is refused: the web, the operator's live Operator on
   `127.0.0.1`, any other port, files and browser pages. A place given on the
   command line is refused before anything is built (exit 2). A request a page
