@@ -75,6 +75,12 @@ export interface BoardStep {
   planTask?: string | null;
   /** Already checked for recorded instruction details, including when there were none. */
   preparedAt?: string;
+  /**
+   * Plan operator steps: Rowan's one look at what the step lacks, a
+   * recommendation or a time, proposed from its own words or said plainly as
+   * missing (stepEstimate.ts). Beside the step's words, never in them.
+   */
+  estimate?: import("./stepEstimate.js").StepEstimate;
   /** Set when the operator marks the step done by hand. */
   doneAt?: string | null;
   /** First confirmed manual completion of a standalone step. */
@@ -501,6 +507,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.taskId && old.project === step.project) kept.taskId = old.taskId;
     if (old.planTask && old.project === step.project) kept.planTask = old.planTask;
     if (kept.planTask && old.preparedAt) kept.preparedAt = old.preparedAt;
+    if (kept.planTask && old.estimate) kept.estimate = old.estimate;
     if (old.doneAt) {
       kept.doneAt = old.doneAt;
       if (old.doneBy) kept.doneBy = old.doneBy;

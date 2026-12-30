@@ -5,7 +5,7 @@
  */
 import { PERSONA_IDS, type CardOption, type DecisionCard, type Portfolio, type ProjectSummary, type YourStep } from "../contract/operator.ts";
 import { STATUS_WORD } from "../design/status.ts";
-import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
+import { inWorkOrder, needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 import { waitFacts } from "../design/waitFacts.ts";
 import { personaName } from "../contract/personaNames.ts";
 
@@ -48,11 +48,15 @@ export function stepWords(step: YourStep): string {
   return `“${step.plan.title.replace(/[.!?]+$/, "")}” has stopped at your step “${step.title.replace(/[.!?]+$/, "")}”.`;
 }
 
-/** `unread`: a record behind the order couldn't be read, so with nothing to show it says so. Not knowing isn't calm. */
-export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[], unread = false): ZenState {
+/**
+ * `unread`: a record behind the order couldn't be read, so with nothing to show it says so. Not knowing isn't calm.
+ * `order`: the host's shared work order; the stopped plans follow it (attention.ts inWorkOrder).
+ */
+export function zenState(portfolio: Portfolio, open: readonly DecisionCard[], ranked?: DecisionCard[], unread = false,
+  order?: readonly { project: string; target: { kind: string; id: string } }[] | null): ZenState {
   const asks = ranked ?? zenAsks(open);
   // Counted against every open card, so a step a held card is about stays counted once, as the card.
-  const steps = stepsNeedingYou(open, portfolioSteps(portfolio));
+  const steps = inWorkOrder(stepsNeedingYou(open, portfolioSteps(portfolio)), order);
   const n = asks.length + steps.length;
   const moving = portfolio.projects.filter((project) => !project.paused && project.health === "working").length;
   const movingLine = moving > 0 ? `${cap(count(moving))} ${moving === 1 ? "project" : "projects"} moving.` : "";

@@ -12,6 +12,7 @@ import type { BoardFile, BoardStep } from "./board.js";
 import { updateWorkBoard } from "./workInputs.js";
 import { instructionMinutes, prepareInstruction, totalInstructionMinutes } from "./instructions.js";
 import { isSettled, operatorStepsDue } from "./model.js";
+import { estimateStep } from "./stepEstimate.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
 /** The group plan operator steps sit under on the Focus Board. */
@@ -43,6 +44,8 @@ export function operatorBoardStep(project: LoopProject, plan: LoopPlan, task: Lo
 export interface OperatorSync {
   unavailable?: boolean;
   prepared: string[];
+  /** Board codes Rowan looked at once for a missing recommendation or time (stepEstimate.ts). */
+  estimated: string[];
   /** Board codes added because their turn came. */
   added: string[];
   /** Board codes marked done because their plan step was done another way. */
@@ -58,7 +61,13 @@ export function applyOperatorSteps(
   board: BoardFile, projects: LoopProject[], now: Date,
   reserved?: { codes: ReadonlySet<string>; tasks: ReadonlySet<string> }
 ): OperatorSync {
-  const out: OperatorSync = { added: [], closed: [], prepared: [] };
+  const out: OperatorSync = { added: [], closed: [], prepared: [], estimated: [] };
+  // Once per step: a step Rowan has looked at is never looked at again, so a refresh proposes nothing.
+  const estimate = (step: BoardStep) => {
+    if (step.estimate || step.doneAt || step.kind !== "you") return;
+    step.estimate = estimateStep(step, now);
+    out.estimated.push(step.code);
+  };
   const at = now.toISOString();
   const byTask = new Map(board.steps.filter((step) => step.planTask).map((step) => [step.planTask as string, step]));
   for (const project of projects) {
@@ -68,7 +77,12 @@ export function applyOperatorSteps(
       if (existing) {
         // Backfill only a live match, from the board's own wording. Never
         // replay the plan over a rewrite, tick a part or change its criteria.
-        if (existing.project !== project.slug || existing.kind !== "you" || existing.doneAt || existing.preparedAt) continue;
+        if (existing.project !== project.slug || existing.kind !== "you" || existing.doneAt) continue;
+        if (existing.preparedAt) {
+          // Prepared before estimates existed (#3985): Rowan still looks once at what it lacks.
+          estimate(existing);
+          continue;
+        }
         if (existing.instructions?.length) {
           const before = existing.instructions;
           existing.instructions = before.map((line) => {
@@ -81,12 +95,14 @@ export function applyOperatorSteps(
         }
         existing.preparedAt = at;
         out.prepared.push(existing.code);
+        estimate(existing);
         continue;
       }
       const step = operatorBoardStep(project, plan, task);
       step.preparedAt = at;
       if (reserved?.codes.has(step.code) || board.steps.some((other) => other.code.toUpperCase() === step.code)) continue;
       if (!board.projects.some((entry) => entry.slug === project.slug)) board.projects.push({ slug: project.slug, title: project.title.slice(0, 120), goal: "", stand: [] });
+      estimate(step);
       board.steps.push(step);
       byTask.set(task.id, step);
       out.added.push(step.code);
@@ -100,7 +116,7 @@ export function applyOperatorSteps(
       }
     }
   }
-  if (out.added.length || out.closed.length || out.prepared.length) board.updatedAt = at;
+  if (out.added.length || out.closed.length || out.prepared.length || out.estimated.length) board.updatedAt = at;
   return out;
 }
 
@@ -109,8 +125,8 @@ export function syncOperatorSteps(stateDir: string, projects: LoopProject[], now
   // A concurrent edit must be read under the same lock as the backfill.
   return updateWorkBoard<OperatorSync>(stateDir, now, () => new Set(), (board, excluded, reserved) => {
     const result = applyOperatorSteps(board, projects.filter((project) => !excluded.has(project.slug)), now, reserved);
-    return { changed: !!(result.added.length || result.closed.length || result.prepared.length), result };
-  }, () => ({ added: [], closed: [], prepared: [], unavailable: true }));
+    return { changed: !!(result.added.length || result.closed.length || result.prepared.length || result.estimated.length), result };
+  }, () => ({ added: [], closed: [], prepared: [], estimated: [], unavailable: true }));
 }
 
 /**

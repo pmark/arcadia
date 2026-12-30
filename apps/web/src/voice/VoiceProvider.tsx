@@ -369,13 +369,13 @@ function Voice({ children }: { children: ReactNode }) {
       case "summary": {
         const calm = isZenHome(parsePlace(window.location.hash), savedHome());
         const [p, list, priority] = await Promise.all([
-          source.portfolio(), openCards(), calm ? source.workPriority?.().catch(() => null) : undefined
+          source.portfolio(), openCards(), source.workPriority?.().catch(() => null)
         ]);
         // In Zen the words heard are the words shown (Zen design §3.5): the home's sentence, its line, then what finished.
         if (calm) {
           const now = new Date();
           const { eligible, held } = priorityRequests(list, priority);
-          const zen = zenState(p, list, priority ? eligible : undefined, priority?.unread);
+          const zen = zenState(p, list, priority ? eligible : undefined, priority?.unread, priority?.ranked);
           const top = priority?.ranked[0];
           const live = !overHttp || homeReadsLive();
           if (live && top?.target.kind === "card") setFocusCardId(top.target.id);
@@ -386,7 +386,8 @@ function Voice({ children }: { children: ReactNode }) {
           return say(`${live ? "" : "Saved status. "}${tellMe(lead, finishedLine(p.projects, lastLooked(now), now))}`);
         }
         if (list[0] && (!overHttp || hostReachable())) setFocusCardId(list[0].id);
-        return say(portfolioSummary(p, list) + (list.length ? " Say read the card to hear it." : ""));
+        // Stopped plans in the host's shared order; without it, the one that frees the most leads.
+        return say(portfolioSummary(p, list, priority?.ranked) + (list.length ? " Say read the card to hear it." : ""));
       }
       case "brief": {
         // Reading changes nothing, so it never waits for a yes (docs/design/calm/README.md §3.6).
@@ -544,8 +545,8 @@ function Voice({ children }: { children: ReactNode }) {
         if (t.kind === "portfolio") {
           const stage = goOnStage({ name: "portfolio" }, "the portfolio");
           if (!stage) go({ name: "portfolio" });
-          const [p, list] = await Promise.all([source.portfolio(), openCards()]);
-          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, list)}`);
+          const [p, list, order] = await Promise.all([source.portfolio(), openCards(), source.workPriority?.().catch(() => null)]);
+          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, list, order?.ranked)}`);
         }
         if (t.kind === "remote") {
           go({ name: "remote" });

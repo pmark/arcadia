@@ -2249,7 +2249,7 @@ export class LoopApi {
       this.wakeVerifiedBoard(board, reserved);
       const woke = board.steps.filter((step) => step.parked).length !== parked;
       const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
-      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0 || sync.prepared.length > 0, result: undefined };
+      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0 || sync.prepared.length > 0 || sync.estimated.length > 0, result: undefined };
     };
   }
 

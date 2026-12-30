@@ -10,7 +10,7 @@
  * otherwise the last twelve hours: overnight.
  */
 import type { Brief, DecisionCard, DigestRow, LoopProject, VisitMarks, YourStep } from "../contract/operator.ts";
-import { needsYouCount, stepsNeedingYou } from "./attention.ts";
+import { inWorkOrder, needsYouCount, stepsNeedingYou } from "./attention.ts";
 import { composeDigest, sinceClock, sinceOf } from "./digest.ts";
 
 /** With no return to start from, the brief covers this much: the night. */
@@ -62,15 +62,18 @@ const sameStep = (first: BriefFirst, step: YourStep) =>
  * (attention.ts). `extra.first` is the first item of the host's shared work
  * order: when given, it is the brief's first item, so the brief never ranks a
  * second time. Without it the first open card leads, as on Focus.
+ * `extra.order` is that whole order: the stopped plans are named in it
+ * (attention.ts inWorkOrder), so the one that frees the most leads here as it
+ * does in the voice and Portfolio.
  */
 export function composeBrief(
   projects: Pick<LoopProject, "slug" | "title" | "tasks">[], cards: DecisionCard[], since: string, now: Date, timeZone?: string,
-  extra: { steps?: readonly YourStep[]; first?: BriefFirst | null } = {}
+  extra: { steps?: readonly YourStep[]; first?: BriefFirst | null; order?: readonly BriefFirst[] | null } = {}
 ): Brief {
   // Focus takes the first actionable card in server order, even when an older request ranks first.
   const digest = composeDigest(projects, cards, since, "source");
   const titleOf = (slug: string) => projects.find((p) => p.slug === slug)?.title ?? slug;
-  const stopped = stepsNeedingYou(cards, extra.steps ?? []);
+  const stopped = inWorkOrder(stepsNeedingYou(cards, extra.steps ?? []), (extra.order ?? []).filter((item): item is Required<BriefFirst> => !!item.target));
   const stepRows = stopped.map((s): DigestRow => ({ kind: "step", id: s.code, project: s.project, title: s.title, status: "attention", at: null, new: false }));
   const first = extra.first ?? null;
   // The work order's first comes first; then the cards in server order, then the stopped plans.

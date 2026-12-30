@@ -218,7 +218,7 @@ To rehearse the glance test without real projects, open `?source=fixtures&projec
 
 ## The Focus Board: launch work from one screen
 
-Open your step in a plan to see what to do, how long it takes, what it frees up and where to go. Arcadia shows its recommendation with the reason when both are recorded. **Plan and time waiting** holds the original checks. A plan can still be saved with gaps. The save reply names them.
+Open your step in a plan to see what to do, how long it takes, what it frees up and where to go. Arcadia shows its recommendation with the reason when both are recorded. When your step's own words already name a recommendation or a time but no detail records it, Arcadia shows it once as its estimate; when they don't, it says it has none. When several plans wait on you, the one that frees the most is named first everywhere. **Plan and time waiting** holds the original checks. A plan can still be saved with gaps. The save reply names them.
 
 When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to have Arcadia put a fresh worker on it.
 

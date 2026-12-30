@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "./attention.ts";
+import { inWorkOrder, needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "./attention.ts";
 import type { DecisionCard, YourStep } from "../contract/operator.ts";
 import { appCss } from "../../scripts/css-sources.mjs";
 
@@ -95,6 +95,21 @@ describe("a plan stopped at the operator's own step counts with the open cards",
   it("reads every project's stopped plans from the portfolio, none from an older host", () => {
     expect(portfolioSteps({ projects: [{ yourSteps: [step()] }, {}, { yourSteps: [] }] })).toEqual([step()]);
     expect(portfolioSteps(null)).toEqual([]);
+  });
+});
+
+describe("stopped plans in the host's shared work order (#3984)", () => {
+  const at = (code: string, count: number, project = "p") => step({ project, code, taskId: code.toLowerCase(), waiting: { count, next: count ? "Next" : null } });
+  it("puts what the order ranks first in its place, then the rest by what each frees", () => {
+    const steps = [at("YOU-A", 0), at("YOU-B", 7), at("YOU-C", 2), at("YOU-D", 2)];
+    const ranked = [{ project: "p", target: { kind: "card", id: "c1" } }, { project: "p", target: { kind: "step", id: "YOU-C" } }, { project: "p", target: { kind: "task", id: "you-a" } }];
+    expect(inWorkOrder(steps, ranked).map((s) => s.code)).toEqual(["YOU-C", "YOU-A", "YOU-B", "YOU-D"]);
+  });
+  it("without the order leads with the one that frees the most, and never matches another project's step", () => {
+    const steps = [at("YOU-A", 0), at("YOU-B", 7, "q"), at("YOU-C", 2)];
+    expect(inWorkOrder(steps, null).map((s) => s.code)).toEqual(["YOU-B", "YOU-C", "YOU-A"]);
+    expect(inWorkOrder(steps, [{ project: "p", target: { kind: "step", id: "YOU-B" } }]).map((s) => s.code)).toEqual(["YOU-B", "YOU-C", "YOU-A"]);
+    expect(steps.map((s) => s.code)).toEqual(["YOU-A", "YOU-B", "YOU-C"]);
   });
 });
 

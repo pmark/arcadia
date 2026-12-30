@@ -110,5 +110,25 @@ describe("the morning brief", () => {
       // Nothing waiting behind the stopped plan is "next up".
       expect(two.lines.some((l) => l.startsWith("Next up"))).toBe(false);
     });
+
+    // Issue #3984: with a card first in the work order, the stopped plan named is the order's, not the record's.
+    it("names the stopped plans in the host's shared work order, and the one that frees the most without it", () => {
+      const none = stop({ taskId: "none", code: "YOU-NONE", title: "Pick a colour", plan: { id: "a", title: "Paint" }, waiting: { count: 0, next: null } });
+      const seven = stop({ taskId: "seven", code: "YOU-SEVEN", title: "Sign the store form", waiting: { count: 7, next: "Upload the build" } });
+      const order = [
+        { project: "trek", title: "Add a sound library", target: { kind: "card", id: "c1" } },
+        { project: "trek", title: "Sign the store form", target: { kind: "step", id: "YOU-SEVEN" } },
+        { project: "trek", title: "Pick a colour", target: { kind: "step", id: "YOU-NONE" } }
+      ];
+      const ranked = composeBrief(tasks(), [card("c1")], ago(9), NOW, TZ, { steps: [none, seven], first: order[0], order });
+      expect(ranked.lines[2]).toBe("“Ship to the store” in Number Trek has stopped at your step “Sign the store form”; “Upload the build” and 6 more steps wait on it. 1 more plan has stopped at you.");
+      expect(ranked.needYou.map((r) => r.id)).toEqual(["c1", "YOU-SEVEN", "YOU-NONE"]);
+      // The order ranks the one that frees nothing first: the brief follows the order, never a ranking of its own.
+      const reversed = composeBrief(tasks(), [card("c1")], ago(9), NOW, TZ, { steps: [seven, none], first: order[0], order: [order[0], order[2], order[1]] });
+      expect(reversed.needYou.map((r) => r.id)).toEqual(["c1", "YOU-NONE", "YOU-SEVEN"]);
+      // No order to read: the one that frees the most leads.
+      const unordered = composeBrief(tasks(), [], ago(9), NOW, TZ, { steps: [none, seven] });
+      expect(unordered.lines[1]).toMatch(/^First for you: “Ship to the store” in Number Trek has stopped at your step “Sign the store form”/);
+    });
   });
 });
