@@ -64,7 +64,8 @@ bakery-client/
 ```
 
 - `name`: lowercase letters, numbers and single hyphens. Keep it and each
-  connection's name under 30 characters together, so agents can call its tools. `description` and
+  connection's name under 30 characters together, so agents can call its tools: a
+  tool's own name then has at least 17. `description` and
   `name` are required; the rest is optional.
 - `persona`: a crew id from `src/loop/types.ts`. Only personas that build may
   change files; the others report in words.
@@ -101,7 +102,8 @@ bakery-client/
   Claude Code's own auto approval, because it would approve the connection's
   tools unasked. Arcadia's auto mode still answers routine requests.
 
-A folder may hold no links, and at most 500 files and 10 MB.
+Hidden characters in its words are refused, so what you read is all there is. A
+folder may hold no links, and at most 500 files and 10 MB.
 
 ## Turn one on
 

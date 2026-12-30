@@ -53,7 +53,7 @@ export interface PluginView {
   /** Standing rules it gives workers and the coordinator, as written. */
   rules: string | null;
   /** text is the skill as its workers read it, cut when very long. */
-  skills: { name: string; description: string; text: string }[];
+  skills: { name: string; description: string; file: string; text: string }[];
   starts: PluginStartView[];
   connections: PluginConnectionView[];
 }

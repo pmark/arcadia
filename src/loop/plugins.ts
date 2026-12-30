@@ -168,6 +168,18 @@ const name = (value: unknown, what: string, max: number): string => {
   if (typeof value !== "string" || value.length > max || !PLUGIN_ID.test(value)) throw new Error(`${what} must be lowercase letters, numbers and single hyphens, up to ${max} characters.`);
   return value;
 };
+/** Control codes, zero-width and text-direction characters: they can hide words from the operator that workers still read. */
+const HIDDEN = /[^\P{Cc}\t\n\r]|[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+/** Refuses text the operator can't see in full. Looks inside parsed JSON too, where a code can be written as an escape. */
+function visible<T>(value: T, what: string): T {
+  if (typeof value === "string") {
+    if (HIDDEN.test(value)) throw new Error(`${what} holds hidden characters, so it can't be read in full. Take them out.`);
+  } else if (value && typeof value === "object") for (const [key, item] of Object.entries(value)) {
+    visible(key, what);
+    visible(item, what);
+  };
+  return value;
+}
 function json(file: string, what: string): Raw {
   let value: unknown;
   try {
@@ -175,7 +187,7 @@ function json(file: string, what: string): Raw {
   } catch {
     throw new Error(`${what} isn't valid JSON.`);
   }
-  return object(value, what);
+  return visible(object(value, what), what);
 }
 
 /** Reads and checks one plugin folder. Throws one plain sentence when it isn't a plugin Arcadia can use. */
@@ -190,7 +202,7 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     .filter((file) => /^skills[\\/][^\\/]+[\\/]SKILL\.md$/.test(file))
     .map((file) => {
       const skill = name(file.split(path.sep)[1], "A skill's folder name", 64);
-      return { name: skill, description: frontmatterDescription(readFileSync(path.join(dir, file), "utf8")), file: path.join(dir, file) };
+      return { name: skill, description: frontmatterDescription(visible(readFileSync(path.join(dir, file), "utf8"), `The skill ${skill}`)), file: path.join(dir, file) };
     });
 
   let rules: string | null = null;
@@ -198,7 +210,7 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     const file = path.normalize(line(ours.rules, "rules", 200));
     // Only a file already found by the walk, so the path can't lead out of the folder.
     if (!files.includes(file)) throw new Error(`rules names ${file}, which isn't in the plugin.`);
-    rules = text(readFileSync(path.join(dir, file), "utf8"), file, MAX_RULES);
+    rules = visible(text(readFileSync(path.join(dir, file), "utf8"), file, MAX_RULES), file);
   }
 
   const starts = list(ours.starts, "starts", MAX_STARTS).map((value): PluginStart => {
@@ -407,7 +419,7 @@ export function listPlugins(host: PluginHost): PluginView[] {
       projects: choice?.projects ?? null,
       fingerprint: plugin.fingerprint,
       rules: plugin.rules,
-      skills: plugin.skills.map(({ name, description, file }) => ({ name, description, text: shown(file) })),
+      skills: plugin.skills.map(({ name, description, file }) => ({ name, description, file, text: shown(file) })),
       starts: plugin.starts.map(({ id, label, prompt, persona, allowTools }) => ({ id, label, prompt, persona, allowTools })),
       connections: plugin.connections.map((connection): PluginConnectionView => ({
         name: connection.name,

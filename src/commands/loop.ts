@@ -535,10 +535,10 @@ export function registerLoopCommands(program: Command): void {
     print(options, { plugin: found, confirm: code }, () => [
       `${found.title} is ${found.state}. Turned on, it adds:`,
       ...(found.rules ? ["  Rules, for every worker there and the coordinator:", ...found.rules.split("\n").map((line) => `    ${line}`)] : []),
-      ...found.skills.map((skill) => `  Skill: ${skill.name}. ${skill.description}`),
+      ...found.skills.map((skill) => `  Skill: ${skill.name}. ${skill.description} Read it: ${skill.file}`),
       ...found.starts.map((start) => `  Start: ${start.label}${start.allowTools.length ? " (searches and reads the web without asking)" : ""}`),
       ...found.connections.map((item) => `  Connection: ${item.name} (${[item.runs, ...item.settings].join("; ")}). ${item.kind === "program" ? "It runs on this computer as you. " : ""}${item.allow.length ? `Without asking: ${item.allow.join(", ")}.` : "Every use asks you."}${item.missing.length ? ` Not set here: ${item.missing.join(", ")}.` : ""}`),
-      `To turn it on: arcadia loop plugin on ${id}${options.project ? ` --project ${options.project.join(" ")}` : ""} --confirm ${code}`
+      `To turn it on: arcadia loop plugin on ${id}${options.project ? ` --project ${options.project.join(" ")}` : ""}${options.state ? ` --state '${options.state}'` : ""} --confirm ${code}`
     ]);
   })());
   common(plugin.command("off <id>").description("Turn a plugin off; its files stay")).action((id: string, options: Opts) => run(() => {
