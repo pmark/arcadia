@@ -8,7 +8,8 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
-import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
+import { inWorkOrder, needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
+import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { CardPattern } from "../components/CardPattern.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
@@ -26,6 +27,8 @@ const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting",
 export function Portfolio() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
+  // The host's shared work order, so the stopped plans list as the brief and the voice name them.
+  const priority = useWorkPriority();
   // With the voice preview on, the Card the operator is talking about comes to the front.
   const focusId = useVoice()?.focusCardId ?? null;
 
@@ -34,7 +37,7 @@ export function Portfolio() {
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
   const asking = (cards.data ?? []).filter(needsYouNow);
   // Plans stopped at the operator count with the cards, once each (design/attention.ts).
-  const steps = stepsNeedingYou(cards.data ?? [], portfolioSteps(p));
+  const steps = inWorkOrder(stepsNeedingYou(cards.data ?? [], portfolioSteps(p)), priority.data?.ranked);
 
   return (
     <div className="stack-group">

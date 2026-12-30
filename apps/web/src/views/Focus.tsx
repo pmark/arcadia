@@ -24,7 +24,7 @@ import { Route } from "../components/Route.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
-import { actionText, StepAdvice } from "../components/StepAdvice.tsx";
+import { actionText, StepAdvice, StepEstimateNote } from "../components/StepAdvice.tsx";
 import { instructionMinutes } from "../../../../src/loop/instructions.ts";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
@@ -709,6 +709,7 @@ function Stage({
               <>
                 {part.text !== step.title && <span>{actionText(part)}</span>}
                 <StepAdvice line={part} />
+                {step.planTask && <StepEstimateNote step={step} />}
                 {step.frees && <span className="t-small">Frees up <strong>{step.frees}</strong></span>}
               </>
             ) : step.detail && !card && !done && (

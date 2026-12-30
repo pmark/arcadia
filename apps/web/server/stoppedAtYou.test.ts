@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLoopSource } from "./loopSource.ts";
-import { needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "../src/design/attention.ts";
+import { inWorkOrder, needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "../src/design/attention.ts";
 import { NeedsYou } from "../src/views/Portfolio.tsx";
 import { portfolioSummary } from "../src/voice/sentences.ts";
 import { zenState } from "../src/views/zen.ts";
@@ -144,5 +144,33 @@ describe("a plan stopped at the operator's own step", () => {
     expect(row).toContain("Needs you: 3 things.");
     expect(row).toContain(portfolio.projects.find((p) => p.slug === "garden")!.yourSteps![0].code);
     expect(portfolioSummary(portfolio, open)).toMatch(/^3 things need you\./);
+  });
+
+  // Issue #3984: in record order the garden's plan comes first, but the shop's frees more, so the shared order leads with it.
+  it("is named in the host's shared work order by the brief, the voice and Portfolio alike", async () => {
+    const { api, state, now } = setup();
+    const shop = stoppedPlan(api);
+    const garden = stoppedPlan(api, "garden", "Plant the beds");
+    api.addTask("shop", { planId: shop.plan.id, title: "Count the sales", acceptance: ["They are counted"] });
+    const source = createLoopSource(api, { conversationsDir: tempDir(), visitsFile: path.join(state, "visits.json"), now: () => now });
+    const portfolio = await source.portfolio();
+    expect(portfolioSteps(portfolio).map((s) => s.project)).toEqual(["garden", "shop"]);
+    const order = (await source.workPriority!())!.ranked;
+    const steps = order.filter((item) => item.target.kind === "step");
+    expect(steps.map((item) => item.project)).toEqual(["shop", "garden"]);
+    const lead = operatorStepCode(shop.sign.id);
+    const other = operatorStepCode(garden.sign.id);
+    expect(steps[0].target.id).toBe(lead);
+
+    const brief = await source.brief!({ timeZone: "UTC" });
+    expect(brief.needYou.map((row) => row.id)).toEqual([lead, other]);
+    expect(brief.lines[1]).toMatch(/^First for you in Shop: your step “Sign the payment form”\. “Launch the shop” has stopped at it/);
+    expect(brief.spoken).toContain("“Plant the beds” in Garden has stopped at your step");
+    expect(portfolioSummary(portfolio, [], order)).toContain("First, in Shop: “Launch the shop” waits on your step");
+    expect(zenState(portfolio, [], undefined, false, order).line).toMatch(/^Shop: /);
+    const ordered = inWorkOrder(stepsNeedingYou([], portfolioSteps(portfolio)), order);
+    const row = renderToStaticMarkup(createElement(NeedsYou, { cards: [], steps: ordered, portfolio, focusId: null }));
+    expect(row.indexOf(lead)).toBeGreaterThan(-1);
+    expect(row.indexOf(lead)).toBeLessThan(row.indexOf(other));
   });
 });

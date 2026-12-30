@@ -105,7 +105,7 @@ export function Zen() {
   const currentPriority = priority.data ?? null;
   const recommendation = currentPriority?.ranked[0];
   const { eligible, held } = priorityRequests(cards.data, currentPriority);
-  const state = zenState(p, cards.data, currentPriority ? eligible : undefined, currentPriority?.unread);
+  const state = zenState(p, cards.data, currentPriority ? eligible : undefined, currentPriority?.unread, currentPriority?.ranked);
   const heldLine = heldRequestsLine(held.length);
   const projectOf = (slug: string) => p.projects.find((project) => project.slug === slug) ?? null;
   const home = () => {

@@ -771,6 +771,8 @@ export interface BoardStep {
   taskId?: string | null;
   /** A plan's operator step the loop put here when its turn came: that plan step's task id. */
   planTask?: string | null;
+  /** Rowan's one look at a missing recommendation or time, marked as Arcadia's estimate (src/loop/stepEstimate.ts). Absent from older hosts. */
+  estimate?: import("../../../../src/loop/stepEstimate.ts").StepEstimate;
   /** Verified elapsed and eligible time for a cardless Operator plan step. */
   wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   /** Help over time while this step waits (REQ-06): completed work, proposals and what is still the operator's. Read-only. */
